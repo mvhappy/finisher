@@ -1,12 +1,14 @@
 // The labelling tool's server (8C Task 23a): loopback only, a token (per run, or kept in a token
 // file across restarts), an optional public origin that a TLS proxy in front of it answers on,
 // several languages in one process, saves through the label schema, and nothing it serves
-// carries a time (no model output, no alignment).
+// carries a time but the owner's own saved ones and, for a clip not saved yet, a committed MFA
+// seed (owner decision 2026-11-28), marked as such.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { loadToken, options, startServer } from "./speech-label/serve.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
@@ -61,11 +63,11 @@ function call(s, path, { method = "GET", headers = {}, body } = {}) {
 }
 
 const tok = (s, path) => `${path}${path.includes("?") ? "&" : "?"}token=${s.token}`;
-const post = (s, id, words, headers = {}) =>
+const post = (s, id, words, headers = {}, extra = {}) =>
   call(s, tok(s, `/api/label/${id}`), {
     method: "POST",
     headers: { "content-type": "application/json", origin: `http://127.0.0.1:${s.port}`, ...headers },
-    body: JSON.stringify({ words }),
+    body: JSON.stringify({ words, ...extra }),
   });
 
 test("serves_loopback_only_with_token", async (t) => {
@@ -75,7 +77,7 @@ test("serves_loopback_only_with_token", async (t) => {
   const other = await start(t);
   assert.notEqual(other.token, s.token);
   assert.equal(s.url, `http://127.0.0.1:${s.port}/?token=${s.token}`);
-  for (const path of ["/", "/label.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
+  for (const path of ["/", "/label.js", "/play.js", "/sound.js", "/api/clips", "/api/clip/c1", "/api/audio/c1"]) {
     assert.equal((await call(s, path)).status, 403, `${path} without the token`);
     assert.equal((await call(s, `${path}?token=${"f".repeat(64)}`)).status, 403, `${path} with a wrong token`);
     assert.equal((await call(s, tok(s, path))).status, 200, `${path} with the token`);
@@ -156,7 +158,7 @@ test("page_shows_no_times_before_labelling", async (t) => {
   const clip = JSON.parse((await call(s, tok(s, "/api/clip/c1"))).body.toString());
   assert.deepEqual(clip.words, ["one", "two", "three"], "only the reference words, in order");
   assert.equal(clip.half, undefined, "the half is not shown to the labeller");
-  for (const path of ["/", "/label.js"]) {
+  for (const path of ["/", "/label.js", "/play.js", "/sound.js"]) {
     const r = await call(s, tok(s, path));
     assert.doesNotMatch(r.body.toString(), /durationMs|9876|"startMs"\s*:\s*\d/, path);
   }
@@ -318,4 +320,168 @@ test("options_from_argv", () => {
   assert.throws(() => options(["--langs", "en,../x"], {}), /language/);
   assert.throws(() => options(["--langs", "en", "--token-file"], {}), /--token-file needs a value/, "a flag with no value is not ignored");
   assert.throws(() => options(["--langs", "en", "--token-file", "--port", "8737"], {}), /--token-file needs a value/, "nor does it eat the next flag");
+});
+
+/** play.js, run as the page runs it (a classic script that sets one global). */
+function playJs() {
+  const box = {};
+  box.globalThis = box;
+  runInNewContext(readFileSync(new URL("./speech-label/play.js", import.meta.url), "utf8"), box);
+  return box.SpeechLabelPlay;
+}
+
+test("play_span_is_an_exact_pcm_wav", () => {
+  const { wav } = playJs();
+  const rate = 16000;
+  const samples = Float32Array.from({ length: rate * 2 }, (_, i) => (i === 8000 ? 1 : i === 8001 ? -1 : i === 8002 ? 0.5 : i === 8003 ? 2 : 0));
+  const out = wav(samples, rate, 500, 1500);
+  const v = new DataView(out.buffer);
+  const tag = (at) => String.fromCharCode(...out.slice(at, at + 4));
+  assert.deepEqual([tag(0), tag(8), tag(12), tag(36)], ["RIFF", "WAVE", "fmt ", "data"]);
+  assert.equal(v.getUint32(4, true), out.length - 8);
+  assert.deepEqual([v.getUint16(20, true), v.getUint16(22, true), v.getUint32(24, true), v.getUint32(28, true), v.getUint16(32, true), v.getUint16(34, true)], [1, 1, rate, rate * 2, 2, 16], "16-bit mono PCM at the given rate");
+  assert.equal(v.getUint32(40, true), 2 * rate, "500–1500 ms is exactly 16000 samples");
+  assert.equal(out.length, 44 + 2 * rate);
+  // Sample 8000 (500 ms) is the span's first: full scale both ways, a half, a clipped overshoot.
+  assert.deepEqual([0, 1, 2, 3, 4].map((k) => v.getInt16(44 + 2 * k, true)), [32767, -32768, 16384, 32767, 0]);
+  assert.equal(wav(samples, rate, 1500, 9000).length, 44 + 2 * 8000, "clamped to the clip's end");
+  assert.equal(wav(samples, rate, -100, 0).length, 44, "nothing before the clip");
+  assert.equal(wav(samples, rate, 900, 800).length, 44, "a reversed span is empty, not an error");
+});
+
+test("space_plays_a_word_or_from_where_an_unmarked_one_starts", () => {
+  const play = playJs();
+  const spaceSpan = (...a) => [...play.spaceSpan(...a)]; // out of the script's realm
+  assert.deepEqual(spaceSpan({ startMs: 120, endMs: 480 }, [0, 9000]), [120, 480], "a marked word is played itself");
+  assert.deepEqual(spaceSpan({}, [480, 9000]), [480, 3480], "an unmarked word: 3 s from the end of the previous marked word");
+  assert.deepEqual(spaceSpan({}, [480, 1200]), [480, 1200], "never into the next marked word");
+  assert.deepEqual(spaceSpan({ skip: true, reason: "noise" }, [480, 1200]), [480, 1200], "a skipped word is unmarked here");
+});
+
+test("sound_line_says_what_the_player_does", () => {
+  const { soundText } = playJs();
+  assert.equal(soundText({ loaded: false }), "sound: no clip loaded");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "running" }), /^sound: ready \(9\.9 s\) · audio running · ▶ clip, or Space/);
+  assert.equal(soundText({ loaded: true, playing: true, durMs: 9876, audio: "running" }), "sound: playing (9.9 s) · audio running");
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "none" }), /audio starts on the first click or key press/);
+  assert.match(soundText({ loaded: true, playing: false, durMs: 9876, audio: "suspended" }), /audio suspended: click the page or press a key/);
+  assert.equal(soundText({ error: "could not decode the audio of c1 (EncodingError: bad)" }), "sound: could not decode the audio of c1 (EncodingError: bad)");
+});
+
+test("page_has_its_player_and_view_controls", async (t) => {
+  const s = await start(t);
+  const page = (await call(s, tok(s, "/"))).body.toString();
+  assert.match(page, /<button id="playclip"[^>]*>/, "a visible Play clip button");
+  assert.match(page, /<div id="sound">/, "a sound line that shows the output's state and errors");
+  assert.match(page, /<input type="checkbox" id="context" autocomplete="off">/, "context around a word, off by default");
+  assert.match(page, /<div id="scroller"[^>]*><div id="thumb">/, "a scrollbar under the picture");
+  const at = (f) => page.indexOf(`/${f}?token=${s.token}`);
+  assert.ok(at("play.js") !== -1 && at("play.js") < at("sound.js") && at("sound.js") < at("label.js"), "play.js, sound.js, then label.js");
+  for (const f of ["play.js", "sound.js"]) {
+    const r = await call(s, tok(s, `/${f}`));
+    assert.equal(r.status, 200, f);
+    assert.match(r.headers["content-type"], /^text\/javascript/);
+    assert.equal((await call(s, `/${f}`)).status, 403, `${f} needs the token`);
+  }
+  assert.match((await call(s, tok(s, "/"))).headers["content-security-policy"], /media-src 'self' blob:/, "the <audio> fallback's WAV blob may play");
+});
+
+test("wheel_deltas_are_normalised_to_pixels_on_the_time_axis", () => {
+  const { wheelPx } = playJs();
+  const W = 960; // the picture's width in CSS pixels
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: 100 }, W), 100, "a pixel wheel step as it is");
+  assert.equal(wheelPx({ deltaMode: 1, deltaX: 0, deltaY: 3 }, W), 48, "Firefox's line mode: 3 lines are 48 px, not 3");
+  assert.equal(wheelPx({ deltaMode: 2, deltaX: 0, deltaY: 1 }, W), W, "a page is the picture's width");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 40, deltaY: 4 }, W), 40, "a mostly horizontal swipe scrolls by its horizontal part");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: -2, deltaY: 30 }, W), 30, "a mostly vertical wheel scrolls along time too");
+  assert.equal(wheelPx({ deltaMode: 1, deltaX: 3, deltaY: 0, shiftKey: true }, W), 48, "Firefox's shift+wheel arrives as deltaX lines");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: -100, shiftKey: true }, W), -100, "Chromium's shift+wheel arrives as deltaY");
+  assert.equal(wheelPx({ deltaMode: 0, deltaX: 0, deltaY: 0 }, W), 0);
+});
+
+test("fallback_wav_leads_with_silence", () => {
+  const { wav } = playJs();
+  const rate = 16000;
+  const samples = Float32Array.from({ length: rate }, () => 0.5);
+  const out = wav(samples, rate, 0, 500, 250);
+  const v = new DataView(out.buffer);
+  const lead = 250 * 16, body = 500 * 16;
+  assert.equal(out.length, 44 + 2 * (lead + body), "250 ms of silence, then the span");
+  assert.equal(v.getUint32(4, true), out.length - 8, "RIFF size counts the lead-in");
+  assert.equal(v.getUint32(40, true), 2 * (lead + body), "and so does the data size");
+  assert.equal(v.getInt16(44 + 2 * (lead - 1), true), 0, "the lead-in is silent");
+  assert.equal(v.getInt16(44 + 2 * lead, true), 16384, "the span follows it");
+});
+
+const SOURCE = "mfa-3.4.4/english_mfa-v3.1.0";
+/** Writes Lane E's seed for `id`: `testdata/speech-gate/seeds/<lang>/<id>.json`. */
+function writeSeed(root, id, seed, lang = "en") {
+  const dir = join(root, "testdata/speech-gate/seeds", lang);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${id}.json`), JSON.stringify(seed));
+}
+const seedC1 = { clip: "c1", source: SOURCE, words: [{ text: "one", startMs: 100, endMs: 300 }, { text: "two" }, { text: "three", startMs: 400, endMs: 650 }] };
+const clipOf = async (s, id) => JSON.parse((await call(s, tok(s, `/api/clip/${id}`))).body.toString());
+
+test("a_clip_not_saved_yet_comes_with_its_seed", async (t) => {
+  const s = await start(t);
+  writeSeed(s.root, "c1", seedC1);
+  const c = await clipOf(s, "c1");
+  assert.equal(c.saved, undefined);
+  assert.deepEqual(c.seed, { source: SOURCE, words: [{ startMs: 100, endMs: 300 }, {}, { startMs: 400, endMs: 650 }] }, "the seed's marks; a word MFA did not align has none");
+  assert.equal((await clipOf(s, "c2")).seed, undefined, "no seed file, no seed");
+});
+
+test("a_saved_label_records_its_seed_and_hides_it_after", async (t) => {
+  const s = await start(t);
+  writeSeed(s.root, "c1", seedC1);
+  const words = [{ text: "one", startMs: 110, endMs: 300 }, { text: "two", startMs: 300, endMs: 390 }, { text: "three", startMs: 400, endMs: 640 }];
+  assert.equal((await post(s, "c1", words, {}, { seed: "whisper/large" })).status, 400, "a seed not from MFA is refused");
+  assert.equal((await post(s, "c1", words, {}, { seed: SOURCE })).status, 200);
+  const out = join(s.root, "testdata/speech-gate/labels/en/c1.json");
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).seed, SOURCE, "the label says which seed it started from");
+  const c = await clipOf(s, "c1");
+  assert.equal(c.seed, undefined, "a saved clip reopens with the owner's own times, never the seed's");
+  assert.equal(c.savedSeed, SOURCE);
+  assert.deepEqual(c.saved, words);
+  // Re-saved after reopening: it still started from that seed, even once the seed file is gone.
+  rmSync(join(s.root, "testdata/speech-gate/seeds"), { recursive: true });
+  assert.equal((await post(s, "c1", words, {}, { seed: SOURCE })).status, 200);
+  assert.equal(JSON.parse(readFileSync(out, "utf8")).seed, SOURCE);
+  for (const other of [null, "mfa-3.4.4/other_model-v1.0.0"]) assert.equal((await post(s, "c1", words, {}, { seed: other })).status, 400, `a re-save keeps the saved seed, not ${other}`);
+  // A draft that started from a seed stays saveable after the seed file was re-made or removed.
+  const c2 = [{ text: "four", startMs: 0, endMs: 10 }, { text: "five", startMs: 10, endMs: 20 }];
+  assert.equal((await post(s, "c2", c2, {}, { seed: "mfa-3.4.3/english_us_arpa-v3.0.0" })).status, 200);
+  assert.equal(JSON.parse(readFileSync(join(s.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, "mfa-3.4.3/english_us_arpa-v3.0.0");
+  // Without a seed the label says null.
+  const s2 = await start(t);
+  assert.equal((await post(s2, "c2", c2)).status, 200);
+  assert.equal(JSON.parse(readFileSync(join(s2.root, "testdata/speech-gate/labels/en/c2.json"), "utf8")).seed, null);
+});
+
+test("a_bad_seed_is_not_served", async (t) => {
+  const s = await start(t);
+  const bad = {
+    "another clip": { ...seedC1, clip: "c2" },
+    "no mfa source": { ...seedC1, source: "whisper/large" },
+    "a word short": { ...seedC1, words: seedC1.words.slice(0, 2) },
+    "other words": { ...seedC1, words: [{ text: "one" }, { text: "TOO" }, { text: "three" }] },
+    "overlapping": { ...seedC1, words: [{ text: "one", startMs: 100, endMs: 300 }, { text: "two", startMs: 200, endMs: 350 }, { text: "three" }] },
+    "past the clip": { ...seedC1, words: [{ text: "one" }, { text: "two" }, { text: "three", startMs: 9000, endMs: 9999 }] },
+    "fractional ms": { ...seedC1, words: [{ text: "one", startMs: 1.5, endMs: 30 }, { text: "two" }, { text: "three" }] },
+  };
+  for (const [why, seed] of Object.entries(bad)) {
+    writeSeed(s.root, "c1", seed);
+    assert.equal((await clipOf(s, "c1")).seed, undefined, why);
+  }
+  writeFileSync(join(s.root, "testdata/speech-gate/seeds/en/c1.json"), "{ not json");
+  assert.equal((await clipOf(s, "c1")).seed, undefined, "not JSON");
+});
+
+test("page_shows_a_prefill_and_sends_its_seed", async (t) => {
+  const s = await start(t);
+  const page = (await call(s, tok(s, "/"))).body.toString();
+  assert.match(page, /<div id="prefill" hidden>/, "a line that says the marks are pre-filled");
+  const js = (await call(s, tok(s, "/label.js"))).body.toString();
+  assert.match(js, /seed: clip\.seed/, "a save sends the seed the marks started from");
 });

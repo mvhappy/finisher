@@ -21,6 +21,9 @@ function setup() {
     "scripts/land-rust-tests.mjs": here("land-rust-tests.mjs"),
     "scripts/land-vitest.mjs": here("land-vitest.mjs"),
     "scripts/land-nextest.mjs": here("land-nextest.mjs"),
+    "scripts/land-blame.mjs": here("land-blame.mjs"),
+    "scripts/land-plan.mjs": here("land-plan.mjs"),
+    "scripts/land-refs.mjs": here("land-refs.mjs"),
     "crates/fin-a/Cargo.toml": "[package]\nname = \"fin-a\"\n",
     "crates/fin-a/tests/t.rs": "",
   });
@@ -400,3 +403,39 @@ const missingHere = (dir) => {
     return true;
   }
 };
+
+/** The check's failure summary ($LAND_FAILURES_OUT) after a run of `steps`. */
+function failuresAfter(s, steps, env = {}) {
+  const out = join(fixtureRoot({}), "failures.json");
+  writeFileSync(out, "stale");
+  const r = check(s, steps, { LAND_FAILURES_OUT: out, ...env });
+  return { r, f: JSON.parse(readFileSync(out, "utf8")) };
+}
+
+test("LAND_FAILURES_OUT: empty on a pass, written over a stale one", { skip: SKIP }, () => {
+  const s = setup();
+  const { r, f } = failuresAfter(s, [["gates", "-", "true"]]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(f, { steps: [], rustCrates: [], vitestFiles: [], other: false });
+});
+
+test("LAND_FAILURES_OUT names the crates whose tests still failed after the rerun, not the flaky ones", { skip: SKIP }, () => {
+  const s = setup();
+  testsList(s.root, s.target, [["t", binary(s.target, "broken", 5, s.log)]]);
+  const { r, f } = failuresAfter(s, [RUST]);
+  assert.equal(r.status, 1);
+  assert.deepEqual(f, { steps: ["rust tests"], rustCrates: ["fin-a"], vitestFiles: [], other: false });
+  const t = setup();
+  testsList(t.root, t.target, [["t", binary(t.target, "flaky", 1, t.log)]]);
+  const ok = failuresAfter(t, [RUST, ["gates", "-", "exit 1"]]);
+  assert.equal(ok.r.status, 1);
+  assert.deepEqual(ok.f, { steps: ["gates"], rustCrates: [], vitestFiles: [], other: true }, "the flaky binary passed on its rerun: only the gate counts");
+});
+
+test("LAND_FAILURES_OUT names the vitest files that failed twice", { skip: SKIP }, () => {
+  const s = setup();
+  const [step, env] = fakeVitest(s, [failedA, { report: [[A, [[BIND, "failed"]]]], exit: 1 }]);
+  const { r, f } = failuresAfter(s, [step], env);
+  assert.equal(r.status, 1);
+  assert.deepEqual(f, { steps: ["vitest"], rustCrates: [], vitestFiles: [A], other: false });
+});

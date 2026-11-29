@@ -72,10 +72,12 @@ A skipped word has no times. Skipped words are left out of the hit rate and repo
 - **Mark the current word:** drag across it on the picture.
 - **Move an edge:** drag an edge of the current word. Edges stop at the neighbouring words. Click inside another marked word to make it current.
 - **Nudge by 5 ms:** <kbd>[</kbd> <kbd>]</kbd> move the start, <kbd>{</kbd> <kbd>}</kbd> move the end.
-- **Play:** <kbd>Space</kbd> plays the word, <kbd>G</kbd> the gap before it, <kbd>V</kbd> everything in view, <kbd>Esc</kbd> stops.
-- **Zoom:** <kbd>+</kbd> <kbd>−</kbd> or Ctrl+wheel. **Scroll:** the wheel. <kbd>F</kbd> fits the view to the word.
+- **Play:** <kbd>Space</kbd> or a click on a marked word plays exactly its marks, after a quarter second of silence that lets headphones wake; <kbd>C</kbd> (or **context**) adds 150 ms before and after until the page is reloaded. A word not marked yet plays 3 s from where it can start. <kbd>P</kbd> or **▶ clip** plays the whole clip, <kbd>G</kbd> the gap before the word, <kbd>V</kbd> everything in view, <kbd>Esc</kbd> stops. Sound starts with your first click or key press on the page and stays on while it is open; the line under the words says `audio running` then. If it shows an error, say what it says. On an iPhone or iPad the silent switch does not mute it.
+- **Scroll:** the wheel, a trackpad swipe, Shift+wheel, or the bar under the picture.
+- **Zoom:** <kbd>+</kbd> <kbd>−</kbd>, Ctrl+wheel or a pinch. <kbd>F</kbd> fits the view to the word.
 - **Other keys:** <kbd>S</kbd> skips the word (with the reason chosen beside it), <kbd>Backspace</kbd> clears it, <kbd>Ctrl+Z</kbd> undoes, <kbd>←</kbd> <kbd>→</kbd> go to the previous or next word.
 - **Save:** <kbd>Ctrl+S</kbd> saves the clip. Every word must be marked or skipped first.
+- **Pre-filled marks:** a clip you have not saved yet may open with marks from a forced aligner (MFA, committed as `testdata/speech-gate/seeds/<lang>/<clip>.json` with `source: "mfa-<version>/<model>-v<model version>"`). A line above the picture then says `pre-filled from …`. They are a guess: play and fix every word, mark the ones the aligner left out, then save. Your draft and your saved labels always win over a seed, and the saved label records the seed it started from (`seed`, or `null`).
 
 The save is checked against the label schema: one entry per reference word, in order, with no overlap, inside the clip. A refused save says why.
 

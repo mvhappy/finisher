@@ -1,0 +1,24 @@
+# Gitea Actions (not GitHub): while .gitea/workflows/ exists, Gitea runs only the workflows in it and
+# ignores .github/workflows/ (GitHub's CI, which assumes GitHub-hosted images). This probe proves a
+# self-hosted runner (gitea/runner, host mode) picks up jobs by its labels, before the merge-queue
+# workflow (merge_group -> scripts/land-check.sh) is added. Manual or on a push to the probe branch only.
+name: runner-probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [gitea-actions-probe]
+jobs:
+  probe:
+    strategy:
+      matrix:
+        host: [pcw, t3code, w1, w2]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    steps:
+      - name: Who runs this
+        run: |
+          echo "runner host: $(hostname)"
+          uname -srm
+          nproc
+          df -h "$HOME" | tail -1
+          command -v git node cargo pnpm || true
