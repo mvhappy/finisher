@@ -21,4 +21,6 @@ grants the cold worker's capability TRAVERSE on the job dir, not inherited.
 - None.
 
 ## Last verification
-- (filled at commit)
+- 2026-11-29 (Linux): cargo test -p fin-shm -p fin-sandbox 274 passed; clippy -D warnings
+  (linux and x86_64-pc-windows-msvc, CARGO_FEATURE_PURE=1 for blake3's C build); fmt clean;
+  finisherd tsc + acl-broker grantTable vitest pass; gates 60/60. Windows run: not yet.
