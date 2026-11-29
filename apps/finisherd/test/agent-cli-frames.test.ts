@@ -122,7 +122,7 @@ describe("Claude Code: launch with frames withheld or sent", () => {
   const PROBE: ProbeResult = { version: "2.1.321", permissionPath: "stdio", tools: [], models: [], capabilities: [] };
   const TMP: Record<Os, string> = { linux: `/srv/data/agents/${SID}/tmp`, darwin: `/Users/x/data/agents/${SID}/tmp`, win32: `C:\\data\\agents\\${SID}\\tmp` };
   const spec = (os: Os): SessionSpec => ({ sessionId: SID, projectId: "P1", model: "default", role: "editor", mode: "draft", system: PROMPT, cwd: CWD[os], env: { TMPDIR: TMP[os] }, providerRef: null, tools: EDITOR });
-  const plan = (os: Os, c: Partial<LaunchContext> = {}) => launchPlan(session, spec(os), PROBE, os, { binary: "/opt/claude", remainingMoneyMicros: null, planSignIn: true, ...c });
+  const plan = (os: Os, c: Partial<LaunchContext> = {}) => launchPlan(session, spec(os), PROBE, os, { binary: "/opt/claude", cliTmp: "/t/fin-cli-ab/S", remainingMoneyMicros: null, planSignIn: true, ...c });
   const body = (p: ReturnType<typeof plan>, name: string) => p.files.find((f) => f.path.endsWith(name))!.body;
   const permissions = (p: ReturnType<typeof plan>) => (JSON.parse(body(p, "claude.json")) as { permissions: Record<string, unknown> }).permissions;
   const withheld = (os: Os): Partial<LaunchContext> => ({ framesWithheld: { workspaces: [CWD[os]] } });

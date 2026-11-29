@@ -1,0 +1,219 @@
+{
+  "rows": {
+    "whatItIs": "What it is",
+    "verifiedBy": "Verified by",
+    "installedBy": "Installed and updated by",
+    "thirdPartyCode": "`thirdPartyCode` warning",
+    "removable": "Removable",
+    "publisherScopes": "Publisher scopes",
+    "diagnostics": "Named in diagnostics",
+    "licence": "Licence refusals",
+    "modelOrigins": "Model download origins",
+    "agentVisible": "Visible to `agent` and `mcp` principals",
+    "egressDefault": "Default agent rule for plugins that can send data out",
+    "shortName": "A short name without an alias",
+    "fallback": "Fallback when a capability has several providers and no default is set",
+    "keyChords": "Key chords"
+  },
+  "entries": [
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 1,
+      "row": "whatItIs",
+      "why": "the display a person is shown: the registry, else the source's name"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 2,
+      "row": "whatItIs",
+      "why": "a developer plugin has no store folder and lives one run"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "taint",
+      "sites": 2,
+      "row": "whatItIs",
+      "why": "ofRow and ofPlan call the display helper above"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 2,
+      "row": "verifiedBy",
+      "why": "compiled-in hashes for bundled, a pinned root for registry"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "verifiedBy",
+      "why": "the bundled plugins' integrity checks plugin.list carries"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 3,
+      "row": "installedBy",
+      "why": "the app installs its own, registries update theirs, the app restores missing files"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "installedBy",
+      "why": "whether the app restores a plugin's files at start"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 2,
+      "row": "removable",
+      "why": "bundled is disable-only, dev is gone at server stop"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P4",
+      "sites": 1,
+      "row": "publisherScopes",
+      "why": "the @dev scope developer mode loads"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "taint",
+      "sites": 1,
+      "row": "publisherScopes",
+      "why": "devId reads the @dev scope above"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 1,
+      "row": "publisherScopes",
+      "why": "a bundled id held by another source"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 1,
+      "row": "diagnostics",
+      "why": "bundled plugins are named in the clear"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "diagnostics",
+      "why": "the plugin log's own answer, from its deps"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 1,
+      "row": "agentVisible",
+      "why": "a developer plugin is never visible to agents"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 1,
+      "row": "egressDefault",
+      "why": "the unasked tick is never offered for a developer plugin"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 1,
+      "row": "shortName",
+      "why": "the analyzer row's flag, computed once from its installed row"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "shortName",
+      "why": "a bare analyzer name reaches a bundled plugin's only"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "fallback",
+      "why": "the unnamed analyzer choice falls back to the bundled provider"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/rpc.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "verifiedBy",
+      "why": "plugin.list reports the bundled plugins' integrity status"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/store-sync.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "installedBy",
+      "why": "the reconcile option that defers or limits the store check to what the app restores"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/lifecycle.ts",
+      "rule": "standIn",
+      "sites": 1,
+      "row": "verifiedBy",
+      "why": "a registry root is recorded only for an install from a registry"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/plans.ts",
+      "rule": "standIn",
+      "sites": 1,
+      "row": "verifiedBy",
+      "why": "an update re-checks the root its registry install was verified under"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/tables.ts",
+      "rule": "standIn",
+      "sites": 1,
+      "row": "verifiedBy",
+      "why": "only a registry install has a root to match"
+    },
+    {
+      "path": "apps/finisherd/src/analysis/test-hooks.ts",
+      "rule": "P5",
+      "sites": 1,
+      "row": "debt",
+      "closes": "8C Task 25",
+      "why": "the speech language test hook names the bundled speech plugin (test-hooks builds only, check-test-hooks.mjs)"
+    },
+    {
+      "path": "apps/finisherd/src/analysis/test-hooks.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "debt",
+      "closes": "8C Task 25",
+      "why": "the same hook widens only the bundled speech analyzer"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/bundled-packs.ts",
+      "rule": "P5",
+      "sites": 1,
+      "row": "debt",
+      "closes": "P0 Task 11",
+      "why": "the one place host code names @finisher/agents until the pack replaces agent/roles/*.json (8J Decision 7)"
+    },
+    {
+      "path": "apps/finisherd/src/control/migrations/reviews/0005.ts",
+      "rule": "P5",
+      "sites": 1,
+      "row": "shortName",
+      "why": "a frozen migration qualifies stored bare role names with the bundled pack's id (fc §4.4: what is written down is the qualified id); its text cannot change"
+    },
+    {
+      "path": "apps/finisherd/src/control/migrations/reviews/0005.ts",
+      "rule": "taint",
+      "sites": 1,
+      "row": "shortName",
+      "why": "the same migration's use of its pack constant"
+    }
+  ]
+}

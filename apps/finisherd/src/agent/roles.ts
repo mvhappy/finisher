@@ -39,7 +39,7 @@ import { canonicalSha256 } from "@finisher/fin-node";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
 import { DEFAULT_RULE_PREFIX } from "./default-rules.ts";
-import { BUNDLED_AGENTS_PACK } from "../plugins/bundled-packs.ts";
+import { bundledAgentsPack } from "../plugins/bundled-packs.ts";
 import { NEVER_SESSION_SCOPES } from "./credentials.ts";
 import { roleCostOverReason, unknownWhereOf } from "./rules-unknown-where.ts";
 
@@ -161,7 +161,7 @@ function decodeRole(raw: unknown, file: string, pack: string, sha256: string): R
 }
 
 /** The roles in `dir` (the bundled `roles/` by default), by name; their ids are `<pack>:<name>`. */
-export function loadRoles(dir: URL = new URL("./roles/", import.meta.url), pack: string = BUNDLED_AGENTS_PACK): ReadonlyMap<string, Role> {
+export function loadRoles(dir: URL = new URL("./roles/", import.meta.url), pack: string = bundledAgentsPack()): ReadonlyMap<string, Role> {
   // A qualified id is `@publisher/name:<local>` (§4.4); any local name fits after a valid pack.
   if (!ROLE_ID_PATTERN.test(`${pack}:x`) || !pack.startsWith("@")) invalid("", "pack", `${JSON.stringify(pack)} is not a pack id (@publisher/name)`);
   const roles = new Map<string, Role>();

@@ -25,6 +25,7 @@
 import { pluginRecordsOf } from "../agent-access.ts";
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
 import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
+import { diagnostics } from "../provenance.ts";
 import { Effect, Fiber } from "effect";
 import type { CredentialChange } from "../../auth/credentials.ts";
 import type { DeviceEvent } from "../../auth/devices.ts";
@@ -222,7 +223,7 @@ export function makePluginHost(d: PluginHostDeps) {
   const pluginLog = makePluginLog({
     write: serverLog,
     clock,
-    bundled: (id) => d.tables.installedFull(id)?.source === "bundled",
+    bundled: (id) => diagnostics.inClear(d.tables.installedFull(id)),
     dropped: (plugin, what) => stats.dropped(plugin, what),
   });
   // Refusals go to the server log under the plugin's keyed id, scrubbed (never to the journal).

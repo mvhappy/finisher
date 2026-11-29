@@ -1,5 +1,6 @@
 target/
-node_modules/
+# No slash: land submit's presubmit links node_modules into its temp worktree.
+node_modules
 dist/
 packages/preview/dist/
 out/

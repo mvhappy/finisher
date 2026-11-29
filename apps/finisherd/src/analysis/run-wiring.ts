@@ -33,6 +33,7 @@ import { ANALYSIS_FEED } from "./recipe.ts";
 import { makeAnalysisRun } from "./run.ts";
 import { makeAnalysisRunLibrary } from "./run-library.ts";
 import type { AnalysisJournal } from "./journal.ts";
+import { shortName } from "../plugins/provenance.ts";
 
 /** Every enabled analyzer of this server (8C knows no per-project enablement: 8I narrows it in `analyzersFor`). */
 export function analyzerSourceOf(d: { readonly serverData: string; readonly tables: Pick<PluginTables, "installed" | "installedFull" | "grants"> }): AnalyzerSource {
@@ -47,7 +48,7 @@ export function analyzerSourceOf(d: { readonly serverData: string; readonly tabl
       const models = new Map((manifest?.models ?? []).map((m) => [m.id, m]));
       for (const a of analyzers) {
         const named = (a.models ?? []).map((id) => models.get(id)).filter((m): m is ModelRef => m !== undefined);
-        rows.push({ id: qualifiedAnalyzer(r.id, a.id), plugin: { id: r.id, version: r.version, source: r.source, bundled: r.source === "bundled" }, grants, contribution: a, models: named });
+        rows.push({ id: qualifiedAnalyzer(r.id, a.id), plugin: { id: r.id, version: r.version, source: r.source, bundled: shortName.flag(r) }, grants, contribution: a, models: named });
       }
     }
     return rows;

@@ -330,6 +330,10 @@
           },
           "type": "array"
         },
+        "cliTmp": {
+          "description": "Claude Code's CLI temporary directory (`CLAUDE_CODE_TMPDIR`, #189, judge decision\n2026-11-29): `<OS temp>/fin-cli-<hash of server data>/<sessionId>`, outside server data, read\nand written by the session; nothing else of its parent. Absolute, never in a denied path.",
+          "type": "string"
+        },
         "fin": {
           "$ref": "#/$defs/FinEndpoint"
         },

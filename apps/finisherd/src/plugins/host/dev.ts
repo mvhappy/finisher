@@ -29,12 +29,9 @@ import { canonical } from "../plans.ts";
 import { devAgentsUnasked } from "../agent-access.ts";
 import { commandNamesOf } from "../command-names.ts";
 import type { PluginTables } from "../tables.ts";
+import { publisherScopes, removable, whatItIs } from "../provenance.ts";
 import { LEGACY_DATA, PLUGIN_DATA } from "./plugin-data.ts";
 
-/** The publisher every developer plugin has. */
-export const DEV_PUBLISHER = "@dev/";
-/** A developer plugin's `treeHash`: it is never hashed. */
-export const DEV_TREE_HASH = "dev";
 /** Who approved a developer plugin's grants: the person at the console that started the server. */
 export const DEV_GRANTED_BY = "console:console";
 const DEV_PRINCIPAL = { kind: "console", id: "console" } as const;
@@ -135,7 +132,7 @@ export async function loadDevPlugin(dir: string, serverData: string, status: San
   }
   const manifest = report.manifest;
   const id = String(manifest.id);
-  if (!id.startsWith(DEV_PUBLISHER)) {
+  if (!publisherScopes.devId(id)) {
     throw finError("PLUGIN_MANIFEST_INVALID", `developer mode loads @dev/<name> plugins, not ${id}`, { path: "/id", reason: "devPublisherRequired", id }, "Give the manifest the id @dev/<name> while you develop it.");
   }
   if (manifest.kind !== "code") {
@@ -157,7 +154,7 @@ export function devUnconfined(status: SandboxStatus = currentSandboxStatus()): S
 export function clearDevPlugins(tables: PluginTables): string[] {
   const ids = tables
     .installed()
-    .filter((r) => r.source === "dev")
+    .filter((r) => removable.goneAtStop(r))
     .map((r) => r.id);
   if (ids.length > 0) tables.store.tx(() => ids.forEach((id) => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id))));
   for (const id of ids) commandNamesOf(tables.store).dropDev(id);
@@ -172,7 +169,7 @@ export function installDevPlugin(tables: PluginTables, dev: DevPlugin, at: numbe
     tables.deletePlugin(id);
     // Agents are asked before calling a developer plugin that can send data out (8J Task 2).
     const agentsUnasked = devAgentsUnasked(manifest.permissions ?? []);
-    tables.addPlugin({ id, version: manifest.version, source: "dev", treeHash: DEV_TREE_HASH, dir: dev.dir, kind: "code", enabled: true, state: "active", agentsUnasked, installedBy: DEV_GRANTED_BY, installedAt: at });
+    tables.addPlugin({ id, version: manifest.version, source: whatItIs.dev, treeHash: whatItIs.devTreeHash, dir: dev.dir, kind: "code", enabled: true, state: "active", agentsUnasked, installedBy: DEV_GRANTED_BY, installedAt: at });
     tables.setGrants(id, manifest.version, (manifest.permissions ?? []).map(canonical), DEV_GRANTED_BY, at);
   });
   // Its command names are its manifest's own, never recorded (#550).
@@ -197,7 +194,7 @@ export const devPluginForRun = (tables: PluginTables, dev: ApprovedDevPlugin | u
         const id = String(fresh.manifest.id);
         const permissions = (fresh.manifest.permissions ?? []).length;
         // Audited as the console's install and grant, like an approved plan's (`plugins/rpc.ts`).
-        const base = { pluginId: id, version: fresh.manifest.version, source: "dev" };
+        const base = { pluginId: id, version: fresh.manifest.version, source: whatItIs.dev };
         audit?.append({ kind: "plugin.install", principal: DEV_PRINCIPAL, outcome: "ok", details: { ...base, permissionsAdded: permissions } });
         if (permissions > 0) audit?.append({ kind: "plugin.grant", principal: DEV_PRINCIPAL, outcome: "ok", details: { ...base, permissionsAdded: permissions } });
         log(`finisherd: developer plugin ${safe(id)} ${safe(fresh.manifest.version)} is served from ${safe(fresh.dir)} for this run only; agents and MCP clients cannot reach it`);
