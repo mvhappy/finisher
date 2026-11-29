@@ -2,7 +2,7 @@
 // (`fallback/server-frames.ts`), against a fake RPC and a fake surface.
 import { describe, expect, it } from "vitest";
 import { chooseProvider, type DrawRequest, type LayerAvailability, PROVIDER_ORDER, skipsFor } from "../src/provider.ts";
-import { frameTime, ServerFrames, type ServerFramesRpc } from "../src/fallback/server-frames.ts";
+import { frameTime, ServerFrames, type ServerFramesRpc, WAIT_MS } from "../src/fallback/server-frames.ts";
 import type { CapTarget } from "../src/session/cap-urls.ts";
 import { NoticeLog } from "../src/notices.ts";
 import { finErr } from "./support/fake-rpc.ts";
@@ -179,15 +179,30 @@ describe("server frames", () => {
     const rpc = new FakeFramesRpc();
     const surface = new FakeSurface();
     const p = serverFrames(rpc, surface);
-    await p.draw(req("1", 30, { playing: true }));
-    // Eight times from the frame on, ceil(30 / 8) = 4 frames apart (about one second ahead).
-    expect(rpc.calls[0]!.at).toEqual(["1", "17/15", "19/15", "7/5", "23/15", "5/3", "9/5", "29/15"]);
-    const later = await p.draw(req("17/15", 34, { playing: true }));
-    expect(later).toMatchObject({ time: "17/15", stale: false });
-    expect(rpc.calls).toHaveLength(1);
-    // A frame between two asked ones shows the latest one at or before it (stale).
-    const between = await p.draw(req("7/6", 35, { playing: true }));
-    expect(between).toMatchObject({ frame: 34, stale: true });
+    expect(await p.draw(req("1", 30, { playing: true }))).toMatchObject({ time: "1", stale: false });
+    // Eight consecutive frames from the frame on (6F Task 24: every frame, not every 4th) ...
+    expect(rpc.calls[0]!.at).toEqual(["1", "31/30", "16/15", "11/10", "17/15", "7/6", "6/5", "37/30"]);
+    // ... and the next eight asked at once, so a batch stays ahead of the playhead.
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rpc.calls[1]!.at).toEqual(["19/15", "13/10", "4/3", "41/30", "7/5", "43/30", "22/15", "3/2"]);
+    const later = await p.draw(req("7/6", 35, { playing: true }));
+    expect(later).toMatchObject({ time: "7/6", stale: false });
+    expect(rpc.calls).toHaveLength(2);
+    // Past what is held, its batch in flight and slow: after the bounded wait, the latest held
+    // frame before it is shown (stale), never a wait on the server.
+    let open!: () => void;
+    rpc.gate = new Promise((r) => (open = r));
+    const t0 = performance.now();
+    const past = await p.draw(req("5/3", 50, { playing: true }));
+    expect(past).toMatchObject({ frame: 45, stale: true });
+    // (A guard against a wait on the gated server, generous for a loaded host.)
+    expect(performance.now() - t0).toBeLessThan(WAIT_MS + 2000);
+    expect(rpc.calls.at(-1)!.at[0]).toBe("5/3");
+    open();
+    rpc.gate = undefined;
+    await new Promise((r) => setTimeout(r, 0));
+    // Once it lands it is held: drawn at once.
+    expect(await p.draw(req("5/3", 50, { playing: true }))).toMatchObject({ time: "5/3", stale: false });
   });
 
   it("an_evicted_image_is_closed_only_after_its_show", async () => {
@@ -205,9 +220,9 @@ describe("server frames", () => {
     const shown: Array<{ file: string; closedAtShow: boolean }> = [];
     const surface = { width: 640, height: 360, show: (img: unknown) => void shown.push({ file: (img as { file: string }).file, closedAtShow: (img as { closed: boolean }).closed }) };
     const p = new ServerFrames({ rpc: new FakeFramesRpc(), bytes: bytesOf(), projectId: "p1", branch: "main", timeline: "tl1", fps: "30", surface, decode });
-    // Sixteen frames answered: 0, 4, …, 60 (two batches of eight).
-    await p.draw(req("0", 0, { playing: true }));
-    await p.draw(req("16/15", 32, { playing: true }));
+    // Frames 1–64 answered (eight batches of eight consecutive frames), drawn at odd frames only,
+    // so none of the frames below is decoded yet.
+    for (let k = 1; k < 64; k += 8) await p.draw(req(frameTime(k, "30"), k, { playing: true }));
     await new Promise((r) => setTimeout(r, 0));
     gated = true;
     // Frame 4's show waits on its decode while thirteen more shows push it out of the kept images.
@@ -256,15 +271,17 @@ describe("server frames", () => {
     const surface = new FakeSurface();
     const p = serverFrames(rpc, surface);
     await p.draw(req("1", 30, { playing: true, state: 1, planJson: "a@1" }));
-    expect(rpc.calls).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 0));
+    // The draw's batch and the next one ahead of it (frames 30–45).
+    expect(rpc.calls).toHaveLength(2);
     // The same state: an ahead frame is shown without a call (also paused).
     await p.draw(req("17/15", 34, { state: 1, planJson: "a@17/15" }));
-    expect(rpc.calls).toHaveLength(1);
+    expect(rpc.calls).toHaveLength(2);
     // A new state (an edit), a paused seek to another ahead frame: asked again.
     const d = await p.draw(req("19/15", 38, { state: 2, planJson: "b@19/15" }));
     expect(d).toMatchObject({ time: "19/15", stale: false });
-    expect(rpc.calls).toHaveLength(2);
-    expect(rpc.calls[1]!.at).toEqual(["19/15"]);
+    expect(rpc.calls).toHaveLength(3);
+    expect(rpc.calls[2]!.at).toEqual(["19/15"]);
   });
 
   it("an_ask_in_flight_across_a_new_state_restores_nothing_stale", async () => {
