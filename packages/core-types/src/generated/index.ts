@@ -3817,6 +3817,12 @@ export interface AgentInput {
    * `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
    */
   cliHome?: string[];
+  /**
+   * Claude Code's CLI temporary directory (`CLAUDE_CODE_TMPDIR`, #189, judge decision
+   * 2026-11-29): `<OS temp>/fin-cli-<hash of server data>/<sessionId>`, outside server data, read
+   * and written by the session; nothing else of its parent. Absolute, never in a denied path.
+   */
+  cliTmp?: string;
   fin?: FinEndpoint;
   /**
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
