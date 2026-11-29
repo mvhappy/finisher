@@ -45,14 +45,35 @@ echo "trailing noise"
   return sh;
 }
 
+/** `/proc/<pid>/stat`'s state letter and parent pid (Linux), else `undefined`. */
+function procState(pid: number): { state: string; ppid: number } | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const [state = "", ppid = "0"] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return { state, ppid: Number(ppid) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `pid` still runs. A zombie has exited: only its reaping is left, and an orphan goes to
+ * the nearest subreaper ancestor (a full land-check run has one that reaps late or never), where
+ * `kill(pid, 0)` still answers. So on Linux a zombie counts as gone.
+ */
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     return false;
   }
+  if (process.platform !== "linux") return true;
+  const s = procState(pid);
+  return s !== undefined && s.state !== "Z" && s.state !== "X";
 }
+
+/** What a failed death wait reports: the process's state and parent. */
+const why = (pid: number, kind: string) => `${kind}: pid ${pid} ${JSON.stringify(procState(pid) ?? "gone")}`;
 
 /** Absolute latency budgets hold only on a quiet machine (`FIN_STRICT_TIMING=1`, the repository pattern). */
 const STRICT = process.env.FIN_STRICT_TIMING === "1";
@@ -92,7 +113,7 @@ describe.skipIf(WIN)("the login PATH", () => {
     expect(await resolveLoginPath({ parent, interactiveMs: 800 })).toBe("/opt/login/bin:/usr/bin:/bin");
     expect(Date.now() - t0).toBeLessThan(5_000);
     const pid = Number(readFileSync(join(tmp, "interactive.pid"), "utf8"));
-    expect(await gone(pid)).toBe(true);
+    expect(await gone(pid), why(pid, "shell")).toBe(true);
   });
 
   test("no_answer_leaves_finisherds_own_path", async () => {
@@ -102,7 +123,7 @@ describe.skipIf(WIN)("the login PATH", () => {
       const f = join(tmp, `${kind}.pid`);
       if (!existsSync(f)) continue;
       const pid = Number(readFileSync(f, "utf8"));
-      expect(await gone(pid), kind).toBe(true);
+      expect(await gone(pid), why(pid, kind)).toBe(true);
     }
     // A shell that does not exist: the account's own shell is asked instead (`loginShell`).
     expect(loginShell({ SHELL: join(tmp, "missing") })).toBe(userInfo().shell ?? "/bin/sh");
@@ -127,7 +148,7 @@ describe.skipIf(WIN)("the login PATH", () => {
     const parent = { SHELL: fakeShell("dash", [], `sleep 300 & echo $! > "${tmp}/grandchild.pid"`), PATH: "/usr/bin:/bin" };
     expect(await resolveLoginPath({ parent })).toBe("/opt/login/bin:/usr/bin:/bin");
     const pid = Number(readFileSync(join(tmp, "grandchild.pid"), "utf8"));
-    expect(await gone(pid)).toBe(true);
+    expect(await gone(pid), why(pid, "shell")).toBe(true);
   });
 
   test("a_shell_that_exits_without_the_markers_answers_nothing_at_once", async () => {
@@ -316,7 +337,7 @@ describe("a failed read", () => {
     expect(Date.now() - t0).toBeLessThan(STRICT ? 1_000 : 9_000);
     for (const kind of ["interactive", "login"]) {
       const pid = Number(readFileSync(join(tmp, `${kind}.pid`), "utf8"));
-      expect(await gone(pid), kind).toBe(true);
+      expect(await gone(pid), why(pid, kind)).toBe(true);
     }
     // Closed: no further read starts.
     expect(await get()).toBeUndefined();
@@ -342,7 +363,7 @@ describe("a failed read", () => {
       if (!existsSync(f)) continue;
       const pid = Number(readFileSync(f, "utf8"));
       // Killed as the child exits, then reaped by whoever inherits it: a wait, not a single look.
-      expect(await gone(pid), kind).toBe(true);
+      expect(await gone(pid), why(pid, kind)).toBe(true);
     }
   });
 
