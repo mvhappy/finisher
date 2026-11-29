@@ -199,8 +199,8 @@ describe("old servers and the store", () => {
       { ruleId: "new", rootBinding: "b" },
       { ruleId: "old", rootBinding: null },
     ]);
-    // Additive, so 0020 left readers from 15; agent 0022 (8J Task 5) raised them to 22.
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ minReaderVersion: 22 });
+    // Additive, so 0020 left readers from 15; agent 0022 (8J Task 5) raised them to 22, agent 0023 (8J Task 4) to 23.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ minReaderVersion: 23 });
     expect(CONTROL_CHAINS.get("agent")!.formatVersion).toBeGreaterThanOrEqual(20);
     db.close();
   });
