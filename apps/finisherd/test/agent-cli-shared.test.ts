@@ -296,17 +296,20 @@ const SAVED_ENV = { CODEX_HOME: process.env.CODEX_HOME, FIN_RESOURCES_DIR: proce
  */
 const CLAUDE_OFF = { claudeCode: { enabled: false } };
 
-/** `fake-codex` as the bundled Codex (`FIN_RESOURCES_DIR`, a checkout's), signed in to `account`. */
+/**
+ * `fake-codex` as the user's Codex, signed in to `account`: `agents.codex.path` names it (#874
+ * decision A: the server runs the user's Codex, so one on this machine's PATH would be found first).
+ */
 function installFakeCodex(data: string, account: Record<string, unknown>): void {
   const res = join(tmp, "resources");
-  copyFakeCodex(join(res, "codex", `${process.platform}-${process.arch}`), tmp, { observed: join(tmp, "observed.json"), version: pinnedCodexVersion() });
+  const bin = copyFakeCodex(join(res, "codex", `${process.platform}-${process.arch}`), tmp, { observed: join(tmp, "observed.json"), version: pinnedCodexVersion() });
   // The user's own Codex home (plan 7D Task 19), the test's: `CODEX_HOME` under the fixture root.
   void data;
   const home = join(tmp, "codex-home");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   writeFileSync(join(home, "auth.json"), JSON.stringify({ account, tokens: { access_token: "TOKEN" } }));
   process.env.CODEX_HOME = home;
-  writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { ...CLAUDE_OFF, codex: { enabled: true } } }));
+  writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { ...CLAUDE_OFF, codex: { enabled: true, path: bin } } }));
   process.env.FIN_RESOURCES_DIR = res;
   process.env.FIN_TEST_HOOKS = "1";
   process.env.FIN_TEST_SANDBOX_READY = "agent";

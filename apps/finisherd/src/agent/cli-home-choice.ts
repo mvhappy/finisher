@@ -5,7 +5,7 @@
 // reads (`withCliHome`): `resolveCliHome`, `cliEnv` and the CLI-home guard (`cli-home-rule.ts`)
 // work as before, on the chosen home. A relative value is refused (`chooseCliHome`).
 import type { Harness } from "@finisher/contracts";
-import { chooseCliHome, cliHomeHarness, resolveCliHome, withCliHome } from "./cli-home-core.ts";
+import { CLI_HOME_ENV, chooseCliHome, cliHomeHarness, resolveCliHome, withCliHome } from "./cli-home-core.ts";
 import { claudeCodeSettings, codexSettings } from "./settings.ts";
 
 type LoginHomes = () => Promise<Readonly<Partial<Record<string, string>>>>;
@@ -37,7 +37,7 @@ export async function cliHomeParent(harness: Harness, serverData: string, platfo
   if (!cliHomeHarness(harness, parent) || harness === "fake") return parent;
   const setting = homeSetting(harness, serverData);
   // Only read when nothing above it decides (the login read can take seconds the first time).
-  const decided = setting !== undefined || (parent[harness === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"] ?? "").trim() !== "";
+  const decided = setting !== undefined || (parent[CLI_HOME_ENV[harness] ?? ""] ?? "").trim() !== "";
   const homes = decided || login === undefined ? {} : await login().catch(() => ({}));
   return withCliHome(harness, parent, chooseCliHome(harness, platform, parent, { setting, login: homes }));
 }
@@ -56,7 +56,6 @@ export async function cliHomeKey(harness: Harness, serverData: string, platform:
  * commands to name (review of e1c555581): the variable's value, else `undefined`.
  */
 export async function chosenHome(harness: "claudeCode" | "codex", serverData: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, login?: LoginHomes): Promise<string | undefined> {
-  const name = harness === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
-  const v = (await cliHomeParent(harness, serverData, platform, parent, login))[name];
+  const v = (await cliHomeParent(harness, serverData, platform, parent, login))[CLI_HOME_ENV[harness]!];
   return v === undefined || v.trim() === "" ? undefined : v;
 }
