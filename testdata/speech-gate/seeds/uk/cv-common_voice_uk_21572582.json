@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_21572582",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Набувся,","startMs":820,"endMs":1610},
+    {"text":"як","startMs":1690,"endMs":1940},
+    {"text":"голий","startMs":1940,"endMs":2200},
+    {"text":"у","startMs":2200,"endMs":2380},
+    {"text":"терні.","startMs":2380,"endMs":2980}
+  ]
+}

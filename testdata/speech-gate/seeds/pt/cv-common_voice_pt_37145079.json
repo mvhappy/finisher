@@ -1,0 +1,14 @@
+{
+  "clip": "cv-common_voice_pt_37145079",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"naloxona,","startMs":730,"endMs":1800},
+    {"text":"sublingual,","startMs":1840,"endMs":2880},
+    {"text":"pílula,","startMs":2980,"endMs":3640},
+    {"text":"diluentes","startMs":3670,"endMs":4340},
+    {"text":"impróprios,","startMs":4340,"endMs":5080},
+    {"text":"esterilizados,","startMs":5110,"endMs":6240},
+    {"text":"psicossociais,","startMs":6240,"endMs":7430},
+    {"text":"buprenorfina","startMs":7750,"endMs":8970}
+  ]
+}

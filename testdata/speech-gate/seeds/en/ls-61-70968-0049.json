@@ -1,0 +1,28 @@
+{
+  "clip": "ls-61-70968-0049",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"HAVE","startMs":540,"endMs":900},
+    {"text":"YOUR","startMs":900,"endMs":1110},
+    {"text":"WILL","startMs":1110,"endMs":1420},
+    {"text":"CHILD","startMs":1420,"endMs":2030},
+    {"text":"IF","startMs":2030,"endMs":2150},
+    {"text":"THE","startMs":2150,"endMs":2260},
+    {"text":"BOY","startMs":2260,"endMs":2580},
+    {"text":"ALSO","startMs":2580,"endMs":2940},
+    {"text":"WILLS","startMs":2940,"endMs":3370},
+    {"text":"IT","startMs":3370,"endMs":3850},
+    {"text":"MONTFICHET","startMs":3850,"endMs":4460},
+    {"text":"ANSWERED","startMs":4460,"endMs":4890},
+    {"text":"FEELING","startMs":4890,"endMs":5210},
+    {"text":"TOO","startMs":5210,"endMs":5470},
+    {"text":"ILL","startMs":5500,"endMs":5750},
+    {"text":"TO","startMs":5870,"endMs":5970},
+    {"text":"OPPOSE","startMs":5970,"endMs":6310},
+    {"text":"ANYTHING","startMs":6310,"endMs":6700},
+    {"text":"VERY","startMs":6700,"endMs":6970},
+    {"text":"STRONGLY","startMs":6970,"endMs":7390},
+    {"text":"JUST","startMs":7390,"endMs":7680},
+    {"text":"THEN","startMs":7680,"endMs":7940}
+  ]
+}

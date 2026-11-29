@@ -1,0 +1,9 @@
+{
+  "clip": "cv-common_voice_uk_25154847",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"А","startMs":500,"endMs":610},
+    {"text":"ви","startMs":610,"endMs":730},
+    {"text":"спробуйте!","startMs":730,"endMs":1470}
+  ]
+}

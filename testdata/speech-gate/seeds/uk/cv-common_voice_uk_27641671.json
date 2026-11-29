@@ -1,0 +1,20 @@
+{
+  "clip": "cv-common_voice_uk_27641671",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ну","startMs":1160,"endMs":1370},
+    {"text":"і","startMs":1370,"endMs":1430},
+    {"text":"зрозуміло,","startMs":1430,"endMs":2280},
+    {"text":"що","startMs":2310,"endMs":2560},
+    {"text":"у","startMs":2560,"endMs":2660},
+    {"text":"радянському","startMs":2660,"endMs":3300},
+    {"text":"історичному","startMs":3300,"endMs":4010},
+    {"text":"каноні","startMs":4010,"endMs":4590},
+    {"text":"не","startMs":4660,"endMs":4850},
+    {"text":"могло","startMs":4850,"endMs":5230},
+    {"text":"бути","startMs":5230,"endMs":5510},
+    {"text":"місця","startMs":5510,"endMs":5990},
+    {"text":"Українській","startMs":6030,"endMs":6680},
+    {"text":"революції.","startMs":6680,"endMs":7450}
+  ]
+}

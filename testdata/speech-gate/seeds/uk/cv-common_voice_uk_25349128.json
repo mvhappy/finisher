@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_25349128",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Але","startMs":560,"endMs":1090},
+    {"text":"повернімося","startMs":1120,"endMs":1900},
+    {"text":"в","startMs":1900,"endMs":1950},
+    {"text":"шістнадцяте","startMs":1950,"endMs":2670},
+    {"text":"століття","startMs":2670,"endMs":3380}
+  ]
+}

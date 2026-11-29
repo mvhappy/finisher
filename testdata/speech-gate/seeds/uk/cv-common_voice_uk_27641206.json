@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_27641206",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Іще","startMs":940,"endMs":1360},
+    {"text":"брела","startMs":1360,"endMs":1960},
+    {"text":"ватага","startMs":2170,"endMs":2850},
+    {"text":"лих:","startMs":2850,"endMs":3250}
+  ]
+}

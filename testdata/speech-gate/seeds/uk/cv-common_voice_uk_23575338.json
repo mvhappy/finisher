@@ -1,0 +1,15 @@
+{
+  "clip": "cv-common_voice_uk_23575338",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Викладаючи","startMs":820,"endMs":1630},
+    {"text":"матеріал,","startMs":1630,"endMs":2190},
+    {"text":"він","startMs":2220,"endMs":2490},
+    {"text":"робить,","startMs":2490,"endMs":3090},
+    {"text":"на","startMs":3120,"endMs":3280},
+    {"text":"перший","startMs":3280,"endMs":3650},
+    {"text":"погляд,","startMs":3650,"endMs":4150},
+    {"text":"дрібні","startMs":4200,"endMs":4740},
+    {"text":"помарки","startMs":4740,"endMs":5380}
+  ]
+}

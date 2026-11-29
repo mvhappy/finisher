@@ -1,0 +1,20 @@
+{
+  "clip": "cv-common_voice_uk_37667049",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Скоро","startMs":910,"endMs":1250},
+    {"text":"тільки","startMs":1250,"endMs":1580},
+    {"text":"у","startMs":1580,"endMs":1620},
+    {"text":"нас","startMs":1620,"endMs":1810},
+    {"text":"робота","startMs":1810,"endMs":2140},
+    {"text":"почнеться,","startMs":2140,"endMs":2890},
+    {"text":"то","startMs":3250,"endMs":3350},
+    {"text":"все","startMs":3350,"endMs":3610},
+    {"text":"мені","startMs":3610,"endMs":3850},
+    {"text":"мусить","startMs":3850,"endMs":4170},
+    {"text":"іти","startMs":4200,"endMs":4650},
+    {"text":"як","startMs":4690,"endMs":4900},
+    {"text":"на","startMs":4900,"endMs":5000},
+    {"text":"шнурочку.","startMs":5000,"endMs":5670}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_40809902",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Хай","startMs":570,"endMs":880},
+    {"text":"робить","startMs":880,"endMs":1200},
+    {"text":"як","startMs":1200,"endMs":1320},
+    {"text":"хоче;","startMs":1320,"endMs":1810},
+    {"text":"у","startMs":2150,"endMs":2240},
+    {"text":"нас","startMs":2240,"endMs":2420},
+    {"text":"потреба","startMs":2420,"endMs":2870},
+    {"text":"часом","startMs":2870,"endMs":3300},
+    {"text":"і","startMs":3330,"endMs":3420},
+    {"text":"турка.","startMs":3420,"endMs":4040}
+  ]
+}

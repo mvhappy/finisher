@@ -1,0 +1,214 @@
+{
+  "note": "Pins of the MFA run that made the seeds (PROTOCOL.md revision 2, section 4). Training-only tooling, never shipped: MFA's pretrained models and dictionaries, CC BY 4.0 (each release's own notes, read 2026-11-28), with attribution to the Montreal Forced Aligner project (MontrealCorpusTools/mfa-models). The seeds are a starting point the owner corrects; they are not labels and are never scored.",
+  "aligner": {
+    "name": "Montreal Forced Aligner",
+    "version": "3.4.4",
+    "licence": "MIT",
+    "package": "conda-forge montreal-forced-aligner 3.4.4 pyhd8ed1ab_0 (the training-only prefix of the 8C Task 24 exception, 2026-11-27)"
+  },
+  "command": "mfa align <corpus> <dictionary> <acoustic> <out> --g2p_model_path <g2p> --clean, default beams; audio decoded to 16 kHz mono s16 by ffmpeg; one corpus per language, one directory per speaker, each clip's reference text as its transcript; then node scripts/speech-seeds.mjs build --aligned <out>",
+  "languages": {
+    "en": {
+      "source": "mfa-3.4.4/english_mfa-v3.1.0",
+      "acoustic": {
+        "name": "english_mfa",
+        "version": "v3.1.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-english_mfa-v3.1.0/english_mfa.zip",
+        "sha256": "2c08bd4f82c3943dd57ac09aeac99dbce17a1e1bfe9fd932c8d95cd13d971068",
+        "bytes": 92170811,
+        "published": "2024-06-16",
+        "licence": "CC-BY-4.0"
+      },
+      "dictionaries": [
+        {
+          "name": "english_mfa",
+          "version": "v3.1.0",
+          "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-english_mfa-v3.1.0/english_mfa.dict",
+          "sha256": "975bf9c7791535c5aec57995e0bd2b77eb7ca364d1d974c2134e07bb0f16b079",
+          "bytes": 1078195,
+          "published": "2024-06-16",
+          "licence": "CC-BY-4.0"
+        }
+      ],
+      "g2p": {
+        "name": "english_us_mfa",
+        "version": "v3.0.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/g2p-english_us_mfa-v3.0.0/english_us_mfa.zip",
+        "sha256": "9923b38d59a8b3e3e322f225c52523c2a6248e5ffc9fd89be151ade2dc97cb02",
+        "bytes": 10740410,
+        "published": "2024-02-24",
+        "licence": "CC-BY-4.0"
+      }
+    },
+    "de": {
+      "source": "mfa-3.4.4/german_mfa-v3.0.0",
+      "acoustic": {
+        "name": "german_mfa",
+        "version": "v3.0.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-german_mfa-v3.0.0/german_mfa.zip",
+        "sha256": "9a9e0f032f0e1ff2014ed42da60f2c88efb8a9a122c3da09adc2de30e4c48322",
+        "bytes": 91908802,
+        "published": "2024-03-13",
+        "licence": "CC-BY-4.0"
+      },
+      "dictionaries": [
+        {
+          "name": "german_mfa",
+          "version": "v3.0.0",
+          "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-german_mfa-v3.0.0/german_mfa.dict",
+          "sha256": "a73c24711fd29fa20e09ec133ff850a52a2759d1d79c362b4c20f12db2ff251c",
+          "bytes": 8273112,
+          "published": "2024-03-13",
+          "licence": "CC-BY-4.0"
+        }
+      ],
+      "g2p": {
+        "name": "german_mfa",
+        "version": "v3.0.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/g2p-german_mfa-v3.0.0/german_mfa.zip",
+        "sha256": "ab5340cb0ff19a5e383564b4adf5db301e8d8bf23218d6b0e4e37d38a8943f73",
+        "bytes": 14645494,
+        "published": "2024-03-13",
+        "licence": "CC-BY-4.0"
+      }
+    },
+    "es": {
+      "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+      "acoustic": {
+        "name": "spanish_mfa",
+        "version": "v3.3.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-spanish_mfa-v3.3.0/spanish_mfa.zip",
+        "sha256": "287f0a6a0f0c38380e794ea92e1eb04d5d61a6c24c8cd795b832e00d7939f15f",
+        "bytes": 91852283,
+        "published": "2025-09-30",
+        "licence": "CC-BY-4.0"
+      },
+      "dictionaries": [
+        {
+          "name": "spanish_latin_america_mfa",
+          "version": "v3.3.0",
+          "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-spanish_latin_america_mfa-v3.3.0/spanish_latin_america_mfa.dict",
+          "sha256": "c7f0dd55a9feed3420767c887ccb8ce033f9e7f8abdba54cb75f0519b2d68e74",
+          "bytes": 4134893,
+          "published": "2025-09-30",
+          "licence": "CC-BY-4.0"
+        },
+        {
+          "name": "spanish_spain_mfa",
+          "version": "v3.3.0",
+          "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-spanish_spain_mfa-v3.3.0/spanish_spain_mfa.dict",
+          "sha256": "68f5bc7e97e756f5b96dd9bdc8d7c70641a6f7357b8d4819c7b45faa96fca5ff",
+          "bytes": 4574145,
+          "published": "2025-09-30",
+          "licence": "CC-BY-4.0"
+        }
+      ],
+      "g2p": {
+        "name": "spanish_latin_america_mfa",
+        "version": "v3.3.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/g2p-spanish_latin_america_mfa-v3.3.0/spanish_latin_america_mfa.zip",
+        "sha256": "58e0743cf364d8aa2cc8b419e7c95dd9127908268af670f305722c601f726b2a",
+        "bytes": 12249068,
+        "published": "2025-09-30",
+        "licence": "CC-BY-4.0"
+      },
+      "note": "The two v3.3.0 dictionaries of the v3.3.0 acoustic model, merged (sorted, duplicate lines dropped): MLS Spanish mixes Latin American and European speakers."
+    },
+    "fr": {
+      "source": "mfa-3.4.4/french_mfa-v3.0.0",
+      "acoustic": {
+        "name": "french_mfa",
+        "version": "v3.0.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-french_mfa-v3.0.0/french_mfa.zip",
+        "sha256": "37163d109c89706d447ed582a0f8902a1212ea68e09004b876f5fc02a711226a",
+        "bytes": 91784172,
+        "published": "2024-03-13",
+        "licence": "CC-BY-4.0"
+      },
+      "dictionaries": [
+        {
+          "name": "french_mfa",
+          "version": "v3.0.0",
+          "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-french_mfa-v3.0.0/french_mfa.dict",
+          "sha256": "e28e20fceb4141221df9de6abb8fd96f26ed57f1a5a9429a9380905b0b4616d7",
+          "bytes": 4583435,
+          "published": "2024-03-13",
+          "licence": "CC-BY-4.0"
+        }
+      ],
+      "g2p": {
+        "name": "french_mfa",
+        "version": "v3.0.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/g2p-french_mfa-v3.0.0/french_mfa.zip",
+        "sha256": "d4ebbb146ca123e887d2f0c17d09dff6c4f4a7d51a5be49c5564fb7f4a80d3c4",
+        "bytes": 15383497,
+        "published": "2024-03-13",
+        "licence": "CC-BY-4.0"
+      }
+    },
+    "pt": {
+      "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+      "acoustic": {
+        "name": "portuguese_mfa",
+        "version": "v2.0.0a",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-portuguese_mfa-v2.0.0a/portuguese_mfa.zip",
+        "sha256": "8b85544d693f4d8202364d8ddda4c5d263942ae32dd4b4a6d4f8cc144a5a4a70",
+        "bytes": 91604181,
+        "published": "2022-06-03",
+        "licence": "CC-BY-4.0"
+      },
+      "dictionaries": [
+        {
+          "name": "portuguese_mfa",
+          "version": "v2.0.0a",
+          "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-portuguese_mfa-v2.0.0a/portuguese_mfa.dict",
+          "sha256": "28a14c96dbff443d96f119481e212a384a9220c9eddc9368e2bcdaedff25dc41",
+          "bytes": 5856723,
+          "published": "2022-06-03",
+          "licence": "CC-BY-4.0"
+        }
+      ],
+      "g2p": {
+        "name": "portuguese_brazil_mfa",
+        "version": "v2.0.0a",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/g2p-portuguese_brazil_mfa-v2.0.0a/portuguese_brazil_mfa.zip",
+        "sha256": "5e403a0d1cd65a2e6903f2c9e7132135155adfa90e3a018cffa1884125701921",
+        "bytes": 4258937,
+        "published": "2022-06-03",
+        "licence": "CC-BY-4.0"
+      }
+    },
+    "uk": {
+      "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+      "acoustic": {
+        "name": "ukrainian_mfa",
+        "version": "v3.0.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-ukrainian_mfa-v3.0.0/ukrainian_mfa.zip",
+        "sha256": "74e0acedffcbc10965dc062fc2209e3172c906755ca5898f7d755e7063c0366f",
+        "bytes": 61580292,
+        "published": "2024-03-22",
+        "licence": "CC-BY-4.0"
+      },
+      "dictionaries": [
+        {
+          "name": "ukrainian_mfa",
+          "version": "v3.0.0",
+          "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-ukrainian_mfa-v3.0.0/ukrainian_mfa.dict",
+          "sha256": "1e50679f37d3ed96c1e574fa6fce4c68cba00a9d91541306c32185a1f523e272",
+          "bytes": 3267130,
+          "published": "2024-03-22",
+          "licence": "CC-BY-4.0"
+        }
+      ],
+      "g2p": {
+        "name": "ukrainian_mfa",
+        "version": "v3.0.0",
+        "url": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/g2p-ukrainian_mfa-v3.0.0/ukrainian_mfa.zip",
+        "sha256": "f5371a905e4eae3bab1593994efbe8ec30a9e9dd530d38a6a0dc52c0318502c1",
+        "bytes": 6556256,
+        "published": "2024-03-22",
+        "licence": "CC-BY-4.0"
+      }
+    }
+  }
+}
