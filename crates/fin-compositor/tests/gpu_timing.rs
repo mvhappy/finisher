@@ -96,8 +96,23 @@ fn composite_gpu_time_where_the_device_has_timestamps() {
     assert!(times(&gpu, &mut c).is_empty());
 }
 
+/// The first picture case drawn once, its bytes as stored.
+fn bytes(gpu: &Gpu, c: &mut Compositor) -> Vec<u8> {
+    let case = &picture_cases()[0];
+    c.render_onto_for_test(
+        gpu,
+        &case.plan,
+        &mut case.rasters.clone(),
+        case.out,
+        wgpu::TextureFormat::Bgra8Unorm,
+        Driver::Native,
+    )
+    .unwrap()
+    .0
+}
+
 #[test]
-fn every_frame_in_flight_is_timed_up_to_the_slots() {
+fn slots_are_reused_and_a_frame_with_none_free_is_drawn_untimed() {
     let Some(gpu) = gpu() else { return };
     if !gpu
         .device()
@@ -117,4 +132,18 @@ fn every_frame_in_flight_is_timed_up_to_the_slots() {
         fin_compositor::GPU_TIMING_SLOTS + 2
     );
     assert_eq!(c.gpu_untimed(), 0);
+    // Every slot in flight: the next frames are drawn as an untimed frame is, counted untimed.
+    let mut plain = Compositor::new(&gpu);
+    let want = bytes(&gpu, &mut plain);
+    assert_eq!(
+        c.hold_gpu_timing_slots_for_test(),
+        fin_compositor::GPU_TIMING_SLOTS
+    );
+    assert!(
+        bytes(&gpu, &mut c) == want,
+        "a frame with no slot free draws the same bytes"
+    );
+    assert!(bytes(&gpu, &mut c) == want);
+    assert_eq!(c.gpu_untimed(), 2);
+    assert!(times(&gpu, &mut c).is_empty());
 }

@@ -309,6 +309,24 @@ impl crate::gpu::Compositor {
     }
 }
 
+/// Test hooks (feature `testing`).
+#[cfg(feature = "testing")]
+impl crate::gpu::Compositor {
+    /// Holds every free timing slot as if its frame were in flight and never done: the frames
+    /// drawn after find none free. Answers how many it took.
+    pub fn hold_gpu_timing_slots_for_test(&mut self) -> usize {
+        let Some(t) = self.timer.as_ref() else {
+            return 0;
+        };
+        let free = t
+            .slots
+            .iter()
+            .filter(|s| s.state.load(Ordering::Acquire) == FREE)
+            .count();
+        (0..free).filter_map(|_| t.arm()).count()
+    }
+}
+
 #[allow(clippy::cast_possible_truncation)]
 fn index(slot: usize) -> u32 {
     (2 * slot) as u32
