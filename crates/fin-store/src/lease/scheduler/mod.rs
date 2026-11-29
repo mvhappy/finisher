@@ -200,12 +200,13 @@ enum Failed {
 }
 
 /// The table of `who`, made (taking `beat.lock` when `lock` is given) unless one lives that is
-/// not fenced.
+/// not fenced. One past its deadline is fenced here: its thread may not have looked yet (#861),
+/// and a lease joining it would be fenced with it right after it was taken.
 pub(crate) fn join(who: &Who<'_>, lock: Option<&BeatLock>) -> Result<Arc<Handle>, Busy> {
     let key = (spelling(who.dot), who.own.to_string(), who.run.to_string());
     let mut t = super::clock::lock(tables());
     if let Some(h) = t.get(&key).and_then(Weak::upgrade)
-        && h.lost().is_none()
+        && h.shared.deadline().is_ok()
     {
         return Ok(h);
     }

@@ -591,6 +591,42 @@ fn a_fenced_table_keeps_beat_lock_while_its_leases_live_and_its_successor_shares
     assert_eq!(main.epoch(), 2);
 }
 
+/// #861: a table past its self-fence deadline whose thread has not looked yet (it wakes late,
+/// as on a loaded Windows host) is fenced when the next acquisition joins it, and that
+/// acquisition starts a successor table: a lease added to the overdue table would be fenced
+/// with it at its thread's next look, right after it was taken.
+#[test]
+fn an_acquisition_never_joins_a_table_past_its_deadline() {
+    let e = env();
+    let c = FakeClock::new();
+    let a = authority(&e.dot, &c, RUN_A, None);
+    let main = take(&a, OTHER, "main").unwrap();
+    let t = table(&*main);
+    t.wait_attempts(1);
+    // The next beat parks between its write and its read-back, so the thread looks at no
+    // deadline while the clock passes main's.
+    let (entered, parked) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    t.before_next_read_back(move || {
+        let _ = entered.send(());
+        let _ = wait.recv();
+    });
+    c.advance(s(5));
+    parked
+        .recv_timeout(s(60))
+        .expect("the beat reaches its read-back");
+    c.advance(s(20));
+    assert_eq!(t.lost(), None, "its thread has not looked yet");
+    let br1 = take(&a, OTHER, "br1").expect("a fresh acquisition");
+    let t2 = table(&*br1);
+    assert!(!Arc::ptr_eq(&t2, &t), "a successor table");
+    assert!(t.lost().is_some_and(|r| r.contains("self-fenced")));
+    go.send(()).unwrap();
+    assert!(main.quick_check().is_err());
+    t2.wait_attempts(1);
+    assert_eq!(br1.quick_check(), Ok(1));
+}
+
 #[test]
 fn a_lease_dropped_without_release_is_released_once_no_fence_of_it_remains() {
     let e = env();
