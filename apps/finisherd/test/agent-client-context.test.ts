@@ -518,24 +518,24 @@ describe("returnedSaid", () => {
     ]);
   });
 
-  test("a stored context the contract refuses keeps that steer's entry, even when it renders; a null entry is dropped", async () => {
+  test("a stored context the contract refuses leaves the steer without one, its text the node's; a null entry is dropped", async () => {
     const notice = {
       sessionId: "s1",
       kind: "notice" as const,
       payload: { steerReturned: { steers: [{ nodeId: "odd", text: "a + block" }, null] } },
     };
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: { timeline: "tl", selection: "" } } }));
-    expect(steersOf(out)).toEqual([{ stored: { nodeId: "odd", text: "a + block" }, mark: { kind: "person" } }]);
+    expect(steersOf(out)).toEqual([{ stored: { nodeId: "odd", text: "a" }, mark: { kind: "person" } }]);
   });
 
-  test("a stored context of the wrong shape keeps that steer's entry", async () => {
+  test("a stored context of the wrong shape leaves the steer without one, its text the node's", async () => {
     const notice = {
       sessionId: "s1",
       kind: "notice" as const,
       payload: { steerReturned: { steers: [{ nodeId: "odd", text: "a + block" }] } },
     };
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: null } }));
-    expect(steersOf(out)).toEqual([{ stored: { nodeId: "odd", text: "a + block" }, mark: { kind: "person" } }]);
+    expect(steersOf(out)).toEqual([{ stored: { nodeId: "odd", text: "a" }, mark: { kind: "person" } }]);
   });
 
   test("a stored context's unknown fields are dropped on the restored entry (#606)", async () => {

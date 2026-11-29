@@ -109,8 +109,8 @@ describe("a parent resumes a child it interrupted (7B Decision 16 amendment)", (
     for (const text of ["first", "second"]) ok(await p.client.call("agent.session.steer", { sessionId: c.id, text }));
     ok(await p.client.call("agent.session.interrupt", { sessionId: c.id }));
     expect(await interrupted(c.id)).toMatchObject({ statusReason: "parentInterrupt" });
-    // "stale" was never sent: its notice keeps no steer; the held two come back.
-    await until(() => steerNotices(c.id).length === 1, "the hand-back");
+    // "stale" was never sent: its notice keeps an empty batch; the held two come back in the next.
+    await until(() => steerNotices(c.id).length === 2, "the hand-back");
     // The texts come from the notice: nobody copies them.
     const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await p.client.call("agent.session.resume", { sessionId: c.id, resendReturned: true }));
     expect(resumed.runInfo?.trigger).toBe("prompt");
@@ -257,7 +257,8 @@ describe("resendReturned over a malformed steerReturned notice (#606)", () => {
     ok(await local.call("agent.session.steer", { sessionId: session.id, text: "fourth" }));
     ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
     await interrupted(session.id);
-    await until(() => steerNotices(session.id).length === 1, "the hand-back");
+    // The malformed notice keeps an empty batch (nothing in it is the person's); the held two are the last.
+    await until(() => steerNotices(session.id).length === 2, "the hand-back");
     const resumed = ok<{ sessionInfo: Session; runInfo?: Run }>(await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true }));
     expect(resumed.runInfo).toBeDefined();
     const block = clientContextBlock({ selection: sel });
@@ -272,8 +273,8 @@ describe("resendReturned over a malformed steerReturned notice (#606)", () => {
     const NOT_A_LIST: FakeScript = { name: "notAList", turns: [[{ emit: [returned("stale"), notice({ text: "x" }), msg("working")] }, { awaitAnswer: "never" }]] };
     const { local, projectId } = await boot([NOT_A_LIST, WORKING]);
     const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake", prompt: "go" }));
-    // "stale" was never sent (no node id): dropped, its notice keeps no steer; the last is not a list.
-    await until(() => steerNotices(session.id).length === 1, "the notices");
+    // "stale" was never sent (no node id): dropped, its notice keeps an empty batch; the last is not a list.
+    await until(() => steerNotices(session.id).length === 2, "the notices");
     ok(await local.call("agent.session.interrupt", { sessionId: session.id }));
     await interrupted(session.id);
     const none = await local.call("agent.session.resume", { sessionId: session.id, resendReturned: true });

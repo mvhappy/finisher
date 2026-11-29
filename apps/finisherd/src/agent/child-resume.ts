@@ -17,9 +17,11 @@
 //   run, in order, joined as the runtime joins held steers (`\n\n`), become the resume's prompt,
 //   with the newest `clientContext` among them (#319) unless the resume carries its own (an
 //   empty one: none). Only entries whose stored node is a person's steer (`userMessage
-//   {trigger: "steer"}`, read by the entry's node id) are resent: a hook block, an entry without a
-//   node id and one whose node is gone never are, even in a notice stored before 8J Task 6
-//   (first-class plugins spec §6.3 M1a point 5).
+//   {trigger: "steer"}`, read by the entry's node id) are resent, each with that node's text and
+//   context (never the entry's): a hook block, an entry without a node id and one whose node is
+//   gone never are, even in a notice stored before 8J Task 6 (first-class plugins spec §6.3 M1a
+//   point 5). The last notice is the batch even when nothing in it is resent (`returned` keeps a
+//   batch with dropped entries, empty): an earlier batch is never resurrected.
 import { type ClientContext, type FinError, isAgentSession, type Principal, type Session } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { joinSaid, type Said, said, storedSteers } from "./client-context.ts";
@@ -70,18 +72,19 @@ export async function returnedSteers(store: AgentStore, s: Session): Promise<Sai
   return joinSaid(texts);
 }
 
-/** `steerReturned` with only the steers whose stored node is a person's steer (an unreadable node is not). */
+/** `steerReturned` with only the steers whose stored node is a person's steer (an unreadable node is not), each as that node stored it: its text and context, never the entry's. */
 async function personSteers(store: AgentStore, sessionId: string, steerReturned: unknown): Promise<unknown> {
   const steers = (steerReturned as { steers?: unknown } | null)?.steers;
   if (!Array.isArray(steers)) return steerReturned;
   const kept = await Promise.all(
     steers.map(async (x: { nodeId?: unknown } | null) => {
-      if (typeof x?.nodeId !== "string") return false;
+      if (typeof x?.nodeId !== "string") return [];
       const node = await store.stored(sessionId, x.nodeId).catch(() => undefined);
-      return node?.kind === "userMessage" && (node.payload as { trigger?: unknown } | null)?.trigger === "steer";
+      const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: unknown } | null) : undefined;
+      return m?.trigger === "steer" && typeof m.text === "string" ? [{ text: m.text, clientContext: m.clientContext }] : [];
     }),
   );
-  return { ...(steerReturned as object), steers: steers.filter((_, i) => kept[i]) };
+  return { ...(steerReturned as object), steers: kept.flat() };
 }
 
 /**

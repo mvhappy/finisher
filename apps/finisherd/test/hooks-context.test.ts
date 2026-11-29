@@ -51,7 +51,8 @@ describe("held hook-context identities", () => {
     // r1's other (consumed) ids are gone; r2's are known.
     const out = back([...r1.slice(1), ...r2]);
     expect(out.hookContextHeld).toEqual({ nodeIds: r2 });
-    expect(out.steerReturned).toBeUndefined();
+    // The forgotten ones are dropped: the batch stays, with nothing of the person's in it.
+    expect(out.steerReturned).toEqual({ harness: "fake", steers: [] });
   });
 
   test("a repeated hook steer id or a null entry in a returned notice does not throw", async () => {
@@ -66,8 +67,8 @@ describe("held hook-context identities", () => {
     const ids = await run("r1", HELD_MAX + 6);
     const out = back(ids);
     expect(out.hookContextHeld!.nodeIds).toEqual(ids.slice(6));
-    // An evicted id, unmarked by a store, is dropped, never a person's steer.
-    expect(out.steerReturned).toBeUndefined();
+    // An evicted id, unmarked by a store, is dropped, never a person's steer (the batch stays, empty).
+    expect(out.steerReturned).toEqual({ harness: "fake", steers: [] });
   });
 });
 

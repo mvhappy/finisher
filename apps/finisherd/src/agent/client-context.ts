@@ -9,8 +9,8 @@
 // `providerText`, `saidPayload`); the built-in loop's history (`builtin/loop-history.ts`) rebuilds
 // a stored node through `providerText` too. Held steers become one prompt with the last context
 // any of them has (`joinSaid`). A provider hands a steer back as it was sent (the block with the
-// text): `returnedSaid` gives a `steerReturned` steer back its typed text and `clientContext`,
-// read from its stored `userMessage` node.
+// text): `returnedSaid` gives a `steerReturned` steer its typed text and `clientContext` from its
+// stored `userMessage` node, whatever text or context the entry came back with.
 //
 // Where the ids were read (#319, arch D41): a `read at` line, and when the `rev` is below the
 // branch's head a "moved since" line. That head is read once, at delivery, and only for a branch
@@ -114,11 +114,11 @@ async function restore(x: { nodeId?: unknown }, sessionId: string, stored: Store
   // Known by the node's kind, never by the handed-back text.
   if (m?.trigger === "hook") return marked(x, { kind: "hook", text: typeof m.text === "string" ? m.text : "", hookContext: m.hookContext });
   if (m?.trigger !== "steer" || typeof m.text !== "string") return marked(x, { kind: "unknown", reason: "notASteer" });
-  const person = marked(x, { kind: "person" });
-  // Only a context the contract accepts is restored: a stored one of another shape keeps the entry.
-  const ctx = contextOf(m.clientContext);
-  if (ctx === undefined) return person;
-  return { ...person, ...saidPayload(said(m.text, ctx)) };
+  // The person's words are the node's, never the handed-back entry's: an adapter's entry under a
+  // person's id with other text (a hook block) or another context gives way to what was stored.
+  // Only a context the contract accepts is restored; any other leaves the steer without one.
+  const { text: _text, clientContext: _ctx, clientContextHead: _head, ...rest } = x as Record<string, unknown>;
+  return { ...marked(rest, { kind: "person" }), ...saidPayload(said(m.text, contextOf(m.clientContext))) };
 }
 
 const decodeContext = Schema.decodeUnknownSync(ClientContext);
