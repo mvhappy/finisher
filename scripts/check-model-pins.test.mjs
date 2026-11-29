@@ -744,3 +744,33 @@ test("trained_pending_refused_on_the_repository_lock: the shipped rows block an 
   for (const r of rows) assert.match(out, new RegExp(`MODEL_PIN_UNPUBLISHED: ${r.id}: analyzer speech offers en, de`));
 });
 
+
+test("the ORT pin's NuGet fallback (#228): NuGet's own package URL, pinned notices, no darwin-arm64", () => {
+  const nuget = () => ({
+    url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.0/microsoft.ml.onnxruntime.1.31.0.nupkg",
+    file: "microsoft.ml.onnxruntime.1.31.0.nupkg",
+    maxBytes: 268435456,
+    notices: { LICENSE: H("5"), "ThirdPartyNotices.txt": H("6") },
+    libs: { "linux-arm64": "runtimes/linux-arm64/native/libonnxruntime.so", "linux-x64": "runtimes/linux-x64/native/libonnxruntime.so", "win32-x64": "runtimes/win-x64/native/onnxruntime.dll" },
+    refused: { "darwin-arm64": "another build (#791)" },
+  });
+  const with_ = (f) => {
+    const n = nuget();
+    f(n);
+    return checkOrtPin({ ...ortPin(), nuget: n }, CARGO);
+  };
+  assert.deepEqual(with_(() => {}), []);
+  assert.match(at(with_((n) => (n.url = "https://mirror.example/ort.nupkg"))), /ORT_PIN: nuget: url/);
+  assert.match(at(with_((n) => (n.file = "../x.nupkg"))), /ORT_PIN: nuget: file/);
+  assert.match(at(with_((n) => (n.maxBytes = 0))), /ORT_PIN: nuget: maxBytes/);
+  assert.match(at(with_((n) => delete n.notices.LICENSE)), /ORT_PIN: nuget: notices/);
+  assert.match(at(with_((n) => (n.libs["darwin-arm64"] = "runtimes/osx-arm64/native/libonnxruntime.dylib"))), /ORT_PIN: nuget: darwin-arm64/);
+  assert.match(at(with_((n) => (n.libs["linux-x64"] = "runtimes/../../x.so"))), /ORT_PIN: nuget: linux-x64/);
+  assert.match(at(with_((n) => (n.libs["win32-x64"] = "runtimes/win-x64/native/onnxruntime_providers_shared.dll"))), /ORT_PIN: nuget: win32-x64/);
+  assert.match(at(with_((n) => (n.libs["freebsd-x64"] = "runtimes/freebsd-x64/native/libonnxruntime.so"))), /ORT_PIN: nuget: freebsd-x64/);
+  assert.match(at(with_((n) => delete n.refused["darwin-arm64"])), /ORT_PIN: nuget: refused/);
+  // A platform served by NuGet needs its libBytes, the inflate cap.
+  const p = { ...ortPin(), nuget: nuget() };
+  delete p.platforms["linux-x64"].libBytes;
+  assert.match(at(checkOrtPin(p, CARGO)), /ORT_PIN: nuget: linux-x64.*libBytes/);
+});

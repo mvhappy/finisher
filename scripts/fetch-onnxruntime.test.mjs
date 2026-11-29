@@ -32,6 +32,7 @@ function entry(archive, { lib = `${dir}/lib/libonnxruntime.so.1.31.0`, name = `$
     bytes: archive.length,
     lib,
     libSha256: sha(LIB),
+    libBytes: LIB.length,
     notices: { [`${lib.split("/")[0]}/LICENSE`]: sha(LICENSE), [`${lib.split("/")[0]}/ThirdPartyNotices.txt`]: sha(NOTICES) },
   };
 }
@@ -207,4 +208,124 @@ test("a backup whose bytes differ from the pin is refused like GitHub's; every s
   assert.equal(existsSync(join(root, "c", `${dir}.tgz`)), false);
   // No base: the error says how to give one.
   await assert.rejects(place(p, "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn }), /FIN_ORT_BACKUP/);
+});
+
+// NuGet's Microsoft.ML.OnnxRuntime (#228): the last source, trusted through the pinned libSha256.
+const NUGET = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.0/microsoft.ml.onnxruntime.1.31.0.nupkg";
+const NUPKG = "microsoft.ml.onnxruntime.1.31.0.nupkg";
+const nugetPin = (platforms, extra = {}) => ({
+  ...withBackup(platforms),
+  nuget: {
+    url: NUGET,
+    file: NUPKG,
+    maxBytes: 1 << 20,
+    notices: { LICENSE: sha(LICENSE), "ThirdPartyNotices.txt": sha(NOTICES) },
+    libs: { "linux-x64": "runtimes/linux-x64/native/libonnxruntime.so", "win32-x64": "runtimes/win-x64/native/onnxruntime.dll" },
+    refused: { "darwin-arm64": "osx-arm64 is another build (#791)" },
+    ...extra,
+  },
+});
+function nupkg({ lib = LIB, more = [] } = {}) {
+  return zip([
+    { name: "_rels/.rels", data: "<rels/>" },
+    { name: "runtimes/linux-x64/native/libonnxruntime.so", data: lib },
+    { name: "runtimes/linux-x64/native/libonnxruntime_providers_shared.so", data: "shared" },
+    { name: "runtimes/osx-arm64/native/libonnxruntime.dylib", data: "signed dylib" },
+    // Never inflated: only the listed entries are read.
+    { name: "runtimes/win-arm64/native/onnxruntime.dll", comp: Buffer.from("corrupt deflate") },
+    { name: "LICENSE", data: LICENSE },
+    { name: "ThirdPartyNotices.txt", data: NOTICES },
+    ...more,
+  ]);
+}
+const served = (pkg, asked = []) => async (url) => {
+  asked.push(url);
+  return url === NUGET ? new Response(pkg) : new Response("Not Found", { status: 404 });
+};
+
+test("sources in order: GitHub, then the forge backup, then NuGet; NuGet's verified library is placed as the archive's", async () => {
+  const good = linuxArchive();
+  const root = fixtureRoot({});
+  const out = join(root, "out");
+  const asked = [];
+  const warned = [];
+  const placed = await place(nugetPin({ "linux-x64": entry(good) }), "linux-x64", { cacheDir: join(root, "c"), outDir: out, fetchFn: served(nupkg(), asked), backup: BACKUP, warn: (m) => warned.push(m) });
+  assert.deepEqual(asked, [entry(good).url, `${BACKUP}/onnxruntime/1.31.0/${dir}.tgz`, NUGET]);
+  // The layout the archive gives: the pin's library name, its notices, onnxruntime.json.
+  assert.deepEqual(readdirSync(join(out, "linux-x64")).sort(), ["LICENSE", "ThirdPartyNotices.txt", "libonnxruntime.so.1.31.0", "onnxruntime.json"]);
+  assert.deepEqual(readFileSync(join(out, "linux-x64", "libonnxruntime.so.1.31.0")), LIB);
+  assert.equal(placed.lib, join(out, "linux-x64", "libonnxruntime.so.1.31.0"));
+  const meta = JSON.parse(readFileSync(join(out, "linux-x64", "onnxruntime.json"), "utf8"));
+  assert.deepEqual(meta, { version: "1.31.0", apiVersion: 31, platform: "linux-x64", lib: "libonnxruntime.so.1.31.0", sha256: sha(LIB) });
+  assert.equal(warned.length, 2, "each failed source is reported");
+  assert.match(warned.join("\n"), /HTTP 404.*NuGet/s);
+});
+
+test("NuGet needs no FIN_ORT_BACKUP and no forge (GitHub CI); a cached package is reused, never fetched again", async () => {
+  const good = linuxArchive();
+  const root = fixtureRoot({});
+  const asked = [];
+  const p = nugetPin({ "win32-x64": entry(good, { lib: "onnxruntime-win-x64-1.31.0/lib/onnxruntime.dll", name: "onnxruntime-win-x64-1.31.0.zip" }) });
+  const pkg = zip([{ name: "runtimes/win-x64/native/onnxruntime.dll", data: LIB }, { name: "LICENSE", data: LICENSE }, { name: "ThirdPartyNotices.txt", data: NOTICES }]);
+  await place(p, "win32-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(pkg, asked), warn: () => {} });
+  assert.deepEqual(asked, [p.platforms["win32-x64"].url, NUGET]);
+  assert.deepEqual(readdirSync(join(root, "o", "win32-x64")).sort(), ["LICENSE", "ThirdPartyNotices.txt", "onnxruntime.dll", "onnxruntime.json"]);
+  const again = [];
+  await place(p, "win32-x64", { cacheDir: join(root, "c"), outDir: join(root, "o2"), fetchFn: served(pkg, again), warn: () => {} });
+  assert.deepEqual(again, [p.platforms["win32-x64"].url], "the cached package is read, not downloaded");
+});
+
+test("a NuGet library whose SHA-256 is not the pinned libSha256 is refused; nothing is placed and the package is deleted", async () => {
+  const good = linuxArchive();
+  const root = fixtureRoot({});
+  const evil = Buffer.alloc(LIB.length, 9); // same size, other bytes
+  await assert.rejects(
+    place(nugetPin({ "linux-x64": entry(good) }), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(nupkg({ lib: evil })), warn: () => {} }),
+    (e) => /HTTP 404/.test(e.message) && /NuGet.*SHA-256 mismatch/.test(e.message),
+  );
+  assert.equal(existsSync(join(root, "o", "linux-x64")), false);
+  assert.equal(existsSync(join(root, "c", NUPKG)), false);
+  // A notice that is not the pinned one is refused too.
+  await assert.rejects(
+    place(nugetPin({ "linux-x64": entry(good) }, { notices: { LICENSE: sha("other"), "ThirdPartyNotices.txt": sha(NOTICES) } }), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(nupkg()), warn: () => {} }),
+    /NuGet.*LICENSE: SHA-256 mismatch/,
+  );
+  assert.equal(existsSync(join(root, "o", "linux-x64")), false);
+});
+
+test("darwin-arm64 is refused from NuGet (osx-arm64 there is another build than the pin's, #791); the package is never fetched", async () => {
+  const good = linuxArchive();
+  const root = fixtureRoot({});
+  const asked = [];
+  const e = entry(good, { lib: "onnxruntime-osx-arm64-1.31.0/lib/libonnxruntime.1.31.0.dylib", name: "onnxruntime-osx-arm64-1.31.0.tgz" });
+  await assert.rejects(place(nugetPin({ "darwin-arm64": e }), "darwin-arm64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(nupkg(), asked), warn: () => {} }), /NuGet: darwin-arm64 is refused: osx-arm64 is another build/);
+  assert.deepEqual(asked, [e.url]);
+  assert.equal(existsSync(join(root, "o", "darwin-arm64")), false);
+  // Even a package naming it is read only through the pin: the pinned libSha256 decides.
+  const named = nugetPin({ "darwin-arm64": e }, { libs: { "darwin-arm64": "runtimes/osx-arm64/native/libonnxruntime.dylib" }, refused: {} });
+  await assert.rejects(place(named, "darwin-arm64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(nupkg()), warn: () => {} }), /SHA-256 mismatch/);
+});
+
+test("a package with a path-traversal entry is refused whole; nothing is written", async () => {
+  const good = linuxArchive();
+  for (const name of ["../../evil.so", "/tmp/evil.so"]) {
+    const root = fixtureRoot({});
+    await assert.rejects(
+      place(nugetPin({ "linux-x64": entry(good) }), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(nupkg({ more: [{ name, data: "evil" }] })), warn: () => {} }),
+      /NuGet.*unsafe entry name/,
+      name,
+    );
+    assert.equal(existsSync(join(root, "o", "linux-x64")), false);
+    assert.equal(existsSync(join(root, "c", NUPKG)), false);
+  }
+});
+
+test("the committed pin's NuGet fallback: the three verified platforms, darwin-arm64 refused, the notices NuGet ships", () => {
+  const p = JSON.parse(readFileSync(new URL("../third_party/onnxruntime.json", import.meta.url), "utf8"));
+  assert.equal(p.nuget.url, `https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${p.version}/microsoft.ml.onnxruntime.${p.version}.nupkg`);
+  assert.deepEqual(Object.keys(p.nuget.libs).sort(), ["linux-arm64", "linux-x64", "win32-x64"]);
+  assert.match(p.nuget.refused["darwin-arm64"], /#791/);
+  // NuGet's LICENSE and ThirdPartyNotices.txt are the Windows archive's (CRLF).
+  const w = p.platforms["win32-x64"].notices;
+  assert.deepEqual(p.nuget.notices, { LICENSE: w["onnxruntime-win-x64-1.31.0/LICENSE"], "ThirdPartyNotices.txt": w["onnxruntime-win-x64-1.31.0/ThirdPartyNotices.txt"] });
 });

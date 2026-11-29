@@ -12,6 +12,24 @@
   "telemetry": "Microsoft's official 1.31 builds send trace events to Microsoft, on by default: the 1DS SDK over HTTPS on Linux and macOS (the 1.31.1 libraries hold the OneCollector endpoint and ORT_DISABLE_TELEMETRY), and on Windows 1DS per Privacy.md (\"official releases\"). Binary observation 2026-11-25, contradicting Privacy.md: the PyPI win-x64 1.31.1 DLL is an ETW TraceLogging build (WindowsTelemetry, no ORT_DISABLE_TELEMETRY, no 1DS endpoint); which provider the pinned win-x64 archive carries is confirmed on Windows in 8C Task 27. ORT_DISABLE_TELEMETRY=1 set before ONNX Runtime initialises prevents the 1DS uploader, the events and the persistent device identifier for the process lifetime; TraceLogging ignores it. The C API call DisableTelemetryEvents can suppress non-essential telemetry, after a possible minimal initialisation event; on a TraceLogging build it is the only switch, and essential events may still go out under the user's Windows consent. finisherd sets ORT_DISABLE_TELEMETRY=1 in every plugin-family process, and the Rust SDK checks it before loading ORT and builds its environment with with_telemetry(false) (#157; fin-plugin-sdk/src/onnx_telemetry.rs).",
   "backups": ["${FIN_ORT_BACKUP}/onnxruntime/${version}/${archive}"],
   "backupsNote": "GitHub answered 404 for microsoft/onnxruntime from 2026-11-26 (#791). The four pinned archives, byte-identical (the registry's SHA-256 and size equal each row below), are also in the project forge's generic package registry, package onnxruntime, version 1.31.0, uploaded 2026-11-26. scripts/fetch-onnxruntime.mjs tries the GitHub url first, then each backups template; ${FIN_ORT_BACKUP} is the registry's base URL for the owner, from the environment (FIN_ORT_BACKUP, else derived from GITEA_INSTANCE_URL and this checkout's remote), so no host is named here. Every source is checked against the same sha256 and bytes. With no GitHub release page, scripts/check-model-age.mjs takes the release's age from NuGet's Microsoft.ML.OnnxRuntime (else PyPI's onnxruntime) publish date; releaseDate and the asset digests stay GitHub's as read on 2026-11-16.",
+  "nuget": {
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.0/microsoft.ml.onnxruntime.1.31.0.nupkg",
+    "file": "microsoft.ml.onnxruntime.1.31.0.nupkg",
+    "maxBytes": 268435456,
+    "notices": {
+      "LICENSE": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
+      "ThirdPartyNotices.txt": "c53a76501ef60db6f865f20599f220761201ac4057683acefdab37d861b86622"
+    },
+    "libs": {
+      "linux-arm64": "runtimes/linux-arm64/native/libonnxruntime.so",
+      "linux-x64": "runtimes/linux-x64/native/libonnxruntime.so",
+      "win32-x64": "runtimes/win-x64/native/onnxruntime.dll"
+    },
+    "refused": {
+      "darwin-arm64": "NuGet's runtimes/osx-arm64/native/libonnxruntime.dylib is the archive's size (44830288 bytes) with another SHA-256 (83973572676032b4ba9418afed0b51f45599d35bb4e4628ca8ae1954c8362e31 on 2026-11-29; likely its code signature, #791), so it is not the pinned build; darwin-arm64 takes the archive or the backup only"
+    },
+    "note": "The last source (#228): NuGet's official Microsoft.ML.OnnxRuntime 1.31.0, for a run that reaches neither GitHub's release (404 since 2026-11-26, #791) nor the forge backup (GitHub CI). The package's own bytes are not pinned (nuget.org may re-sign a package; 159.6 MB on 2026-11-29, so maxBytes caps the download at 256 MiB); trust comes from its members: scripts/fetch-onnxruntime.mjs refuses the package whole if any entry names a path outside it, inflates only the platform's library under libs (checked against that platform's libSha256 and libBytes above, and placed under the archive's lib name) and the two notices (each pinned here; NuGet's are the Windows archive's CRLF files, equal to win32-x64's notices). Verified 2026-11-29: linux-x64, linux-arm64 and win32-x64 libraries equal their libSha256; osx-arm64 does not, see refused."
+  },
   "platforms": {
     "darwin-arm64": {
       "archive": "onnxruntime-osx-arm64-1.31.0.tgz",

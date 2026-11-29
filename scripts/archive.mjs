@@ -45,9 +45,13 @@ function openFresh(path) {
 
 /** Streams `url` into a fresh `<dest>.part` through the named hashes (`["sha256", …]`), read
  * only up to the pinned `bytes` (a longer body is aborted there) and refused unless exactly that
- * long. Returns `{part, digests}`; the `.part` is removed on any failure. */
-async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes } = {}) {
-  if (!(Number.isInteger(bytes) && bytes > 0)) throw new Error(`${label}: no pinned size (bytes)`);
+ * long; or, with `maxBytes` instead, only up to that cap (a body of unpinned size whose contents
+ * the caller verifies). Returns `{part, digests}`; the `.part` is removed on any failure. */
+async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes, maxBytes } = {}) {
+  const exact = bytes !== undefined || maxBytes === undefined;
+  if (exact && !(Number.isInteger(bytes) && bytes > 0)) throw new Error(`${label}: no pinned size (bytes)`);
+  if (!exact && !(Number.isInteger(maxBytes) && maxBytes > 0)) throw new Error(`${label}: no size cap (maxBytes)`);
+  const cap = exact ? bytes : maxBytes;
   mkdirSync(dirname(dest), { recursive: true });
   const part = `${dest}.part`;
   let fd;
@@ -63,7 +67,7 @@ async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes 
         const { done, value } = await reader.read();
         if (done) break;
         got += value.length;
-        if (got > bytes) throw new Error(`${label}: the body is more than the pinned ${bytes} bytes`);
+        if (got > cap) throw new Error(`${label}: the body is more than the ${exact ? "pinned" : "allowed"} ${cap} bytes`);
         for (const h of hs) h.update(value);
         writeSync(fd, value);
       }
@@ -72,7 +76,7 @@ async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes 
     }
     closeSync(fd);
     fd = undefined;
-    if (got !== bytes) throw new Error(`${label}: the body is ${got} bytes, the pin says ${bytes}`);
+    if (exact && got !== bytes) throw new Error(`${label}: the body is ${got} bytes, the pin says ${bytes}`);
     return { part, digests: Object.fromEntries(algos.map((a, i) => [a, hs[i].digest("hex")])) };
   } catch (e) {
     if (fd !== undefined) closeSync(fd);
@@ -96,6 +100,17 @@ export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = 
     rmSync(part, { force: true });
     throw new Error(`${label}: SHA-256 mismatch (expected ${sha256}, got ${digests.sha256})`);
   }
+  renameSync(part, dest);
+  return dest;
+}
+
+/** Downloads `url` to `dest` (unless it is there), read only up to `maxBytes`: for a file whose
+ * own hash is not pinned but whose **members** are, each checked by the extractor (NuGet's
+ * package of ONNX Runtime, #228). Nothing in it may be used before that check. */
+export async function fetchBounded(url, dest, { fetchFn = fetch, label = url, maxBytes } = {}) {
+  if (!(Number.isInteger(maxBytes) && maxBytes > 0)) throw new Error(`${label}: no size cap (maxBytes)`);
+  if (existsSync(dest)) return dest;
+  const { part } = await download(url, dest, [], { fetchFn, label, maxBytes });
   renameSync(part, dest);
   return dest;
 }
@@ -283,9 +298,18 @@ export async function extractTarGz(stream, want) {
   }
 }
 
+/** An entry name that points outside the archive: absolute, a drive letter, or a `..` segment
+ * (either separator). */
+const unsafeName = (raw) => {
+  const n = raw.replace(/\\/g, "/");
+  return n.startsWith("/") || /^[A-Za-z]:/.test(n) || n.split("/").includes("..");
+};
+
 /** Extracts the listed members of the `.zip` at `file` (stored or deflated entries, read
- * through the central directory). Returns `[{member, dest, sha256, bytes}]`. */
-export function extractZip(file, want) {
+ * through the central directory). Returns `[{member, dest, sha256, bytes}]`. With
+ * `refuseUnsafe`, an archive naming any entry outside itself (listed or not) is refused whole:
+ * for an archive whose own hash is not pinned (#228). Unlisted entries are never inflated. */
+export function extractZip(file, want, { refuseUnsafe = false } = {}) {
   const map = wantMap(want);
   const z = readFileSync(file);
   const written = [];
@@ -300,7 +324,16 @@ export function extractZip(file, want) {
     }
     if (eocd < 0) throw new Error(`${file} is not a zip archive (no end of central directory)`);
     const count = z.readUInt16LE(eocd + 10);
-    let p = z.readUInt32LE(eocd + 16);
+    const cd = z.readUInt32LE(eocd + 16);
+    // Every name is checked before anything is written.
+    for (let n = 0, q = cd; refuseUnsafe && n < count; n++) {
+      if (q + 46 > z.length || z.readUInt32LE(q) !== 0x02014b50) throw new Error(`${file}: bad central directory entry`);
+      const nlen = z.readUInt16LE(q + 28);
+      const raw = z.subarray(q + 46, q + 46 + nlen).toString("utf8");
+      if (unsafeName(raw)) throw new Error(`${file}: unsafe entry name ${JSON.stringify(raw)}`);
+      q += 46 + nlen + z.readUInt16LE(q + 30) + z.readUInt16LE(q + 32);
+    }
+    let p = cd;
     for (let n = 0; n < count; n++) {
       if (z.readUInt32LE(p) !== 0x02014b50) throw new Error(`${file}: bad central directory entry`);
       const method = z.readUInt16LE(p + 10);

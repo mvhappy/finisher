@@ -51,7 +51,8 @@ export function zip(entries) {
   let offset = 0;
   for (const e of entries) {
     const data = Buffer.from(e.data ?? "");
-    const comp = deflateRawSync(data);
+    // `comp`: the entry's compressed bytes as given (e.g. corrupt ones), instead of `data` deflated.
+    const comp = e.comp ?? deflateRawSync(data);
     const name = Buffer.from(e.name);
     const crc = crc32(data);
     const l = Buffer.alloc(30);
