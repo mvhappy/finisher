@@ -46,6 +46,8 @@ struct Anchor {
 
 static ANCHORS: Mutex<Vec<Anchor>> = Mutex::new(Vec::new());
 
+// Lossy and lowercased, so two paths can share a key: safe only because every use also checks the
+// recorded volume and file id (`open`, `start`), which a different directory cannot match.
 fn key(w: &[u16]) -> String {
     OsString::from_wide(w).to_string_lossy().to_lowercase()
 }
