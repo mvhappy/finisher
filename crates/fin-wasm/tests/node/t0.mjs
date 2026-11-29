@@ -324,8 +324,93 @@ export function rasterHashesEqualUnderWasm(wasm, golden = rastersGolden()) {
   return lines;
 }
 
+// #860: `caption_rasters_equal_under_wasm`: the caption cases of `tests/rasters.rs` (their pinned
+// projects and raster hashes in `tests/golden/captions.json`, the font files in `fonts.json`),
+// measured by the session, requested through `captionRequestsJson` and drawn by `rasterCaption`
+// at the scale `captionRasterScale` gives for the layer's frame (as the compositor's walk meets
+// it: a nested group's children and mattes at its timeline's resolution) and the golden's output
+// size: every scale, block and word quad equals the golden's (T0).
+export const captionsGolden = () => JSON.parse(readFileSync(resolve(here, "../golden/captions.json"), "utf8"));
+
+/** The fewest caption rasters the golden must hold (the native run draws more). */
+export const MIN_CAPTION_RASTERS = 300;
+
+/** Every caption layer of `plan` by item, with the frame it is drawn in. */
+function captionLayers(plan) {
+  const found = new Map();
+  const walk = (layers, mattes, frame) => {
+    for (const l of [...layers, ...Object.values(mattes ?? {}).flat()]) {
+      if (l.nested && l.children) walk(l.children, l.nested.mattes, l.nested.resolution);
+      if (l.caption && !found.has(l.item)) found.set(l.item, { layer: l, frame });
+    }
+  };
+  walk(plan.layers, plan.mattes, plan.resolution);
+  return found;
+}
+
+/** One line per case and the rasters drawn; throws on the first mismatch. */
+export function captionRastersEqualUnderWasm(wasm, golden = captionsGolden()) {
+  const files = JSON.parse(readFileSync(resolve(here, "../golden/fonts.json"), "utf8")).fonts;
+  const fonts = new wasm.FetchedFonts();
+  const lines = [];
+  let drawn = 0;
+  try {
+    for (const f of files) fonts.insert(f.sha256, new Uint8Array(Buffer.from(f.bytes, "base64")));
+    for (const c of golden.cases) {
+      const s = wasm.Session.fromSnapshot(JSON.stringify(c.project), 1, undefined);
+      try {
+        s.setFonts(fonts);
+        let n = 0;
+        for (const e of golden.rasters[c.case] ?? []) {
+          const planJson = s.frameJson(c.timeline, e.t);
+          const found = captionLayers(JSON.parse(planJson)).get(e.item);
+          const request = JSON.parse(s.captionRequestsJson(planJson))[e.item];
+          if (found === undefined || request === undefined) throw new Error(`${c.case} t=${e.t} ${e.item}: no measured caption`);
+          const { layer, frame } = found;
+          const [sx, sy] = e.layerScale === undefined ? layer.transform.scale : [e.layerScale, e.layerScale];
+          const scale = wasm.captionRasterScale(frame.width, frame.height, e.out[0], e.out[1], sx, sy);
+          const at = `${c.case} t=${e.t} ${e.item} out ${e.out}`;
+          if (scale !== e.scale) throw new Error(`${at}: scale ${scale}, the golden has ${e.scale}`);
+          const r = wasm.rasterCaption(JSON.stringify(layer.caption), JSON.stringify(request), fonts, scale, e.quads);
+          if (r.width !== e.width || r.height !== e.height) throw new Error(`${at}: ${r.width}×${r.height}, the golden has ${e.width}×${e.height}`);
+          if (r.origin[0] !== e.origin[0] || r.origin[1] !== e.origin[1]) throw new Error(`${at}: origin ${r.origin}, the golden has ${e.origin}`);
+          const hash = wasm.blake3Hex(r.rgba);
+          if (hash !== e.blake3) throw new Error(`caption_rasters_equal_under_wasm: ${at}: ${hash}, the committed T0 hash is ${e.blake3}`);
+          const quads = r.quads.map((q) => wasm.blake3Hex(q.rgba));
+          if (JSON.stringify(quads) !== JSON.stringify(e.quadHashes ?? [])) throw new Error(`${at}: word quads ${quads}, the golden has ${e.quadHashes}`);
+          n += 1;
+        }
+        if (n === 0) throw new Error(`${c.case}: no caption rasters`);
+        drawn += n;
+        lines.push(`ok ${c.case} ${n} caption rasters T0`);
+      } finally {
+        s.free();
+      }
+    }
+  } finally {
+    fonts.free();
+  }
+  return { lines, drawn };
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const { test } = await import("node:test");
+  const { default: assert } = await import("node:assert/strict");
   const wasm = await loadMain();
-  for (const line of rasterHashesEqualUnderWasm(wasm)) console.log(line);
-  console.log("raster_hashes_equal_under_wasm: ok");
+
+  test("raster_hashes_equal_under_wasm", () => {
+    for (const line of rasterHashesEqualUnderWasm(wasm)) console.log(line);
+  });
+
+  test("caption_rasters_equal_under_wasm", () => {
+    const golden = captionsGolden();
+    const { lines, drawn } = captionRastersEqualUnderWasm(wasm, golden);
+    for (const line of lines) console.log(line);
+    const all = Object.values(golden.rasters).flat();
+    assert.equal(drawn, all.length, "every golden raster is drawn");
+    assert.ok(drawn >= MIN_CAPTION_RASTERS, `at least ${MIN_CAPTION_RASTERS} caption rasters (${drawn})`);
+    for (const item of ["capn", "capm", "capnm"]) {
+      assert.ok(all.some((e) => e.item === item && e.width > 0), `the nested and matte caption ${item} is drawn`);
+    }
+  });
 }
