@@ -25,8 +25,6 @@
 // headers. The preview harness's
 // `/harness/` (Decision 24, `http/harness.ts`) is a raw route too (`isMediaRequest`), dispatched
 // by `media/wiring.ts`.
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MEDIA_READ_MAX, type MediaCache } from "@finisher/fin-node";
 import { hostRefused, originRefused } from "../http/front.ts";
@@ -34,6 +32,7 @@ import { isHarnessRequest } from "../http/harness.ts";
 import { hostAllowed, type ListenerPolicy, originAllowed } from "../http/policy.ts";
 import { strictAnswer, wireJson } from "../strict-errors.ts";
 import { type CapGrant, type CapTokens, capFileOf } from "./cap-tokens.ts";
+import { openNoFollow } from "./no-follow.ts";
 
 export const MEDIA_PREFIX = "/media/";
 /** A reader that takes nothing for this long is cut off (its pin and socket are released). */
@@ -215,8 +214,6 @@ interface Source {
   readonly close: () => Promise<void>;
 }
 
-const OPEN_NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-
 /** One source per token kind: `undefined` is a 404. */
 const SOURCES: { readonly [K in CapGrant["kind"]]: (deps: MediaHttpDeps, grant: Extract<CapGrant, { kind: K }>) => Promise<Source | undefined> } = {
   entry: async (deps, grant) => {
@@ -248,7 +245,7 @@ const SOURCES: { readonly [K in CapGrant["kind"]]: (deps: MediaHttpDeps, grant: 
 /** A file named by its SHA-256 (a staged asset, a cached or staged font), through a no-follow handle, never a document of this origin. */
 async function fileSource(path: string | undefined, sha256: string): Promise<Source | undefined> {
   if (path === undefined) return undefined;
-  const fh = await open(path, OPEN_NO_FOLLOW).catch(() => undefined);
+  const fh = await openNoFollow(path);
   if (fh === undefined) return undefined;
   const st = await fh.stat().catch(() => undefined);
   if (st === undefined || !st.isFile()) {
