@@ -14,4 +14,5 @@ Next step:
 Blockers/questions:
 - None in the branch.
 
-Last verification: see the latest commit's message.
+Last verification: tsc (finisherd, preview both); vitest packages/preview 37 files 464 tests;
+gates.mjs 61 passed; land-check every step ok (the known bash 3.2 exit after its summary).
