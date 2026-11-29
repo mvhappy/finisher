@@ -42,7 +42,7 @@ import { finError } from "../errors.ts";
 // 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read
 // them. 0004's internal `sourceArchived` (#367) is ignored by a format-3 reader: it stays a reader.
 // 0005's qualified role ids (8J Task 5) admit no session of a format-4 reader's: it fails closed.
-registerChain("reviews", [reviews0001, reviews0002, reviews0003, reviews0004, reviews0005], { formatVersion: 5, minReaderVersion: 3 });
+registerChain("reviews", [reviews0001, reviews0002, reviews0003, reviews0004, reviews0005], { formatVersion: 5, minReaderVersion: 5 });
 
 /** A new item. `snapshot` is a `branchReview`'s; `subject` a conflict list or `{pluginId}`. */
 export interface NewItem {

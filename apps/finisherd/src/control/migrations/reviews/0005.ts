@@ -3,8 +3,9 @@
 // the bundled role files take the ids they will have in `@finisher/agents` (8J plan Decision 7),
 // so a bare `<name>` becomes `@finisher/agents:<name>`; an entry that is already qualified is kept.
 // No critic is recorded: the gate then accepts none until a person records one (fail closed).
-// A format-4 reader compares the roles with its sessions' local names, so it admits no session
-// of a migrated policy (it fails closed too): `minReaderVersion` stays 3.
+// A format-4 reader ignores `critics` and, where `roles` is absent, accepts any session whose role
+// is named critic, so it must not read a migrated database: `minReaderVersion` is 5 from this
+// step (`reviews/store.ts`), and such a reader refuses it (`CONTROL_DB_TOO_NEW`).
 import type { DatabaseSync } from "node:sqlite";
 import type { Migration } from "../../migrations.ts";
 

@@ -21,7 +21,8 @@ import { sessionAuthor } from "../src/agent/reach.ts";
 import type { BranchReady } from "../src/agent/review-link.ts";
 import { BUNDLED_ROLES, loadRoles, type Role } from "../src/agent/roles.ts";
 import { settingsPath } from "../src/config.ts";
-import { controlDbPath } from "../src/control/db.ts";
+import { controlDbPath, openControlStore } from "../src/control/db.ts";
+import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import type { JudgedVerdict, VerdictSource } from "../src/reviews/auto-merge.ts";
 import { agentEntries } from "./support/agent-journal.ts";
 import { AgentServer } from "./support/agent-server.ts";
@@ -316,6 +317,35 @@ describe("what a session records", () => {
     expect(sessions[0]?.payload.role).toBe("editor");
   });
 
+  test("a_plugin_role_is_other_in_diagnostics: a non-bundled qualified id is `other`, whatever its local name", async () => {
+    const b = await boot(loadRoles(rolesDir(), PACK), { diagnostics: true });
+    const editor = await start(b.local, b.projectId, { mode: "draft" });
+    expect(row(editor.session.id)).toMatchObject({ role: "editor", roleId: `${PACK}:editor` });
+    ok(await b.local.call("diagnostics.status", {}));
+    const sessions = agentEntries(serverData, "events").filter((e) => e.kind === "agent.session");
+    expect(sessions.map((e) => e.payload.role)).toEqual(["other"]);
+  });
+
+  test("an_older_agent_reader_refuses: minReaderVersion is 22, so a format-21 server refuses the database", async () => {
+    const agent = CONTROL_CHAINS.get("agent")!;
+    const core = CONTROL_CHAINS.get("core")!;
+    expect(agent).toMatchObject({ formatVersion: 22, minReaderVersion: 22 });
+    const dir = join(tmp, "older");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();
+    // A format-21 reader's sessions carry no roleId, roleSha256 or roleCritic.
+    const format21 = new ChainRegistry();
+    format21.register("core", core.migrations, core);
+    format21.register("agent", agent.migrations.slice(0, 21), { formatVersion: 21, minReaderVersion: 15 });
+    let err: unknown;
+    try {
+      openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: format21 });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "agent", minReaderVersion: 22, readerVersion: 21 }] } });
+  });
+
   test("branch_and_author_keep_local_name (regression guard)", async () => {
     const roles = loadRoles(rolesDir(undefined, { reviewer: reviewer() }), PACK);
     const b = await boot(roles);
@@ -333,30 +363,48 @@ describe("what a session records", () => {
 });
 
 describe("gate 3: no literal role or plugin id in host code", () => {
-  test("no_literal_role_or_plugin_id_in_host_code: agent/ and reviews/ compare no role name and name no pack", () => {
+  test("no_literal_role_or_plugin_id_in_host_code: finisherd's source compares no role name and names no pack", () => {
     const src = new URL("../src/", import.meta.url);
     const files = (dir: string): string[] =>
       readdirSync(new URL(dir, src), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${dir}${e.name}/`) : e.name.endsWith(".ts") ? [`${dir}${e.name}`] : []));
+    // The files that may name bundled content, none of which authorises by it: the one home of
+    // the bundled pack and default role, a frozen migration, and a test-hooks-only widening.
+    const allowed = new Set(["plugins/bundled-packs.ts", "control/migrations/reviews/0005.ts", "analysis/test-hooks.ts"]);
     const names = [...BUNDLED_ROLES.keys()].join("|");
-    // A role compared with a literal name (either side), a role-name constant, or any qualified id.
+    const q = (x: string) => `["'\`](${x})["'\`]`;
+    // A role compared with a literal name (either side), looked up, switched on or listed by one,
+    // a role-name constant, any qualified id, or a pack prefix test.
     const bad = [
-      new RegExp(`\\brole(Name)?\\s*[!=]==?\\s*["'\`](${names})["'\`]`),
-      new RegExp(`["'\`](${names})["'\`]\\s*[!=]==?\\s*[\\w.]*\\brole\\b`),
+      new RegExp(`\\b(role|roleName|name)\\s*[!=]==?\\s*${q(names)}`),
+      new RegExp(`${q(names)}\\s*[!=]==?\\s*[\\w.]*\\b(role|roleName|name)\\b`),
+      new RegExp(`\\.get\\(\\s*${q(names)}\\s*\\)`),
+      new RegExp(`\\bcase\\s+${q(names)}\\s*:`),
+      new RegExp(`\\.includes\\(\\s*${q(names)}\\s*\\)`),
       /\b[A-Z_]*_ROLE\s*=\s*["'`]/,
       /["'`]@[a-z0-9-]+\/[a-z0-9-]+(:[a-z0-9-]*)?["'`]/,
+      /startsWith\(\s*["'`]@[a-z0-9-]+\//,
     ];
     const hits: string[] = [];
-    for (const f of [...files("agent/"), ...files("reviews/")]) {
+    for (const f of files("").filter((x) => !allowed.has(x))) {
       const text = readFileSync(new URL(f, src), "utf8");
       text.split("\n").forEach((line, i) => {
         // Comments, and module specifiers (`from "@finisher/contracts"`), are not comparisons.
-        if (/^\s*(\/\/|\*|\/\*)/.test(line) || /\bfrom\s+["'`]@/.test(line)) return;
+        if (/^\s*(\/\/|\*|\/\*)/.test(line) || /\b(from|import)\s*\(?\s*["'`]@/.test(line)) return;
         for (const re of bad) if (re.test(line)) hits.push(`${f}:${i + 1}: ${line.trim()}`);
       });
     }
     expect(hits).toEqual([]);
-    // The canary: the grep sees the pattern it is for.
-    expect(bad[3]!.test('const X = "@finisher/agents";')).toBe(true);
-    expect(bad[0]!.test('if (req.role === "critic")')).toBe(true);
+    // The canaries: the grep sees each pattern it is for.
+    for (const line of [
+      'if (req.role === "critic")',
+      'if (r.name === "critic")',
+      'roles.get("critic")',
+      'case "critic":',
+      'if (names.includes("critic"))',
+      'const CRITIC_ROLE = "critic";',
+      'const X = "@finisher/agents";',
+      'if (id.startsWith("@finisher/"))',
+    ])
+      expect(bad.some((re) => re.test(line)), line).toBe(true);
   });
 });

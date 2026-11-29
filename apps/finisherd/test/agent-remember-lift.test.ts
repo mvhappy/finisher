@@ -684,7 +684,8 @@ describe("agent migration 0017 (#678 review)", () => {
       { ruleId: "new", file: "rules" },
       { ruleId: "old", file: "rules" },
     ]);
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 22, minReaderVersion: 15 });
+    // Readers from 22 since agent 0022 (8J Task 5).
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 22, minReaderVersion: 22 });
     db.close();
   });
 });

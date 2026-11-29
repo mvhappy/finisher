@@ -31,7 +31,7 @@
 //   (Decision 17); every name must be another file in the directory (itself included).
 // - **A bad file** fails the server's start: `ROLE_INVALID {file, field, reason}`.
 import { readdirSync, readFileSync } from "node:fs";
-import { Mode, type Harness, Rule, RuleCommand, RuleEffect, RuleWhere, type BudgetSpec } from "@finisher/contracts";
+import { Mode, type Harness, ROLE_ID_PATTERN, Rule, RuleCommand, RuleEffect, RuleWhere, type BudgetSpec } from "@finisher/contracts";
 import { canonicalSha256 } from "@finisher/fin-node";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
@@ -157,6 +157,8 @@ function decodeRole(raw: unknown, file: string, pack: string, sha256: string): R
 
 /** The roles in `dir` (the bundled `roles/` by default), by name; their ids are `<pack>:<name>`. */
 export function loadRoles(dir: URL = new URL("./roles/", import.meta.url), pack: string = BUNDLED_AGENTS_PACK): ReadonlyMap<string, Role> {
+  // A qualified id is `@publisher/name:<local>` (§4.4); any local name fits after a valid pack.
+  if (!ROLE_ID_PATTERN.test(`${pack}:x`) || !pack.startsWith("@")) invalid("", "pack", `${JSON.stringify(pack)} is not a pack id (@publisher/name)`);
   const roles = new Map<string, Role>();
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
     let raw: unknown;

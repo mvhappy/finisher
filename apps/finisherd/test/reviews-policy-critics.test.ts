@@ -110,4 +110,23 @@ describe("reviews 0005", () => {
     expect(store.autoMergeEnabledBy(A)).toBe("console:console");
     expect(store.policy("01bbbbbbbbbbbbbbbbbbbbbbbb").autoMerge).toEqual({ enabled: false });
   });
+
+  test("a format-4 reader refuses a migrated database: minReaderVersion is 5", async () => {
+    const reviews = CONTROL_CHAINS.get("reviews")!;
+    const core = CONTROL_CHAINS.get("core")!;
+    expect(reviews).toMatchObject({ formatVersion: 5, minReaderVersion: 5 });
+    await control().close();
+    stores.pop();
+    // A format-4 reader ignores `critics` and, with `roles` absent, would accept any role named critic.
+    const format4 = new ChainRegistry();
+    format4.register("core", core.migrations, core);
+    format4.register("reviews", reviews.migrations.slice(0, 4), { formatVersion: 4, minReaderVersion: 3 });
+    let err: unknown;
+    try {
+      control(format4);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "reviews", minReaderVersion: 5, readerVersion: 4 }] } });
+  });
 });
