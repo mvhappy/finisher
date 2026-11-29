@@ -898,7 +898,6 @@ fn session_runs(
     harness: Harness,
     roots: &[PathBuf],
     cli_home: &[PathBuf],
-    secret_files: vec![],
     argv: &[&str],
     env: &[(&str, &str)],
 ) -> std::process::Output {
