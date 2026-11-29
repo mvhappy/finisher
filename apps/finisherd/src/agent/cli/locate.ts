@@ -21,14 +21,17 @@
 //   folder up to `/` from it, and every folder from the one holding it as found, are owned by the
 //   server's user or root and writable by neither group nor other (`trustProblem`). One exception:
 //   a folder with the sticky bit (`/tmp`), where no one but an entry's owner can rename or remove
-//   it, so a file of ours in it cannot be swapped. A rejected candidate is skipped with its reason
+//   it, so a file of ours in it cannot be swapped; and group write when the group is the user's
+//   own private group (its gid is the user's primary one and `/etc/group` names no other member,
+//   as OpenSSH's `StrictModes` reads it: a umask of 002 with user private groups makes every
+//   folder the user creates group-writable, and no one else is in that group). A rejected candidate is skipped with its reason
 //   and the search goes on; a setting is checked too (its file can be swapped all the same), and
 //   refused. Not on Windows (ACLs, not modes).
 // - **Identity.** What is found is resolved (`realpath`) and its identity (device, inode, size,
 //   mtime) taken (`cliIdentity`): detection probes that file, and a launch runs exactly it, refused
 //   when its identity changed since (`sameIdentity`).
-import { accessSync, constants, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { posix, win32 } from "node:path";
 import { finError } from "../../errors.ts";
 import { INTERACTIVE_TIMEOUT_MS, mergePath } from "../../sandbox/login-path.ts";
@@ -111,9 +114,11 @@ export function defaultIsFile(platform: NodeJS.Platform): (p: string) => boolean
 /** What `trustProblem` reads of a path (tests: a fake file system with owners). */
 export interface TrustFs {
   readonly realpath: (p: string) => string;
-  readonly stat: (p: string) => { readonly uid: number; readonly mode: number; isDirectory(): boolean };
+  readonly stat: (p: string) => { readonly uid: number; readonly gid?: number; readonly mode: number; isDirectory(): boolean };
   /** The server's user (`process.getuid()`). */
   readonly uid: number;
+  /** Whether `gid` is the user's own private group (module docs); absent: none is. */
+  readonly privateGroup?: (gid: number) => boolean;
 }
 
 const STICKY = 0o1000;
@@ -128,7 +133,10 @@ export function trustProblem(p: string, fs: TrustFs): string | undefined {
       return `${x} cannot be read`;
     }
     if (st.uid !== fs.uid && st.uid !== 0) return `${x} is owned by another user (uid ${st.uid})`;
-    if ((st.mode & 0o022) !== 0 && !(st.isDirectory() && (st.mode & STICKY) !== 0)) return `${x} is writable by ${(st.mode & 0o002) !== 0 ? "other users" : "its group"}`;
+    const sticky = st.isDirectory() && (st.mode & STICKY) !== 0;
+    if ((st.mode & 0o002) !== 0 && !sticky) return `${x} is writable by other users`;
+    const ownGroup = st.gid !== undefined && fs.privateGroup?.(st.gid) === true;
+    if ((st.mode & 0o020) !== 0 && !sticky && !ownGroup) return `${x} is writable by its group`;
     return undefined;
   };
   const chain = (from: string): string[] => {
@@ -156,8 +164,44 @@ export function trustProblem(p: string, fs: TrustFs): string | undefined {
 /** The real check on this machine (POSIX; none on Windows). */
 export function defaultTrust(platform: NodeJS.Platform): (p: string) => string | undefined {
   if (platform === "win32" || typeof process.getuid !== "function") return () => undefined;
-  const fs: TrustFs = { realpath: realpathSync, stat: statSync, uid: process.getuid() };
+  const uid = process.getuid();
+  const gid = process.getgid?.();
+  let user: string | undefined;
+  try {
+    user = userInfo().username;
+  } catch {
+    user = undefined;
+  }
+  let members: Map<number, string[]> | undefined;
+  const privateGroup = (g: number): boolean => {
+    if (g !== gid || user === undefined) return false;
+    members ??= readGroups();
+    const m = members.get(g);
+    // A primary group missing from `/etc/group` (a directory service): not known to be private.
+    return m !== undefined && m.every((u) => u === user);
+  };
+  const fs: TrustFs = { realpath: realpathSync, stat: statSync, uid, privateGroup };
   return (p) => trustProblem(p, fs);
+}
+
+/** `/etc/group`'s members by gid (empty when it cannot be read). */
+export function readGroups(text?: string): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  let t = text;
+  if (t === undefined) {
+    try {
+      t = readFileSync("/etc/group", "utf8");
+    } catch {
+      return out;
+    }
+  }
+  for (const line of t.split("\n")) {
+    const [, , id, list] = line.split(":");
+    const n = Number(id);
+    if (id === undefined || id === "" || !Number.isInteger(n)) continue;
+    out.set(n, (list ?? "").split(",").map((u) => u.trim()).filter((u) => u !== ""));
+  }
+  return out;
 }
 
 /** A file's identity: what a launch compares with what detection probed. */

@@ -28,7 +28,7 @@ import {
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
 import { CLAUDE_SPEC, claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
-import { checkProbed, trustProblem } from "../src/agent/cli/locate.ts";
+import { checkProbed, readGroups, trustProblem } from "../src/agent/cli/locate.ts";
 import { registryPathOf } from "../src/sandbox/registry-path.ts";
 import { loginPathResolver } from "../src/sandbox/login-path.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
@@ -772,7 +772,7 @@ describe("Git Bash on Windows (7D Task 20, AM-14)", () => {
   test("git_bash_not_checked_off_windows", async () => {
     // `detectClaude` looks for Git Bash only on win32: elsewhere the detection has no `gitBash`.
     const src = readFileSync(new URL("../src/agent/claude/detect.ts", import.meta.url), "utf8");
-    expect(src).toMatch(/if \(platform !== "win32"\) return \{ path, version, floor: CLAUDE_FLOOR, \.\.\.auth \}/);
+    expect(src).toMatch(/if \(platform !== "win32"\) return \{ \.\.\.probed, version, floor: CLAUDE_FLOOR, \.\.\.auth \}/);
   });
 
 });
@@ -835,6 +835,11 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     expect(trustProblem("/home/u/bin/claude", tree())).toBeUndefined();
     // The file, its folder or any folder up to `/`: writable by group or other, or another user's.
     expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin/claude": [1000, 0o775, "f"] }))).toMatch(/writable by its group/);
+    // Group write by the user's own private group (umask 002 with user private groups) is the user's alone.
+    const priv = { ...tree({ "/home/u/bin": [1000, 0o775, "d"], "/home/u/bin/claude": [1000, 0o775, "f"] }), privateGroup: (g: number) => g === 1000 };
+    expect(trustProblem("/home/u/bin/claude", { ...priv, stat: (p: string) => ({ ...priv.stat(p), gid: 1000 }) })).toBeUndefined();
+    expect(trustProblem("/home/u/bin/claude", { ...priv, stat: (p: string) => ({ ...priv.stat(p), gid: 1001 }) })).toMatch(/writable by its group/);
+    expect(readGroups("root:x:0:\nolhapi:x:1000:\nstaff:x:50:a,b\n")).toEqual(new Map([[0, []], [1000, []], [50, ["a", "b"]]]));
     expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin": [1000, 0o777, "d"] }))).toMatch(/\/home\/u\/bin is writable by other users/);
     expect(trustProblem("/home/u/bin/claude", tree({ "/home": [0, 0o775, "d"] }))).toMatch(/\/home is writable/);
     expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin/claude": [1001, 0o755, "f"] }))).toMatch(/owned by another user \(uid 1001\)/);
@@ -870,7 +875,7 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     chmodSync(open, 0o777);
     try {
       expect(resolveClaudePath({ pathEnv: [open, own].join(":"), platform: "linux" })).toBe(join(own, "claude"));
-      chmodSync(join(own, "claude"), 0o775);
+      chmodSync(join(own, "claude"), 0o777);
       expect(thrown(() => resolveClaudePath({ pathEnv: [open, own].join(":"), platform: "linux" }))).toMatchObject({ details: { reason: "untrusted" } });
       chmodSync(open, 0o755);
       expect(resolveClaudePath({ pathEnv: [open, own].join(":"), platform: "linux" })).toBe(join(open, "claude"));
