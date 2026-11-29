@@ -25,6 +25,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
+const WIN = process.platform === "win32";
 const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>`;
 
@@ -70,9 +71,13 @@ describe("a media job's read grants", () => {
     mkdirSync(mount, { recursive: true });
     mkdirSync(healthy, { recursive: true });
     writeFileSync(join(healthy, "ok.mov"), "x");
-    const originals = new OriginalFs({ budget: 2, deadlines: { meta: 100 }, mounts: () => [mount, healthy] });
-    // A call on the share's mount point marks the share.
-    void originals.call(mount, never).catch(() => undefined);
+    // Windows has no mount table, so both folders are in the system drive's lane there (lanes are
+    // shares and other drives): room for a stuck call and a healthy one in it. Elsewhere the share
+    // has a lane of its own, and a budget of 2 fills it with the one stuck call.
+    const originals = new OriginalFs({ budget: WIN ? 4 : 2, deadlines: { meta: 100 }, mounts: () => [mount, healthy] });
+    // A call on the share's mount point marks the share; on Windows, where the folder is no mount,
+    // a call on a file in it marks it (the folder holding the file).
+    void originals.call(WIN ? join(mount, "held.mov") : mount, never).catch(() => undefined);
     await until(() => originals.stuck().length === 1);
 
     const e = (await canonicalPaths([join(healthy, "ok.mov"), join(mount, "clip.mov")], originals).catch((x: unknown) => x)) as FinError;

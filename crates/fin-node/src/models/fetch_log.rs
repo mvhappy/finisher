@@ -43,7 +43,7 @@ impl FetchLog {
         if let Some(code) = &r.code {
             raw["code"] = json!(code);
         }
-        if let Ok(Some(p)) = analysis_payload("model.fetch", 1, &r.spec.plugin, raw, Some(&keys)) {
+        if let Ok(Some(p)) = analysis_payload("model.fetch", 2, &r.spec.plugin, raw, Some(&keys)) {
             j.record(Source::FinNode, None, p);
         }
     }

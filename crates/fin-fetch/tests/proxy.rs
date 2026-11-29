@@ -48,6 +48,7 @@ fn get(http: &fin_fetch::Http, url: &str, body: &[u8]) -> Result<Vec<u8>, Failur
         url,
         sha256: &h,
         size: body.len() as u64,
+        cancel: None,
     };
     download(http, &t, dir.path(), &mut |_, _| {}).map(|p| std::fs::read(p).unwrap())
 }

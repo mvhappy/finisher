@@ -109,7 +109,7 @@ const USER = "/u/.claude/settings.json";
 
 describe("the session's own sandbox check (#296 Q3, Q6)", () => {
   test("finisher_keys_alone_are_on", () => {
-    expect(classifyPosture(dialog({}), KEYS, [])).toEqual({ started: true, loosened: [], sites: [] });
+    expect(classifyPosture(dialog({}), KEYS, [])).toEqual({ started: true, loosened: [], sites: [], ignored: [] });
   });
 
   test("dialog_unreadable_is_undefined: an older CLI or a fake's empty answer", () => {
@@ -139,6 +139,33 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
       { setting: "sandbox.network.allowedDomains", values: ["localhost:5000"], from: [YOURS] },
     ]);
     expect(p.sites).toEqual(["example.com"]);
+  });
+
+  test("read_holes (#189): Finisher's own allowRead is no loosening; any other is, named", () => {
+    const keys = { ...KEYS, filesystem: { allowRead: ["/d/agents/S/tmp", "/d/agents/S/credential.json"] } };
+    expect(classifyPosture(dialog({ r: { fs_allow_read: ["/d/agents/S/tmp"] } }), keys, [])).toEqual({ started: true, loosened: [], sites: [], ignored: [] });
+    expect(classifyPosture(dialog({ r: { fs_allow_read: ["/d/agents/S/tmp", "/u/.ssh"] } }), keys, []).loosened).toEqual([{ setting: "sandbox.filesystem.allowRead", values: ["/u/.ssh"], from: [YOURS] }]);
+    // An answer without the key (before 2.1.325) reads as no holes; a malformed one is no answer.
+    const { fs_allow_read: _r, ...older } = DIALOG.restrictions;
+    expect(parseSandboxDialog({ ...DIALOG, restrictions: older })?.allowRead).toEqual([]);
+    expect(parseSandboxDialog({ ...DIALOG, restrictions: { ...DIALOG.restrictions, fs_allow_read: "x" } })).toBeUndefined();
+  });
+
+  test("own_write_hole (#189): the session's CLI temporary directory in allowWrite is no loosening; another is", () => {
+    const keys = { ...KEYS, filesystem: { allowRead: ["/t/fin-cli-ab/S"], allowWrite: ["/t/fin-cli-ab/S"] } };
+    expect(classifyPosture(dialog({ r: { fs_allow_write: ["/t/fin-cli-ab/S"] } }), keys, []).loosened).toEqual([]);
+    expect(classifyPosture(dialog({ r: { fs_allow_write: ["/t/fin-cli-ab/S", "/x"] } }), keys, []).loosened).toEqual([{ setting: "sandbox.filesystem.allowWrite", values: ["/x"], from: ["your Claude settings"] }]);
+  });
+
+  test("ignored_rules (review S2): the CLI's ignored glob patterns naming Finisher's own Read denies, in any form", () => {
+    const rules = ["Read(//srv/d [(]x[)])", "Read(//srv/d [(]x[)]/**)", "Read(//home/u/.ssh/**)"];
+    expect(classifyPosture(dialog({}), KEYS, [], rules).ignored).toEqual([]);
+    // Another's pattern is not ours; ours as the rule, its `//` path or its one-slash path.
+    expect(classifyPosture(dialog({ r: { ignored_glob_patterns: ["/x/*.png"] } }), KEYS, [], rules).ignored).toEqual([]);
+    for (const form of ["Read(//srv/d [(]x[)]/**)", "//srv/d [(]x[)]/**", "/srv/d [(]x[)]/**"]) {
+      expect(classifyPosture(dialog({ r: { ignored_glob_patterns: [form] } }), KEYS, [], rules).ignored).toEqual([form]);
+    }
+    expect(parseSandboxDialog({ ...DIALOG, restrictions: { ...DIALOG.restrictions, ignored_glob_patterns: 3 } })).toBeUndefined();
   });
 
   test("managed_scalars_the_dialog_hides: local binding, weaker nesting, own proxy ports (review B3)", () => {
@@ -202,7 +229,7 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
 });
 
 describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
-  const proved = (os: NodeJS.Platform = "linux"): InstanceSandbox => instanceSandbox({ setting: true, os, underProfile: false, probe: { enabled: true, proof: "pass" }, finServer: "tcp:127.0.0.1:4100" });
+  const proved = (os: NodeJS.Platform = "linux"): InstanceSandbox => instanceSandbox({ setting: true, os, underProfile: false, probe: { enabled: true, proof: "pass", canary: true }, finServer: "tcp:127.0.0.1:4100" });
 
   test("on_with_the_extra_sites_listed", () => {
     const sb = settleSandbox(proved(), { started: true, loosened: [], sites: ["example.com"] });
@@ -245,6 +272,38 @@ describe("the instance's notice after its own check (#296 Q3, Q6)", () => {
     const sb = settleSandbox(unproven, { started: true, loosened: [{ setting: "sandbox.excludedCommands", values: ["docker"], from: [USER] }], sites: [] });
     expect([sb.state, sb.reason]).toEqual(["unavailable", "unproven"]);
     expect(sb.loosened).toHaveLength(1);
+  });
+
+  test("a_pass_without_the_canary_is_unproven (review S4): never on", () => {
+    const sb = instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { enabled: true, proof: "pass" }, finServer: "/x.sock" });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "unproven", true]);
+  });
+
+  test("canary_read_is_read_open (#189): never on, the unconfined residual named", () => {
+    const sb = instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { enabled: true, proof: "readable" }, finServer: "/x.sock" });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "readOpen", true]);
+    expect((sandboxNotice(sb) as { details: Record<string, unknown> }).details).toMatchObject({ state: "unavailable", reason: "readOpen", unconfined: true, residual: "am-qb-bash-unconfined" });
+  });
+
+  test("reopened_reads_are_unconfined (#189): a user's allowRead beyond Finisher's holes", () => {
+    const sb = settleSandbox(proved(), { started: true, loosened: [{ setting: "sandbox.filesystem.allowRead", values: ["/u/.ssh"], from: [USER] }], sites: [] });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "loosened", true]);
+  });
+
+  test("ignored_rules_are_read_open (review S2): never on, the residual named, whatever else held", () => {
+    const sb = settleSandbox(proved(), { started: true, loosened: [], sites: [], ignored: ["/srv/d/**"] });
+    expect([sb.state, sb.reason, unconfinedBash(sb)]).toEqual(["unavailable", "readOpen", true]);
+    expect(sb.detail).toMatch(/ignores 1 of Finisher's Read deny rules: \/srv\/d\/\*\*/);
+  });
+
+  test("ignored_rules_keep_a_refusal_or_cut_off_fin (re-check 6): the reason kept, the rules listed", () => {
+    for (const proof of ["refused", "unreached"] as const) {
+      const sb = instanceSandbox({ setting: true, os: "darwin", underProfile: false, probe: { enabled: true, proof, canary: true }, finServer: "/x.sock" });
+      const got = settleSandbox(sb, { started: true, loosened: [], sites: [], ignored: ["/srv/d/**"] });
+      expect([got.state, got.reason, got.ignored]).toEqual(["unavailable", sb.reason, ["/srv/d/**"]]);
+      // A refused Bash reads nothing; a confined one with fin cut off reads what the dropped rules left open.
+      expect(unconfinedBash(got)).toBe(proof === "unreached");
+    }
   });
 
   test("no_keys_no_check: the notice stays what the start said", () => {

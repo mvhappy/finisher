@@ -302,7 +302,8 @@ describe("review of d866b2132", () => {
   });
 
   test("a stale portable-only card's refusal does not offer the scopes it refuses", async () => {
-    const real = project3("stale~3");
+    // `~` and a letter: a name no rule can hold (`~<digit>` is refused outright on Windows, an 8.3 short name).
+    const real = project3("stale~a");
     const a = join(real, "docs", "a.md");
     const { approval } = await card(read(a), S3);
     unlinkSync(a);

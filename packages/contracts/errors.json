@@ -206,7 +206,25 @@
             "null"
           ]
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -248,10 +266,73 @@
       ],
       "type": "object"
     },
+    "AnalysisLanguageNotChosen": {
+      "additionalProperties": false,
+      "description": "`ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard\none whose models are not chosen on this server. The host tells it from the analyzer's\nanswer (the model it lacked, `model`): `detected` is the languages that model serves outside\nthe `available` ones (the languages whose models are all chosen and ready), so the speech is\nin one of them. Choose that language's models, or analyze in an available language.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "detected": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detected",
+        "available",
+        "model"
+      ],
+      "type": "object"
+    },
     "AnalysisLanguageUnsupported": {
       "additionalProperties": false,
       "description": "`ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`\nlists the tags it takes.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "language": {
           "type": "string"
         },
@@ -11658,7 +11739,7 @@
     },
     "ModelDownloadFailed": {
       "additionalProperties": false,
-      "description": "`MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is\n`fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,\n`tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).",
+      "description": "`MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is\n`fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,\n`tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …), `io` (the model's directory) or\n`cancelled` (8C Task 29: its choice was taken back while it downloaded; what arrived is kept,\nso choosing it again resumes).",
       "properties": {
         "asset": {
           "type": [
@@ -11815,8 +11896,26 @@
     },
     "ModelMissing": {
       "additionalProperties": false,
-      "description": "`MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server\nwhile `analysis.models.autoFetch` is off, or a placed model whose directory is gone.",
+      "description": "`MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server\nwhile `analysis.models.autoFetch` is off, or a placed model whose directory is gone; or that no\nperson chose on this server (8C Task 29, `models.choose`: the fix names the models picker).\nThe analyze kind's `prepare` raises it too, so a job's relays may add `job`, `asset`, `fix`.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "models": {
           "items": {
             "type": "string"
@@ -22528,6 +22627,14 @@
       "code": "ANALYSIS_FAILED",
       "details": {
         "$ref": "#/$defs/AnalysisFailed"
+      },
+      "feature": "analysis"
+    },
+    {
+      "class": "unavailable",
+      "code": "ANALYSIS_LANGUAGE_NOT_CHOSEN",
+      "details": {
+        "$ref": "#/$defs/AnalysisLanguageNotChosen"
       },
       "feature": "analysis"
     },

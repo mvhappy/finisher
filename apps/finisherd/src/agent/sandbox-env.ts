@@ -4,6 +4,7 @@
 // environment cannot drop `FIN_PROJECT_DIR` or pass a secret by accident. The CLI process alone
 // (`SpawnOptions.cliHome`, plan 7D Task 19) has `finisherd`'s own `HOME`, `SHELL` and home
 // variable (`cli-home.ts` `cliEnv`), checked in CLI mode (`AssertOptions.cli`).
+import { cliTmpOfTmpdir } from "./cli-tmp.ts";
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import type { Harness, Session } from "@finisher/contracts";
@@ -52,11 +53,13 @@ const CALL_ID = /^[0-9A-Za-z._:-]{1,128}$/;
 
 /**
  * The value each name a harness adds must have (plan 7D Decision 5): the switches exactly `1`,
- * the timeout a whole number of milliseconds, the CLI's temporary directory the sandbox's own
- * `TMPDIR`, the call id one `fin` accepts. `env` is the whole launch environment.
+ * the timeout a whole number of milliseconds, the CLI's temporary directory the session's own
+ * outside server data (#189), the call id one `fin` accepts. `env` is the whole launch environment.
  */
-const EXTRA_VALUES: Readonly<Record<string, (v: string, env: Readonly<Record<string, string | undefined>>) => boolean>> = {
-  CLAUDE_CODE_TMPDIR: (v, env) => v !== "" && v === env.TMPDIR,
+const EXTRA_VALUES: Readonly<Record<string, (v: string, env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform) => boolean>> = {
+  // The session's CLI temporary directory outside server data (`cli-tmp.ts`, #189, judge
+  // 2026-11-29), derived from its `TMPDIR`: never `TMPDIR` itself any more.
+  CLAUDE_CODE_TMPDIR: (v, env, platform) => v !== "" && v === cliTmpOfTmpdir(env.TMPDIR, { platform }),
   DISABLE_AUTOUPDATER: (v) => v === "1",
   CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: (v) => v === "1",
   NO_COLOR: (v) => v === "1",
@@ -314,7 +317,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     const value = EXTRA_VALUES[k];
     // `FIN_CALL` for every harness but Claude Code, whose calls no process of Finisher's runs (7D Task 20).
     const callId = k === "FIN_CALL" && s.harness !== "claudeCode";
-    if (value !== undefined && (extra.has(k) || callId) && !value(v, env)) fail("a wrong value", k);
+    if (value !== undefined && (extra.has(k) || callId) && !value(v, env, platform)) fail("a wrong value", k);
     // The sandbox's marker (`sandbox/marked-sweep.ts`, issue #478): set by the sandbox, never an adapter.
     if (k === SCOPE_ENV) {
       if (!SCOPE_VALUE.test(v)) fail("a wrong value", k);

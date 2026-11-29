@@ -281,6 +281,8 @@ mod tests {
             library_roots: vec![r.join("lib")],
             session_dir: data.join("agents").join("s1"),
             cli_home: vec![],
+            secret_files: vec![],
+            cli_tmp: None,
             toolchains: vec![r.join("tools")],
             server_data: data,
             home: r.join("home"),

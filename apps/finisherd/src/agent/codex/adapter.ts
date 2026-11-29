@@ -310,7 +310,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       named = threadId;
       if (models.length > 0) deps.models.recordInstanceModels(d.version, d.accountHash ?? UNKNOWN_ACCOUNT, models);
       if (found.initPending === true) {
-        const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer };
+        const key = { version: d.version, flagsHash: codexProbeFlagsHash(os, mode), os, finServer: found.finServer, sandbox: found.sandbox };
         void Effect.runPromise(Effect.result(completeProbe(deps.sandbox.serverData, key, facts, plan, (deps.place ?? placerFor)(plan)))).then((r) => {
           if (r._tag === "Failure") log("codex probe not completed", { sessionId: s.id, code: r.failure.code });
         });

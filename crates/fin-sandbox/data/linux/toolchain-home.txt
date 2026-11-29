@@ -7,7 +7,13 @@
 # own entries (`profile::user_toolchains`).
 .local/bin
 .local/share/mise
-.config/mise
+# mise's tool configuration, by file: every regular `*.toml` directly in the folder
+# (`config.toml`, `mise.toml`, `config.<env>.toml` and their `.local` forms, `settings.toml`),
+# listed when the session opens, and `conf.d/`; never the folder, which holds mise's sops age
+# key (`age.txt`), nor any other file (review S1 and re-check B1 of #189, 2026-11-28). An entry
+# ending in `/*.toml` is that listing.
+.config/mise/*.toml
+.config/mise/conf.d
 .nvm
 .rustup
 .cargo/bin
