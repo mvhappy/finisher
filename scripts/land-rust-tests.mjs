@@ -3,6 +3,7 @@
 //
 //   node scripts/land-rust-tests.mjs build                 # cargo test --release --no-run (default members)
 //   node scripts/land-rust-tests.mjs run <crate>… [--jobs N]
+//   node scripts/land-rust-tests.mjs rerun                 # the binaries `run` saw fail, one at a time
 //
 // `build` is CI's `cargo test --release` without running anything: one feature resolution over the
 // default members, so testing a few crates never rebuilds their dependencies with other features
@@ -12,12 +13,18 @@
 // cargo's run-time variables and library path, one after another (or N at a time, each one's
 // output printed when it ends); every binary runs, and it fails at the end if any failed. Doc
 // tests are not binaries: `cargo test --release --doc` runs them (land-plan.mjs's "doc tests").
+// With cargo-nextest installed, `run` and `rerun` go through it instead (scripts/land-nextest.mjs:
+// the same binaries, each test in its own process, many at once: 2-3x faster on crate suites);
+// LAND_RUST_RUNNER=cargo keeps the binary runner above. A missing nextest falls back to it.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasNextest, nextestRerun, nextestRun, recordFailed, reusePaths, runnerChoice, writeReuseMetadata } from "./land-nextest.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** The binaries the last `run` saw fail (what `rerun` runs), in the target dir. */
+export const FAILED_FILE = "land-tests-failed.json";
 
 /** Test executables and native library dirs from `cargo --message-format=json` lines. */
 export function parseArtifacts(lines, packages) {
@@ -83,6 +90,7 @@ function build() {
   const packages = new Map(meta.packages.map((p) => [p.manifest_path, p]));
   // A failed build must not leave the previous landing's list for `run` to execute.
   rmSync(join(meta.target_directory, "land-tests.json"), { force: true });
+  for (const f of Object.values(reusePaths(meta.target_directory))) rmSync(f, { force: true });
   const r = spawnSync("cargo", ["test", "--release", "--no-run", "--message-format=json-render-diagnostics"], {
     cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "inherit"],
   });
@@ -93,6 +101,10 @@ function build() {
   const out = parseArtifacts(r.stdout.split("\n"), packages);
   writeFileSync(join(meta.target_directory, "land-tests.json"), `${JSON.stringify(out, null, 1)}\n`);
   console.log(`land-rust-tests: ${out.tests.length} test binaries of ${new Set(out.tests.map((t) => t.crate)).size} crates built`);
+  // nextest's reuse-build metadata, so the test group runs these binaries without a cargo build.
+  if (runnerChoice(process.env, () => hasNextest()).runner === "nextest" && !writeReuseMetadata(meta.target_directory, { root: ROOT })) {
+    console.log("land-rust-tests: nextest's reuse-build metadata could not be written: `run` lets nextest build (a no-op) instead");
+  }
   return 0;
 }
 
@@ -116,9 +128,30 @@ function runOne(t, ctx, capture) {
   });
 }
 
+/** A test binary's name in reports: its crate and source. */
+export const label = (t) => `${t.crate} ${relative(ROOT, t.src)}`;
+
+function context(dir, linked) {
+  const config = join(ROOT, ".cargo", "config.toml");
+  const sysroot = spawnSync("rustc", ["--print", "target-libdir"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim();
+  return { targetDir: dir, linked, sysrootLib: sysroot || undefined, runner: existsSync(config) ? runnerOf(readFileSync(config, "utf8")) : null };
+}
+
+async function runAll(picked, ctx, jobs) {
+  const results = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < picked.length) results.push(await runOne(picked[next++], ctx, jobs > 1));
+  };
+  await Promise.all(Array.from({ length: Math.max(1, jobs) }, worker));
+  return results;
+}
+
 async function run(crates, jobs) {
   const dir = targetDir();
   const file = join(dir, "land-tests.json");
+  const failedFile = join(dir, FAILED_FILE);
+  rmSync(failedFile, { force: true });
   if (!existsSync(file)) {
     console.error(`land-rust-tests: ${file} is missing: run \`node scripts/land-rust-tests.mjs build\` first`);
     return 1;
@@ -128,31 +161,72 @@ async function run(crates, jobs) {
   const picked = tests.filter((t) => want.has(t.crate));
   const missing = crates.filter((c) => !tests.some((t) => t.crate === c));
   if (missing.length) console.log(`land-rust-tests: no test binaries for ${missing.join(", ")} (none built in the default members)`);
-  const config = join(ROOT, ".cargo", "config.toml");
-  const sysroot = spawnSync("rustc", ["--print", "target-libdir"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim();
-  const ctx = { targetDir: dir, linked, sysrootLib: sysroot || undefined, runner: existsSync(config) ? runnerOf(readFileSync(config, "utf8")) : null };
-  const results = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < picked.length) results.push(await runOne(picked[next++], ctx, jobs > 1));
-  };
-  await Promise.all(Array.from({ length: Math.max(1, jobs) }, worker));
+  const choice = runnerChoice(process.env, () => hasNextest());
+  if (choice.note) console.log(choice.note);
+  if (choice.runner === "none") return 2;
+  if (choice.runner === "nextest") {
+    const has = crates.filter((c) => !missing.includes(c));
+    if (has.length === 0) {
+      writeFileSync(failedFile, `${JSON.stringify({ runner: "nextest", tests: [] })}\n`);
+      return 0;
+    }
+    return nextestRun(has, { targetDir: dir, failedFile, root: ROOT });
+  }
+  const results = await runAll(picked, context(dir, linked), jobs);
   const failed = results.filter((r) => !r.ok);
-  for (const f of failed) console.log(`land-rust-tests: FAILED ${f.t.crate} ${relative(ROOT, f.t.src)} (${f.why})`);
+  // What `rerun` runs again: the failed binaries, with the library dirs to run them.
+  writeFileSync(failedFile, `${JSON.stringify({ tests: failed.map((f) => f.t), linked }, null, 1)}\n`);
+  for (const f of failed) console.log(`land-rust-tests: FAILED ${label(f.t)} (${f.why})`);
+  recordFailed(failed.map((f) => label(f.t)));
   console.log(`land-rust-tests: ${picked.length} binaries of ${crates.length} crates, ${failed.length} failed`);
   return failed.length ? 1 : 0;
+}
+
+/** Splits a rerun's results: the binaries that passed this time (flaky) and those that failed again. */
+export function rerunVerdict(results) {
+  return { flaky: results.filter((r) => r.ok).map((r) => label(r.t)), again: results.filter((r) => !r.ok).map((r) => `${label(r.t)} (${r.why})`) };
+}
+
+/** Runs the binaries the last `run` saw fail, one at a time. Passes only when every one passes;
+ * names each one that passed (flaky) in $LAND_FLAKY_FILE and in a FLAKY block of the log. */
+async function rerun() {
+  const dir = targetDir();
+  const failedFile = join(dir, FAILED_FILE);
+  if (!existsSync(failedFile)) {
+    console.log(`land-rust-tests: no ${FAILED_FILE} (the run ended before its binaries did): nothing to rerun`);
+    return 1;
+  }
+  const { runner, tests, linked, refuse } = JSON.parse(readFileSync(failedFile, "utf8"));
+  if (refuse) {
+    console.log(`land-rust-tests: no rerun: ${refuse}`);
+    return 1;
+  }
+  if (tests.length === 0) {
+    console.log("land-rust-tests: the run failed but no binary or test did: nothing to rerun");
+    return 1;
+  }
+  if (runner === "nextest") return nextestRerun(tests, { targetDir: dir, root: ROOT });
+  console.log(`land-rust-tests: rerunning ${tests.length} failed binar${tests.length === 1 ? "y" : "ies"}, one at a time`);
+  const { flaky, again } = rerunVerdict(await runAll(tests, context(dir, linked), 1));
+  for (const f of flaky) console.log(`\nFLAKY: ${f}\n  failed beside the other tests, passed when rerun alone`);
+  for (const f of again) console.log(`land-rust-tests: FAILED again ${f}`);
+  recordFailed(again);
+  if (process.env.LAND_FLAKY_FILE) appendFileSync(process.env.LAND_FLAKY_FILE, flaky.map((f) => `${f}\n`).join(""));
+  console.log(`land-rust-tests: rerun: ${flaky.length} passed (flaky), ${again.length} failed again`);
+  return again.length ? 1 : 0;
 }
 
 async function main(argv = process.argv.slice(2)) {
   const [cmd, ...rest] = argv;
   if (cmd === "build") return build();
+  if (cmd === "rerun") return rerun();
   if (cmd === "run") {
     const j = rest.indexOf("--jobs");
     const jobs = Number(j === -1 ? process.env.LAND_RUST_JOBS ?? 1 : rest[j + 1]);
     const crates = rest.filter((a, i) => a !== "--jobs" && rest[i - 1] !== "--jobs");
     return run(crates, Number.isInteger(jobs) && jobs > 0 ? jobs : 1);
   }
-  console.error("usage: land-rust-tests.mjs build | run <crate>… [--jobs N]");
+  console.error("usage: land-rust-tests.mjs build | run <crate>… [--jobs N] | rerun");
   return 2;
 }
 

@@ -56,6 +56,8 @@ export const RECIPES = {
   amiWords: { keys: ["kind", "asset", "speakers", "meetings", "fillers"] },
   // A corpus transcript and its utterances' audio into one row per utterance.
   utterances: { keys: ["kind", "transcript", "asset", "assets"] },
+  // A word table (one source) into SubRip, one cue per row.
+  srt: { keys: ["kind"] },
 };
 
 /** Media and corpus files that never sit in a tracked path (TypeScript `.ts` and `.d.mts` are not media). */
@@ -121,6 +123,7 @@ function checkRecipe(it, at, byId, errs) {
     if (ids.length !== 1) errs.push(`${at}: a segment is cut from one source`);
     if (!kind.methods.includes(recipe.method)) errs.push(`${at}: segment method ${recipe.method} is not one of ${kind.methods.join(", ")}`);
   }
+  if (recipe.kind === "srt" && ids.length !== 1) errs.push(`${at}: srt is made from one word table`);
   if (recipe.kind === "utterances") {
     if (!ids.includes(recipe.transcript)) errs.push(`${at}: utterances.transcript must be one of its sources`);
     if ((recipe.asset === undefined) === (recipe.assets === undefined)) errs.push(`${at}: utterances needs exactly one of asset or assets`);

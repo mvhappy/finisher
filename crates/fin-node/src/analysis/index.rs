@@ -8,7 +8,7 @@
 //! - `pins {ref, holder}`: holders `job:<id>` (a running job's input), `project:<id>` (an
 //!   artifact an open project's captions cite) and `refresh:<branch>:<key>` (every artifact of the old
 //!   fingerprint of an automatic refresh that may still be undone, `pin_fingerprint`; spec 6
-//!   §31.2); a pinned entry is never evicted. Pins do not outlive a server run:
+//!   §32.2); a pinned entry is never evicted. Pins do not outlive a server run:
 //!   [`Index::clear_pins`] at open.
 //!
 //! Rows of `entry_projects` and `pins` go with their entry (`ON DELETE CASCADE`). A damaged

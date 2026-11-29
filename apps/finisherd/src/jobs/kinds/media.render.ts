@@ -91,7 +91,8 @@ export function exportCheckBudgetMs(p: RenderParams, bytes: number): number {
 export interface RenderKindDeps {
   /** `<server-data>`: the jobs root, the font cache, the export record, protected from every destination. */
   readonly serverData: string;
-  readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf">;
+  /** `ensure` opens a project not open here (the registry's `app.db` index): a rerun after a restart commits before any client reopened it (#863). */
+  readonly projects: Pick<ProjectRegistryShape, "onBranch" | "dirOf"> & Partial<Pick<ProjectRegistryShape, "ensure">>;
   /** `<server-data>/jobs` (default: `join(serverData, "jobs")`). */
   readonly jobsRoot?: string;
   /** The cached capability answer (v2): the encoder choice, the preflight in `prepare`, `extra.avoid`. */
@@ -355,8 +356,14 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         const report = yield* Effect.try({ try: () => reportOf(ctx.result), catch: toFinError });
         const extra = yield* Effect.try({ try: () => extraOf(ctx.extra), catch: toFinError });
         if (deps.swept !== undefined) yield* Effect.promise(() => deps.swept as Promise<unknown>);
+        // A rerun after a restart (Decision 16) comes before any client reopened the project: it is
+        // opened here, from the server's own index, as `prepare`'s `onBranch` opens it (#863).
+        const ensure = deps.projects.ensure;
+        if (deps.projects.dirOf(p.projectId) === undefined && ensure !== undefined) {
+          yield* ensure(p.projectId).pipe(Effect.mapError((e) => notCommitted(p.projectId, e)));
+        }
         const dir = deps.projects.dirOf(p.projectId);
-        if (dir === undefined) return yield* Effect.fail(finError("PROJECT_NOT_FOUND", `project ${p.projectId} is not open`, { projectId: p.projectId }, "open the project; the export is committed when it is"));
+        if (dir === undefined) return yield* Effect.fail(notCommitted(p.projectId));
         // The destination's rules (Decision 17), its folder made; "exists" is decided below. A
         // confined commit (an agent's) makes no folder by path: fin-shm walks and makes them from
         // the project root's handle, never through a link, and moves the file relative to the
@@ -415,6 +422,17 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
   };
 }
 
+/**
+ * A rerun whose project did not open (#863): the job fails and 5C removes `out/` with its
+ * directory, so the error says the export was not committed. Another code than
+ * `PROJECT_NOT_FOUND` (a busy volume, a held lease) keeps its code, details and fix.
+ */
+function notCommitted(projectId: string, e?: FinError): FinError {
+  if (e !== undefined && e.code !== "PROJECT_NOT_FOUND") return finErrorRaw(e.code, `${e.message}; the export was not committed`, e.details, e.fix);
+  const reason = (e?.details as { reason?: unknown } | undefined)?.reason;
+  return finError("PROJECT_NOT_FOUND", `project ${projectId} could not be opened, so the export was not committed`, { projectId, ...(typeof reason === "string" ? { reason } : {}) }, "open the project at its folder, then render again");
+}
+
 const present = (path: string): Promise<boolean> =>
   ORIGINAL_FS.stat(path).then(
     () => true,
@@ -448,7 +466,7 @@ async function postRenderOnce(deps: RenderKindDeps, job: Parameters<RenderHooks[
  * that every `RenderKindDeps` field `MediaKindDeps` also names is forwarded, and pins the values.
  */
 export function renderKindDeps(deps: MediaKindDeps) {
-  const { onBranch } = deps.projects;
+  const { onBranch, ensure } = deps.projects;
   if (onBranch === undefined) return undefined;
   const { renderHooks, exportsSwept } = deps;
   const report = deps.proxy === undefined ? {} : { report: deps.proxy.report };
@@ -456,7 +474,7 @@ export function renderKindDeps(deps: MediaKindDeps) {
   const { svgChecks, templateChecks, templateJobs } = deps;
   const checks = { ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(templateJobs === undefined ? {} : { templateJobs }) };
   const render = { ...report, ...checking, ...checks, ...(renderHooks === undefined ? {} : { hooks: renderHooks }), ...(exportsSwept === undefined ? {} : { swept: exportsSwept }), ...(deps.mediaProbes === undefined ? {} : { mediaProbes: deps.mediaProbes }) };
-  return { serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf } } satisfies RenderKindDeps;
+  return { serverData: deps.serverData, ...(deps.jobsRoot === undefined ? {} : { jobsRoot: deps.jobsRoot }), ...render, projects: { onBranch, dirOf: deps.projects.dirOf, ...(ensure === undefined ? {} : { ensure }) } } satisfies RenderKindDeps;
 }
 
 /** Registers the kind given `projects.onBranch` (6E Task 13) (#230 plan Task 8; the order is `media.register.ts`'s). */

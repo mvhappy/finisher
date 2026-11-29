@@ -118,9 +118,10 @@ async function frameIds(o: SamplingOptions): Promise<ProbeSeen[]> {
   const rate = (snap.project as { timelines?: Array<{ id: string; rate?: unknown }> }).timelines?.find((t) => t.id === o.timeline)?.rate;
   const fps = typeof rate === "string" ? rate : typeof rate === "number" ? String(rate) : "30";
   const ctx = { rpc: client, bytes: caps, projectId: o.projectId, branch: "main", timeline: o.timeline, fps, surface: noSurface, onNotice: () => undefined, ...pictureContext(snap.project as never) };
-  // The proxy codec the shipped render worker asks for here (Decision 8): H.264 where it decodes in hardware.
+  // Whether the shipped render worker accepts the server's H.264 here (Decision 8: where it decodes
+  // H.264 in hardware); the codec the proxies came in is logged after the probes.
   const codec = await proxyCodecHere();
-  console.log(`sampling: proxy codec ${codec}`);
+  console.log(`sampling: accepts ${codec === "h264" ? "the server's H.264" : "AV1 only"}`);
   const provider = await CompositorProvider.open(ctx as never, { glue: watched, canvas, canvasFormat: gpu.getPreferredCanvasFormat(), assets: ctx.assets, fontPins: ctx.fontPins, lottie: false, codec });
   const out: ProbeSeen[] = [];
   try {
@@ -141,6 +142,7 @@ async function frameIds(o: SamplingOptions): Promise<ProbeSeen[]> {
       const layers = clips(plan.layers).map((l) => ({ item: l.item, sourceTime: l.source?.time ?? null, id: ids.get(pictureKey({ item: l.item, kind: l.kind, ...(l.local === undefined ? {} : { local: l.local }) })) ?? null }));
       out.push({ time, stale: drawn.stale, tries, layers, skipped: drawn.skipped.map((s) => ({ item: s.item, code: s.code, reason: s.details["reason"] })) });
     }
+    console.log(`sampling: proxy codec ${provider.report().codec ?? "none"}`);
     return out;
   } finally {
     provider.close();

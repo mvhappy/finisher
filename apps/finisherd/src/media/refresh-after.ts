@@ -1,4 +1,4 @@
-// What follows an automatic refresh (6E plan Task 29; spec 6 §26.7, §31.2, arch §6.7). Task 27's
+// What follows an automatic refresh (6E plan Task 29; spec 6 §26.7, §32.2, arch §6.7). Task 27's
 // `AutoRefresh` commits one `asset.update` by `system:refresh`; this module then:
 // - **writes the notice** to the server's log: `asset <id> refreshed: its file changed on disk;
 //   duration a → b (<file name>)`, the file's name and never its path. Nothing else is written
@@ -41,7 +41,7 @@
 // synchronous, the log is read in Effects); `settle` waits for it. Only `system:refresh` records
 // and their copies are this module's: a person's confirmed refresh (Task 28, `by: person`) is that
 // person's edit, undone on their own stack, and is neither noticed, listed, pinned nor declined
-// here (spec 6 §31.2). The new content's caches are queued by the media wiring's `onCommitted`.
+// here (spec 6 §32.2). The new content's caches are queued by the media wiring's `onCommitted`.
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { CommittedTx } from "@finisher/core-types";

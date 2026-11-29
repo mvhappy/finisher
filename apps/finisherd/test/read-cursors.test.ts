@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError, Principal } from "@finisher/contracts";
+import { SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -84,7 +85,7 @@ const addAsset = (k: number) => ({ op: "asset.add", id: "$a", location: { root: 
 async function commitBy(...authors: string[]): Promise<number> {
   for (const author of authors) {
     const base = await head();
-    await engine.commit(JSON.stringify({ txId: `t${++n}`, author, branch: "main", baseRev: base, schemaVersion: 9, ops: [addAsset(n)] }));
+    await engine.commit(JSON.stringify({ txId: `t${++n}`, author, branch: "main", baseRev: base, schemaVersion: SCHEMA_VERSION, ops: [addAsset(n)] }));
   }
   return head();
 }
@@ -332,7 +333,7 @@ describe("read cursors", () => {
       const row = cursors.get(author, P, "main");
       const stamp = row === undefined ? stampOf(base, g, true) : stampOf(row.rev, row.generation);
       const meta = JSON.stringify({ seenGeneration: stamp.seenGeneration });
-      const answer = JSON.parse(await engine.commit(JSON.stringify({ txId: `own${i}`, author, branch: "main", baseRev: base, schemaVersion: 9, seenRev: stamp.seenRev, ops: [addAsset(10_000 + i)] }), undefined, meta)) as { rev: number; seenThrough?: number };
+      const answer = JSON.parse(await engine.commit(JSON.stringify({ txId: `own${i}`, author, branch: "main", baseRev: base, schemaVersion: SCHEMA_VERSION, seenRev: stamp.seenRev, ops: [addAsset(10_000 + i)] }), undefined, meta)) as { rev: number; seenThrough?: number };
       expect(answer.seenThrough).toBe(answer.rev);
       cursors.advance(stamp, answer.seenThrough!);
       g = (await generation());

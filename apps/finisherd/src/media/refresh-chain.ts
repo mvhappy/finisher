@@ -1,5 +1,5 @@
 // The automatic refreshes of an asset on a branch, read from the branch's log (6E Task 29; spec 6
-// §31.2): the one reader both `fin asset refresh --undo` (`refresh-undo.ts`: the newest refresh in
+// §32.2): the one reader both `fin asset refresh --undo` (`refresh-undo.ts`: the newest refresh in
 // effect) and the aftermath (`refresh-after.ts`: pins, declines and the vetted row) use, so neither
 // keeps a bookkeeping of its own that a restart or a chain of undos could lose.
 //

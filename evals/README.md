@@ -11,8 +11,9 @@ No media is committed. Results are written under `archive/evals/` (git-ignored).
 
 ## The tasks today
 
-Nine tasks. Five run on generated media (`["--generate", …]` setup lines, no fixture); four on
-real speech from permissively licensed corpora (`evals/fixtures.json`), with `needs: ["8C"]`:
+Ten tasks. Five run on generated media (`["--generate", …]` setup lines, no fixture); four on
+real speech from permissively licensed corpora (`evals/fixtures.json`), with `needs: ["8C"]`;
+and `caption-too-long` on the LibriSpeech chapter with mechanical captions and a pinned font:
 
 | id | kind | catches |
 |---|---|---|
@@ -25,12 +26,14 @@ real speech from permissively licensed corpora (`evals/fixtures.json`), with `ne
 | `mls-es-two-takes` | speech | choosing between two takes of the same line, in a language other than English |
 | `ami-fillers` | speech | making many small cuts in a conversation without losing the words around them |
 | `ami-one-speaker` | speech | selecting by who is speaking, across a conversation of several voices |
+| `caption-too-long` | recovery | recovering from a refused edit, a caption too long for its block, by splitting it |
 
-The plan's tenth task, `caption-too-long` (plan 7H Task 12), is **not built**: a caption is
-measured only with its fonts, and the eval server has none (it never fetches one), so no caption
-is ever refused `CAPTION_OVERFLOW` there and `noOverflow` fails closed on every block. 8C is met
-(`MET_NEEDS` in `packages/eval/src/drive.ts`), so the speech tasks run; a need the server does not
-meet would skip a task, never fail it.
+8C is met (`MET_NEEDS` in `packages/eval/src/drive.ts`), so the speech tasks run. `ami-one-speaker`
+also needs `speakerLabels` (who said each word, in fin's own transcript; 8C v1 has no diarization),
+a need the harness knows but does not meet, so it is `skipped: needs speakerLabels` in runs and in
+`pnpm eval check` until speaker detection exists; its oracle and null solution are proven by
+`packages/eval/src/speech-tasks.test.ts` with the need taken as met. A need the server does not
+meet skips a task, never fails it.
 
 ## Writing a task
 
@@ -54,7 +57,8 @@ name is the task's `id` (`[a-z0-9-]`, at most 64). Unknown keys are refused. Rea
 | `words?` | `{source: fixture, fixture}`: the word table speech checks read (a table from the project's own 8C transcript, `source: transcript`, is not built) |
 | `checks` | `[{id, required, pred}]`; ids unique, at least one `required` |
 | `reference?` | a file inside the task's folder (mechanical references only) |
-| `needs` | what the task waits for (`["8C"]`); an unmet need skips the task |
+| `needs` | what the task waits for (`8C`, `speakerLabels`); an unmet need skips the task |
+| `fonts?` | font catalog entries (`crates/fin-fonts/catalog/catalog.json` ids, `["inter"]`) the task's captions are measured with (below) |
 | `oracle` | the scripted solution, `fin` argv lines |
 
 **Setup lines.** Each line is `fin`'s argv, run as the eval server's `local` principal. Two
@@ -69,6 +73,17 @@ runner-only prefixes exist (`packages/eval/src/setup.ts`, `media.ts`):
 - `<tag>` in any string stands for the project's id tag: ids are minted as `<kind><n>_<tag>`
   (`a1_<tag>`, `c3_<tag>`), so a task writes them with the placeholder. The word table and the
   reference take the key's tag the same way, so both name assets as `a1_<tag>`.
+
+**Fonts.** The eval server never fetches a font (`FIN_FONTS_OFFLINE=1`), and a caption without
+its font's bytes is unmeasured: it is never refused `CAPTION_OVERFLOW` and fails `noOverflow`
+closed. A task that measures captions names catalog entries in `fonts`. Each entry's files are
+pinned by the font catalog (SHA-256, size, upstream URLs at pinned commits, a licence from the
+catalog's own allow-list), fetched into the fixture cache at `<cache>/fonts/<sha256>` with `pnpm
+eval fixtures font <entry>` (hash-checked), and copied by the runner into the eval server's font
+cache before the server starts (`packages/eval/src/fonts.ts`). A font file missing from the cache,
+or one whose SHA-256 is not the pinned one, skips the task (`skipped: font <entry>`), as a missing
+fixture does. The fonts are copied once per server boot. `check` refuses an entry the
+catalog does not have.
 
 **Checks.** `pred` is one of a closed set (`type` in camelCase): `itemCount`, `itemAt`,
 `duration`, `timelineFormat`, `transitionAll`, `captionCoverage`, `captionText`, `textEquals`,
@@ -166,6 +181,8 @@ bytes, licence, licenceUrl, licenceReadAt, attribution, url? | derived?, segment
     per utterance: laid end to end on one `asset` as `concat` lays them, or each on its own
     asset of `assets` from 0. Use it where the corpus has utterance times only (LibriSpeech,
     MLS): the rows are utterances, so quotes and the reference fall on utterance edges.
+  - `srt`: a word table (one source) into SubRip, one cue per row at its exact span (on the
+    millisecond grid) with its text, for `fin caption import --srt`.
   A derived item's error names the hash and size it got, which is how a new one is pinned.
 - Every `fixtures[].ref` of a task must be in the manifest, and no media or corpus file may sit
   in a tracked path. The one exception is the codec conformance vectors in
@@ -175,6 +192,7 @@ bytes, licence, licenceUrl, licenceReadAt, attribution, url? | derived?, segment
 pnpm eval fixtures fetch <id>    # download a url item into the cache, hash-checked
 pnpm eval fixtures derive <id>   # rebuild a derived item from its sources
 pnpm eval fixtures path <id>     # print where it is in the cache
+pnpm eval fixtures font <entry>  # download a font catalog entry's files into <cache>/fonts/
 node scripts/check-eval-fixtures.mjs    # the gate (also part of pnpm gates)
 ```
 

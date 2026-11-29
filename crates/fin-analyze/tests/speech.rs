@@ -22,12 +22,21 @@ use serde_json::{Value, json};
 
 use fake::{FakeIo, MIN, Signal, Synthetic, job};
 
+/// The pipeline rows' options: raw CTC starts (`Identity`), so their synthetic posteriors pin
+/// the pipeline's own times; the shipped start model has its rows below
+/// (`shipped_start_model_moves_starts` and the refusals).
 fn opts() -> Options {
     Options {
         tick: Duration::from_millis(20),
+        corrector: StartCorrector::Identity,
         ..Options::default()
     }
 }
+
+/// The package's start model, as the job's `pkg` handle serves it.
+const SHIPPED: &[u8] =
+    include_bytes!("../../../resources/plugins/bundled/speech/data/boundary-start-v1.bin");
+const SHIPPED_PATH: &str = "data/boundary-start-v1.bin";
 
 fn run_with(
     io: &mut FakeIo,
@@ -334,72 +343,118 @@ fn cancel_stops_the_vad_between_pages() {
     assert!(io.ranges.is_empty() && e.vad_calls.is_empty());
 }
 
-fn identity_file() -> Vec<u8> {
-    Model::new(Boundary::Start, 0.0, vec![vec![Node::leaf(0.0)]])
-        .unwrap()
-        .to_bytes()
+#[test]
+fn start_corrector_is_the_shipped_file() {
+    // Task 24: starts take the package's start model; the analyzer's default reads it.
+    assert_eq!(START_CORRECTOR, StartCorrector::File(SHIPPED_PATH));
+    assert_eq!(Options::default().corrector, START_CORRECTOR);
 }
 
-#[test]
-fn start_corrector_identity_until_task_24() {
-    // Task 24 turns this into the shipped file (and bumps the analyzer version).
-    assert_eq!(START_CORRECTOR, StartCorrector::Identity);
-    let speech = [(1_000, 4_000)];
-    let (identity, ..) = run(6_000, &speech, Some("en"));
-    // The file path: required, named in the transcript, the same times for a zero model.
-    let path = "data/boundary-start-v1.bin";
-    let file = Options {
-        corrector: StartCorrector::File(path),
+/// One run with `file` served as the package's start model under `pkg`.
+fn file_run(file: &[u8], speech: &[(u64, u64)], duration_ms: u64) -> FakeIo {
+    let mut io = FakeIo::new(Signal::new(duration_ms, speech));
+    io.pkg.insert(SHIPPED_PATH.into(), file.to_vec());
+    let o = Options {
+        corrector: START_CORRECTOR,
         ..opts()
     };
-    let mut io = FakeIo::new(Signal::new(6_000, &speech));
-    io.pkg.insert(path.into(), identity_file());
     run_with(
         &mut io,
         &mut Synthetic::default(),
-        6_000,
+        duration_ms,
         Some("en"),
         json!({}),
-        file,
+        o,
     )
     .unwrap();
-    let (a, b) = (transcript(&identity), transcript(&io));
-    assert_eq!(a.models.corrector, NONE);
-    assert_eq!(b.models.corrector, CORRECTOR_NAME);
-    assert_eq!(a.words, b.words);
-    // Missing or not a start model: refused, nothing written.
-    let mut io = FakeIo::new(Signal::new(6_000, &speech));
-    let err = run_with(
-        &mut io,
-        &mut Synthetic::default(),
-        6_000,
-        Some("en"),
-        json!({}),
-        file,
-    )
-    .unwrap_err();
-    assert_eq!(err.code, "ANALYSIS_FAILED");
+    io
+}
+
+#[test]
+fn shipped_start_model_runs_from_the_package() {
+    // The synthetic aligner packs words back to back, so the limits hold every start the
+    // shipped model would move earlier (`speech_models.rs` measures it on real speech); here it
+    // must load, be named, leave the ends to the end rule and give the same bytes each run.
+    let speech = [(1_000, 4_000), (6_000, 9_500)];
+    let (raw, ..) = run(12_000, &speech, Some("en"));
+    let io = file_run(SHIPPED, &speech, 12_000);
+    let (a, b) = (transcript(&raw), transcript(&io));
+    b.validate(12_000).unwrap();
     assert_eq!(
-        (
-            err.details["stage"].as_str(),
-            err.details["reason"].as_str()
-        ),
-        (Some("boundary"), Some("corrector"))
+        (a.models.corrector.as_str(), b.models.corrector.as_str()),
+        (NONE, CORRECTOR_NAME)
     );
-    assert!(io.ranges.is_empty() && io.outputs.is_empty());
-    let mut io = FakeIo::new(Signal::new(6_000, &speech));
+    assert_eq!(a.words.len(), b.words.len());
+    for (x, y) in a.words.iter().zip(&b.words) {
+        assert_eq!((x.text.as_str(), x.end_ms), (y.text.as_str(), y.end_ms));
+        assert!(y.start_ms < y.end_ms);
+    }
+    assert_eq!(
+        file_run(SHIPPED, &speech, 12_000).outputs[OUTPUT],
+        io.outputs[OUTPUT]
+    );
+}
+
+#[test]
+fn start_model_file_moves_starts() {
+    // A model of +10 ms in the package's place: every start moves later by 10 ms (each
+    // synthetic word is longer than MIN_WORD_MS + 10), the ends stay.
+    let later = Model::new(Boundary::Start, 10.0, vec![vec![Node::leaf(0.0)]]).unwrap();
+    let speech = [(1_000, 4_000), (6_000, 9_500)];
+    let (raw, ..) = run(12_000, &speech, Some("en"));
+    let io = file_run(&later.to_bytes(), &speech, 12_000);
+    let (a, b) = (transcript(&raw), transcript(&io));
+    assert_eq!(b.models.corrector, CORRECTOR_NAME);
+    assert!(!a.words.is_empty());
+    for (x, y) in a.words.iter().zip(&b.words) {
+        assert_eq!(
+            (y.start_ms, y.end_ms),
+            (x.start_ms + 10, x.end_ms),
+            "{x:?} -> {y:?}"
+        );
+    }
+}
+
+#[test]
+fn start_corrector_missing_or_corrupt_refused() {
+    let speech = [(1_000, 4_000)];
+    let refused = |file: Option<Vec<u8>>| {
+        let mut io = FakeIo::new(Signal::new(6_000, &speech));
+        if let Some(bytes) = file {
+            io.pkg.insert(SHIPPED_PATH.into(), bytes);
+        }
+        let o = Options {
+            corrector: START_CORRECTOR,
+            ..opts()
+        };
+        let err = run_with(
+            &mut io,
+            &mut Synthetic::default(),
+            6_000,
+            Some("en"),
+            json!({}),
+            o,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "ANALYSIS_FAILED", "{err:?}");
+        assert_eq!(
+            (
+                err.details["stage"].as_str(),
+                err.details["reason"].as_str()
+            ),
+            (Some("boundary"), Some("corrector")),
+            "{err:?}"
+        );
+        // Refused before any work: no input read, nothing written.
+        assert!(io.ranges.is_empty() && io.outputs.is_empty());
+    };
+    refused(None);
+    refused(Some(SHIPPED[..SHIPPED.len() - 1].to_vec()));
+    let mut magic = SHIPPED.to_vec();
+    magic[0] ^= 0xff;
+    refused(Some(magic));
     let end = Model::new(Boundary::End, 0.0, vec![vec![Node::leaf(0.0)]]).unwrap();
-    io.pkg.insert(path.into(), end.to_bytes());
-    let err = run_with(
-        &mut io,
-        &mut Synthetic::default(),
-        6_000,
-        Some("en"),
-        json!({}),
-        file,
-    )
-    .unwrap_err();
-    assert_eq!(err.details["reason"], "corrector");
+    refused(Some(end.to_bytes()));
 }
 
 #[test]
@@ -427,7 +482,8 @@ fn end_rule_from_the_params() {
     let later = ends(json!({ "endRules": { "en": "raw+40" } })).unwrap();
     assert_ne!(later, raw);
     assert!(later.iter().zip(&raw).all(|(l, r)| l >= r));
-    // A corrector rule needs the end model no package ships yet; anything else is refused.
+    // A corrector rule needs the end model, which the analyzer does not use (it is a Task 25
+    // candidate only); anything else is refused.
     let err = ends(json!({ "endRules": { "en": "corrector" } })).unwrap_err();
     assert_eq!(err.details["reason"], "corrector");
     let err = ends(json!({ "endRules": { "en": "raw+15" } })).unwrap_err();

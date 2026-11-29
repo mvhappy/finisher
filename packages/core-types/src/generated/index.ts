@@ -1459,10 +1459,12 @@ export type PlanValue =
       asset: string;
     };
 /**
+ * Which fade a [`Shape`] is.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ShapeKind2".
+ * via the `definition` "AudioShapeKind".
  */
-export type ShapeKind2 = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
+export type AudioShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "VideoCodec".
@@ -7002,7 +7004,7 @@ export interface CurveTerm {
  */
 export interface Shape {
   curve: Curve;
-  kind: ShapeKind2;
+  kind: AudioShapeKind;
   /**
    * @minItems 2
    * @maxItems 2

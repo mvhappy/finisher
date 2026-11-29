@@ -245,15 +245,16 @@ describe("the codex variant", () => {
     expect(() => codexHarness({ model: "bad model" })).toThrow(/is not a model name/);
   });
 
-  it("needs_named_model: a bare --cli codex and codex:default are usage errors, before anything starts (no model/list on a fresh server)", async () => {
-    for (const cli of ["codex", "codex:default"]) {
-      const r = await evalCli("plan", [FORMAT], ORACLE, { cli });
-      expect(r.code).toBe(2);
-      expect(r.errs.join("\n")).toContain("--cli codex needs a model (codex:<model> or --model <model>)");
-      expect(r.fake.processes()).toEqual([]);
-    }
-    expect(() => codexHarness({ model: undefined })).toThrow(/needs a model/);
-  }, 120_000);
+  it("default_model (#834): a bare --cli codex runs on model/list's isDefault, the first session on fresh server data included", async () => {
+    const r = await evalCli("run", [FORMAT], ORACLE, { cli: "codex" });
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    expect(r.lines).toContainEqual("eval plan: 1 tasks x 1 CLIs (codex=codex:default)");
+    expect(r.results.map((e) => [e.key, e.variant, e.score.status, e.score.success])).toEqual([["codex:tiny-format:1", "codex:default", "ok", true]]);
+    // The start named no model; the server planned the fake's `isDefault` and the thread asked for it.
+    expect(threadModels(r.fake)).toEqual([MODEL]);
+    for (const o of [{}, { model: undefined }, { model: "default" }]) expect(codexHarness(o).startFields(FORMAT)).toEqual({ harness: "codex" });
+    expect(codexHarness().variant).toBe("codex:default");
+  }, 300_000);
 });
 
 describe("the eval server's Codex switch (#403)", () => {

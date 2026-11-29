@@ -1,4 +1,4 @@
-//! The records of a branch that name one asset (6E Task 29, spec 6 §31.2): an automatic
+//! The records of a branch that name one asset (6E Task 29, spec 6 §32.2): an automatic
 //! refresh's aftermath and `fin asset refresh --undo` read an asset's refreshes, and the undos,
 //! redos and reverts of them, from its log, back to its `asset.add`. `history.log` serves every
 //! record; on a long project that is thousands of records parsed for one asset. This reads

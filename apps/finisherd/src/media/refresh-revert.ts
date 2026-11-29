@@ -1,6 +1,6 @@
 // A person's revert of an automatic refresh (`fin asset refresh <asset> --undo`, owner,
 // 2026-11-28; `refresh-undo.ts` writes it): what names one, and the registry's guard that only
-// the server writes one (6E Task 29; spec 6 §31.2). A revert is a record by that person of the
+// the server writes one (6E Task 29; spec 6 §32.2). A revert is a record by that person of the
 // one `asset.update` that takes the refresh back, txId `refresh-undo-<ulid>.<asset>.<refresh
 // txId>`; the registry refuses that txId from any other caller (`reservedTxId`).
 import type { FinError } from "@finisher/contracts";

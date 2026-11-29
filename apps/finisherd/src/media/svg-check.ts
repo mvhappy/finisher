@@ -85,8 +85,9 @@ export interface SvgCheckDeps {
   readonly engine?: () => CheckEngine | undefined;
   readonly owner?: JobOwner;
   readonly log?: (message: string) => void;
-  /** Tests shorten the looks' back-off (`SVG_HUNG_BACKOFF_MS`, also the backstop's: #569) and the store's bound (`SVG_VERDICTS_KEPT`). */
+  /** Tests shorten the looks' back-off (`SVG_HUNG_BACKOFF_MS`, also the backstop's: #569, unless `backstopMs` sets that) and the store's bound (`SVG_VERDICTS_KEPT`). */
   readonly hungBackoffMs?: number;
+  readonly backstopMs?: number;
   readonly keep?: number;
   /** A look's staging probe (fin-node's `probe(path, stage)`; tests watch it), and the limiter its reads of originals run under (#218; tests: deadlines). */
   readonly stage?: (path: string, stage: string) => Promise<string>;
@@ -401,7 +402,7 @@ export function makeSvgChecks(deps: SvgCheckDeps): SvgChecks {
     /** A look's check (not `media.svgVerdict`'s): from the looks' queue, waiting until its job ends. */
     const look: LookWait | undefined =
       blake3 === undefined
-        ? { queue: looks, sliceMs: deps.waitMs ?? SVG_CHECK_WAIT_MS, backoffMs: hungBackoffMs, cleanup: () => rm(stage, { force: true }).catch(() => undefined), detached: false }
+        ? { queue: looks, sliceMs: deps.waitMs ?? SVG_CHECK_WAIT_MS, backoffMs: deps.backstopMs ?? hungBackoffMs, cleanup: () => rm(stage, { force: true }).catch(() => undefined), detached: false }
         : undefined;
     /** A look's faced check of this file when it is not the pass's bytes `pass`: backed off (this file, those bytes only), never checked. */
     const drift = (pass: string) => `${fingerprint}\0${path}\0${pass}`;

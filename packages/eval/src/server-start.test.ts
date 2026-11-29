@@ -1,7 +1,7 @@
 // `startServer` on a server that never becomes ready (batch B review): it throws only once the
 // child has exited, so a caller's cleanup (`check`'s `removeServerData`) never races a live
 // process. The fake server records its pid and waits forever; the start timeout is short.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -52,6 +52,28 @@ describe("a server that never becomes ready", () => {
     pids.push(pid);
     // Right away: no event-loop turn between the throw and this check reaps a child left running.
     expect(alive(pid)).toBe(false);
+  }, 30_000);
+
+  it("the task fonts are in the server's font cache before the server starts (plan 7H Task 12)", async () => {
+    const root = realpathSync(mkdtempSync(join(realpathSync(existsSync("/tmp") ? "/tmp" : tmpdir()), "fe-start-")));
+    roots.push(root);
+    const font = join(root, "font.ttf");
+    writeFileSync(font, "font bytes");
+    const sha = "ab".repeat(32);
+    const dataDir = join(root, "server");
+    // The fake server writes what its font cache holds as it starts, then never becomes ready.
+    const fake = `const fs = require("node:fs"), p = require("node:path"); fs.writeFileSync(p.join(process.argv[1], "fake.pid"), String(process.pid)); fs.writeFileSync(p.join(process.argv[1], "seen.json"), JSON.stringify(fs.readdirSync(p.join(process.argv[1], "fonts")))); setInterval(() => {}, 1e6);`;
+    const prev = process.env.E2E_SERVER_CMD;
+    process.env.E2E_SERVER_CMD = JSON.stringify([process.execPath, "-e", fake, "{serverData}"]);
+    try {
+      await expect(startServer({ dataDir, settings: { finPath: "fin" }, fonts: [{ entry: "sans", sha256: sha, size: 10, path: font }] })).rejects.toThrow(/finisherd\.json/);
+    } finally {
+      if (prev === undefined) delete process.env.E2E_SERVER_CMD;
+      else process.env.E2E_SERVER_CMD = prev;
+    }
+    pids.push(Number(readFileSync(join(dataDir, "fake.pid"), "utf8")));
+    expect(JSON.parse(readFileSync(join(dataDir, "seen.json"), "utf8"))).toEqual([sha]);
+    expect(readFileSync(join(dataDir, "fonts", sha), "utf8")).toBe("font bytes");
   }, 30_000);
 
   it("a preflight whose server never starts leaves no server data, also outside archive/ (a checkout too deep for a socket)", async () => {
