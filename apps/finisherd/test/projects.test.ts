@@ -387,10 +387,14 @@ describe("ProjectRegistry", () => {
   test("a project folder removed while it opens fails the open; put back, it opens writable", async () => {
     const [dir, away] = [join(tmp, "p"), join(tmp, "away")];
     const projectId = await closedProject(dir);
+    const closed = lease(dir);
     const r = await registry({ openedForTest: swapOnce(dir, () => renameSync(dir, away)) });
     expect(await failure(r.open(dir))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(r.isOpen(projectId)).toBe(false);
-    expect(lease(away)?.released).toBe(releasedThroughHandle || undefined);
+    // The failed engine took no lease (leases are taken on demand, U2 stage 3 Task 6), so it
+    // has nothing to release, through a handle or not: the record is as the close left it, on
+    // every platform (#861).
+    expect(lease(away)).toEqual(closed);
     renameSync(away, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
@@ -635,9 +639,13 @@ describe("session bindings", () => {
     const bound = await run(r.bind(projectId, "main"));
     await v;
     await until("bound after the long call", () => e.bindingsForTest("main") === 1, 5_000);
+    // The store counts the retry's binding once its bind runs on the libuv pool, a turn before
+    // the registry holds it in JS; a release in that turn is the registry's to apply when it
+    // arrives (`#attach`), so the binding goes soon after, not at once (#861: Windows' coarse
+    // timers make the poll land in that turn).
     bound.release();
-    // As above: the retried bind may not have handed its binding back yet (#862).
-    await until("released", () => e.bindingsForTest("main") === 0);
+    // (#862 found the same race under load on Linux.)
+    await until("released", () => e.bindingsForTest("main") === 0, 5_000);
   });
 
   test("a release while the bind waits out a long call leaves nothing bound", async () => {
