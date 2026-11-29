@@ -4,7 +4,7 @@
 // `watch`, `pause`, `resume`); spilled above the 16 KiB inline limit to the session's workspace
 // (`{spilled: {file, bytes}}`), `{truncated: true, bytes}` with no session or a full workspace;
 // a person's `data` as the plugin sent it; the 1 MiB limit unchanged for everyone.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -20,6 +20,7 @@ import type { JobEngine } from "../src/jobs/api.ts";
 import { jobHandlers } from "../src/jobs/rpc.ts";
 import { commandRunOf } from "../src/plugins/host/command-journal.ts";
 import { type CommandDataDeps, DATA_INLINE_MAX, dataCtx, dataScrubber, forCaller, scrubData } from "../src/plugins/host/command-data.ts";
+import { stripRoots } from "../src/plugins/scrub.ts";
 import { LOCAL } from "../src/principal.ts";
 import { type CommandRig, commandRig, errorOf, value } from "./support/plugin-command-rig.ts";
 
@@ -76,23 +77,44 @@ describe("the scrub (M2)", () => {
         "/etc/passwd",
         "https://example.com/a/b",
         "plain words",
+        // After any separator, an unseen character too, one part, drive-relative, spaces and all.
+        "a;/srv/x",
+        "{/srv/x}",
+        "</srv/x>",
+        "a|/srv/x",
+        "a→/srv/x",
+        "a\u200b/srv/x",
+        "/srv",
+        "C:secret\\x",
+        "/srv/My Project/cut.mov",
+        `${sd}/My Dir/cut.mov`,
+        "a/b ./c ~/d 10:30",
       ],
       n: 3,
       ok: true,
       none: null,
     };
     expect(scrubData(data, scrub)).toEqual({
-      "<path>": ["<path>", "<path>", "see <path> now", "media/a.mov", "media/b.mov", "<path>", "<path>", "<path>", "<path>", "https://example.com/a/b", "plain words"],
+      "<path>": ["<path>", "<path>", "see <path> now", "media/a.mov", "media/b.mov", "<path>", "<path>", "<path>", "<path>", "https://example.com/a/b", "plain words", "a;<path>", "{<path>}", "<<path>>", "a|<path>", "a→<path>", "a <path>", "<path>", "<path>", "<path>", "<path>", "a/b ./c ~/d 10:30"],
       n: 3,
       ok: true,
       none: null,
     });
   });
 
+  test("the data scrub is stricter than stripRoots (what it replaced): a path after `;` or `|`, one part, spaces", () => {
+    const text = "x;/srv/a | /srv | /srv/My Project/cut.mov";
+    expect(stripRoots(text, [])).toBe("x;/srv/a | /srv | <path> Project/cut.mov");
+    expect(dataScrubber([])(text)).toBe("x;<path> | <path> | <path>");
+  });
+
   test("data_control_and_bidi_become_spaces: in string values only; keys, numbers and structure untouched", () => {
     const scrub = dataScrubber([]);
     const data = { "k\u202ey": ["a\u0007b\u202ec\u2066d\u2028e\u0085f", 1.5, [false, { z: "\u200fz" }]] };
     expect(scrubData(data, scrub)).toEqual({ "k\u202ey": ["a b c d e f", 1.5, [false, { z: " z" }]] });
+    // Zero-width and other format characters (`\p{Cf}`), the tag characters, U+E0000.
+    const unseen = "a\u200bb\u200cc\u200dd\u2060e\u2064f\ufeffg\u{E0001}h\u{E0041}i\u{E007F}j\u{E0000}k\u00adl";
+    expect(scrubData(unseen, scrub)).toBe("a b c d e f g h i j k l");
   });
 
   test("two keys the scrub makes one are both kept", () => {
@@ -146,6 +168,28 @@ describe("the spill (M3)", () => {
     expect(await shownFor(depsOf(f, { workspaceMax: 40 * 1024 }), true, big(f))).toEqual({ truncated: true, bytes: expect.any(Number) });
   });
 
+  test("spills_never_crowd_out_the_agent: plugin-data/ keeps a quarter of the limit, the oldest spills removed first", async () => {
+    const f = folders();
+    const max = 400 * 1024;
+    const d = depsOf(f, { workspaceMax: max });
+    const row = (n: number) => ({ n, rows: Array.from({ length: 700 }, (_, i) => `row ${i} ${"y".repeat(20)}`) });
+    const files: string[] = [];
+    for (let n = 0; n < 12; n++) {
+      const shown = (await shownFor(d, true, row(n), SID, `look-${n}`)) as { spilled: { file: string } };
+      expect(shown.spilled.file).toBe(`${PLUGIN_DATA_DIR}/look-${n}.json`);
+      files.push(shown.spilled.file);
+    }
+    const left = readdirSync(join(f.workspace, PLUGIN_DATA_DIR));
+    const held = left.reduce((n, name) => n + statSync(join(f.workspace, PLUGIN_DATA_DIR, name)).size, 0);
+    expect(held).toBeLessThanOrEqual(max / 4);
+    // The newest is kept, the oldest went.
+    expect(left).toContain("look-11.json");
+    expect(left).not.toContain("look-0.json");
+    // The agent's own file, as large as three quarters allow less a little, still fits.
+    const own = await workspaceTool("workspace_write", { path: "notes.txt", content: "z".repeat(max * 0.75 - 1024) }, f.workspace, { workspaceMax: max });
+    expect(own).toMatchObject({ ok: true });
+  });
+
   test("spill_file_not_writable_by_session: read-only, and the workspace tools refuse plugin-data/", async () => {
     const f = folders();
     const shown = (await shownFor(depsOf(f), true, big(f))) as { spilled: { file: string } };
@@ -153,7 +197,11 @@ describe("the spill (M3)", () => {
     for (const mode of ["overwrite", "append"]) {
       await expect(workspaceTool("workspace_write", { path: shown.spilled.file, content: "{}", mode }, f.workspace)).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED" });
     }
-    await expect(workspaceTool("workspace_write", { path: `${PLUGIN_DATA_DIR}/new.json`, content: "{}" }, f.workspace)).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED" });
+    await expect(workspaceTool("workspace_write", { path: `${PLUGIN_DATA_DIR}/new.json`, content: "{}" }, f.workspace)).rejects.toMatchObject({
+      code: "PATH_NOT_ALLOWED",
+      details: { reason: "hostWritten" },
+      fix: expect.stringContaining("workspace_read"),
+    });
     expect(JSON.parse(readFileSync(join(f.workspace, shown.spilled.file), "utf8"))).toMatchObject({ where: "<path>" });
   });
 });
@@ -265,9 +313,49 @@ describe("plugin.command.run and the job views", () => {
     r.as(agentP);
     value(await r.run("look", { op: "command", big: 64 * 1024 }));
     const job = r.engine.list({ kind: "plugin.command" }).jobs[0]!;
-    const got = resultOf(await run(viewHandlers(r)["jobs.get"]!({ job: job.id }, as(agentP)))) as { spilled: { file: string; bytes: number } };
-    expect(got.spilled.file).toMatch(/^plugin-data\//);
-    expect(JSON.parse(readFileSync(join(sessionWorkspace(r.project, SID), got.spilled.file), "utf8"))).toEqual(job.result);
+    const got = resultOf(await run(viewHandlers(r)["jobs.get"]!({ job: job.id }, as(agentP)))) as { kind: string; spilled: { file: string; bytes: number } };
+    // Marked as the run's answer is: `kind` kept, the handle beside it.
+    expect(got.kind).toBe("data");
+    expect(got.spilled.file).toBe(`plugin-data/look-${job.id.toLowerCase()}.json`);
+    expect(JSON.parse(readFileSync(join(sessionWorkspace(r.project, SID), got.spilled.file), "utf8"))).toEqual((job.result as { value: unknown }).value);
+  });
+
+  test("a view reuses the run's spill: one file, and ten jobs.get write it never again", async () => {
+    const r = await probe();
+    r.as(agentP);
+    const ran = value(await r.run("look", { op: "command", big: 64 * 1024 })) as { spilled: { file: string; bytes: number } };
+    const job = r.engine.list({ kind: "plugin.command" }).jobs[0]!;
+    const dir = join(sessionWorkspace(r.project, SID), PLUGIN_DATA_DIR);
+    const file = join(sessionWorkspace(r.project, SID), ran.spilled.file);
+    const first = statSync(file);
+    const h = viewHandlers(r);
+    for (let i = 0; i < 10; i++) {
+      const got = resultOf(await run(h["jobs.get"]!({ job: job.id }, as(agentP)))) as { spilled: { file: string; bytes: number } };
+      expect(got.spilled).toEqual(ran.spilled);
+    }
+    const after = statSync(file);
+    expect([after.ino, after.mtimeMs]).toEqual([first.ino, first.mtimeMs]);
+    expect(readdirSync(dir)).toEqual([ran.spilled.file.slice(PLUGIN_DATA_DIR.length + 1)]);
+  });
+
+  test("an other plugin result spilled in a view is marked by its kind", async () => {
+    const f = folders();
+    const big = { rows: Array.from({ length: 800 }, (_, i) => `row ${i} ${"y".repeat(20)}`) };
+    const view = { id: "j1", kind: "plugin.analyze", kindVersion: 1, family: "plugin", params: {}, owner: { kind: "agent", id: SID }, via: { plugin: "@test/probe@1.0.0" }, project: "P1", priority: "interactive", state: "succeeded", attempts: 1, maxAttempts: 1, warm: true, createdAt: 0, result: big } as unknown as JobView;
+    const engine = { get: () => Effect.succeed(view), kinds: { kind: () => undefined } } as unknown as JobEngine;
+    const h = jobHandlers({ engine, guard: (_t, e) => e, commandData: depsOf(f) }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<JobView, FinError>>;
+    expect((await run(h["jobs.get"]!({ job: "j1" }, as(agentP)))).result).toEqual({ kind: "spilled", spilled: { file: `${PLUGIN_DATA_DIR}/plugin-analyze-j1.json`, bytes: expect.any(Number) } });
+    expect((await run(h["jobs.get"]!({ job: "j1" }, as(mcpP)))).result).toEqual({ kind: "truncated", truncated: true, bytes: expect.any(Number) });
+  });
+
+  test("an idemKey replay of a finished job is shown as any view is", async () => {
+    const raw = { kind: "data", value: { key: "/srv/fin-sd/auth/local.key" } };
+    const view = { id: "j1", kind: "plugin.command", kindVersion: 1, family: "plugin", params: { command: "look" }, owner: { kind: "agent", id: SID }, via: { plugin: "@test/probe@1.0.0" }, project: "P1", priority: "interactive", state: "succeeded", attempts: 1, maxAttempts: 1, warm: true, createdAt: 0, result: raw } as unknown as JobView;
+    const engine = { submit: () => Effect.succeed(view), kinds: { kind: () => ({ rpc: true }) } } as unknown as JobEngine;
+    const h = jobHandlers({ engine, guard: (_t, e) => e, commandData: { rootsOf: () => ["/srv/fin-sd"] } }) as unknown as Record<string, (p: unknown, o: unknown) => Effect.Effect<JobView, FinError>>;
+    const req = { kind: "plugin.command", params: {}, idemKey: "k1" };
+    expect((await run(h["jobs.submit"]!(req, as(agentP)))).result).toEqual({ kind: "data", value: { key: "<path>" } });
+    expect((await run(h["jobs.submit"]!(req, as(person)))).result).toEqual(raw);
   });
 
   test("agent_view_scrubbed_with_no_held_roots: the media.look early return is not in the way", async () => {

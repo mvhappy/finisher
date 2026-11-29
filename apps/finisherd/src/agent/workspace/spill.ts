@@ -10,14 +10,19 @@
 //   created exclusively (`wx`, so a link planted at its name is not followed), the file made
 //   read-only (0o444) before the rename; the workspace tools refuse to write below
 //   `plugin-data/` (`workspace-tools.ts`), so the built-in agent cannot change it either;
-// - **How much:** counted against the session's workspace limit (`WORKSPACE_MAX`, 256 MiB, as
-//   the workspace tools count it); one that would pass it is not written (`full`);
+// - **How much:** `plugin-data/` holds at most a quarter of the session's workspace limit
+//   (`PLUGIN_DATA_SHARE`; `WORKSPACE_MAX`, 256 MiB, as the workspace tools count it): a spill that
+//   would pass that share first removes the oldest spills (by when they were written), so the
+//   agent, which cannot remove them, always keeps three quarters for its own files and the newest
+//   spills stay readable. One that would still pass the share, or the whole limit, is not written
+//   (`full`). The same data written again under its name (a job's view after its run) is not
+//   written twice;
 // - **Until when:** collected with the session's folder by `workspace gc` (a session file like
 //   any other, `gc.ts`).
 // Residual (as the workspace tools'): Node has no `renameat`, so a folder swapped for a link
 // between the check and the rename is not seen.
 import { randomBytes } from "node:crypto";
-import { chmod, lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WORKSPACE_DIR } from "@finisher/contracts";
 import { PLUGIN_DATA_DIR, WORKSPACE_MAX, workspaceBytes } from "../builtin/workspace-tools.ts";
@@ -35,6 +40,20 @@ export type NotSpilled = "full" | "refused";
 
 /** The session's workspace folder in its project's folder (`agent/sandbox.ts`). */
 export const sessionWorkspace = (projectDir: string, sessionId: string): string => join(projectDir, WORKSPACE_DIR, sessionId);
+
+/** The share of the workspace limit `plugin-data/` may hold (module docs). */
+export const PLUGIN_DATA_SHARE = 0.25;
+
+/** The spills in `dir` (the host's: no temp, no link), oldest first. */
+async function spills(dir: string): Promise<Array<{ readonly path: string; readonly size: number; readonly at: number }>> {
+  const out: Array<{ path: string; size: number; at: number }> = [];
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    if (!e.isFile() || e.name.startsWith(".")) continue;
+    const st = await lstat(join(dir, e.name));
+    out.push({ path: join(dir, e.name), size: st.size, at: st.mtimeMs });
+  }
+  return out.sort((a, b) => a.at - b.at || a.path.localeCompare(b.path));
+}
 
 /** A file name part from `t`: `[a-z0-9-]`, at most 64 (a command's name already is). */
 export const spillPart = (t: string): string => t.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "data";
@@ -57,7 +76,19 @@ export async function writeSpill(workspace: string, name: string, json: string, 
     const rel = `${PLUGIN_DATA_DIR}/${name}.json`;
     const dest = join(dir, `${name}.json`);
     const before = await lstat(dest).then((s) => (s.isFile() ? s.size : 0), () => 0);
+    if (before === bytes.length && (await readFile(dest).then((b) => b.equals(bytes), () => false))) return { file: rel, bytes: bytes.length };
     const max = limits.workspaceMax ?? WORKSPACE_MAX;
+    const share = Math.floor(max * PLUGIN_DATA_SHARE);
+    if (bytes.length > share) return "full";
+    const held = (await spills(dir)).filter((f) => f.path !== dest);
+    let heldBytes = held.reduce((n, f) => n + f.size, 0);
+    for (const f of held) {
+      if (heldBytes + bytes.length <= share) break;
+      // Read-only (0o444): Windows refuses to remove it so.
+      await chmod(f.path, 0o644);
+      await rm(f.path, { force: true });
+      heldBytes -= f.size;
+    }
     if ((await workspaceBytes(root)) - before + bytes.length > max) return "full";
     const tmp = join(dir, `.${randomBytes(6).toString("hex")}.tmp`);
     try {

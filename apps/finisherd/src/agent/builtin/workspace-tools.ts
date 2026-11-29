@@ -244,7 +244,14 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   if (rel === "") throw finError("USAGE", "path names the workspace itself", {});
   // The real path's first part, so neither a spelling nor a link inside the workspace reaches it.
   const first = real.slice(realRoot.length).split(/[\\/]/).find((p) => p !== "") ?? "";
-  if ((folds(l) ? first.toLowerCase() : first) === PLUGIN_DATA_DIR) throw notAllowed(rel, "hostWritten");
+  if ((folds(l) ? first.toLowerCase() : first) === PLUGIN_DATA_DIR) {
+    throw finError(
+      "PATH_NOT_ALLOWED",
+      `${rel}: ${PLUGIN_DATA_DIR}/ holds the plugin data the server wrote for this session, read-only`,
+      { path: rel, reason: "hostWritten" },
+      `read it with workspace_read; write your own files outside ${PLUGIN_DATA_DIR}/`,
+    );
+  }
   atDecided(real, l, rel);
   const content = str(args.content, "content");
   const mode = args.mode ?? "create";

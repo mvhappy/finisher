@@ -38,7 +38,7 @@ import type { JobEngine } from "./api.ts";
 import { watchJobs } from "./watch.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 import { heldFramesRoots, hideHeldView } from "../media/held-frames.ts";
-import { callerOf, type CommandDataDeps, commandDataOf, dataCtx, errorForAgent, forCaller } from "../plugins/host/command-data.ts";
+import { callerOf, type CommandDataDeps, commandDataOf, type DataCtx, dataCtx, errorForAgent, forCaller } from "../plugins/host/command-data.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -125,6 +125,23 @@ function target(req: { readonly job?: string | undefined; readonly all?: boolean
 const pluginJob = (v: JobView): boolean => v.family === "plugin" || v.via?.plugin !== undefined;
 
 /**
+ * A plugin-family job's result as an agent caller views it (`forCaller`). A command's data
+ * (`{kind: "data", value}`, what `plugin.command.run` answers from) keeps its `kind`: `value`
+ * inline, else `spilled` or `truncated` beside it, as the run answers, and the spill is the run's
+ * own file (the same name and the same scrubbed `value`, so it is not written again). Any other
+ * result is answered scrubbed, or as a handle marked by its `kind` (`{kind: "spilled", spilled}`,
+ * `{kind: "truncated", truncated, bytes}`). Residual: a small result the plugin itself shaped as
+ * such a handle reads as one (it names a file the host did not write for it).
+ */
+function resultForAgent(result: unknown, ctx: DataCtx): Effect.Effect<unknown> {
+  const out = result as { readonly kind?: unknown; readonly value?: unknown } | null;
+  if (out !== null && typeof out === "object" && out.kind === "data" && "value" in out) {
+    return Effect.map(forCaller(true, out.value, ctx), (shown) => ({ kind: "data", ...("data" in shown ? { value: shown.data } : shown) }));
+  }
+  return Effect.map(forCaller(true, result, ctx), (shown) => ("data" in shown ? shown.data : "spilled" in shown ? { kind: "spilled", ...shown } : { kind: "truncated", ...shown }));
+}
+
+/**
  * The views `options`' caller is answered (module docs): an agent caller's plugin-family results
  * as a command's `data` (`forCaller`, ahead of the held-frames part and whatever `roots` holds)
  * and its `media.look` views with no held frame named. Who the caller is is asked once a call,
@@ -137,10 +154,11 @@ function viewsFor(options: object, roots: readonly string[], data: CommandDataDe
     if (pluginJob(v) && (v.result !== undefined || v.error !== undefined)) {
       if (!who().agent) return Effect.succeed(v);
       const command = (v.params as { readonly command?: unknown } | null)?.command;
-      const ctx = dataCtx(data, who(), v.project, `${typeof command === "string" ? command : v.kind}-${v.id}-result`);
+      // The run's own spill name (`command-run.ts`): a view of a command's data reuses its file.
+      const ctx = dataCtx(data, who(), v.project, `${typeof command === "string" ? command : v.kind}-${v.id}`);
       const failed = v.error === undefined ? v : { ...v, error: errorForAgent(v.error, ctx.scrub()) };
       if (v.result === undefined) return Effect.succeed(failed);
-      return Effect.map(forCaller(true, v.result, ctx), (shown) => ({ ...failed, result: ("data" in shown ? shown.data : shown) as JobView["result"] & {} }));
+      return Effect.map(resultForAgent(v.result, ctx), (result) => ({ ...failed, result: result as JobView["result"] & {} }));
     }
     if (roots.length === 0 || v.kind !== "media.look") return Effect.succeed(v);
     const hidden = hideHeldView(v, roots);
@@ -169,13 +187,17 @@ export function jobHandlers({ engine, guard, slots = new CallSlots(), heldRoots 
           const origin = chainOf(options)?.origin;
           const priority = req.priority === "interactive" && !(origin !== undefined && personPresent(p, origin)) ? undefined : req.priority;
           // Never a `via` (only the plugin host sets one, and it admits a session's job past its mode).
-          return engine.submit(ownerOf(p), {
-            kind: req.kind,
-            params: req.params,
-            ...(priority === undefined ? {} : { priority }),
-            ...(req.idemKey === undefined ? {} : { idemKey: req.idemKey }),
-            ...(req.project === undefined ? {} : { project: req.project }),
-          });
+          // An idemKey replay or a joined job may be one that finished: shown as any view is.
+          return Effect.flatMap(
+            engine.submit(ownerOf(p), {
+              kind: req.kind,
+              params: req.params,
+              ...(priority === undefined ? {} : { priority }),
+              ...(req.idemKey === undefined ? {} : { idemKey: req.idemKey }),
+              ...(req.project === undefined ? {} : { project: req.project }),
+            }),
+            shown(options),
+          );
         }),
       ),
     "jobs.get": ({ job }: { job: string }, options: object) => guard("jobs.get", Effect.flatMap(visible(engine, principalOf(options), job), shown(options))),

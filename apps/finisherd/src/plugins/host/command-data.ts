@@ -23,7 +23,7 @@ import { actsForAgent, isAgentSession, type JobView } from "@finisher/contracts"
 import { Effect } from "effect";
 import { chainOf } from "../../chain/chain.ts";
 import { type Spilled, sessionWorkspace, spillPart, writeSpill } from "../../agent/workspace/spill.ts";
-import { rebase, stripRoots } from "../scrub.ts";
+import { rebase, rootStripper, stripDataPaths } from "../scrub.ts";
 import type { HandlerCtx } from "../../handler-ctx.ts";
 import { CONTROL_CHARS, hostRoots } from "./log.ts";
 
@@ -75,9 +75,14 @@ export interface DataCtx {
   readonly spill?: ((json: string) => Promise<Spilled | "full" | "refused">) | undefined;
 }
 
-/** The M2 text scrub (module docs) for `roots`, with `projectDir`'s paths made relative to it. */
+/**
+ * The M2 text scrub (module docs) for `roots`, with `projectDir`'s paths made relative to it:
+ * the scrub of a plugin's `log` (`stripPluginPaths`) with `roots` whole, in its strictest form
+ * (`stripDataPaths`: a path after any separator, one part or many, spaces and all).
+ */
 export function dataScrubber(roots: readonly string[], projectDir?: string): (t: string) => string {
-  return (t) => stripRoots(projectDir === undefined ? t : rebase(t, projectDir, "."), roots);
+  const strip = rootStripper(roots);
+  return (t) => stripDataPaths(projectDir === undefined ? t : rebase(t, projectDir, "."), strip);
 }
 
 /** `v` with every string scrubbed (keys too) and a string value's control characters a space. */
@@ -102,6 +107,8 @@ export function scrubData(v: unknown, scrub: (t: string) => string): unknown {
  * the caller's session workspace (its own project's), the spill named `name` (a file name part).
  */
 export function dataCtx(d: CommandDataDeps, caller: DataCaller, projectId: string | undefined, name: string): DataCtx {
+  // An `mcp` principal has no session (`callerOf`), so an MCP client's large data is always
+  // `truncated`: it has no workspace to spill to.
   const session = caller.session === undefined ? undefined : d.sessionById?.(caller.session);
   const projectDir = session === undefined ? undefined : d.dirOf?.(session.projectId);
   return {

@@ -10,6 +10,12 @@ import { makeProjectRoots, rootsSignal, serverRootDirs } from "../src/plugins/ho
 import { stripDelimitedPaths } from "../src/plugins/scrub.ts";
 
 describe("plugin log scrub (#531)", () => {
+  test("every control and format character is a space: zero-width, tag characters, bidi, C0, C1 (8J Task 3)", () => {
+    expect(scrubLogText("a​b‍c⁠d⁤e﻿f\u{E0001}g\u{E0041}h\u{E0000}i‮j⁦k\u0007l\u0085m n")).toBe("a b c d e f g h i j k l m n");
+    // A character of a script stays.
+    expect(scrubLogText("Jürgen 東京 👍")).toBe("Jürgen 東京 👍");
+  });
+
   test("the issue's examples leave nothing of the path", () => {
     expect(scrubLogText("open</private.mov>")).toBe("open<<path>>");
     expect(scrubLogText("open(/home/user/My Project/source.mov) failed")).toBe("open(<path>) failed");
