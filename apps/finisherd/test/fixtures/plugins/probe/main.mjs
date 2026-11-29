@@ -215,6 +215,8 @@ async function run(job) {
       if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
       // `fail`: a `JobError` as JSON, sent as the job's error (the SDKs' wire form: `fix` in `details`).
       if (v.fail) return { [FAIL]: JSON.parse(v.fail) };
+      // `big`: data whose one string is that many `y`s (8J Task 3: the spill and the 1 MiB limit).
+      if (v.big) return { kind: "data", value: { rows: "y".repeat(v.big) } };
       return JSON.parse((v.out ?? '{"kind":"data","value":null}').replaceAll("$REV", String(rev)));
     }
     case "startLine":
