@@ -6,8 +6,9 @@
 // The readback: the player's canvas belongs to the render worker (`transferControlToOffscreen`),
 // so the page draws the placeholder canvas, which shows the worker's last committed frame, onto a
 // 2D canvas of its own and reads that. It needs no compositing of the page (Electron's hidden
-// window composites nothing) and reads whatever the provider drew: the server frames' 2D context
-// today, the compositor's WebGPU context when 6F Task 9 lands.
+// window composites nothing) and reads whatever the provider drew. The run offers the compositor
+// only (#317), so that is its WebGPU context; were it to fall back to server frames, the specs'
+// provider checks would fail the step.
 import type { Project } from "@finisher/core-types";
 import { mountOnSession } from "./mount.ts";
 import type { Player, PlayerReport, SessionLike } from "./player.ts";
