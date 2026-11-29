@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_23032413",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ніхто","startMs":820,"endMs":1240},
+    {"text":"не","startMs":1240,"endMs":1330},
+    {"text":"може","startMs":1330,"endMs":1590},
+    {"text":"бути","startMs":1590,"endMs":1890},
+    {"text":"свавільно","startMs":1890,"endMs":2520},
+    {"text":"позбавлений","startMs":2520,"endMs":3230},
+    {"text":"життя","startMs":3230,"endMs":3700}
+  ]
+}

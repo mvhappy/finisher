@@ -328,6 +328,15 @@ test("readLabels skips what is not a label directory or a label file", () => {
   assert.deepEqual([...got.get("en").entries()], [["c1", { clip: "c1" }], ["c2", null]]);
 });
 
+test("a_label_may_name_the_seed_it_started_from", () => {
+  const clip = { id: "c", text: "a b c", words: 3, durationMs: 5000 };
+  const ok = labelFor(clip);
+  assert.deepEqual(validateLabel(ok, clip), [], "a label from before seeds has no seed field");
+  assert.deepEqual(validateLabel({ ...ok, seed: null }, clip), []);
+  assert.deepEqual(validateLabel({ ...ok, seed: "mfa-3.4.4/english_mfa-v3.1.0" }, clip), []);
+  for (const bad of ["", "whisper/large", "mfa-3.4.4/", "mfa-3.4.4/english_mfa", "mfa-3.4.4/../x-v1", 7]) assert.match(validateLabel({ ...ok, seed: bad }, clip).join("\n"), /seed/, String(bad));
+});
+
 // PROTOCOL.md §9 (Task 24): one copy per clip of the final set, the file chosen by key.
 const pick = (lang, id, n) => Number(BigInt(`0x${keyOf("finisher-8c-speech-gate-1", lang, `music:${id}`)}`) % BigInt(n));
 

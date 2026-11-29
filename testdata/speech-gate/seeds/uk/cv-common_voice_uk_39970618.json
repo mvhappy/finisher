@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_39970618",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Де","startMs":670,"endMs":900},
+    {"text":"взялися","startMs":900,"endMs":1530},
+    {"text":"і","startMs":1570,"endMs":1650},
+    {"text":"майстри!","startMs":1650,"endMs":2240}
+  ]
+}

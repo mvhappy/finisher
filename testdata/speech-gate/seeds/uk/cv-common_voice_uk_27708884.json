@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_27708884",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Під","startMs":1000,"endMs":1170},
+    {"text":"селом","startMs":1170,"endMs":1510},
+    {"text":"почали","startMs":1510,"endMs":1850},
+    {"text":"стріляти","startMs":1850,"endMs":2580},
+    {"text":"видно,","startMs":3240,"endMs":3800},
+    {"text":"зауважили","startMs":4170,"endMs":4930},
+    {"text":"між","startMs":4930,"endMs":5130},
+    {"text":"хатами","startMs":5130,"endMs":5520},
+    {"text":"нашу","startMs":5520,"endMs":5850},
+    {"text":"кінноту.","startMs":5850,"endMs":6690}
+  ]
+}

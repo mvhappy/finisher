@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_26517888",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Підношу","startMs":1150,"endMs":1830},
+    {"text":"до","startMs":1830,"endMs":2060},
+    {"text":"очей","startMs":2060,"endMs":2700},
+    {"text":"далековид.","startMs":2770,"endMs":3690}
+  ]
+}

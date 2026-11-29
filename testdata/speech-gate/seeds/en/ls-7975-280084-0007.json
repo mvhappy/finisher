@@ -1,0 +1,32 @@
+{
+  "clip": "ls-7975-280084-0007",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"CHADWELL","startMs":330,"endMs":790},
+    {"text":"WOODS","startMs":790,"endMs":1120},
+    {"text":"AND","startMs":1120,"endMs":1250},
+    {"text":"JIM","startMs":1250,"endMs":1650},
+    {"text":"RODE","startMs":1730,"endMs":1920},
+    {"text":"UP","startMs":1920,"endMs":2080},
+    {"text":"AND","startMs":2080,"endMs":2180},
+    {"text":"JOINED","startMs":2180,"endMs":2460},
+    {"text":"US","startMs":2460,"endMs":2560},
+    {"text":"SHOUTING","startMs":2850,"endMs":3250},
+    {"text":"TO","startMs":3250,"endMs":3290},
+    {"text":"PEOPLE","startMs":3290,"endMs":3730},
+    {"text":"IN","startMs":3730,"endMs":3800},
+    {"text":"THE","startMs":3800,"endMs":3860},
+    {"text":"STREET","startMs":3860,"endMs":4240},
+    {"text":"TO","startMs":4240,"endMs":4280},
+    {"text":"GET","startMs":4280,"endMs":4440},
+    {"text":"INSIDE","startMs":4440,"endMs":4960},
+    {"text":"AND","startMs":5350,"endMs":5460},
+    {"text":"FIRING","startMs":5460,"endMs":5790},
+    {"text":"THEIR","startMs":5790,"endMs":5890},
+    {"text":"PISTOLS","startMs":5890,"endMs":6430},
+    {"text":"TO","startMs":6480,"endMs":6630},
+    {"text":"EMPHASIZE","startMs":6630,"endMs":7180},
+    {"text":"THEIR","startMs":7180,"endMs":7290},
+    {"text":"COMMANDS","startMs":7290,"endMs":7850}
+  ]
+}

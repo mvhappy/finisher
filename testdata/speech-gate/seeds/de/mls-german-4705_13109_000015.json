@@ -1,0 +1,25 @@
+{
+  "clip": "mls-german-4705_13109_000015",
+  "source": "mfa-3.4.4/german_mfa-v3.0.0",
+  "words": [
+    {"text":"er","startMs":0,"endMs":110},
+    {"text":"also","startMs":860,"endMs":1470},
+    {"text":"hier","startMs":1850,"endMs":2130},
+    {"text":"habe","startMs":2130,"endMs":2370},
+    {"text":"ich","startMs":2370,"endMs":2760},
+    {"text":"einen","startMs":2760,"endMs":3070},
+    {"text":"brief","startMs":3070,"endMs":3480},
+    {"text":"von","startMs":3480,"endMs":3750},
+    {"text":"flitmore","startMs":3750,"endMs":4390},
+    {"text":"erhalten","startMs":4390,"endMs":5060},
+    {"text":"er","startMs":5610,"endMs":5750},
+    {"text":"schreibt","startMs":5750,"endMs":6410},
+    {"text":"er","startMs":6740,"endMs":6920},
+    {"text":"habe","startMs":6920,"endMs":7380},
+    {"text":"eine","startMs":7380,"endMs":7700},
+    {"text":"kaum","startMs":7700,"endMs":8270},
+    {"text":"glaubliche","startMs":8270,"endMs":8890},
+    {"text":"entdeckung","startMs":9030,"endMs":9920},
+    {"text":"gemacht","startMs":10050,"endMs":10720}
+  ]
+}

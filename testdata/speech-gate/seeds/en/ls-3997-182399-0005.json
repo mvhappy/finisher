@@ -1,0 +1,32 @@
+{
+  "clip": "ls-3997-182399-0005",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"NOW","startMs":530,"endMs":1040},
+    {"text":"OL","startMs":1040,"endMs":1330},
+    {"text":"MISTAH","startMs":1330,"endMs":1700},
+    {"text":"BUZZARD","startMs":1700,"endMs":2190},
+    {"text":"IS","startMs":2190,"endMs":2420},
+    {"text":"NATURALLY","startMs":2420,"endMs":3050},
+    {"text":"GOOD","startMs":3050,"endMs":3330},
+    {"text":"NATURED","startMs":3330,"endMs":3980},
+    {"text":"AND","startMs":4200,"endMs":4340},
+    {"text":"ACCOMMODATING","startMs":4340,"endMs":5270},
+    {"text":"AND","startMs":5770,"endMs":6050},
+    {"text":"WHEN","startMs":6050,"endMs":6330},
+    {"text":"PETER","startMs":6330,"endMs":6740},
+    {"text":"BEGGED","startMs":6740,"endMs":7180},
+    {"text":"SO","startMs":7180,"endMs":7630},
+    {"text":"HARD","startMs":7630,"endMs":8130},
+    {"text":"HE","startMs":8410,"endMs":8630},
+    {"text":"JUST","startMs":8630,"endMs":9080},
+    {"text":"COULDN'T","startMs":9080,"endMs":9470},
+    {"text":"FIND","startMs":9470,"endMs":9800},
+    {"text":"IT","startMs":9800,"endMs":9890},
+    {"text":"IN","startMs":9890,"endMs":10010},
+    {"text":"HIS","startMs":10010,"endMs":10160},
+    {"text":"HEART","startMs":10160,"endMs":10620},
+    {"text":"TO","startMs":10780,"endMs":10840},
+    {"text":"REFUSE","startMs":10840,"endMs":11480}
+  ]
+}
