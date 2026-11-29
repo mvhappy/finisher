@@ -26,13 +26,15 @@
 // newest warning source and removes it when it stops (`agent/wiring.ts`), closing the resolver it
 // made: a read in flight ends and its shells are killed. Nothing of a read keeps the process
 // alive (its timer and pipes are unref'd) and an exiting process kills the shells.
+// The same read names `SOPS_AGE_KEY_FILE`, a secret file the session's profile then denies like
+// the sensitive home paths (`LoginEnv.secretFiles`, `AgentInput.secretFiles`; #189).
 // A project's own tool versions (mise's `.mise.toml`, `.nvmrc`, `.tool-versions` in the project
 // folder) do not reach this `PATH`: the shell runs in `finisherd`'s folder, not the project's.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, posix } from "node:path";
 import type { AgentWarning } from "@finisher/contracts";
 
 /** How long the interactive login shell may take (startup files that fetch secrets take seconds). */
@@ -76,8 +78,19 @@ export function loginShell(parent: NodeJS.ProcessEnv = process.env, exists: (p: 
   return own !== undefined && own !== null && isAbsolute(own) && exists(own) ? own : "/bin/sh";
 }
 
+/** What the login shell answered: its `PATH`, and the secret files it names (`SOPS_AGE_KEY_FILE`). */
+export interface LoginEnv {
+  readonly path: string;
+  readonly secretFiles: readonly string[];
+}
+
 /** Reads the login `PATH` (module docs); `undefined` when it cannot be read. */
 export async function resolveLoginPath(opts: LoginPathOptions = {}): Promise<string | undefined> {
+  return (await resolveLoginEnv(opts))?.path;
+}
+
+/** [`resolveLoginPath`] with the secret files the same shell names. */
+export async function resolveLoginEnv(opts: LoginPathOptions = {}): Promise<LoginEnv | undefined> {
   const platform = opts.platform ?? process.platform;
   if (platform === "win32") return undefined;
   const parent = opts.parent ?? process.env;
@@ -88,11 +101,14 @@ export async function resolveLoginPath(opts: LoginPathOptions = {}): Promise<str
   return interactive ?? (await plain);
 }
 
-/** `shell` with `flags` and `-c`, asked for its `PATH` within `ms` (module docs). */
-function askShell(shell: string, flags: readonly string[], parent: NodeJS.ProcessEnv, ms: number, signal?: AbortSignal): Promise<string | undefined> {
+/** `shell` with `flags` and `-c`, asked for its `PATH` (and `SOPS_AGE_KEY_FILE`) within `ms` (module docs). */
+function askShell(shell: string, flags: readonly string[], parent: NodeJS.ProcessEnv, ms: number, signal?: AbortSignal): Promise<LoginEnv | undefined> {
   const mark = `__FIN_LOGIN_PATH_${randomBytes(8).toString("hex")}__`;
-  const script = `printf '%s' '${mark}'; printenv PATH; printf '%s' '${mark}'`;
-  return new Promise<string | undefined>((resolve) => {
+  // `PATH` through the shell's own expansion, never the external `printenv`, which a login `PATH`
+  // without `/usr/bin` cannot find on macOS (#868); the key file through `printenv`, which prints
+  // nothing when unset in every shell family (a builtin in tcsh).
+  const script = [`printf '%s' '${mark}'; printf '%s\\n' "$PATH"; printf '%s' '${mark}'`, ...SECRET_VARS.map((v) => `printenv ${v}; printf '%s' '${mark}'`)].join("; ");
+  return new Promise<LoginEnv | undefined>((resolve) => {
     if (signal?.aborted === true) {
       resolve(undefined);
       return;
@@ -123,7 +139,8 @@ function askShell(shell: string, flags: readonly string[], parent: NodeJS.Proces
       signal?.removeEventListener("abort", aborted);
       process.removeListener("exit", kill);
       kill();
-      resolve(v === undefined ? undefined : parseLoginPath(v, mark));
+      const path = v === undefined ? undefined : parseLoginPath(v, mark);
+      resolve(path === undefined ? undefined : { path, secretFiles: parseLoginFiles(v!, mark) });
     };
     const aborted = () => finish(undefined);
     // Nothing of the read keeps `finisherd` alive (a stopping server does not wait on a hanging
@@ -138,12 +155,52 @@ function askShell(shell: string, flags: readonly string[], parent: NodeJS.Proces
     child.stdout!.on("data", (s: string) => {
       text += s;
       if (text.length > MAX_OUTPUT) finish(undefined);
-      // Both markers seen: the answer is in, whatever the shell still does.
-      else if (text.split(mark).length >= 3) finish(text);
+      // Every marker seen: the answer is in, whatever the shell still does.
+      else if (text.split(mark).length >= 3 + SECRET_VARS.length) finish(text);
     });
     child.on("error", () => finish(undefined));
     child.on("close", () => finish(text));
   });
+}
+
+/**
+ * The variables the login read prints after `PATH`, each naming a secret file the session's
+ * profile denies (#189): sops's age key and SSH key files, mise's own sops key setting, and
+ * `XDG_CONFIG_HOME` (sops's default `$XDG_CONFIG_HOME/sops/age/keys.txt`).
+ */
+export const SECRET_VARS = ["SOPS_AGE_KEY_FILE", "SOPS_AGE_SSH_PRIVATE_KEY_FILE", "MISE_SOPS_AGE_KEY_FILE", "XDG_CONFIG_HOME"] as const;
+
+/** The secret files `env` names (`SECRET_VARS`), normalised; `XDG_CONFIG_HOME` gives sops's default under it. */
+export function secretFilesOf(env: Readonly<Record<string, string | undefined>>): string[] {
+  const out = SECRET_VARS.map((v) => {
+    const value = env[v];
+    if (value === undefined) return undefined;
+    return secretFile(v === "XDG_CONFIG_HOME" ? `${value}/sops/age/keys.txt` : value);
+  });
+  return [...new Set(out.filter((f): f is string => f !== undefined))];
+}
+
+/** The secret files the marks of `out` hold after `PATH`, one per `SECRET_VARS` entry, normalised. */
+export function parseLoginFiles(out: string, mark: string): string[] {
+  const parts = out.split(mark);
+  if (parts.length < 4) return [];
+  const env: Record<string, string> = {};
+  SECRET_VARS.forEach((v, k) => {
+    const value = parts[2 + k]?.replace(/\r?\n$/, "");
+    if (value !== undefined && value !== "" && 2 + k < parts.length - 1) env[v] = value;
+  });
+  return secretFilesOf(env);
+}
+
+/**
+ * A secret file's path as fin-sandbox takes it (re-check 3 of #189: an unnormalised path refuses
+ * the whole policy): absolute, `//`, `.` and `..` folded, no trailing `/`, never `/` itself; else
+ * `undefined` (dropped).
+ */
+export function secretFile(v: string): string | undefined {
+  if (v === "" || !isAbsolute(v) || v.includes("\n") || v.includes("\0")) return undefined;
+  const n = posix.normalize(v).replace(/\/+$/, "");
+  return n === "" || n === "/" ? undefined : n;
 }
 
 /** The `PATH` between the first two `mark`s of `out`, its absolute entries only, or `undefined`. */
@@ -173,13 +230,17 @@ export interface LoginPathResolverOptions extends LoginPathOptions {
   readonly now?: () => number;
   /** Where a failed read is logged (the server's log). */
   readonly log?: (message: string) => void;
-  /** The read itself (default `resolveLoginPath`; tests). */
+  /** The read itself (default `resolveLoginEnv`; tests: the `PATH` alone, no secret files). */
   readonly read?: (opts: LoginPathOptions) => Promise<string | undefined>;
+  /** The read with its secret files (tests; `read` wins when both are given). */
+  readonly readEnv?: (opts: LoginPathOptions) => Promise<LoginEnv | undefined>;
 }
 
 /** The server's login `PATH`: read on demand, an answer kept, a failure tried again later (module docs). */
 export interface LoginPathResolver {
   (): Promise<string | undefined>;
+  /** The secret files the answered read named (`SOPS_AGE_KEY_FILE`), none before an answer. */
+  secretFiles(): readonly string[];
   /** `LOGIN_PATH_UNREAD` while the last read failed, `retryInMs` counted down to the next read; none once one answered. */
   warning(): AgentWarning | undefined;
   /** Ends a read in flight (its shells killed) and starts no other: the server stops. */
@@ -207,7 +268,14 @@ function shellFix(shell: string, opts: LoginPathOptions): string {
  */
 export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPathResolver {
   const now = opts.now ?? Date.now;
-  const read = opts.read ?? resolveLoginPath;
+  const read = async (o: LoginPathOptions): Promise<LoginEnv | undefined> => {
+    if (opts.read !== undefined) {
+      const path = await opts.read(o);
+      return path === undefined ? undefined : { path, secretFiles: [] };
+    }
+    return (opts.readEnv ?? resolveLoginEnv)(o);
+  };
+  let secrets: readonly string[] = [];
   const shell = () => loginShell(opts.parent ?? process.env);
   const stop = new AbortController();
   let found: string | undefined;
@@ -218,11 +286,12 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
   const attempt = (): Promise<string | undefined> =>
     read({ ...opts, signal: stop.signal })
       .catch(() => undefined)
-      .then((v) => {
-        if (v !== undefined) {
-          found = v;
+      .then((e) => {
+        if (e !== undefined) {
+          found = e.path;
+          secrets = e.secretFiles;
           attempts = 0;
-          return v;
+          return e.path;
         }
         attempts++;
         const wait = Math.min(LOGIN_RETRY_MIN_MS * 2 ** (attempts - 1), LOGIN_RETRY_MAX_MS);
@@ -259,7 +328,7 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
       fix: shellFix(sh, opts),
     };
   };
-  return Object.assign(get, { warning, close: () => stop.abort() });
+  return Object.assign(get, { warning, secretFiles: () => secrets, close: () => stop.abort() });
 }
 
 /** The agent runtimes' warning sources, newest last (`agent/wiring.ts`); none by default. */

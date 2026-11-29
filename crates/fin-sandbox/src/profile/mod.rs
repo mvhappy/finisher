@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 pub use agent::{PROJECT_STATE, agent, agent_deny_read};
 pub use hook::hook;
 pub use plugin::{dev_package_check, plugin};
-pub use toolchain::{user_toolchains, user_toolchains_with};
+pub use toolchain::{user_toolchains, user_toolchains_in, user_toolchains_with};
 pub use worker::worker;
 
 /// The builders for a named OS, so the macOS goldens (plan 7C Task 8) are checked on every OS.
@@ -46,6 +46,9 @@ const SENSITIVE_UNIX: &[&str] = &[
     ".cargo/credentials",
     ".cargo/credentials.toml",
     ".config/gh",
+    // mise's sops age key (review S1, #189), and sops's own default key file.
+    ".config/mise/age.txt",
+    ".config/sops/age/keys.txt",
     ".config/hub",
     ".claude",
     ".claude.json",
@@ -70,6 +73,8 @@ const SENSITIVE_LINUX: &[&str] = &[
     ".config/keepassxc",
 ];
 const SENSITIVE_MACOS: &[&str] = &[
+    // sops's default key file where macOS keeps user configuration (#189).
+    "Library/Application Support/sops/age/keys.txt",
     "Library/Keychains",
     "Library/Cookies",
     "Library/Safari",
@@ -84,6 +89,8 @@ const SENSITIVE_MACOS: &[&str] = &[
     "Library/Containers",
 ];
 const SENSITIVE_WINDOWS: &[&str] = &[
+    // sops's age key where it keeps user configuration on Windows (#189; for the Windows row).
+    "AppData/Roaming/sops/age/keys.txt",
     ".ssh",
     ".aws",
     ".azure",

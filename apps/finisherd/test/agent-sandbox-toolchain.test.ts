@@ -1,9 +1,9 @@
 // The user's own toolchains in a confined CLI session (owner answer O11, spec 7 §8.6.5; #551):
-// under the real launcher on Linux a session's processes get the login `PATH` and read the
+// under the real launcher on Linux and macOS a session's processes get the login `PATH` and read the
 // install roots it names and the home list (`fin_sandbox::profile::user_toolchains`), so a
 // toolchain installed under the home runs, while the rest of the home, its secrets and every
-// write outside the session's roots stay denied. `FIN_REQUIRE_LANDLOCK=1` turns the skip on a
-// host without Landlock into a failure.
+// write outside the session's roots stay denied. `FIN_REQUIRE_LANDLOCK=1` (Linux) or
+// `FIN_REQUIRE_SANDBOX=1` turns the skip on a host without the mechanism into a failure.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,8 +17,10 @@ import { withUserToolchains } from "../src/agent/sandbox-toolchain.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 
 const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
-const require = process.env.FIN_REQUIRE_LANDLOCK === "1";
-const LINUX = process.platform === "linux";
+const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
+// O11's lists exist for Linux and macOS (Seatbelt answers EPERM, Landlock EACCES).
+const CONFINED_OS = process.platform === "linux" || process.platform === "darwin";
+const DENIED = /Permission denied|Operation not permitted/;
 // This host's own Node, installed under the user's home by mise or nvm: the second case runs only
 // then, and says so when it does not (review O5).
 const NODE_UNDER_HOME = realpathSync(process.execPath).startsWith(`${realpathSync(homedir())}/`);
@@ -47,12 +49,12 @@ afterEach(() => {
 function enforced(name: string): boolean {
   const m = sandboxStatus().agent;
   if (m.kind === "enforced" && existsSync(FIN)) return true;
-  expect(require, `${name}: FIN_REQUIRE_LANDLOCK=1 but the agent profile is ${JSON.stringify(m)} (fin built: ${existsSync(FIN)})`).toBe(false);
+  expect(require, `${name}: FIN_REQUIRE_LANDLOCK/SANDBOX=1 but the agent profile is ${JSON.stringify(m)} (fin built: ${existsSync(FIN)})`).toBe(false);
   return false;
 }
 
 /** A session sandbox on `home` whose user's login `PATH` is `login` (finisherd's own: `/usr/bin:/bin`). */
-async function open(home: string, login: string): Promise<{ box: SessionSandbox; scope: Scope.Closeable }> {
+async function open(home: string, login: string, secrets: readonly string[] = []): Promise<{ box: SessionSandbox; scope: Scope.Closeable }> {
   const data = join(tmp, "data");
   const dir = join(tmp, "P");
   for (const d of [data, dir]) mkdirSync(d, { recursive: true });
@@ -60,7 +62,7 @@ async function open(home: string, login: string): Promise<{ box: SessionSandbox;
   const parent = { ...process.env, HOME: home, PATH: "/usr/bin:/bin" };
   const box = await Effect.runPromise(
     Scope.provide(scope)(
-      openSessionSandbox(SESSION, "fake", { serverData: data, projectDirOf: () => dir, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent, loginPath: async () => login, killGraceMs: 2000 }),
+      openSessionSandbox(SESSION, "fake", { serverData: data, projectDirOf: () => dir, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent, loginPath: async () => login, loginSecrets: () => secrets, killGraceMs: 2000 }),
     ),
   );
   return { box, scope };
@@ -85,7 +87,7 @@ function script(path: string, body: string): void {
   chmodSync(path, 0o755);
 }
 
-describe.skipIf(!LINUX)("a confined session runs the user's own toolchains (O11)", () => {
+describe.skipIf(!CONFINED_OS)("a confined session runs the user's own toolchains (O11)", () => {
   test("tools_under_the_home_run_and_the_rest_of_the_home_stays_denied", async () => {
     if (!enforced("tools_under_the_home_run_and_the_rest_of_the_home_stays_denied")) return;
     const home = join(tmp, "home");
@@ -117,13 +119,13 @@ describe.skipIf(!LINUX)("a confined session runs the user's own toolchains (O11)
       // Read-only: no write into a granted root.
       const write = await sh(box, `echo x > ${join(home, ".local", "bin", "planted")}`);
       expect(write.code).not.toBe(0);
-      expect(write.err).toMatch(/Permission denied/);
+      expect(write.err).toMatch(DENIED);
       expect(existsSync(join(home, ".local", "bin", "planted"))).toBe(false);
       // Not the whole home: a secret and an ungranted folder stay denied.
       for (const f of [join(home, ".ssh", "id_ed25519"), join(home, "notes", "private.txt"), join(home, "go", "src", "main.go")]) {
         const r = await sh(box, `cat ${f}`);
         expect(r.code, f).not.toBe(0);
-        expect(r.err, f).toMatch(/Permission denied/);
+        expect(r.err, f).toMatch(DENIED);
         expect(r.out, f).toBe("");
       }
     } finally {
@@ -147,7 +149,7 @@ describe.skipIf(!LINUX)("a confined session runs the user's own toolchains (O11)
       if (existsSync(join(home, ".ssh"))) {
         const ls = await sh(box, `ls ${join(home, ".ssh")} > /dev/null`);
         expect(ls.code).not.toBe(0);
-        expect(ls.err).toMatch(/Permission denied/);
+        expect(ls.err).toMatch(DENIED);
       }
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
@@ -205,5 +207,34 @@ describe.skipIf(process.platform === "win32")("the session's PATH names what the
     const input = { toolchains: [] } as unknown as Parameters<typeof withUserToolchains>[1];
     const got = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => `${tools}:${join(tmp, "bin")}`, userToolchains: () => [tools] }, process.platform);
     expect(got.env.PATH).toBe(`${tools}:/usr/bin`);
+  });
+});
+
+// The secret file the login shell names (`SOPS_AGE_KEY_FILE`, #189) is denied, carved out of the
+// toolchain tree that holds it (Seatbelt's deeper deny, Landlock's `enumerate`): the rest of
+// that tree stays readable.
+describe.skipIf(!CONFINED_OS)("a named secret file is denied (#189)", () => {
+  test("the_login_shells_sops_key_file_is_unreadable_in_the_session", async () => {
+    if (!enforced("the_login_shells_sops_key_file_is_unreadable_in_the_session")) return;
+    const home = join(tmp, "home");
+    const key = join(home, ".nvm", "age-key.txt");
+    mkdirSync(dirname(key), { recursive: true });
+    writeFileSync(key, "AGE-SECRET-KEY-1\n");
+    const control = join(home, ".local", "share", "mise", "readable.txt");
+    mkdirSync(dirname(control), { recursive: true });
+    writeFileSync(control, "ok\n");
+    writeFileSync(join(home, ".nvm", "nvm.sh"), "nvm\n");
+    const { box, scope } = await open(home, "/usr/bin:/bin", [key]);
+    try {
+      expect(await sh(box, `cat ${control}`)).toMatchObject({ code: 0, out: "ok\n" });
+      // `~/.nvm` holds the key: the tree stays readable, the key does not.
+      expect(await sh(box, `cat ${join(home, ".nvm", "nvm.sh")}`)).toMatchObject({ code: 0, out: "nvm\n" });
+      const r = await sh(box, `cat ${key}`);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toBe("");
+      expect(r.err).toMatch(DENIED);
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
   });
 });

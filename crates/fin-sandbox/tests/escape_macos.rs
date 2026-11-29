@@ -121,6 +121,7 @@ impl Tree {
             library_roots: vec![],
             session_dir: self.p("data/agents/s1"),
             cli_home: home.iter().map(|r| self.p(r)).collect(),
+            secret_files: vec![],
             toolchains: Tree::toolchains(&[]),
             server_data: self.p("data"),
             home: self.p("home"),
@@ -522,27 +523,34 @@ fn fin_reaches_its_socket_and_nothing_else_of_server_data() {
     );
 }
 
+/// The agent's TCP as on Linux (owner answer O11, spec 7 §8.6.5: loopback is allowed so local
+/// MCP servers connect; #189): a connect reaches any port, loopback and the host's own address
+/// alike (open egress, owner decision 5), with or without `fin`'s endpoint; nothing binds or
+/// listens, and a Unix socket other than `fin.sock` stays refused (as the seccomp filter's).
 #[test]
-fn agent_loopback_reaches_only_finishers_listener() {
+fn agent_tcp_connects_to_any_port_and_never_binds() {
     let t = Tree::new();
     let (_l1, fin) = listener();
     let (_l2, other) = listener();
-    // No listener on macOS (`fin.sock`): every loopback port is refused.
     let req = t.agent(Harness::Codex, t.fin_sock());
-    denied(&req, &["connect-tcp", &fin.to_string()]);
-    // A listener port named in the policy is the one exception.
-    let req = t.agent(Harness::Codex, Some(FinEndpoint::Tcp { port: fin }));
     allowed(&req, &["connect-tcp", &fin.to_string()]);
-    denied(&req, &["connect-tcp", &other.to_string()]);
+    allowed(&req, &["connect-tcp", &other.to_string()]);
+    allowed(
+        &t.agent(Harness::Codex, None),
+        &["connect-tcp", &other.to_string()],
+    );
+    let req_tcp = t.agent(Harness::Codex, Some(FinEndpoint::Tcp { port: fin }));
+    allowed(&req_tcp, &["connect-tcp", &other.to_string()]);
     denied(&req, &["bind-tcp", "0"]);
-    // Seatbelt's `localhost` covers the host's own addresses too: a service bound to every
-    // interface is no more reachable through the host's LAN address.
+    denied(&req, &["listen-tcp"]);
+    denied(&req, &["connect-unix", &t.ps("data/run/o.sock")]);
+    // The host's own address, as on Linux (no address rule there either).
     let any = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
     let port = any.local_addr().unwrap().port().to_string();
     if let Some(ip) = own_ipv4() {
-        denied(&req, &["connect-ip", &ip, &port]);
+        allowed(&req, &["connect-ip", &ip, &port]);
     } else {
-        eprintln!("agent_loopback: no non-loopback IPv4 address; the own-address case skipped");
+        eprintln!("agent_tcp: no non-loopback IPv4 address; the own-address case skipped");
     }
 }
 
