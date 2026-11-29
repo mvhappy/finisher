@@ -15,7 +15,8 @@
  *   for its faces' fetches at most [`FONT_PAUSED_WAIT_MS`], so the picture it leaves up has its
  *   captions; a playing draw waits at most [`FONT_WAIT_MS`] for a file's first fetch and not at
  *   all on later frames, so a hanging fetch never stalls playback. Either wait ends early when
- *   the draw's `signal` aborts (the provider's: a newer draw, or its close). A draw that stopped
+ *   the draw's `signal` aborts (the provider's: a newer draw, or its close), and `before` says
+ *   so (`cut`): only such a draw is dropped, never one that waited on nothing. A draw that stopped
  *   waiting draws without the face (its `fontMissing` skip); when that fetch lands, `onLanded` is
  *   told (the provider's `ProviderContext.onChanged`: the player draws a paused picture again),
  *   and the next draw sets the file. The fetch itself is bounded (`font-files.ts`).
@@ -82,7 +83,8 @@ export class CaptionFeed {
   /** The last requests' faces (most frames carry the same requests). */
   #last: { json: string; shas: string[] } = { json: "{}", shas: [] };
   /** The requests last offered to a compositor, and whether it refused them. */
-  #set: { c: object | undefined; json: string; refused: boolean } = { c: undefined, json: "", refused: false };
+  #offered: { c: object | undefined; json: string; refused: boolean } = { c: undefined, json: "", refused: false };
+  #closed = false;
   /** The font fetches not landed yet, and whether a playing draw went on without each. */
   readonly #fetching = new Map<string, Promise<void>>();
   readonly #late = new Map<string, { late: boolean }>();
@@ -93,22 +95,33 @@ export class CaptionFeed {
 
   /**
    * Before compositor `c` draws a plan: the files of the requests' faces set, then the requests;
-   * true when `c` refused them. `playing`: the draw waits on a fetch only briefly; `signal`: its
-   * waits end when it aborts.
+   * `refused`: `c` refused them; `cut`: `signal` aborted while the draw waited on a fetch (nothing
+   * was set: the caller drops the draw). `playing`: the draw waits on a fetch only briefly.
    */
-  async before(c: CaptionCompositorLike, requestsJson: string | undefined, playing = false, signal?: AbortSignal): Promise<boolean> {
+  async before(c: CaptionCompositorLike, requestsJson: string | undefined, playing = false, signal?: AbortSignal): Promise<{ refused: boolean; cut: boolean }> {
     const json = requestsJson ?? "{}";
     if (json !== this.#last.json) this.#last = { json, shas: faceShas(json) };
-    await Promise.all(this.#last.shas.map((sha) => this.#want(sha, playing, signal)));
+    const waits = await Promise.all(this.#last.shas.map((sha) => this.#want(sha, playing, signal)));
+    if (waits.includes("aborted")) return { refused: false, cut: true };
+    return { refused: this.#setOn(c, json), cut: false };
+  }
+
+  /** A fetch that lands after this signals nothing. */
+  close(): void {
+    this.#closed = true;
+  }
+
+  /** The fonts, then the requests, set on `c`; true when it refused them. */
+  #setOn(c: CaptionCompositorLike, json: string): boolean {
     if (this.#fonts !== undefined && this.#fonts.size > 0 && (this.#added || this.#on !== c)) {
       c.setCaptionFonts(this.#fonts);
       this.#on = c;
       this.#added = false;
     }
-    if (this.#set.c === c && this.#set.json === json) return this.#set.refused;
+    if (this.#offered.c === c && this.#offered.json === json) return this.#offered.refused;
     try {
       c.setCaptions(json);
-      this.#set = { c, json, refused: false };
+      this.#offered = { c, json, refused: false };
       return false;
     } catch (e) {
       const err = errorOf(e);
@@ -119,7 +132,7 @@ export class CaptionFeed {
         // Nothing more to set: this frame draws with what the compositor holds.
       }
       // Only the requests' own fault is kept: anything else is offered again next frame.
-      this.#set = REFUSALS.has(err.code) ? { c, json, refused: true } : { c: undefined, json: "", refused: false };
+      this.#offered = REFUSALS.has(err.code) ? { c, json, refused: true } : { c: undefined, json: "", refused: false };
       return true;
     }
   }
@@ -128,8 +141,8 @@ export class CaptionFeed {
    * File `sha` fetched into the fonts. A draw not playing waits for its fetch at most
    * `pausedWaitMs`; a playing one for a first fetch at most `waitMs`, for a later one not at all.
    */
-  async #want(sha: string, playing: boolean, signal: AbortSignal | undefined): Promise<void> {
-    if (this.#fonts?.has(sha) === true) return;
+  async #want(sha: string, playing: boolean, signal: AbortSignal | undefined): Promise<Wait> {
+    if (this.#fonts?.has(sha) === true) return "landed";
     let pending = this.#fetching.get(sha);
     const first = pending === undefined;
     if (pending === undefined) {
@@ -138,7 +151,7 @@ export class CaptionFeed {
         .get(sha)
         .then(
           (bytes) => {
-            if (this.#insert(sha, bytes) && fetch.late) this.#o.onLanded?.();
+            if (this.#insert(sha, bytes) && fetch.late && !this.#closed) this.#o.onLanded?.();
           },
           () => undefined,
         )
@@ -150,11 +163,14 @@ export class CaptionFeed {
       this.#late.set(sha, fetch);
     }
     const ms = playing ? (first ? (this.#o.waitMs ?? FONT_WAIT_MS) : 0) : (this.#o.pausedWaitMs ?? FONT_PAUSED_WAIT_MS);
-    if (!(await landedWithin(pending, ms, signal))) this.#markLate(sha);
+    const w = await landedWithin(pending, ms, signal);
+    if (w !== "landed") this.#markLate(sha);
+    return w;
   }
 
   /** A playing draw went on without file `sha`: say so when it lands. */
   #markLate(sha: string): void {
+    if (this.#closed) return;
     const f = this.#late.get(sha);
     if (f !== undefined) f.late = true;
   }
@@ -175,17 +191,20 @@ export class CaptionFeed {
   }
 }
 
-/** True when `p` settles within `ms` and before `signal` aborts. */
-async function landedWithin(p: Promise<void>, ms: number, signal: AbortSignal | undefined): Promise<boolean> {
-  if (ms <= 0 || signal?.aborted === true) return false;
+/** How a wait on a fetch ended: it landed, the wait ran out (or was none), or `signal` cut it. */
+type Wait = "landed" | "timedOut" | "aborted";
+
+async function landedWithin(p: Promise<void>, ms: number, signal: AbortSignal | undefined): Promise<Wait> {
+  if (ms <= 0) return "timedOut";
+  if (signal?.aborted === true) return "aborted";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stop: (() => void) | undefined;
   try {
     return await Promise.race([
-      p.then(() => true),
-      new Promise<boolean>((r) => {
-        timer = setTimeout(() => r(false), ms);
-        stop = () => r(false);
+      p.then(() => "landed" as const),
+      new Promise<Wait>((r) => {
+        timer = setTimeout(() => r("timedOut"), ms);
+        stop = () => r("aborted");
         signal?.addEventListener("abort", stop, { once: true });
       }),
     ]);

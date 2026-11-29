@@ -380,6 +380,13 @@ class Core implements Player {
           await this.#lost(p, e);
           continue;
         }
+        // Closed, or the provider replaced (a device loss) during the draw: its error is not news;
+        // the draw goes to the new provider.
+        if (this.#closed) return;
+        if (this.#provider !== p) {
+          await this.#losing;
+          continue;
+        }
         return this.#notice(e);
       }
       this.#drawn(d, dueMs);

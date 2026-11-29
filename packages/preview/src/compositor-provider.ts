@@ -248,10 +248,11 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
-    const refused = await this.#captions.before(this.#gpu(), r.captionsJson, r.playing, signal);
+    const { refused, cut } = await this.#captions.before(this.#gpu(), r.captionsJson, r.playing, signal);
     if (this.#closed) throw CLOSED;
-    // A newer draw came while this one waited on a font: this one is not drawn.
-    if (signal.aborted) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
+    // A newer draw (or the close) cut this one's wait on a font: this one is not drawn. A draw
+    // that waited on nothing is drawn, superseded or not (a scrub's frames all show).
+    if (cut) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
     if (this.#gpuTimes !== undefined) this.#gpuTimes.add(this.#gpu().takeGpuTimes?.() ?? []);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
@@ -555,6 +556,7 @@ export class CompositorProvider implements FrameProvider {
     if (this.#closed) return;
     this.#closed = true;
     this.#cancel.abort();
+    this.#captions.close();
     this.#pool.close();
     this.#lottie?.close();
     for (const u of this.#uploads.values()) u.texture.destroy();

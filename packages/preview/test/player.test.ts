@@ -531,6 +531,49 @@ describe("late frames", () => {
   });
 });
 
+describe("a draw the provider's close ends", () => {
+  /** A provider whose draw of time "1", asked before any other, hangs until it is closed, then fails as a closed one's. */
+  class ClosesHanging extends FakeProvider {
+    #onClose: Array<() => void> = [];
+    override async draw(r: DrawRequest): Promise<Drawn> {
+      if (r.time === "1" && this.draws.length === 0 && !this.closed) {
+        await new Promise<void>((ok) => this.#onClose.push(ok));
+        throw finErr("INTERNAL", { where: "compositorProvider" });
+      }
+      return super.draw(r);
+    }
+    override close(): void {
+      super.close();
+      for (const ok of this.#onClose.splice(0)) ok();
+    }
+  }
+
+  it("a_close_is_no_notice", async () => {
+    const { p } = await core({ engine: [async () => new ClosesHanging("compositor")], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const seek = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    await p.close();
+    await seek;
+    expect(p.report().notices.filter((n) => n.code === "INTERNAL")).toEqual([]);
+  });
+
+  it("a_device_loss_sends_the_draw_to_the_new_provider", async () => {
+    const made: ClosesHanging[] = [];
+    const { p } = await core({ engine: [async () => (made.push(new ClosesHanging("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const held = p.seek("1");
+    await new Promise((r) => setTimeout(r, 0));
+    // Another draw finds the device lost: the provider is closed and made again.
+    made[0]!.lose = true;
+    await p.seek("3/2");
+    await held;
+    expect(made).toHaveLength(2);
+    // The held draw is drawn again on the new provider, not logged.
+    expect(made[1]!.draws.map((d) => d.time).sort()).toEqual(["1", "3/2"]);
+    expect(p.report().notices.filter((n) => n.code === "INTERNAL")).toEqual([]);
+    await p.close();
+  });
+});
+
 describe("draws of playback", () => {
   /** A provider whose draws of a time are held until released, so a tick finds that frame not shown. */
   class Held extends FakeProvider {

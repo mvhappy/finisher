@@ -272,6 +272,25 @@ describe("compositor provider: captions", () => {
     }
   });
 
+  it("a_fetch_landing_after_close_signals_nothing", async () => {
+    vi.useFakeTimers();
+    try {
+      let land!: (b: Uint8Array) => void;
+      let landed = 0;
+      const c = { setCaptionFonts: () => undefined, setCaptions: () => undefined };
+      const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>((r) => (land = r)) }, fonts: () => new FakeFonts(), onNotice: () => undefined, waitMs: 20, onLanded: () => void landed++ });
+      const playing = feed.before(c as never, requests(SHA_A), true);
+      await vi.advanceTimersByTimeAsync(20);
+      await playing;
+      feed.close();
+      land(FONT_A);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(landed).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("an_aborted_signal_ends_the_wait_at_once", async () => {
     vi.useFakeTimers();
     try {
@@ -279,16 +298,35 @@ describe("compositor provider: captions", () => {
       const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>(() => undefined) }, fonts: () => new FakeFonts(), onNotice: () => undefined });
       const ac = new AbortController();
       let done = false;
-      const paused = feed.before(c as never, requests(SHA_A), false, ac.signal).then(() => (done = true));
+      let got: unknown;
+      const paused = feed.before(c as never, requests(SHA_A), false, ac.signal).then((r) => ((got = r), (done = true)));
       await vi.advanceTimersByTimeAsync(100);
       expect(done).toBe(false);
       ac.abort();
       await vi.advanceTimersByTimeAsync(0);
       expect(done).toBe(true);
+      // Said, so the caller drops the draw; one with nothing to wait on is not cut by the same signal.
+      expect(got).toEqual({ refused: false, cut: true });
+      expect(await feed.before(c as never, "{}", false, ac.signal)).toEqual({ refused: false, cut: false });
       await paused;
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("a_superseded_draw_that_waited_on_no_font_is_still_drawn", async () => {
+    // A scrub: each seek comes before the last draw is done. Without captions, or with their
+    // fonts held, nothing is waited on, so every frame is drawn.
+    const s = setup();
+    const p = await s.open();
+    const at = plan(caption("cap1", { lines: [] }));
+    const [a, b] = await Promise.all([p.draw(req(1, plan())), p.draw(req(2, plan()))]);
+    expect([a.stale, b.stale]).toEqual([false, false]);
+    await p.draw(req(3, at, requests(SHA_A)));
+    const [c, d] = await Promise.all([p.draw(req(4, at, requests(SHA_A))), p.draw(req(5, at, requests(SHA_A)))]);
+    expect([c.stale, d.stale]).toEqual([false, false]);
+    expect(s.calls.filter(([k]) => k === "render")).toHaveLength(5);
+    p.close();
   });
 
   it("a_newer_draw_or_a_close_ends_an_older_draws_font_wait", async () => {
