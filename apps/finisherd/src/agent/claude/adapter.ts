@@ -25,6 +25,8 @@
 // decides whether a session may start on it, and each open checks the setting again. Nothing
 // runs the CLI at boot.
 import { realpathSync, statSync } from "node:fs";
+import { checkProbed } from "../cli/locate.ts";
+import { CLAUDE_SPEC } from "./locate.ts";
 import { join } from "node:path";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -206,7 +208,8 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         if (d.problem?.code === "PROVIDER_AUTH" && spec.providerRef === null && !resume) return yield* Effect.fail(d.problem);
         // Windows with no Git Bash (AM-14): the CLI's `Bash` cannot run; no process starts.
         if (os === "win32" && d.gitBash === null) return yield* Effect.fail(gitBashMissing());
-        const binary = yield* attempt(() => realpathSync(d.path));
+        // The file detection probed, still the same one (review of 014e68664): never `d.path` resolved afresh.
+        const binary = yield* attempt(() => checkProbed(CLAUDE_SPEC, d.real ?? realpathSync(d.path), d.identity));
         // Decision 7: the CLI's install tree, resolved, which its process reads.
         const extraRead = installTreeRead(binary, os);
         // The mode and Claude Code's own Bash sandbox (AM-1, AM-18), read per process start: the

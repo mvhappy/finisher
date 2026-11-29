@@ -25,7 +25,7 @@
 // **Finisher opens nothing in the CLI's home**: only the CLI reads it; the sign-in commands
 // below are printed for a person to run, and are the plain CLI's own.
 import { homeOverlapProblem } from "../cli-overlap.ts";
-import { realpathSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
@@ -41,6 +41,7 @@ import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, resi
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
 import { resolveLoginPath } from "../../sandbox/login-path.ts";
 import { type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
+import { type CliIdentity, cliIdentity } from "../cli/locate.ts";
 
 export { type ClaudeSearch, type ResolveInput, resolveClaudePath } from "./locate.ts";
 
@@ -88,6 +89,10 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
 export interface ClaudeDetection {
   /** The CLI as found (a `PATH` entry or the setting), links not resolved: what a person runs. */
   readonly path: string;
+  /** `path` resolved: the file detection probed, and the one a launch runs (review of 014e68664). */
+  readonly real?: string;
+  /** `real`'s identity when probed (`cli/locate.ts`): a launch refuses another (`checkProbed`). */
+  readonly identity?: CliIdentity;
   readonly version: string;
   readonly floor: string;
   /** `null` when `auth status` gave no usable answer (`problem` says why). */
@@ -335,13 +340,10 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
         throw notInstalled("pathMissing");
       }
     });
-    let key: string | undefined;
-    try {
-      const st = statSync(real);
-      key = `${real}\0${st.mtimeMs}\0${st.size}`;
-    } catch {
-      key = undefined; // Unreadable here (a fake path): run it every time.
-    }
+    // Taken before the probe: a launch runs `real` only while it is still this file.
+    const identity = cliIdentity(real);
+    // Unreadable here (a fake path): run it every time.
+    const key = identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
@@ -358,12 +360,13 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
     const r = yield* Effect.promise(() => flight);
     const d = yield* r;
     const { version, ...auth } = d;
-    if (platform !== "win32") return { path, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
+    const probed = { path, real, ...(identity === undefined ? {} : { identity }) };
+    if (platform !== "win32") return { ...probed, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
     // Windows (AM-14): the CLI's `Bash` needs Git Bash; none is a problem that refuses sessions.
     const env = { ...(deps.env ?? process.env), ...(deps.pathEnv === undefined ? {} : { PATH: deps.pathEnv }) };
     const gitBash = findGitBash({ env, isFile: deps.isFile ?? defaultIsFile(platform) });
     const problem = auth.problem ?? (gitBash === null ? gitBashMissing() : undefined);
-    return { path, version, floor: CLAUDE_FLOOR, ...auth, gitBash, ...(problem === undefined ? {} : { problem }) } satisfies ClaudeDetection;
+    return { ...probed, version, floor: CLAUDE_FLOOR, ...auth, gitBash, ...(problem === undefined ? {} : { problem }) } satisfies ClaudeDetection;
   });
 }
 

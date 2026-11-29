@@ -4,7 +4,7 @@
 // for `loggedIn` and a one-word method only, `auth status` on the CLI's own home (plan 7D Task
 // 19) with nothing opened in it by finisherd, and the plain CLI's sign-in commands printed, never
 // run. Everything runs `fake-claude` (no real CLI).
-import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
@@ -27,7 +27,8 @@ import {
   signinLines,
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
-import { claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
+import { CLAUDE_SPEC, claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
+import { checkProbed, trustProblem } from "../src/agent/cli/locate.ts";
 import { registryPathOf } from "../src/sandbox/registry-path.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { findGitBash, gitBashMissing } from "../src/agent/claude/git-bash.ts";
@@ -803,5 +804,113 @@ describe("the providers line names the unconfined-Bash residual (7D Task 20, rev
     expect(proven).toContain("am-q1b-bash-home");
     expect(await warned({ entries: [entry("pass", "2.1.321")] }, { cli })).toContain("am-qb-bash-unconfined");
     expect(await warned({ entries: [entry("pass")] }, { cli, bashSandbox: false })).toContain("am-qb-bash-unconfined");
+  });
+});
+
+describe("the shared locator's review fixes (#874, review of 014e68664)", () => {
+  /** A fake file system with owners and modes: `dirs` and `files` map a path to `[uid, mode]`; `links` a path to its target. */
+  const fsOf = (entries: Record<string, [number, number, "d" | "f"]>, links: Record<string, string> = {}) => {
+    const real = (p: string): string => {
+      for (const [from, to] of Object.entries(links)) if (p === from || p.startsWith(`${from}/`)) return real(to + p.slice(from.length));
+      if (entries[p] === undefined) throw new Error(`ENOENT ${p}`);
+      return p;
+    };
+    return {
+      realpath: real,
+      stat: (p: string) => {
+        const e = entries[real(p)];
+        if (e === undefined) throw new Error(`ENOENT ${p}`);
+        return { uid: e[0], mode: e[1], isDirectory: () => e[2] === "d" };
+      },
+      uid: 1000,
+    };
+  };
+  const tree = (over: Record<string, [number, number, "d" | "f"]> = {}) => fsOf({ "/": [0, 0o755, "d"], "/home": [0, 0o755, "d"], "/home/u": [1000, 0o750, "d"], "/home/u/bin": [1000, 0o755, "d"], "/home/u/bin/claude": [1000, 0o755, "f"], ...over });
+
+  test("trust_check_rejects_a_writable_or_foreign_candidate (locate.ts:68)", () => {
+    expect(trustProblem("/home/u/bin/claude", tree())).toBeUndefined();
+    // The file, its folder or any folder up to `/`: writable by group or other, or another user's.
+    expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin/claude": [1000, 0o775, "f"] }))).toMatch(/writable by its group/);
+    expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin": [1000, 0o777, "d"] }))).toMatch(/\/home\/u\/bin is writable by other users/);
+    expect(trustProblem("/home/u/bin/claude", tree({ "/home": [0, 0o775, "d"] }))).toMatch(/\/home is writable/);
+    expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin/claude": [1001, 0o755, "f"] }))).toMatch(/owned by another user \(uid 1001\)/);
+    // Root's is trusted; a sticky world-writable folder (`/tmp`) lets no one swap our entry.
+    expect(trustProblem("/home/u/bin/claude", tree({ "/home/u/bin/claude": [0, 0o755, "f"] }))).toBeUndefined();
+    expect(trustProblem("/home/u/bin/claude", tree({ "/home": [0, 0o1777, "d"] }))).toBeUndefined();
+    // A link is followed: its target's folders are checked, and the folder holding the link too.
+    const linked = fsOf(
+      { "/": [0, 0o755, "d"], "/usr": [0, 0o755, "d"], "/usr/local": [0, 0o755, "d"], "/usr/local/bin": [0, 0o755, "d"], "/usr/local/bin/claude": [0, 0o755, "f"], "/opt": [0, 0o777, "d"], "/opt/c": [1000, 0o755, "d"], "/opt/c/claude": [1000, 0o755, "f"] },
+      { "/usr/local/bin/claude": "/opt/c/claude" },
+    );
+    expect(trustProblem("/usr/local/bin/claude", linked)).toMatch(/\/opt is writable by other users/);
+    expect(trustProblem("/home/u/bin/claude", { ...tree(), stat: () => { throw new Error("EACCES"); } })).toMatch(/cannot be read/);
+  });
+
+  test("an_untrusted_candidate_is_skipped_and_the_search_goes_on", () => {
+    const files = new Set(["/bad/claude", "/good/claude"]);
+    const isFile = (p: string) => files.has(p);
+    const trust = (p: string) => (p.startsWith("/bad/") ? "/bad is writable by other users" : undefined);
+    expect(resolveClaudePath({ pathEnv: "/bad:/good", platform: "linux", isFile, trust })).toBe("/good/claude");
+    // Only untrusted ones: refused with the reason, never run.
+    const e = thrown(() => resolveClaudePath({ pathEnv: "/bad", platform: "linux", isFile, trust }));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "untrusted", skipped: [{ path: "/bad/claude", reason: "/bad is writable by other users" }] } });
+    expect(e.message).toContain("/bad is writable");
+    // A fallback is checked as well, and a setting is refused (its file can be swapped all the same).
+    expect(thrown(() => resolveClaudePath({ pathEnv: "", fallbacks: ["/bad/claude"], platform: "linux", isFile, trust }))).toMatchObject({ details: { reason: "untrusted" } });
+    expect(thrown(() => resolveClaudePath({ setting: "/bad/claude", platform: "linux", isFile, trust }))).toMatchObject({ details: { reason: "untrusted" } });
+  });
+
+  test.skipIf(WIN)("an_untrusted_folder_on_this_machine_is_skipped (the real check)", () => {
+    const { dir: open } = installMarker("open-bin");
+    const { dir: own } = installMarker("own-bin");
+    chmodSync(open, 0o777);
+    try {
+      expect(resolveClaudePath({ pathEnv: [open, own].join(":"), platform: "linux" })).toBe(join(own, "claude"));
+      chmodSync(join(own, "claude"), 0o775);
+      expect(thrown(() => resolveClaudePath({ pathEnv: [open, own].join(":"), platform: "linux" }))).toMatchObject({ details: { reason: "untrusted" } });
+      chmodSync(open, 0o755);
+      expect(resolveClaudePath({ pathEnv: [open, own].join(":"), platform: "linux" })).toBe(join(open, "claude"));
+      // A link in a trusted folder to a file in an open one is the open one.
+      chmodSync(open, 0o777);
+      const links = join(tmp, "links");
+      mkdirSync(links);
+      symlinkSync(join(open, "claude"), join(links, "claude"));
+      expect(thrown(() => resolveClaudePath({ pathEnv: links, platform: "linux" }))).toMatchObject({ details: { reason: "untrusted" } });
+    } finally {
+      chmodSync(open, 0o755);
+    }
+  });
+
+  test("windows_com_never_ends_its_folder_before_exe (locate.ts:88/118)", () => {
+    const set = (...f: string[]) => (p: string) => f.includes(p);
+    // `PATHEXT` puts `.com` first; Finisher takes the folder's `.exe`.
+    expect(resolveClaudePath({ pathEnv: "C:\\a;C:\\b", platform: "win32", isFile: set("C:\\a\\claude.com", "C:\\a\\claude.exe", "C:\\b\\claude.exe") })).toBe("C:\\a\\claude.exe");
+    expect(resolveClaudePath({ pathEnv: "C:\\a", platform: "win32", isFile: set("C:\\a\\claude.cmd", "C:\\a\\claude.exe") })).toBe("C:\\a\\claude.exe");
+    // A folder with only a `.com` or an unmapped shim: the search goes on.
+    expect(resolveClaudePath({ pathEnv: "C:\\a;C:\\b", platform: "win32", isFile: set("C:\\a\\claude.com", "C:\\b\\claude.exe") })).toBe("C:\\b\\claude.exe");
+    expect(resolveClaudePath({ pathEnv: "C:\\a", platform: "win32", isFile: set("C:\\a\\claude.com", "C:\\f\\claude.exe"), fallbacks: ["C:\\f\\claude.exe"] })).toBe("C:\\f\\claude.exe");
+    // A `.com` and no native build anywhere: not runnable, never run.
+    expect(thrown(() => resolveClaudePath({ pathEnv: "C:\\a", platform: "win32", isFile: set("C:\\a\\claude.com") }))).toMatchObject({ details: { reason: "npmShim" } });
+  });
+
+  test("a_tilde_user_setting_is_refused (~user/bin/claude)", () => {
+    expect(thrown(() => resolveClaudePath({ setting: "~user/bin/claude", home: "/h", platform: "linux", isFile: () => true }))).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "relativePath" } });
+    expect(thrown(() => resolveClaudePath({ setting: "~", home: "/h", platform: "linux", isFile: () => true }))).toMatchObject({ details: { reason: "relativePath" } });
+  });
+
+  test.skipIf(NO_FAKE || WIN)("detection_carries_the_probed_realpath_and_identity", async () => {
+    needFake();
+    const dir = installFake("probed");
+    const links = join(tmp, "links");
+    mkdirSync(links);
+    symlinkSync(join(dir, "claude"), join(links, "claude"));
+    const d = await Effect.runPromise(detectClaude(deps(links)));
+    expect(d.path).toBe(join(links, "claude"));
+    expect(d.real).toBe(join(dir, "claude"));
+    const st = statSync(join(dir, "claude"));
+    expect(d.identity).toEqual({ dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs });
+    expect(checkProbed(CLAUDE_SPEC, d.real!, d.identity)).toBe(d.real);
+    utimesSync(d.real!, new Date(), new Date(Date.now() - 60_000));
+    expect(thrown(() => checkProbed(CLAUDE_SPEC, d.real!, d.identity))).toMatchObject({ details: { reason: "binaryChanged" } });
   });
 });
