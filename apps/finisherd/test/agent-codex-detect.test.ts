@@ -550,6 +550,17 @@ describe("signin", () => {
     ]);
   });
 
+  test("signin_commands_name_a_chosen_home (review of e1c555581)", () => {
+    const unix = codexSigninCommands("login", { path: "/opt/codex", platform: "linux", home: "/srv/it's codex" });
+    expect(unix).toContain("env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL -u OPENAI_ORG_ID -u OPENAI_PROJECT_ID CODEX_HOME='/srv/it'\\''s codex' '/opt/codex' login");
+    const ps = codexSigninCommands("logout", { path: "C:\\codex.exe", platform: "win32", home: "D:\\O'Neil\\codex" });
+    const set = "$env:CODEX_HOME = 'D:\\O''Neil\\codex'";
+    expect(ps).toContain(set);
+    expect(ps.indexOf(set)).toBeLessThan(ps.indexOf("& 'C:\\codex.exe' logout"));
+    // The default home: no variable.
+    expect(codexSigninCommands("login", { path: "/opt/codex", platform: "linux" }).join("\n")).not.toContain("CODEX_HOME=");
+  });
+
   test("signin_commands_powershell_quotes", () => {
     // On any host: the printer's Windows form, with `'` and U+2019 in the path (each doubled).
     const login = codexSigninCommands("login", { path: "C:\\Users\\O'Neil\\codex.exe", platform: "win32" });

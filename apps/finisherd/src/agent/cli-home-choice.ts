@@ -50,3 +50,13 @@ export async function cliHomeParent(harness: Harness, serverData: string, platfo
 export async function cliHomeKey(harness: Harness, serverData: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv): Promise<string> {
   return (await resolveCliHome(harness, platform, await cliHomeParent(harness, serverData, platform, parent)))?.dir ?? "";
 }
+
+/**
+ * The home `harness` is chosen on (module docs) when it is not the CLI's default, for the sign-in
+ * commands to name (review of e1c555581): the variable's value, else `undefined`.
+ */
+export async function chosenHome(harness: "claudeCode" | "codex", serverData: string, platform: NodeJS.Platform, parent: NodeJS.ProcessEnv, login?: LoginHomes): Promise<string | undefined> {
+  const name = harness === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  const v = (await cliHomeParent(harness, serverData, platform, parent, login))[name];
+  return v === undefined || v.trim() === "" ? undefined : v;
+}

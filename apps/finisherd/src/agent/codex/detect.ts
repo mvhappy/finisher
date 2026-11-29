@@ -35,7 +35,7 @@ import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Cause, Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
 import { finError, toFinError } from "../../errors.ts";
-import { cliHomeKey } from "../cli-home-choice.ts";
+import { chosenHome, cliHomeKey } from "../cli-home-choice.ts";
 import type { Capabilities } from "../adapter.ts";
 import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus } from "../cli/account.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
@@ -45,7 +45,7 @@ import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
 import { type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
 import { codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
-import { resolveLoginPath } from "../../sandbox/login-path.ts";
+import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import { compareCodexVersions, SEMVER } from "./version.ts";
 
@@ -500,8 +500,10 @@ const WHERE = "# It signs in the Codex home finisherd runs on: agents.codex.home
  * run without any of `CRED_VARS`; Windows: the PowerShell form. Lines starting with `#` are
  * comments in both shells.
  */
-export function codexSigninCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean }): string[] {
+export function codexSigninCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean; home?: string | undefined }): string[] {
   const exe = safe(i.path);
+  // A home other than the default is named on the command (review of e1c555581), quoted.
+  const home = i.home === undefined ? undefined : safe(i.home);
   const off = i.enabled === false ? ["# Codex is off on this server: sessions start on it once agents.codex.enabled is true in settings.json."] : [];
   const variants = verb === "login" ? [["# Sign in with a browser (a ChatGPT account, or an API key it offers):", ""], ["# Or, on a headless server, with a device code:", " --device-auth"]] : [["", ""]];
   const lines = (run: (flag: string) => string) => variants.flatMap(([note, flag]) => [...(note === "" ? [] : [note!]), run(flag!)]);
@@ -511,10 +513,11 @@ export function codexSigninCommands(verb: "login" | "logout", i: { path: string;
       ...off,
       WHERE,
       `Remove-Item ${CRED_VARS.map((v) => `Env:${v}`).join(", ")} -ErrorAction SilentlyContinue`,
+      ...(home === undefined ? [] : [`$env:CODEX_HOME = ${psQuote(home)}`]),
       ...lines((flag) => `& ${psQuote(exe)} ${verb}${flag}`),
     ];
   }
-  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...off, WHERE, ...lines((flag) => `env ${CRED_VARS.map((v) => `-u ${v}`).join(" ")} ${shQuote(exe)} ${verb}${flag}`)];
+  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...off, WHERE, ...lines((flag) => `env ${CRED_VARS.map((v) => `-u ${v}`).join(" ")}${home === undefined ? "" : ` CODEX_HOME=${shQuote(home)}`} ${shQuote(exe)} ${verb}${flag}`)];
 }
 
 /**
@@ -524,13 +527,15 @@ export function codexSigninCommands(verb: "login" | "logout", i: { path: string;
 export async function codexSigninLines(
   serverData: string,
   verb: "login" | "logout",
-  o: { platform?: NodeJS.Platform; pin?: PinDeps; settings?: CodexSettings; pathEnv?: string; isFile?: (p: string) => boolean; search?: CliSearch; path?: string; local?: true } = {},
+  o: { platform?: NodeJS.Platform; pin?: PinDeps; settings?: CodexSettings; pathEnv?: string; isFile?: (p: string) => boolean; search?: CliSearch; path?: string; local?: true; home?: string | null } = {},
 ): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? codexSettings(serverData);
-  const { settings: _, path: given, local, ...find } = o;
+  const { settings: _, path: given, local, home: givenHome, ...find } = o;
   const path = given ?? (await findCodex({ ...find, ...(o.search === undefined ? { search: codexSearch(platform, { loginPath: () => resolveLoginPath({ platform }) }) } : {}), platform }, settings)).real;
-  const lines = codexSigninCommands(verb, { path, platform, enabled: settings.enabled });
+  // The home as the server chooses it (`null`: the default; tests), read the way it reads it.
+  const home = givenHome === null ? undefined : (givenHome ?? (await chosenHome(HARNESS, serverData, platform, process.env, () => resolveLoginEnv({ platform }).then((e) => e?.homes ?? {}))));
+  const lines = codexSigninCommands(verb, { path, platform, enabled: settings.enabled, home });
   // Where it came from (#874): the running server's answer, or this console's own lookup.
   const note = given !== undefined ? "# This is the Codex the running finisherd uses." : local === true ? "# finisherd is not running, so this is the Codex this console finds, looking as the server does." : undefined;
   return note === undefined ? lines : [lines[0]!, note, ...lines.slice(1)];

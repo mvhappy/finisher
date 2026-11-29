@@ -29,7 +29,7 @@ import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
 import { finError, toFinError } from "../../errors.ts";
-import { cliHomeKey } from "../cli-home-choice.ts";
+import { chosenHome, cliHomeKey } from "../cli-home-choice.ts";
 import type { Capabilities } from "../adapter.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type ClaudeCodeSettings, claudeBashSandbox, claudeCodeSettings } from "../settings.ts";
@@ -39,7 +39,7 @@ import { labelOfOutput } from "./account.ts";
 import { readProbeCache } from "./probe.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, residualsOffFix, residualsWarning } from "./residuals.ts";
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
-import { resolveLoginPath } from "../../sandbox/login-path.ts";
+import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
 import { type CliIdentity, cliIdentity } from "../cli/locate.ts";
 
@@ -489,9 +489,11 @@ const psQuote = (s: string) => `'${s.replace(/['\u2018-\u201b]/g, (c) => c + c)}
  * (or `CLAUDE_CONFIG_DIR` when set in its environment), as the plain CLI does. Lines starting
  * with `#` are comments in both shells.
  */
-export function signinCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean; source?: "setting" | "path" | "server"; local?: boolean }): string[] {
+export function signinCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean; source?: "setting" | "path" | "server"; local?: boolean; home?: string | undefined }): string[] {
   // Printed text never carries a control character (a path could hold an escape sequence).
   const exe = safe(i.path);
+  // A home other than the default is named on the command (review of e1c555581), quoted.
+  const chosen = i.home === undefined ? undefined : safe(i.home);
   const local = i.local === true ? [LOCAL_NOTE] : [];
   const off = i.enabled === false ? ["# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json."] : [];
   const where =
@@ -507,9 +509,9 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
   const home = "# finisherd uses Claude Code's own home (agents.claudeCode.home, else CLAUDE_CONFIG_DIR from finisherd's or your login shell's environment, else ~/.claude): sign in there as you would for the plain CLI.";
   const alt = `# Or run /${verb} inside an interactive claude.`;
   if (i.platform === "win32") {
-    return [`# Run in PowerShell on this server, as the account that runs finisherd.`, ...local, ...off, ...where, home, `& ${psQuote(exe)} auth ${verb}`, alt];
+    return [`# Run in PowerShell on this server, as the account that runs finisherd.`, ...local, ...off, ...where, home, ...(chosen === undefined ? [] : [`$env:CLAUDE_CONFIG_DIR = ${psQuote(chosen)}`]), `& ${psQuote(exe)} auth ${verb}`, alt];
   }
-  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...local, ...off, ...where, home, `${shQuote(exe)} auth ${verb}`, alt];
+  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...local, ...off, ...where, home, `${chosen === undefined ? "" : `CLAUDE_CONFIG_DIR=${shQuote(chosen)} `}${shQuote(exe)} auth ${verb}`, alt];
 }
 
 /**
@@ -519,13 +521,15 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
 export async function signinLines(
   serverData: string,
   verb: "login" | "logout",
-  o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings; search?: ClaudeSearch; path?: string; local?: true } = {},
+  o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings; search?: ClaudeSearch; path?: string; local?: true; home?: string | null } = {},
 ): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? claudeCodeSettings(serverData);
+  // The home as the server chooses it (`null`: the default; tests), read the way it reads it.
+  const chosen = o.home === null ? undefined : (o.home ?? (await chosenHome(HARNESS, serverData, platform, process.env, () => resolveLoginEnv({ platform }).then((e) => e?.homes ?? {}))));
   // The running server's own answer (#874, review of 014e68664), else this console's lookup.
-  if (o.path !== undefined) return signinCommands(verb, { path: o.path, platform, enabled: settings.enabled, source: settings.path === undefined ? "server" : "setting" });
+  if (o.path !== undefined) return signinCommands(verb, { path: o.path, platform, enabled: settings.enabled, source: settings.path === undefined ? "server" : "setting", home: chosen });
   const search = o.search ?? claudeSearch(platform, { loginPath: () => resolveLoginPath({ platform }) });
   const { real: path } = await locateClaude({ setting: settings.path, ownPath: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, search, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
-  return signinCommands(verb, { path, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting", ...(o.local === true ? { local: true } : {}) });
+  return signinCommands(verb, { path, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting", home: chosen, ...(o.local === true ? { local: true } : {}) });
 }

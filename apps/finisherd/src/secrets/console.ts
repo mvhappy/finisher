@@ -47,7 +47,9 @@ export async function provider(ctx: CommandContext): Promise<number> {
 }
 
 /** An `agent.providers` line as sent (#571: the problem is `error` on the wire). */
-type ProviderLine = { harness: string; accountHash?: string; error?: { code: string; message: string; fix?: string } };
+type Failure = { code: string; message: string; fix?: string };
+/** On the wire a line's failure is `error`; `problem` (the contract's field) is read too (review of e1c555581). */
+type ProviderLine = { harness: string; accountHash?: string; error?: Failure; problem?: Failure };
 
 /** The CLI harnesses with an account record, as the console names them. */
 const ACCOUNT_HARNESSES: readonly CliHarness[] = ["claudeCode", "codex"];
@@ -63,9 +65,10 @@ async function accountConfirm(ctx: CommandContext, rest: ReadonlyArray<string>):
   const r = await withConnection(ctx, async (c) => {
     const { providers } = await call<{ providers: ProviderLine[] }>(c, "agent.providers", {});
     const line = providers.find((p) => p.harness === harness);
-    if (line?.error?.code !== "PROVIDER_ACCOUNT_CHANGED") return undefined;
+    const failure = line?.error ?? line?.problem;
+    if (line === undefined || failure?.code !== "PROVIDER_ACCOUNT_CHANGED") return undefined;
     // No account to show (none named, or the record unreadable): nothing a confirmation can take.
-    if (line.accountHash === undefined) throw consoleError(line.error.code, line.error.message, { harness }, line.error.fix);
+    if (line.accountHash === undefined) throw consoleError(failure.code, failure.message, { harness }, failure.fix);
     // The server takes this account only if it is still the one waiting (else ACCOUNT_CONFIRM_STALE).
     return confirmed<{ confirmed: boolean; accountHash?: string; previous?: string }>(
       c,
@@ -103,7 +106,7 @@ async function serverBinary(ctx: CommandContext, harness: CliHarness): Promise<W
     throw e;
   }
   if (line?.path !== undefined) return { path: line.path };
-  const err = line?.error;
+  const err = line?.error ?? line?.problem;
   if (err !== undefined) throw consoleError(err.code, err.message, { harness }, err.fix);
   throw consoleError("PROVIDER_UNAVAILABLE", `the server names no ${HARNESS_NAMES[harness]} binary`, { harness });
 }

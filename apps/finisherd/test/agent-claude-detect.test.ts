@@ -752,6 +752,9 @@ describe("the sign-in commands", () => {
     // PowerShell reads U+2018 to U+201B as quotes too: each is doubled.
     const smart = signinCommands("logout", { path: "C:\\Users\\O\u2019Neil\\claude.exe", platform: "win32" });
     expect(smart).toContain("& 'C:\\Users\\O\u2019\u2019Neil\\claude.exe' auth logout");
+    // A chosen home other than the default is named on the command, quoted (review of e1c555581).
+    expect(signinCommands("login", { path: "/opt/claude", platform: "linux", home: "/srv/it's claude" })).toContain("CLAUDE_CONFIG_DIR='/srv/it'\\''s claude' '/opt/claude' auth login");
+    expect(signinCommands("login", { path: "C:\\claude.exe", platform: "win32", home: "D:\\O'Neil" })).toContain("$env:CLAUDE_CONFIG_DIR = 'D:\\O''Neil'");
     // A control character in a path never reaches the terminal.
     const ctl = signinCommands("logout", { path: "/bin/cla\u001b[2Jude", platform: "linux" });
     expect(ctl.join("\n")).not.toContain("\u001b");
