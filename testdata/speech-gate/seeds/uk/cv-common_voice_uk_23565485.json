@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_23565485",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Аби","startMs":1690,"endMs":1920},
+    {"text":"хліб,","startMs":2390,"endMs":2490},
+    {"text":"а","startMs":2700,"endMs":2760},
+    {"text":"зуби","startMs":3100,"endMs":3370},
+    {"text":"знайдуться.","startMs":3370,"endMs":4170}
+  ]
+}

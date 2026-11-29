@@ -83,7 +83,8 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
         withMeta(options, (m) => {
           const auto = mediaProxy?.refresh?.();
           const declined = mediaProxy?.declined;
-          return mediaRefresh({ registry, projects, mediaProbes, ...(vetted === undefined ? {} : { vetted }), ...(declined === undefined ? {} : { declined }), ...(auto === undefined ? {} : { auto }) }, chainOf(options)?.principal, m, req);
+          const settled = mediaProxy?.settled;
+          return mediaRefresh({ registry, projects, mediaProbes, ...(vetted === undefined ? {} : { vetted }), ...(declined === undefined ? {} : { declined }), ...(auto === undefined ? {} : { auto }), ...(settled === undefined ? {} : { settled }) }, chainOf(options)?.principal, m, req);
         }),
       ),
     "asset.reprobe": (req, options) =>

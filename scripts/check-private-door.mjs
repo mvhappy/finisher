@@ -78,7 +78,8 @@ function bundledIds(root) {
 /** Every finding in the read files, taint included: `[{ path, line, rule, text }]`. */
 export function findings(root, opts = {}) {
   const generated = opts.generated ?? generatedPaths(root);
-  const files = [...walk(root)];
+  // A merge in progress lists an unmerged path once per stage: each file is read once.
+  const files = [...new Set(walk(root))];
   const ctx = { packages: packageNames(root, files), bundledIds: bundledIds(root) };
   const read = files.filter((p) => isRead(p, generated)).map((path) => ({ path, lines: stripComments(readFileSync(join(root, path), "utf8")).split("\n") }));
   const out = [];

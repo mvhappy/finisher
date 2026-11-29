@@ -31,12 +31,14 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { evalAccountKey } from "./account-key.ts";
 import { type AttemptLine, appendAttempt, keyState, readAttempts } from "./attempts.ts";
 import { finSuffix } from "./eval-tag.ts";
 import type { EvalTask, RunRecord, Score } from "./generated/eval-types.ts";
 import { FontMissing, runFonts, taskFonts } from "./fonts.ts";
 import { checkSignIn, GuardError, needsSignIn, type ProviderInfo, type SignInCheck } from "./guard.ts";
 import { type FakeScriptJson, scriptsFile } from "./harness/fake.ts";
+import { ledgerDir } from "./ledger.ts";
 import { emptyProcess, infraRecord, REFUSED_SESSION, readHistory, readLayouts, writeJson, writeReference, writeWords } from "./inputs.ts";
 import { readRecord, type SessionView } from "./record.ts";
 import { appendResult, readResults, type ResultEntry, resultKey } from "./results.ts";
@@ -254,7 +256,7 @@ class Driver {
     }
     Object.assign(env, scriptsFile(this.o.runDir, queue.scripts));
     const fonts = runFonts(this.o.tasks.map((t) => t.task), this.o.env ?? process.env);
-    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env, fonts, ...(this.o.realClis === undefined ? {} : { realClis: this.o.realClis }) });
+    const server = await startServer({ dataDir: this.dataDir, settings: { finPath: this.o.fin, agents }, env, fonts, accountKey: evalAccountKey(ledgerDir(this.o.root)), ...(this.o.realClis === undefined ? {} : { realClis: this.o.realClis }) });
     this.server = server;
     this.boot = { queue: queue.keys, scripts: queue.scripts, opens: 0 };
     for (const h of this.o.harnesses) await h.afterStart?.(server);

@@ -1,0 +1,9 @@
+{
+  "clip": "cv-common_voice_uk_23569788",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Горбатого","startMs":870,"endMs":1610},
+    {"text":"могила","startMs":1610,"endMs":2040},
+    {"text":"виправить.","startMs":2040,"endMs":2680}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_pt_19312908",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Essa","startMs":720,"endMs":950},
+    {"text":"mulher","startMs":950,"endMs":1360},
+    {"text":"é","startMs":1390,"endMs":1470},
+    {"text":"bonita.","startMs":1470,"endMs":1990}
+  ]
+}

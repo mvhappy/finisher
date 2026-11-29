@@ -53,6 +53,10 @@ export class Engine {
     return call(this.#native.snapshot(branch));
   }
 
+  snapshotAt(branch, rev) {
+    return call(this.#native.snapshotAt(branch, rev));
+  }
+
   opsSince(branch, rev) {
     return call(this.#native.opsSince(branch, rev));
   }
@@ -76,6 +80,10 @@ export class Engine {
 
   log(branch, before, limit) {
     return call(this.#native.log(branch, before ?? null, limit));
+  }
+
+  logOfAsset(branch, asset, before, limit) {
+    return call(this.#native.logOfAsset(branch, asset, before ?? null, limit));
   }
 
   acknowledgeRewind(branch, generation, metaJson) {

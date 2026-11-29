@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use fin_captions::{FontBytes, MAX_RASTER_PIXELS, raster, shaped_text};
+use fin_captions::{FontBytes, MAX_RASTER_PIXELS, Scaled, raster, shaped_text};
 use fin_core::eval::{CaptionPaint, CaptionPlan, PaintBox, PaintStroke, WordPlan};
 use fin_core::layout::{Align, FaceRef, Measured, TextMeasurer, TextRequest, TextStyle};
 use fin_core::time::Rational;
@@ -202,4 +202,32 @@ fn ordinary_block_peak_is_small() {
     let r = result.unwrap();
     let px = r.size.width as usize * r.size.height as usize;
     assert!(peak < px * 32 + (1 << 20), "{peak} bytes for {px} px");
+}
+
+/// A lower pixel limit (`raster_within`, the browser's): what fits is the very raster, what does
+/// not is refused before drawing, with the limit that applied.
+#[test]
+fn a_lower_limit_refuses_what_the_default_draws() {
+    let (plan, shaped, fonts) = prepare(64.0, paint());
+    let r = raster(&plan, &shaped, &fonts, 2.0).unwrap();
+    let px = u64::from(r.size.width) * u64::from(r.size.height);
+    let within =
+        |max| fin_captions::raster_within(&plan, &shaped, &fonts, (2.0, Scaled::Quads), max);
+    assert!(
+        within(px) == Ok(r.clone()),
+        "below the limit: the same raster"
+    );
+    let (result, peak) = guarded(|| within(px / 2));
+    let e = result.unwrap_err();
+    assert_eq!(e.code, "MEDIA_LIMIT", "{e:?}");
+    assert_eq!(e.details["maxPixels"], px / 2);
+    assert!(
+        peak < px as usize * 4,
+        "refused after allocating {peak} bytes"
+    );
+    let mut cache = fin_captions::RasterCache::within(1 << 24, px / 2);
+    let e = cache
+        .get_with(&plan, &shaped, &fonts, 2.0, Scaled::Quads)
+        .unwrap_err();
+    assert_eq!(e.code, "MEDIA_LIMIT");
 }

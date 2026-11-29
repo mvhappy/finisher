@@ -93,7 +93,7 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   const nativeIds = new Set((JSON.parse(native.bundledList()) as Array<{ id: string; restHash?: string }>).filter((e) => e.restHash !== undefined).map((e) => e.id));
   let status: BundledStatus = { integrity: bundledIntegrity(), executables, plugins: [] };
   const by = installedBy.app;
-  const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable", details: Record<string, unknown>, code?: string) =>
+  const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable" | "plugin.agents", details: Record<string, unknown>, code?: string) =>
     audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", ...(code === undefined ? {} : { code }), details: code === undefined ? details : { ...details, code } });
 
   /** The audit rows of an install or update: the permission count is the diff. */
@@ -103,6 +103,8 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
     const base = { pluginId: p.plugin.id, version: p.plugin.version };
     record(done.action === "install" ? "plugin.install" : "plugin.update", { ...base, permissionsAdded: added, risk: p.risk, auto: true });
     if (added > 0) record("plugin.grant", { ...base, permissionsAdded: added, auto: true });
+    // The preset of a first install, or the reset of a widening replacement (8J Task 2).
+    if (done.agents !== undefined) record("plugin.agents", { ...base, ...done.agents, auto: true });
   };
 
   const one = (v: Verified, folders: ReadonlySet<string>): Effect.Effect<BundledItem, FinError> =>

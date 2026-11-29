@@ -245,7 +245,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         const confined = options.host?.confined() ?? false;
         return tables.installed().map((p) => {
           const days = p.registryId === undefined ? undefined : stale.get(p.registryId);
-          return { ...p, ...(days === undefined ? {} : { registryStaleDays: days }), ...(p.kind === "code" ? { confined } : {}) };
+          return withLoops(tables, { ...p, ...(days === undefined ? {} : { registryStaleDays: days }), ...(p.kind === "code" ? { confined } : {}) });
         });
       }),
     search: (q) => attemptJson<Listing[]>(() => native.search(JSON.stringify(q))),
@@ -256,9 +256,15 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         if (registries.length === 0 && installed === undefined) {
           return yield* Effect.fail(finError("PLUGIN_NOT_FOUND", `no registry lists ${id} and it is not installed`, { id }, "Check the plugin's id, or add the registry that offers it."));
         }
-        return { id, ...(installed === undefined ? {} : { installed }), registries };
+        return { id, ...(installed === undefined ? {} : { installed: withLoops(tables, installed) }), registries };
       }),
   };
+}
+
+/** A row with its project's and library's crash loops as `problems` (8J Task 1), when it has any. */
+function withLoops(tables: PluginTables, row: InstalledRow): InstalledRow {
+  const problems = tables.crashLoops.problemsOf(row.id);
+  return problems.length === 0 ? row : { ...row, problems };
 }
 
 /** Aligns the `registries` rows with the folders fin-registry has (see the file comment). */

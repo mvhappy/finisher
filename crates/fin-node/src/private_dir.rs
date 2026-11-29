@@ -105,7 +105,9 @@ mod imp {
     const ACCESS_DENIED_OBJECT_ACE_TYPE: u8 = 6;
     const ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE: u8 = 12;
     /// `SYSTEM`, Administrators, `CREATOR OWNER` (inherit-only placeholders for the owner).
-    const ALLOWED: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-3-0"];
+    // `OWNER RIGHTS` (S-1-3-4) limits the owner itself: the secret set's read-control-only entry
+    // (`fin_sandbox::windows::secret`, #189).
+    const ALLOWED: [&str; 4] = ["S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"];
     const ADMINISTRATORS: &str = "S-1-5-32-544";
 
     fn wide(s: &str) -> Vec<u16> {

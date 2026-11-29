@@ -69,6 +69,10 @@ export class MediaCache {
     return call(this.#native.unpin(key, holder));
   }
 
+  pinFingerprint(fingerprint, holder) {
+    return call(this.#native.pinFingerprint(fingerprint, holder));
+  }
+
   release(holder) {
     return call(this.#native.release(holder));
   }

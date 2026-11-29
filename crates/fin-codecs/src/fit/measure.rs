@@ -1,7 +1,11 @@
-//! An H.264 export's stream held to the level its own `avcC` record signals as the mux writes it
-//! (6E Task 33; review finding 2 of c172d230a: every encoder's, Media Foundation's and
-//! VideoToolbox's alike), failing at the first sample that breaks it (review of e9887ebe5,
-//! finding 2: an export past its level stops there instead of encoding to the end).
+//! An H.264 export's stream measured as the mux writes it (6E Task 33; review finding 2 of
+//! c172d230a: every encoder's, Media Foundation's and VideoToolbox's alike), against every level
+//! from the one its own `avcC` record signals up to [`H264_EXPORT_CEILING`] (6E Task 35, owner
+//! decision 2026-11-28: an export signals the smallest level its stream fits). Each level keeps
+//! its own reference decoder and MinCR limits, sample by sample; a level an access unit breaks
+//! is dropped for good, so [`Measure::level`] is the smallest level every access unit so far
+//! fits. The export fails at the sample that breaks the last one (review of e9887ebe5, finding
+//! 2: it stops there instead of encoding to the end).
 //!
 //! What is counted is each access unit's NumBytesInNALunit summed over its NAL units (7.4.1, the
 //! quantity of A.3.1 c and d): the sample's bytes less its length prefixes, SEI and parameter
@@ -9,25 +13,65 @@
 //! more than the VCL bits a Type I decoder holds, so the check errs on the side of refusing.
 
 use fin_core::CoreError;
-use fin_media::export::fit::H264Level;
-use fin_media::jobs::Profile;
+use fin_media::export::fit::{H264_EXPORT_CEILING, H264Level, h264_levels};
 use serde_json::{Value, json};
 
-use super::{AccessUnit, Hrd, LevelFit, MinCr, Oversize, Shape, h264_profile, level_fit, sps};
+use super::{AccessUnit, Hrd, MinCr, Oversize, Shape, Underflow, h264_profile, sps, worst_second};
 
-/// A stream's measure against the level its record signals ([`Self::from_avcc`]), fed each
-/// sample as it is written ([`Self::sample`]).
+/// A stream's measure from the level its record signals ([`Self::from_avcc`]), fed each sample
+/// as it is written ([`Self::sample`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measure {
     backend: String,
-    level: H264Level,
+    /// The level the record signals.
+    signalled: H264Level,
     shape: Shape,
     /// The bytes of each NAL unit's length prefix (`lengthSizeMinusOne` + 1).
     length: usize,
+    /// The levels that still admit the stream, lowest first, from the signalled one to the
+    /// ceiling (5.1, or the signalled level when it is higher).
+    open: Vec<Candidate>,
+    /// The signalled level's limit the stream broke first.
+    raised_by: Option<&'static str>,
+    /// Every access unit so far, for the worst second of a failure.
+    aus: Vec<AccessUnit>,
+}
+
+/// One level and its limits, as the stream so far left them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Candidate {
+    level: H264Level,
     hrd: Hrd,
     min_cr: MinCr,
-    /// Every access unit so far, for the smallest level that fits once one breaks the level.
-    aus: Vec<AccessUnit>,
+}
+
+/// What an access unit broke at one level.
+#[derive(Debug, Clone, Copy)]
+enum Broke {
+    Hrd(Underflow),
+    MinCr(Oversize),
+}
+
+impl Broke {
+    fn limit(self) -> &'static str {
+        match self {
+            Broke::Hrd(_) => "hrd",
+            Broke::MinCr(_) => "minCr",
+        }
+    }
+}
+
+impl Candidate {
+    /// The next access unit at this level: the reference decoder's underflow before MinCR.
+    fn push(&mut self, au: AccessUnit) -> Result<(), Broke> {
+        let underflow = self.hrd.push(au).err();
+        let oversize = self.min_cr.push(au).err();
+        match (underflow, oversize) {
+            (Some(u), _) => Err(Broke::Hrd(u)),
+            (None, Some(o)) => Err(Broke::MinCr(o)),
+            (None, None) => Ok(()),
+        }
+    }
 }
 
 impl Measure {
@@ -86,37 +130,81 @@ impl Measure {
             frame_mbs,
             timescale,
         };
-        Ok(Measure {
-            backend: backend.to_string(),
+        let ceiling = level.max(H264_EXPORT_CEILING);
+        let mut open = vec![Candidate {
             level,
-            shape,
-            length: usize::from(lengths & 3) + 1,
             hrd: Hrd::new(timescale, rate, cpb),
             min_cr: MinCr::new(shape, level),
+        }];
+        for l in h264_levels().filter(|l| *l > level && *l <= ceiling) {
+            if let (Some(rate), Some(cpb)) = (l.max_bitrate(profile), l.max_cpb(profile)) {
+                open.push(Candidate {
+                    level: l,
+                    hrd: Hrd::new(timescale, rate, cpb),
+                    min_cr: MinCr::new(shape, l),
+                });
+            }
+        }
+        Ok(Measure {
+            backend: backend.to_string(),
+            signalled: level,
+            shape,
+            length: usize::from(lengths & 3) + 1,
+            open,
+            raised_by: None,
             aus: Vec::new(),
         })
     }
 
-    /// The sample written at `dts` (length-prefixed NAL units): `Err` ([`level_error`]) when
-    /// its access unit breaks the level, its MinCR or the level's reference decoder.
+    /// The smallest level every access unit so far fits (the signalled one when it fits).
+    pub fn level(&self) -> H264Level {
+        self.open.first().map_or(self.signalled, |c| c.level)
+    }
+
+    /// The level the record signals.
+    pub fn signalled(&self) -> H264Level {
+        self.signalled
+    }
+
+    /// The signalled level's limit the stream broke first (`hrd`, `minCr`); `None` while it fits.
+    pub fn raised_by(&self) -> Option<&'static str> {
+        self.raised_by
+    }
+
+    /// The bytes of each NAL unit's length prefix.
+    pub fn length(&self) -> usize {
+        self.length
+    }
+
+    /// The encoder's backend.
+    pub fn backend(&self) -> &str {
+        &self.backend
+    }
+
+    /// The sample written at `dts` (length-prefixed NAL units): every level that admits the
+    /// stream with it stays; `Err` ([`past_ceiling`]) when none is left.
     pub fn sample(&mut self, dts: i64, sample: &[u8]) -> Result<(), CoreError> {
         let au = AccessUnit {
             dts,
             bits: 8 * nal_bytes(sample, self.length),
         };
         self.aus.push(au);
-        let broke = self.hrd.push(au).is_err();
-        if self.min_cr.push(au).is_ok() && !broke {
-            return Ok(());
+        let (mut last, signalled) = (None, self.signalled);
+        let raised_by = &mut self.raised_by;
+        self.open.retain_mut(|c| match c.push(au) {
+            Ok(()) => true,
+            Err(b) => {
+                if c.level == signalled {
+                    raised_by.get_or_insert(b.limit());
+                }
+                last = Some((c.level, b));
+                false
+            }
+        });
+        match (self.open.is_empty(), last) {
+            (true, Some((last, broke))) => Err(past_ceiling(self, last, broke)),
+            _ => Ok(()),
         }
-        let f = level_fit(&self.aus, self.shape, self.level);
-        Err(level_error(
-            &self.backend,
-            self.level,
-            self.shape.profile,
-            &f,
-            self.aus.len(),
-        ))
     }
 }
 
@@ -141,65 +229,54 @@ pub fn nal_bytes(sample: &[u8], length: usize) -> u64 {
     sum
 }
 
-/// `ENCODE_FAILED {reason: level}` for a stream that breaks the `level` it signals (6E Task 33;
-/// the judge's ruling of 2026-11-28; failing is the interim until the owner decides whether
-/// such a stream is re-signalled at the smallest level that fits): `level`, `fits` (that level,
-/// or null past 6.2; the stream measured up to the access unit that broke the level, where the
-/// export stopped), `limit` (`hrd`: its reference decoder underflowed; `minCr`: an access unit
-/// past its compression ratio), `accessUnit` (where), `worstSecondBits` and
-/// `measuredAccessUnits` (the `measured` access units `f` covers; the message says so too).
-pub fn level_error(
-    backend: &str,
-    level: H264Level,
-    profile: Profile,
-    f: &LevelFit,
-    measured: usize,
-) -> CoreError {
+/// `ENCODE_FAILED {reason: level}` for a stream no level up to the ceiling admits (6E Task 35):
+/// `level` (the one its record signals), `fits` null, `ceiling` (5.1, or the signalled level
+/// when higher), `broke` (the level that broke last: MinCR does not rise with the level, so it
+/// need not be the ceiling), `limit` (`hrd`: that level's reference decoder underflowed;
+/// `minCr`: an access unit past its compression ratio), `accessUnit` (where),
+/// `worstSecondBits` and `measuredAccessUnits` (the message says so too).
+fn past_ceiling(m: &Measure, last: H264Level, broke: Broke) -> CoreError {
+    let ceiling = m.signalled.max(H264_EXPORT_CEILING);
     let mbit = |bits: u64| bits as f64 / 1e6;
-    let (limit, at, why) = match (f.underflow, f.oversize) {
-        (Some(u), _) => (
-            "hrd",
+    let worst = worst_second(&m.aus, m.shape.timescale);
+    let (at, why) = match broke {
+        Broke::Hrd(u) => (
             u.index,
             format!(
-                "its worst second holds {:.1} Mbit and level {level} reads {:.1} Mbit a second",
-                mbit(f.worst_second),
-                mbit(level.max_bitrate(profile).unwrap_or(0))
+                "its worst second holds {:.1} Mbit and level {last} reads {:.1} Mbit a second",
+                mbit(worst),
+                mbit(last.max_bitrate(m.shape.profile).unwrap_or(0))
             ),
         ),
-        (None, o) => {
-            let o = o.unwrap_or(Oversize {
-                index: 0,
-                bits: 0,
-                limit: 0,
-            });
-            (
-                "minCr",
+        Broke::MinCr(o) => (
+            o.index,
+            format!(
+                "access unit {} holds {:.2} Mbit, past level {last}'s {:.2}",
                 o.index,
-                format!(
-                    "access unit {} holds {:.2} Mbit, past level {level}'s {:.2}",
-                    o.index,
-                    mbit(o.bits),
-                    mbit(o.limit)
-                ),
-            )
-        }
+                mbit(o.bits),
+                mbit(o.limit)
+            ),
+        ),
     };
+    let measured = m.aus.len();
     CoreError::new(
         "ENCODE_FAILED",
         format!(
-            "the export's H.264 stream breaks level {level}, which it signals: {why} (measured \
-             up to access unit {})",
+            "the export's H.264 stream fits no level up to {ceiling}, the highest an export \
+             signals: {why} (measured up to access unit {})",
             measured.saturating_sub(1)
         ),
     )
     .with_details(json!({
-        "backend": backend,
+        "backend": m.backend,
         "reason": "level",
-        "level": level.to_string(),
-        "fits": f.smallest.map(|l| l.to_string()),
-        "limit": limit,
+        "level": m.signalled.to_string(),
+        "fits": null,
+        "ceiling": ceiling.to_string(),
+        "broke": last.to_string(),
+        "limit": broke.limit(),
         "accessUnit": at,
-        "worstSecondBits": f.worst_second,
+        "worstSecondBits": worst,
         "measuredAccessUnits": measured,
     }))
     .with_fix(FIX)

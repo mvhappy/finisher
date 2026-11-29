@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_49614749",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ой,","startMs":1340,"endMs":1800},
+    {"text":"сирітство","startMs":2270,"endMs":3600},
+    {"text":"наше","startMs":3600,"endMs":4140},
+    {"text":"гірке!","startMs":4140,"endMs":5180}
+  ]
+}

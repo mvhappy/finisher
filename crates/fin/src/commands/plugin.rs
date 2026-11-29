@@ -5,7 +5,7 @@
 //! - `plugin suggest <id> --reason <text>` records a suggestion for a person (never an
 //!   approval) on the current project;
 //! - what only a person may do: `plugin install|update` (a `plugin.plan`, then `plugin.install`
-//!   of that plan), `plugin rm|enable|disable` and `registry add|rm|forget`. `fin` sends them as
+//!   of that plan), `plugin rm|enable|disable|agents` and `registry add|rm|forget`. `fin` sends them as
 //!   they are: the server answers `HUMAN_ONLY` (exit 7) to `fin` and to every agent, and `fin`
 //!   prints that answer unchanged. It never asks, prompts or retries; the owner installs from
 //!   the Finisher app or the server's console.
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::backend::Backend;
+use crate::commands::Globals;
 use crate::output::usage;
 use crate::paths;
 
@@ -31,7 +32,27 @@ pub enum PluginCmd {
     Rm(RmArgs),
     Enable(IdArgs),
     Disable(IdArgs),
+    Agents(AgentsArgs),
     Commands(CommandsArgs),
+}
+
+/// "Agents may call this plugin unasked" (8J Task 2): `allow` lets agents call a plugin holding
+/// `net` or `secrets` without asking, `ask` has them ask first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentsAnswer {
+    Allow,
+    Ask,
+}
+
+/// Human-only: `fin` gets the server's `HUMAN_ONLY` refusal (exit 7).
+#[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentsArgs {
+    #[arg(value_name = "id")]
+    pub id: String,
+    #[arg(value_enum, value_name = "allow|ask")]
+    pub answer: AgentsAnswer,
 }
 
 /// The plugin commands this principal can run (`fin <id> <command>`), of one plugin or all.
@@ -107,6 +128,11 @@ pub struct InstallArgs {
     #[arg(long, value_name = "r")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// The plan's "agents may call this plugin unasked", when it asks it (the plugin holds `net`
+    /// or `secrets`); without it a first install records ask and an update keeps the record.
+    #[arg(long, value_enum, value_name = "allow|ask")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<AgentsAnswer>,
 }
 
 /// Human-only: `fin` gets the server's `HUMAN_ONLY` refusal (exit 7).
@@ -226,13 +252,17 @@ fn install(backend: &dyn Backend, a: &InstallArgs, update: bool) -> Result<Value
             crate::error_bounds::describe(&plan),
         ));
     };
-    backend.server_call(
-        "plugin.install",
-        json!({ "planId": plan_id, "digest": digest }),
-    )
+    let mut approve = json!({ "planId": plan_id, "digest": digest });
+    // Sent only when the plan asks it: a plugin without `net` or `secrets` has no such record.
+    if let Some(answer) = a.agents
+        && plan["agentAccess"]["offered"] == json!(true)
+    {
+        approve["accept"] = json!({ "agentsUnasked": answer == AgentsAnswer::Allow });
+    }
+    backend.server_call("plugin.install", approve)
 }
 
-pub fn plugin(backend: &dyn Backend, cmd: &PluginCmd) -> Result<Value, CoreError> {
+pub fn plugin(backend: &dyn Backend, g: &Globals, cmd: &PluginCmd) -> Result<Value, CoreError> {
     match cmd {
         PluginCmd::Search(a) => {
             let mut req = json!({});
@@ -264,8 +294,20 @@ pub fn plugin(backend: &dyn Backend, cmd: &PluginCmd) -> Result<Value, CoreError
             }
             backend.server_call("plugin.remove", req)
         }
-        PluginCmd::Enable(a) => backend.server_call("plugin.enable", json!({ "id": a.id })),
+        PluginCmd::Enable(a) => {
+            // `--project` given: that project's crash loop ends alone (8J Task 1); never the
+            // nearest project by default, so a plain enable stays the server-wide one.
+            let mut req = json!({ "id": a.id });
+            if let Some(p) = crate::commands::diagnostics::project_arg(backend, g, false)? {
+                req["projectId"] = json!(p);
+            }
+            backend.server_call("plugin.enable", req)
+        }
         PluginCmd::Disable(a) => backend.server_call("plugin.disable", json!({ "id": a.id })),
+        PluginCmd::Agents(a) => backend.server_call(
+            "plugin.agents.set",
+            json!({ "id": a.id, "unasked": a.answer == AgentsAnswer::Allow }),
+        ),
         PluginCmd::Commands(a) => crate::commands::plugin_cmd::list(backend, a.id.as_deref()),
     }
 }

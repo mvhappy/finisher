@@ -1,0 +1,14 @@
+{
+  "clip": "cv-common_voice_uk_36947448",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Головне,","startMs":630,"endMs":1400},
+    {"text":"щоб","startMs":1560,"endMs":1890},
+    {"text":"не","startMs":1890,"endMs":1980},
+    {"text":"вийшло","startMs":1980,"endMs":2450},
+    {"text":"тих","startMs":2450,"endMs":2970},
+    {"text":"чи","startMs":2970,"endMs":3130},
+    {"text":"інших","startMs":3130,"endMs":3590},
+    {"text":"непорозумінь.","startMs":3590,"endMs":4550}
+  ]
+}

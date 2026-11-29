@@ -6,7 +6,11 @@
 //   the next event: `digest` is one read of the plugin rows and their states, called at every
 //   dispatch). An enabled plugin that is not active (`crashLoop`, `revoked`) keeps its
 //   `blockingBefore` handlers, which fail closed (`hooks/plugin-closed.ts`): a crash loop an agent
-//   can cause never switches a guard off; only a person's disable or removal does. An enabled
+//   can cause never switches a guard off; only a person's disable or removal does. A plugin in a
+//   crash loop in the event's project only (8J Task 1, `plugins/crash-loops.ts`) is active and
+//   listed; at the run its `blockingBefore` handlers for that project's events block
+//   `crashLoop` with the project named, its others lapse, and every other project's and the
+//   server's events run as usual (a server-scoped event never meets a project's loop). An enabled
 //   plugin whose manifest cannot be read (or whose `hooks` list does not decode) stands as
 //   `plugin:<id>/.manifest` on every blocking event its grants name, blocking `unreadable` (Decision 8), until the manifest reads again;
 //   one whose store folder is gone (deleted before a start, which `store-sync.ts` keeps enabled for
@@ -83,6 +87,8 @@ export interface PluginHooksDeps {
   readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach) => JobRights;
   /** The known roots of a payload about a project (`PluginHost.rootsOf`, #697); `hostRoots()` without one. */
   readonly rootsOf?: (projectId: string | undefined) => readonly string[];
+  /** Whether the plugin is in a crash loop in a project's scope (`CrashLoops.looped`, 8J Task 1). */
+  readonly looped?: (id: string, scope: string) => boolean;
 }
 
 export interface PluginHooks extends PluginHookSource {
@@ -124,8 +130,10 @@ export function jobFailure(e: { readonly code: string; readonly details?: unknow
     case "PLUGIN_CRASHED":
       return failure("exit", detail);
     // The plugin entered a crash loop or was revoked while the job waited: as an inactive plugin's handler.
-    case "PLUGIN_CRASH_LOOP":
-      return { ...failure("unavailable", detail), closed: "crashLoop" };
+    case "PLUGIN_CRASH_LOOP": {
+      const projectId = (e.details as { projectId?: unknown } | null | undefined)?.projectId;
+      return { ...failure("unavailable", detail), closed: "crashLoop", ...(typeof projectId === "string" ? { closedProject: projectId } : {}) };
+    }
     case "PLUGIN_REVOKED":
       return { ...failure("unavailable", detail), closed: "revoked" };
     case "PLUGIN_PROTOCOL":
@@ -309,7 +317,9 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (row === undefined || row.kind !== "code" || row.enabled !== true) return notReceived("the plugin is not enabled");
       const gone = filesGone(row);
       const hooks = gone ? undefined : hooksOf(row);
-      const closed = gone ? "storeMissing" : hooks === undefined ? "unreadable" : closedState(row.state);
+      // A crash loop in the event's project alone (8J Task 1): a server-scoped event never meets one.
+      const projectLoop = row.state === "active" && at.projectId !== undefined && d.looped?.(row.id, at.projectId) === true;
+      const closed = gone ? "storeMissing" : hooks === undefined ? "unreadable" : (closedState(row.state) ?? (projectLoop ? "crashLoop" : undefined));
       if (row.state !== "active" && closed === undefined) return notReceived("the plugin is not enabled");
       const entry = applying(row, hooks).find((c) => c.event === h.event && c.handler === h.id);
       // The engine listed `h` earlier in this dispatch (#192 review): the plugin's files may have
@@ -319,6 +329,8 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       // plugin reads again, a guard the new version dropped or renamed) fails (closed) once,
       // as what replaces it was not listed.
       const blocking = HOOK_CLASSES[h.event] === "blockingBefore";
+      // Observe, awaited and `PostCommand` handlers of a project's loop lapse, as an inactive plugin's do.
+      if (closed !== undefined && !blocking) return notReceived(`the plugin is ${closed}`);
       const stale = entry === undefined && blocking && closed === undefined;
       if (entry === undefined && !(blocking && closed !== undefined) && !stale) return notReceived("the plugin does not declare this handler");
       const grants = grantsOf(d.tables.grants(row.id));
@@ -327,7 +339,10 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
-      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
+      if (closed !== undefined) {
+        const where = projectLoop && closed === "crashLoop" && at.projectId !== undefined ? { closedProject: at.projectId } : {};
+        return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
+      }
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);

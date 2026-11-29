@@ -26,6 +26,7 @@ import { safe } from "../../console/safe.ts";
 import { finError, finErrorRaw } from "../../errors.ts";
 import { currentSandboxStatus, profileWarning, type SandboxStatus, type SandboxWarning } from "../../sandbox/status.ts";
 import { canonical } from "../plans.ts";
+import { devAgentsUnasked } from "../agent-access.ts";
 import { commandNamesOf } from "../command-names.ts";
 import type { PluginTables } from "../tables.ts";
 import { publisherScopes, removable, whatItIs } from "../provenance.ts";
@@ -155,7 +156,7 @@ export function clearDevPlugins(tables: PluginTables): string[] {
     .installed()
     .filter((r) => removable.goneAtStop(r))
     .map((r) => r.id);
-  if (ids.length > 0) tables.store.tx(() => ids.forEach((id) => tables.deletePlugin(id)));
+  if (ids.length > 0) tables.store.tx(() => ids.forEach((id) => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id))));
   for (const id of ids) commandNamesOf(tables.store).dropDev(id);
   return ids;
 }
@@ -166,7 +167,9 @@ export function installDevPlugin(tables: PluginTables, dev: DevPlugin, at: numbe
   const id = String(manifest.id);
   tables.store.tx(() => {
     tables.deletePlugin(id);
-    tables.addPlugin({ id, version: manifest.version, source: whatItIs.dev, treeHash: whatItIs.devTreeHash, dir: dev.dir, kind: "code", enabled: true, state: "active", installedBy: DEV_GRANTED_BY, installedAt: at });
+    // Agents are asked before calling a developer plugin that can send data out (8J Task 2).
+    const agentsUnasked = devAgentsUnasked(manifest.permissions ?? []);
+    tables.addPlugin({ id, version: manifest.version, source: whatItIs.dev, treeHash: whatItIs.devTreeHash, dir: dev.dir, kind: "code", enabled: true, state: "active", agentsUnasked, installedBy: DEV_GRANTED_BY, installedAt: at });
     tables.setGrants(id, manifest.version, (manifest.permissions ?? []).map(canonical), DEV_GRANTED_BY, at);
   });
   // Its command names are its manifest's own, never recorded (#550).

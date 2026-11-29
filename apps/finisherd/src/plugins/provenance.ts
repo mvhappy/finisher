@@ -64,6 +64,8 @@ export interface InstallFacts {
 export const installedBy = {
   /** The asker the app installs and updates its own plugins as. */
   app: APP,
+  /** Whether `by` is the app installing its own plugin. */
+  isApp: (by: Asker): boolean => by === APP,
   /** Whether the app installs and updates the row (its owner's switch is all a person changes). */
   byApp: (r: Sourced): boolean => r.source === "bundled",
   /** Whether the row is updated from a registry (only registry content updates by itself). */
@@ -109,6 +111,12 @@ export const diagnostics = {
 export const agentVisible = {
   /** Whether agents may see or reach the row at all. */
   toAgents: (r: Sourced): boolean => r.source !== "dev",
+} as const;
+
+/** fc §2.3 "Default agent rule for plugins that can send data out" (§6.3, §14.0 answer 10). */
+export const egressDefault = {
+  /** Whether "agents may call this plugin unasked" may be offered for the row at all (never for a developer plugin). */
+  offered: (r: Sourced): boolean => r.source !== "dev",
 } as const;
 
 /** An analyzer row's plugin, as the analysis rows carry it. */

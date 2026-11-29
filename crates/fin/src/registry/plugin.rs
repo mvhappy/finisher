@@ -66,7 +66,7 @@ pub const COMMANDS: &[Command] = &[
             1220,
             "plugin.install",
             "plugin",
-            "<id>[@<v>] [--registry <r>]",
+            "<id>[@<v>] [--registry <r>] [--agents allow|ask]",
             "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
             || schema_of::<plugin::InstallArgs>("plugin.install"),
         )
@@ -78,7 +78,7 @@ pub const COMMANDS: &[Command] = &[
             1230,
             "plugin.update",
             "plugin",
-            "<id>[@<v>] [--registry <r>]",
+            "<id>[@<v>] [--registry <r>] [--agents allow|ask]",
             "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
             || schema_of::<plugin::InstallArgs>("plugin.update"),
         )
@@ -117,6 +117,18 @@ pub const COMMANDS: &[Command] = &[
             "<id>",
             "human-only: the server refuses fin (HUMAN_ONLY, exit 7)",
             || schema_of::<plugin::IdArgs>("plugin.disable"),
+        )
+    },
+    Command {
+        output: output_of::<plugin::out::StateOutput>(),
+        sample: "plugin agents @acme/uploader ask",
+        ..act(
+            1265,
+            "plugin.agents",
+            "plugin",
+            "<id> allow|ask",
+            "human-only: whether agents may call a net or secrets plugin unasked (HUMAN_ONLY, exit 7)",
+            || schema_of::<plugin::AgentsArgs>("plugin.agents"),
         )
     },
     Command {
@@ -168,5 +180,6 @@ pub const ROWS: &[Row] = &[
     row!("plugin.rm", rpc!("plugin.remove"), &["id"]),
     row!("plugin.enable", rpc!("plugin.enable"), &["id"]),
     row!("plugin.disable", rpc!("plugin.disable"), &["id"]),
+    row!("plugin.agents", rpc!("plugin.agents.set"), &["id"]),
     row!("plugin.commands", rpc!("plugin.commands"), NONE),
 ];

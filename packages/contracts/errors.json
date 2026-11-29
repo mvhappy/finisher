@@ -7236,7 +7236,7 @@
     },
     "HookBlocked": {
       "additionalProperties": false,
-      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run.",
+      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one\nproject's crash loop.",
       "properties": {
         "event": {
           "type": "string"
@@ -7266,6 +7266,13 @@
           ]
         },
         "pluginState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "description": "The project whose crash loop blocks the plugin's handler (8J Task 1); absent for a\nserver-wide one.",
           "type": [
             "string",
             "null"
@@ -9826,6 +9833,45 @@
       },
       "required": [
         "reason"
+      ],
+      "type": "object"
+    },
+    "LevelRaised": {
+      "additionalProperties": false,
+      "description": "`LEVEL_RAISED` (a warning, 6E Task 35, owner decision 2026-11-28): the export's H.264 stream\ndid not fit the level its template `derived` (`fin_media::export::fit::h264_level`), so the\nmux measured it and `written` the smallest level it fits (at most 5.1) into its `avcC` record\nand every SPS; `limit` is the derived level's limit it broke first: `hrd` (its reference\ndecoder) or `minCr` (an access unit past its compression ratio). Levels as `4.1`.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "derived": {
+          "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": "string"
+        },
+        "written": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "derived",
+        "written",
+        "limit"
       ],
       "type": "object"
     },
@@ -14356,10 +14402,22 @@
     },
     "PluginCrashLoop": {
       "additionalProperties": false,
-      "description": "`PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is\nstopped until its owner enables it.",
+      "description": "`PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5; 8J Task 1): `plugin` crashed three times in ten\nminutes and is stopped until a person enables it: on the whole server, or, when the error\nnames one, in the project `projectId` or for the library `libraryId` alone.",
       "properties": {
+        "libraryId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "plugin": {
           "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -24019,6 +24077,14 @@
         "$ref": "#/$defs/LeaseTakeoverRefused"
       },
       "feature": "store"
+    },
+    {
+      "class": "internal",
+      "code": "LEVEL_RAISED",
+      "details": {
+        "$ref": "#/$defs/LevelRaised"
+      },
+      "feature": "media"
     },
     {
       "class": "internal",

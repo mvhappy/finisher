@@ -19,6 +19,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clipFixtures, fetchFixtures, readLists } from "../speech-fixtures.mjs";
+import { seedsDir, validateSeed } from "../speech-seeds.mjs";
 import { LABELLER, SEED, TOOL, keyOf, outcome, readClips, readLabels, validateLabel, wordsOf } from "../speech-labels.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -76,6 +77,16 @@ function parseOrigin(text) {
  * `lang`): the languages served, the first the default; `files`: Map clip id → its audio in the
  * cache (checked by hash before this is called); `token`: a fixed token (else a random one);
  * `publicOrigin`: the origin a proxy in front answers on, accepted besides the loopback one. */
+/** The valid seed for `clip` of `lang` under `root`, or undefined (none, unreadable or invalid). */
+function readSeed(root, lang, clip) {
+  try {
+    const seed = JSON.parse(readFileSync(join(seedsDir(root), lang, `${clip.id}.json`), "utf8"));
+    return validateSeed(seed, clip).length ? undefined : seed;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function startServer({ root, lang, langs = lang ? [lang] : [], doc, files, token = randomBytes(32).toString("hex"), publicOrigin, toolVersion = "unknown", port = 0, today = () => new Date().toISOString().slice(0, 10) }) {
   if (!langs.length) throw new Error("no language to serve");
   const byLang = new Map();
@@ -151,7 +162,14 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
       if (!ID.test(id ?? "") || !byId.has(id) || !o.called.includes(id)) return send(404, { error: "no such clip" });
       if (b === "clip") {
         const clip = { id, words: wordsOf(byId.get(id).text) };
-        if (labels.has(id)) clip.saved = labels.get(id).words; // the owner's own times, on reopening
+        if (labels.has(id)) {
+          clip.saved = labels.get(id).words; // the owner's own times, on reopening; never a seed's
+          clip.savedSeed = labels.get(id).seed ?? null;
+        } else {
+          // Not saved yet: the clip's MFA seed, if Lane E committed a valid one, as starting marks.
+          const seed = readSeed(root, L.lang, byId.get(id));
+          if (seed) clip.seed = { source: seed.source, words: seed.words.map((w) => ("startMs" in w ? { startMs: w.startMs, endMs: w.endMs } : {})) };
+        }
         return send(200, clip);
       }
       if (b === "audio" && files.has(id)) {
@@ -191,12 +209,17 @@ export async function startServer({ root, lang, langs = lang ? [lang] : [], doc,
       } catch {
         return send(400, { errors: ["the body is not JSON"] });
       }
-      const label = { clip: id, words: body?.words, labeller: LABELLER, tool: TOOL, toolVersion, date: today() };
+      // The seed the marks started from. A saved clip's marks start from its saved label, so a
+      // re-save keeps that label's seed. An unsaved clip names an MFA source (the schema checks
+      // its form): a draft keeps the seed it started from even if the seed file changed since.
+      const labels = saved(L);
+      const seed = body?.seed ?? null;
+      if (labels.has(id) && seed !== (labels.get(id).seed ?? null)) return send(400, { errors: [`${id} is saved with seed ${JSON.stringify(labels.get(id).seed ?? null)}; a re-save keeps it`] });
+      const label = { clip: id, words: body?.words, labeller: LABELLER, tool: TOOL, toolVersion, date: today(), seed };
       const errors = validateLabel(label, byId.get(id));
       if (errors.length) return send(400, { errors });
       // A judgement is final once its replacement is labelled: a re-save that would drop an
       // already labelled clip out of the set is refused.
-      const labels = saved(L);
       const after = outcome(entry, new Map(labels).set(id, label));
       const dropped = [...labels.keys()].filter((x) => x !== id && !after.called.includes(x));
       if (dropped.length) return send(409, { error: `this save would drop ${dropped.join(", ")}, already labelled, out of the set; a clip's judgement is final once its replacement is labelled` });

@@ -118,6 +118,13 @@
       "path": "apps/finisherd/src/plugins/provenance.ts",
       "rule": "P1",
       "sites": 1,
+      "row": "egressDefault",
+      "why": "the unasked tick is never offered for a developer plugin"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P1",
+      "sites": 1,
       "row": "shortName",
       "why": "the analyzer row's flag, computed once from its installed row"
     },

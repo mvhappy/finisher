@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { SCHEMA_VERSION } from "@finisher/core-types";
+import { type CommittedTx, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll } from "vitest";
@@ -13,6 +13,9 @@ import { toFinError } from "../../src/errors.ts";
 import { AutoRefresh, type AutoRefreshDeps } from "../../src/media/refresh.ts";
 import { fileIdOf, UnconfinedSessions, VettedOriginals } from "../../src/media/vetted.ts";
 import { DeclinedFiles } from "../../src/media/declined.ts";
+import { type AftermathRegistry, RefreshAftermath } from "../../src/media/refresh-after.ts";
+import type { MediaRefreshDeps } from "../../src/media/refresh-rpc.ts";
+import type { AnalysisCache, MediaCache } from "@finisher/fin-node";
 
 export let work: string;
 const engines: Engine[] = [];
@@ -101,6 +104,29 @@ export async function setup(opts: Setup = {}) {
   now += 1_000;
   const roots = { project: dir, libraries: {}, folders: { [FOLDER]: folder } };
   const commits: Array<{ author: string; ops: Array<Record<string, unknown>> }> = [];
+  // 6E Task 29: what follows a refresh (the notice, the status list, the pins, an undo's decline).
+  const logs: string[] = [];
+  let mediaCache: MediaCache | undefined;
+  let analysisCache: AnalysisCache | undefined;
+  // What the aftermath reads, straight from the engine (not `deps.registry`, whose snapshots the tests count); a test may wrap its calls.
+  const aftermathRegistry = {
+    snapshot: (_: string, b: string) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshot(b)), catch: toFinError }),
+    snapshotAt: (_: string, b: string, rev: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshotAt(b, rev)), catch: toFinError }),
+    historyLog: (_: string, b: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.log(b, before, limit)), catch: toFinError }),
+    assetLog: (_: string, b: string, a: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.logOfAsset(b, a, before, limit)), catch: toFinError }),
+    txGet: (_: string, txId: string) => Effect.tryPromise({ try: async () => JSON.parse((await engine.txGet(txId)) ?? "null"), catch: toFinError }),
+  } as unknown as AftermathRegistry;
+  const makeAftermath = () => new RefreshAftermath({ cache: () => mediaCache, analysis: () => analysisCache, declined, vetted, registry: () => aftermathRegistry, log: (m) => logs.push(m), clock });
+  let after = makeAftermath();
+  /** A record written, told to the aftermath as the registry's `onCommitted` would, and its reconcile awaited. */
+  const told = async (c: CommittedTx) => {
+    after.committed(engine.projectId, c);
+    await after.settle(engine.projectId);
+  };
+  const useCache = (c: MediaCache, a?: AnalysisCache) => {
+    mediaCache = c;
+    analysisCache = a;
+  };
   const writeRoots: string[] = [];
   const protectedIds: string[] = [];
   const sessionBranches: string[] = [];
@@ -124,19 +150,26 @@ export async function setup(opts: Setup = {}) {
           },
           catch: toFinError,
         }),
+      snapshotAt: (_: string, b: string, rev: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.snapshotAt(b, rev)), catch: toFinError }),
       commit: (_: string, t: { author: string; ops: Array<Record<string, unknown>> }, _g: unknown, meta: unknown, _reach: unknown, dryRun = false) =>
         Effect.tryPromise({
           try: async () => {
             const m = meta === undefined ? undefined : JSON.stringify(meta);
             const done = JSON.parse(await (dryRun ? engine.planCommit(JSON.stringify(t), undefined, m) : engine.commit(JSON.stringify(t), undefined, m)));
             // Only what committed: a refused or planned commit records nothing.
-            if (!dryRun) commits.push(t);
+            if (!dryRun) {
+              commits.push(t);
+              await told(done);
+            }
             return done;
           },
           catch: toFinError,
         }),
       dirOf: () => dir,
       rootsOf: () => roots,
+      historyLog: (_: string, b: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.log(b, before, limit)), catch: toFinError }),
+      assetLog: (_: string, b: string, a: string, before: number | undefined, limit: number) => Effect.tryPromise({ try: async () => JSON.parse(await engine.logOfAsset(b, a, before, limit)), catch: toFinError }),
+      txGet: (_: string, txId: string) => Effect.tryPromise({ try: async () => JSON.parse((await engine.txGet(txId)) ?? "null"), catch: toFinError }),
     },
     projects,
     vetted,
@@ -146,16 +179,48 @@ export async function setup(opts: Setup = {}) {
     protectedBranches: () => protectedIds,
     inSession: (_: string, b: string) => Effect.succeed(sessionBranches.includes(b)),
     clock,
-  } as unknown as AutoRefreshDeps;
+    log: (m: string) => logs.push(m),
+    refreshed: (d: Parameters<RefreshAftermath["done"]>[0]) => after.done(d),
+    settled: (id: string) => after.settle(id),
+  } as unknown as AutoRefreshDeps & { readonly registry: MediaRefreshDeps["registry"] };
   const auto = new AutoRefresh(deps);
-  const snapshot = async () => JSON.parse(await engine.snapshot("main")) as { rev: number; project: { assets: Record<string, AssetJson> } };
-  const read = async (): Promise<AssetJson> => (await snapshot()).project.assets[asset]!;
+  const snapshot = async (branch = "main") => JSON.parse(await engine.snapshot(branch)) as { rev: number; project: { assets: Record<string, AssetJson> } };
+  const read = async (branch = "main"): Promise<AssetJson> => (await snapshot(branch)).project.assets[asset]!;
   const rewrite = (f: Fixture) => testHooks!.writeFixtureMp4(clip, { seconds: 4, fps: 25, audio: true, sampleRate: 48_000, ...f });
-  const consider = () => auto.consider(engine.projectId, "main", [asset]);
+  /** A second asset, `clip2.mp4` in the same linked folder, vetted as the first (a record over two assets); 30 fps, so no file of it is one of the first's. */
+  const second = async () => {
+    const file = join(real, "clip2.mp4");
+    const write = (f: Fixture = {}) => testHooks!.writeFixtureMp4(file, { seconds: 4, fps: 30, audio: true, sampleRate: 48_000, ...f });
+    write();
+    const q = JSON.parse(await probe(file)) as Record<string, unknown>;
+    const at = { root: { kind: "folder", id: FOLDER }, path: basename(file) };
+    const { bindings } = JSON.parse(await engine.commit(tx("t-add2", (await snapshot()).rev, [{ op: "asset.add", id: "$b", kind: "media", location: at, fingerprint: q.fingerprint, duration: q.duration, video: q.video, audio: q.audio }]))) as { bindings: Record<string, string> };
+    const id = bindings["$b"]!;
+    vetted.refreshed(engine.projectId, id, { path: realpathSync(file), fileId: (await fileIdOf(file))!, fingerprint: q.fingerprint as string, by: "person" });
+    return { asset: id, clip: file, rewrite: write, consider: (branch = "main") => auto.consider(engine.projectId, branch, [id]), read: async (branch = "main"): Promise<AssetJson> => (await snapshot(branch)).project.assets[id]! };
+  };
+  const consider = (branch = "main") => auto.consider(engine.projectId, branch, [asset]);
   const tick = (ms = 1_000) => {
     now += ms;
   };
-  return { deps, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, tick, setOnSnapshot };
+  /** A history call on the engine (`undo` or `redo` on the refresh's stack), its records told to the aftermath as the registry's `onCommitted` would. */
+  const history = async (op: "undo" | "redo", req: Record<string, unknown>) => {
+    const r = JSON.parse(await engine[op](JSON.stringify({ branch: "main", ...req }))) as { committed: CommittedTx[] };
+    for (const c of r.committed) await told(c);
+    return r;
+  };
+  /** A new server run: a fresh aftermath (over the same declined and vetted records) hears every record from now on. */
+  const restart = () => {
+    after = makeAftermath();
+    return after;
+  };
+  return {
+    deps, aftermathRegistry, base, dir, real, folder, clip, engine, pid: engine.projectId, asset, control, vetted, declined, unconfined, auto, roots, commits, writeRoots, protectedIds, sessionBranches, snapshot, read, rewrite, consider, second, tick, setOnSnapshot, serverData, logs, useCache, history, told, restart,
+    /** The aftermath of this server run (`restart` makes a new one). */
+    get after() {
+      return after;
+    },
+  };
 }
 
 

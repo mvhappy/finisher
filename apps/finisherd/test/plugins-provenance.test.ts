@@ -1,7 +1,7 @@
 // Every fc §2.3 row's answer, one source at a time (P0 Task 1): the module is the only place
 // host code asks where a plugin came from, so what each answer is per source is pinned here.
 import { describe, expect, it } from "vitest";
-import { agentVisible, diagnostics, fallback, installedBy, publisherScopes, removable, shortName, verifiedBy, whatItIs } from "../src/plugins/provenance.ts";
+import { agentVisible, diagnostics, egressDefault, fallback, installedBy, publisherScopes, removable, shortName, verifiedBy, whatItIs } from "../src/plugins/provenance.ts";
 
 const bundled = { source: "bundled", version: "1.0.0" } as const;
 const registry = { source: "registry", version: "1.0.0" } as const;
@@ -37,6 +37,8 @@ describe("plugins/provenance", () => {
     expect([bundled, registry, dev].map(installedBy.byApp)).toEqual([true, false, false]);
     expect([bundled, registry, dev].map(installedBy.byRegistry)).toEqual([false, true, false]);
     expect(installedBy.app).toEqual({ kind: "system", id: "bundled", human: false, present: false });
+    expect(installedBy.isApp(installedBy.app)).toBe(true);
+    expect(installedBy.isApp({ ...installedBy.app })).toBe(false);
     expect(installedBy.appPlanSource("/r")).toEqual({ kind: "bundled", root: "/r" });
     expect(installedBy.appPlanRow).toEqual({ source: "bundled", byKind: "system", byId: "bundled", human: false });
   });
@@ -69,6 +71,10 @@ describe("plugins/provenance", () => {
 
   it("agentVisible: never a developer plugin", () => {
     expect([bundled, registry, dev].map(agentVisible.toAgents)).toEqual([true, true, false]);
+  });
+
+  it("egressDefault: the unasked tick is never offered for a developer plugin", () => {
+    expect([bundled, registry, dev].map(egressDefault.offered)).toEqual([true, true, false]);
   });
 
   it("shortName and fallback: a bare name and the unnamed choice reach bundled only", () => {

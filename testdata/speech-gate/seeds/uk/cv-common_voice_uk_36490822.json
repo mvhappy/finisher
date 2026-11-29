@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_36490822",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ця","startMs":1040,"endMs":1220},
+    {"text":"ніч","startMs":1220,"endMs":1760},
+    {"text":"наука","startMs":1940,"endMs":2390},
+    {"text":"всім.","startMs":2390,"endMs":2920}
+  ]
+}
