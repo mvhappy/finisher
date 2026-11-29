@@ -54,7 +54,7 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
                 ));
             }
         }
-        not_under("gpuCaches", &i.gpu_caches, &[i.server_data.clone()])?;
+        not_under("gpuCaches", &i.gpu_caches, std::slice::from_ref(&i.server_data))?;
         write.extend(i.gpu_caches.iter().cloned());
     }
     let mut files = Vec::new();
