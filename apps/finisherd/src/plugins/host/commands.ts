@@ -15,6 +15,7 @@
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import type { CommandContribution, Permission, PluginCommandInfo, PluginCommandList, ValidationReport } from "@finisher/core-types";
 import { blake3Hex, PluginCommandArgs, validateManifest } from "@finisher/fin-node";
+import { agentVisible, whatItIs } from "../provenance.ts";
 import { Effect } from "effect";
 import { canonicalJson } from "../../agent/approvals.ts";
 import { finError, toFinError } from "../../errors.ts";
@@ -53,7 +54,7 @@ export function parseCommandName(name: string): { readonly id: string; readonly 
 
 /** Whether `principal` may see and run `row`'s commands (no developer plugin for agents or MCP). */
 function visible(principal: Pick<Principal, "kind">, row: InstalledFull): boolean {
-  return row.source !== "dev" || !actsForAgent(principal);
+  return agentVisible.toAgents(row) || !actsForAgent(principal);
 }
 
 /** `COMMAND_RETIRED {command, use}` (`fin`'s code, arch D54): `name` is a retired alias of `use`. */
@@ -89,7 +90,7 @@ export function makeCommandRegistry(d: CommandRegistryDeps) {
       let p = versions.get(key);
       if (p === undefined) {
         p = (async () => {
-          const report = JSON.parse(await validateManifest(storeDirOf(d.serverData, row), row.source)) as ValidationReport;
+          const report = JSON.parse(await validateManifest(storeDirOf(d.serverData, row), whatItIs.validateClass(row))) as ValidationReport;
           if (!report.ok || report.manifest === undefined) {
             throw finError("PLUGIN_MANIFEST_INVALID", `${row.id}@${row.version}'s manifest no longer validates`, { plugin: row.id, version: row.version });
           }

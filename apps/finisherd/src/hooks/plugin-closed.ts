@@ -27,6 +27,7 @@
 import type { FinError, HookEvent } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { HookFailureKind } from "./process.ts";
+import { installedBy } from "../plugins/provenance.ts";
 
 export type PluginBlockState = "crashLoop" | "revoked" | "unreadable" | "storeMissing";
 
@@ -45,7 +46,7 @@ export interface PluginInstall {
 
 /** How a person puts a plugin's missing files back (`storeMissing`). */
 export function reinstallFix(id: string, install?: PluginInstall): string {
-  if (install?.bundled === true) return "restart the server to restore its files from the app (reinstall Finisher if that does not)";
+  if (installedBy.restoredAtStart(install)) return "restart the server to restore its files from the app (reinstall Finisher if that does not)";
   return `reinstall it (finisherd plugin install ${id}${install === undefined ? "" : `@${install.version}`})`;
 }
 
