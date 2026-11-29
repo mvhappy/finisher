@@ -5,17 +5,20 @@
 (timestamp queries), §14's scene as a compositor budget row, spec §14/§29/§30.5.
 
 ## Status
-- Done: captions (compositor-captions.ts), GPU timing (fin-compositor timing.rs,
-  fin-wasm setGpuTiming/takeGpuTimes), scene row (harness/scene.ts, specs/scene.spec.ts),
-  spec text. COMPOSITOR_BY_DEFAULT left false (owner's call).
+- Done: captions, GPU timing, scene row, spec; review round 1 fixed (blocker: the row
+  fails when no composite is timed; captions set once and reported once, bounded font
+  wait, all-slots-busy test, GpuTimes reset) and caption input caps (MEDIA_LIMIT
+  captionInput) with quad placement in the Node parity run.
+- COMPOSITOR_BY_DEFAULT left false (owner's call).
 
 ## Next step
-- Lane b review; then land.
+- Lane b re-review; then land.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-11-29, Apple M4: preview unit tests, tsc (4 tsconfigs), fin-compositor gpu_timing,
-  harness player.spec + scene.spec in 3 shells (18 passed). Composite GPU p95 1.78-2.70 ms,
-  timestamp-query available everywhere.
+- 2026-11-29, Apple M4: preview tests (410), tsc x4, fin-compositor and fin-wasm tests,
+  node t0.mjs. Harness player.spec + scene.spec, 3 shells, NOT strict: 18 passed.
+  scene.spec strict (FIN_STRICT_TIMING=1): Electron x2 pass; Chromium fails only
+  rafDropFraction (0.0199 under load 44-51). Composite GPU p95 1.78-1.90 ms.
