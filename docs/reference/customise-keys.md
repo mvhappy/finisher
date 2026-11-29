@@ -21,10 +21,11 @@ aliases; guarded keys and aliases are watched for edits made outside `customise.
 | `ui.layout` | ref `layout` | V | yes | no | no | unset | 8K / sub-project 9 |
 | `ui.theme` | ref `theme` | V | yes | no | no | unset | 8K / sub-project 9 |
 
-A `ref` value is a qualified id (`@publisher/pack:name`) or a kernel or bundled bare name; no type
-admits a path; a built-in caption style is spelled `preset:<name>`. An alias target is a qualified
-id (or `preset:<name>` for a caption style), never a bare name. For a `generate:<modality>`
-capability the provider value is `{provider, model}`.
+A `ref` value is a qualified id (`@publisher/pack:name`) or a kernel or bundled bare name, never a
+path; a built-in caption style is spelled `preset:<name>`. An alias target is a qualified id (or
+`preset:<name>` for a caption style), never a bare name. For a `generate:<modality>` capability
+the provider value is `{provider, model}`, where `model` is the provider catalogue's opaque,
+non-empty model id.
 
 ## Alias kinds
 
