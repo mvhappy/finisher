@@ -8932,6 +8932,17 @@
               },
               "type": "array"
             },
+            "refreshUndone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshUndone"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`--undo`: the refresh taken back and the record that undid it (absent in a dry run); `to`\nis the fingerprint the asset goes back to."
+            },
             "refreshed": {
               "anyOf": [
                 {
@@ -9006,6 +9017,11 @@
             {
               "const": "relinked",
               "description": "`--relink`: each file is a new asset, and the items that showed the old one show it.",
+              "type": "string"
+            },
+            {
+              "const": "undone",
+              "description": "`--undo`: the asset's latest automatic refresh is undone, by the person.",
               "type": "string"
             }
           ]
@@ -9101,6 +9117,32 @@
             "txId",
             "rev",
             "items"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshUndone": {
+          "description": "`--undo`: the automatic refresh taken back, and the person's record that undid it.",
+          "properties": {
+            "refreshTxId": {
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "refreshTxId"
           ],
           "type": "object"
         }
@@ -59173,6 +59215,209 @@
       ],
       "title": "param.set"
     },
+    "plugin.agents": {
+      "$defs": {
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin enable|disable`, a person's only: the row after the change\n(`PluginStateSuccess`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "installed": {
+          "$ref": "#/$defs/InstalledRow"
+        }
+      },
+      "required": [
+        "installed"
+      ],
+      "title": "plugin.agents",
+      "type": "object"
+    },
     "plugin.commands": {
       "$defs": {
         "CommandEntry": {
@@ -59291,9 +59536,54 @@
     },
     "plugin.disable": {
       "$defs": {
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -59328,6 +59618,16 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -59439,9 +59739,54 @@
     },
     "plugin.enable": {
       "$defs": {
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -59476,6 +59821,16 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -59595,6 +59950,43 @@
           ],
           "type": "string"
         },
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "FeatureId": {
           "description": "A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from\nany string so a manifest's `requires` reports a bad entry at its index\n(`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and\n`is_valid` check the grammar.",
           "type": "string"
@@ -59602,6 +59994,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -59636,6 +60036,16 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -59990,6 +60400,43 @@
     },
     "plugin.install": {
       "$defs": {
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstallAction": {
           "description": "What an install did (`PluginInstallSuccess.action`).",
           "enum": [
@@ -60002,6 +60449,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -60036,6 +60491,16 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -60197,6 +60662,43 @@
           ],
           "type": "object"
         },
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstalledProblem": {
           "description": "An installed plugin whose contributions are not in use, and why.",
           "properties": {
@@ -60227,6 +60729,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -60261,6 +60771,16 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -60781,6 +61301,43 @@
     },
     "plugin.update": {
       "$defs": {
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
         "InstallAction": {
           "description": "What an install did (`PluginInstallSuccess.action`).",
           "enum": [
@@ -60793,6 +61350,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -60827,6 +61392,16 @@
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
                 "null"
               ]
             },
@@ -64101,6 +64676,16 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "autoRefreshed": {
+              "description": "`project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a\nchanged original committed since the project opened on this server, oldest first (the\n`system:refresh` records, 6E Task 29).",
+              "items": {
+                "$ref": "#/$defs/Refreshed"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "beat": {
               "$ref": "#/$defs/BeatState",
               "description": "This server's beat in the project: its age and the last fencing check's trouble."
@@ -64332,6 +64917,32 @@
               "type": "string"
             }
           ]
+        },
+        "Refreshed": {
+          "description": "One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it\nwas committed here, its record's txId and the branch id it was written on.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+              "format": "unix-ms",
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId",
+            "branch"
+          ],
+          "type": "object"
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -64843,6 +65454,16 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "autoRefreshed": {
+              "description": "`project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a\nchanged original committed since the project opened on this server, oldest first (the\n`system:refresh` records, 6E Task 29).",
+              "items": {
+                "$ref": "#/$defs/Refreshed"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "beat": {
               "$ref": "#/$defs/BeatState",
               "description": "This server's beat in the project: its age and the last fencing check's trouble."
@@ -65074,6 +65695,32 @@
               "type": "string"
             }
           ]
+        },
+        "Refreshed": {
+          "description": "One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it\nwas committed here, its record's txId and the branch id it was written on.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+              "format": "unix-ms",
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId",
+            "branch"
+          ],
+          "type": "object"
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -76950,6 +77597,29 @@
             }
           ]
         },
+        "RefreshedRow": {
+          "description": "An asset the server refreshed on its own (its file changed on disk): when (Unix ms) and the\nrecord's txId, by `system:refresh` (`fin undo` does not reach it: it is not the person's).",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId"
+          ],
+          "type": "object"
+        },
         "SeenNotice": {
           "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
           "properties": {
@@ -77146,6 +77816,26 @@
           ]
         },
         "assetsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "autoRefreshed": {
+          "default": null,
+          "description": "The branch's automatic refreshes since the project opened on the server (6E Task 29).",
+          "items": {
+            "$ref": "#/$defs/RefreshedRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "autoRefreshedTotal": {
           "default": null,
           "format": "uint",
           "minimum": 0,

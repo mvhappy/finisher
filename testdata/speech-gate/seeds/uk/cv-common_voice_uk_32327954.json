@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_32327954",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Це","startMs":580,"endMs":730},
+    {"text":"ті,","startMs":730,"endMs":1160},
+    {"text":"що","startMs":1430,"endMs":1620},
+    {"text":"лікар","startMs":1620,"endMs":1970},
+    {"text":"ховав.","startMs":1970,"endMs":2610}
+  ]
+}

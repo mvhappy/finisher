@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_pt_32678471",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Quando","startMs":520,"endMs":800},
+    {"text":"ele","startMs":800,"endMs":960},
+    {"text":"vê,","startMs":960,"endMs":1570},
+    {"text":"nunca","startMs":1600,"endMs":1950},
+    {"text":"vem","startMs":1950,"endMs":2110},
+    {"text":"sozinho.","startMs":2110,"endMs":2730}
+  ]
+}

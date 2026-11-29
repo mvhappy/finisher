@@ -720,14 +720,75 @@ fn ids_exact(fx: &Fx, params: &RenderParams, out: &Path) {
     assert_eq!(n as u64, range(&fx.p, params.from, params.to).frames);
 }
 
+/// 6E Task 35 (owner decision 2026-11-28): the level an H.264 export's file signals is the one
+/// its stream fits, at least the template's `derived` one: the `avcC` record's
+/// `AVCLevelIndication`, its SPS's `level_idc` and every in-band SPS's all say the level the
+/// report names (High profile), and `LEVEL_RAISED {derived, written}` is among the warnings
+/// exactly when it is above `derived`. Answers the level written.
+#[cfg(any(windows, target_os = "macos"))]
+fn assert_level_written(row: &str, out: &Path, report: &ExportReport, derived: u8) -> u8 {
+    use fin_container::{CodecConfig, Demuxer};
+    let d = Demuxer::open(File::open(out).unwrap(), &Limits::default()).unwrap();
+    let v = d.video().unwrap();
+    let CodecConfig::Avc { avcc } = &v.config else {
+        panic!("{row}: not an avcC record");
+    };
+    // ISO/IEC 14496-15 5.3.3.1: the first SPS's 16-bit length at 6, its NAL unit at 8 (header,
+    // profile_idc, constraint flags, level_idc).
+    assert!(avcc.len() > 11 && avcc[5] & 0x1f >= 1, "{row}: {avcc:02x?}");
+    assert_eq!(
+        avcc[8] & 0x1f,
+        7,
+        "{row}: the first parameter set is an SPS"
+    );
+    let written = report.video.level.map(|l| l.idc).expect("an H.264 level");
+    assert_eq!(
+        (avcc[1], avcc[3], avcc[11]),
+        (100, written, written),
+        "{row}"
+    );
+    assert!(
+        written >= derived,
+        "{row}: {written} below the derived {derived}"
+    );
+    let bytes = std::fs::read(out).unwrap();
+    let length = usize::from(avcc[4] & 3) + 1;
+    let mut in_band = 0;
+    for i in 0..v.sample_count() {
+        let s = v.sample(i).unwrap();
+        let data = &bytes[s.offset as usize..(s.offset + u64::from(s.size)) as usize];
+        for (_, level) in fin_codecs::fit::sps_levels(data, length).unwrap() {
+            assert_eq!(level, written, "{row}: an in-band SPS in sample {i}");
+            in_band += 1;
+        }
+    }
+    let raised: Vec<_> = (report.warnings.iter())
+        .filter(|w| w.code == "LEVEL_RAISED")
+        .collect();
+    let name = |idc: u8| format!("{}.{}", idc / 10, idc % 10);
+    if written > derived {
+        assert_eq!(raised.len(), 1, "{row}: {:?}", report.warnings);
+        let d = &raised[0].details;
+        assert_eq!(
+            (d["derived"].as_str(), d["written"].as_str()),
+            (Some(name(derived).as_str()), Some(name(written).as_str())),
+            "{row}"
+        );
+    } else {
+        assert!(raised.is_empty(), "{row}: {raised:?}");
+    }
+    eprintln!("{row}: level {written} written (derived {derived}), {in_band} in-band SPSs");
+    written
+}
+
 /// Windows 11 (6E Tasks 21 and 33): H.264 exports through Microsoft's H.264 encoder MFT
 /// (`mf-ms`, class `os`, software) unless a hardware MFT passed this machine's quality check (OD4):
 /// the GPU vendor's (`mf-hw`, class `gpu`). Microsoft's AVC DX12 encoder (`mf-dx12`, class
-/// `gpu`) is checked too but held back from exports (`choose::EXPORT_HELD_BACK`).
-/// Each is decoded back by Media Foundation for T5, and signals the level the export derives.
+/// `gpu`) is checked too and, since 6E Task 35, exports once qualified. Each is decoded back by
+/// Media Foundation for T5, and signals the level its stream fits, at least the derived one
+/// ([`assert_level_written`]).
 #[cfg(windows)]
 mod windows_h264 {
-    use fin_container::{CodecConfig, Demuxer};
     use fin_media::VideoCodec;
     use fin_media::backend::VendorClass;
     use fin_media::export::choose::{self, CapsView, Os};
@@ -792,23 +853,9 @@ mod windows_h264 {
         assert_encoder(row, report, "mf-ms");
     }
 
-    /// The export's `avcC` level and its SPS's (`level_idc`), and the level the report names.
-    fn assert_level(row: &str, out: &Path, report: &ExportReport, idc: u8) {
-        let d = Demuxer::open(File::open(out).unwrap(), &Limits::default()).unwrap();
-        let CodecConfig::Avc { avcc } = &d.video().unwrap().config else {
-            panic!("{row}: not an avcC record");
-        };
-        assert_eq!(
-            avcc[8] & 0x1f,
-            7,
-            "{row}: the first parameter set is an SPS"
-        );
-        assert_eq!(
-            (avcc[1], avcc[3], avcc[11]),
-            (100, idc, idc),
-            "{row}: High at level {idc}"
-        );
-        assert_eq!(report.video.level.map(|l| l.idc), Some(idc), "{row}");
+    /// The levels the export's file signals ([`super::assert_level_written`]).
+    fn assert_level(row: &str, out: &Path, report: &ExportReport, derived: u8) {
+        super::assert_level_written(row, out, report, derived);
     }
 
     /// `p`'s encoder plan as `prepare` makes it from `caps` (the chooser's qualified and software
@@ -969,28 +1016,21 @@ mod windows_h264 {
         );
     }
 
-    /// 6E Task 33: Microsoft's AVC DX12 encoder, qualified here (the vendor's MFT left
-    /// unchecked), is held back from exports until the owner rules on the level
-    /// (`choose::EXPORT_HELD_BACK`): the social export takes Microsoft's software MFT, which
-    /// passes T5 and signals the level it derives.
+    /// 6E Task 35 (replaces Task 33's `t5_h264_dx12_held_back_social`): Microsoft's AVC DX12
+    /// encoder, qualified here (the vendor's MFT left unchecked), is an export encoder again:
+    /// the social export takes it, passes T5 with exact ids, and signals the level its stream
+    /// fits, at least the 4.0 it derives (its first IDR on grain fits 4.1, measured in Task 33),
+    /// with `LEVEL_RAISED` when above.
     #[test]
-    fn t5_h264_dx12_held_back_social() {
-        let row = "h264_dx12_held_back_social";
-        if !h264_or_skip(row) {
-            return;
-        }
-        let Some(caps) = checked_keeping("mf-dx12") else {
-            return;
-        };
-        let fx = two_cuts();
-        let params = planned(params(&fx.p, "social-9x16-1080p", q("0"), q("4")), &caps);
-        assert!(params.qualified.is_empty(), "{:?}", params.qualified);
-        let (job, report) = render(&fx.p, &params);
-        assert_ms_mft(row, &report);
-        let out = job.out().join("export.mp4");
-        t5(row, &fx, &params, &out, &report);
-        ids_exact(&fx, &params, &out);
-        assert_level(row, &out, &report, 40);
+    fn t5_h264_dx12_social() {
+        t5_hardware(
+            "h264_dx12_social",
+            "mf-dx12",
+            "social-9x16-1080p",
+            "0",
+            "4",
+            40,
+        );
     }
 
     /// 6E Task 33: with no hardware MFT qualified (unchecked, or a failed check) the export takes
@@ -1063,13 +1103,15 @@ mod windows_h264 {
         }
     }
 
-    /// 6E Task 33 (the judge's ruling of 2026-11-28): a social export (High 4.0) of a second of
-    /// heavy grain (±48, kept by a CRF 8 source) through Microsoft's MFT is a stream that breaks
-    /// 4.0's reference decoder, so it never reports level 4.0: with the interim rule it fails
-    /// `ENCODE_FAILED {reason: level}` naming 4.0, and no export file is left.
+    /// 6E Task 35 (owner decision 2026-11-28; replaces Task 33's
+    /// `heavy_grain_social_export_never_claims_its_level`): a social export (High 4.0) of a
+    /// second of heavy grain (±48, kept by a CRF 8 source) through Microsoft's MFT breaks 4.0's
+    /// reference decoder, so it either signals the level its stream fits (above 4.0, at most
+    /// 5.1, with `LEVEL_RAISED`) or, past 5.1, fails `ENCODE_FAILED {reason: level, fits: null}`
+    /// and leaves no file. Never 4.0.
     #[test]
-    fn heavy_grain_social_export_never_claims_its_level() {
-        if !h264_or_skip("heavy_grain_social_export_never_claims_its_level") {
+    fn heavy_grain_social_export_signals_the_level_it_fits() {
+        if !h264_or_skip("heavy_grain_social_export_signals_the_level_it_fits") {
             return;
         }
         let (_dir, root) = dir();
@@ -1086,19 +1128,26 @@ mod windows_h264 {
         );
         let params = params(&p, "social-9x16-1080p", q("0"), q("1"));
         let job = crate::render_support::job(&p);
-        let e = crate::render_support::run(&job, &params).error().clone();
-        eprintln!("heavy grain social export: {} {}", e.code, e.details);
-        assert_eq!(
-            (e.code.as_str(), &e.details["reason"], &e.details["level"]),
-            ("ENCODE_FAILED", &"level".into(), &"4.0".into()),
-            "{e:?}"
-        );
-        let fix = e.details["fix"].as_str().unwrap_or("");
-        assert!(fix.contains("av1-web"), "{e:?}");
-        assert!(
-            !job.out().join("export.mp4").exists(),
-            "no file claiming 4.0"
-        );
+        let out = job.out().join("export.mp4");
+        match &crate::render_support::run(&job, &params).end {
+            crate::support::End::Result(v) => {
+                let r: fin_media::jobs::render::RenderResult =
+                    serde_json::from_value(v.clone()).unwrap();
+                let written = super::assert_level_written("heavy_grain", &out, &r.report, 40);
+                assert!((41..=51).contains(&written), "{written}");
+            }
+            crate::support::End::Error(e) => {
+                eprintln!("heavy grain social export: {} {}", e.code, e.details);
+                assert_eq!(
+                    (e.code.as_str(), &e.details["reason"], &e.details["fits"]),
+                    ("ENCODE_FAILED", &"level".into(), &serde_json::Value::Null),
+                    "{e:?}"
+                );
+                assert_eq!(e.details["ceiling"], "5.1", "{e:?}");
+                assert!(!out.exists(), "no file past 5.1");
+            }
+            e => panic!("{e:?}"),
+        }
     }
 
     /// 6E Task 33 (replaces Task 21's `hardware_mft_never_chosen_for_export`): this machine has
@@ -1206,10 +1255,12 @@ mod macos_h264 {
     }
 
     /// The `avcC` record and its SPS carry High profile (100) at the level the export derived
-    /// and reported: 4.0 for `social-9x16-1080p` (1080 × 1920 at 30 fps and 12 Mb/s: 8,160
-    /// macroblocks within 4.0's MaxFS 8,192 and 244,800 a second within its MaxMBPS 245,760),
-    /// 5.1 for `master-16x9-2160p` (32,400 macroblocks: past 5.0's MaxFS 22,080, within 5.1's
-    /// 36,864; 972,000 a second within 983,040). The numbers are Table A-1's, written out here.
+    /// and reported, or above it when its stream needs more (6E Task 35: the level it fits,
+    /// with `LEVEL_RAISED`, [`super::assert_level_written`]): 4.0 derived for
+    /// `social-9x16-1080p` (1080 × 1920 at 30 fps and 12 Mb/s: 8,160 macroblocks within 4.0's
+    /// MaxFS 8,192 and 244,800 a second within its MaxMBPS 245,760), 5.1 for `master-16x9-2160p`
+    /// (32,400 macroblocks: past 5.0's MaxFS 22,080, within 5.1's 36,864; 972,000 a second
+    /// within 983,040). The numbers are Table A-1's, written out here.
     #[test]
     fn h264_level_signalled() {
         if !h264_or_skip("h264_level_signalled") {
@@ -1220,10 +1271,15 @@ mod macos_h264 {
             let params = qualified(params(&fx.p, template, q("0"), q("1")));
             let (job, report) = render(&fx.p, &params);
             assert_videotoolbox(template, &report);
-            assert_eq!(report.video.level.map(|l| l.idc), Some(idc), "{template}");
-            let (record, sps) = avcc_levels(&job.out().join("export.mp4"));
-            assert_eq!(record, (100, idc), "{template}: avcC profile and level");
-            assert_eq!(sps, (100, idc), "{template}: the SPS's profile and level");
+            let out = job.out().join("export.mp4");
+            let written = super::assert_level_written(template, &out, &report, idc);
+            let (record, sps) = avcc_levels(&out);
+            assert_eq!(record, (100, written), "{template}: avcC profile and level");
+            assert_eq!(
+                sps,
+                (100, written),
+                "{template}: the SPS's profile and level"
+            );
         }
     }
 }

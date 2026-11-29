@@ -29,8 +29,9 @@ use crate::{MAX_MASK_PIXELS, MAX_RASTER_PIXELS, MAX_RASTER_SIDE};
 /// outlines, still holds them to 1/16 px, and every pixel position fits an `i32`.
 pub(crate) const MAX_COORD: f64 = 524_288.0;
 
-/// `MEDIA_LIMIT {limit: captionRaster, value}` (spec §17): `value` is the pixels asked for.
-pub(crate) fn too_large(what: &str, width: f64, height: f64) -> CoreError {
+/// `MEDIA_LIMIT {limit: captionRaster, value}` (spec §17): `value` is the pixels asked for,
+/// `maxPixels` the raster limit that applied.
+pub(crate) fn too_large(what: &str, width: f64, height: f64, max_pixels: u64) -> CoreError {
     let value = width * height;
     CoreError::new(
         "MEDIA_LIMIT",
@@ -43,7 +44,7 @@ pub(crate) fn too_large(what: &str, width: f64, height: f64) -> CoreError {
         "width": width,
         "height": height,
         "maxSide": MAX_RASTER_SIDE,
-        "maxPixels": MAX_RASTER_PIXELS,
+        "maxPixels": max_pixels,
     }))
     .with_fix("lower the caption's size, stroke, padding or the output scale")
 }
@@ -57,8 +58,10 @@ fn out_of_range(what: &str) -> CoreError {
 }
 
 /// The pixel boxes of the masks a raster will render, in output px.
-#[derive(Default)]
 pub(crate) struct Plan {
+    /// The rasters' pixel limit ([`MAX_RASTER_PIXELS`] unless a caller asks for less,
+    /// [`crate::raster_within`]); the masks' bytes are bounded by 4 × it.
+    max_pixels: u64,
     union: Option<[f64; 4]>,
     pixels: f64,
     /// The pixels of the rasters planned before the current one (a block's word quads are
@@ -71,7 +74,26 @@ pub(crate) struct Plan {
     pub(crate) boxes: Vec<[f64; 4]>,
 }
 
+impl Default for Plan {
+    fn default() -> Plan {
+        Plan::within(MAX_RASTER_PIXELS)
+    }
+}
+
 impl Plan {
+    /// An empty plan whose rasters hold at most `max_pixels` (at most [`MAX_RASTER_PIXELS`])
+    /// and whose masks at most 4 × that many bytes ([`MAX_MASK_PIXELS`] at the default).
+    pub(crate) fn within(max_pixels: u64) -> Plan {
+        Plan {
+            max_pixels: max_pixels.min(MAX_RASTER_PIXELS),
+            union: None,
+            pixels: 0.0,
+            rasters: 0.0,
+            #[cfg(test)]
+            boxes: Vec::new(),
+        }
+    }
+
     /// Plans a mask over `[x0, x1) × [y0, y1)` output px (snapped out to whole pixels):
     /// `MEDIA_LIMIT` past a side or the pixel bounds (non-finite included), `INVALID_RANGE`
     /// past [`MAX_COORD`].
@@ -96,23 +118,24 @@ impl Plan {
     ) -> Result<(), CoreError> {
         let (l, t, r, b) = (x0.floor(), y0.floor(), x1.ceil(), y1.ceil());
         let (w, h) = (r - l, b - t);
-        check(what, w, h)?;
+        check(what, w, h, self.max_pixels)?;
         if [l, t, r, b].iter().any(|v| v.abs() > MAX_COORD) {
             return Err(out_of_range(what));
         }
         #[cfg(test)]
         self.boxes.push([l, t, r, b]);
         self.pixels += w * h * bytes;
-        if self.pixels > MAX_MASK_PIXELS as f64 {
-            return Err(too_large("masks", self.pixels, 1.0));
+        let masks = MAX_MASK_PIXELS / MAX_RASTER_PIXELS * self.max_pixels;
+        if self.pixels > masks as f64 {
+            return Err(too_large("masks", self.pixels, 1.0, self.max_pixels));
         }
         let u = self.union.get_or_insert([l, t, r, b]);
         *u = [u[0].min(l), u[1].min(t), u[2].max(r), u[3].max(b)];
         let [ul, ut, ur, ub] = *u;
-        check("raster", ur - ul, ub - ut)?;
+        check("raster", ur - ul, ub - ut, self.max_pixels)?;
         let all = self.rasters + (ur - ul) * (ub - ut);
-        if all > MAX_RASTER_PIXELS as f64 {
-            return Err(too_large("rasters", all, 1.0));
+        if all > self.max_pixels as f64 {
+            return Err(too_large("rasters", all, 1.0, self.max_pixels));
         }
         Ok(())
     }
@@ -126,19 +149,19 @@ impl Plan {
     }
 }
 
-/// Refuses a `width × height` px extent past [`MAX_RASTER_SIDE`] or [`MAX_RASTER_PIXELS`]
-/// (non-finite included).
-pub(crate) fn check(what: &str, width: f64, height: f64) -> Result<(), CoreError> {
+/// Refuses a `width × height` px extent past [`MAX_RASTER_SIDE`] or `max_pixels` (a plan's
+/// limit, at most [`MAX_RASTER_PIXELS`]; non-finite included), naming that limit.
+pub(crate) fn check(what: &str, width: f64, height: f64, max_pixels: u64) -> Result<(), CoreError> {
     let side = f64::from(MAX_RASTER_SIDE);
     let fits = width.is_finite()
         && height.is_finite()
         && width <= side
         && height <= side
-        && width * height <= MAX_RASTER_PIXELS as f64;
+        && width * height <= max_pixels as f64;
     if fits {
         Ok(())
     } else {
-        Err(too_large(what, width, height))
+        Err(too_large(what, width, height, max_pixels))
     }
 }
 
@@ -173,5 +196,66 @@ mod tests {
         p.next_raster();
         let e = p.add("quad", 0.0, 0.0, 2048.0, 2048.0).unwrap_err();
         assert_eq!(e.details["what"], "rasters");
+    }
+
+    #[test]
+    fn a_lower_limit_refuses_sooner() {
+        // 4 Mi px fits the default; a 1 Mi px plan refuses it, as a mask, as rasters and as
+        // masks' bytes.
+        Plan::default()
+            .add("block", 0.0, 0.0, 2048.0, 2048.0)
+            .unwrap();
+        let mut p = Plan::within(1024 * 1024);
+        let e = p.add("block", 0.0, 0.0, 2048.0, 2048.0).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["what"], &e.details["maxPixels"]),
+            ("MEDIA_LIMIT", &json!("block"), &json!(1024 * 1024))
+        );
+        let mut p = Plan::within(1024 * 1024);
+        p.add("block", 0.0, 0.0, 1024.0, 1024.0).unwrap();
+        p.next_raster();
+        let e = p.add("quad", 0.0, 0.0, 1.0, 1.0).unwrap_err();
+        assert_eq!(
+            (e.code.as_str(), &e.details["what"], &e.details["maxPixels"]),
+            ("MEDIA_LIMIT", &json!("rasters"), &json!(1024 * 1024))
+        );
+        let mut p = Plan::within(1024 * 1024);
+        for _ in 0..4 {
+            p.add("glyph", 0.0, 0.0, 1024.0, 1024.0).unwrap();
+        }
+        let e = p.add("glyph", 0.0, 0.0, 1.0, 1.0).unwrap_err();
+        assert_eq!(e.details["what"], "masks");
+        // Never more than the default.
+        assert_eq!(Plan::within(u64::MAX).max_pixels, MAX_RASTER_PIXELS);
+    }
+
+    #[test]
+    fn a_refusal_names_the_limit_that_applied() {
+        // Under the browser's 4 Mi px plan, a mask past 4 Mi px (even past the default 8 Mi)
+        // and a union past 4 Mi px are refused naming 4 Mi, not the default.
+        let four = 4 * 1024 * 1024;
+        let refused = |e: CoreError| {
+            (
+                e.code,
+                e.details["what"].clone(),
+                e.details["maxPixels"].clone(),
+            )
+        };
+        for side in [2049.0, 3000.0] {
+            let e = Plan::within(four)
+                .add("glyph", 0.0, 0.0, side, 2048.0)
+                .unwrap_err();
+            assert_eq!(
+                refused(e),
+                ("MEDIA_LIMIT".into(), json!("glyph"), json!(four))
+            );
+        }
+        let mut p = Plan::within(four);
+        p.add("glyph", 0.0, 0.0, 10.0, 10.0).unwrap();
+        let e = p.add("glyph", 3990.0, 2990.0, 4000.0, 3000.0).unwrap_err();
+        assert_eq!(
+            refused(e),
+            ("MEDIA_LIMIT".into(), json!("raster"), json!(four))
+        );
     }
 }

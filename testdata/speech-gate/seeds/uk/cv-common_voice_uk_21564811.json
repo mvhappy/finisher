@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_21564811",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Також","startMs":1010,"endMs":1440},
+    {"text":"хотілось","startMs":1440,"endMs":1890},
+    {"text":"би","startMs":1890,"endMs":2040},
+    {"text":"почути","startMs":2040,"endMs":2500},
+    {"text":"відповідь.","startMs":2500,"endMs":3270}
+  ]
+}

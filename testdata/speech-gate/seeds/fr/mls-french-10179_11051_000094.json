@@ -1,0 +1,33 @@
+{
+  "clip": "mls-french-10179_11051_000094",
+  "source": "mfa-3.4.4/french_mfa-v3.0.0",
+  "words": [
+    {"text":"c'est","startMs":330,"endMs":620},
+    {"text":"ironique","startMs":620,"endMs":1070},
+    {"text":"et","startMs":1070,"endMs":1160},
+    {"text":"trop","startMs":1160,"endMs":1360},
+    {"text":"bref","startMs":1360,"endMs":1780},
+    {"text":"comme","startMs":2190,"endMs":2380},
+    {"text":"les","startMs":2380,"endMs":2490},
+    {"text":"peuples","startMs":2490,"endMs":2820},
+    {"text":"primitifs","startMs":2820,"endMs":3530},
+    {"text":"les","startMs":3750,"endMs":3960},
+    {"text":"enfants","startMs":3960,"endMs":4300},
+    {"text":"détestent","startMs":4300,"endMs":4830},
+    {"text":"l'esprit","startMs":4830,"endMs":5410},
+    {"text":"et","startMs":5640,"endMs":5790},
+    {"text":"adorent","startMs":5790,"endMs":6170},
+    {"text":"les","startMs":6170,"endMs":6310},
+    {"text":"détails","startMs":6310,"endMs":6810},
+    {"text":"amplifions","startMs":7360,"endMs":8090},
+    {"text":"avec","startMs":8090,"endMs":8350},
+    {"text":"simplicité","startMs":8350,"endMs":9160},
+    {"text":"et","startMs":9780,"endMs":9890},
+    {"text":"le","startMs":9890,"endMs":9990},
+    {"text":"lendemain","startMs":9990,"endMs":10570},
+    {"text":"il","startMs":10640,"endMs":10810},
+    {"text":"recommençait","startMs":10810,"endMs":11490},
+    {"text":"son","startMs":11490,"endMs":11710},
+    {"text":"conte","startMs":11710,"endMs":12180}
+  ]
+}

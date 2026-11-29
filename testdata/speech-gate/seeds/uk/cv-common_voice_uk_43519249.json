@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_43519249",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Маруся","startMs":740,"endMs":1120},
+    {"text":"задивилась","startMs":1120,"endMs":1790},
+    {"text":"на","startMs":1790,"endMs":1860},
+    {"text":"нього","startMs":1860,"endMs":2240},
+    {"text":"і","startMs":2320,"endMs":2380},
+    {"text":"слухала.","startMs":2380,"endMs":3090}
+  ]
+}

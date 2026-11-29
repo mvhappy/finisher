@@ -368,6 +368,71 @@ impl<W: Read + Write + Seek> Mp4Writer<W> {
         Ok(())
     }
 
+    /// Overwrites `bytes` at byte `at` of `track`'s written sample `sample` (decode order), in
+    /// its pending chunk or in the file (6E Task 35: an H.264 export's level written once its
+    /// stream is measured). Nothing else moves; not for fragmented output.
+    pub fn patch(
+        &mut self,
+        track: TrackRef,
+        sample: usize,
+        at: u32,
+        bytes: &[u8],
+    ) -> Result<(), CoreError> {
+        let refuse = |why: &str| {
+            invalid(
+                format!("a patch {why}"),
+                json!({ "track": track.0, "sample": sample, "at": at, "len": bytes.len() }),
+            )
+        };
+        let t = (self.tracks.get(track.0 as usize)).ok_or_else(|| refuse("of an unknown track"))?;
+        let s = t
+            .samples
+            .get(sample)
+            .ok_or_else(|| refuse("of an unwritten sample"))?;
+        if u64::from(at) + bytes.len() as u64 > u64::from(s.size) || self.fragmented() {
+            return Err(refuse("past its sample, or of fragmented output"));
+        }
+        let size = |r: std::ops::Range<usize>| -> u64 {
+            t.samples[r].iter().map(|s| u64::from(s.size)).sum()
+        };
+        let within = u64::from(at);
+        if sample >= t.pending_from {
+            let off = (size(t.pending_from..sample) + within) as usize;
+            let t = &mut self.tracks[track.0 as usize];
+            t.pending[off..off + bytes.len()].copy_from_slice(bytes);
+            return Ok(());
+        }
+        let mut first = 0usize;
+        let mut file_at = None;
+        for c in &t.chunks {
+            if sample < first + c.count as usize {
+                file_at = Some(c.offset + size(first..sample) + within);
+                break;
+            }
+            first += c.count as usize;
+        }
+        let file_at = file_at.ok_or_else(|| refuse("of a sample in no chunk"))?;
+        self.seek(file_at)?;
+        self.w.write_all(bytes).map_err(|e| io(&e))?;
+        self.seek(self.pos)
+    }
+
+    /// Replaces `track`'s codec configuration, which the `moov` is written with at
+    /// [`Self::finish`] (6E Task 35: the `avcC` record of the level written).
+    pub fn replace_config(
+        &mut self,
+        track: TrackRef,
+        config: CodecConfig,
+    ) -> Result<(), CoreError> {
+        let t = (self.tracks.get_mut(track.0 as usize))
+            .ok_or_else(|| invalid("unknown track", json!({ "track": track.0 })))?;
+        match &mut t.kind {
+            TrackKind::Video(v) => v.config = config,
+            TrackKind::Audio(a) => a.config = config,
+        }
+        Ok(())
+    }
+
     /// Writes track `i`'s pending chunk.
     fn flush(&mut self, i: usize) -> Result<(), CoreError> {
         let t = &mut self.tracks[i];

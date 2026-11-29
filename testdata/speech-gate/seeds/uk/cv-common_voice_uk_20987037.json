@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_20987037",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"У","startMs":590,"endMs":700},
+    {"text":"Стамбулі","startMs":700,"endMs":1280},
+    {"text":"таємниче","startMs":1280,"endMs":1890},
+    {"text":"зник","startMs":1890,"endMs":2160},
+    {"text":"саудівський","startMs":2160,"endMs":2870},
+    {"text":"журналіст.","startMs":2870,"endMs":3660}
+  ]
+}

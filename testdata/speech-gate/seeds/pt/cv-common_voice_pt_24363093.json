@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_pt_24363093",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Lucas","startMs":760,"endMs":1430},
+    {"text":"se","startMs":1530,"endMs":1750},
+    {"text":"encontrou","startMs":1750,"endMs":2550},
+    {"text":"com","startMs":2710,"endMs":2820},
+    {"text":"José","startMs":2820,"endMs":3550},
+    {"text":"e","startMs":3610,"endMs":3770},
+    {"text":"João.","startMs":3770,"endMs":4390}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_26590729",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Можливо,","startMs":780,"endMs":1590},
+    {"text":"то","startMs":1940,"endMs":2060},
+    {"text":"щогли","startMs":2060,"endMs":2470},
+    {"text":"козацьких","startMs":2470,"endMs":3230},
+    {"text":"човнів?","startMs":3230,"endMs":3820}
+  ]
+}

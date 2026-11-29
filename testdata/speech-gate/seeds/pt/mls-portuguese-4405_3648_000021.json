@@ -1,0 +1,30 @@
+{
+  "clip": "mls-portuguese-4405_3648_000021",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"uma","startMs":470,"endMs":640},
+    {"text":"cocote","startMs":640,"endMs":1050},
+    {"text":"francesa","startMs":1050,"endMs":1800},
+    {"text":"cujo","startMs":2170,"endMs":2410},
+    {"text":"nome","startMs":2410,"endMs":2700},
+    {"text":"era","startMs":2700,"endMs":2810},
+    {"text":"muito","startMs":2810,"endMs":3170},
+    {"text":"conhecido","startMs":3170,"endMs":3740},
+    {"text":"nas","startMs":3740,"endMs":3940},
+    {"text":"rodas","startMs":3940,"endMs":4230},
+    {"text":"alegres","startMs":4230,"endMs":4870},
+    {"text":"e","startMs":5310,"endMs":5380},
+    {"text":"se","startMs":5380,"endMs":5510},
+    {"text":"prestava","startMs":5510,"endMs":5990},
+    {"text":"aos","startMs":5990,"endMs":6100},
+    {"text":"trocadilhos","startMs":6100,"endMs":6640},
+    {"text":"mais","startMs":6640,"endMs":6930},
+    {"text":"interessantes","startMs":6930,"endMs":7730},
+    {"text":"quer","startMs":8140,"endMs":8310},
+    {"text":"em","startMs":8310,"endMs":8390},
+    {"text":"francês","startMs":8390,"endMs":9110},
+    {"text":"quer","startMs":9390,"endMs":9560},
+    {"text":"em","startMs":9560,"endMs":9640},
+    {"text":"português","startMs":9640,"endMs":10300}
+  ]
+}

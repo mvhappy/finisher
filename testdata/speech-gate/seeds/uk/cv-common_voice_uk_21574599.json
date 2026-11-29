@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_21574599",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Що","startMs":910,"endMs":1240},
+    {"text":"кому","startMs":1240,"endMs":1490},
+    {"text":"смакує,","startMs":1490,"endMs":2170},
+    {"text":"най","startMs":2450,"endMs":3030},
+    {"text":"здоров","startMs":3030,"endMs":3540},
+    {"text":"пакує!","startMs":3540,"endMs":4070}
+  ]
+}

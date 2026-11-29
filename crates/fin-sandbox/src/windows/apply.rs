@@ -115,10 +115,10 @@ impl Container {
 }
 
 /// A `PROC_THREAD_ATTRIBUTE_LIST`; the values it points to must outlive its use.
-struct AttrList(Vec<usize>);
+pub(crate) struct AttrList(Vec<usize>);
 
 impl AttrList {
-    fn new(count: u32) -> io::Result<AttrList> {
+    pub(crate) fn new(count: u32) -> io::Result<AttrList> {
         let mut size = 0usize;
         // SAFETY: a size query.
         unsafe { InitializeProcThreadAttributeList(null_mut(), count, 0, &mut size) };
@@ -130,11 +130,16 @@ impl AttrList {
         Ok(AttrList(buf))
     }
 
-    fn ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+    pub(crate) fn ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
         self.0.as_mut_ptr().cast()
     }
 
-    fn set(&mut self, attribute: usize, value: *const c_void, len: usize) -> io::Result<()> {
+    pub(crate) fn set(
+        &mut self,
+        attribute: usize,
+        value: *const c_void,
+        len: usize,
+    ) -> io::Result<()> {
         let list = self.ptr();
         // SAFETY: an initialised list with room; `value` is `len` bytes and outlives the list.
         check(unsafe {
@@ -233,7 +238,7 @@ pub fn env_block(env: &[(OsString, OsString)]) -> io::Result<Vec<u16>> {
 }
 
 /// This process's standard handles, made inheritable (for the handle list), without repeats.
-fn std_handles() -> io::Result<([HANDLE; 3], Vec<HANDLE>)> {
+pub(crate) fn std_handles() -> io::Result<([HANDLE; 3], Vec<HANDLE>)> {
     let mut std = [null_mut(); 3];
     let mut list = Vec::new();
     for (i, id) in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]

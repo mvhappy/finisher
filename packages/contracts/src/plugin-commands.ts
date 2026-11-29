@@ -42,6 +42,10 @@ export const PluginCommandRunPayload = Schema.Struct({
  * generation now, else the head it sees, and no generation.
  */
 export const PLUGIN_COMMAND_SEEN_GENERATION_CAPABILITY = "plugin.command.seenGeneration" as const;
+// The answer (`PluginCommandRunResult`, 8J Task 3, spec fc §6.3 M2, M3): a person's `data` as the
+// plugin returned it; an agent caller's (`agent`, `mcp`, or any caller from an agent's process)
+// path-scrubbed, and over 16 KiB of scrubbed JSON `{spilled: {file, bytes}}` (a file in its
+// session's workspace) or `{truncated: true, bytes}` in place of `data`. At most 1 MiB for all.
 export { PluginCommandRunSuccess } from "./rpc-results.ts";
 export type PluginCommandRunReply = PluginCommandRunResult;
 

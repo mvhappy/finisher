@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_uk_21361371",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"У","startMs":930,"endMs":1040},
+    {"text":"Гарварді,","startMs":1040,"endMs":1580},
+    {"text":"однак,","startMs":1580,"endMs":2110},
+    {"text":"пристосування","startMs":2320,"endMs":2970},
+    {"text":"до","startMs":2970,"endMs":3100},
+    {"text":"кінця","startMs":3100,"endMs":3420},
+    {"text":"позолоченого","startMs":3420,"endMs":4190},
+    {"text":"віку,","startMs":4190,"endMs":4670},
+    {"text":"віку","startMs":4980,"endMs":5190},
+    {"text":"шампанського,","startMs":5190,"endMs":6060},
+    {"text":"виявилось","startMs":6490,"endMs":7100},
+    {"text":"особливо","startMs":7100,"endMs":7540},
+    {"text":"болісним.","startMs":7540,"endMs":8130}
+  ]
+}

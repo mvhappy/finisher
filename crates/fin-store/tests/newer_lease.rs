@@ -30,10 +30,16 @@ fn dot_files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+/// Each file's path below `.finisher/`, `/`-separated on every OS (#861: `\\` on Windows).
 fn names(files: &BTreeMap<PathBuf, Vec<u8>>) -> Vec<String> {
     files
         .keys()
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(|p| {
+            p.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
         .collect()
 }
 

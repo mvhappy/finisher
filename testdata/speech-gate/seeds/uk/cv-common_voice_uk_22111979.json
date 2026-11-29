@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_22111979",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Вважає","startMs":650,"endMs":1200},
+    {"text":"їх","startMs":1200,"endMs":1460},
+    {"text":"своєю","startMs":1460,"endMs":1840},
+    {"text":"власністю,","startMs":1840,"endMs":2450},
+    {"text":"хоч","startMs":2480,"endMs":2760},
+    {"text":"насправді","startMs":2760,"endMs":3410},
+    {"text":"орендує","startMs":3410,"endMs":3840},
+    {"text":"лише","startMs":3840,"endMs":4180},
+    {"text":"мисливські","startMs":4420,"endMs":4920},
+    {"text":"угіддя.","startMs":4920,"endMs":5500}
+  ]
+}
