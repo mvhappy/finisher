@@ -350,6 +350,7 @@ export interface ErrorDetails {
   };
   LEASE_LOST: LeaseLost;
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefused;
+  LEVEL_RAISED: LevelRaised;
   LIBRARY_BATCH_INVALID: LibraryBatchInvalid;
   LIBRARY_BATCH_REFUSED: {
     [k: string]: unknown;
@@ -4069,6 +4070,24 @@ export interface LeaseTakeoverRefused {
   job?: string | null;
   projectId?: string | null;
   reason: string;
+}
+/**
+ * `LEVEL_RAISED` (a warning, 6E Task 35, owner decision 2026-11-28): the export's H.264 stream
+ * did not fit the level its template `derived` (`fin_media::export::fit::h264_level`), so the
+ * mux measured it and `written` the smallest level it fits (at most 5.1) into its `avcC` record
+ * and every SPS; `limit` is the derived level's limit it broke first: `hrd` (its reference
+ * decoder) or `minCr` (an access unit past its compression ratio). Levels as `4.1`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LevelRaised".
+ */
+export interface LevelRaised {
+  asset?: string | null;
+  derived: string;
+  fix?: string | null;
+  job?: string | null;
+  limit: string;
+  written: string;
 }
 /**
  * `LIBRARY_BATCH_INVALID`: why the scan batch file is refused (`reason`), with the entry's `row`, the file's `line` and the schema problem `at`, or its `bytes`.
@@ -10426,6 +10445,15 @@ export const LeaseTakeoverRefusedSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const leaseTakeoverRefusedMatches: Same<typeof LeaseTakeoverRefusedSchema.Type, LeaseTakeoverRefused> = true;
+export const LevelRaisedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  derived: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.String,
+  written: Schema.String,
+});
+export const levelRaisedMatches: Same<typeof LevelRaisedSchema.Type, LevelRaised> = true;
 export const LibraryBatchInvalidSchema = Schema.Struct({
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -12987,6 +13015,7 @@ export const ERROR_DETAILS_SCHEMA = {
   LAYER_UNAVAILABLE: LayerUnavailableSchema,
   LEASE_LOST: LeaseLostSchema,
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefusedSchema,
+  LEVEL_RAISED: LevelRaisedSchema,
   LIBRARY_BATCH_INVALID: LibraryBatchInvalidSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LIBRARY_METADATA_ONLY: LibraryMetadataOnlySchema,

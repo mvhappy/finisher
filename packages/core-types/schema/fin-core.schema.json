@@ -7541,7 +7541,7 @@
           "$ref": "#/$defs/ReportVideo"
         },
         "warnings": {
-          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,\n`SOURCE_OUT_OF_RANGE`, …",
+          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,\n`SOURCE_OUT_OF_RANGE`, …",
           "items": {
             "$ref": "#/$defs/CoreError"
           },
@@ -24670,7 +24670,7 @@
           "type": "boolean"
         },
         "level": {
-          "description": "H.264 only: `level_idc` (10 × the level: 42 is 4.2).",
+          "description": "H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest\nits measured stream fits and at least the template's derived one (6E Task 35;\n`LEVEL_RAISED` among the warnings when above it).",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,

@@ -16,9 +16,12 @@
 //!   `cpbBrVclFactor` units, Table A-2: 1250 for High, 1000 for Main and Baseline;
 //!   `fin_media::export::fit`), the smallest level at or above it whose decoder admits the
 //!   stream, and the stream's worst second.
-//! - [`Measure`] (`measure.rs`): an export's stream checked against the level its own record
-//!   signals as the mux writes it, sample by sample through [`Hrd`] and [`MinCr`], so an export
-//!   past its level stops at the access unit that breaks it.
+//! - [`Measure`] (`measure.rs`): an export's stream measured as the mux writes it, sample by
+//!   sample through each level's [`Hrd`] and [`MinCr`] from the one its own record signals up to
+//!   5.1, keeping the smallest level it fits (6E Task 35, owner decision 2026-11-28); an export
+//!   past every one stops at the access unit that breaks the last.
+//! - `resignal.rs`: where the level is written ([`sps_levels`], [`avcc_at_level`]), so the
+//!   export's file signals the level its stream fits.
 //!
 //! The pictures are frames: [`Measure`] refuses a stream whose SPS may code fields
 //! (`frame_mbs_only_flag` 0; `sps.rs`).
@@ -29,9 +32,11 @@ use fin_media::export::fit::{H264Level, h264_levels, min_cr_applies};
 use fin_media::jobs::Profile;
 
 mod measure;
+mod resignal;
 mod sps;
 
-pub use measure::{Measure, level_error, nal_bytes};
+pub use measure::{Measure, nal_bytes};
+pub use resignal::{SPS_LEVEL_AT, Unpatchable, avcc_at_level, sps_levels};
 
 /// What a stream is, for its level's limits: its profile (Table A-2's `cpbBrVclFactor`: the
 /// units of MaxBR and MaxCPB), its frame in macroblocks, and the ticks a second of its decode

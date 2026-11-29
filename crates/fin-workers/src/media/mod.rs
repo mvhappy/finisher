@@ -118,6 +118,8 @@ mod proxy_source;
 mod render;
 mod render_audio;
 mod render_encode;
+mod render_encoders;
+mod render_level;
 mod render_pipeline;
 #[cfg(feature = "test-hooks")]
 mod render_probe;
