@@ -16,7 +16,7 @@ import type { JobEvent } from "./view.ts";
 import type { WarmWorkerInfo } from "./warm.ts";
 
 /** A refusal of `owner`'s job at submit, or none (`agent/job-policy.ts`): its kind, and the plugin host's `via` when the host submitted it. */
-export type JobAdmission = (owner: JobOwner, job: { readonly kind: string; readonly via?: JobVia }) => FinError | undefined;
+export type JobAdmission = (owner: JobOwner, job: { readonly kind: string; readonly via?: JobVia; readonly host?: unknown }) => FinError | undefined;
 
 export interface SubmitSpec {
   readonly kind: string;

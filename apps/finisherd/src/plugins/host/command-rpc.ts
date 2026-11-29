@@ -5,7 +5,8 @@ import { actsForAgent, type FinError, isAgentSession, type Principal, type Sessi
 import type { Cursor } from "../../agent/read-cursors.ts";
 import type { PluginCommandRunRequest } from "@finisher/core-types";
 import { Context, Effect } from "effect";
-import { chainOf } from "../../chain/chain.ts";
+import { chainOf, spendGrant } from "../../chain/chain.ts";
+import { authorizationIn } from "../../agent/egress-authorization.ts";
 import { authorOf, stampedAuthor } from "../../chain/policy.ts";
 import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
@@ -97,7 +98,9 @@ export function commandHandlers(d: CommandHandlerDeps) {
           const p = principalOf(options);
           const r = runner(options);
           if (r === undefined || p === undefined) return Effect.fail(unavailable());
-          return r.run(p, req, callerOf(options));
+          // The plugin the command rules decided on, and the chain's spend of the run's grant (8J Task 4 review).
+          const authorization = authorizationIn(options);
+          return r.run(p, req, callerOf(options), { ...(authorization === undefined ? {} : { authorization }), spend: () => spendGrant(options) });
         }),
       ),
   };

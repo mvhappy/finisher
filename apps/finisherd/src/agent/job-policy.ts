@@ -26,6 +26,7 @@ import { ANALYZE_KIND } from "../jobs/kinds/analyze.ts";
 import { COMMAND_KIND } from "../jobs/kinds/plugin.command.ts";
 import { HOOK_KIND } from "../jobs/kinds/plugin.hook.ts";
 import { commandsOf } from "./command-of.ts";
+import { egressAdmission } from "./egress-authorization.ts";
 
 /** The kinds a `plan` session's jobs may be (module docs). */
 export const PLAN_JOB_KINDS: ReadonlySet<string> = new Set([
@@ -59,9 +60,13 @@ function refusal(session: Session | undefined, kind: string): FinError | undefin
   return session?.mode === "plan" && !PLAN_JOB_KINDS.has(kind) ? modeForbids(session.mode, kind) : undefined;
 }
 
-/** [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every `agent` owner's job). */
+/**
+ * [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every `agent` owner's
+ * job): the mode's refusal, then an agent's plugin job without its egress check
+ * (`egress-authorization.ts` `egressAdmission`, 8J Task 4 review).
+ */
 export function agentJobPolicy(sessions: { get(id: string): Session | undefined }): JobAdmission {
-  return (owner, job) => (!isAgentSession(owner) || (job.via !== undefined && HOSTED_KINDS.has(job.kind)) ? undefined : refusal(sessions.get(owner.id), job.kind));
+  return (owner, job) => (!isAgentSession(owner) || (job.via !== undefined && HOSTED_KINDS.has(job.kind)) ? undefined : refusal(sessions.get(owner.id), job.kind)) ?? egressAdmission(owner, job);
 }
 
 /** The kind an RPC submits, when it names one: `media.render`'s, a `jobs.submit`'s `kind`. */

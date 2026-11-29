@@ -32,9 +32,15 @@
 // `plugin:?/analyze:<asked>` when none would serve (`rules-plugin-holds.ts`: it holds, and is never
 // remembered); a call that asks for no analysis has no plugin name. A remembered allow of one
 // plugin's analyzer therefore never lifts another plugin's (`default.plugin-egress`).
+// A `library.set` that names `stages` runs each analyzer stage it activates as the server's
+// (`library/pump.ts` submits their jobs as `system`): it is named
+// `plugin:<id>/stage:<analyzer>:lib:<library>` for each, first (`analysis/stage-name.ts`
+// `stagesOfCall`; 8J Task 4 review, finding 2), so the egress rule asks before the stages run, per
+// plugin and library.
 import { type FinRpcTag, PLUGIN_COMMAND_NAME } from "@finisher/contracts";
 import { idOf, REGISTRY, type Registry, type RegistryAlias, type RegistryMatch, resolveCommand } from "@finisher/contracts/registry";
 import { type AnalyzerOfCall, analyzerOfCall } from "../analysis/choose.ts";
+import { type StageOfCall, stagesOfCall } from "../analysis/stage-name.ts";
 import { globMatch } from "./glob.ts";
 import { UNRESOLVED_PLUGIN } from "./rules-plugin-holds.ts";
 
@@ -242,6 +248,12 @@ function analysisName(method: string, payload: unknown, analyzers: AnalyzerNamin
   return "plugin" in a ? `plugin:${a.plugin}/analyze:${a.analyzer}` : `${UNRESOLVED_PLUGIN}analyze:${a.unresolved}`;
 }
 
+/** How the server reads the plugin stages a call would run (`stagesOfCall`; tests: their own). */
+export type StageNaming = (method: string, payload: unknown) => readonly StageOfCall[] | undefined;
+
+/** `plugin:<id>/stage:<analyzer>:lib:<library>` of each plugin stage a `library.set` runs (module docs). */
+const stageNames = (method: string, payload: unknown, stages: StageNaming): string[] => (stages(method, payload) ?? []).map((s) => `plugin:${s.plugin}/stage:${s.analyzer}:lib:${s.library}`);
+
 /** Whether a `tx.commit` holds more than one op. */
 function severalOps(payload: unknown): boolean {
   const [ops] = valuesAt(payload, ["tx", "ops"]);
@@ -334,7 +346,7 @@ function resolvePlugin(name: string, plugins: PluginNames | undefined): NameReso
 }
 
 /** Names calls through `registry`, plugin commands through the host's record `plugins` when given, and analyses by `analyzers` (module docs). */
-export function commandNaming(registry: Registry, plugins?: PluginNames, analyzers: AnalyzerNaming = analyzerOfCall): CommandNaming {
+export function commandNaming(registry: Registry, plugins?: PluginNames, analyzers: AnalyzerNaming = analyzerOfCall, stages: StageNaming = stagesOfCall): CommandNaming {
   const BY_METHOD = byMethod(registry);
   /** A plugin command the host names, then the other spellings of its set (module docs). */
   const spellPlugin = (name: string): CommandCandidate[] => {
@@ -370,13 +382,14 @@ export function commandNaming(registry: Registry, plugins?: PluginNames, analyze
   const candidatesOf = (method: string, payload: unknown, trusted?: TrustedContext): CommandCandidate[] => {
     const plugin = method === "tx.commit" ? pluginCommand(trusted) : method === "plugin.command.run" ? ranCommand(payload) : undefined;
     const analysis = analysisName(method, payload, analyzers);
+    const staged = stageNames(method, payload, stages).map((spelling) => ({ spelling, via: "server" as const }));
     const all = [...(BY_METHOD.get(method) ?? []), ...(SERVER_NAMED[method] ?? [])];
     const candidates = all.filter((c) => c.conditions.every((cond) => holds(payload, cond)));
     const specific = candidates.filter((c) => c.conditions.length > 0).sort((a, b) => b.conditions.length - a.conditions.length);
     const plain = candidates.filter((c) => c.conditions.length === 0);
     const general = specific.length === 0 || (method === "tx.commit" && severalOps(payload)) ? plain : [];
     const named = [...specific, ...general].flatMap((c) => spell(c.name, SERVER_NAMED[method]?.includes(c) === true ? "server" : "current"));
-    const out = [...(plugin === undefined ? [] : spellPlugin(plugin)), ...(analysis === undefined ? [] : [{ spelling: analysis, via: "server" as const }]), ...named, { spelling: `rpc:${method}`, via: "rpc" as const }];
+    const out = [...(plugin === undefined ? [] : spellPlugin(plugin)), ...(analysis === undefined ? [] : [{ spelling: analysis, via: "server" as const }]), ...staged, ...named, { spelling: `rpc:${method}`, via: "rpc" as const }];
     const seen = new Set<string>();
     return out.filter((c) => {
       if (seen.has(c.spelling)) return false;

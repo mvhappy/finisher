@@ -58,7 +58,10 @@
 //   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold), `pluginHolds` (the plugin the
 //   call would run, from its per-plugin name: `rules-plugin-holds.ts`, 8J Task 4; a plugin that
 //   cannot be resolved holds, a call that runs no plugin code does not; a `plugin:?/…` name is
-//   never lifted by a remembered allow). **No source yet:** `costOver`
+//   never lifted by a remembered allow; each per-plugin name reads its own plugin; an ask of it
+//   is lifted only by a remembered allow bound to that plugin's egress now, `egressCovered`,
+//   agent 0022, 8J Task 4 review). The strictest outcome over a call's names names the highest
+//   layer's ask (a project ask of `analysis.run` over the default ask of the plugin's name). **No source yet:** `costOver`
 //   (no per-call cost estimate, #185, `rules-unknown-where.ts`): refused on write, and a read
 //   rule's holds, failing closed as an unknown size: a `deny` or `ask` applies to every call its
 //   other conditions hold for; an `allow` never fires (none decides; the gc lift skips it).
@@ -107,6 +110,8 @@ export interface Resolved {
   readonly costMicros?: number;
   /** The plugin the call would run (`where.pluginHolds`); absent: it runs none. */
   readonly plugin?: PluginReach;
+  /** Each per-plugin name's plugin (`pluginReachesOf`): a name's rules read its own (`RuleSet.evaluate`). */
+  readonly plugins?: ReadonlyMap<string, PluginReach>;
 }
 
 export const NOTHING_RESOLVED: Resolved = { branches: [], refs: new Map(), bytes: 0 };
@@ -130,6 +135,24 @@ export function holds(w: RuleWhere | undefined, session: Session | undefined, r:
 export interface RememberedScope {
   readonly projectId: string;
   readonly sessionId?: string;
+  /**
+   * The plugin egress it was approved for (`agent_remembered.egressBinding`, 8J Task 4 review):
+   * it lifts a `where.pluginHolds` ask only for that plugin while the plugin's egress
+   * (`PluginRecord.egress`) is within these tokens. Absent: it lifts no such ask.
+   */
+  readonly egress?: EgressBinding;
+}
+
+/** A remembered allow's approved plugin egress (`RememberedScope.egress`). */
+export interface EgressBinding {
+  readonly plugin: string;
+  readonly tokens: readonly string[];
+}
+
+/** Whether `binding` covers the plugin `reach` resolved to now (module docs; an unresolved plugin: never). */
+export function egressCovered(binding: EgressBinding | undefined, reach: PluginReach | undefined): boolean {
+  if (binding === undefined || reach?.kind !== "plugin" || reach.id !== binding.plugin) return false;
+  return reach.record.egress.every((t) => binding.tokens.includes(t));
 }
 
 /** What a remembered allow may lift in one call (module docs). */
@@ -221,13 +244,24 @@ export class RuleSet {
   evaluate(input: { readonly command: string; readonly spellings?: readonly string[]; readonly liftedBy?: string; readonly files?: FileTargets; readonly principal?: Principal; readonly session?: Session; readonly resolved: Resolved }): RuleOutcome {
     // A file tool's ask is lifted by its targets' resolved names alone, never by its text (a
     // link's spelling; review B-1 of 87d6dc149).
-    const covered = input.files !== undefined ? undefined : this.#covered(input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy], input.session);
+    const lifting = input.liftedBy === undefined ? [input.command] : [input.command, input.liftedBy];
+    const covered = input.files !== undefined ? undefined : this.#covered(lifting, input.session);
     const spellings = input.spellings ?? [input.command];
+    // This name's plugin (a call may name several: `Resolved.plugins`).
+    const own = input.resolved.plugins === undefined ? undefined : spellings.map((s) => input.resolved.plugins!.get(s)).find((r) => r !== undefined);
+    const resolved: Resolved = own === undefined ? input.resolved : { ...input.resolved, plugin: own };
+    // An egress ask is lifted only by allows approved for this plugin's egress now (module docs).
+    let egress: Set<string> | undefined;
+    const coveredFor = (rule: Rule): Set<string> | undefined => {
+      if (covered === undefined || rule.where?.pluginHolds === undefined) return covered;
+      return (egress ??= this.#covered(lifting, input.session, undefined, (scope) => egressCovered(scope.egress, resolved.plugin)));
+    };
     let [ask, lifted]: (Rule | undefined)[] = [];
     for (const rule of this.rules) {
-      if (!spellings.some((s) => decides(rule, s)) || !holds(rule.where, input.session, input.resolved)) continue;
+      if (!spellings.some((s) => decides(rule, s)) || !holds(rule.where, input.session, resolved)) continue;
       if (rule.effect === "deny") return { effect: "deny", rule, layer: rule.layer };
-      if (ask === undefined && (covered === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, covered))) lifted ??= rule;
+      const by = coveredFor(rule);
+      if (ask === undefined && (by === undefined ? this.#filesLift(rule, input.files!, input.session) : this.#lifted(rule, by))) lifted ??= rule;
       else ask ??= rule;
     }
     return ask === undefined ? { effect: "allow", ...(lifted === undefined ? {} : { lifted }) } : { effect: "ask", rule: ask, layer: ask.layer };
@@ -246,9 +280,10 @@ export class RuleSet {
    * one). A name is a command's current name or no registry spelling; the allow's own spelling
    * is resolved first (module docs: a live alias stands for its command, a retired one for none).
    */
-  #covered(names: readonly string[], session: Session | undefined, portable?: string): Set<string> {
+  #covered(names: readonly string[], session: Session | undefined, portable?: string, bound?: (scope: RememberedScope) => boolean): Set<string> {
     const covered = new Set<string>();
     for (const [rule, scope] of this.#remembered(session)) {
+      if (bound !== undefined && !bound(scope)) continue;
       // A portable allow: only by the target's portable name, for the session's own project (module docs).
       if (isPortable(rule.command)) {
         if (portable === rule.command && scope.projectId === session?.projectId) covered.add(scope.projectId);
@@ -324,7 +359,10 @@ export class RuleSet {
       const via = matched === undefined || matched === command ? {} : { matchedAs: matched, ...(siblings.has(matched) ? { sibling: true as const } : {}) };
       if (o.effect === "deny") return { ...o, command, ...via };
       const retired = of === undefined ? undefined : this.#retiredFor(of, session);
-      ask ??= { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command, ...via, ...(retired === undefined ? {} : { retiredRemembered: retired }), ...(never ? { remember: false as const } : {}) };
+      // The highest layer's ask over every name of the call (finding 7: a higher layer's ask on
+      // an old name wins over a default ask on the per-plugin name); on a tie, the first name's.
+      if (ask !== undefined && RANK[o.layer] >= RANK[(ask as { readonly layer: Layer }).layer]) continue;
+      ask = { ...o, command: (files === undefined ? undefined : this.#cardOf(o.rule, files, session)) ?? stand ?? command, ...via, ...(retired === undefined ? {} : { retiredRemembered: retired }), ...(never ? { remember: false as const } : {}) };
     }
     return ask ?? lifted ?? { effect: "allow" };
   }

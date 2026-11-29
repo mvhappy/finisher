@@ -32,6 +32,8 @@ export const DEFAULT_RULES: readonly Rule[] = [
  * The agent calls that run a plugin's code, each named per plugin by `commandsOf`:
  * `plugin.command.run` (`plugin:<id>/<cmd>`), the host's `tx.commit` of a command run (the same
  * name, from the host's `via`), and `analysis.run` / `analysis.runLibrary`
- * (`plugin:<id>/analyze:<analyzer>`, the analyzer's plugin).
+ * (`plugin:<id>/analyze:<analyzer>`, the analyzer's plugin), and `library.set` naming `stages`
+ * (`plugin:<id>/stage:<analyzer>:lib:<library>`, each plugin stage it runs: the pump submits their
+ * jobs as `system`, so the ask is at the call that activates them).
  */
-export const PLUGIN_RUNNING_CALLS: ReadonlySet<string> = new Set(["plugin.command.run", "tx.commit", "analysis.run", "analysis.runLibrary"]);
+export const PLUGIN_RUNNING_CALLS: ReadonlySet<string> = new Set(["plugin.command.run", "tx.commit", "analysis.run", "analysis.runLibrary", "library.set"]);

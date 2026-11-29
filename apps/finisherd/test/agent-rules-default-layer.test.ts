@@ -17,6 +17,8 @@ import "../src/agent/store.ts";
 import type { PolicyInput } from "../src/chain/policy.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
+import { pluginRecordsFor } from "../src/plugins/agent-access.ts";
+import { PluginTables } from "../src/plugins/tables.ts";
 import { chainHarness } from "./support/chain-harness.ts";
 
 const SESSION = { id: "01S0000000000000000000000S", projectId: "01P", role: "editor", mode: "draft", provider: "openrouter", rootBranch: "br1" } as unknown as Session;
@@ -71,9 +73,11 @@ describe("the default layer binds every agent principal", () => {
   });
 
   test("ask_without_run_is_approval_required_naming_default: a session-less ask is APPROVAL_REQUIRED naming the rule and the layer default", async () => {
-    // A source that holds the default layer's egress ask, as a hook's call into a net plugin meets it.
-    const ask: Rule = { id: "default.plugin-egress", effect: "ask", command: "plugin:**", layer: "default", source: "default", createdAt: 0 };
-    const policy = commandRules({ layers: () => ({ rules: [ask], projects: new Map() }) }, SESSIONS);
+    // The server's own wiring: its rule layers and the plugins' records over control.db, a net plugin installed.
+    const tables = new PluginTables(control);
+    tables.addPlugin({ id: "@acme/net", version: "1.0.0", source: "registry", treeHash: "t", dir, kind: "code", enabled: true, state: "active", agentsUnasked: false, installedBy: "console:console", installedAt: 0 });
+    tables.setGrants("@acme/net", "1.0.0", [JSON.stringify({ perm: "net", origins: ["https://api.example.org"] })], "console:console", 0);
+    const policy = commandRules(layered, SESSIONS, { plugins: pluginRecordsFor(control) });
     const reached: unknown[] = [];
     const h = chainHarness({ 1: HOOK }, { projects: PROJECTS, policies: [policy], pluginCommands: { writes: () => Effect.succeed(false) } }, () => ({ "plugin.command.run": (p: unknown) => Effect.sync(() => reached.push(p)) }));
     const out = await h.call(1, "plugin.command.run", { projectId: "01P", name: "plugin:@acme/net/fetch", args: {} });

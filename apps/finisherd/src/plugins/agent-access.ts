@@ -12,6 +12,7 @@
 // A developer plugin (`fin plugin dev`) is asked about; `plugin.agents.set` is the person's change.
 import type { FinError, InstalledRow } from "@finisher/contracts";
 import type { InstallPlan } from "@finisher/core-types";
+import { egressTokens, grantsDigest, parseGrant } from "../agent/egress-authorization.ts";
 import type { PluginRecords } from "../agent/rules-plugin-holds.ts";
 import { finError } from "../errors.ts";
 import type { ControlStore } from "../control/db.ts";
@@ -71,8 +72,9 @@ export const agentsSettable = (row: InstalledRow, grants: ReadonlyArray<string>)
 
 /**
  * The records `default.plugin-egress` reads (`agent/rules-plugin-holds.ts`, 8J Task 4): an
- * installed plugin's granted permissions and whether agents may call it unasked (a developer
- * plugin never: its row is always ask); none for an id with no row. A read that throws is the
+ * installed plugin's version, granted permissions (their digest, and the egress they reach) and
+ * whether agents may call it unasked (a developer plugin never: its row is always ask); none for
+ * an id with no row. A read that throws, a grant entry without its `perm` included, is the
  * caller's to treat as unresolvable (it holds).
  */
 export function pluginRecordsOf(tables: Pick<PluginTables, "installedOne" | "grants">): PluginRecords {
@@ -80,8 +82,9 @@ export function pluginRecordsOf(tables: Pick<PluginTables, "installedOne" | "gra
     of: (id) => {
       const row = tables.installedOne(id);
       if (row === undefined) return undefined;
-      const perms = tables.grants(id).map((g) => (JSON.parse(g) as { perm: string }).perm);
-      return { perms, unasked: row.source !== "dev" && row.agentsUnasked === true };
+      const grants = tables.grants(id);
+      const perms = grants.map((g) => parseGrant(g).perm);
+      return { version: row.version, perms, unasked: row.source !== "dev" && row.agentsUnasked === true, grants: grantsDigest(grants), egress: egressTokens(grants) };
     },
   };
 }

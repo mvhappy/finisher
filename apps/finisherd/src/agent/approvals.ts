@@ -107,6 +107,7 @@ import { finError, toFinError } from "../errors.ts";
 import { KEY_BYTES } from "../auth/crypto.ts";
 import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
+import type { EgressBinding } from "./rules.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
 import { neverRemembered, notRememberable, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
@@ -164,6 +165,8 @@ export interface Subject {
    * command run by a live alias); `text` says it too.
    */
   readonly spelling?: string;
+  /** The plugin egress the card shows (8J Task 4 review): what a remembered allow of it is bound to (`remember.ts`). */
+  readonly egress?: EgressBinding;
 }
 
 /** A `plugin.command.run` call's spelling when it is not `command` (#727). */
@@ -282,11 +285,12 @@ function framed(h: ReturnType<typeof createHmac>, s: string): void {
 }
 
 /** The keyed hash of a request's full arguments (`requestArgs`, never a capped card's; module docs). */
-export function argsHash(key: Buffer, s: Pick<Subject, "command" | "rpc" | "args" | "branches">): string {
+export function argsHash(key: Buffer, s: Pick<Subject, "command" | "rpc" | "args" | "branches"> & { readonly bound?: string }): string {
   const h = createHmac("sha256", key).update(HASH_LABEL, "ascii");
   framed(h, s.command);
   framed(h, s.rpc);
   framed(h, canonicalJson({ args: s.args, branches: s.branches }));
+  if (s.bound !== undefined) framed(h, s.bound);
   return `hmac-sha256:${h.digest("hex")}`;
 }
 
@@ -540,13 +544,16 @@ export function agentAsk(approvals: Pick<Approvals, "ask">, sessions: AskSession
 }
 
 /** A request's card and its hash, as the ask writes them and a grant is looked up by. */
-function cardOf(input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>, key: Buffer): Effect.Effect<{ subject: Subject; hash: string }, FinError> {
+function cardOf(input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">> & Pick<Ask, "authorization" | "egress">, key: Buffer): Effect.Effect<{ subject: Subject; hash: string }, FinError> {
   return Effect.map(
     // A branch that cannot be resolved fails the call: a card must name what it writes.
     resolveWrites(input.rule, input.payload, input.projects),
     (branches) => {
-      const subject = subjectOf({ command: ask.command, tag: input.tag, payload: input.payload, rule: ask.rule, layer: ask.layer, branches });
-      return { subject, hash: argsHash(key, { command: ask.command, rpc: input.tag, args: requestArgs(input.tag, input.payload), branches: subject.branches }) };
+      const shown = subjectOf({ command: ask.command, tag: input.tag, payload: input.payload, rule: ask.rule, layer: ask.layer, branches });
+      const subject = ask.egress === undefined ? shown : { ...shown, egress: ask.egress };
+      // The decided plugin (id, version, grants, entry point) is hashed too: a grant never runs another (8J Task 4 review).
+      const bound = ask.authorization === undefined ? {} : { bound: canonicalJson(ask.authorization) };
+      return { subject, hash: argsHash(key, { command: ask.command, rpc: input.tag, args: requestArgs(input.tag, input.payload), branches: subject.branches, ...bound }) };
     },
   );
 }
@@ -568,7 +575,7 @@ export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "heade
 /** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
 export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
 
-export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
+export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">> & Pick<Ask, "authorization">) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
 
 /**
  * The one-time grants for `commandRules` (Decision 10): an agent session's `ask` consumes a

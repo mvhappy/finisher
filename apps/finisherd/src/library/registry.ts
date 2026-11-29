@@ -26,6 +26,7 @@ import { libraries0001 } from "../control/migrations/libraries/0001.ts";
 import { isUlid, ulid } from "../control/ulid.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows.ts";
+import { STAGE_NAME } from "./stage-name.ts";
 
 registerChain("libraries", [libraries0001], { formatVersion: 1, minReaderVersion: 1 });
 
@@ -147,7 +148,7 @@ export interface RegistryOptions {
 }
 
 const MAX_NAME = 64;
-export const STAGE_NAME = /^[a-z][a-zA-Z0-9.:-]{0,63}$/;
+export { STAGE_NAME };
 
 function invalid(field: string, why: string): FinError {
   return finError("INVALID_REQUEST", `${field}: ${why}`, { field });

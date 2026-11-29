@@ -11,7 +11,9 @@ import { Effect, Exit, type Fiber, Layer, Scope } from "effect";
 import { chainOf, withChain, writeGuardOf } from "../../src/chain/chain.ts";
 import { withoutVia } from "../../src/chain/client-via.ts";
 import { type AgentOrigin, Connections } from "../../src/connections.ts";
-import { ControlStoreTag, openControlStore } from "../../src/control/db.ts";
+import { type ControlStore, ControlStoreTag, openControlStore } from "../../src/control/db.ts";
+import { agentJobPolicy } from "../../src/agent/job-policy.ts";
+import type { PolicyRule } from "../../src/chain/policy.ts";
 import { actorFor } from "../../src/diagnostics.ts";
 import type { JobEngine } from "../../src/jobs/engine.ts";
 import { JobEventSinkTag, memorySink } from "../../src/jobs/events.ts";
@@ -55,10 +57,18 @@ export interface CommandRigOptions {
   readonly cursors?: ReadCursors;
   /** The agent sessions by id (8J Task 3: a spill's workspace is its session's, in the rig's project). */
   readonly sessions?: (id: string) => { readonly id: string } | undefined;
+  /** The chain's stage-5 policies over the rig's control store (8J Task 4 review: the production command rules). */
+  readonly policies?: (control: ControlStore) => ReadonlyArray<PolicyRule>;
+  /** Installs the server's job admission (`agentJobPolicy`, with the egress check) on the rig's engine. */
+  readonly admission?: boolean;
+  /** The plugin's install source and "agents may call this plugin unasked" record (default registry, unset). */
+  readonly source?: "registry" | "dev" | "bundled";
+  readonly agentsUnasked?: boolean;
 }
 
 export interface CommandRig {
   readonly serverData: string;
+  readonly control: ControlStore;
   readonly engine: JobEngine;
   readonly host: PluginHost;
   readonly tables: PluginTables;
@@ -103,6 +113,7 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(ControlStoreTag, control), Layer.succeed(JobEventSinkTag, sink)))),
   );
   host.bind(engine);
+  if (opts.admission === true) engine.admit(agentJobPolicy({ get: () => undefined }));
   const scope = Effect.runSync(Scope.make());
   const projects = await Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(serverData, "registry"))));
   opts.cleanups.push(async () => {
@@ -117,7 +128,7 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
   const full = join(serverData, "plugins", ...dir.split("/"));
   mkdirSync(full, { recursive: true });
   opts.place(full);
-  tables.addPlugin({ id: opts.id, version, source: "registry", treeHash: "t", dir, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
+  tables.addPlugin({ id: opts.id, version, source: opts.source ?? "registry", treeHash: "t", dir, kind: "code", enabled: true, state: "active", ...(opts.agentsUnasked === undefined ? {} : { agentsUnasked: opts.agentsUnasked }), installedBy: "console:console", installedAt: 0 });
   tables.setGrants(opts.id, version, opts.grants.map((g) => JSON.stringify(g)), "console:console", 0);
 
   const { projectId } = await Effect.runPromise(projects.create(join(serverData, "p"), "Commands", "30"));
@@ -170,10 +181,11 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     "plugin.command.run": commands["plugin.command.run"] as Handler,
   };
   const seen = cursors === undefined ? {} : { seen: { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b), resolveBranch: projects.resolveBranch } };
-  chained = withChain(handlers, { connections, projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] }, ...seen }) as unknown as Record<string, Handler>;
+  chained = withChain(handlers, { connections, projects: chainProjects, pluginCommands: { writes: registry.writes }, reviews: { item: () => undefined, protectedBranches: () => opts.protectedBranches ?? [] }, ...seen, ...(opts.policies === undefined ? {} : { policies: opts.policies(control) }) }) as unknown as Record<string, Handler>;
   const call = <A>(tag: string, payload: unknown) => Effect.runPromiseExit(chained[tag]!(payload, { client: { id: 1 }, headers: {} }) as Effect.Effect<A, FinError>);
   return {
     serverData,
+    control,
     engine,
     host,
     tables,

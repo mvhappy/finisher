@@ -22,6 +22,7 @@
 //
 // Hook handlers (7F Task 10): `register` also registers the `plugin.hook` kind, which carries
 // this host's handlers (`hooks.ts`, bound to the engine at `bind`) for the hook engine.
+import { pluginRecordsOf } from "../agent-access.ts";
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
 import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
@@ -239,6 +240,7 @@ export function makePluginHost(d: PluginHostDeps) {
     return rightsFor({ invoker, grants, class: cls, sessionRoot, generation: generations.of(cls) });
   };
   const looped = (id: string, scope: string): boolean => d.tables.crashLoops.looped(id, scope);
+  const egressRecords = pluginRecordsOf(d.tables);
   const pluginHooks = makePluginHooks({ serverData: d.serverData, tables: d.tables, rightsOf, rootsOf, looped });
 
   const matcher = (id: string, version?: string) => (plugin: string) => (version === undefined ? plugin.startsWith(`${id}@`) : plugin === `${id}@${version}`);
@@ -406,6 +408,8 @@ export function makePluginHost(d: PluginHostDeps) {
         serverData: d.serverData,
         installed: (id) => d.tables.installedFull(id),
         looped,
+        // An agent's job runs only as its call was decided (8J Task 4 review, `program.ts` `egressRefusal`).
+        records: (id) => egressRecords.of(id),
         onJobKey,
         rootSessionOf,
         generations,

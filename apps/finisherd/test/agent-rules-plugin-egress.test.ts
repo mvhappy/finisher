@@ -31,6 +31,9 @@ const AGENT: Principal = { kind: "agent", id: SESSION.id, scopes: ["project.read
 const PROJECTS: ChainProjects = { isOpen: () => true, dirOf: () => undefined, resolveBranch: (_, ref) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
 const EGRESS = DEFAULT_RULES.find((r) => r.id === "default.plugin-egress")!;
 
+/** A plugin's record: its granted permissions' names and the person's tick (version 1.0.0; `net`'s one origin). */
+const rec = (perms: readonly string[], unasked: boolean): PluginRecord => ({ version: "1.0.0", perms, unasked, grants: `g:${perms.join(",")}`, egress: perms.filter((p) => p === "net" || p === "secrets").map((p) => `${p}:`) });
+
 /** The plugins' records: grants and the person's tick, by id (a missing id: no row). */
 let records: Map<string, PluginRecord | "unreadable">;
 const RECORDS: PluginRecords = {
@@ -50,14 +53,14 @@ function analyzer(plugin: string, o: { bundled?: boolean; id?: string } = {}): A
 let restore: () => void;
 beforeEach(() => {
   records = new Map<string, PluginRecord | "unreadable">([
-    ["@acme/net", { perms: ["net", "project:read"], unasked: false }],
-    ["@acme/vault", { perms: ["secrets"], unasked: false }],
-    ["@acme/local", { perms: ["project:read"], unasked: false }],
-    ["@acme/ticked", { perms: ["net"], unasked: true }],
-    ["@acme/asr", { perms: ["net"], unasked: false }],
-    ["@other/asr", { perms: ["net"], unasked: false }],
+    ["@acme/net", rec(["net", "project:read"], false)],
+    ["@acme/vault", rec(["secrets"], false)],
+    ["@acme/local", rec(["project:read"], false)],
+    ["@acme/ticked", rec(["net"], true)],
+    ["@acme/asr", rec(["net"], false)],
+    ["@other/asr", rec(["net"], false)],
     // A bundled install pre-sets the tick (8J Task 2).
-    ["@finisher/speech", { perms: ["net"], unasked: true }],
+    ["@finisher/speech", rec(["net"], true)],
   ]);
   restore = setAnalyzerSource(() => [analyzer("@finisher/speech", { bundled: true }), analyzer("@acme/asr"), analyzer("@other/asr")]);
 });
@@ -81,12 +84,14 @@ async function decide(tag: string, payload: Record<string, unknown>, o: { rules?
 }
 const run = (name: string, projectId = "01P") => ({ projectId, name, args: {} });
 const analyze = (o: Record<string, unknown> = {}) => ({ projectId: "01P", asset: "a1", kind: "transcript", language: "en", ...o });
+/** Let through: no opinion, or an allow (carrying the plugin it was decided on). */
+const lets = (o: Asked): boolean => o === undefined || (o.ask === undefined && o.deny === undefined);
 const egressAsk = (command: string) => ({ ask: expect.objectContaining({ rule: "default.plugin-egress", layer: "default", command }) });
 
 describe("default.plugin-egress asks for a call into a plugin that can send data out", () => {
   test("egress_asks_for_net_plugin_command: plugin.command.run of a net plugin asks, naming the plugin command; a plugin with neither is not asked", async () => {
     expect(await decide("plugin.command.run", run("plugin:@acme/net/fetch"))).toEqual(egressAsk("plugin:@acme/net/fetch"));
-    expect(await decide("plugin.command.run", run("plugin:@acme/local/tidy"))).toBeUndefined();
+    expect(lets(await decide("plugin.command.run", run("plugin:@acme/local/tidy")))).toBe(true);
   });
 
   test("egress_asks_for_secrets_plugin", async () => {
@@ -99,14 +104,14 @@ describe("default.plugin-egress asks for a call into a plugin that can send data
   });
 
   test("egress_skipped_when_agents_unasked: the person's tick lifts the rule for that plugin", async () => {
-    expect(await decide("plugin.command.run", run("plugin:@acme/ticked/fetch"))).toBeUndefined();
-    records.set("@acme/ticked", { perms: ["net"], unasked: false });
+    expect(lets(await decide("plugin.command.run", run("plugin:@acme/ticked/fetch")))).toBe(true);
+    records.set("@acme/ticked", rec(["net"], false));
     expect(await decide("plugin.command.run", run("plugin:@acme/ticked/fetch"))).toEqual(egressAsk("plugin:@acme/ticked/fetch"));
   });
 
   test("bundled_preset_not_asked: the bundled analyzer's plugin holds net, pre-ticked, so its analysis is not asked", async () => {
     expect(commandsOf("analysis.run", analyze())[0]).toBe("plugin:@finisher/speech/analyze:transcribe");
-    expect(await decide("analysis.run", analyze())).toBeUndefined();
+    expect(lets(await decide("analysis.run", analyze()))).toBe(true);
   });
 
   test("egress_covers_analysis_run_of_net_analyzer: analysis.run and analysis.runLibrary of a non-bundled net analyzer ask", async () => {
@@ -175,8 +180,8 @@ describe("the rule's names and patterns", () => {
       "plugins/host/job-submit.ts": [],
       // A hook's job: an event's, never an agent's call.
       "plugins/host/hooks.ts": [],
-      // The library stage's jobs: the server's own, owned by `system`.
-      "analysis/stage.ts": [],
+      // The library stage's jobs: the server's own, owned by `system`, run by an agent's `library.set` naming its stages.
+      "analysis/stage.ts": ["library.set"],
       // The analyze kind reading its own manifest, and its submit helper for the server's stages.
       "jobs/kinds/analyze.ts": [],
     };
@@ -193,12 +198,15 @@ describe("the rule's names and patterns", () => {
 describe("a remembered allow lifts the ask for one plugin and one project", () => {
   const remembered = (command: string, projectId: string): { rule: Rule; lifts: Lifts } => {
     const rule: Rule = { id: `r-${command}`, effect: "allow", command, layer: "local", source: "approval:x", createdAt: 1 };
-    return { rule, lifts: { remembered: new Map([[rule, { projectId }]]), projectIds: [projectId] } };
+    // As a remember of the egress card writes it: bound to the plugin's egress it showed (agent 0022).
+    const plugin = /^plugin:(@[^/]+\/[^/]+)\//.exec(command)?.[1];
+    const egress = plugin === undefined ? {} : { egress: { plugin, tokens: ["net:", "secrets:"] } };
+    return { rule, lifts: { remembered: new Map([[rule, { projectId, ...egress }]]), projectIds: [projectId] } };
   };
 
   test("remembered_exact_allow_lifts_per_project", async () => {
     const { rule, lifts } = remembered("plugin:@acme/net/fetch", "01P");
-    expect(await decide("plugin.command.run", run("plugin:@acme/net/fetch"), { rules: [...DEFAULT_RULES, rule], lifts })).toBeUndefined();
+    expect(lets(await decide("plugin.command.run", run("plugin:@acme/net/fetch"), { rules: [...DEFAULT_RULES, rule], lifts }))).toBe(true);
     // Another project: its call names 01Q, which no remembered allow covers.
     expect(await decide("plugin.command.run", run("plugin:@acme/net/fetch", "01Q"), { rules: [...DEFAULT_RULES, rule], lifts: { ...lifts, projectIds: ["01Q"] } })).toEqual(egressAsk("plugin:@acme/net/fetch"));
     // Another command of another plugin stays asked.
@@ -208,7 +216,7 @@ describe("a remembered allow lifts the ask for one plugin and one project", () =
   test("remembered_analysis_run_allow_does_not_lift_egress_for_other_plugin", async () => {
     // Two net analyzers with one local id: an allow remembered for one plugin's lifts that plugin's only.
     const { rule, lifts } = remembered(commandsOf("analysis.run", analyze({ analyzer: "@acme/asr:transcribe" }))[0]!, "01P");
-    expect(await decide("analysis.run", analyze({ analyzer: "@acme/asr:transcribe" }), { rules: [...DEFAULT_RULES, rule], lifts })).toBeUndefined();
+    expect(lets(await decide("analysis.run", analyze({ analyzer: "@acme/asr:transcribe" }), { rules: [...DEFAULT_RULES, rule], lifts }))).toBe(true);
     expect(await decide("analysis.run", analyze({ analyzer: "@other/asr:transcribe" }), { rules: [...DEFAULT_RULES, rule], lifts })).toEqual(egressAsk("plugin:@other/asr/analyze:transcribe"));
     // A remembered allow of the RPC lifts no plugin's ask: the rule never names it.
     const rpc = remembered("analysis.run", "01P");
@@ -229,11 +237,15 @@ describe("the records the rule reads (plugins/agent-access.ts)", () => {
       add("@acme/dev", "dev", true);
       tables.setGrants("@acme/dev", "1.0.0", [JSON.stringify({ perm: "secrets", names: ["k"] })], "console:console", 0);
       const records = pluginRecordsOf(tables);
-      expect(records.of("@acme/net")).toEqual({ perms: ["net", "project:read"], unasked: true });
-      expect(records.of("@acme/dev")).toEqual({ perms: ["secrets"], unasked: false });
+      expect(records.of("@acme/net")).toMatchObject({ version: "1.0.0", perms: ["net", "project:read"], unasked: true, egress: ["net:https://api.example.org"] });
+      expect(records.of("@acme/net")?.grants).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(records.of("@acme/dev")).toMatchObject({ perms: ["secrets"], unasked: false, egress: ["secrets:k"] });
       expect(records.of("@acme/none")).toBeUndefined();
       // The server's port opens the tables at its first read, and decides the same.
-      expect(pluginRecordsFor(control).of("@acme/net")).toEqual({ perms: ["net", "project:read"], unasked: true });
+      expect(pluginRecordsFor(control).of("@acme/net")).toEqual(records.of("@acme/net"));
+      // A grant entry without its permission is an error (unresolvable: the rule holds), never a grant without egress.
+      tables.setGrants("@acme/net", "1.0.0", [JSON.stringify({ origins: ["https://api.example.org"] })], "console:console", 0);
+      expect(() => records.of("@acme/net")).toThrow(/without its permission/);
     } finally {
       control.close();
       rmSync(dir, { recursive: true, force: true });

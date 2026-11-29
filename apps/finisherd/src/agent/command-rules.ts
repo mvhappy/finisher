@@ -12,6 +12,13 @@
 // `rpc:tx.commit`: names the run is never decided on) is a decision of its own and is recorded,
 // also when the plugin command was lifted too (`decide` names only the first lifted name, the
 // plugin's, so the commit is decided again without it, for the record alone).
+//
+// **The plugin a call runs** (8J Task 4 review, `egress-authorization.ts`): a call let through
+// whose per-plugin name resolved carries that plugin's authorization (id, version, grants digest,
+// entry point) to its handler, which refuses another; an ask carries it too, so a one-time grant
+// is bound to it, and the plugin's egress, which a remembered allow of the card is bound to. A
+// dry run that runs plugin code is asked by `default.plugin-egress` as any call (finding 1); the
+// host's commit of a run the host authorized is not held by it again (finding 4).
 import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { HeadRead, Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
@@ -22,9 +29,10 @@ import { fingerprintedSize } from "./added-bytes.ts";
 import { type GrantPort, isDryRun, type LiftPort } from "./approvals.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import type { Measured } from "./render-minutes.ts";
-import { type PluginRecords, pluginReachOf } from "./rules-plugin-holds.ts";
+import { authorizationOf, authorizesCommit, type PluginAuthorization } from "./egress-authorization.ts";
+import { AUTHORIZED, type PluginReach, type PluginRecords, pluginReachesOf, pluginReachOf } from "./rules-plugin-holds.ts";
 import { BUILTIN_GC_RULE, gcDeletes, managedLift } from "./rules-gc.ts";
-import { type Decided, decides, holds, type Layer, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "./rules.ts";
+import { type Decided, decides, type EgressBinding, holds, type Layer, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "./rules.ts";
 
 /** `RULE_DENIED {rule, layer}` (exit 7: do not retry); `matchedAs`: the old name the rule matched through (arch D54). */
 export function ruleDenied(command: string, rule: Rule, layer: Layer, matchedAs?: string, sibling = false): FinError {
@@ -160,10 +168,33 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
     }
     const { minutes, read }: Measured = wheres.some((w) => w.minutesOver !== undefined) && o.minutes !== undefined ? yield* o.minutes(input) : {};
-    // The plugin the call would run, from its per-plugin name (`rules-plugin-holds.ts`).
-    const plugin = wheres.some((w) => w.pluginHolds !== undefined) ? pluginReachOf(names, o.plugins) : undefined;
-    return { resolved: { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }), ...(plugin === undefined ? {} : { plugin }) }, read };
+    // The plugins the call would run, each per-plugin name's own (`rules-plugin-holds.ts`); the
+    // host's commit of a run it authorized holds the egress rule no second time (finding 4).
+    const reaches = wheres.some((w) => w.pluginHolds !== undefined) ? pluginsOf(names, input, o.plugins) : undefined;
+    const plugin = reaches === undefined ? undefined : (names.map((n) => reaches.get(n)).find((r) => r !== undefined) ?? pluginReachOf([], undefined));
+    return { resolved: { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }), ...(plugin === undefined ? {} : { plugin }), ...(reaches === undefined ? {} : { plugins: reaches }) }, read };
   });
+}
+
+/** Each per-plugin name's plugin; every one `AUTHORIZED` for the host's commit of the run it authorized (`authorizesCommit`). */
+function pluginsOf(names: readonly string[], input: PolicyInput, records: PluginRecords | undefined): ReadonlyMap<string, PluginReach> {
+  const host = input.host;
+  const own = host !== undefined && authorizesCommit(host.authorized, { principal: input.principal, via: host.via, payload: input.payload });
+  return own ? new Map(names.filter((n) => n.startsWith("plugin:")).map((n) => [n, AUTHORIZED])) : pluginReachesOf(names, records);
+}
+
+/** The decided plugin of a call (`egress-authorization.ts`): its first per-plugin name's, by its command's current name. */
+function decidedPlugin(candidates: readonly CommandCandidate[], resolved: Resolved): { readonly authorization?: PluginAuthorization } {
+  const first = candidates.find((c) => c.spelling.startsWith("plugin:"));
+  if (first === undefined) return {};
+  const authorization = authorizationOf(first.command ?? first.spelling, resolved.plugins?.get(first.spelling));
+  return authorization === undefined ? {} : { authorization };
+}
+
+/** The egress a card for `command` shows (a remembered allow is bound to it), when its plugin resolved. */
+function egressOfAsk(command: string, resolved: Resolved): { readonly egress?: EgressBinding } {
+  const reach = resolved.plugins?.get(command) ?? (command.startsWith("plugin:") ? resolved.plugin : undefined);
+  return reach?.kind === "plugin" && command.startsWith(`plugin:${reach.id}/`) ? { egress: { plugin: reach.id, tokens: reach.record.egress } } : {};
 }
 
 /** What the policy reads of the agent store (`AgentStore` is one). */
@@ -205,22 +236,25 @@ export function commandRules(rules: RuleSource, sessions: RuleSessions, options:
       const candidates = naming.candidatesOf(input.tag, input.payload, input.host === undefined ? undefined : { via: input.host.via });
       const names = candidates.map((c) => c.spelling);
       const { resolved, read } = yield* resolveFor(set.rules, names, input, projectId, options);
-      // A call let through carries the head its minutes were measured at to its handler (#20).
-      const through: Outcome | undefined = read === undefined ? undefined : { allow: true, guard: { denyBranches: [] }, read };
+      // A call let through carries the head its minutes were measured at (#20) and the plugin it was decided on (8J Task 4 review) to its handler.
+      const decidedOn = decidedPlugin(candidates, resolved);
+      const through: Outcome | undefined = read === undefined && decidedOn.authorization === undefined ? undefined : { allow: true, guard: { denyBranches: [] }, ...(read === undefined ? {} : { read }), ...decidedOn };
       const decided = set.decide(candidates, session, resolved);
       const outcome: Decided = builtin && decided.effect !== "deny" ? { effect: "ask", rule: BUILTIN_GC_RULE, layer: "managed", command: "workspace.gc" } : decided;
       if (outcome.effect === "deny") return { deny: ruleDenied(outcome.command ?? names[0]!, outcome.rule, outcome.layer, outcome.matchedAs, outcome.sibling === true) } satisfies Outcome;
       // A dry run keeps nothing: an ask lets it through (no card, no quota); a deny still refuses it.
-      // The plugin host's dry-run commit says so beside the payload, never in it.
+      // The plugin host's dry-run commit says so beside the payload, never in it. Not M5's ask of a
+      // call (not the host's commit) that runs plugin code: a dry run runs the plugin too (finding 1).
       const dryRun = isDryRun(input.tag, input.payload) || input.host?.dryRun === true;
-      if (outcome.effect === "ask" && dryRun) return through;
+      const runsCode = outcome.effect === "ask" && outcome.rule.where?.pluginHolds !== undefined && input.host === undefined;
+      if (outcome.effect === "ask" && dryRun && !runsCode) return through;
       if (outcome.effect === "ask") {
         const command = outcome.command ?? names[0]!;
         const old = outcome.matchedAs === undefined ? "" : outcome.sibling === true ? ` (it names ${outcome.matchedAs}, another command its plugin's versions tied to ${command})` : ` (it names ${command} by its old name ${outcome.matchedAs})`;
         const stale = outcome.retiredRemembered === undefined ? "" : `; a remembered allow names ${outcome.retiredRemembered}, a retired name of ${command}, and lifts nothing`;
-        const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}`, command, rule: outcome.rule.id, layer: outcome.layer };
+        const ask = { reason: `rule ${outcome.rule.id} (${outcome.layer} layer) asks a person first${old}${stale}`, command, rule: outcome.rule.id, layer: outcome.layer, ...decidedOn, ...egressOfAsk(command, resolved) };
         const undo = options.grants === undefined ? undefined : yield* options.grants(input, ask);
-        if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo, ...(read === undefined ? {} : { read }) } satisfies Outcome;
+        if (undo !== undefined) return { allow: true, guard: { denyBranches: [] }, undo, ...(read === undefined ? {} : { read }), ...decidedOn } satisfies Outcome;
         return { ask } satisfies Outcome;
       }
       // The decision record of a lift (module docs): once per call the agent made, never for a dry run.

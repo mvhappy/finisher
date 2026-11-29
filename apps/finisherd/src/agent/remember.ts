@@ -73,6 +73,7 @@ import { pathWorker, type PathWorker } from "./path-worker.ts";
 import { bindingFor, isRootCommand, type RootRegistry } from "./portable-roots.ts";
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
+import type { EgressBinding } from "./rules.ts";
 import { encodeRemembered as encode, fileFull, isObject, NEW_MODE, notRegular as notRegularFile, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, unreadable as unreadableFile, withoutEntry, withRemembered } from "./rules-file.ts";
 import { hashOf } from "./file-cache.ts";
 import type { FileGot } from "./path-files.ts";
@@ -201,6 +202,13 @@ export async function rememberAnswer(d: RememberDeps, a: Approval, decision: App
  * refused `project`, and without its workspace a card named relative to the real workspace
  * remembers nothing: neither is looked up here on the event loop.
  */
+/** The plugin egress a card of `command` showed (`Subject.egress`, server-written), for its plugin only. */
+function cardEgress(subject: unknown, command: string): EgressBinding | undefined {
+  const e = isObject(subject) ? subject.egress : undefined;
+  if (!isObject(e) || typeof e.plugin !== "string" || !Array.isArray(e.tokens) || !e.tokens.every((t) => typeof t === "string")) return undefined;
+  return command.startsWith(`plugin:${e.plugin}/`) ? { plugin: e.plugin, tokens: e.tokens as string[] } : undefined;
+}
+
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, looked?: AnswerNow): Remembered {
   const portableNow = looked?.portable;
   // A card no rule could lift offers no remember (plan 7D/7E auto modes AM-2; `approvals.ts` refuses first).
@@ -224,6 +232,9 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   }
   const s = d.sessions.get(a.sessionId);
   if (s === undefined) throw finError("SESSION_NOT_FOUND", "the approval's session is gone", { sessionId: a.sessionId });
+  // The plugin egress the card showed (8J Task 4 review): the remembered allow lifts that plugin's egress ask only while it reaches no more.
+  const egress = cardEgress(a.subject, command);
+  const egressBinding = decision === "allow" && egress !== undefined ? { egressBinding: egress } : {};
   const now = d.clock.now();
   const who = `${by.kind}:${by.id}`;
   const source = `approval:${a.id}`;
@@ -247,7 +258,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
       source,
       createdBy: who,
       createdAt: now,
-    }, decision === "allow" ? a.id : undefined);
+    }, decision === "allow" ? a.id : undefined, decision === "allow" ? egress : undefined);
     const commit = audited({ ...auditRule(rule.id), layer: "local", value: decision, projectId: s.projectId, ...(scope === "session" ? { sessionId: s.id } : {}), from: a.id });
     const listed: ListedRule = { ...rule, applies: true };
     return { rule: listed, undo: () => void d.ruleStore.remove(rule.id), commit };
@@ -279,7 +290,7 @@ export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecisio
   const next = portable === undefined ? withRemembered(before, [entry], USE) : withRemembered(before, [], USE, [entry]);
   if (next.length > RULES_FILE_MAX) throw fileFull(USE, true);
   // The record first: a failed write takes it back, so an allow in the file always has its proof.
-  if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command: stored, approvalId: a.id, createdAt: now, file: "remembered", ...(binding === undefined ? {} : { rootBinding: binding }) });
+  if (decision === "allow") d.ruleStore.remembered({ ruleId: id, layer: "project", projectId: s.projectId, effect: "allow", command: stored, approvalId: a.id, createdAt: now, file: "remembered", ...(binding === undefined ? {} : { rootBinding: binding }), ...egressBinding });
   // Written in the path worker (`write`, before the answer is recorded): a late or failed write takes the record back and saves nothing.
   const write = async (): Promise<void> => {
     let w: Awaited<ReturnType<typeof writeRulesFile>>;
