@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_23560155",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Не","startMs":720,"endMs":930},
+    {"text":"хвались","startMs":930,"endMs":1440},
+    {"text":"ідучи","startMs":1440,"endMs":1830},
+    {"text":"на","startMs":1830,"endMs":1930},
+    {"text":"торг,","startMs":1930,"endMs":2450},
+    {"text":"а","startMs":2510,"endMs":2610},
+    {"text":"хвались","startMs":2610,"endMs":3220},
+    {"text":"ідучи","startMs":3220,"endMs":3620},
+    {"text":"з","startMs":3620,"endMs":3740},
+    {"text":"торгу.","startMs":3780,"endMs":4170}
+  ]
+}

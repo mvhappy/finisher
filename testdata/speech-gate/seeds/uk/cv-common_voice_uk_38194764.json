@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_38194764",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Шевченко","startMs":590,"endMs":1290},
+    {"text":"з","startMs":1290,"endMs":1360},
+    {"text":"новими","startMs":1360,"endMs":1750},
+    {"text":"друзями","startMs":1750,"endMs":2210},
+    {"text":"пішов","startMs":2210,"endMs":2620},
+    {"text":"до","startMs":2620,"endMs":2720},
+    {"text":"зали.","startMs":2720,"endMs":3060}
+  ]
+}

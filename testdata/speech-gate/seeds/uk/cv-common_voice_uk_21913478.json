@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_21913478",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Що","startMs":550,"endMs":870},
+    {"text":"я","startMs":870,"endMs":990},
+    {"text":"маю","startMs":990,"endMs":1220},
+    {"text":"на","startMs":1220,"endMs":1320},
+    {"text":"увазі?","startMs":1320,"endMs":1620}
+  ]
+}

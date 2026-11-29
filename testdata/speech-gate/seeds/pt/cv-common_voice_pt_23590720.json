@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_pt_23590720",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Observar","startMs":560,"endMs":1150},
+    {"text":"um","startMs":1150,"endMs":1220},
+    {"text":"máximo","startMs":1220,"endMs":1720},
+    {"text":"de","startMs":1720,"endMs":1780},
+    {"text":"dois","startMs":1780,"endMs":2000},
+    {"text":"campos","startMs":2000,"endMs":2390},
+    {"text":"de","startMs":2390,"endMs":2470},
+    {"text":"conhecimento","startMs":2470,"endMs":3250},
+    {"text":"na","startMs":3250,"endMs":3320},
+    {"text":"aplicação","startMs":3320,"endMs":3990},
+    {"text":"é","startMs":3990,"endMs":4050},
+    {"text":"meramente","startMs":4050,"endMs":4630},
+    {"text":"indicativo.","startMs":4630,"endMs":5320}
+  ]
+}

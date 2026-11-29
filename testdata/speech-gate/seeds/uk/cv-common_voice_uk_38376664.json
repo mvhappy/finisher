@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_38376664",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Оце","startMs":740,"endMs":1160},
+    {"text":"так","startMs":1200,"endMs":1320},
+    {"text":"навдивовижу","startMs":1440,"endMs":2110},
+    {"text":"диво!","startMs":2110,"endMs":2630}
+  ]
+}

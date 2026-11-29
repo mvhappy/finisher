@@ -1,0 +1,33 @@
+{
+  "clip": "ls-7018-75789-0009",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"I","startMs":570,"endMs":740},
+    {"text":"ANSWERED","startMs":740,"endMs":1100},
+    {"text":"FOR","startMs":1530,"endMs":1770},
+    {"text":"ALLAH'S","startMs":1770,"endMs":2180},
+    {"text":"SAKE","startMs":2180,"endMs":2700},
+    {"text":"O","startMs":2890,"endMs":2970},
+    {"text":"MY","startMs":2970,"endMs":3150},
+    {"text":"LORD","startMs":3150,"endMs":3560},
+    {"text":"ERE","startMs":4010,"endMs":4250},
+    {"text":"I","startMs":4250,"endMs":4380},
+    {"text":"SPEAK","startMs":4380,"endMs":4870},
+    {"text":"GIVE","startMs":4900,"endMs":5110},
+    {"text":"ME","startMs":5110,"endMs":5410},
+    {"text":"SOMEWHAT","startMs":5410,"endMs":5910},
+    {"text":"TO","startMs":5940,"endMs":6070},
+    {"text":"EAT","startMs":6070,"endMs":6320},
+    {"text":"FOR","startMs":6610,"endMs":6760},
+    {"text":"I","startMs":6760,"endMs":6900},
+    {"text":"AM","startMs":6900,"endMs":6990},
+    {"text":"STARVING","startMs":6990,"endMs":7610},
+    {"text":"AND","startMs":8140,"endMs":8280},
+    {"text":"AFTER","startMs":8280,"endMs":8760},
+    {"text":"ASK","startMs":9010,"endMs":9260},
+    {"text":"ME","startMs":9300,"endMs":9490},
+    {"text":"WHAT","startMs":9490,"endMs":9660},
+    {"text":"THOU","startMs":9660,"endMs":9870},
+    {"text":"WILT","startMs":9870,"endMs":10230}
+  ]
+}

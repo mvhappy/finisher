@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_pt_19673277",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Um","startMs":500,"endMs":820},
+    {"text":"homem","startMs":820,"endMs":1260},
+    {"text":"em","startMs":1680,"endMs":1840},
+    {"text":"uma","startMs":1840,"endMs":2150},
+    {"text":"camisa","startMs":2150,"endMs":3040},
+    {"text":"branca,","startMs":3430,"endMs":4190},
+    {"text":"tocando","startMs":4900,"endMs":5400},
+    {"text":"um","startMs":5400,"endMs":5600},
+    {"text":"violão","startMs":5600,"endMs":6070},
+    {"text":"preto","startMs":6070,"endMs":6560},
+    {"text":"e","startMs":6560,"endMs":6600},
+    {"text":"branco.","startMs":6600,"endMs":7090}
+  ]
+}

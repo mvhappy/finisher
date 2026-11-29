@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_38265785",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Козаки","startMs":740,"endMs":1290},
+    {"text":"мали","startMs":1290,"endMs":1700},
+    {"text":"дуже","startMs":1700,"endMs":2120},
+    {"text":"мало","startMs":2120,"endMs":2540},
+    {"text":"втрат.","startMs":2590,"endMs":3130}
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "clip": "mls-french-2154_2548_000008",
+  "source": "mfa-3.4.4/french_mfa-v3.0.0",
+  "words": [
+    {"text":"sabots","startMs":860,"endMs":1410},
+    {"text":"un","startMs":2530,"endMs":2710},
+    {"text":"homme","startMs":2710,"endMs":2910},
+    {"text":"riche","startMs":2910,"endMs":3570},
+    {"text":"qui","startMs":3720,"endMs":3910},
+    {"text":"a","startMs":3910,"endMs":3970},
+    {"text":"eu","startMs":3970,"endMs":4110},
+    {"text":"des","startMs":4110,"endMs":4250},
+    {"text":"commencements","startMs":4250,"endMs":4860},
+    {"text":"difficiles","startMs":4860,"endMs":5660},
+    {"text":"est","startMs":5730,"endMs":5850},
+    {"text":"toujours","startMs":5990,"endMs":6390},
+    {"text":"venu","startMs":6390,"endMs":6700},
+    {"text":"à","startMs":6700,"endMs":6750},
+    {"text":"paris","startMs":6750,"endMs":7200},
+    {"text":"en","startMs":7500,"endMs":7630},
+    {"text":"sabots","startMs":7630,"endMs":8070},
+    {"text":"sabre","startMs":9660,"endMs":10320},
+    {"text":"les","startMs":11270,"endMs":11350},
+    {"text":"français","startMs":11350,"endMs":11840},
+    {"text":"veulent","startMs":11840,"endMs":12070},
+    {"text":"être","startMs":12110,"endMs":12410},
+    {"text":"gouvernés","startMs":12410,"endMs":13160},
+    {"text":"par","startMs":13470,"endMs":13640},
+    {"text":"le","startMs":13640,"endMs":13740},
+    {"text":"sabre","startMs":13740,"endMs":14400}
+  ]
+}

@@ -61,7 +61,9 @@ pub struct ReportRange {
 pub struct ReportVideo {
     pub codec: VideoCodec,
     pub profile: Profile,
-    /// H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+    /// H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest
+    /// its measured stream fits and at least the template's derived one (6E Task 35;
+    /// `LEVEL_RAISED` among the warnings when above it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<u8>")]
     pub level: Option<H264Level>,
@@ -209,7 +211,7 @@ pub struct ExportReport {
     pub fell_back: Vec<FellBack>,
     pub verify: ReportVerify,
     pub digests: ReportDigests,
-    /// `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+    /// `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,
     /// `SOURCE_OUT_OF_RANGE`, …
     pub warnings: Vec<CoreError>,
     pub render_version: u32,

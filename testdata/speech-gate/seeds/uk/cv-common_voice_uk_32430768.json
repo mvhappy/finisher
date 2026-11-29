@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_32430768",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"А","startMs":950,"endMs":1030},
+    {"text":"далі","startMs":1030,"endMs":1300},
+    {"text":"перестав,","startMs":1300,"endMs":2040},
+    {"text":"посинів","startMs":2440,"endMs":3140},
+    {"text":"і","startMs":3140,"endMs":3220},
+    {"text":"захарчав.","startMs":3220,"endMs":3950}
+  ]
+}

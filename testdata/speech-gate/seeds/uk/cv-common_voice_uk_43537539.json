@@ -1,0 +1,15 @@
+{
+  "clip": "cv-common_voice_uk_43537539",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Кого","startMs":370,"endMs":650},
+    {"text":"там","startMs":650,"endMs":850},
+    {"text":"пестити,","startMs":850,"endMs":1380},
+    {"text":"як","startMs":1380,"endMs":1580},
+    {"text":"не","startMs":1580,"endMs":1700},
+    {"text":"її,","startMs":1700,"endMs":2030},
+    {"text":"зозулю,","startMs":2350,"endMs":2980},
+    {"text":"зозулю","startMs":2980,"endMs":3470},
+    {"text":"біленьку!","startMs":3470,"endMs":4190}
+  ]
+}

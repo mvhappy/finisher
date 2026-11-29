@@ -1,0 +1,18 @@
+{
+  "clip": "mls-french-10179_11051_000132",
+  "source": "mfa-3.4.4/french_mfa-v3.0.0",
+  "words": [
+    {"text":"moineau","startMs":1610,"endMs":1840},
+    {"text":"dans","startMs":1870,"endMs":1930},
+    {"text":"un","startMs":1930,"endMs":1970},
+    {"text":"champ","startMs":1970,"endMs":2290},
+    {"text":"de","startMs":2500,"endMs":3130},
+    {"text":"millet","startMs":3130,"endMs":3270},
+    {"text":"les","startMs":3270,"endMs":3460},
+    {"text":"moineaux","startMs":3460,"endMs":3670},
+    {"text":"venaient","startMs":4450,"endMs":5430},
+    {"text":"picorer","startMs":5430,"endMs":5790},
+    {"text":"les","startMs":10130,"endMs":10680},
+    {"text":"épis","startMs":10970,"endMs":12110}
+  ]
+}

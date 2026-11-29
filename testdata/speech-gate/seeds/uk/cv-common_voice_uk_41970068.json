@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_41970068",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"З","startMs":660,"endMs":790},
+    {"text":"ним","startMs":790,"endMs":1060},
+    {"text":"було","startMs":1060,"endMs":1360},
+    {"text":"найтяжче.","startMs":1360,"endMs":2120}
+  ]
+}

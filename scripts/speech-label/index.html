@@ -40,6 +40,7 @@
   #sound { color: var(--muted); font-size: 12px; }
   kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; font-size: 12px; }
   #keys { color: var(--muted); font-size: 12px; }
+  #prefill { margin: 4px 0; padding: 4px 8px; border-left: 3px solid var(--cur); color: var(--fg); }
 </style>
 </head>
 <body>
@@ -73,6 +74,7 @@
     <button id="undo" title="undo (Ctrl+Z)">undo</button>
     <button id="save" title="save the clip (Ctrl+S)"><strong>save</strong></button>
   </div>
+  <div id="prefill" hidden></div>
   <div id="view">
     <canvas id="wave"></canvas>
     <canvas id="spec"></canvas>

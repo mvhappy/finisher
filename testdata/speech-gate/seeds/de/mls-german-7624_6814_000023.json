@@ -1,0 +1,27 @@
+{
+  "clip": "mls-german-7624_6814_000023",
+  "source": "mfa-3.4.4/german_mfa-v3.0.0",
+  "words": [
+    {"text":"sprichst","startMs":530,"endMs":1140},
+    {"text":"du","startMs":1140,"endMs":1250},
+    {"text":"nur","startMs":1250,"endMs":1700},
+    {"text":"ihr","startMs":2240,"endMs":2430},
+    {"text":"werdet's","startMs":2430,"endMs":2850},
+    {"text":"finden","startMs":2850,"endMs":3460},
+    {"text":"freudig","startMs":3500,"endMs":4010},
+    {"text":"sind","startMs":4010,"endMs":4270},
+    {"text":"sie","startMs":4270,"endMs":4370},
+    {"text":"gleich","startMs":4370,"endMs":4760},
+    {"text":"bereit","startMs":4760,"endMs":5320},
+    {"text":"liebe","startMs":6140,"endMs":6600},
+    {"text":"hoffnung","startMs":6600,"endMs":7170},
+    {"text":"täusch","startMs":7170,"endMs":7460},
+    {"text":"sie","startMs":7460,"endMs":7710},
+    {"text":"nimmer","startMs":7710,"endMs":8230},
+    {"text":"mit","startMs":8650,"endMs":8820},
+    {"text":"den","startMs":8820,"endMs":8970},
+    {"text":"kindern","startMs":8970,"endMs":9640},
+    {"text":"hab","startMs":9640,"endMs":9830},
+    {"text":"mitleid","startMs":9830,"endMs":10510}
+  ]
+}

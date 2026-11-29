@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_pt_24991141",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Alaide","startMs":1280,"endMs":1810},
+    {"text":"Pinto","startMs":1810,"endMs":2180},
+    {"text":"de","startMs":2180,"endMs":2270},
+    {"text":"Souza","startMs":2270,"endMs":2690}
+  ]
+}

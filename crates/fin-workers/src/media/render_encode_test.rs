@@ -292,88 +292,9 @@ fn export_config_is_the_templates() {
     assert_eq!(gop_frames(1, Rational::from_int(24)).unwrap(), 1);
 }
 
-/// Review finding 2 (6E Task 33; the judge's ruling: an export never signals a level its stream
-/// breaks): the mux holds every H.264 export to the level its own `avcC` record signals, at the
-/// mux's decode times, whatever the encoder (a scripted one here, as Media Foundation's or
-/// VideoToolbox's). A second of the social template (1080 × 1920 at 30 fps, High 4.0): small
-/// packets are written whole; an IDR of 7 Mbit (past 4.0's MinCR limit of 6,266,880 bits for
-/// access unit 0) fails `ENCODE_FAILED {reason: level, limit: minCr}` with 4.1 as the level that
-/// fits, and packets of 2 Mbit (60 Mbit in a second, past 25 Mb/s through 31.25 Mbit) fail on the
-/// reference decoder (`limit: hrd`); each stops where it breaks the level and leaves no file.
-#[test]
-fn an_h264_export_past_its_level_fails_at_the_mux() {
-    let t = find("social-9x16-1080p").unwrap();
-    let size = Size::new(1080, 1920);
-    let cfg = export_config(t, size, Rational::from_int(30), RenderPurpose::Export).unwrap();
-    let (j, r) = (job(), range(1));
-    let m = mux(&j.job, &r, None);
-    let export_of = |sizes: Vec<usize>| {
-        let script = H264Script {
-            profile_idc: 100,
-            level_idc: 40,
-            sizes,
-        };
-        let fake = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).scripting(script);
-        let sent = fake.frames.clone();
-        let caps = probe(vec![fake.arc()]);
-        let r = export(
-            &caps,
-            &cfg,
-            &m,
-            &mut Pattern::new(size, 30),
-            &mut Ctl::default(),
-            None,
-        );
-        (r, sent.load(Ordering::SeqCst))
-    };
-    let (r, sent) = export_of(vec![6_250]);
-    r.unwrap();
-    assert_eq!(sent, 30);
-    assert!(m.path.exists(), "a stream within 4.0 is written");
-    // Review of e9887ebe5, finding 2: the export stops at the access unit that breaks the level
-    // (the first), not at the end of the stream: the encoder's own thread may take a frame or
-    // two before that packet is back (`hung.rs`), where the check at the end sent all 30.
-    let (r, sent) = export_of(vec![875_000, 6_250]);
-    let e = r.unwrap_err();
-    assert!(sent < 10, "stopped at access unit 0, {sent} frames sent");
-    assert_eq!(
-        (
-            e.code.as_str(),
-            &e.details["reason"],
-            &e.details["level"],
-            &e.details["limit"]
-        ),
-        (
-            "ENCODE_FAILED",
-            &json!("level"),
-            &json!("4.0"),
-            &json!("minCr")
-        ),
-        "{e:?}"
-    );
-    assert_eq!(
-        (&e.details["fits"], &e.details["accessUnit"]),
-        (&json!("4.1"), &json!(0))
-    );
-    assert!(
-        e.details["fix"].as_str().unwrap_or("").contains("av1-web"),
-        "{e:?}"
-    );
-    assert!(!m.path.exists(), "no file claiming 4.0");
-    let (r, sent) = export_of(vec![250_000]);
-    let e = r.unwrap_err();
-    assert_eq!(e.details["accessUnit"], json!(26), "{e:?}");
-    assert!(sent < 30, "stopped at the underflow, {sent} frames sent");
-    assert_eq!(
-        (&e.details["reason"], &e.details["limit"]),
-        (&json!("level"), &json!("hrd"))
-    );
-    assert!(
-        e.details["worstSecondBits"].as_u64().unwrap() >= 50_000_000,
-        "{e:?}"
-    );
-    assert!(!m.path.exists(), "no file claiming 4.0");
-}
+// The H.264 level an export's mux measures and writes (6E Tasks 33 and 35).
+#[path = "render_level_test.rs"]
+mod level;
 
 // ---------------------------------------------------------------------------------------------
 // SVT-AV1
