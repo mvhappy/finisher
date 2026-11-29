@@ -5,7 +5,7 @@
 // minutes, 64 per principal, and go with their principal. Entries are synthetic: written like a
 // worker's `out/<key>/` and committed through `MediaCache.commit`.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Duplex } from "node:stream";
@@ -21,7 +21,7 @@ import { revokeCredential } from "../src/auth/revoke.ts";
 import { Tickets } from "../src/auth/tickets.ts";
 import { ConnectionRegistry } from "../src/connections.ts";
 import { loopbackPolicy } from "../src/http/policy.ts";
-import { CAP_TTL_MS, CapTokens, FRAME_TOKEN_TTL_MS, MAX_CAP_TOKENS_PER_PRINCIPAL, MAX_FRAME_TOKENS_PER_PRINCIPAL, MAX_MEDIA_STREAMS_PER_PRINCIPAL, mediaUrl } from "../src/media/cap-tokens.ts";
+import { CAP_TTL_MS, CapTokens, FRAME_TOKEN_TTL_MS, MAX_CAP_TOKENS_PER_PRINCIPAL, MAX_FRAME_TOKENS_PER_PRINCIPAL, MAX_MEDIA_STREAMS_PER_PRINCIPAL, mediaUrl, PREVIEW_RECIPE } from "../src/media/cap-tokens.ts";
 import { makeMediaCache, type MediaCacheService } from "../src/media/cache.ts";
 import { contentTypeOf, makeMediaHttp, parseRange } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -330,11 +330,51 @@ describe("frame tokens and an idempotent media.url (6F Task 24, #810)", () => {
     // An expired one is never handed out.
     r.clock.now += CAP_TTL_MS;
     expect((await url(LOCAL_A, "thumb.png")).url).not.toBe(renewed.url);
-    // The same for a frame: the same unspent token while it is fresh, a new one once it is old.
+    // A frame's is always new: the client never reads a frame's URL twice, and loopback clients
+    // share one principal (two panes would share one single-use token).
     const f = await url(LOCAL_A, "1_30-640x360-0a1b2c3d.webp");
-    expect(await url(LOCAL_A, "1_30-640x360-0a1b2c3d.webp")).toEqual(f);
-    r.clock.now += FRAME_TOKEN_TTL_MS / 2;
     expect((await url(LOCAL_A, "1_30-640x360-0a1b2c3d.webp")).url).not.toBe(f.url);
+  });
+
+  const frameUrl = async (r: Rig, p: Principal = LOCAL) => (await Effect.runPromise(mediaUrl({ cache: r.svc, tokens: r.tokens }, p, { key: r.key, file: "0-640x360-0a1b2c3d.webp" }))).url;
+
+  test("a refusal before the read (a wrong file, a stream cap) leaves a frame token unspent", { timeout: 60_000 }, async () => {
+    const r = await rig({ files: { ...FRAME, ...HUGE_FILES }, recipe: "preview", maxStreams: 1 });
+    const url = await frameUrl(r);
+    const token = url.split("/")[3]!;
+    expect((await r.get(token, "1_30-640x360-0a1b2c3d.webp")).status).toBe(404);
+    // The listener's one stream taken: refused 503.
+    const held = await openPaused(r.port, `/media/cap/${r.mint("proxy.mp4")}/proxy.mp4`);
+    expect(held.status).toBe(200);
+    expect((await r.call("GET", url)).status).toBe(503);
+    held.destroy();
+    await vi.waitFor(() => expect(r.tokens.streams).toBe(0));
+    // Still unspent: served once.
+    expect((await r.call("GET", url)).status).toBe(200);
+    expect((await r.call("GET", url)).status).toBe(404);
+  });
+
+  test("two GETs of one frame token at once: one is served, the other is a 404", async () => {
+    const r = await rig({ files: FRAME, recipe: "preview" });
+    const url = await frameUrl(r);
+    const got = await Promise.all([r.call("GET", url), r.call("GET", url)]);
+    expect(got.map((g) => g.status).sort()).toEqual([200, 404]);
+  });
+
+  test("a principal's revocation drops its frame tokens; ordinary mints never evict them", async () => {
+    const r = await rig({ files: FRAME, recipe: "preview" });
+    const frames = await Promise.all([frameUrl(r, ONLY_A), frameUrl(r, ONLY_A)]);
+    for (let i = 0; i < MAX_CAP_TOKENS_PER_PRINCIPAL + 10; i++) r.tokens.mint(ONLY_A, r.key, "0-640x360-0a1b2c3d.webp");
+    expect(frames.every((u) => r.tokens.resolve(u.split("/")[3]!) !== undefined)).toBe(true);
+    expect(r.tokens.dropWhere((p) => p.id === ONLY_A.id)).toBe(MAX_CAP_TOKENS_PER_PRINCIPAL + 2);
+    expect(frames.every((u) => r.tokens.resolve(u.split("/")[3]!) === undefined)).toBe(true);
+  });
+
+  test("the frame recipe is the one fin-media names", () => {
+    const rs = readFileSync(join(import.meta.dirname, "..", "..", "..", "crates", "fin-media", "src", "jobs", "preview_frames.rs"), "utf8");
+    expect(rs).toMatch(new RegExp(`pub const PREVIEW: Recipe = Recipe \\{\\s*name: "${PREVIEW_RECIPE}"`));
+    // Its frames are WebP files (the one kind `media.url` gives a frame token).
+    expect(rs).toContain(".webp");
   });
 });
 

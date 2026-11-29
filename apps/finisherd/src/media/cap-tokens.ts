@@ -38,11 +38,14 @@ export const MAX_CAP_TOKENS_PER_PRINCIPAL = 64;
  */
 export const MAX_FRAME_TOKENS_PER_PRINCIPAL = 120;
 /**
- * A frame token lives 10 s and serves one `GET` (a `HEAD` does not spend it): the client reads a
- * frame once, right after minting it, so 10 s covers a read queued behind the client's streams on
- * a loaded host, and a URL that leaks is spent or dead within seconds.
+ * A frame token lives 10 s and serves one `GET` (a `HEAD` does not spend it). The client
+ * (`CapUrls`) takes a stream slot before it mints, so the read follows the mint at once; 10 s
+ * covers a slow `media.url` answer and connection on a loaded host, and a URL that leaks is spent
+ * or dead within seconds.
  */
 export const FRAME_TOKEN_TTL_MS = 10_000;
+/** The recipe of server-rendered preview frames (`fin-media` `jobs::preview_frames::PREVIEW`; a test holds them equal). */
+export const PREVIEW_RECIPE = "preview";
 /** A token is 32 random bytes in base64url. */
 export const CAP_TOKEN_BYTES = 32;
 /** Streams one principal reads at once, every listener together (a further one is refused 503). */
@@ -80,8 +83,13 @@ type Held = CapGrant & {
   readonly ttl: number;
 };
 
-const sameTarget = (a: CapTarget, b: CapTarget): boolean =>
-  a.kind === b.kind && (a.kind === "entry" ? a.key === (b as typeof a).key && a.file === (b as typeof a).file : a.kind === "asset" ? a.fingerprint === (b as typeof a).fingerprint && a.file === (b as typeof a).file : a.sha256 === (b as typeof a).sha256 && a.from === (b as typeof a).from);
+/** One string per target, by kind: two targets are the same when their keys are. */
+const TARGET_KEY: { readonly [K in CapTarget["kind"]]: (t: Extract<CapTarget, { kind: K }>) => string } = {
+  entry: (t) => `entry\0${t.key}\0${t.file}`,
+  asset: (t) => `asset\0${t.fingerprint}\0${t.file}`,
+  font: (t) => `font\0${t.sha256}\0${t.from}`,
+};
+const targetKey = (t: CapTarget): string => (TARGET_KEY[t.kind] as (t: CapTarget) => string)(t);
 
 const digest = (token: string): string => createHash("sha256").update(token, "utf8").digest("base64url");
 
@@ -145,18 +153,21 @@ export class CapTokens {
   }
 
   /**
-   * `media.url`'s token for `target` and `principal`: the live one of the same budget again while
-   * more than half its life is left (a frame token only while unspent; a spent one is gone), else a
-   * new one. A token past half its life is not handed out again, so a client that renews before
-   * the end (`CapUrls`, a minute before) gets a fresh one; the old one serves until it expires.
+   * `media.url`'s token for `target` and `principal`. An ordinary one is the live one again while
+   * more than half its life is left, else a new one: a client that renews before the end
+   * (`CapUrls`, a minute before) gets a fresh one, and the old one serves until it expires. A frame
+   * token is always new: the client never reads a frame's URL twice, and every loopback client
+   * shares one principal, so two panes reading one frame would share a single-use token (one 404
+   * and a re-mint).
    */
   urlFor(principal: Principal, target: CapTarget, o: MintOptions = {}): { token: string; expiresAt: number } {
+    if (o.frame === true) return this.mintFor(principal, target, o);
     const now = this.#now();
     this.#sweep(now);
     const owner = principalKeyOf(principal);
-    const frame = o.frame === true;
+    const key = targetKey(target);
     for (const g of this.#live.values()) {
-      if (g.owner !== owner || (g.single === true) !== frame || !sameTarget(g, target)) continue;
+      if (g.owner !== owner || g.single === true || targetKey(g) !== key) continue;
       if (g.expiresAt - now > g.ttl / 2) return { token: g.token, expiresAt: g.expiresAt };
     }
     return this.mintFor(principal, target, o);
@@ -282,7 +293,7 @@ export function mediaUrl(deps: MediaUrlDeps, principal: Principal, req: MediaUrl
     const projects = yield* attempt(() => cache.projectsOf(req.key));
     if (!reaches(principal, projects)) return yield* Effect.fail(notFound());
     // A preview frame (the `preview` recipe's WebP, read once by script) gets a frame token.
-    const frame = meta.recipe === "preview" && req.file.endsWith(".webp");
+    const frame = meta.recipe === PREVIEW_RECIPE && req.file.endsWith(".webp");
     const { token, expiresAt } = deps.tokens.urlFor(principal, { kind: "entry", key: req.key, file: req.file }, { frame });
     return { url: `/media/cap/${token}/${encodeURIComponent(req.file)}`, expiresAt };
   });

@@ -554,7 +554,7 @@ describe("asset URLs", () => {
     expect(staged(r)).toEqual([sha(FILES.img!.data)]);
   });
 
-  test("asset_url_reuses_a_live_copy: a second URL for the same original mints on the staged bytes, without a copy", async () => {
+  test("asset_url_reuses_a_live_copy: a second URL for the same original is the same live token, without a copy", async () => {
     const opened: string[] = [];
     const r = await rig({ openOriginal: (path, flags) => (opened.push(path), open(path, flags)) });
     const a = await r.url(LOCAL, r.ids.svg!);
