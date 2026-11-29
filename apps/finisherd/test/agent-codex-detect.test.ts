@@ -489,7 +489,7 @@ describe("signin", () => {
     const i = { path: "/opt/it's fin/codex", platform: "linux" as const };
     const env = "env -u OPENAI_API_KEY -u CODEX_API_KEY -u CODEX_ACCESS_TOKEN -u OPENAI_BASE_URL -u OPENAI_ORG_ID -u OPENAI_PROJECT_ID";
     const run = `${env} '/opt/it'\\''s fin/codex'`;
-    const where = "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).";
+    const where = "# It signs in the Codex home finisherd runs on: agents.codex.home, else CODEX_HOME from finisherd's or your login shell's environment, else ~/.codex (set it here the same way).";
     expect(codexSigninCommands("login", i)).toEqual([
       "# Run in sh, bash or zsh on this server, as the account that runs finisherd.",
       where,
@@ -512,7 +512,7 @@ describe("signin", () => {
     const exe = "'C:\\Users\\O''Neil\\codex.exe'";
     expect(login).toEqual([
       "# Run in a new PowerShell window on this server, as the account that runs finisherd (it changes that window's environment).",
-      "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).",
+      "# It signs in the Codex home finisherd runs on: agents.codex.home, else CODEX_HOME from finisherd's or your login shell's environment, else ~/.codex (set it here the same way).",
       "Remove-Item Env:OPENAI_API_KEY, Env:CODEX_API_KEY, Env:CODEX_ACCESS_TOKEN, Env:OPENAI_BASE_URL, Env:OPENAI_ORG_ID, Env:OPENAI_PROJECT_ID -ErrorAction SilentlyContinue",
       "# Sign in with a browser (a ChatGPT account, or an API key it offers):",
       `& ${exe} login`,

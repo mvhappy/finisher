@@ -699,7 +699,7 @@ describe("the sign-in commands", () => {
     // Nothing ran, nothing was made, and no server was needed.
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(data, "providers"))).toBe(false);
-    const home = "# finisherd uses Claude Code's own home (~/.claude, or CLAUDE_CONFIG_DIR when finisherd's environment sets it): sign in there as you would for the plain CLI.";
+    const home = "# finisherd uses Claude Code's own home (agents.claudeCode.home, else CLAUDE_CONFIG_DIR from finisherd's or your login shell's environment, else ~/.claude): sign in there as you would for the plain CLI.";
     if (!WIN) {
       const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
       // The plain CLI's own sign-in (plan 7D Task 19): no variable, no folder.

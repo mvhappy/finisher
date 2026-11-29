@@ -41,6 +41,7 @@ import { finError, toFinError } from "../../errors.ts";
 import type { Detection, ProviderAdapter, ProviderRef, ProviderSession, SessionSpec } from "../adapter.ts";
 import { turnProjection } from "../claude/usage.ts";
 import { resolveCliHome } from "../cli-home.ts";
+import { cliHomeParent } from "../cli-home-choice.ts";
 import { accountProblem } from "../cli/account.ts";
 import type { ShellAttribution } from "../cli/attribution.ts";
 import { CliSession, type EventSink, IDLE_CLOSE_MS } from "../cli/instances.ts";
@@ -252,7 +253,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { mode, binary, version: d.version, ...(frames.send ? {} : { framesWithheld: true }) }));
       const resume = thread === null ? undefined : yield* attempt(() => threadResumeParams(plan, thread));
       // The user's own Codex home (9R), which `initialize` must name: as written or resolved.
-      const home = yield* attempt(() => resolveCliHome("codex", os, deps.sandbox.parent ?? process.env));
+      const home = yield* attempt(async () => resolveCliHome("codex", os, await cliHomeParent("codex", deps.sandbox.serverData, os, deps.sandbox.parent ?? process.env)));
       if (home === undefined) return yield* Effect.fail(finError("INTERNAL", "Codex has no home on this server", { harness: "codex" }));
       const codexHome = codexHomeSpellings(home);
       // #290: the user's exec-policy allows run commands unasked; manual mode refuses them.

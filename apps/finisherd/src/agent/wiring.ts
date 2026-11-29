@@ -67,6 +67,7 @@ import { LayeredRules } from "./rules.ts";
 import { RuleStore } from "./rule-store.ts";
 import type { AclBroker } from "../sandbox/broker.ts";
 import { type LoginPathResolver, loginPathResolver, pushLoginPathWarningSource } from "../sandbox/login-path.ts";
+import { pushLoginHomesSource } from "./cli-home-choice.ts";
 import { ClaudeCodeAdapter } from "./claude/adapter.ts";
 import { toolRuleCount } from "./claude/auto.ts";
 import { claudeProviderInfo } from "./claude/detect.ts";
@@ -317,9 +318,12 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const own = d.options?.loginPath === undefined ? loginPathResolver({ log }) : undefined;
     const loginPath = d.options?.loginPath ?? own!;
     const removeWarning = pushLoginPathWarningSource((loginPath as Partial<LoginPathResolver>).warning ?? (() => undefined));
+    // The login shell's CLAUDE_CONFIG_DIR and CODEX_HOME (#874, owner decision B; `cli-home-choice.ts`).
+    const removeHomes = pushLoginHomesSource(() => (loginPath as Partial<LoginPathResolver>).homes?.() ?? Promise.resolve({}));
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         removeWarning();
+        removeHomes();
         own?.close();
       }),
     );

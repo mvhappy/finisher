@@ -494,7 +494,7 @@ const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 const psQuote = (s: string) => `'${s.replace(/['‘-‛]/g, (c) => c + c)}'`;
 /** Variables that make Codex use a credential or endpoint other than its own store. */
 const CRED_VARS = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"];
-const WHERE = "# It signs in the Codex home finisherd runs on: ~/.codex, or the CODEX_HOME set in finisherd's environment (set it here the same way).";
+const WHERE = "# It signs in the Codex home finisherd runs on: agents.codex.home, else CODEX_HOME from finisherd's or your login shell's environment, else ~/.codex (set it here the same way).";
 
 /**
  * The commands a person runs in a terminal on the server to sign the user's Codex in (`login`,

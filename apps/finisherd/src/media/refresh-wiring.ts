@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { resolveCliHome } from "../agent/cli-home-core.ts";
+import { cliHomeParent } from "../agent/cli-home-choice.ts";
 import { BranchReach, type BranchLineage, type SessionSource } from "../agent/reach.ts";
 import { canonicalKnown } from "../chain/canonical.ts";
 import type { ChainProjects } from "../chain/resolve.ts";
@@ -47,8 +48,9 @@ export function agentWritePlaces(serverData: string, projectDirs: ReadonlyArray<
  * What each CLI's process may write (review B2): its home's roots and its grant (`resolveCliHome`:
  * the state folders and the Anthropic store too), as the sandbox profile grants them.
  */
-export async function cliWritePlaces(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
-  const homes = await Promise.all(CLI_HARNESSES.map((h) => resolveCliHome(h, platform, env)));
+export async function cliWritePlaces(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, serverData?: string): Promise<string[]> {
+  // The chosen home (#874: `agents.<cli>.home`, the login shell's variable) when the server data is known.
+  const homes = await Promise.all(CLI_HARNESSES.map(async (h) => resolveCliHome(h, platform, serverData === undefined ? env : await cliHomeParent(h, serverData, platform, env))));
   return homes.flatMap((h) => (h === undefined ? [] : [...h.roots, ...h.grant]));
 }
 
@@ -56,7 +58,7 @@ const CLI_HARNESSES = ["claudeCode", "codex"] as const;
 
 export function refreshPolicy(s: RefreshPolicySources): RefreshPolicy {
   const reach = new BranchReach(s.sessions, s.lineage, s.projects);
-  const cli = s.cliPlaces ?? (() => cliWritePlaces());
+  const cli = s.cliPlaces ?? (() => cliWritePlaces(process.platform, process.env, s.serverData));
   return {
     projects: s.projects,
     protectedBranches: s.protectedBranches,

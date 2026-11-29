@@ -499,7 +499,7 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
             ? "# The CLI is the one agents.claudeCode.path names."
             : "# The CLI was found on your login shell's PATH, then this console's, then the usual install folders, as the server looks; agents.claudeCode.path in settings.json overrides the search.",
         ];
-  const home = "# finisherd uses Claude Code's own home (~/.claude, or CLAUDE_CONFIG_DIR when finisherd's environment sets it): sign in there as you would for the plain CLI.";
+  const home = "# finisherd uses Claude Code's own home (agents.claudeCode.home, else CLAUDE_CONFIG_DIR from finisherd's or your login shell's environment, else ~/.claude): sign in there as you would for the plain CLI.";
   const alt = `# Or run /${verb} inside an interactive claude.`;
   if (i.platform === "win32") {
     return [`# Run in PowerShell on this server, as the account that runs finisherd.`, ...off, ...where, home, `& ${psQuote(exe)} auth ${verb}`, alt];

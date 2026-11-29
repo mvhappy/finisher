@@ -346,7 +346,7 @@ describe("the secret files the login shell names (#189)", () => {
   test.skipIf(WIN)("sops_age_key_file_is_read_with_the_path", async () => {
     const sh = fakeShell("zsh");
     const env = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/usr/bin:/bin", SOPS_AGE_KEY_FILE: "/keys/age.txt" } });
-    expect(env).toEqual({ path: "/opt/interactive/bin:/usr/bin:/bin", secretFiles: ["/keys/age.txt"] });
+    expect(env).toEqual({ path: "/opt/interactive/bin:/usr/bin:/bin", secretFiles: ["/keys/age.txt"], homes: {} });
     const none = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/usr/bin:/bin" } });
     expect(none?.secretFiles).toEqual([]);
     const once = loginPathResolver({ parent: { SHELL: sh, PATH: "/usr/bin:/bin", SOPS_AGE_KEY_FILE: "/keys/age.txt" } });
@@ -386,7 +386,9 @@ describe("the secret files the login shell names (#189)", () => {
     const m = "M";
     expect(parseLoginEnv(`${m}/bin${m}`, m)).toBeUndefined();
     expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}`, m)).toBeUndefined();
-    expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}${m}`, m)).toEqual({ path: "/bin", secretFiles: ["/k.txt"] });
+    // The CLI home variables follow (#874): an answer without their markers is a failed read too.
+    expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}${m}`, m)).toBeUndefined();
+    expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}${m}${m}${m}`, m)).toEqual({ path: "/bin", secretFiles: ["/k.txt"], homes: {} });
   });
 
   test("the_named_file_is_normalised", () => {
@@ -399,5 +401,41 @@ describe("the secret files the login shell names (#189)", () => {
     expect(one("/")).toEqual([]);
     expect(one("//")).toEqual([]);
     expect(one("/h/k\r.txt")).toEqual([]);
+  });
+});
+
+describe("the CLI homes the login shell sets (#874, owner decision B)", () => {
+  test.skipIf(WIN)("claude_config_dir_and_codex_home_are_read_with_the_path", async () => {
+    const sh = fakeShell("zsh", [], 'CLAUDE_CONFIG_DIR=/login/claude; CODEX_HOME=/login/codex; export CLAUDE_CONFIG_DIR CODEX_HOME');
+    const env = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/usr/bin:/bin" } });
+    expect(env?.homes).toEqual({ CLAUDE_CONFIG_DIR: "/login/claude", CODEX_HOME: "/login/codex" });
+    expect(env?.path).toBe("/opt/interactive/bin:/usr/bin:/bin");
+    // A plain sh login shell too; unset ones are absent.
+    const plain = await resolveLoginEnv({ parent: { SHELL: fakeShell("sh", [], "CODEX_HOME=/c; export CODEX_HOME"), PATH: "/usr/bin:/bin" } });
+    expect(plain?.homes).toEqual({ CODEX_HOME: "/c" });
+    // The resolver hands them on once its read answered.
+    const r = loginPathResolver({ parent: { SHELL: sh, PATH: "/usr/bin:/bin" } });
+    expect(await r.homes()).toEqual({ CLAUDE_CONFIG_DIR: "/login/claude", CODEX_HOME: "/login/codex" });
+  });
+
+  test("a_home_is_kept_as_printed_one_line_and_never_empty", () => {
+    const m = "M";
+    const homes = (claude: string, codex: string) => parseLoginEnv(`${m}/bin${m}${m}${m}${m}${m}${claude}${m}${codex}${m}`, m)?.homes;
+    expect(homes("/a\n", "/b")).toEqual({ CLAUDE_CONFIG_DIR: "/a", CODEX_HOME: "/b" });
+    // A relative one is kept: `cli-home-core.ts` refuses it, naming the login shell.
+    expect(homes("rel", "")).toEqual({ CLAUDE_CONFIG_DIR: "rel" });
+    expect(homes("/a\n/b", "  ")).toEqual({});
+  });
+
+  test("refresh_reads_the_login_shell_again (a person's fresh: true)", async () => {
+    let path = "/one";
+    let reads = 0;
+    const r = loginPathResolver({ read: async () => (reads++, path) });
+    expect(await r()).toBe("/one");
+    path = "/two";
+    expect(await r()).toBe("/one");
+    r.refresh();
+    expect(await r()).toBe("/two");
+    expect(reads).toBe(2);
   });
 });

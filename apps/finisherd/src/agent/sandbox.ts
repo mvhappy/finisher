@@ -87,6 +87,7 @@ import { SCOPE_ENV, sweepMarked } from "../sandbox/marked-sweep.ts";
 import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-marker.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
+import { cliHomeParent } from "./cli-home-choice.ts";
 import { unconfinedGuard } from "./cli-unconfined.ts";
 import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.ts";
 import { pathWorker } from "./path-worker.ts";
@@ -354,7 +355,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const first = sandboxMode(status.agent, status.os);
       if (typeof first !== "string") throw first;
       // The CLI's home, each root resolved once (`realpath` only, never anything under it).
-      const home: CliHome | undefined = b.cliHome ? await resolveCliHome(b.harness, platform, parent) : undefined;
+      // The chosen home (#874: the setting, `finisherd`'s variable, the login shell's, the default).
+      const homeEnv = b.cliHome ? await cliHomeParent(b.harness, deps.serverData, platform, parent) : parent;
+      const home: CliHome | undefined = b.cliHome ? await resolveCliHome(b.harness, platform, homeEnv) : undefined;
       // Where the CLI's home cannot be granted to the CLI alone (module docs): on Windows (O10)
       // the session runs `direct`; under O5 only the CLI process does (`cliDirect`).
       const unconfinable = first === "launcher" && home?.unconfinable !== undefined ? home.unconfinable : undefined;
@@ -435,7 +438,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               const s = { id: b.id, harness: b.harness };
               if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform);
               // The CLI process: `finisherd`'s own home names over the session's (`cliEnv`).
-              const cli = opts.cliHome === true ? cliEnv(b.harness, platform, parent) : undefined;
+              const cli = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
               let childEnv = env;
               if (opts.env !== undefined || cli !== undefined) {
                 childEnv = { ...env, ...opts.env, ...cli };
