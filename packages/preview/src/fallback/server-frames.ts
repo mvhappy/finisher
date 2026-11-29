@@ -114,6 +114,12 @@ interface Waiting {
   readonly ahead?: boolean;
 }
 
+/** A call in flight: its times, and when it has landed (answered or failed). */
+interface Flying {
+  readonly times: ReadonlySet<string>;
+  readonly landed: Promise<void>;
+}
+
 interface Answer {
   frames?: Array<{ at?: unknown; key?: unknown; file?: unknown }>;
   skipped?: Array<{ at?: unknown; item?: unknown; kind?: unknown; code?: unknown; details?: unknown; drawn?: unknown }>;
@@ -138,7 +144,10 @@ export class ServerFrames implements FrameProvider {
   #pending: Waiting | undefined;
   #pumping = false;
   /** The call in flight: its times, and when it has landed (answered or failed). */
-  #flying: { readonly times: ReadonlySet<string>; readonly landed: Promise<void> } | undefined;
+  #flying: Flying | undefined;
+  /** Settles on `close`, so no wait outlives the provider. */
+  #close!: () => void;
+  readonly #closing = new Promise<void>((done) => (this.#close = done));
   #closed = false;
 
   constructor(o: ServerFramesOptions) {
@@ -164,24 +173,39 @@ export class ServerFrames implements FrameProvider {
       // Its batch in flight (or asked now, none being): waited for, briefly.
       if (!this.#pumping && this.#pending === undefined) this.#enqueue({ r, done: undefined });
       const flying = this.#flying;
-      if (flying?.times.has(r.time) === true) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([flying.landed, new Promise<void>((t) => (timer = setTimeout(t, this.#o.waitMs ?? WAIT_MS)))]);
-        clearTimeout(timer);
-        const landed = this.#answers.get(r.time);
-        if (landed !== undefined && this.#fits(landed, r)) {
-          landed.plan = r.planJson;
-          this.#refill(r);
-          return this.#show(r, landed, false);
-        }
+      const ours = flying?.times.has(r.time) === true;
+      if (ours) {
+        const got = await this.#landed(r, flying!, this.#o.waitMs ?? WAIT_MS);
+        if (got !== undefined) return got;
       }
       const near = this.#nearest(r.frame, r);
       if (near !== undefined) {
         if (!this.#pumping && this.#pending === undefined) this.#enqueue({ r, done: undefined });
         return this.#show(r, near, true);
       }
+      // Nothing of its state to stand in: its own batch, already in flight, is waited for (asking
+      // it again would only double the wait).
+      if (ours) return (await this.#landed(r, flying!, undefined)) ?? this.#stale(r);
     }
     return new Promise<Drawn>((done) => this.#enqueue({ r, done }));
+  }
+
+  /**
+   * Waits for `flying` to land (at most `ms`, unbounded when undefined, never past a close) and
+   * shows `r`'s frame if it is held then; undefined when it is not (a stale answer once closed).
+   */
+  async #landed(r: DrawRequest, flying: Flying, ms: number | undefined): Promise<Drawn | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waits: Promise<void>[] = [flying.landed, this.#closing];
+    if (ms !== undefined) waits.push(new Promise<void>((t) => (timer = setTimeout(t, ms))));
+    await Promise.race(waits);
+    clearTimeout(timer);
+    if (this.#closed) return this.#stale(r);
+    const landed = this.#answers.get(r.time);
+    if (landed === undefined || !this.#fits(landed, r)) return undefined;
+    landed.plan = r.planJson;
+    this.#refill(r);
+    return this.#show(r, landed, false);
   }
 
   report(): ProviderReport {
@@ -190,6 +214,7 @@ export class ServerFrames implements FrameProvider {
 
   close(): void {
     this.#closed = true;
+    this.#close();
     this.#pending?.done?.(this.#stale(this.#pending.r));
     this.#pending = undefined;
     for (const img of this.#images.values()) this.#retire(img);

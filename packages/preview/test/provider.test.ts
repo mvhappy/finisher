@@ -205,6 +205,33 @@ describe("server frames", () => {
     expect(await p.draw(req("5/3", 50, { playing: true }))).toMatchObject({ time: "5/3", stale: false });
   });
 
+  it("a_playing_draw_with_nothing_of_its_state_held_asks_its_batch_once", async () => {
+    // A seek in state 1, then a playing draw in state 2 (an edit) with the server slow: nothing of
+    // state 2 is held to stand in, so the draw waits for its batch, and that batch is asked once.
+    const rpc = new FakeFramesRpc();
+    const p = serverFrames(rpc, new FakeSurface());
+    await p.draw(req("0", 0, { state: 1 }));
+    let open!: () => void;
+    rpc.gate = new Promise((r) => (open = r));
+    const d = p.draw(req("1/3", 10, { playing: true, state: 2 }));
+    await new Promise((r) => setTimeout(r, WAIT_MS * 3));
+    open();
+    rpc.gate = undefined;
+    expect(await d).toMatchObject({ time: "1/3", frame: 10, stale: false });
+    // The seek's call, the draw's batch (frames 10–17) once, then the refill ahead of it (18–25).
+    expect(rpc.calls.map((c) => c.at[0])).toEqual(["0", "1/3", "3/5"]);
+  });
+
+  it("closing_while_a_playing_draw_waits_answers_it_stale", async () => {
+    const rpc = new FakeFramesRpc();
+    const p = serverFrames(rpc, new FakeSurface());
+    rpc.gate = new Promise(() => undefined); // never answers
+    const d = p.draw(req("1/3", 10, { playing: true, state: 1 }));
+    await new Promise((r) => setTimeout(r, WAIT_MS * 2));
+    p.close();
+    expect(await d).toMatchObject({ stale: true });
+  });
+
   it("an_evicted_image_is_closed_only_after_its_show", async () => {
     // Every decode waits until the test lets it go; each image records when it was closed.
     const gates = new Map<string, () => void>();

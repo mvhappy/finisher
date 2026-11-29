@@ -119,16 +119,18 @@ describe("server frames on the flash/beep timeline (spec 6 §30.7)", () => {
         const r = await play({ rpcMs, readMs: 1, decodeMs: 2, phaseMs });
         const bad = r.slips.filter((x) => x.slip !== 0 || x.firstStale);
         expect(bad, `rpc ${rpcMs} ms, phase ${phaseMs} ms`).toEqual([]);
+        // One call per batch: the seek and 45 batches of 8 for 360 frames.
+        expect(r.calls, `rpc ${rpcMs} ms, phase ${phaseMs} ms`).toBeLessThanOrEqual(46);
       }
     }
   });
 
   it("a_server_slower_than_a_batch_skips_frames_and_never_holds_the_player", { timeout: 300_000 }, async () => {
     // The bound: a server answering in more than a batch's playback (8 frames, 267 ms at 30 fps)
-    // cannot keep a batch ahead. Then frames are skipped, not waited for: past the first (nothing
-    // is held yet), no draw takes longer than the provider's bounded wait plus its picture's read
-    // and decode, the picture never goes
-    // backwards, and playback reaches the end.
+    // cannot keep a batch ahead. Then frames are skipped, not waited for. Past the first playing
+    // draw, which waits for its batch because only the seek's frame 0 is held, no draw takes
+    // longer than the provider's bounded wait plus its picture's read and decode; the picture
+    // never goes backwards, and playback reaches the end.
     const r = await play({ rpcMs: 400, readMs: 1, decodeMs: 2, phaseMs: 4 });
     expect(Math.max(...r.drawMs.slice(1))).toBeLessThanOrEqual(WAIT_MS + 1 + 2 + 1);
     expect(r.shown.every((f, i) => i === 0 || f >= r.shown[i - 1]!)).toBe(true);
