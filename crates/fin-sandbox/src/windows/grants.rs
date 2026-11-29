@@ -28,6 +28,9 @@ pub const READ: u32 = 0x0012_0089;
 pub const READ_EXECUTE: u32 = 0x0012_00A9;
 /// Modify: read, write, execute and delete; no `WRITE_DAC`, no `WRITE_OWNER` (S9 point 1).
 pub const MODIFY: u32 = 0x0013_01BF;
+/// Traverse and read attributes (`FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE`): a job
+/// directory a worker's `fin-shm` walk starts at (#870). No data, no listing, no write.
+pub const TRAVERSE: u32 = 0x0010_00A0;
 
 /// Whom an ACE names: a SID (a capability's, derived here) or a container by name (its SID
 /// is Windows', [`super::appcontainer::sid`]).
@@ -51,7 +54,7 @@ pub enum Scope {
     Owner,
 }
 
-/// One allow ACE, inherited by the subtree.
+/// One allow ACE, inherited by the subtree unless `inherit` is false (the path alone).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AclGrant {
@@ -59,6 +62,19 @@ pub struct AclGrant {
     pub trustee: Trustee,
     pub mask: u32,
     pub scope: Scope,
+    /// Whether the subtree inherits the ACE (absent: true). False only for a job directory's
+    /// [`TRAVERSE`] entry (#870), so nothing below it gains access from it.
+    #[serde(default = "inherited", skip_serializing_if = "is_inherited")]
+    pub inherit: bool,
+}
+
+fn inherited() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's `skip_serializing_if` passes a reference
+fn is_inherited(inherit: &bool) -> bool {
+    *inherit
 }
 
 /// One group of roots granted alike, before enumeration.
@@ -95,6 +111,7 @@ pub(super) fn expand(
             trustee: gr.trustee.clone(),
             mask: gr.mask,
             scope: gr.scope,
+            inherit: true,
         }));
     }
     Ok(out)

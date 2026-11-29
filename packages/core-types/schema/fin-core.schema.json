@@ -16,8 +16,12 @@
       "type": "object"
     },
     "AclGrant": {
-      "description": "One allow ACE, inherited by the subtree.",
+      "description": "One allow ACE, inherited by the subtree unless `inherit` is false (the path alone).",
       "properties": {
+        "inherit": {
+          "description": "Whether the subtree inherits the ACE (absent: true). False only for a job directory's\n[`TRAVERSE`] entry (#870), so nothing below it gains access from it.",
+          "type": "boolean"
+        },
         "mask": {
           "format": "uint32",
           "minimum": 0,
