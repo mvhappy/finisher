@@ -187,7 +187,12 @@ describe("answers", () => {
       ["outside sources/", { location: { ...location, path: "clip.mp4" } }],
       ["sources/ itself", { location: { ...location, path: "sources/" } }],
       ["climbs out of sources/", { location: { ...location, path: "sources/../project.json" } }],
+      ["climbs out by a backslash", { location: { ...location, path: "sources/..\\outside.mp4" } }],
+      ["backslash in sources/", { location: { ...location, path: "sources/a\\b.mp4" } }],
+      ["control character in sources/", { location: { ...location, path: "sources/a\u0001.mp4" } }],
       ["relative path", { path: "relative.mp4" }],
+      ["NUL in a drive path", { path: "C:\\p\\sources\\clip\u0000.mp4" }],
+      ["NUL in a POSIX path", { path: "/p/sources/clip\u0000.mp4" }],
       ["empty path", { path: "" }],
       ["bad fingerprint", { fingerprint: "bad" }],
       ["blake3 fingerprint", { fingerprint: HASH }],
@@ -197,6 +202,8 @@ describe("answers", () => {
     expect(decode(IngestResult, result)).toBe(true);
     expect(decode(IngestPlaced, placed)).toBe(true);
     expect(decode(IngestPlaced, { ...placed, path: "C:\\p\\sources\\clip.mp4" })).toBe(true);
+    expect(decode(IngestPlaced, { ...placed, path: "\\\\?\\C:\\p\\sources\\clip.mp4" })).toBe(true);
+    expect(decode(IngestPlaced, { ...placed, path: "\\\\host\\share\\sources\\clip.mp4" })).toBe(true);
     for (const [why, over] of BAD) {
       expect(decode(IngestResult, { ...result, ...over }), `result: ${why}`).toBe(false);
       expect(decode(IngestPlaced, { ...placed, ...over }), `placed: ${why}`).toBe(false);

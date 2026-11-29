@@ -61,8 +61,9 @@ const Bytes = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(
 
 /**
  * The console's typed code (`auth.ts` `ChallengeField`), declared here too so this module stays a
- * leaf. `project.ingest` is human-only, so a `console` principal's call takes the code by the
- * rule's default (`scopes.test.ts`); a paired device, whose calls these are, never sends one.
+ * leaf and the payloads keep the shape every human-scoped RPC has. The rules admit only a paired
+ * device (`only: "pairedDevices"`), which never sends one, so a console call is refused before
+ * any confirmation.
  */
 const ChallengeField = Schema.optional(Schema.String);
 
@@ -121,18 +122,26 @@ export const IngestFingerprintSchema = Schema.String.check(Schema.isPattern(/^fp
 
 /**
  * Where an upload is placed: the project root's `sources/` (Decision 2), a path below it whose
- * every component is a name (not empty, `.` or `..`). Any other root is refused.
+ * every component is a name (not empty, `.` or `..`), with no `\` or control character
+ * (`fin_core::check_location_path`'s rules, so a Windows server cannot read `sources/..\x` as
+ * a climb out). Any other root is refused.
  */
 export const IngestLocationSchema = AssetLocationSchema.check(
   Schema.makeFilter((loc: typeof AssetLocationSchema.Type) =>
     loc.root.kind !== "project" ? "the project root"
+    // eslint-disable-next-line no-control-regex
+    : /[\\\u0000-\u001f\u007f-\u009f]/.test(loc.path) ? "no `\\` or control character"
     : !loc.path.startsWith("sources/") || loc.path.slice("sources/".length).split("/").some((c) => c === "" || c === "." || c === "..") ? "a path below `sources/`"
     : undefined,
   ),
 );
 
-/** The placed file's canonical absolute path on the server: `/…`, `C:\…` or `C:/…`, or a UNC `\\…`. */
-export const IngestAbsolutePathSchema = Schema.String.check(Schema.isPattern(/^(\/|[A-Za-z]:[\\/]|\\\\)/));
+/**
+ * The placed file's canonical absolute path on the server: `/…`, `C:\…` or `C:/…`, or a UNC or
+ * verbatim `\\…`, with no NUL (no file system names a file with one).
+ */
+// eslint-disable-next-line no-control-regex
+export const IngestAbsolutePathSchema = Schema.String.check(Schema.isPattern(/^(\/|[A-Za-z]:[\\/]|\\\\)[^\u0000]*$/));
 
 /**
  * What a finished upload answers: where the file is (`location`, schema 9, and `path` the
