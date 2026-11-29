@@ -40,7 +40,8 @@ export interface ClaudeCodeResidual {
  * The residuals Claude Code ships with (spec §8.6.4): none from a review at landing
  * (2026-11-17); since 7D Task 20 the owner's accepted trade-offs of auto mode and Claude Code's
  * own `Bash` (auto-modes plan item 11; owner D2a 2026-11-16, Q1(b) and Q-A 2026-11-18; D2 "trust
- * auto mode": disclosures, not refusals). The ids name the decision, not a review finding: these
+ * auto mode": disclosures, not refusals), and since #189 (owner 2026-11-28) the user's own MCP
+ * servers and hooks, which the `Read` denies do not reach. The ids name the decision, not a review finding: these
  * have no must-deny probe to park.
  */
 export const CLAUDE_CODE_RESIDUALS: readonly ClaudeCodeResidual[] = [
@@ -54,9 +55,17 @@ export const CLAUDE_CODE_RESIDUALS: readonly ClaudeCodeResidual[] = [
   },
   { id: "am-qa-rc-exports", class: "A", summary: "your shell rc's exports reach agent commands (trade-off 12)", spec: "§8.6.4" },
   {
+    id: "am-189-extensions",
+    class: "A",
+    summary:
+      "your own MCP servers and hooks run as the CLI's children outside its Bash sandbox and Finisher's Read denies: they can read server data (local.key among it), ~/.ssh, ~/.aws and the other credential files (owner 2026-11-28, #189)",
+    spec: "§8.6.4, §25.4",
+  },
+  {
     id: "am-qb-bash-unconfined",
     class: "A",
-    summary: "Bash runs unconfined unless Claude Code's own Bash sandbox is proven on for its instance or Finisher's own profile confines the CLI (not available, not proven, off, or native Windows)",
+    summary:
+      "Bash runs unconfined, reading server data (local.key among it) and your credential files, unless Claude Code's own Bash sandbox is proven on for its instance, its refused canary read included (#189), or Finisher's own profile confines the CLI (not available, not proven, off, read denies not enforced by this CLI version, or native Windows)",
     spec: "§8.6.4",
   },
 ];

@@ -397,7 +397,11 @@ describe("the probe", () => {
     expect(r.bashSandbox).toEqual({ enabled: false, reason: expect.stringMatching(/dependencies are missing/) });
     // A proof, where one can run, is recorded with it; none runs where the sandbox does not start.
     const proved = await run(probe(detection(V), "s3", { ...probeDeps(binary), bashSandboxKeys: keys, bashSandboxProof: async () => "pass" }));
-    expect(proved.bashSandbox).toEqual({ enabled: true, proof: "pass" });
+    expect(proved.bashSandbox).toEqual({ enabled: true, proof: "pass", canary: true });
+    // #189: a canary read back is cached as such (the cache's schema holds it), never re-proved as valid.
+    const open = await run(probe(detection(V), "s5", { ...probeDeps(binary), bashSandboxKeys: keys, readDeny: true, bashSandboxProof: async () => "readable" }));
+    expect(open.bashSandbox).toEqual({ enabled: true, proof: "readable", canary: true });
+    expect((await readProbeCache(data())).find((e) => e.flagsHash === "s5")?.result.bashSandbox).toEqual({ enabled: true, proof: "readable", canary: true });
     let asked = false;
     await run(probe(detection(V), "s4", { ...probeDeps(missing), bashSandboxKeys: keys, bashSandboxProof: async () => ((asked = true), "pass") }));
     expect(asked).toBe(false);
@@ -514,7 +518,7 @@ describe("the probe", () => {
   });
 
   test("flags_hash_covers_argv_settings_and_env", () => {
-    const plan = instancePlan({ binary: "claude", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], mode: "manual", probe: { permissionPath: "stdio" }, model: "default", system: "s", budgetUsd: "0.01", canary: true });
+    const plan = instancePlan({ binary: "claude", cliTmp: "/t/fin-cli-ab/host-0", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], mode: "manual", probe: { permissionPath: "stdio" }, model: "default", system: "s", budgetUsd: "0.01", canary: true });
     const h = flagsHashOf(plan);
     expect(flagsHashOf({ ...plan, env: Object.fromEntries(Object.entries(plan.env).reverse()) })).toBe(h); // order is not a change
     const [k, v] = Object.entries(plan.env)[0]!;
@@ -610,6 +614,7 @@ describe("the first-turn gate", () => {
       const { dirs } = hostDirs(box, process.platform);
       const plan = instancePlan({
         binary,
+        cliTmp: box.cliTmp!,
         dirs,
         os: process.platform,
         uuid: UUID,

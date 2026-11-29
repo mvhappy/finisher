@@ -118,7 +118,7 @@ pub fn samples(hashed: Hashed, code: Code) -> Vec<AnyPayload> {
         ModelFetch {
             model: AnalysisModelRef::Hashed(hashed),
             bytes_log2: log2_bucket(600_000_000),
-            outcome: FetchOutcome::Failed,
+            outcome: ModelFetchOutcome::Failed,
             code: Some(code),
             resumed: true,
             micros: 4_000_000,

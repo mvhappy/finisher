@@ -7,7 +7,13 @@
 //   `prepare` re-checks what a submitter could get wrong: the analyzer is the plugin's (its
 //   installed manifest, by `job.via.plugin`), the artifact id is its recipe's, the recipe names
 //   the analyzer qualified by that plugin (`<plugin>:<analyzer>`, 17-run) and the run's own
-//   input, language and params, and every model is one the analyzer names, with the manifest's hash.
+//   input, language and params, and every model is one the analyzer names, with the manifest's hash;
+//   the models are the subset a run in the recipe's language uses, each chosen on this server
+//   (8C Task 29, `analysis/model-choice.ts`: another set is `JOB_PARAMS_INVALID {field: models}`,
+//   an unchosen one `MODEL_MISSING` with the picker's fix).
+// - A detecting run whose analyzer asks for a model it was not given (it heard a language whose
+//   models are not chosen) ends `ANALYSIS_LANGUAGE_NOT_CHOSEN {detected, available, model}`, the
+//   host's own error, not the plugin's (`workerError`).
 // - A batch of one item (the input fingerprint; 5D's stage contract; the result after the commit in 5D's shape too: `analyzeOutcome`), `crashRestarts` (a crash
 //   restarts from the start; the transcript is deterministic), at most 2 attempts, pool `cpu`,
 //   4 h, a stall after 120 s without progress, deduped by artifact id (per owner: a deduped
@@ -29,7 +35,8 @@ import type { AnalyzeRun, AnalyzerContribution, ModelPath, ModelRef, Permission 
 import { analysisArtifactRef, analyzeResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { AnalysesService } from "../../analysis/api.ts";
-import { qualifiedAnalyzer } from "../../analysis/choose.ts";
+import { analyzersFor, qualifiedAnalyzer } from "../../analysis/choose.ts";
+import { detectedLanguageError, gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
 import type { OrtRuntime } from "../../analysis/ort.ts";
 import { finError, toFinError } from "../../errors.ts";
 import { coldPluginKind, type ColdHandle } from "../../plugins/host/cold.ts";
@@ -79,6 +86,8 @@ export interface AnalyzeKindDeps {
   readonly ort: () => OrtRuntime | FinError;
   /** Each model's folder when it is `ready` (`MODEL_MISSING` otherwise). */
   readonly modelDirs: (models: ReadonlyArray<ModelPath>) => Effect.Effect<ReadonlyArray<{ readonly id: string; readonly dir: string }>, FinError>;
+  /** Whether a person chose model `sha256` for `plugin` on this server (8C Task 29, `models.choose`). */
+  readonly chosen: (plugin: string, sha256: string) => boolean;
 }
 
 export interface ManifestView {
@@ -119,12 +128,34 @@ export function installedManifest(d: Pick<AnalyzeKindDeps, "serverData" | "table
   return manifestOf(d, { via: { plugin: via } });
 }
 
-/** The analyzers (id, artifact kind) the installed manifest of `via` (`<id>@<version>`) declares (`job.submit`, Task 16). */
-export function installedAnalyzers(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, via: string): ReadonlyArray<{ readonly id: string; readonly artifact: string }> {
-  return manifestOf(d, { via: { plugin: via } })?.contributes?.analyzers?.map((a) => ({ id: a.id, artifact: a.artifact })) ?? [];
+/** An installed analyzer as `job.submit` checks a submit of it: its id, kind, and the analyzer with its models (8C Task 29). */
+export interface InstalledAnalyzer {
+  readonly id: string;
+  readonly artifact: string;
+  readonly row?: { readonly contribution: AnalyzerContribution; readonly models: ReadonlyArray<ModelRef> };
+}
+
+/** The analyzers the installed manifest of `via` (`<id>@<version>`) declares (`job.submit`, Task 16). */
+export function installedAnalyzers(d: Pick<AnalyzeKindDeps, "serverData" | "tables">, via: string): ReadonlyArray<InstalledAnalyzer> {
+  const m = manifestOf(d, { via: { plugin: via } });
+  return m?.contributes?.analyzers?.map((a) => ({ id: a.id, artifact: a.artifact, row: fullRow(m, a, via) })) ?? [];
 }
 
 const analyzerOf = (m: ManifestView | undefined, id: string): AnalyzerContribution | undefined => m?.contributes?.analyzers?.find((a) => a.id === id);
+
+/**
+ * The analyzer and the manifest's models it names, in its order (what `model-choice.ts` reads).
+ * Its offered languages are the analyzer source's when it lists the plugin's analyzer (`via`),
+ * as runs and stages read them (a test-hooks build widens the bundled speech analyzer's there),
+ * else the installed manifest's: the gate is judged one way everywhere (8C Task 29 review B1).
+ */
+const fullRow = (m: ManifestView | undefined, a: AnalyzerContribution, via?: string) => {
+  const byId = new Map((m?.models ?? []).map((x) => [x.id, x]));
+  const { id, version } = splitVia(via ?? "");
+  const listed = via === undefined ? undefined : analyzersFor(undefined).find((r) => r.plugin.id === id && r.plugin.version === version && r.contribution.id === a.id);
+  const contribution = listed === undefined ? a : { ...a, appliesTo: listed.contribution.appliesTo };
+  return { contribution, models: (a.models ?? []).map((x) => byId.get(x)).filter((x): x is ModelRef => x !== undefined) };
+};
 
 const isFinError = (v: unknown): v is FinError => v !== null && typeof v === "object" && typeof (v as { code?: unknown }).code === "string" && typeof (v as { message?: unknown }).message === "string";
 
@@ -157,7 +188,19 @@ function prepareAnalyze(d: AnalyzeKindDeps, job: JobView & { params: AnalyzeRun 
     for (const m of p.models) {
       if (!wanted.includes(m.id) || declared.get(m.id) !== m.sha256) return yield* Effect.fail(paramsInvalid("models", "names a model the analyzer does not declare"));
     }
-    if (new Set(p.models.map((m) => m.id)).size !== wanted.length || p.models.length !== wanted.length) return yield* Effect.fail(paramsInvalid("models", "does not name each model the analyzer declares once"));
+    if (new Set(p.models.map((m) => m.id)).size !== p.models.length) return yield* Effect.fail(paramsInvalid("models", "names a model twice"));
+    // The subset a run in the recipe's language uses, each chosen (8C Task 29).
+    const plugin = splitVia(job.via?.plugin ?? "").id;
+    const row = fullRow(manifest, analyzer, job.via?.plugin);
+    const refusal = subsetRefusal(row, p.recipe.input.language ?? undefined, p.models, (sha) => d.chosen(plugin, sha));
+    if (refusal === "unsupported") {
+      return yield* Effect.fail(unsupported(p.recipe.input.language ?? undefined, gated(row) ? [] : offeredLanguages(row)));
+    }
+    if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
+    if (refusal === "notChosen") {
+      const ids = p.models.filter((m) => !d.chosen(plugin, m.sha256)).map((m) => m.id);
+      return yield* Effect.fail(finError("MODEL_MISSING", `models ${ids.join(", ")} are not chosen on this server`, { models: ids }, PICKER_FIX));
+    }
     if (!isDeepStrictEqual([...spec.models].sort(), p.models.map((m) => m.sha256).sort())) return yield* Effect.fail(paramsInvalid("recipe", "names other models than the job reads"));
     // Decision 12: the runtime and the models only for a plugin that declares models.
     if ((manifest?.models ?? []).length === 0) return {};
@@ -218,6 +261,14 @@ export function analyzeKind(d: AnalyzeKindDeps): KindSpec<AnalyzeRun, AnalyzeOut
     jobsRoot: d.jobsRoot ?? join(d.serverData, "jobs"),
     contextOf: (job, o) => d.host.contextOf(job, o),
     prepareCold: (job) => prepareAnalyze(d, job),
+    // A detected language whose models the job was not given (8C Task 29): the host's own error.
+    workerError: (e, job) => {
+      const manifest = manifestOf(d, job);
+      const analyzer = analyzerOf(manifest, job.params.analyzer);
+      if (analyzer === undefined) return undefined;
+      const typed = detectedLanguageError(fullRow(manifest, analyzer, job.via?.plugin), job.params.recipe.input.language ?? undefined, job.params.models, e);
+      return typed === undefined ? undefined : { code: typed.code, message: typed.message, details: typed.details, retry: "never" };
+    },
     onOutput: ({ job, result, outDir }) => commitAnalyze(d, job, result, outDir),
   });
 }

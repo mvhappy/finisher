@@ -1122,6 +1122,14 @@ export type ArgsOmitted = "tooLarge";
 export type PluginCommandOutcome =
   ("conflict" | "timeout" | "failed") | "accepted" | "rebased" | "refused" | "invalid" | "data";
 /**
+ * How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
+ * its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelFetchOutcome".
+ */
+export type ModelFetchOutcome = "ok" | "failed" | "cached" | "cancelled";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SrcLoc".
  */
@@ -2172,7 +2180,7 @@ export type EventPayload =
     }
   | {
       kind: "model.fetch";
-      kv: 1;
+      kv: 2;
       payload: ModelFetch;
     }
   | {
@@ -3809,6 +3817,12 @@ export interface AgentInput {
    * `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
    */
   cliHome?: string[];
+  /**
+   * Claude Code's CLI temporary directory (`CLAUDE_CODE_TMPDIR`, #189, judge decision
+   * 2026-11-29): `<OS temp>/fin-cli-<hash of server data>/<sessionId>`, outside server data, read
+   * and written by the session; nothing else of its parent. Absolute, never in a denied path.
+   */
+  cliTmp?: string;
   fin?: FinEndpoint;
   /**
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
@@ -6092,7 +6106,7 @@ export interface ModelFetch {
   code?: Code;
   micros: number;
   model: AnalysisModelRef;
-  outcome: FetchOutcome;
+  outcome: ModelFetchOutcome;
   /**
    * A file continued from an earlier attempt's `part.json`.
    */
@@ -12096,6 +12110,13 @@ export interface ModelRef {
    */
   files?: ModelFile[];
   id: string;
+  /**
+   * The content languages it serves (plan 8C Task 29): BCP 47 tags in fin-core's canonical
+   * form, each once, at least one, within each naming analyzer's `appliesTo.languages` when
+   * that list is non-empty. Absent: every language its analyzers cover. An analysis in a
+   * language runs on the models that serve it (`field:models[].languages`).
+   */
+  languages?: string[];
   license: string;
   provenance?: string;
   /**
@@ -12497,6 +12518,19 @@ export interface MergeReport {
   sourceState: BranchState;
 }
 /**
+ * A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),
+ * from any client: the model, the plugin it was chosen for, and whether it is chosen now.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelChoiceEvent".
+ */
+export interface ModelChoiceEvent {
+  chosen: boolean;
+  id: string;
+  plugin: string;
+  sha256: string;
+}
+/**
  * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -12528,8 +12562,22 @@ export interface ModelEvent {
 export interface ModelInfo {
   attribution?: string;
   bytes: number;
+  /**
+   * A person chose it on this server for one of its plugins (`models.choose`, Task 29): only
+   * chosen models are fetched and analyses run on them alone.
+   */
+  chosen?: boolean;
+  /**
+   * The plugins it is chosen for (a choice is per plugin and model), sorted.
+   */
+  chosenBy?: string[];
   error?: CoreError;
   id: string;
+  /**
+   * The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:
+   * every language its analyzers cover.
+   */
+  languages?: string[];
   /**
    * When a job last used it (Unix ms).
    */
@@ -12538,6 +12586,11 @@ export interface ModelInfo {
    * The model's SPDX licence id.
    */
   licence: string;
+  /**
+   * The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when
+   * none. `models.rm` deletes them.
+   */
+  partialBytes?: number;
   /**
    * The enabled plugins whose manifests name it.
    */
