@@ -115,7 +115,8 @@ export async function mountOnRun(run: RunParts, size: { width: number; height: n
   canvas.id = "client-path-player";
   document.body.append(canvas);
   // The compositor only (#317): the gate is the client drawing the frame itself. Server frames
-  // would pass every check of the picture with nothing composited here, so they are not offered.
+  // would pass every check of the picture with nothing composited here, so they are not in the
+  // engine list (the fallback stays wired; the specs check the provider).
   const opts = { canvas, rpc: run.rpc, projectId: run.projectId, branch: run.branch, timeline: run.timeline, providers: ["compositor"] as const };
   let player: Player;
   try {
