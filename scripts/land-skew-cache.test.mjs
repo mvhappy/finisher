@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { KEEP, KEY_FILES, parts, problem, prune, restoreOrBuild, skewKey, store } from "./land-skew-cache.mjs";
+import { jsSurface, KEEP, KEY_FILES, parts, problem, prune, restoreOrBuild, skewKey, store, withLock } from "./land-skew-cache.mjs";
 
 const COMMIT = "c0ffee";
 /** A tree with the key's inputs. */
@@ -108,4 +108,64 @@ test("prune keeps the KEEP most recently used entries and the current one", () =
   const removed = prune(cacheDir, { current: "a" });
   assert.deepEqual(readdirSync(cacheDir).sort(), ["a", "d", "e"]);
   assert.deepEqual(removed.sort(), ["b", "c", "half"]);
+});
+
+test("the key follows every line of crates/ that gates the synthetic step, not the other lines of those files", () => {
+  const gated = (extra) => tree({ "crates/fin-core/src/patch.rs": `fn a() {}\n#[cfg(feature = "test-skew-additive")]\nfn b() {}\n${extra}` });
+  const k = skewKey(gated(""));
+  assert.equal(skewKey(gated("fn c() {}\n")), k, "an ungated line");
+  assert.notEqual(skewKey(gated('#[cfg(feature = "test-skew-breaking")]\n')), k, "a new gate");
+  assert.notEqual(skewKey(tree({ "crates/fin-core/Cargo.toml": 'test-skew-additive = ["x"]\n' })), skewKey(tree({ "crates/fin-core/Cargo.toml": 'test-skew-additive = []\n' })));
+});
+
+test("jsSurface lists a wasm-bindgen glue file's functions, consts, classes and members", () => {
+  const glue = [
+    "export function initSync(module) {}",
+    "export const VERSION = 1;",
+    "export class Session {",
+    "    static open(bytes) {}",
+    "    get writable() {}",
+    "    constructor() {}",
+    "    apply(tx) {",
+    "        inner(1);",
+    "    }",
+    "}",
+    "function helper() {}",
+    "export default __wbg_init;",
+  ].join("\n");
+  assert.deepEqual(jsSurface(glue), ["Session", "Session.apply", "Session.open", "Session.writable", "VERSION", "initSync"]);
+});
+
+test("an entry the caller refuses (not landed, another surface) is rebuilt; a failed build still cleans up and stores nothing", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const t1 = fixtureRoot({});
+  restoreOrBuild({ root, cacheDir, target: t1, commit: COMMIT, build: () => built(t1), builtFrom: "rejected", log: () => {} });
+  let builds = 0;
+  const t2 = fixtureRoot({});
+  const lines = [];
+  const r = restoreOrBuild({
+    root, cacheDir, target: t2, commit: COMMIT, builtFrom: "landed", log: (l) => lines.push(l),
+    accept: (_e, stamp) => (stamp.builtFrom === "landed" ? null : "not an ancestor"),
+    build: () => (builds++, built(t2, "2")),
+  });
+  assert.deepEqual([r.hit, builds], [false, 1]);
+  assert.match(lines.join("\n"), /is not used \(not an ancestor\)/);
+  assert.equal(JSON.parse(readFileSync(join(r.entry, "stamp.json"), "utf8")).builtFrom, "landed");
+  // A build that fails: cleanup runs, the entry is gone, nothing half-stored.
+  rmSync(cacheDir, { recursive: true });
+  let cleaned = 0;
+  assert.throws(() => restoreOrBuild({ root, cacheDir, target: fixtureRoot({}), commit: COMMIT, build: () => { throw new Error("cargo failed"); }, cleanup: () => cleaned++, log: () => {} }), /cargo failed/);
+  assert.equal(cleaned, 1);
+  assert.deepEqual(readdirSync(cacheDir).filter((n) => n !== ".lock"), []);
+});
+
+test("withLock: one holder at a time; a dead holder's lock is taken over; a live one is waited for, then refused", () => {
+  const dir = fixtureRoot({});
+  assert.equal(withLock(dir, () => existsSync(join(dir, ".lock"))), true);
+  assert.equal(existsSync(join(dir, ".lock")), false, "released");
+  writeFileSync(join(dir, ".lock"), "999999");
+  assert.equal(withLock(dir, () => "ran", { alive: () => false }), "ran");
+  writeFileSync(join(dir, ".lock"), String(process.pid));
+  assert.throws(() => withLock(dir, () => "never", { waitMs: 600, alive: () => true }), /held by pid/);
 });

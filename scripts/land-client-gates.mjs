@@ -22,7 +22,8 @@
 //   CI builds it, and as the harness then finds it) and the harness page (build-preview.mjs; it
 //   keeps dist/wasm, the one part vitest reads), and takes the skew builds (the pinned previous
 //   client, the servers one synthetic step ahead) from land-skew-cache.mjs: keyed by the pins and
-//   their recipe, so a batch that changes Rust reuses them; a miss builds them (the old tree
+//   their recipe, so a batch that changes Rust reuses them, when they were built from a commit
+//   that landed and export what this tree's builds export (acceptEntry); a miss builds them (the old tree
 //   installed online, so this machine's pnpm can check its packages' age), below the skew builds'
 //   disk floor failing as the machine's problem. Then Playwright on both specs with CI's
 //   FIN_REQUIRE_BROWSER=1 FIN_REQUIRE_BROWSER_GPU=1 (and the check's FIN_GPU=software
@@ -36,13 +37,13 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { restoreOrBuild } from "./land-skew-cache.mjs";
+import { CLASSES as SKEW_CLASSES, jsSurface, restoreOrBuild } from "./land-skew-cache.mjs";
 import { pnpmSync } from "./run-pnpm.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** CI's env for both specs (preview.yml's client-gates job). */
 export const RUN_ENV = Object.freeze({ FIN_REQUIRE_BROWSER: "1", FIN_REQUIRE_BROWSER_GPU: "1" });
-export const CLASSES = Object.freeze(["additive", "breaking"]);
+export const CLASSES = SKEW_CLASSES;
 /** Cargo jobs of the step's builds, beside the Rust tests and vitest (LAND_CLIENT_GATES_JOBS). */
 export const DEFAULT_JOBS = 4;
 /** Ubuntu 24.04 packages for the shells' libraries (preview.yml's apt line; Playwright's own list for the headless shell). */
@@ -152,11 +153,54 @@ export function freeDisk(dir, env = process.env, statfs = statfsSync) {
   if (gb < floor) throw new Error(`land-check: the queue machine has only ${gb} GB free at ${at} (the skew builds need ${floor}): free space on it; not this branch's fault`);
 }
 
+/** The exported names of a napi addon (`name`, and `Class.member` of its classes), read in a child node. */
+export function addonSurface(file) {
+  const code = `const m = require(process.argv[1]); const out = [];
+for (const [k, v] of Object.entries(m)) { out.push(k); if (typeof v === "function" && v.prototype) for (const p of Object.getOwnPropertyNames(v.prototype)) if (p !== "constructor") out.push(k + "." + p); }
+console.log(JSON.stringify(out.sort()));`;
+  const r = spawnSync(process.execPath, ["-e", code, file], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`land-client-gates: cannot load ${file}: ${(r.stderr ?? "").trim().split("\n").at(-1)}`);
+  return JSON.parse(r.stdout);
+}
+
+const nodeFile = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".node")).map((f) => join(dir, f)) : []);
+const differ = (a, b) => {
+  const [x, y] = [new Set(a), new Set(b)];
+  const d = [...[...x].filter((n) => !y.has(n)).map((n) => `-${n}`), ...[...y].filter((n) => !x.has(n)).map((n) => `+${n}`)];
+  return d.length ? d.slice(0, 5).join(" ") + (d.length > 5 ? ` … ${d.length - 5} more` : "") : null;
+};
+
+/**
+ * Whether a cache entry may serve this tree (land-skew-cache.mjs `accept`): built from a commit that
+ * has landed (an ancestor of HEAD), and its addon and wasm bindings export what this tree's own
+ * builds (made before the tests group) export, since this tree's JS loads them.
+ */
+export function acceptEntry({ root = ROOT, isAncestor = (c) => spawnSync("git", ["merge-base", "--is-ancestor", c, "HEAD"], { cwd: root }).status === 0, surface = addonSurface } = {}) {
+  return (entry, stamp) => {
+    if (!stamp?.builtFrom) return "it names no commit it was built from";
+    if (!isAncestor(stamp.builtFrom)) return `it was built from ${stamp.builtFrom.slice(0, 12)}, which is not an ancestor of HEAD (a batch that did not land)`;
+    const own = nodeFile(join(root, "packages/fin-node"));
+    if (own.length !== 1) return `packages/fin-node holds ${own.length} .node files, not this tree's one production addon`;
+    const glue = join(root, "packages/preview/dist/wasm/fin_wasm.js");
+    if (!existsSync(glue)) return `${glue} is missing (the plan's wasm build makes it)`;
+    const [wantAddon, wantJs] = [surface(own[0]), jsSurface(readFileSync(glue, "utf8"))];
+    for (const cls of CLASSES) {
+      const cached = nodeFile(join(entry, "skew-next", cls, "addon"));
+      if (cached.length !== 1) return `the ${cls} addon dir holds ${cached.length} .node files`;
+      const a = differ(surface(cached[0]), wantAddon);
+      if (a) return `the cached ${cls} addon exports differ from this tree's (${a})`;
+      const js = differ(jsSurface(readFileSync(join(entry, "skew-next", cls, "client", "wasm", "fin_wasm.js"), "utf8")), wantJs);
+      if (js) return `the cached ${cls} wasm bindings differ from this tree's (${js})`;
+    }
+    return null;
+  };
+}
+
 /**
  * The step's builds, in its own target dir: `fin` linked from the check's (a `-p fin` build could
  * relink it with other features), the fixture writer, the harness page, the skew builds (cached).
  */
-export function prepare({ cache, env = process.env, runStep = run, skew = restoreOrBuild }) {
+export function prepare({ cache, env = process.env, runStep = run, skew = restoreOrBuild, accept = acceptEntry() }) {
   const own = gatesEnv(env);
   const exe = process.platform === "win32" ? "fin.exe" : "fin";
   const fin = join(target(env), "release", exe);
@@ -169,7 +213,7 @@ export function prepare({ cache, env = process.env, runStep = run, skew = restor
   const pin = JSON.parse(readFileSync(join(ROOT, "third_party/skew-client.json"), "utf8"));
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim() || null;
   return skew({
-    root: ROOT, cacheDir: join(resolve(cache), "skew"), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head,
+    root: ROOT, cacheDir: join(resolve(cache), "skew"), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head, accept,
     build: () => {
       freeDisk(own.CARGO_TARGET_DIR, own);
       runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });

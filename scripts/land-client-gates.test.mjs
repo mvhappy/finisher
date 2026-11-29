@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, RUN_ENV, runEnv, runGates, verdict,
+  acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, RUN_ENV, runEnv, runGates, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -189,4 +189,26 @@ test("a failed client-gates run is never rerun, alone or in the tests group: the
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.equal(readFileSync(count, "utf8"), "x\n");
   assert.match(r.stdout, /client gates +FAILED/);
+});
+
+test("acceptEntry: a cache entry serves only when built from a landed commit and exporting what this tree's builds export", () => {
+  const glue = "export class Session {\n    apply(tx) {}\n}\n";
+  const root = fixtureRoot({ "packages/fin-node/fin-node.linux-x64-gnu.node": "own", "packages/preview/dist/wasm/fin_wasm.js": glue });
+  const entry = fixtureRoot({
+    "skew-next/additive/addon/fin-node.linux-x64-gnu.node": "cached",
+    "skew-next/breaking/addon/fin-node.linux-x64-gnu.node": "cached",
+    "skew-next/additive/client/wasm/fin_wasm.js": glue,
+    "skew-next/breaking/client/wasm/fin_wasm.js": glue,
+  });
+  const surfaces = { own: ["Engine", "Engine.bind"], cached: ["Engine", "Engine.bind"] };
+  const surface = (f) => surfaces[readFileSync(f, "utf8")];
+  const accept = acceptEntry({ root, isAncestor: (c) => c === "landed", surface });
+  assert.equal(accept(entry, { builtFrom: "landed" }), null);
+  assert.match(accept(entry, { builtFrom: null }), /names no commit/);
+  assert.match(accept(entry, { builtFrom: "rejected" }), /not an ancestor of HEAD/);
+  surfaces.own = ["Engine", "Engine.bind", "Engine.lease"];
+  assert.match(accept(entry, { builtFrom: "landed" }), /addon exports differ .*\+Engine\.lease/);
+  surfaces.own = surfaces.cached;
+  writeFileSync(join(entry, "skew-next/breaking/client/wasm/fin_wasm.js"), "export class Session {\n}\n");
+  assert.match(accept(entry, { builtFrom: "landed" }), /breaking wasm bindings differ .*Session\.apply/);
 });

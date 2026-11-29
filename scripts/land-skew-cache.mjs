@@ -5,18 +5,28 @@
 // that changes Rust reuses them.
 //
 // Key (skewKey): the pin file, the model schema's version and reader floor (the synthetic step is
-// one past them), the wire protocol version, the build scripts, the toolchain file and the
-// synthetic op's source. Nothing else: the servers one step ahead come from the tree of the first
-// batch that missed, so a wire change that moves none of these is tested against them only once a
-// key input moves (the owner's choice, #317, over rebuilding on every Rust change).
+// one past them), the wire protocol version, the build scripts, the toolchain file, the synthetic
+// op's source and every line of crates/ that gates the synthetic step (`test-skew`, `test_skew`).
+// Nothing else (the owner's choice, #317, over rebuilding on every Rust change): the servers one
+// step ahead come from the tree of the batch that missed, so a Rust change that moves none of these
+// is tested against them only once a key input moves. preview.yml's CI cache keys by the Rust
+// sources instead; the two are not meant to match.
+//
+// A hit must also pass the caller's `accept` (land-client-gates.mjs): the commit the entry was
+// built from has landed (an ancestor of HEAD: a rejected batch's builds are never reused), and the
+// cached addon and wasm bindings export what this tree's own builds export (this tree's JS loads
+// them; a new native function rebuilds them rather than failing every batch after it).
 //
 // Layout: <cache>/<key>/ holds what the harness reads, at the paths it reads them under
 // CARGO_TARGET_DIR (parts()), and stamp.json, written last: the key, the commit it was built from,
 // and every file's SHA-256. An entry is used only when its stamp matches the key and every file
 // (no more, no fewer) its hash; otherwise it is removed and rebuilt. Entries appear by rename, so
-// a reader never sees half of one; the KEEP most recently used stay, the others go.
+// a reader never sees half of one; the KEEP most recently used stay, the others go. Checks that
+// share the cache dir take turns on it (a lock file holding the pid; a dead holder's lock is taken
+// over); the builds themselves run outside the lock.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
 export const CACHE_VERSION = 1;
@@ -46,7 +56,79 @@ export function skewKey(root) {
     const p = join(root, f);
     h.update(`${f} ${existsSync(p) ? sha256(readFileSync(p)) : "-"}\n`);
   }
+  h.update(`gates\n${skewGates(root)}`);
   return h.digest("hex");
+}
+
+/** Every line of crates/ that names the synthetic step's features, with its file (no line numbers: other edits move them). */
+export function skewGates(root) {
+  const r = spawnSync("git", ["grep", "--no-index", "--exclude-standard", "-I", "-e", "test-skew", "-e", "test_skew", "--", "crates"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
+  if (r.error || (r.status !== 0 && r.status !== 1)) throw new Error(`land-skew-cache: git grep failed: ${r.error?.message ?? r.stderr}`);
+  return r.stdout.split("\n").filter(Boolean).map((l) => l.trim()).sort().join("\n");
+}
+
+/** Exported names of a wasm-bindgen JS glue file: functions, consts, classes and their members (`Class.member`). */
+export function jsSurface(text) {
+  const out = new Set();
+  for (const m of text.matchAll(/^export (?:async )?(?:function\*?|const|let|var) (\w+)/gm)) out.add(m[1]);
+  const parts = text.split(/^(?=export )/m);
+  for (const part of parts) {
+    const c = /^export class (\w+)/.exec(part);
+    if (!c) continue;
+    out.add(c[1]);
+    for (const m of part.matchAll(/^ {4}(?:static |get |set |async )?\*?(\w+)\s*\(/gm)) if (m[1] !== "constructor") out.add(`${c[1]}.${m[1]}`);
+  }
+  return [...out].sort();
+}
+
+/** Runs `fn` holding `<dir>/.lock` (O_EXCL, with the pid); a lock whose holder is gone is taken over. */
+export function withLock(dir, fn, { waitMs = 600_000, alive = pidAlive } = {}) {
+  mkdirSync(dir, { recursive: true });
+  const lock = join(dir, ".lock");
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      const fd = openSync(lock, "wx");
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      let holder = NaN;
+      try {
+        holder = Number(readFileSync(lock, "utf8"));
+      } catch {}
+      if (!Number.isInteger(holder) || !alive(holder)) {
+        rmSync(lock, { force: true });
+        continue;
+      }
+      if (Date.now() > until) throw new Error(`land-skew-cache: ${lock} is held by pid ${holder} for over ${waitMs / 1000}s`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/** The entry's stamp, or null. */
+export function readStamp(entry) {
+  try {
+    return JSON.parse(readFileSync(join(entry, "stamp.json"), "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /** What the harness reads under CARGO_TARGET_DIR (packages/preview/harness/skew.ts), for a pinned `commit` (or null). */
@@ -74,12 +156,8 @@ const digest = (p) => (lstatSync(p).isSymbolicLink() ? sha256(`link ${readlinkSy
 
 /** Why the entry at `entry` cannot serve `key` for `commit`, or null when it can. */
 export function problem(entry, key, commit) {
-  let stamp;
-  try {
-    stamp = JSON.parse(readFileSync(join(entry, "stamp.json"), "utf8"));
-  } catch {
-    return "no readable stamp.json";
-  }
+  const stamp = readStamp(entry);
+  if (stamp === null) return "no readable stamp.json";
   if (stamp.version !== CACHE_VERSION || stamp.key !== key) return "its stamp names another key";
   for (const p of parts(commit)) if (!existsSync(join(entry, p))) return `${p} is missing`;
   const want = Object.keys(stamp.files ?? {}).sort();
@@ -146,30 +224,46 @@ export function prune(cacheDir, { keep = KEEP, current = null, now = Date.now() 
 }
 
 /**
- * The skew builds under `target`: from the cache when an entry serves the tree's key, else
- * `build()` (it fills `target`), stored, then `cleanup()` (the build's own leftovers) and the
- * stored parts put back. Returns {hit, key, entry}.
+ * The skew builds under `target`: from the cache when an entry serves the tree's key and passes
+ * `accept(entry, stamp)` (null, or why not), else `build()` (it fills `target`), stored, then
+ * `cleanup()` (the build's own leftovers, also after a failed build) and the stored parts put back.
+ * Returns {hit, key, entry}.
  */
-export function restoreOrBuild({ root, cacheDir, target, commit, build, cleanup = () => {}, builtFrom = null, log = console.log }) {
+export function restoreOrBuild({ root, cacheDir, target, commit, build, cleanup = () => {}, accept = () => null, builtFrom = null, log = console.log }) {
   const key = skewKey(root);
   const entry = join(cacheDir, key);
-  if (existsSync(entry)) {
-    const why = problem(entry, key, commit);
-    if (why === null) {
-      const now = new Date();
-      utimesSync(join(entry, "stamp.json"), now, now);
-      materialize(entry, target, commit);
-      prune(cacheDir, { current: key });
-      log(`land-skew-cache: hit ${key.slice(0, 12)} (${entry})`);
-      return { hit: true, key, entry };
+  const hit = withLock(cacheDir, () => {
+    if (!existsSync(entry)) {
+      log(`land-skew-cache: miss ${key.slice(0, 12)}: building the skew builds`);
+      return false;
     }
-    log(`land-skew-cache: ${key.slice(0, 12)} is unusable (${why}): rebuilding it`);
-    rmSync(entry, { recursive: true, force: true });
-  } else log(`land-skew-cache: miss ${key.slice(0, 12)}: building the skew builds`);
-  build();
-  const stored = store(cacheDir, key, target, commit, builtFrom);
-  cleanup();
-  materialize(stored, target, commit);
-  prune(cacheDir, { current: key });
-  return { hit: false, key, entry: stored };
+    const why = problem(entry, key, commit) ?? accept(entry, readStamp(entry));
+    if (why !== null) {
+      log(`land-skew-cache: ${key.slice(0, 12)} is not used (${why}): rebuilding it`);
+      rmSync(entry, { recursive: true, force: true });
+      return false;
+    }
+    const now = new Date();
+    utimesSync(join(entry, "stamp.json"), now, now);
+    materialize(entry, target, commit);
+    prune(cacheDir, { current: key });
+    log(`land-skew-cache: hit ${key.slice(0, 12)} (${entry})`);
+    return true;
+  });
+  if (hit) return { hit: true, key, entry };
+  try {
+    build();
+    const stored = withLock(cacheDir, () => store(cacheDir, key, target, commit, builtFrom));
+    cleanup();
+    withLock(cacheDir, () => {
+      materialize(stored, target, commit);
+      prune(cacheDir, { current: key });
+    });
+    return { hit: false, key, entry: stored };
+  } catch (e) {
+    try {
+      cleanup();
+    } catch {}
+    throw e;
+  }
 }
