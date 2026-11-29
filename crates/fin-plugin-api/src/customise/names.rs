@@ -135,7 +135,7 @@ impl AliasKind {
     /// has one: built-in caption styles are `preset:<name>` (`fin_core::captions::PRESET_PREFIX`).
     fn kernel_prefix(self) -> Option<&'static str> {
         match self {
-            AliasKind::CaptionStyle => Some("preset:"),
+            AliasKind::CaptionStyle => Some(fin_core::captions::PRESET_PREFIX),
             _ => None,
         }
     }
@@ -208,8 +208,8 @@ impl Modality {
 /// `defaults.provider.<capability>`. Closed: [`CAPABILITY_PATTERNS`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Capability {
-    /// `transcribe:<language>`: a BCP 47 primary language subtag, the two- or three-letter
-    /// ISO 639 code in lower case.
+    /// `transcribe:<language>`: a BCP 47 primary language subtag in lower case, 2 to 8 letters
+    /// (RFC 5646 §2.1, as `fin_core::analysis::language` reads it).
     Transcribe(String),
     /// `matte`: the matte producer.
     Matte,
@@ -223,7 +223,7 @@ impl Capability {
             return Some(Capability::Matte);
         }
         if let Some(lang) = s.strip_prefix("transcribe:") {
-            let ok = (2..=3).contains(&lang.len()) && lang.bytes().all(|c| c.is_ascii_lowercase());
+            let ok = (2..=8).contains(&lang.len()) && lang.bytes().all(|c| c.is_ascii_lowercase());
             return ok.then(|| Capability::Transcribe(lang.to_string()));
         }
         s.strip_prefix("generate:")
@@ -260,7 +260,7 @@ pub struct CapabilityPattern {
 pub const CAPABILITY_PATTERNS: [CapabilityPattern; 3] = [
     CapabilityPattern {
         pattern: "transcribe:<bcp47 primary>",
-        regex: "^transcribe:[a-z]{2,3}$",
+        regex: "^transcribe:[a-z]{2,8}$",
     },
     CapabilityPattern {
         pattern: "matte",
@@ -290,8 +290,10 @@ pub enum ValueProblem {
     NotRef,
     /// A list of refs names one twice.
     Duplicate,
-    /// A model id that is empty, longer than [`MAX_MODEL_ID`], or shaped like a path.
+    /// An empty model id.
     Model,
+    /// An alias target that is a bare name, not a qualified id (8I plan Decision 4).
+    NotQualified,
 }
 
 impl ValueProblem {
@@ -307,6 +309,7 @@ impl ValueProblem {
             ValueProblem::NotRef => "notRef",
             ValueProblem::Duplicate => "duplicate",
             ValueProblem::Model => "model",
+            ValueProblem::NotQualified => "notQualified",
         }
     }
 }
@@ -343,22 +346,24 @@ pub fn check_ref(kind: AliasKind, s: &str) -> Result<(), ValueProblem> {
     }
 }
 
-/// The longest model id a `{provider, model}` pair takes.
-pub const MAX_MODEL_ID: usize = 128;
-
-/// A provider catalogue's model id (`openai/gpt-image-1`): 1 to [`MAX_MODEL_ID`] of
-/// `[A-Za-z0-9._:/@+-]`, starting with neither `/` nor `.`, with no `..` segment.
+/// A provider catalogue's model id (`openai/gpt-image-1`): any non-empty string. The catalogue
+/// that declares it owns its spelling (plugins spec §9.1), so nothing more is checked here.
 pub fn check_model_id(s: &str) -> Result<(), ValueProblem> {
-    let ok = |c: u8| c.is_ascii_alphanumeric() || b"._:/@+-".contains(&c);
-    let shaped = !s.is_empty()
-        && s.len() <= MAX_MODEL_ID
-        && s.bytes().all(ok)
-        && !s.starts_with('/')
-        && !s.starts_with('.')
-        && !s.split('/').any(|seg| seg == "..");
-    if shaped {
-        Ok(())
-    } else {
+    if s.is_empty() {
         Err(ValueProblem::Model)
+    } else {
+        Ok(())
+    }
+}
+
+/// An alias target of `kind`: what [`check_ref`] takes, less a bare name, so an alias names a
+/// definition directly (8I plan Decision 4). A caption style may name the kernel's own
+/// `preset:<name>`, which is how the kernel qualifies its built-ins.
+pub fn check_alias_target(kind: AliasKind, s: &str) -> Result<(), ValueProblem> {
+    check_ref(kind, s)?;
+    if is_content_name(s) {
+        Err(ValueProblem::NotQualified)
+    } else {
+        Ok(())
     }
 }

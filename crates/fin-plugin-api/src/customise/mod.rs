@@ -20,7 +20,7 @@ pub use keys::{
 };
 pub use names::{
     AliasKind, AliasKindRow, CAPABILITY_PATTERNS, Capability, CapabilityPattern, KEY_NAME_REGEX,
-    MAX_MODEL_ID, Modality, ValueProblem, alias_kind, check_model_id, check_ref, is_key_name,
+    Modality, ValueProblem, alias_kind, check_alias_target, check_model_id, check_ref, is_key_name,
     is_short_name,
 };
 

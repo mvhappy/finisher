@@ -232,6 +232,21 @@ fn alias_flag_follows_kind() {
         check_alias(AliasKind::FormatTemplate, "x", &json!("./x.json")),
         Err(ValueProblem::Path)
     );
+    // An alias names a definition directly (8I plan Decision 4): a qualified id, or for a
+    // caption style the kernel's own `preset:<name>`; a bare name would be a second lookup.
+    check_alias(AliasKind::CaptionStyle, "big", &json!("preset:bold")).unwrap();
+    assert_eq!(
+        check_alias(AliasKind::FormatTemplate, "delivery", &json!("av1-web")),
+        Err(ValueProblem::NotQualified)
+    );
+    assert_eq!(
+        check_alias(AliasKind::CaptionStyle, "big", &json!("bold")),
+        Err(ValueProblem::NotQualified)
+    );
+    assert_eq!(
+        check_alias(AliasKind::ExportPreset, "x", &json!("preset:bold")),
+        Err(ValueProblem::NotRef)
+    );
 }
 
 #[test]
@@ -378,24 +393,25 @@ fn ref_value_refuses_paths() {
         ),
         ValueProblem::Path
     );
-    for model in ["", "/abs", "../x", "a/../b", "a\\b", ".x"] {
-        assert_eq!(
-            err(
-                "defaults.provider.generate:image",
-                json!({"provider": "@acme/pack:c", "model": model})
-            ),
-            ValueProblem::Model,
-            "{model}"
-        );
-    }
-    let long = "m".repeat(129);
     assert_eq!(
         err(
             "defaults.provider.generate:image",
-            json!({"provider": "@acme/pack:c", "model": long})
+            json!({"provider": "@acme/pack:c", "model": ""})
         ),
         ValueProblem::Model
     );
+    // The provider's catalogue owns its model ids (plugins spec §9.1): any non-empty string.
+    let long = "m".repeat(300);
+    for model in ["openai/gpt-image-1", "a b", long.as_str()] {
+        assert_eq!(
+            check_value(
+                "defaults.provider.generate:image",
+                &json!({"provider": "@acme/pack:c", "model": model})
+            ),
+            Ok(()),
+            "{model}"
+        );
+    }
 }
 
 #[test]

@@ -10,7 +10,9 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::names::{AliasKind, Capability, ValueProblem, check_model_id, check_ref, is_short_name};
+use super::names::{
+    AliasKind, Capability, ValueProblem, check_alias_target, check_model_id, check_ref, is_short_name,
+};
 
 /// The three kinds of precedence (§4.3). A kernel key is a value; named definitions and
 /// authority are not keys, but the class is part of every customisable thing's schema.
@@ -277,10 +279,10 @@ pub fn check_value(key: &str, value: &Value) -> Result<(), ValueProblem> {
 }
 
 /// Whether `names.<kind>.<short> = target` is an alias of the right shape: a short name to a
-/// ref of that kind.
+/// qualified id of that kind.
 pub fn check_alias(kind: AliasKind, short: &str, target: &Value) -> Result<(), ValueProblem> {
     if !is_short_name(short) {
         return Err(ValueProblem::ShortName);
     }
-    check_ref(kind, as_str(target)?)
+    check_alias_target(kind, as_str(target)?)
 }
