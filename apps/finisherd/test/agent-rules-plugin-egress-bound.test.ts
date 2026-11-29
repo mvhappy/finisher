@@ -168,12 +168,12 @@ describe("egress asked whichever rule names the card (round 2, item 1)", () => {
   });
 
   test("egress_card_names_both: the ask carries the egress binding and the decided plugin beside the winning rule", async () => {
-    const recs: PluginRecords = { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:https://a.example"] }) };
+    const recs: PluginRecords = { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:https://a.example"], tick: "e1" }) };
     const decide = (dryRun: boolean) =>
       Effect.runPromise(commandRules({ layers: () => ({ rules: [...DEFAULT_RULES, local], projects: new Map() }) }, NO_SESSIONS, { plugins: recs })({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: "01P", name: "plugin:@acme/net/fetch", args: {}, ...(dryRun ? { dryRun: true } : {}) }, projects: PROJECTS, projectIds: ["01P"] })) as Promise<{ ask?: { rule: string; reason: string; egress?: unknown; authorization?: unknown } } | undefined>;
     for (const dryRun of [false, true]) {
       const out = await decide(dryRun);
-      expect(out?.ask).toMatchObject({ rule: "local.runs", egress: { plugin: "@acme/net", tokens: ["net:https://a.example"] }, authorization: { plugin: "@acme/net", entry: "fetch" } });
+      expect(out?.ask).toMatchObject({ rule: "local.runs", egress: { plugin: "@acme/net", tokens: ["net:https://a.example"], tick: "e1" }, authorization: { plugin: "@acme/net", entry: "fetch" } });
       expect(out?.ask?.reason).toContain("default.plugin-egress");
     }
   });
@@ -471,7 +471,7 @@ describe("remembered lifts bound to the approved egress (finding 5)", () => {
     const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
     const records = pluginRecordsFor(control);
     // The card the egress ask opened: it shows the plugin's egress, which the remember binds.
-    const card = { id: "A1", sessionId: "S1", kind: "rule", status: "open", subject: { command: "plugin:@acme/net/fetch", rpc: "plugin.command.run", rule: "default.plugin-egress", layer: "default", egress: { plugin: "@acme/net", tokens: records.of("@acme/net")!.egress } }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as unknown as Approval;
+    const card = { id: "A1", sessionId: "S1", kind: "rule", status: "open", subject: { command: "plugin:@acme/net/fetch", rpc: "plugin.command.run", rule: "default.plugin-egress", rules: ["default.plugin-egress"], layer: "default", egress: { plugin: "@acme/net", tokens: records.of("@acme/net")!.egress, tick: records.of("@acme/net")!.tick } }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as unknown as Approval;
     await rememberNow(deps, card, "allow", "projectLocal", PERSON);
     const decide = () => Effect.runPromise(commandRules(layers, { get: () => SESSION }, { plugins: records })({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: { ...AGENT, id: "S1" }, payload: { projectId: P, name: "plugin:@acme/net/fetch", args: {} }, projects: PROJECTS, projectIds: [P] })) as Promise<{ ask?: { rule: string } } | undefined>;
     expect((await decide())?.ask).toBeUndefined();
@@ -491,9 +491,9 @@ describe("remembered lifts bound to the approved egress (finding 5)", () => {
   });
 
   test("egress_card_shows_plugin_egress: the ask carries the plugin's egress for its card", async () => {
-    const recs: PluginRecords = { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:https://a.example"] }) };
+    const recs: PluginRecords = { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:https://a.example"], tick: "e1" }) };
     const out = (await Effect.runPromise(commandRules({ layers: () => ({ rules: DEFAULT_RULES, projects: new Map() }) }, NO_SESSIONS, { plugins: recs })({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: P, name: "plugin:@acme/net/fetch", args: {} }, projects: PROJECTS, projectIds: [P] }))) as { ask?: unknown };
-    expect(out.ask).toMatchObject({ egress: { plugin: "@acme/net", tokens: ["net:https://a.example"] }, authorization: { plugin: "@acme/net", version: "1.0.0", grants: "g", entry: "fetch" } });
+    expect(out.ask).toMatchObject({ egress: { plugin: "@acme/net", tokens: ["net:https://a.example"], tick: "e1" }, authorization: { plugin: "@acme/net", version: "1.0.0", grants: "g", entry: "fetch" } });
   });
 });
 
