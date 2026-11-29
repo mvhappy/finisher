@@ -1,5 +1,5 @@
 // Command rules in the chain (sub-project 7B Decisions 3–7; spec §7.2): `allow | ask | deny` on
-// command globs, from five layers, enforced at stage 5 for `agent` principals whatever the
+// command globs, from six layers, enforced at stage 5 for `agent` principals whatever the
 // transport (`fin`, `fin mcp`, a hand-written client, the built-in tool all reach the same RPC).
 // This module decides (`RuleSet`); the layers (`LayeredRules`) are `rule-layers.ts`, re-exported here; the stage-5 policy that
 // applies them, with `where`'s resolution, grants and the decision record, is `command-rules.ts`.
@@ -16,16 +16,17 @@
 //   (#550) is named by every spelling the host's record has in its set; a remembered allow lifts
 //   it only through its current name or a live alias of it in the installed version, never a
 //   sibling's name or a dropped one; a plugin spelling never recorded compares as written.
-// - **Layers** (`managed` > `local` > `project` > `user` > `role`; owner decision 2026-11-08,
+// - **Layers** (`managed` > `local` > `project` > `user` > `role` > `default`; owner decision 2026-11-08,
 //   Claude Code's model): every applicable rule of every layer is combined. **A `deny` in any
 //   layer wins, then an `ask`, then `allow`; no match is `allow`** within the scopes. Layer
 //   order only breaks ties (which rule a refusal names) and gates trust: a local `allow` never
 //   lifts a project `deny`, a role `allow` never lifts a user `ask` (only a remembered allow
 //   lifts an ask, below), and nothing lifts a managed `deny` or `ask`. `local` applies always,
-//   `project` only when trusted (`trust.ts`), `role` is the session's role's rules (`roles/*.json`).
+//   `project` only when trusted (`trust.ts`), `role` is the session's role's rules (`roles/*.json`),
+//   `default` the server's compiled-in rules for every agent principal (`default-rules.ts`, 8J Task 4).
 // - **A remembered allow lifts a matching ask** (owner decision 2026-11-08, Decisions 4 and 12):
 //   the one exception to deny > ask > allow. Per name, a `deny` anywhere still wins and a
-//   managed `ask` still stands; the asks of the other layers (local, project, user, role) are
+//   managed `ask` still stands; the asks of the other layers (local, project, user, role, default) are
 //   lifted when an applicable *remembered* `allow` names exactly that name (its command is the
 //   name, no glob, no `where`; its session or project scope already held to apply). Only that
 //   name: an ask raised on another name of the same call stands, and the strictest name wins.
@@ -54,7 +55,10 @@
 //   commit records, never the file's size on disk when the rule looks: #785, `added-bytes.ts`; a
 //   call adding or relinking none is 0 bytes; **a size that cannot be known holds**, failing closed: only `deny` and `ask` rules
 //   are ever evaluated), `minutesOver` (a render's output minutes, from its payload:
-//   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold). **No source yet:** `costOver`
+//   `render-minutes.ts`, 7G Task 13; unknown minutes do not hold), `pluginHolds` (the plugin the
+//   call would run, from its per-plugin name: `rules-plugin-holds.ts`, 8J Task 4; a plugin that
+//   cannot be resolved holds, a call that runs no plugin code does not; a `plugin:?/…` name is
+//   never lifted by a remembered allow). **No source yet:** `costOver`
 //   (no per-call cost estimate, #185, `rules-unknown-where.ts`): refused on write, and a read
 //   rule's holds, failing closed as an unknown size: a `deny` or `ask` applies to every call its
 //   other conditions hold for; an `allow` never fires (none decides; the gc lift skips it).
@@ -74,7 +78,8 @@
 //   `projectId`, `pinned`, a job's `project`, an opened folder's, and any `projectId`).
 import type { Principal, Rule, RuleLayer, RuleWhere, Session } from "@finisher/contracts";
 import { isPortable } from "./portable-names.ts";
-import { NEVER_REMEMBERED } from "./remember-scopes.ts";
+import { neverRemembered } from "./remember-scopes.ts";
+import { type PluginReach, pluginHoldsHolds } from "./rules-plugin-holds.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import { globMatch } from "./glob.ts";
 import type { RuleSource } from "./rule-layers.ts";
@@ -87,7 +92,7 @@ export type Layer = RuleLayer;
 export type RuleOutcome = { readonly effect: "allow"; readonly lifted?: Rule; readonly liftedFor?: string } | { readonly effect: "deny"; readonly rule: Rule; readonly layer: Layer } | { readonly effect: "ask"; readonly rule: Rule; readonly layer: Layer };
 
 /** Ties between rules of one effect go to the higher layer. */
-export const LAYER_ORDER: readonly Layer[] = ["managed", "local", "project", "user", "role"];
+export const LAYER_ORDER: readonly Layer[] = ["managed", "local", "project", "user", "role", "default"];
 const RANK: Readonly<Record<Layer, number>> = Object.fromEntries(LAYER_ORDER.map((l, i) => [l, i])) as Record<Layer, number>;
 
 /** What stage 5 resolved about a call, for `where` (absent: not known, so the condition does not hold). */
@@ -100,6 +105,8 @@ export interface Resolved {
   readonly bytes?: number;
   readonly minutes?: number;
   readonly costMicros?: number;
+  /** The plugin the call would run (`where.pluginHolds`); absent: it runs none. */
+  readonly plugin?: PluginReach;
 }
 
 export const NOTHING_RESOLVED: Resolved = { branches: [], refs: new Map(), bytes: 0 };
@@ -116,7 +123,7 @@ export function holds(w: RuleWhere | undefined, session: Session | undefined, r:
   const over = (limit: number | undefined, value: number | undefined) => limit === undefined || (value !== undefined && value > limit);
   // Unknown bytes and cost hold (fail closed); unknown minutes do not (module docs).
   const failClosed = (limit: number | undefined, value: number | undefined) => limit === undefined || value === undefined || value > limit;
-  return failClosed(w.bytesOver, r.bytes) && over(w.minutesOver, r.minutes) && failClosed(w.costOver, r.costMicros);
+  return failClosed(w.bytesOver, r.bytes) && over(w.minutesOver, r.minutes) && failClosed(w.costOver, r.costMicros) && pluginHoldsHolds(w.pluginHolds, r.plugin);
 }
 
 /** Where a remembered allow was given: its project, and its session when session-scoped. */
@@ -249,7 +256,7 @@ export class RuleSet {
       }
       // A command no card offers to remember never lifts, by any record (#668: one written before).
       const lifts = this.#liftsFor(rule.command);
-      if (lifts !== undefined && names.includes(lifts) && !NEVER_REMEMBERED.has(lifts.replace(/^rpc:/, ""))) covered.add(scope.projectId);
+      if (lifts !== undefined && names.includes(lifts) && !neverRemembered(lifts.replace(/^rpc:/, ""))) covered.add(scope.projectId);
     }
     return covered;
   }

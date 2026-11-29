@@ -4,7 +4,7 @@
 // rule may name one.
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
-import { AgentProjectTrustPayload, AgentRulesListSuccess, ListedRule, PORTABLE_PROJECT, PORTABLE_WORKSPACE, PortableCommand, portableRootIdOf, portableRootOf, PortableShape, portableSegmentRefused, portableTokenOf, RuleCommand } from "./rules.ts";
+import { AgentProjectTrustPayload, AgentRulesListSuccess, ListedRule, PORTABLE_PROJECT, PORTABLE_WORKSPACE, PortableCommand, portableRootIdOf, portableRootOf, PortableShape, portableSegmentRefused, portableTokenOf, RuleCommand, RuleLayer, RuleWhere } from "./rules.ts";
 
 const is = Schema.is(PortableCommand);
 
@@ -233,5 +233,19 @@ describe("the ${folder:<id>} and ${library:<id>} roots (#687 P5)", () => {
     const hash = `sha256:${"a".repeat(64)}`;
     expect(Schema.decodeUnknownSync(AgentRulesListSuccess)({ rules: [], rootsHash: hash }).rootsHash).toBe(hash);
     expect(Schema.decodeUnknownSync(AgentProjectTrustPayload)({ projectId: "p", expectedHash: "none", expectedRootsHash: "none", challenge: "1234" }).expectedRootsHash).toBe("none");
+  });
+});
+
+describe("the default layer and where.pluginHolds (8J Task 4)", () => {
+  test("layer_order_tie_break_default_last: RuleLayer holds default, last", () => {
+    expect(RuleLayer.literals).toEqual(["managed", "local", "project", "user", "role", "default"]);
+  });
+  test("pluginHolds_strict_decode: net and secrets, at least one, no other permission", () => {
+    const decode = Schema.decodeUnknownSync(RuleWhere);
+    expect(decode({ pluginHolds: ["net", "secrets"] })).toEqual({ pluginHolds: ["net", "secrets"] });
+    expect(decode({ pluginHolds: ["secrets"] })).toEqual({ pluginHolds: ["secrets"] });
+    for (const bad of [{ pluginHolds: ["fs"] }, { pluginHolds: [] }, { pluginHolds: "net" }, { pluginHolds: ["net", "net"] }]) {
+      expect(() => decode(bad), JSON.stringify(bad)).toThrow();
+    }
   });
 });

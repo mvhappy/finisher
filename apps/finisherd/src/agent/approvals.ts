@@ -109,7 +109,7 @@ import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
-import { NEVER_REMEMBERED, notRememberable, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
+import { neverRemembered, notRememberable, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
 import type { AnswerNow } from "./remember.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
@@ -266,7 +266,7 @@ export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload
   const spelling = spellingOf(r.command, r.tag, r.payload);
   const full = `${r.command}${spelling === undefined ? "" : ` (called as ${spelling})`} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }), ...(r.portableOnly === true ? { portableOnly: true as const } : {}) };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || neverRemembered(r.tag) || neverRemembered(r.command) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }), ...(r.portableOnly === true ? { portableOnly: true as const } : {}) };
   const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
   if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.

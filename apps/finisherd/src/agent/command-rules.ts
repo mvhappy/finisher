@@ -22,6 +22,7 @@ import { fingerprintedSize } from "./added-bytes.ts";
 import { type GrantPort, isDryRun, type LiftPort } from "./approvals.ts";
 import { type CommandCandidate, type CommandNaming, NAMING } from "./command-of.ts";
 import type { Measured } from "./render-minutes.ts";
+import { type PluginRecords, pluginReachOf } from "./rules-plugin-holds.ts";
 import { BUILTIN_GC_RULE, gcDeletes, managedLift } from "./rules-gc.ts";
 import { type Decided, decides, holds, type Layer, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "./rules.ts";
 
@@ -52,6 +53,8 @@ export interface CommandRulesOptions {
   readonly lifts?: LiftPort; // the decision record of a call a remembered allow let through (#747)
   /** How calls are named (tests: a registry with aliases); default the exported registry's. */
   readonly naming?: CommandNaming;
+  /** The plugins' grants and agent-access records, for `where.pluginHolds` (8J Task 4); none: every plugin is unresolvable (it holds). */
+  readonly plugins?: PluginRecords;
 }
 
 const field = (payload: unknown, key: string): unknown => (payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined);
@@ -102,6 +105,7 @@ function addedFiles(input: PolicyInput): Effect.Effect<Array<{ readonly path: st
  * defaults (`RpcRule.branchDefault`, #501): with none, no `where.branch` holds whatever they are.
  * Besides `from`, `branch` and the rule's `writes`/`targets`, the branches are its `branchFields`
  * (#533) and, for `jobs.submit`, the submitted kind's in `params` (`RuleFacts.kindBranchFields`, #534).
+ * `pluginHolds` reads the plugin the call's per-plugin name stands for (8J Task 4).
  */
 function resolveFor(rules: readonly Rule[], names: readonly string[], input: PolicyInput, projectId: string | undefined, o: CommandRulesOptions): Effect.Effect<{ readonly resolved: Resolved; readonly read?: HeadRead | undefined }> {
   return Effect.gen(function* () {
@@ -156,7 +160,9 @@ function resolveFor(rules: readonly Rule[], names: readonly string[], input: Pol
       bytes = sizes === undefined || sizes.some((s) => s === undefined) ? undefined : sizes.reduce<number>((a, s) => a + s!, 0);
     }
     const { minutes, read }: Measured = wheres.some((w) => w.minutesOver !== undefined) && o.minutes !== undefined ? yield* o.minutes(input) : {};
-    return { resolved: { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }) }, read };
+    // The plugin the call would run, from its per-plugin name (`rules-plugin-holds.ts`).
+    const plugin = wheres.some((w) => w.pluginHolds !== undefined) ? pluginReachOf(names, o.plugins) : undefined;
+    return { resolved: { branches, refs, ...(bytes === undefined ? {} : { bytes }), ...(minutes === undefined ? {} : { minutes }), ...(plugin === undefined ? {} : { plugin }) }, read };
   });
 }
 

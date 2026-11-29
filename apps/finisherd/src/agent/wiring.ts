@@ -60,7 +60,9 @@ import { pluginHooksOf } from "../jobs/kinds/plugin.hook.ts";
 import { jobDoneHooks } from "../hooks/jobs.ts";
 import { reviewHooks } from "../hooks/review.ts";
 import type { JobEngine } from "../jobs/api.ts";
+import { pluginRecordsFor } from "../plugins/agent-access.ts";
 import { commandNamesOf, pluginNames } from "../plugins/command-names.ts";
+import type { PluginRecords } from "./rules-plugin-holds.ts";
 import { liveInvokers } from "../plugins/host/rights.ts";
 import { type CommandNaming, commandNaming } from "./command-of.ts";
 import { LayeredRules } from "./rules.ts";
@@ -147,6 +149,8 @@ export interface AgentRuntimeParts {
   readonly attribution: ShellAttribution;
   /** How calls are named for rules and hooks: the registry's commands and plugin commands' recorded names (#550). */
   readonly naming: CommandNaming;
+  /** The plugins' grants and agent-access records, for `default.plugin-egress`'s `where.pluginHolds` (8J Task 4). */
+  readonly pluginRecords: PluginRecords;
 }
 
 export class AgentRuntimeTag extends Context.Service<AgentRuntimeTag, AgentRuntimeParts>()("finisherd/AgentRuntime") {}
@@ -536,7 +540,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming };
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

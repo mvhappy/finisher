@@ -16,6 +16,9 @@
 //   a literal `allow` naming a human-only scope is refused here as an obvious authoring mistake
 //   (scopes gate on their own). A rule naming `where.costOver` is refused (`notSupported`, #185:
 //   no per-call cost estimate yet, `rules-unknown-where.ts`): a shipped role never holds one.
+//   The server's own rules are the `default` layer (`default-rules.ts`, 8J Task 4), which every
+//   role inherits: a rule id starting `default.` is refused (`reservedId`), so a role can neither
+//   drop nor redefine one.
 // - **Tools.** `tools.allow` is the allow-set of tool names: the built-in agent's (`fin`,
 //   `workspace_*`) and the Claude Code vocabulary 7D builds `--tools` from (the CLI enables
 //   exactly the named tools it maps, plan 7D Decision 2; a tool a newer CLI adds stays off). A
@@ -28,6 +31,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { Mode, type Harness, Rule, RuleCommand, RuleEffect, RuleWhere, type BudgetSpec } from "@finisher/contracts";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
+import { DEFAULT_RULE_PREFIX } from "./default-rules.ts";
 import { NEVER_SESSION_SCOPES } from "./credentials.ts";
 import { roleCostOverReason, unknownWhereOf } from "./rules-unknown-where.ts";
 
@@ -106,8 +110,8 @@ function issuePath(issue: unknown, at: Path = []): Path {
 
 const fieldOf = (p: Path): string => p.reduce<string>((s, k) => (typeof k === "number" ? `${s}[${k}]` : s === "" ? String(k) : `${s}.${String(k)}`), "");
 
-function invalid(file: string, field: string, reason: string): never {
-  throw finError("ROLE_INVALID", `role file ${file}: ${field === "" ? "" : `${field}: `}${reason}`, { file, field, reason }, `fix ${file} (role schema v1, agent/roles.ts)`);
+function invalid(file: string, field: string, reason: string, words: string = reason): never {
+  throw finError("ROLE_INVALID", `role file ${file}: ${field === "" ? "" : `${field}: `}${words}`, { file, field, reason }, `fix ${file} (role schema v1, agent/roles.ts)`);
 }
 
 /** The first line of a schema error, without the path lines. */
@@ -129,6 +133,7 @@ function decodeRole(raw: unknown, file: string): Role {
   const seen = new Set<string>();
   r.rules.forEach((x, i) => {
     if (seen.has(x.id)) invalid(file, `rules[${i}].id`, `${x.id} is used twice`);
+    if (x.id.startsWith(DEFAULT_RULE_PREFIX)) invalid(file, `rules[${i}].id`, "reservedId", `${x.id} is a server default rule's id: every role inherits the default layer, and no role may hold a default.* rule`);
     seen.add(x.id);
     if (x.effect === "allow" && [...NEVER_SESSION_SCOPES].some((s) => x.command === s || x.command.startsWith(`${s}.`))) {
       invalid(file, `rules[${i}].command`, `a role cannot allow ${x.command}: no session may hold it`);

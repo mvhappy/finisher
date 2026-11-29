@@ -1,5 +1,7 @@
 // The rule layers as the server holds them (sub-project 7B; spec §7.2; `rules.ts` module docs): every
-// applicable rule of a call from the managed, local, project, user and role layers, with what the
+// applicable rule of a call from the managed, local, project, user, role and default layers (the
+// last the server's compiled-in rules, `default-rules.ts`, for every call with or without a
+// session: 8J Task 4), with what the
 // proven remembered allows among them may lift (moved from `rules.ts`, #687 P5). A rule naming
 // `where.costOver` is logged once per load (#185, `rules-unknown-where.ts` `UnknownWhereLog`): the
 // server's own layers at start (`sayUnknownWhere`), and whatever a call's layers bring after.
@@ -14,6 +16,7 @@ import type { Late } from "./path-identity.ts";
 import type { PathWorker } from "./path-worker.ts";
 import { bindPortable, isPortable, isWorkspaceDeny } from "./portable-names.ts";
 import { bindingFor, isRootCommand, type MappedRoot, type RootRegistry, rootOf } from "./portable-roots.ts";
+import { DEFAULT_RULES } from "./default-rules.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import { UnknownWhereLog } from "./rules-unknown-where.ts";
@@ -69,7 +72,7 @@ export interface LayeredRulesDeps {
   readonly worker?: PathWorker;
 }
 
-/** The five layers as the server holds them (module docs; `trust.ts` for the files). */
+/** The six layers as the server holds them (module docs; `trust.ts` for the files). */
 export class LayeredRules implements RuleSource {
   readonly #d: LayeredRulesDeps;
   readonly #unknownWhere: UnknownWhereLog | undefined;
@@ -174,7 +177,7 @@ export class LayeredRules implements RuleSource {
         if (this.#d.store.proves(r, id) && (!isRootCommand(r.command) || boundNow(this.#d.store.bindingOf(id, r.id), bindingFor(roots, r.command)))) remembered.set(r, { projectId: id });
       }
     }
-    const rules = [...managedRules(this.#d.serverData), ...local.values(), ...[...applied.values()].flat(), ...userRules(this.#d.serverData), ...role];
+    const rules = [...managedRules(this.#d.serverData), ...local.values(), ...[...applied.values()].flat(), ...userRules(this.#d.serverData), ...role, ...DEFAULT_RULES];
     // Said once per load, not per call (module docs).
     this.#unknownWhere?.note(rules, projectOf);
     return {

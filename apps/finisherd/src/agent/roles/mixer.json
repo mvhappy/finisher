@@ -15,22 +15,7 @@
     "builtin": "anthropic/claude-sonnet-5.5",
     "claudeCode": "default"
   },
-  "rules": [
-    {
-      "id": "default.plugin-install",
-      "effect": "deny",
-      "command": "plugin.install"
-    },
-    {
-      "id": "default.render-long-draft",
-      "effect": "ask",
-      "command": "render",
-      "where": {
-        "minutesOver": 10,
-        "mode": "draft"
-      }
-    }
-  ],
+  "rules": [],
   "tools": {
     "allow": [
       "fin",

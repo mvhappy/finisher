@@ -9,6 +9,7 @@ import { Rule } from "@finisher/contracts";
 import { type Registry, resolveCommand } from "@finisher/contracts/registry";
 import { describe, expect, it } from "vitest";
 import { MODE_SCOPES, NEVER_SESSION_SCOPES } from "../src/agent/credentials.ts";
+import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { BUNDLED_ROLES, loadRoles, MODE_RANK, roleModel } from "../src/agent/roles.ts";
 import { ALIAS_REGISTRY } from "./support/alias-registry.ts";
 
@@ -57,9 +58,10 @@ describe("bundled roles", () => {
     for (const n of ["caption-stylist", "colourist", "mixer"]) expect(BUNDLED_ROLES.get(n)?.defaultMode).toBe("draft");
   });
 
-  it("bundled_roles_carry_default_rules", () => {
+  it("bundled_roles_inherit_default_rules: the default layer holds them (8J Task 4), no role file does", () => {
     for (const role of BUNDLED_ROLES.values()) {
-      const by = (cmd: string) => role.rules.find((r) => r.command === cmd);
+      expect(role.rules.filter((r) => r.id.startsWith("default.")), role.name).toEqual([]);
+      const by = (cmd: string) => [...role.rules, ...DEFAULT_RULES].find((r) => r.command === cmd);
       expect(by("plugin.install")?.effect).toBe("deny");
       expect(by("render")).toMatchObject({ effect: "ask", where: { minutesOver: 10, mode: "draft" } });
       expect(by("asset.add")).toBeUndefined();
@@ -84,7 +86,7 @@ describe("bundled roles", () => {
           if (r.kind === "unknown") return [`${c}: no such command`];
           return [`${c}: an old name of ${r.command.name}`];
         });
-    const commands = [...BUNDLED_ROLES.values()].flatMap((r) => r.rules.map((rule) => rule.command));
+    const commands = [...[...BUNDLED_ROLES.values()].flatMap((r) => r.rules), ...DEFAULT_RULES].map((rule) => rule.command);
     expect(commands).toContain("plugin.install");
     expect(stale(commands)).toEqual([]);
     // The check itself, over a registry where `clip.put` and `clip.place` are old names.
@@ -115,9 +117,9 @@ describe("bundled roles", () => {
     }
     expect(invalid(broken("critic.json", (r) => { r.defaultMode = "auto"; })).details).toMatchObject({ file: "critic.json", field: "defaultMode" });
     expect(invalid(broken("critic.json", (r) => { r.tools = { allow: ["fin", "agent.approve"] }; })).details).toMatchObject({ file: "critic.json", field: "tools.allow[1]" });
-    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[2].command" });
+    expect(invalid(broken("critic.json", (r) => { (r.rules as unknown[]).push({ id: "x", effect: "allow", command: "agent.approve" }); })).details).toMatchObject({ file: "critic.json", field: "rules[0].command" });
     // A role cannot claim another layer or source for its rules.
-    expect(invalid(broken("critic.json", (r) => { (r.rules as Record<string, unknown>[])[0]!.layer = "managed"; })).details).toMatchObject({ file: "critic.json", field: "rules[0].layer" });
+    expect(invalid(broken("critic.json", (r) => { (r.rules as Record<string, unknown>[]).push({ id: "x", effect: "ask", command: "render", layer: "managed" }); })).details).toMatchObject({ file: "critic.json", field: "rules[0].layer" });
   });
 });
 
