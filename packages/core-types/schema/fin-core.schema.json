@@ -731,6 +731,50 @@
       ],
       "type": "object"
     },
+    "AliasKind": {
+      "description": "The kinds of named definitions an alias may point at (`names.<kind>.<short>`, §4.3). Each\ncarries the flags of its kind: aliases of kinds that steer an agent, cost money or authorise\n(roles, prompts, skills, rubrics, QA profiles, keymaps, providers, profiles) are guarded and\nnever project-settable; the presentation kinds are project-settable.",
+      "enum": [
+        "captionStyle",
+        "formatTemplate",
+        "exportPreset",
+        "editPreset",
+        "theme",
+        "layout",
+        "role",
+        "prompt",
+        "skill",
+        "rubric",
+        "qaProfile",
+        "keymap",
+        "provider",
+        "profile"
+      ],
+      "type": "string"
+    },
+    "AliasKindRow": {
+      "description": "One alias kind as the TypeScript mirror and the reference page list it.",
+      "properties": {
+        "agentVisible": {
+          "type": "boolean"
+        },
+        "guarded": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/AliasKind"
+        },
+        "projectSettable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "projectSettable",
+        "agentVisible",
+        "guarded"
+      ],
+      "type": "object"
+    },
     "Align": {
       "description": "Horizontal alignment of each line inside the layout box.",
       "enum": [
@@ -3202,6 +3246,22 @@
       "description": "`media.capabilities` takes no params (v1 and v2 alike).",
       "type": "object"
     },
+    "CapabilityPattern": {
+      "description": "One entry of the closed capability list: its spec spelling and the pattern [`Capability::parse`]\naccepts, for the TypeScript mirror.",
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "regex": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern",
+        "regex"
+      ],
+      "type": "object"
+    },
     "CaptionAnimation": {
       "description": "How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken\nword bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades\nin as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.",
       "enum": [
@@ -4950,6 +5010,52 @@
         "v",
         "interp",
         "u"
+      ],
+      "type": "object"
+    },
+    "CustomiseExport": {
+      "description": "Everything the TypeScript mirror and the reference page are generated from.",
+      "properties": {
+        "aliasKinds": {
+          "items": {
+            "$ref": "#/$defs/AliasKindRow"
+          },
+          "type": "array"
+        },
+        "capabilities": {
+          "items": {
+            "$ref": "#/$defs/CapabilityPattern"
+          },
+          "type": "array"
+        },
+        "keyNamePattern": {
+          "type": "string"
+        },
+        "keys": {
+          "items": {
+            "$ref": "#/$defs/KernelKey"
+          },
+          "type": "array"
+        },
+        "modalities": {
+          "items": {
+            "$ref": "#/$defs/Modality"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "keyNamePattern",
+        "capabilities",
+        "modalities",
+        "keys",
+        "aliasKinds"
       ],
       "type": "object"
     },
@@ -12939,6 +13045,74 @@
       ],
       "type": "object"
     },
+    "KernelKey": {
+      "description": "One kernel key.",
+      "properties": {
+        "agentVisible": {
+          "description": "Whether a non-human caller of `customise.get` sees it (§4.8).",
+          "type": "boolean"
+        },
+        "class": {
+          "$ref": "#/$defs/PrecedenceClass"
+        },
+        "consumer": {
+          "description": "The batch that reads it.",
+          "type": "string"
+        },
+        "default": {
+          "$ref": "#/$defs/KeyDefault"
+        },
+        "guarded": {
+          "description": "Whether it is guarded (§4.3): never project-settable, watched for edits outside\n`customise.set` (§4.2) and pinned where §4.7 says.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name; a parameterised row ends with its parameter's placeholder (`.<capability>`).",
+          "type": "string"
+        },
+        "param": {
+          "$ref": "#/$defs/KeyParam"
+        },
+        "projectSettable": {
+          "description": "Whether a trusted project file may set it (§4.3).",
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/KeyValueType"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "class",
+        "projectSettable",
+        "agentVisible",
+        "guarded",
+        "default",
+        "consumer"
+      ],
+      "type": "object"
+    },
+    "KeyDefault": {
+      "anyOf": [
+        {
+          "description": "No kernel value: the consumer makes its built-in choice (for `defaults.export.template`,\n`fin render`'s pick by shape; for a provider, the bundled one, §4.5).",
+          "type": "null"
+        },
+        {
+          "description": "One name.",
+          "type": "string"
+        },
+        {
+          "description": "A list of names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "A key's default in the `kernel` layer."
+    },
     "KeyInput": {
       "additionalProperties": false,
       "description": "What a cache key is computed from (Decision 11).",
@@ -12981,6 +13155,68 @@
         "decoderClass"
       ],
       "type": "object"
+    },
+    "KeyParam": {
+      "description": "A parameter of a key name: the row stands for one key per value of it.",
+      "oneOf": [
+        {
+          "const": "capability",
+          "description": "`<capability>`, from the closed list [`super::CAPABILITY_PATTERNS`].",
+          "type": "string"
+        }
+      ]
+    },
+    "KeyValueType": {
+      "description": "What a key's value is.",
+      "oneOf": [
+        {
+          "description": "One definition of a kind, by qualified id or bare name ([`check_ref`]).",
+          "properties": {
+            "of": {
+              "$ref": "#/$defs/AliasKind"
+            },
+            "shape": {
+              "const": "ref",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An ordered list of definitions of a kind, each once.",
+          "properties": {
+            "of": {
+              "$ref": "#/$defs/AliasKind"
+            },
+            "shape": {
+              "const": "refList",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A provider for the key's capability: a ref of kind `provider`, or for `generate:<modality>`\na `{provider, model}` pair, since a call names a model from the provider's catalogue (§4.5).",
+          "properties": {
+            "shape": {
+              "const": "provider",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Keyframe": {
       "description": "A keyframe; `at` is relative to the item's start (plan 4C Decision 13). `id` (`kf<n>`) is\nstable (spec §5.12): unique within the item, kept by trims, moves and splits.",
@@ -16520,6 +16756,18 @@
         "dryRun"
       ],
       "type": "object"
+    },
+    "Modality": {
+      "description": "A generation modality (sub-project 8 spec §9.1's `providers[].modalities`).",
+      "enum": [
+        "image",
+        "video",
+        "voice",
+        "music",
+        "sfx",
+        "dubbing"
+      ],
+      "type": "string"
     },
     "ModelEvent": {
       "additionalProperties": false,
@@ -21253,6 +21501,26 @@
         "from"
       ],
       "type": "object"
+    },
+    "PrecedenceClass": {
+      "description": "The three kinds of precedence (§4.3). A kernel key is a value; named definitions and\nauthority are not keys, but the class is part of every customisable thing's schema.",
+      "oneOf": [
+        {
+          "const": "V",
+          "description": "Values and presentation: the strongest layer that sets it wins, key by key; `managed` may lock.",
+          "type": "string"
+        },
+        {
+          "const": "N",
+          "description": "Named definitions: never overridden; only an unqualified name is resolved (§4.4).",
+          "type": "string"
+        },
+        {
+          "const": "A",
+          "description": "Authority: no precedence; the most restrictive applies.",
+          "type": "string"
+        }
+      ]
     },
     "PreflightFacts": {
       "additionalProperties": false,
@@ -31022,6 +31290,237 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
+  "x-customise": {
+    "aliasKinds": [
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "captionStyle",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "formatTemplate",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "exportPreset",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "editPreset",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": false,
+        "guarded": false,
+        "kind": "theme",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": false,
+        "guarded": false,
+        "kind": "layout",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "role",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "prompt",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "skill",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "rubric",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "qaProfile",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "keymap",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "provider",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "profile",
+        "projectSettable": false
+      }
+    ],
+    "capabilities": [
+      {
+        "pattern": "transcribe:<bcp47 primary>",
+        "regex": "^transcribe:[a-z]{2,3}$"
+      },
+      {
+        "pattern": "matte",
+        "regex": "^matte$"
+      },
+      {
+        "pattern": "generate:<modality>",
+        "regex": "^generate:(image|video|voice|music|sfx|dubbing)$"
+      }
+    ],
+    "keyNamePattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9:-]*)+$",
+    "keys": [
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8J",
+        "default": null,
+        "guarded": true,
+        "name": "defaults.agent.role",
+        "projectSettable": false,
+        "type": {
+          "of": "role",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "8I (Task 16)",
+        "default": null,
+        "guarded": false,
+        "name": "defaults.captions.style",
+        "projectSettable": true,
+        "type": {
+          "of": "captionStyle",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "8I (Task 16)",
+        "default": null,
+        "guarded": false,
+        "name": "defaults.export.template",
+        "projectSettable": true,
+        "type": {
+          "of": "formatTemplate",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "8I for transcribe:<language> (Task 16); 8G for generate:<modality>",
+        "default": null,
+        "guarded": true,
+        "name": "defaults.provider.<capability>",
+        "param": "capability",
+        "projectSettable": false,
+        "type": {
+          "shape": "provider"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "sub-project 10",
+        "default": null,
+        "guarded": true,
+        "name": "defaults.qa.profile",
+        "projectSettable": false,
+        "type": {
+          "of": "qaProfile",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8I (Task 13)",
+        "default": [],
+        "guarded": true,
+        "name": "profiles.active",
+        "projectSettable": false,
+        "type": {
+          "of": "profile",
+          "shape": "refList"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8K (pinned by 8I Task 13)",
+        "default": null,
+        "guarded": true,
+        "name": "ui.keymap",
+        "projectSettable": false,
+        "type": {
+          "of": "keymap",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8K / sub-project 9",
+        "default": null,
+        "guarded": false,
+        "name": "ui.layout",
+        "projectSettable": true,
+        "type": {
+          "of": "layout",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8K / sub-project 9",
+        "default": null,
+        "guarded": false,
+        "name": "ui.theme",
+        "projectSettable": true,
+        "type": {
+          "of": "theme",
+          "shape": "ref"
+        }
+      }
+    ],
+    "modalities": [
+      "image",
+      "video",
+      "voice",
+      "music",
+      "sfx",
+      "dubbing"
+    ],
+    "version": 1
+  },
   "x-minReaderSchema": 14,
   "x-schemaVersion": 14
 }

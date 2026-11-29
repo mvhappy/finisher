@@ -1,0 +1,61 @@
+{
+  "comment": "Vectors for the customisation names (8I Task 1): customise_keys.rs runs them through the Rust matchers and scripts/registries/customise-keys.test.mjs through the patterns the TypeScript mirror exports, so both sides agree.",
+  "keyNames": {
+    "valid": [
+      "defaults.export.template",
+      "defaults.provider.transcribe:en",
+      "defaults.provider.generate:image",
+      "ui.theme",
+      "profiles.active",
+      "plugin.maxClips",
+      "a.b",
+      "a1B.c-d:e"
+    ],
+    "invalid": [
+      "",
+      "defaults",
+      "Defaults.export",
+      "1a.b",
+      "a..b",
+      "a.b.",
+      ".a.b",
+      "a.B",
+      "a.1b",
+      "a_b.c",
+      "a.b c",
+      "a.b/c",
+      "a-b.c",
+      "a:b.c"
+    ]
+  },
+  "capabilities": {
+    "valid": [
+      "transcribe:en",
+      "transcribe:de",
+      "transcribe:yue",
+      "matte",
+      "generate:image",
+      "generate:video",
+      "generate:voice",
+      "generate:music",
+      "generate:sfx",
+      "generate:dubbing"
+    ],
+    "invalid": [
+      "",
+      "transcribe",
+      "transcribe:",
+      "transcribe:EN",
+      "transcribe:e",
+      "transcribe:engl",
+      "transcribe:en-US",
+      "matte:x",
+      "mattes",
+      "generate",
+      "generate:text",
+      "generate:Image",
+      "codec:av1",
+      "translate:en"
+    ]
+  }
+}

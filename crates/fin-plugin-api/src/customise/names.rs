@@ -1,0 +1,364 @@
+//! Names in the customisation model (first-class spec §4.3, §4.4): key names, the alias kinds and
+//! their flags, the closed capability list of `defaults.provider.<capability>`, and `ref` values,
+//! which are qualified ids or a kernel or bundled bare name and never a path.
+
+use std::fmt;
+
+use schemars::JsonSchema;
+use serde::Serialize;
+
+use crate::content_ref::{ContentRef, is_content_name};
+
+/// A key name: `[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9:-]*)+`, for kernel keys and plugin `settings`
+/// keys alike. [`is_key_name`] is its matcher; the TypeScript mirror exports this pattern.
+pub const KEY_NAME_REGEX: &str = r"^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9:-]*)+$";
+
+/// Whether `s` matches [`KEY_NAME_REGEX`].
+pub fn is_key_name(s: &str) -> bool {
+    let mut segments = s.split('.');
+    let first = segments.next().unwrap_or_default();
+    let head = |seg: &str| seg.as_bytes().first().is_some_and(u8::is_ascii_lowercase);
+    if !head(first) || !first.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let mut rest = 0;
+    for seg in segments {
+        rest += 1;
+        let ok = |c: u8| c.is_ascii_alphanumeric() || c == b':' || c == b'-';
+        if !head(seg) || !seg.bytes().all(ok) {
+            return false;
+        }
+    }
+    rest > 0
+}
+
+/// A short name an alias gives (`names.<kind>.<short>`): a content name, `[a-z0-9][a-z0-9-]{0,63}`.
+pub fn is_short_name(s: &str) -> bool {
+    is_content_name(s)
+}
+
+/// The kinds of named definitions an alias may point at (`names.<kind>.<short>`, §4.3). Each
+/// carries the flags of its kind: aliases of kinds that steer an agent, cost money or authorise
+/// (roles, prompts, skills, rubrics, QA profiles, keymaps, providers, profiles) are guarded and
+/// never project-settable; the presentation kinds are project-settable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AliasKind {
+    CaptionStyle,
+    FormatTemplate,
+    ExportPreset,
+    EditPreset,
+    Theme,
+    Layout,
+    Role,
+    Prompt,
+    Skill,
+    Rubric,
+    QaProfile,
+    Keymap,
+    Provider,
+    Profile,
+}
+
+impl AliasKind {
+    /// Every kind, the project-settable ones first.
+    pub const ALL: [AliasKind; 14] = [
+        AliasKind::CaptionStyle,
+        AliasKind::FormatTemplate,
+        AliasKind::ExportPreset,
+        AliasKind::EditPreset,
+        AliasKind::Theme,
+        AliasKind::Layout,
+        AliasKind::Role,
+        AliasKind::Prompt,
+        AliasKind::Skill,
+        AliasKind::Rubric,
+        AliasKind::QaProfile,
+        AliasKind::Keymap,
+        AliasKind::Provider,
+        AliasKind::Profile,
+    ];
+
+    /// Its wire name, as in `names.<kind>`.
+    pub fn name(self) -> &'static str {
+        match self {
+            AliasKind::CaptionStyle => "captionStyle",
+            AliasKind::FormatTemplate => "formatTemplate",
+            AliasKind::ExportPreset => "exportPreset",
+            AliasKind::EditPreset => "editPreset",
+            AliasKind::Theme => "theme",
+            AliasKind::Layout => "layout",
+            AliasKind::Role => "role",
+            AliasKind::Prompt => "prompt",
+            AliasKind::Skill => "skill",
+            AliasKind::Rubric => "rubric",
+            AliasKind::QaProfile => "qaProfile",
+            AliasKind::Keymap => "keymap",
+            AliasKind::Provider => "provider",
+            AliasKind::Profile => "profile",
+        }
+    }
+
+    /// Whether a trusted project file may alias this kind (§4.3: "an alias takes the flag of its kind").
+    pub fn project_settable(self) -> bool {
+        matches!(
+            self,
+            AliasKind::CaptionStyle
+                | AliasKind::FormatTemplate
+                | AliasKind::ExportPreset
+                | AliasKind::EditPreset
+                | AliasKind::Theme
+                | AliasKind::Layout
+        )
+    }
+
+    /// Whether its aliases are guarded (§4.3): watched for edits outside `customise.set` (§4.2)
+    /// and pinned where §4.7 says. Exactly the kinds that are not project-settable.
+    pub fn guarded(self) -> bool {
+        !self.project_settable()
+    }
+
+    /// Whether a non-human caller of `customise.names` sees definitions of this kind (§4.8): the
+    /// kinds an agent can use in a command. Effects and LUTs are reached by kind or qualified id
+    /// and have no aliases.
+    pub fn agent_visible(self) -> bool {
+        matches!(
+            self,
+            AliasKind::CaptionStyle
+                | AliasKind::FormatTemplate
+                | AliasKind::ExportPreset
+                | AliasKind::EditPreset
+        )
+    }
+
+    /// The kernel's own spelling of a bare name of this kind beside a plain content name, if it
+    /// has one: built-in caption styles are `preset:<name>` (`fin_core::captions::PRESET_PREFIX`).
+    fn kernel_prefix(self) -> Option<&'static str> {
+        match self {
+            AliasKind::CaptionStyle => Some("preset:"),
+            _ => None,
+        }
+    }
+
+    /// Its row in the export.
+    pub fn row(self) -> AliasKindRow {
+        AliasKindRow {
+            kind: self,
+            project_settable: self.project_settable(),
+            agent_visible: self.agent_visible(),
+            guarded: self.guarded(),
+        }
+    }
+}
+
+/// The kind a `names.<kind>` key names, if any.
+pub fn alias_kind(name: &str) -> Option<AliasKind> {
+    AliasKind::ALL.into_iter().find(|k| k.name() == name)
+}
+
+/// One alias kind as the TypeScript mirror and the reference page list it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AliasKindRow {
+    pub kind: AliasKind,
+    pub project_settable: bool,
+    pub agent_visible: bool,
+    pub guarded: bool,
+}
+
+/// A generation modality (sub-project 8 spec §9.1's `providers[].modalities`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Modality {
+    Image,
+    Video,
+    Voice,
+    Music,
+    Sfx,
+    Dubbing,
+}
+
+impl Modality {
+    pub const ALL: [Modality; 6] = [
+        Modality::Image,
+        Modality::Video,
+        Modality::Voice,
+        Modality::Music,
+        Modality::Sfx,
+        Modality::Dubbing,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Modality::Image => "image",
+            Modality::Video => "video",
+            Modality::Voice => "voice",
+            Modality::Music => "music",
+            Modality::Sfx => "sfx",
+            Modality::Dubbing => "dubbing",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Modality> {
+        Modality::ALL.into_iter().find(|m| m.name() == s)
+    }
+}
+
+/// A capability with several possible providers (§4.5), the `<capability>` of
+/// `defaults.provider.<capability>`. Closed: [`CAPABILITY_PATTERNS`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Capability {
+    /// `transcribe:<language>`: a BCP 47 primary language subtag, the two- or three-letter
+    /// ISO 639 code in lower case.
+    Transcribe(String),
+    /// `matte`: the matte producer.
+    Matte,
+    /// `generate:<modality>`: the default generation model; its value is `{provider, model}`.
+    Generate(Modality),
+}
+
+impl Capability {
+    pub fn parse(s: &str) -> Option<Capability> {
+        if s == "matte" {
+            return Some(Capability::Matte);
+        }
+        if let Some(lang) = s.strip_prefix("transcribe:") {
+            let ok = (2..=3).contains(&lang.len()) && lang.bytes().all(|c| c.is_ascii_lowercase());
+            return ok.then(|| Capability::Transcribe(lang.to_string()));
+        }
+        s.strip_prefix("generate:")
+            .and_then(Modality::parse)
+            .map(Capability::Generate)
+    }
+
+    /// Whether a provider for it is named with a model (`{provider, model}`), not by a ref alone.
+    pub fn takes_model(&self) -> bool {
+        matches!(self, Capability::Generate(_))
+    }
+}
+
+impl fmt::Display for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Capability::Transcribe(lang) => write!(f, "transcribe:{lang}"),
+            Capability::Matte => f.write_str("matte"),
+            Capability::Generate(m) => write!(f, "generate:{}", m.name()),
+        }
+    }
+}
+
+/// One entry of the closed capability list: its spec spelling and the pattern [`Capability::parse`]
+/// accepts, for the TypeScript mirror.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CapabilityPattern {
+    pub pattern: &'static str,
+    pub regex: &'static str,
+}
+
+/// The closed capability list (§4.5; 8I plan Task 1). The `generate` regex lists
+/// [`Modality::ALL`] in order (a test pins it).
+pub const CAPABILITY_PATTERNS: [CapabilityPattern; 3] = [
+    CapabilityPattern {
+        pattern: "transcribe:<bcp47 primary>",
+        regex: "^transcribe:[a-z]{2,3}$",
+    },
+    CapabilityPattern {
+        pattern: "matte",
+        regex: "^matte$",
+    },
+    CapabilityPattern {
+        pattern: "generate:<modality>",
+        regex: "^generate:(image|video|voice|music|sfx|dubbing)$",
+    },
+];
+
+/// Why a value is not what its key or alias takes. Task 4's error codes carry [`Self::reason`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueProblem {
+    /// No kernel key of that name (a plugin key is checked by its `settings` contribution).
+    KeyUnknown,
+    /// An alias's short name is not a content name.
+    ShortName,
+    NotString,
+    NotList,
+    NotObject,
+    /// A `{provider, model}` pair with a field missing or one it does not have.
+    Field,
+    /// A string that names a file, not a definition: no type admits a path.
+    Path,
+    /// Neither a qualified id nor a bare name of the kernel's or a bundled plugin's.
+    NotRef,
+    /// A list of refs names one twice.
+    Duplicate,
+    /// A model id that is empty, longer than [`MAX_MODEL_ID`], or shaped like a path.
+    Model,
+}
+
+impl ValueProblem {
+    pub fn reason(self) -> &'static str {
+        match self {
+            ValueProblem::KeyUnknown => "keyUnknown",
+            ValueProblem::ShortName => "shortName",
+            ValueProblem::NotString => "notString",
+            ValueProblem::NotList => "notList",
+            ValueProblem::NotObject => "notObject",
+            ValueProblem::Field => "field",
+            ValueProblem::Path => "path",
+            ValueProblem::NotRef => "notRef",
+            ValueProblem::Duplicate => "duplicate",
+            ValueProblem::Model => "model",
+        }
+    }
+}
+
+/// Whether `s` reads as a file path or URL: a separator, a leading `.` or `~`, or a drive letter.
+/// A string starting with `@` is a malformed qualified id instead.
+fn looks_like_path(s: &str) -> bool {
+    let b = s.as_bytes();
+    !s.starts_with('@')
+        && (s.contains('/')
+            || s.contains('\\')
+            || s.starts_with('.')
+            || s.starts_with('~')
+            || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'))
+}
+
+/// A `ref` of `kind`: a qualified id `@publisher/pack:name`, or a bare name (the kernel's or the
+/// one bundled plugin's that defines it, §4.4 step 5), which for caption styles includes the
+/// kernel's `preset:<name>`. Whether it resolves is the name resolver's question, not this one.
+pub fn check_ref(kind: AliasKind, s: &str) -> Result<(), ValueProblem> {
+    if ContentRef::parse(s).is_ok() || is_content_name(s) {
+        return Ok(());
+    }
+    let kernel = kind
+        .kernel_prefix()
+        .and_then(|p| s.strip_prefix(p))
+        .is_some_and(is_content_name);
+    if kernel {
+        Ok(())
+    } else if looks_like_path(s) {
+        Err(ValueProblem::Path)
+    } else {
+        Err(ValueProblem::NotRef)
+    }
+}
+
+/// The longest model id a `{provider, model}` pair takes.
+pub const MAX_MODEL_ID: usize = 128;
+
+/// A provider catalogue's model id (`openai/gpt-image-1`): 1 to [`MAX_MODEL_ID`] of
+/// `[A-Za-z0-9._:/@+-]`, starting with neither `/` nor `.`, with no `..` segment.
+pub fn check_model_id(s: &str) -> Result<(), ValueProblem> {
+    let ok = |c: u8| c.is_ascii_alphanumeric() || b"._:/@+-".contains(&c);
+    let shaped = !s.is_empty()
+        && s.len() <= MAX_MODEL_ID
+        && s.bytes().all(ok)
+        && !s.starts_with('/')
+        && !s.starts_with('.')
+        && !s.split('/').any(|seg| seg == "..");
+    if shaped {
+        Ok(())
+    } else {
+        Err(ValueProblem::Model)
+    }
+}

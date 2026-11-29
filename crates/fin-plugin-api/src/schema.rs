@@ -4,6 +4,7 @@
 use schemars::SchemaGenerator;
 
 use crate::contribution::ContributionKind;
+use crate::customise;
 use crate::licence::LicenceClass;
 use crate::manifest::{
     AnalyzerContribution, CommandContribution, HookContribution, Manifest, ModelFile,
@@ -88,4 +89,16 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::ModelState>();
     g.subschema_for::<crate::ModelEvent>();
     g.subschema_for::<crate::ModelInfo>();
+    // 8I Task 1: the kernel key table and the alias kinds (the table's rows ride in the export's
+    // root `x-customise`, fin-store's `export_schema`).
+    g.subschema_for::<customise::CustomiseExport>();
+    g.subschema_for::<customise::KernelKey>();
+    g.subschema_for::<customise::KeyValueType>();
+    g.subschema_for::<customise::KeyDefault>();
+    g.subschema_for::<customise::KeyParam>();
+    g.subschema_for::<customise::PrecedenceClass>();
+    g.subschema_for::<customise::AliasKind>();
+    g.subschema_for::<customise::AliasKindRow>();
+    g.subschema_for::<customise::CapabilityPattern>();
+    g.subschema_for::<customise::Modality>();
 }
