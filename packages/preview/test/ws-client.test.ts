@@ -149,11 +149,12 @@ describe("ws-client", () => {
       ["media.proxy", () => c.mediaProxy({ projectId: "p1", asset: "a1", tier: "1080", codec: "av1", wait: false }), { projectId: "p1", asset: "a1", tier: "1080", codec: "av1", wait: false }],
       ["media.pcm", () => c.mediaPcm({ projectId: "p1", asset: "a2", branch: "main", wait: false }), { projectId: "p1", asset: "a2", branch: "main", wait: false }],
       ["media.templateVerdict", () => c.mediaTemplateVerdict({ projectId: "p1", asset: "lt1", side: 2048 }), { projectId: "p1", asset: "lt1", side: 2048 }],
+      ["media.svgVerdict", () => c.mediaSvgVerdict({ projectId: "p1", asset: "s1", branch: "main" }), { projectId: "p1", asset: "s1", branch: "main" }],
     ];
     for (const [tag, call] of calls) expect(await call()).toEqual({ echo: tag });
     const sent = requests((await s.conn()).received);
     expect(sent.map((f) => [f.tag, f.payload])).toEqual(calls.map(([tag, , payload]) => [tag, payload]));
-    expect(sent.map((f) => f.id)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+    expect(sent.map((f) => f.id)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]);
   });
 
   it("jobs_watch_streams_job_events", async () => {
