@@ -203,7 +203,7 @@ export const EnvRotateIdentitySuccess = Schema.Struct({ spki: Schema.String, rev
 // ---- Settings (Decisions 26, 27) ----
 
 /** The `settings.json` sections `settings.write` may replace. */
-export const SETTINGS_PATHS = ["server.remote", "server.projectRoots", "server.origins", "server.loopback"] as const;
+export const SETTINGS_PATHS = ["server.remote", "server.projectRoots", "server.origins", "server.loopback", "server.ingest"] as const;
 export const SettingsPathSchema = Schema.Literals(SETTINGS_PATHS);
 export type SettingsPath = typeof SettingsPathSchema.Type;
 export const SettingsWritePayload = Schema.Struct({ path: SettingsPathSchema, value: Schema.Unknown, challenge: ChallengeField });
