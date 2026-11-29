@@ -238,7 +238,11 @@ pub fn agent_upstream(reported: &str) -> Option<Name> {
         .and_then(|(_, slug)| AGENT_UPSTREAMS.get(slug))
 }
 
-/// Agent roles (sub-project 7 §6.2): the bundled roles, `other` for a plugin's.
+/// The pack the bundled roles' qualified ids name (`@finisher/agents:<name>`, 8J plan Decision 7):
+/// [`super::names::agent_role`] keeps such a role's local name and makes any other `other`.
+pub const BUNDLED_ROLES_PACK: &str = "@finisher/agents";
+
+/// Agent roles (sub-project 7 §6.2): the bundled roles, `other` for a plugin's or a person's own.
 pub static AGENT_ROLES: NameTable = NameTable::new(
     "AGENT_ROLES",
     &[

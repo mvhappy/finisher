@@ -1,0 +1,25 @@
+# The install roots of toolchain managers on macOS (owner answer O11, spec 7 §8.6.5; the macOS
+# `agent` row, #189): the Linux list's managers (`data/linux/toolchain-roots.txt` says why each),
+# pnpm's macOS home (`~/Library/pnpm`), and Homebrew's two prefixes by their tool subtrees only:
+# `var/` holds brew services' databases and `etc/` their configs (only openssl's and the CA
+# certificates are granted), so a login PATH entry in a prefix never grants it whole. Apple
+# silicon Homebrew keeps its own code in `Library/`; `/usr/local/go` is the official Go
+# installer's GOROOT (review S2, #189), while other `/usr/local` trees (`mysql/` holds `data/`)
+# give their `bin` alone.
+~/miniconda3
+~/anaconda3
+~/miniforge3
+~/mambaforge
+~/.conda/{envs,pkgs}
+~/.sdkman
+~/.pyenv
+~/.volta
+~/.bun
+~/.asdf
+~/.ghcup
+~/.elan
+~/.pixi/{bin,envs}
+~/.local/share/pnpm
+~/Library/pnpm
+/opt/homebrew/{bin,sbin,Cellar,opt,lib,share,include,etc/openssl@3/cert.pem,etc/openssl@3/certs,etc/openssl@3/openssl.cnf,etc/openssl@4/cert.pem,etc/openssl@4/certs,etc/openssl@4/openssl.cnf,etc/ca-certificates,Homebrew,Library}
+/usr/local/{bin,sbin,Cellar,opt,lib,share,include,etc/openssl@3/cert.pem,etc/openssl@3/certs,etc/openssl@3/openssl.cnf,etc/openssl@4/cert.pem,etc/openssl@4/certs,etc/openssl@4/openssl.cnf,etc/ca-certificates,Homebrew,go}

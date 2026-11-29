@@ -47,6 +47,10 @@ export declare class ModelStore {
   reverify(spec: ModelSpec, verified?: string | null): Promise<ModelEvent>;
   /** Throws `ANALYSIS_FAILED {stage: model}` when a file changed while a job used it. */
   afterJob(spec: ModelSpec, verified: string): void;
+  /** Stops a model's running download, keeping what arrived so the next fetch resumes (8C Task 29); whether one ran. */
+  cancel(sha256: string): boolean;
+  /** The bytes a stopped download kept in its temp folder for resume (8C Task 29); 0 when none. */
+  partialBytes(sha256: string): number;
   remove(sha256: string): void;
   status(): ModelEvent[];
   grants(shas: Iterable<string>): Array<{ path: string; mode: "read" }>;

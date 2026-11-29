@@ -1,3 +1,4 @@
+// Loaded by Electron's main process (arch §24 (c)): only APIs present in Node 24.22 and 26.
 // The handshake's MACs (plan 5A Decision 6, spec §4.2). HMAC-SHA-256 over a domain-separated
 // message in which every variable-length field is preceded by its length:
 //

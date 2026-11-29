@@ -1,8 +1,10 @@
 //! `fin models ls|fetch` (plan 8C Decision 10, Task 20a; Gitea #684 decision 6): the model
-//! manager's list (`models.list`: each model an enabled plugin names, its size, licence,
-//! attribution and state) and a fetch (`models.fetch`, `jobs.submit`), which answers the list at
-//! once while the files download in the server (`fin models ls` shows the progress). Removing a
-//! model is the console's only (`finisherd models rm`, human-only with a challenge).
+//! manager's list (`models.list`: each model an enabled plugin names, the languages it serves,
+//! its size, licence, attribution, whether a person chose it and its state) and a fetch
+//! (`models.fetch`, `jobs.submit`; of chosen models only, 8C Task 29), which answers the list at
+//! once while the files download in the server (`fin models ls` shows the progress). Choosing
+//! and removing a model are a person's (`finisherd models choose|rm`, human-only with a
+//! challenge, or the client's models picker): `fin` has no command for them.
 
 use clap::{Args, Subcommand};
 use fin_core::CoreError;
@@ -14,9 +16,9 @@ use crate::backend::Backend;
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ModelsCmd {
-    /// The models enabled plugins name: size, licence, attribution and state on this server.
+    /// The models enabled plugins name: languages, size, licence, attribution, chosen and state.
     Ls,
-    /// Download models (by id or SHA-256) into the server; answers the list at once.
+    /// Download chosen models (by id or SHA-256) into the server; answers the list at once.
     Fetch(FetchArgs),
 }
 

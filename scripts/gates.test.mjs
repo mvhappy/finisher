@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { denyPlan, summary } from "./gates.mjs";
+import { readFileSync } from "node:fs";
+import { denyPlan, parseArgs, selectSteps, steps, summary } from "./gates.mjs";
 
 const yes = () => true;
 const no = () => false;
@@ -33,4 +34,29 @@ test("Windows skips it without asking whether it is installed", () => {
 test("the summary names every skip", () => {
   assert.equal(summary(0, 3, []), "gates: all 3 passed");
   assert.equal(summary(1, 3, ["cargo deny (FIN_SKIP_DENY=1)"]), "gates: 1 of 3 failed; skipped: cargo deny (FIN_SKIP_DENY=1)");
+});
+
+test("--fast selects exactly the read-only (`ro`) steps, nothing that builds or tests", () => {
+  const fast = selectSteps(steps, { fast: true });
+  // The oracle is the list as written: every `ro("…")` line of gates.mjs, in order.
+  const source = readFileSync(new URL("./gates.mjs", import.meta.url), "utf8");
+  const written = [...source.matchAll(/^\s*ro\("([^"]+)"\),$/gm)].map((m) => m[1]);
+  assert.deepEqual(fast.map(([, a]) => a[0]), written);
+  assert.ok(fast.length > 0 && fast.length < steps.length);
+  for (const [cmd, args] of fast) {
+    assert.equal(cmd, "node", `${cmd} ${args.join(" ")} runs in --fast`);
+    assert.doesNotMatch(args[0], /typecheck|envelopes|test-secrets/, `${args[0]} runs tsc or vitest`);
+  }
+});
+
+test("without --fast the run is every step, unchanged", () => {
+  assert.equal(selectSteps(steps, { fast: false }), steps);
+  assert.ok(steps.some(([cmd]) => cmd === "cargo"));
+  assert.ok(steps.some(([, a]) => a[0] === "scripts/check-typecheck.mjs"));
+});
+
+test("arguments: only --fast", () => {
+  assert.deepEqual(parseArgs([]), { fast: false });
+  assert.deepEqual(parseArgs(["--fast"]), { fast: true });
+  assert.throws(() => parseArgs(["--fsat"]), /unknown argument "--fsat"/);
 });

@@ -85,7 +85,7 @@ export interface EnsureOptions {
  * Windows: `lstat` of the name itself (a junction or a link reads as a link); anything but a
  * real directory is removed and the directory made, inheriting server data's owner-only DACL.
  */
-async function privateDir(p: string, platform: NodeJS.Platform): Promise<void> {
+export async function privateDir(p: string, platform: NodeJS.Platform): Promise<void> {
   if (platform === "win32") {
     const st = await lstat(p).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return undefined;
