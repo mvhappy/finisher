@@ -554,13 +554,14 @@ describe("asset URLs", () => {
     expect(staged(r)).toEqual([sha(FILES.img!.data)]);
   });
 
-  test("asset_url_reuses_a_live_copy: a second URL for the same original mints on the staged bytes, without a copy", async () => {
+  test("asset_url_reuses_a_live_copy: a second URL for the same original is the same live token, without a copy", async () => {
     const opened: string[] = [];
     const r = await rig({ openOriginal: (path, flags) => (opened.push(path), open(path, flags)) });
     const a = await r.url(LOCAL, r.ids.svg!);
     const b = await r.url(LOCAL, r.ids.svg!);
     expect(opened.filter((p) => p.endsWith("logo.svg"))).toHaveLength(1);
-    expect(b.url).not.toBe(a.url);
+    // media.url is idempotent: the same live token again (6F Task 24, #810).
+    expect(b.url).toBe(a.url);
     expect(b.url.split("/").pop()).toBe(sha(SVG));
     expect((await r.get(b.url)).body.equals(SVG)).toBe(true);
     // The original's ctime moved (same bytes, same mtime): checked again, so read again.

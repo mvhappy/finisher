@@ -138,7 +138,7 @@ fn a_profile_that_passes_grants_nothing_and_a_refused_one_refuses() {
 #[test]
 fn per_job_grants_follow_the_applied_worker_profile_where_they_are_made() {
     let applied = spawner(Decision::Apply, Decision::Pass).per_job_grants();
-    // Linux: Landlock at start; Windows: the broker per visiting job; macOS: not yet.
-    assert_eq!(applied, cfg!(any(target_os = "linux", windows)));
+    // Linux and macOS: Landlock or Seatbelt at start; Windows: the broker per visiting job.
+    assert!(applied);
     assert!(!spawner(Decision::Pass, Decision::Apply).per_job_grants());
 }
