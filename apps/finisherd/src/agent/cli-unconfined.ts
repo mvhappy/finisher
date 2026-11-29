@@ -12,9 +12,12 @@
 //   (`realpath` only), so a linked `HOME`, a linked `~/.ssh` or linked server data is refused by its
 //   real path too.
 // - **The session's own folders** stay usable (review 7D opus-r3 S2): `settings/`, `tmp/`
-//   (`CLAUDE_CODE_TMPDIR`), `provider/` and `git/` to read, `tmp/` and `provider/` to write, as the
-//   profile has them; `credential.json` stays refused. Claude Code's own Bash sandbox gets them
-//   and `credential.json` as holes in its `Read` denies (`shell`, `claude/read-deny.ts`, #189).
+//   (`TMPDIR`), `provider/` and `git/` to read, `tmp/` and `provider/` to write, as the profile has
+//   them; `credential.json` stays refused. Claude Code's own Bash sandbox gets them and
+//   `credential.json` as holes in its `Read` denies (`shell`, `claude/read-deny.ts`, #189).
+// - **Claude Code's CLI temporary directory** (`CLAUDE_CODE_TMPDIR`, `cli-tmp.ts`, judge
+//   2026-11-29): outside server data; its parent `fin-cli-<hash>/` is a root, the session's own
+//   folder read, written and a shell hole.
 // - Entries a CLI home's own rule already covers (`~/.claude`, `~/.claude.json`, `~/.codex`) are
 //   left to it, with its exceptions. `<server-data>/auth/` is listed for its keys' inodes.
 import { dirname, join } from "node:path";

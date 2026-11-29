@@ -43,8 +43,10 @@
 //   deny-read list minus the CLI home (server data, the sensitive home paths), and, with the Bash
 //   sandbox keys, `sandbox.filesystem.allowRead` the shell's holes in them (its own folders). The
 //   two are the only `deny` rules a session's settings hold (`checkSettings`).
-// - **Paths come from the sandbox**: `settings/` and `CLAUDE_CODE_TMPDIR` are derived from the
-//   session environment's `TMPDIR`, so they name the directories the sandbox protects and grants.
+// - **Paths come from the sandbox**: `settings/` is derived from the session environment's
+//   `TMPDIR`, so it names the directory the sandbox protects; `CLAUDE_CODE_TMPDIR` is the sandbox's
+//   CLI temporary directory outside server data (`cli-tmp.ts`, #189, judge 2026-11-29), which the
+//   sandbox grants and the environment check derives from `TMPDIR`.
 // - **The session id** is the session ULID's 128 bits written as a UUID (Decision 12), so a
 //   resume is `--resume=<uuid>` with no table between them.
 import { randomBytes } from "node:crypto";

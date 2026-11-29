@@ -351,7 +351,8 @@ export function protectedFiles(home: string, platform: NodeJS.Platform, parent: 
  * 2026-11-15, spec §8.6.4 trade-off 9): the `agent` profile's deny-read list (napi
  * `sandboxAgentDenyRead`: server data, the sensitive home paths, Claude Code's project files), each
  * as written and resolved (review 7D opus-r3 B1), less the session's own folders the profile lets it
- * use (`read`/`write`; review 7D opus-r3 S2: `tmp/` holds `CLAUDE_CODE_TMPDIR`), and the server-data
+ * use (`read`/`write`; review 7D opus-r3 S2: `tmp/` is `TMPDIR`; since #189 Claude Code's own temporary directory is
+ * outside server data, `cliTmp`), and the server-data
  * key folder listed for identities.
  */
 export interface UnconfinedGuard {

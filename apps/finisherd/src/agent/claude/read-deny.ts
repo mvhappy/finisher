@@ -21,7 +21,13 @@
 //   regions", 2.1.325 to 2.1.330): the session's own folders its shell needs, the profile's
 //   `SESSION_READ` (`credential.json` for `fin`, `settings/`, `tmp/` for `TMPDIR`, `provider/`,
 //   `git/`), each spelling. They lift the sandbox's deny only: `Read`, `Glob` and `Grep` stay
-//   refused there (permission rules have no exceptions). Written only with the sandbox keys.
+//   refused there (permission rules have no exceptions), so `tmp/` (`TMPDIR`) is a hole for `Bash`
+//   alone. Written only with the sandbox keys.
+// - **The CLI temporary directory** (`CLAUDE_CODE_TMPDIR`, `cli-tmp.ts`, judge 2026-11-29): outside
+//   server data, so the file tools read the CLI's own temporary files there. Its parent
+//   `fin-cli-<hash>/` (other sessions' folders) is in the shell's `denyRead`, the session's own in
+//   `allowRead`/`allowWrite`; never a `Read` rule, so the file tools' protection between sessions
+//   there rests on Finisher's guard (`cli-unconfined.ts`) and the calls that reach it.
 // - **Not covered** (spec 7 §25.4): the user's own MCP servers and hooks, processes the CLI starts
 //   outside `Bash` (`am-189-extensions`).
 import { posix, win32 } from "node:path";
