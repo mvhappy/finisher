@@ -1,26 +1,22 @@
 # fu-810-glass-capture
 
 Goal: #810 (6F Task 24) glass rows on the macOS host: §14 compensated |offset| p95 <= 16 ms with
-ScreenCaptureKit, and the macOS display constant re-measured. This branch builds the tool.
+ScreenCaptureKit, and the macOS display constant re-measured.
 
 Status:
-- Built: capture tool (av-capture/GlassCapture.swift), analysis (glass.ts, tested), run folder
-  and rows (glass-run.ts), spec (specs/glass.spec.ts, skipped unless FIN_GLASS=1 on macOS),
-  one command (pnpm --filter @finisher/preview glass), README procedure.
-- Smoke on the tool only (plain page, not the player): video, audio and markers captured.
-- Review fixes in (run-risk: page.json kept on failure, abort when the tool dies, no emulated
-  viewport, 60 s cover wait, drift row, clock check, half-refresh interval, title contains).
-- Not run: the spec end to end with the player (session locked at the fix; --prepare running).
+- Tool, analysis, spec and one command built and reviewed; owner-present run done 2026-11-29
+  (Chromium, 20 runs): compensated p95 24.6 ms (fails 16), constant -0.536 ms. Recorded in
+  spec 6 §30.7; display-constants.ts macOS row now -0.54 ms.
+- The fail is a deterministic one-refresh slip of events 3/4 or 6/7 per run; likely the
+  server-frames provider's 4-frame-apart prefetch (stale first flash frame). Not proven:
+  page.json now keeps flashDraws (stale/late per flash frame) for the next run.
+- --prepare / the run rebuild fin-node and wasm when older than the Rust sources.
 
 Next step:
-- Before the owner's slot: pnpm --filter @finisher/preview glass -- --prepare (builds).
-- Owner present: pnpm --filter @finisher/preview glass (then -- --shell electron if wanted).
-- Record the rows in the 6F spec §30 and, from displayConstantMeasuredMs, display-constants.ts.
+- Owner/coordinator: whether the slip becomes an issue (player, outside this branch's diff).
+- Electron glass rows owed; a rerun after the slip is fixed.
 
 Blockers/questions:
-- Owner at the Mac for the run (unlocked, display awake, idle, no other sound).
-- Which constant goes in display-constants.ts: the README says the measured one, not the centred.
+- None in the branch.
 
-Last verification: harness and package tsc clean; vitest harness-glass.test.ts 20/20;
-check-typecheck, check-file-size, check-strip-types, check-cloud-imports, check-test-secrets,
-check-client-gates, check-js-licenses pass; glass spec lists and skips without FIN_GLASS.
+Last verification: see the latest commit's message (tsc both configs, glass vitest, gates).

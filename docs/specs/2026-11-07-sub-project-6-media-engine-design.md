@@ -1753,7 +1753,7 @@ T0: the in-page reference equals the native reference on all 298 exported cases 
 
 Plan Tasks 25–26 have not run; each is a Gitea issue and the rows below are **Not yet built**. *Revision 8:* Task 24 (macOS) has run, §30; what it owes is §30.6. *Revision 9:* Task 25 (Windows 11) has run, §31; what it owes is §31.8.
 
-- **macOS arm64 (#810):** run, §30. Owed there (§30.6): the glass A/V row with ScreenCaptureKit, the display constant re-measured, the 8 GB M1, and §14's playback scene and composite GPU time.
+- **macOS arm64 (#810):** run, §30. The glass A/V row and the display constant are measured since (§30.7, 2026-11-29: the row fails 16 ms on that host). Owed there (§30.6): the 8 GB M1, and §14's playback scene and composite GPU time.
 - **Windows 11 (#811):** run, §31. Owed there (§31.8): the glass A/V row and the −4.8 ms constant (no display was attached), the UHD 620-class iGPU (no host), §14's playback scene and composite GPU time, and the timing rows on a quiet machine. The plan's rows: as macOS on D3D12 WebGPU (a discrete-GPU desktop and an Intel UHD 620-class iGPU); T2's native side built with MSVC; Media Foundation WebCodecs H.264 hardware decode in both Electron builds; A/V latency with Windows.Graphics.Capture and WASAPI loopback (arch §27.2's method), the 10 ms clock step and the −4.8 ms constant re-measured; a hybrid-GPU row (Chromium ignores `powerPreference`: record which GPU it took).
 - **Linux real desktop (#812):** arch §27.11's open item: real vsync, WebGPU on the hardware Vulkan adapter (X11 with arch §27.2's switches, Wayland with none), VA-API WebCodecs decode of AV1 and H.264, A/V latency with a PipeWire capture (informational if the method is not validated against a physical check), the §14 rows on the Intel Gen12 reference machine, and the Linux display constant. **Owed (owner decision, 2026-11-28):** deferred until a physical Linux desktop with a hardware GPU exists. Every Linux machine available on 2026-11-28 is a VM without GPU passthrough, a render node or a graphical session (llvmpipe only), so none of these rows can run; #812 stays open until one does.
 - **Needs 6B-1 Tasks 4–8 (§26.6):** every H.264 preview row (an H.264 proxy exists only where a hardware encoder made it; a Linux server makes AV1 only). *Revision 8:* on macOS the server makes H.264 proxies through VideoToolbox, and the H.264 rows ran there (§30.3, §30.4); *Revision 9:* on Windows the server makes AV1 proxies (no hardware H.264 encoder qualified), and since `849a001c4` a client that accepts H.264 takes them (§31.1); H.264 decode itself ran through Media Foundation (§31.4).
@@ -1765,7 +1765,7 @@ Plan Tasks 25–26 have not run; each is a Gitea issue and the rows below are **
 - **Device loss in a map** can read as `INTERNAL` until the next frame reports `GPU_DEVICE_LOST` (Task 8, deviation 6).
 - **Parity rows owed:** 16 golden cases are native-only (§29.3); the sampling row reads frame ids from the planes at decode and its probes are seeks, so the scheduler's choice of frame while playing is checked only by the A/V row's in-page clocks.
 - **Timing rows are CI-only here:** no §14 reference machine has run them (§29.5); the scrub and quantum bounds fail under `FIN_STRICT_TIMING=1` on the measuring host. *Revision 8:* an Apple M4 Mac, a §14 reference machine, ran them under `FIN_STRICT_TIMING=1` (§30.5); no D31-minimum machine has. *Revision 9:* so did the Windows RX-class desktop (§31.7), under a CPU load of about 90 % from another VM.
-- **Display constants** other than macOS and Windows are 0 and `measured: false` (§29.5); macOS's +1.75 ms and Windows' −4.8 ms are arch §27.2's, not yet re-measured (§30.6, §31.8).
+- **Display constants** other than macOS and Windows are 0 and `measured: false` (§29.5); Windows' −4.8 ms is arch §27.2's, not yet re-measured (§31.8). macOS's is re-measured: −0.54 ms in place of arch §27.2's +1.75 ms (§30.7).
 - **Hosts:** #810, #811, #812. There is no 6F tracker file to update: `TASKS.md` was retired on 2026-11-18 (`d7508fc51`), and the backlog lives in Gitea issues (the landed tasks as #802–#809, the hosts #810–#812, this record #813).
 
 ## 30. Sub-batch 6F: macOS arm64 host (plan Task 24, revision 8, 2026-11-28)
@@ -1840,7 +1840,7 @@ The same numbers in all three shells (2026-11-28, about 02:24 CET).
 | Quantum p99, the same 8 items, none stretched (recorded, not gated) | 105 / 110 µs | 105 / 110 µs | 115 / 110 µs | within 500 µs | within 1,500 µs |
 | A/V in page, p95 \|offset\| of on-time frames (CI budget ±1 frame at 30 fps: 33.3 ms) | 22.6 / 11.4 ms | 21.9 / 10.0 ms | 5.2 / 15.2 ms | CI budget only: pass | CI budget only: pass |
 | A/V late fraction (CI ≤ 0.8) | 0.21 / 0.22 | 0.21 / 0.26 | 0.21 / 0.21 | — | — |
-| A/V on the glass, compensated p95 (≤ 16 ms, both columns) | not measured (§30.6) | not measured | not measured | owed | owed |
+| A/V on the glass, compensated p95 (≤ 16 ms, both columns) | **24.6 ms** (§30.7, 2026-11-29) | not measured | not measured | **fail** | **fail** |
 | Composite GPU p95 (reference ≤ 4 ms on an iGPU, D31 ≤ 12 ms) | not measured: the `serverFrames` provider | not measured | not measured | owed | owed |
 
 - **Against the reference column** this Mac fails the quantum row in every shell (2,405–2,625 µs against 500 µs, about 5×), Chromium's rAF drop row in every run (0.005–0.0066 against 0.001; the open-codecs shell's full run 0.0017 too), and Chromium's scrub p95 in run 2 (57.7 ms against 50 ms). It passes the other scrub runs (45.6–47.0 ms) and Electron's drop rows.
@@ -1851,10 +1851,31 @@ The same numbers in all three shells (2026-11-28, about 02:24 CET).
 
 ### 30.6 Owed
 
-- **A/V latency on the glass with ScreenCaptureKit** (compensated \|offset\| p95 ≤ 16 ms). Waits on the owner at the Mac (the session unlocked, the display awake and idle for the run) and on a capture tool, which is not in the tree yet (the procedure is `packages/preview/harness/av-capture/README.md`; it is written and checked against a lit panel in the same session). Screen Recording permission is already granted to this process (`CGPreflightScreenCaptureAccess` answered true).
-- **The macOS display constant re-measured** (`src/clock/display-constants.ts` keeps arch §27.2's +1.75 ms). Waits on the same glass capture: it is the held-out half of that run.
+- *Measured since (§30.7):* the glass A/V row (it fails 16 ms here, for the reason §30.7 gives) and the macOS display constant. Still owed with them: the glass row in both Electron shells, and a rerun once the one-refresh slip of §30.7 is fixed.
 - **The 8 GB M1 (D31 minimum): owed: no host.** Waits on access to one; none of the §14 rows ran on it.
 - **§14's playback row** (1080p proxy, 5 layers, captions and a Lottie at 60 fps; ≤ 0.1 % drops, D31 ≤ 0.5 %) **and the composite GPU time** (≤ 4 ms p95 on an iGPU, D31 ≤ 12 ms). Waits on harness work: a budget row that plays that scene through the compositor provider (the budget rows play the flash/beep project on `serverFrames`, §29.4, which has no GPU composite to time), and on the compositor provider drawing captions and checked SVGs (`COMPOSITOR_BY_DEFAULT` is false, §29.6).
+
+### 30.7 A/V on the glass with ScreenCaptureKit (2026-11-29)
+
+**How.** `pnpm --filter @finisher/preview glass` (the capture tool `harness/av-capture/GlassCapture.swift`, the spec `harness/specs/glass.spec.ts`, the analysis `harness/glass.ts`; the procedure and the rows' definitions are `harness/av-capture/README.md`), with `FIN_STRICT_TIMING=1`, at 11:40 CET with the owner at the Mac: the session unlocked, the built-in Retina display awake at 60 Hz, the player's window in front and uncovered (no capture warning). Chromium (Playwright's headed build) played the flash/beep project on `serverFrames` (§30.5) in a 640 × 360 canvas, 20 runs of the 12 s timeline. Video: the display's composite cropped to the window. Audio: the display's whole output, as Chromium's audio plays in a helper process, which a window filter does not capture. Both are on the host clock; the page's clock is mapped to it through Node's `hrtime` (±0.165 ms, no drift between the two mappings). The load average was 7 at the start and about 13 during the run, from other processes. The raw folder is kept outside the checkout, so the analysis can be redone.
+
+**Rows.** 199 events (the first two of each run left out), 1 unpaired, 99 in the held-out half.
+
+| Row | Value |
+|---|---|
+| Compensated \|offset\| p95, held-out half (§14: ≤ 16 ms, both columns) | **24.6 ms: fail** |
+| Compensated median, held-out half | −0.01 ms |
+| Uncompensated \|offset\| p95 / median (sound − light; negative: the audio early) | 47.69 / −17.59 ms |
+| Display constant, Element Timing `presentationTime` − glass time (523 markers, 506 on the same refresh) | **−0.536 ms** (the fit half; the held half −0.536 ms, its \|deviation\| p95 0.54 ms) |
+| The constant that centres the fit half | −15.833 ms |
+| Held-out p95 with the measured constant in place of +1.75 ms, no fitted shift | 39.89 ms |
+| Held-out p95 / median against the modelled panel time (+ scan-out + 5 ms panel response) | 53.23 / −28.64 ms |
+
+- **Why the row fails: a one-refresh slip on particular flashes, not load.** In refreshes, the events' offsets are −1 for 142 events, −2 for 41, −3 for 9, −4 for 2, −5 for 3, and 0 for 2. The slip is deterministic: in nearly every run, two consecutive events are one refresh later than the rest, either events 3 and 4 or events 6 and 7 of the 12 s timeline (3.5–4.5 s or 6.5–7.5 s). Run 0, the first, and run 16 are worse throughout. In all 20 runs the scheduler counted no late frames, and its rAF-to-glass delay held at 34.6–36.0 ms. The compensated p95 subtracts the fit half's median, so no display constant and no fixed audio delay can change it. Leaving out the slipped events (an offset of −2 refreshes or beyond), the held-out p95 is 6.2 ms (72 of 99 events).
+- **What it points to.** Every flash is the same PNG asset (`flashBeepProject`), so a first decode of a new image is not the cause. Each event is a flash two content frames long at 30 fps. Of the one-refresh slips, 19 came on late and went off on time (3 refreshes lit instead of 4), and 22 were shifted whole. `serverFrames` asks, while playing, for 8 times `ceil(30 / 8)` = 4 frames apart, and shows a frame it does not hold as the latest held one (`stale`) while it fetches that frame. A flash frame outside the batch is therefore one refresh late at 60 Hz when its fetch lands by the next rAF. Where the batches fall against the flash frames decides which events slip. This is the most likely cause, not a proven one: this run's page record kept no per-frame `stale` flags. The spec now keeps them for the flash frames (`flashDraws` in `page.json`).
+- **Load.** A first, one-run attempt at a load average of about 46 saw only 5 of 12 flashes (the player stalled). This run's load (7–13) is not the cause of the slip pattern above, but it is not a quiet machine either.
+- **The display constant** is now −0.54 ms on macOS in `src/clock/display-constants.ts`, for both Chromium and Electron (one compositor), with this run and date beside it. Arch §27.2's spike had +1.75 ms. It rests on one run, but it does not depend on the slip: it is Element Timing against the glass of a DOM marker, 97 % of them on the same refresh, in a tight spread. The change moves the player's aim by 2.3 ms. The row's failure is the slip, not the constant.
+- **The output-latency caveat** (README): whether ScreenCaptureKit's audio timestamps are the device's or the mixer's is not documented; a fixed output latency would be in every offset alike, which the centring absorbs.
 
 ## 31. Sub-batch 6F: Windows 11 host (plan Task 25, revision 9, 2026-11-28)
 

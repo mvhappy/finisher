@@ -59,6 +59,10 @@ The detectors are the same on every host:
 - Measured (arch §27.2, M-series, 60 Hz): Element Timing `presentationTime` is **1.75 ms after**
   the real display time; compensated |offset| p95 **7.4 ms** (held out). About 2 % of events show
   a one-refresh window-server slip. They are kept in the p95.
+- Measured with this tool (6F Task 24, 2026-11-29, Apple M4, built-in 60 Hz, Chromium; spec 6
+  §30.7): `presentationTime` **0.54 ms before** the glass (523 markers), now the macOS row of
+  `display-constants.ts`; compensated p95 **24.6 ms**, a fail, from a repeatable one-refresh
+  slip of two flashes in most runs (§30.7 has the analysis).
 - Re-measure the display constant (`src/clock/display-constants.ts`) on each new macOS host
   (Task 24), on an M-series Mac and on an 8 GB M1 (the D31 minimum).
 
