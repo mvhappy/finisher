@@ -130,6 +130,22 @@ export function denyPlan({ platform = process.platform, env = process.env, insta
   return { step: ["cargo", ["deny", ...offline, "check", "advisories", "licenses", "sources", "bans"]] };
 }
 
+/** `--fast` (land submit's presubmit, scripts/land-presubmit.sh): only the `ro` checks, so
+ * nothing builds or runs cargo, tsc or vitest (no cargo deny either). Any other argument is refused. */
+export function parseArgs(argv) {
+  const opts = { fast: false };
+  for (const a of argv) {
+    if (a === "--fast") opts.fast = true;
+    else throw new Error(`gates: unknown argument ${JSON.stringify(a)} (only --fast)`);
+  }
+  return opts;
+}
+
+/** The steps a run takes: every one, or with `fast` only the light read-only ones. */
+export function selectSteps(all, { fast }) {
+  return fast ? all.filter(([, , o]) => o?.parallel === true) : all;
+}
+
 /** The closing line: how many steps failed, and every gate that did not run. */
 export function summary(failed, total, skipped) {
   const head = failed ? `gates: ${failed} of ${total} failed` : `gates: all ${total} passed`;
@@ -139,15 +155,17 @@ export function summary(failed, total, skipped) {
 async function main() {
   const skipped = [];
   let failed = 0;
+  const { fast } = parseArgs(process.argv.slice(2));
   const jobs = jobsFrom();
-  const plan = denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
-  if (plan.step) steps.push(plan.step);
+  const run = [...selectSteps(steps, { fast })];
+  const plan = fast ? {} : denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
+  if (plan.step) run.push(plan.step);
   if (plan.skip) skipped.push(plan.skip);
   if (plan.fail) {
     console.log(`gates: ${plan.fail}`);
     failed++;
   }
-  await runSteps(steps, {
+  await runSteps(run, {
     jobs,
     print: ([cmd, args], { status, output }) => {
       process.stdout.write(output);
@@ -157,7 +175,8 @@ async function main() {
       }
     },
   });
-  console.log(summary(failed, steps.length + (plan.fail ? 1 : 0), skipped));
+  if (fast) skipped.push(`${steps.length - run.length} build and test steps (--fast)`);
+  console.log(summary(failed, run.length + (plan.fail ? 1 : 0), skipped));
   process.exitCode = failed ? 1 : 0;
 }
 
