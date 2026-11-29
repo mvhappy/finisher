@@ -95,4 +95,6 @@ export interface CompositorOptions {
   readonly now?: () => number;
   /** Time each composite on the GPU (the harness's budget rows, #860); default off. */
   readonly gpuTiming?: boolean;
+  /** How long a playing draw waits on a font file's first fetch (tests; default `FONT_WAIT_MS`). */
+  readonly fontWaitMs?: number;
 }

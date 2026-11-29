@@ -144,6 +144,8 @@ export interface CoreOptions {
   readonly probe?: (sink: ProbeSink) => ProbeHost;
   /** Gives the caller the player's notice sink (notices raised in the render worker, the `<video>`). */
   readonly connect?: (add: (n: FinErrorLike) => void) => void;
+  /** Gives the caller the player's redraw of a paused picture (a provider whose picture changed: `ProviderContext.onChanged`). */
+  readonly invalidate?: (redraw: () => void) => void;
   readonly onClose?: () => void;
 }
 
@@ -200,6 +202,7 @@ class Core implements Player {
     for (const n of o.notices ?? []) this.#log.add(n);
     this.#log.on((n) => this.#emit("notice", n));
     o.connect?.((n) => this.#log.add(n));
+    o.invalidate?.(() => this.#redrawPaused());
     if (o.audio !== undefined) this.#unsub.push(o.audio.onStall((n) => this.#stall(n)));
     this.#unsub.push(o.session.on((e) => this.#session(e)));
     this.#probe = o.probe?.({ presented: (id, t) => this.#scheduler.presented(id, t), unusable: (id) => this.#scheduler.probeUnusable(id) });
@@ -464,10 +467,14 @@ class Core implements Player {
     if (e.type === "error") return void this.#log.add(e.error);
     this.#stateN++;
     // A new state: a paused picture is drawn again from it.
-    if (this.#state === "paused") {
-      const at = this.#scheduler.position();
-      void this.#draw(at, this.#frameOf(at), false, false);
-    }
+    this.#redrawPaused();
+  }
+
+  /** A paused picture drawn again (a playing one is drawn next frame anyway). */
+  #redrawPaused(): void {
+    if (this.#closed || this.#state !== "paused") return;
+    const at = this.#scheduler.position();
+    void this.#draw(at, this.#frameOf(at), false, false);
   }
 
   #notice(e: unknown): void {

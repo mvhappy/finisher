@@ -5,7 +5,7 @@
 // one skip. Composite GPU timing is asked for only when the harness measures, and is reported
 // with why where it is not available.
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CaptionFeed } from "../src/compositor-captions.ts";
 import { type CompositorGlue, CompositorProvider, type CompositorOptions, resetMeasuredIngest, type WasmCompositor } from "../src/compositor-provider.ts";
 import type { DrawRequest, ProviderContext } from "../src/provider.ts";
@@ -44,6 +44,9 @@ interface SetupOptions {
   timing?: { reason?: string };
   times?: number[][];
   onNotice?: (n: unknown) => void;
+  fetchBytes?: (url: string) => Promise<Uint8Array>;
+  onChanged?: () => void;
+  fontWaitMs?: number;
 }
 
 function setup(o: SetupOptions = {}) {
@@ -79,6 +82,7 @@ function setup(o: SetupOptions = {}) {
     fps: "30",
     surface: { width: 64, height: 36, show: () => undefined },
     onNotice: o.onNotice ?? (() => undefined),
+    ...(o.onChanged === undefined ? {} : { onChanged: o.onChanged }),
   } as unknown as ProviderContext;
   const files: Record<string, Uint8Array> = { [SHA_A]: FONT_A, [SHA_B]: FONT_B };
   const opts: CompositorOptions = {
@@ -88,8 +92,9 @@ function setup(o: SetupOptions = {}) {
     assets: {},
     lottie: false,
     pool: { seek: async () => ({ frame: null, stale: true }) as never, close: () => undefined },
-    fetchBytes: async (url: string) => files[url.split("/").pop()!]!,
+    fetchBytes: o.fetchBytes ?? (async (url: string) => files[url.split("/").pop()!]!),
     ...(o.gpuTiming === undefined ? {} : { gpuTiming: o.gpuTiming }),
+    ...(o.fontWaitMs === undefined ? {} : { fontWaitMs: o.fontWaitMs }),
   };
   return { calls, fontsAsked, open: () => CompositorProvider.open(ctx, opts) };
 }
@@ -180,24 +185,110 @@ describe("compositor provider: captions", () => {
     p.close();
   });
 
-  it("a_hanging_font_fetch_holds_a_draw_up_once_and_its_file_is_set_when_it_lands", async () => {
-    let land!: (b: Uint8Array) => void;
-    const fonts = new FakeFonts();
-    const set: string[][] = [];
-    const c = { setCaptionFonts: (f: FakeFonts) => void set.push([...f.files.keys()]), setCaptions: () => undefined };
-    const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>((r) => (land = r)) }, fonts: () => fonts, onNotice: () => undefined, waitMs: 20 });
-    const t0 = Date.now();
-    await feed.before(c as never, requests(SHA_A));
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(15);
-    expect(set).toEqual([]);
-    // The next draw does not wait on the same fetch again.
-    const t1 = Date.now();
-    await feed.before(c as never, requests(SHA_A));
-    expect(Date.now() - t1).toBeLessThan(15);
-    land(FONT_A);
-    await new Promise((r) => setTimeout(r, 0));
-    await feed.before(c as never, requests(SHA_A));
-    expect(set).toEqual([[SHA_A]]);
+  it("a_playing_draw_waits_on_a_hanging_fetch_once_and_its_landing_is_said", async () => {
+    vi.useFakeTimers();
+    try {
+      let land!: (b: Uint8Array) => void;
+      const fonts = new FakeFonts();
+      const set: string[][] = [];
+      let landed = 0;
+      const c = { setCaptionFonts: (f: FakeFonts) => void set.push([...f.files.keys()]), setCaptions: () => undefined };
+      const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>((r) => (land = r)) }, fonts: () => fonts, onNotice: () => undefined, waitMs: 20, onLanded: () => void landed++ });
+      let done = false;
+      const first = feed.before(c as never, requests(SHA_A), true).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(19);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await first;
+      expect(set).toEqual([]);
+      // The next playing draw does not wait on the same fetch at all.
+      done = false;
+      const second = feed.before(c as never, requests(SHA_A), true).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(done).toBe(true);
+      await second;
+      // It lands: said once, and the next draw sets it.
+      land(FONT_A);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(landed).toBe(1);
+      await feed.before(c as never, requests(SHA_A), true);
+      expect(set).toEqual([[SHA_A]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a_draw_not_playing_waits_for_the_fetch_however_long", async () => {
+    vi.useFakeTimers();
+    try {
+      let land!: (b: Uint8Array) => void;
+      const fonts = new FakeFonts();
+      const set: string[][] = [];
+      let landed = 0;
+      const c = { setCaptionFonts: (f: FakeFonts) => void set.push([...f.files.keys()]), setCaptions: () => undefined };
+      const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>((r) => (land = r)) }, fonts: () => fonts, onNotice: () => undefined, waitMs: 20, onLanded: () => void landed++ });
+      let done = false;
+      const paused = feed.before(c as never, requests(SHA_A), false).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(done).toBe(false);
+      land(FONT_A);
+      await paused;
+      // Drawn with the face; nothing to redraw, as no draw went on without it.
+      expect(set).toEqual([[SHA_A]]);
+      expect(landed).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a_paused_picture_left_without_a_late_face_is_drawn_again_with_it", async () => {
+    // The provider end to end: a playing frame goes on without the face (its fontMissing skip);
+    // the fetch lands after the wait, the player is told (`onChanged`) and redraws the paused
+    // picture, which has the caption and no fontMissing skip.
+    {
+      let land!: () => void;
+      let changed = 0;
+      let fontsSet = false;
+      const missing = { item: "cap1", kind: "caption", code: "CAPTIONS_UNMEASURED", details: { reason: "fontMissing", keys: [SHA_A], items: ["cap1"] } };
+      const s = setup({
+        fetchBytes: (url) => new Promise((r) => (land = () => r(url.endsWith(SHA_A) ? FONT_A : FONT_B))),
+        onChanged: () => void changed++,
+        render: async () => ({ skipped: fontsSet ? [] : [missing] }),
+        fontWaitMs: 10,
+      });
+      const p = await s.open();
+      const at = plan(caption("cap1", { lines: [] }));
+      // Real timers, lower bounds only: the playing draw stops waiting after 10 ms.
+      const d1 = await p.draw({ ...req(1, at, requests(SHA_A)), playing: true });
+      expect(d1.skipped.map((x) => x.code)).toEqual(["CAPTIONS_UNMEASURED"]);
+      fontsSet = true; // what the compositor draws once the fonts are set
+      land();
+      await vi.waitFor(() => expect(changed).toBe(1));
+      // The player's redraw of the paused picture.
+      const d2 = await p.draw(req(2, at, requests(SHA_A)));
+      expect(d2.skipped).toEqual([]);
+      expect(s.calls).toContainEqual(["fonts", [SHA_A]]);
+      p.close();
+    }
+  });
+
+  it("a_transient_set_captions_failure_is_offered_again_next_frame", async () => {
+    const notices: unknown[] = [];
+    let fail = true;
+    const s = setup({
+      setCaptions: (json) => {
+        if (fail && json !== "{}") throw { code: "INTERNAL", message: "busy", details: { where: "test" } };
+      },
+      onNotice: (n) => void notices.push(n),
+    });
+    const p = await s.open();
+    await p.draw(req(1, plan(caption("cap1", { lines: [] })), requests(SHA_A)));
+    expect(notices).toMatchObject([{ code: "INTERNAL" }]);
+    fail = false;
+    await p.draw(req(2, plan(caption("cap1", { lines: [] })), requests(SHA_A)));
+    // Not kept as refused: the same requests are set on the next frame.
+    expect(s.calls.filter(([k]) => k === "captions").map(([, j]) => j)).toEqual([requests(SHA_A), "{}", requests(SHA_A)]);
+    p.close();
   });
 });
 

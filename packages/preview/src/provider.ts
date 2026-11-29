@@ -140,6 +140,8 @@ export interface ProviderContext {
   readonly onCanvasTaken?: () => void;
   /** Time each composite on the GPU (the harness's budget rows; `ProviderReport.gpuTime`). */
   readonly gpuTiming?: boolean;
+  /** The provider would draw the current frame differently now (a late font file landed): the player draws a paused picture again. */
+  readonly onChanged?: () => void;
 }
 
 export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;

@@ -22,7 +22,7 @@
  * Messages (`{rw: …}`, beside the RPC bridge's `{rpc: …}`): main → worker `hello`, `canvas`,
  * `open {name, ctx}`, `draw {pid, req}`, `close {pid}`, `audioPlan {json, assets}`,
  * `audioPlayhead {t}`, `audioAhead {module, sample}`, `audioClose`; worker → main `reply {id,
- * value | error}`, `notice`, `worklet {msg, transfer?}` (a message for the `AudioWorkletNode`'s
+ * value | error}`, `notice`, `changed` (a provider's `onChanged`), `worklet {msg, transfer?}` (a message for the `AudioWorkletNode`'s
  * port: the main thread forwards it).
  */
 import { AudioFeeder, type AudioPlanLike } from "./audio/feeder.ts";
@@ -284,7 +284,7 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
           const s = surface();
           let p: FrameProvider;
           try {
-            p = await make({ ...ctx, rpc, bytes: caps, surface: s, onNotice: notice, onCanvasTaken: () => surfaces.taken(), ...(canvas === undefined ? {} : { canvas }) } as ProviderContext);
+            p = await make({ ...ctx, rpc, bytes: caps, surface: s, onNotice: notice, onCanvasTaken: () => surfaces.taken(), onChanged: () => port.postMessage({ rw: "changed" }), ...(canvas === undefined ? {} : { canvas }) } as ProviderContext);
           } catch (err) {
             s.close?.();
             throw err;
@@ -481,6 +481,8 @@ export class RenderWorkerClient {
   #next = 1;
   onNotice: (n: FinErrorLike) => void = () => undefined;
   onWorklet: (msg: unknown) => void = () => undefined;
+  /** A provider would draw the current frame differently now (`ProviderContext.onChanged`). */
+  onChanged: () => void = () => undefined;
   readonly #listener: (e: MessageEvent) => void;
 
   constructor(port: PortLike, rpc: Partial<PreviewRpc>) {
@@ -490,6 +492,7 @@ export class RenderWorkerClient {
       const m = e.data as Rw;
       if (m === null || typeof m !== "object") return;
       if (m.rw === "notice") return this.onNotice(m.notice as FinErrorLike);
+      if (m.rw === "changed") return this.onChanged();
       if (m.rw === "worklet") return this.onWorklet(m.msg);
       if (m.rw !== "reply") return;
       const w = this.#waiting.get(m.id!);

@@ -169,7 +169,7 @@ export class CompositorProvider implements FrameProvider {
       },
       now: () => this.#now(),
     });
-    this.#captions = new CaptionFeed({ files: this.#fontFiles, fonts: () => new o.glue.FetchedFonts(), onNotice: ctx.onNotice });
+    this.#captions = new CaptionFeed({ files: this.#fontFiles, fonts: () => new o.glue.FetchedFonts(), onNotice: ctx.onNotice, ...(ctx.onChanged === undefined ? {} : { onLanded: ctx.onChanged }), ...(o.fontWaitMs === undefined ? {} : { waitMs: o.fontWaitMs }) });
     this.#gpuTimes = o.gpuTiming === true ? new GpuTimes() : undefined;
     this.#time(c);
     this.#pool =
@@ -238,7 +238,7 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
-    const refused = await this.#captions.before(this.#gpu(), r.captionsJson);
+    const refused = await this.#captions.before(this.#gpu(), r.captionsJson, r.playing);
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
     if (this.#gpuTimes !== undefined) this.#gpuTimes.add(this.#gpu().takeGpuTimes?.() ?? []);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.

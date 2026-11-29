@@ -236,6 +236,23 @@ describe("remount and fallback", () => {
     expect(gpu.made[0]!.draws.every((d) => d.captionsJson === "{}")).toBe(true);
   });
 
+  it("a_provider_change_redraws_a_paused_picture_only", async () => {
+    // `ProviderContext.onChanged` (a late font file landed) reaches the player as `invalidate`.
+    let redraw!: () => void;
+    const gpu = factory("compositor");
+    const f = frames();
+    const p = await createPlayer({ projectId: "p1", branch: "main", timeline: "tl1", session: fakeSession(), engine: [gpu.make], serverFrames: factory("serverFrames").make, audio: fakeAudio(), video: () => fakeVideo(), ...f, display: displayConstantsFor({ os: "linux", browser: "chromium" }), displayIntervalMs: 1000 / 60, invalidate: (r) => (redraw = r) });
+    await p.seek("1");
+    expect(gpu.made[0]!.draws).toHaveLength(1);
+    redraw();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gpu.made[0]!.draws.map((d) => [d.time, d.playing])).toEqual([["1", false], ["1", false]]);
+    await p.close();
+    redraw();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gpu.made[0]!.draws).toHaveLength(2);
+  });
+
   it("draws_carry_the_session_state", async () => {
     // Every new state the session announces bumps the number each later draw carries; errors do not.
     let emit!: (e: SessionEvent) => void;
