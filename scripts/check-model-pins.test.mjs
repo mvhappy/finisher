@@ -750,7 +750,7 @@ test("the ORT pin's NuGet fallback (#228): NuGet's own package URL, pinned notic
     url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.0/microsoft.ml.onnxruntime.1.31.0.nupkg",
     file: "microsoft.ml.onnxruntime.1.31.0.nupkg",
     maxBytes: 268435456,
-    notices: { LICENSE: H("5"), "ThirdPartyNotices.txt": H("6") },
+    notices: { LICENSE: { sha256: H("5"), bytes: 1094 }, "ThirdPartyNotices.txt": { sha256: H("6"), bytes: 344457 } },
     libs: { "linux-arm64": "runtimes/linux-arm64/native/libonnxruntime.so", "linux-x64": "runtimes/linux-x64/native/libonnxruntime.so", "win32-x64": "runtimes/win-x64/native/onnxruntime.dll" },
     refused: { "darwin-arm64": "another build (#791)" },
   });
@@ -764,6 +764,10 @@ test("the ORT pin's NuGet fallback (#228): NuGet's own package URL, pinned notic
   assert.match(at(with_((n) => (n.file = "../x.nupkg"))), /ORT_PIN: nuget: file/);
   assert.match(at(with_((n) => (n.maxBytes = 0))), /ORT_PIN: nuget: maxBytes/);
   assert.match(at(with_((n) => delete n.notices.LICENSE)), /ORT_PIN: nuget: notices/);
+  // Each notice is pinned by its bytes too: the cap it is inflated to.
+  assert.match(at(with_((n) => delete n.notices.LICENSE.bytes)), /ORT_PIN: nuget: notices must pin LICENSE/);
+  assert.match(at(with_((n) => (n.notices["ThirdPartyNotices.txt"].bytes = 0))), /ORT_PIN: nuget: notices must pin ThirdPartyNotices/);
+  assert.match(at(with_((n) => (n.notices.LICENSE = H("5")))), /ORT_PIN: nuget: notices must pin LICENSE/);
   assert.match(at(with_((n) => (n.libs["darwin-arm64"] = "runtimes/osx-arm64/native/libonnxruntime.dylib"))), /ORT_PIN: nuget: darwin-arm64/);
   assert.match(at(with_((n) => (n.libs["linux-x64"] = "runtimes/../../x.so"))), /ORT_PIN: nuget: linux-x64/);
   assert.match(at(with_((n) => (n.libs["win32-x64"] = "runtimes/win-x64/native/onnxruntime_providers_shared.dll"))), /ORT_PIN: nuget: win32-x64/);

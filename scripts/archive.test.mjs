@@ -155,3 +155,19 @@ test("extractZip with refuseUnsafe refuses an archive naming any path outside it
   const written = extractZip(zfile, want(), { refuseUnsafe: true });
   assert.deepEqual(written.map((w) => w.member), ["r/lib.so"]);
 });
+
+test("a download redirected from https to http, or to a host off the allowed list, is refused with no .part", async () => {
+  const dest = join(fixtureRoot({}), "a.bin");
+  const ending = (url) => async () => {
+    const res = new Response(body);
+    Object.defineProperty(res, "url", { value: url });
+    return res;
+  };
+  await assert.rejects(fetchPinned("https://x/a", dest, sha(body), { fetchFn: ending("http://x/a"), bytes: body.length }), /redirected to http:\/\/x\/a/);
+  await assert.rejects(fetchBounded("https://x/a", dest, { fetchFn: ending("https://y/a"), maxBytes: 2000, hosts: ["x"] }), /redirected to https:\/\/y\/a/);
+  assert.equal(existsSync(`${dest}.part`), false);
+  assert.equal(existsSync(dest), false);
+  // Ending where it was asked, or on an allowed host, lands.
+  await fetchBounded("https://x/a", dest, { fetchFn: ending("https://x/b"), maxBytes: 2000, hosts: ["x"] });
+  assert.deepEqual(readFileSync(dest), body);
+});

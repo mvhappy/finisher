@@ -22,12 +22,13 @@
 // Last (#228), with no forge needed (GitHub CI cannot reach it): the pin's `nuget` package,
 // NuGet's official `Microsoft.ML.OnnxRuntime`, a zip with the library at
 // `runtimes/<rid>/native/` under an unversioned name. Its own bytes are not pinned (nuget.org
-// may re-sign a package); it is read only up to `maxBytes`, refused whole if any entry names a
-// path outside it, and only the platform's library (checked against the same `libSha256` and
-// `libBytes` as the archive's) and the notices (each pinned) are inflated, and placed under the
-// archive's names, so the folder is the same. A platform the pin lists in `nuget.refused` never
-// uses it: NuGet's osx-arm64 dylib is the archive's size with another SHA-256 (likely its code
-// signature, #791), so darwin-arm64 keeps the archive or the backup.
+// may re-sign a package), so it is read only up to `maxBytes`, only from `https://api.nuget.org`
+// (a redirect elsewhere is refused), and refused whole if any entry names a path outside it.
+// Only the platform's library (the same `libSha256` and `libBytes` as the archive's) and the
+// notices (each pinned by SHA-256 and bytes) are inflated, none past its pinned size, and placed
+// under the archive's names, so the folder is the same. A platform the pin lists in
+// `nuget.refused` never uses it: NuGet's osx-arm64 dylib is the archive's size with another
+// SHA-256 (likely its code signature, #791), so darwin-arm64 keeps the archive or the backup.
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -164,6 +165,10 @@ export async function place(pin, platform, { cacheDir, outDir, fetchFn = fetch, 
   return describe(pin, platform, e, dir);
 }
 
+/** The hosts NuGet's package may be served from: nuget.org's flat container answers itself (no
+ * redirect, checked 2026-11-29), so a redirect anywhere else is refused. */
+const NUGET_HOSTS = ["api.nuget.org"];
+
 /** The library and notices from NuGet's package (#228) into `dir`, under the archive's names;
  * anything that does not verify removes `dir` and the cached package. */
 async function fromNuget(pin, platform, e, { cacheDir, dir, fetchFn }) {
@@ -176,9 +181,13 @@ async function fromNuget(pin, platform, e, { cacheDir, dir, fetchFn }) {
   const pkg = join(cacheDir, basename(n.file));
   rmSync(dir, { recursive: true, force: true });
   try {
-    await fetchBounded(n.url, pkg, { fetchFn, label: shown(n.url), maxBytes: n.maxBytes });
+    await fetchBounded(n.url, pkg, { fetchFn, label: shown(n.url), maxBytes: n.maxBytes, hosts: NUGET_HOSTS });
+    // Every member is inflated no further than its pinned bytes, then checked by its SHA-256.
     const want = new Map([[member, { dest: join(dir, basename(e.lib)), sha256: e.libSha256, bytes: e.libBytes }]]);
-    for (const [name, sha256] of Object.entries(n.notices ?? {})) want.set(name, { dest: join(dir, basename(name)), sha256 });
+    for (const [name, pinned] of Object.entries(n.notices ?? {})) {
+      if (!(pinned?.bytes > 0)) throw new Error(`${name}: no pinned bytes`);
+      want.set(name, { dest: join(dir, basename(name)), sha256: pinned.sha256, bytes: pinned.bytes });
+    }
     extractZip(pkg, want, { refuseUnsafe: true });
   } catch (err) {
     rmSync(dir, { recursive: true, force: true });

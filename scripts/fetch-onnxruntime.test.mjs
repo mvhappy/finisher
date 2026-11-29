@@ -219,28 +219,34 @@ const nugetPin = (platforms, extra = {}) => ({
     url: NUGET,
     file: NUPKG,
     maxBytes: 1 << 20,
-    notices: { LICENSE: sha(LICENSE), "ThirdPartyNotices.txt": sha(NOTICES) },
+    notices: { LICENSE: { sha256: sha(LICENSE), bytes: LICENSE.length }, "ThirdPartyNotices.txt": { sha256: sha(NOTICES), bytes: NOTICES.length } },
     libs: { "linux-x64": "runtimes/linux-x64/native/libonnxruntime.so", "win32-x64": "runtimes/win-x64/native/onnxruntime.dll" },
     refused: { "darwin-arm64": "osx-arm64 is another build (#791)" },
     ...extra,
   },
 });
-function nupkg({ lib = LIB, more = [] } = {}) {
+function nupkg({ lib = LIB, libEntry = { data: lib }, notice = { data: LICENSE }, more = [] } = {}) {
   return zip([
     { name: "_rels/.rels", data: "<rels/>" },
-    { name: "runtimes/linux-x64/native/libonnxruntime.so", data: lib },
+    { name: "runtimes/linux-x64/native/libonnxruntime.so", ...libEntry },
     { name: "runtimes/linux-x64/native/libonnxruntime_providers_shared.so", data: "shared" },
     { name: "runtimes/osx-arm64/native/libonnxruntime.dylib", data: "signed dylib" },
     // Never inflated: only the listed entries are read.
     { name: "runtimes/win-arm64/native/onnxruntime.dll", comp: Buffer.from("corrupt deflate") },
-    { name: "LICENSE", data: LICENSE },
+    { name: "LICENSE", ...notice },
     { name: "ThirdPartyNotices.txt", data: NOTICES },
     ...more,
   ]);
 }
-const served = (pkg, asked = []) => async (url) => {
+/** A response as `fetch` gives it, ending at `url` (after any redirects). */
+const at = (url, body, init) => {
+  const res = new Response(body, init);
+  Object.defineProperty(res, "url", { value: url });
+  return res;
+};
+const served = (pkg, asked = [], finalUrl = NUGET) => async (url) => {
   asked.push(url);
-  return url === NUGET ? new Response(pkg) : new Response("Not Found", { status: 404 });
+  return url === NUGET ? at(finalUrl, pkg) : at(url, "Not Found", { status: 404 });
 };
 
 test("sources in order: GitHub, then the forge backup, then NuGet; NuGet's verified library is placed as the archive's", async () => {
@@ -287,7 +293,7 @@ test("a NuGet library whose SHA-256 is not the pinned libSha256 is refused; noth
   assert.equal(existsSync(join(root, "c", NUPKG)), false);
   // A notice that is not the pinned one is refused too.
   await assert.rejects(
-    place(nugetPin({ "linux-x64": entry(good) }, { notices: { LICENSE: sha("other"), "ThirdPartyNotices.txt": sha(NOTICES) } }), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(nupkg()), warn: () => {} }),
+    place(nugetPin({ "linux-x64": entry(good) }, { notices: { LICENSE: { sha256: sha("other"), bytes: LICENSE.length }, "ThirdPartyNotices.txt": { sha256: sha(NOTICES), bytes: NOTICES.length } } }), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn: served(nupkg()), warn: () => {} }),
     /NuGet.*LICENSE: SHA-256 mismatch/,
   );
   assert.equal(existsSync(join(root, "o", "linux-x64")), false);
@@ -327,5 +333,49 @@ test("the committed pin's NuGet fallback: the three verified platforms, darwin-a
   assert.match(p.nuget.refused["darwin-arm64"], /#791/);
   // NuGet's LICENSE and ThirdPartyNotices.txt are the Windows archive's (CRLF).
   const w = p.platforms["win32-x64"].notices;
-  assert.deepEqual(p.nuget.notices, { LICENSE: w["onnxruntime-win-x64-1.31.0/LICENSE"], "ThirdPartyNotices.txt": w["onnxruntime-win-x64-1.31.0/ThirdPartyNotices.txt"] });
+  assert.deepEqual(p.nuget.notices, { LICENSE: { sha256: w["onnxruntime-win-x64-1.31.0/LICENSE"], bytes: 1094 }, "ThirdPartyNotices.txt": { sha256: w["onnxruntime-win-x64-1.31.0/ThirdPartyNotices.txt"], bytes: 344457 } });
+});
+
+/** place() through NuGet only (GitHub 404, no backup); resolves to the error or undefined. */
+async function viaNuget(fetchFn, extra) {
+  const root = fixtureRoot({});
+  const err = await place(nugetPin({ "linux-x64": entry(linuxArchive()) }, extra), "linux-x64", { cacheDir: join(root, "c"), outDir: join(root, "o"), fetchFn, warn: () => {} }).then(
+    () => undefined,
+    (e) => e,
+  );
+  return { err, root, placed: existsSync(join(root, "o", "linux-x64")), cached: existsSync(join(root, "c", NUPKG)) };
+}
+
+test("NuGet: a library listed twice, declaring more than libBytes, or inflating past them (a deflate bomb) is refused", async () => {
+  const big = Buffer.alloc(8 << 20); // compresses to a few kB
+  const cases = [
+    [{ more: [{ name: "runtimes/linux-x64/native/libonnxruntime.so", data: LIB }] }, /appears twice/],
+    [{ libEntry: { data: Buffer.concat([LIB, Buffer.from("x")]) } }, /more than the pinned \d+ bytes/],
+    [{ libEntry: { data: big, size: LIB.length } }, /more than the pinned \d+ bytes/],
+  ];
+  for (const [pkg, why] of cases) {
+    const r = await viaNuget(served(nupkg(pkg)));
+    assert.match(r.err?.message ?? "accepted", why);
+    assert.match(r.err.message, /NuGet/);
+    assert.equal(r.placed, false);
+    assert.equal(r.cached, false);
+  }
+});
+
+test("NuGet: a notice past its pinned bytes, declared or inflated, is refused before its hash", async () => {
+  const big = Buffer.alloc(8 << 20);
+  for (const notice of [{ data: LICENSE + "x" }, { data: big, size: LICENSE.length }]) {
+    const r = await viaNuget(served(nupkg({ notice })));
+    assert.match(r.err?.message ?? "accepted", /LICENSE: more than the pinned \d+ bytes/);
+    assert.equal(r.placed, false);
+  }
+});
+
+test("NuGet: a download that ends anywhere but https://api.nuget.org is refused; nothing is kept", async () => {
+  for (const final of ["http://api.nuget.org/x.nupkg", "https://evil.example/x.nupkg", "https://api.nuget.org.evil.example/x.nupkg"]) {
+    const r = await viaNuget(served(nupkg(), [], final));
+    assert.match(r.err?.message ?? "accepted", /NuGet.*redirected to/, final);
+    assert.equal(r.placed, false, final);
+    assert.equal(r.cached, false, final);
+  }
 });

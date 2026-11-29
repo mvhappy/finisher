@@ -17,8 +17,8 @@
     "file": "microsoft.ml.onnxruntime.1.31.0.nupkg",
     "maxBytes": 268435456,
     "notices": {
-      "LICENSE": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
-      "ThirdPartyNotices.txt": "c53a76501ef60db6f865f20599f220761201ac4057683acefdab37d861b86622"
+      "LICENSE": { "sha256": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674", "bytes": 1094 },
+      "ThirdPartyNotices.txt": { "sha256": "c53a76501ef60db6f865f20599f220761201ac4057683acefdab37d861b86622", "bytes": 344457 }
     },
     "libs": {
       "linux-arm64": "runtimes/linux-arm64/native/libonnxruntime.so",
@@ -28,7 +28,7 @@
     "refused": {
       "darwin-arm64": "NuGet's runtimes/osx-arm64/native/libonnxruntime.dylib is the archive's size (44830288 bytes) with another SHA-256 (83973572676032b4ba9418afed0b51f45599d35bb4e4628ca8ae1954c8362e31 on 2026-11-29; likely its code signature, #791), so it is not the pinned build; darwin-arm64 takes the archive or the backup only"
     },
-    "note": "The last source (#228): NuGet's official Microsoft.ML.OnnxRuntime 1.31.0, for a run that reaches neither GitHub's release (404 since 2026-11-26, #791) nor the forge backup (GitHub CI). The package's own bytes are not pinned (nuget.org may re-sign a package; 159.6 MB on 2026-11-29, so maxBytes caps the download at 256 MiB); trust comes from its members: scripts/fetch-onnxruntime.mjs refuses the package whole if any entry names a path outside it, inflates only the platform's library under libs (checked against that platform's libSha256 and libBytes above, and placed under the archive's lib name) and the two notices (each pinned here; NuGet's are the Windows archive's CRLF files, equal to win32-x64's notices). Verified 2026-11-29: linux-x64, linux-arm64 and win32-x64 libraries equal their libSha256; osx-arm64 does not, see refused."
+    "note": "The last source (#228): NuGet's official Microsoft.ML.OnnxRuntime 1.31.0, for a run that reaches neither GitHub's release (404 since 2026-11-26, #791) nor the forge backup (GitHub CI). The package's own bytes are not pinned (nuget.org may re-sign a package; 159.6 MB on 2026-11-29, so maxBytes caps the download at 256 MiB); it is taken only from https://api.nuget.org (which serves it without a redirect; a redirect elsewhere is refused), and trust comes from its members: scripts/fetch-onnxruntime.mjs refuses the package whole if any entry names a path outside it, inflates only the platform's library under libs (checked against that platform's libSha256 and libBytes above, and placed under the archive's lib name) and the two notices (each pinned here by SHA-256 and bytes, never inflated past them; NuGet's are the Windows archive's CRLF files, equal to win32-x64's notices). Verified 2026-11-29: linux-x64, linux-arm64 and win32-x64 libraries equal their libSha256; osx-arm64 does not, see refused."
   },
   "platforms": {
     "darwin-arm64": {

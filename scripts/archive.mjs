@@ -43,11 +43,28 @@ function openFresh(path) {
   return openSync(path, "wx");
 }
 
+/** Throws unless the URL a download ended at keeps `https:` when `asked` had it and, with
+ * `hosts`, is on one of them. The message shows the final URL without userinfo or query. */
+function checkFinal(asked, final, hosts, label) {
+  let a, f;
+  try {
+    a = new URL(asked);
+    f = new URL(final);
+  } catch {
+    throw new Error(`${label}: redirected to an unparsable URL`);
+  }
+  if ((a.protocol === "https:" && f.protocol !== "https:") || (hosts && !hosts.includes(f.hostname))) {
+    throw new Error(`${label}: redirected to ${f.protocol}//${f.host}${f.pathname}, refused`);
+  }
+}
+
 /** Streams `url` into a fresh `<dest>.part` through the named hashes (`["sha256", …]`), read
  * only up to the pinned `bytes` (a longer body is aborted there) and refused unless exactly that
  * long; or, with `maxBytes` instead, only up to that cap (a body of unpinned size whose contents
- * the caller verifies). Returns `{part, digests}`; the `.part` is removed on any failure. */
-async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes, maxBytes } = {}) {
+ * the caller verifies). Redirects are followed, but a body that ends on `http:` when `https:` was
+ * asked, or (with `hosts`) on a host off that list, is refused before a byte is written. Returns
+ * `{part, digests}`; the `.part` is removed on any failure. */
+async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes, maxBytes, hosts } = {}) {
   const exact = bytes !== undefined || maxBytes === undefined;
   if (exact && !(Number.isInteger(bytes) && bytes > 0)) throw new Error(`${label}: no pinned size (bytes)`);
   if (!exact && !(Number.isInteger(maxBytes) && maxBytes > 0)) throw new Error(`${label}: no size cap (maxBytes)`);
@@ -58,6 +75,7 @@ async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes,
   try {
     const res = await fetchFn(url, { redirect: "follow" });
     if (!res.ok || !res.body) throw new Error(`${label}: HTTP ${res.status}`);
+    checkFinal(url, res.url || url, hosts, label);
     fd = openFresh(part);
     const hs = algos.map((a) => createHash(a));
     let got = 0;
@@ -89,13 +107,13 @@ async function download(url, dest, algos, { fetchFn = fetch, label = url, bytes,
  * verifies it. The body goes to `<dest>.part` first and is renamed only after it verifies; it
  * is read only up to the pinned `bytes` (a longer body is aborted there), must be exactly that
  * long, and the `.part` is removed on any failure. */
-export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = url, bytes } = {}) {
+export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = url, bytes, hosts } = {}) {
   if (!(Number.isInteger(bytes) && bytes > 0)) throw new Error(`${label}: no pinned size (bytes)`);
   if (existsSync(dest)) {
     await verifyFile(dest, sha256, label);
     return dest;
   }
-  const { part, digests } = await download(url, dest, ["sha256"], { fetchFn, label, bytes });
+  const { part, digests } = await download(url, dest, ["sha256"], { fetchFn, label, bytes, hosts });
   if (digests.sha256 !== sha256) {
     rmSync(part, { force: true });
     throw new Error(`${label}: SHA-256 mismatch (expected ${sha256}, got ${digests.sha256})`);
@@ -106,11 +124,12 @@ export async function fetchPinned(url, dest, sha256, { fetchFn = fetch, label = 
 
 /** Downloads `url` to `dest` (unless it is there), read only up to `maxBytes`: for a file whose
  * own hash is not pinned but whose **members** are, each checked by the extractor (NuGet's
- * package of ONNX Runtime, #228). Nothing in it may be used before that check. */
-export async function fetchBounded(url, dest, { fetchFn = fetch, label = url, maxBytes } = {}) {
+ * package of ONNX Runtime, #228). Nothing in it may be used before that check. `hosts`: the
+ * only hosts the download may end on. */
+export async function fetchBounded(url, dest, { fetchFn = fetch, label = url, maxBytes, hosts } = {}) {
   if (!(Number.isInteger(maxBytes) && maxBytes > 0)) throw new Error(`${label}: no size cap (maxBytes)`);
   if (existsSync(dest)) return dest;
-  const { part } = await download(url, dest, [], { fetchFn, label, maxBytes });
+  const { part } = await download(url, dest, [], { fetchFn, label, maxBytes, hosts });
   renameSync(part, dest);
   return dest;
 }
