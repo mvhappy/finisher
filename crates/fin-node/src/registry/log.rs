@@ -10,7 +10,7 @@ use fin_core::events::Code;
 use fin_core::events::Source;
 use fin_core::events::names::PLUGIN_ACTIONS;
 use fin_core::events::payloads::{
-    PluginKindName, PluginLifecycle, PluginOutcome, PluginRef, PluginSourceName, RegistryRefresh,
+    PluginKindName, PluginLifecycle, PluginOutcome, PluginRef, RegistryRefresh,
     RiskName, log2_bucket,
 };
 use fin_plugin_api::{PluginKind, Risk};
@@ -85,11 +85,7 @@ pub(crate) fn lifecycle(
         outcome,
         code,
         plugin,
-        source: match about.source {
-            SourceKind::Bundled => PluginSourceName::Bundled,
-            SourceKind::Registry => PluginSourceName::Registry,
-            SourceKind::Dev => PluginSourceName::Dev,
-        },
+        source: super::provenance::source_name(about.source),
         kind: match about.kind {
             Some(PluginKind::Content) => PluginKindName::Content,
             Some(PluginKind::Code) => PluginKindName::Code,

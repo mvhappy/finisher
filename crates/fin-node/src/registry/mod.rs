@@ -18,6 +18,7 @@ mod content;
 mod host;
 mod lifecycle;
 mod log;
+mod provenance;
 mod registries;
 
 use std::path::{Path, PathBuf};
@@ -219,10 +220,7 @@ impl Registry {
                     .and_then(|e| semver::Version::parse(&e.version).ok()),
                 other => other.version(),
             };
-            let source_kind = match &req.source {
-                SourceReq::Bundled { .. } => SourceKind::Bundled,
-                _ => SourceKind::Registry,
-            };
+            let source_kind = provenance::kind_of(&req.source);
             let out = plan(
                 &inner,
                 req.source,
@@ -389,10 +387,7 @@ fn plan(
     source: SourceReq,
     req: &PlanRequest,
 ) -> std::result::Result<fin_registry::plan::InstallPlan, RegistryError> {
-    let class = match source {
-        SourceReq::Bundled { .. } => SourceClass::Bundled,
-        _ => SourceClass::Registry,
-    };
+    let class = provenance::class_of(&source);
     let (src, fetched) = resolve(inner, source, req)?;
     let ctx = host::ctx(class, inner.node.clone());
     let plan_host = host::Host {
@@ -548,11 +543,9 @@ pub fn validate_manifest<'e>(
         .ok()
         .map(|v| semver::Version::new(v.major.into(), v.minor.into(), v.patch.into()));
     on_worker(env, &worker, move || {
-        let source = match source.as_deref() {
-            None | Some("registry") => SourceClass::Registry,
-            Some("bundled") => SourceClass::Bundled,
-            Some("dev") => SourceClass::Dev,
-            Some(other) => {
+        let source = match provenance::parse_class(source.as_deref()) {
+            Ok(class) => class,
+            Err(other) => {
                 return Err(reject(
                     CoreError::new("INVALID_OP", format!("unknown source {other:?}"))
                         .with_fix("use registry, bundled or dev"),

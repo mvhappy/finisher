@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fin_plugin_api::{
-    Manifest, PackageFiles, Platform, PluginKind, Runtime, SourceClass, StructuralChecks,
+    Manifest, PackageFiles, Platform, PluginKind, Runtime, StructuralChecks,
     ValidateCtx, host_api, validate,
 };
 use serde_json::{Value, json};
@@ -122,7 +122,7 @@ pub fn load(dir: &Path, exec: Option<&Path>, node: Option<&Path>) -> Result<Plug
         host_api: host_api(),
         features: fin_plugin_api::host_features(),
         platform: None,
-        source: SourceClass::Registry,
+        source: fin_plugin_api::provenance::publishable(),
         node: None,
         content_checks: &StructuralChecks,
     };

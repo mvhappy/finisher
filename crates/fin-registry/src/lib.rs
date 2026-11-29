@@ -26,6 +26,7 @@ mod fetch;
 pub mod package;
 pub mod plan;
 pub mod private;
+pub mod provenance;
 pub mod registry;
 pub mod schema;
 pub mod search;
