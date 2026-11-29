@@ -3729,6 +3729,29 @@ export interface AdapterIds {
   vendorId: number;
 }
 /**
+ * The plan's agent-access question, present only when it is offered.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AgentAccess".
+ */
+export interface AgentAccess {
+  /**
+   * The installed version's record: `true` unasked, `false` ask; absent for a first install
+   * or when the installed version held neither permission.
+   */
+  current?: boolean;
+  /**
+   * The new version holds `net` or `secrets`: the person may tick "agents may call this
+   * plugin unasked" (`accept.agentsUnasked`).
+   */
+  offered: boolean;
+  /**
+   * The update widens what agents could reach unasked, so the record becomes ask unless the
+   * person ticks again. Set whatever `current` is: the record may change before the approval.
+   */
+  reset?: boolean;
+}
+/**
  * `agent.approval`: an approval was answered or expired.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -10622,6 +10645,11 @@ export interface InputIdentity {
  */
 export interface InstallPlan {
   action: PlanAction;
+  /**
+   * "Agents may call this plugin unasked" (8J Task 2): present when the new version holds
+   * `net` or `secrets`. Not part of the digest.
+   */
+  agentAccess?: AgentAccess;
   /**
    * The package contributes agent-facing content (spec §4.2): an update of it never
    * installs without a person's approval (§5.3).

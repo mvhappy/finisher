@@ -24,13 +24,14 @@ import type { InstallPlan, InstalledPlugin } from "@finisher/core-types";
 import { Effect, Semaphore } from "effect";
 import { ulid } from "../control/ulid.ts";
 import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
-import { autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
+import { agentsBase, autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import { commandNamesOf, type ManifestCommand } from "./command-names.ts";
 import type { CommandsOf, ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
+import { type AgentsChange, type AgentsPrior, agentsRecord, agentsSettable } from "./agent-access.ts";
 
 /** A version a refresh revoked. */
 export type Revoked = RefreshApplied["revocations"][number];
@@ -42,6 +43,15 @@ export interface Installed {
   readonly plan: InstallPlan;
   /** Set for third-party code (spec §3.1). */
   readonly thirdPartyCode?: { readonly accepted: boolean; readonly confined: boolean };
+  /** "Agents may call this plugin unasked" changed (8J Task 2): audited `plugin.agents`. */
+  readonly agents?: AgentsChange;
+}
+
+/** What an approval passes to `place` beyond the plan: the acceptances, and the agent-access answer. */
+interface Acceptance {
+  readonly copyleft: boolean;
+  readonly thirdPartyCode: boolean;
+  readonly agentsUnasked?: boolean | undefined;
 }
 
 export interface LifecycleDeps extends PlanDeps {
@@ -178,7 +188,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (row.registryId !== undefined && tables.rootOf(row.registryId) !== row.rootSha256) {
         return yield* Effect.fail(finError("PLAN_MISMATCH", `registry ${row.registryId} is not the registry the plan was made from`, { reason: "registry" }, "Make a new plan."));
       }
-      const accept = { copyleft: req.accept?.copyleft === true, thirdPartyCode: req.accept?.thirdPartyCode === true };
+      const accept = { copyleft: req.accept?.copyleft === true, thirdPartyCode: req.accept?.thirdPartyCode === true, agentsUnasked: req.accept?.agentsUnasked };
       return yield* place(row, accept, req.autoUpdate, by);
     });
 
@@ -186,18 +196,24 @@ export function makeLifecycle(deps: LifecycleDeps) {
    * Steps 2–4 of an approval for a plan row that passed the checks of its maker: re-checks the
    * installed state, places the version in the store and writes the row and grants in one
    * transaction. Bundled installs at start come here too (Task 10), with the same lock and
-   * the same rows; the caller holds the lock.
+   * the same rows; the caller holds the lock. `replaced`: a bundled rebuild's row, deleted before
+   * its plan is placed, whose agent-access record the new row keeps (8J Task 2).
    */
-  const place = (row: PlanRow, accept: { copyleft: boolean; thirdPartyCode: boolean }, autoUpdateReq: boolean | undefined, by: Asker): Effect.Effect<Installed, FinError> =>
+  const place = (row: PlanRow, accept: Acceptance, autoUpdateReq: boolean | undefined, by: Asker, replaced?: AgentsPrior): Effect.Effect<Installed, FinError> =>
     Effect.gen(function* () {
       const changed = () => finError("PLAN_MISMATCH", `${row.pluginId}'s installed version or grants changed since the plan was made`, { reason: "installed" }, "Make a new plan.");
       if (baseOf(tables, row.pluginId) !== row.base) return yield* Effect.fail(changed());
       const staged = yield* attemptJson<InstallPlan>(() => native.stagedPlan(row.id));
+      // "Agents may call this plugin unasked" from the plan and the installed row (8J Decision 4).
+      const before = tables.installedOne(row.pluginId);
+      const prior: AgentsPrior = replaced ?? { exists: before !== undefined, unasked: before?.agentsUnasked };
+      const agents = agentsRecord(staged, accept.agentsUnasked, prior, by === BUNDLED_BY);
+      if ("code" in agents) return yield* Effect.fail(agents);
       const dirs = tables.installed().flatMap((p) => {
         const full = p.id === row.pluginId || p.source === "dev" ? undefined : tables.installedFull(p.id);
         return full === undefined ? [] : [full.dir];
       });
-      const placed = yield* attemptJson<InstalledPlugin>(() => native.commit(row.id, row.digest, JSON.stringify(accept), JSON.stringify({ installedDirs: dirs }))).pipe(
+      const placed = yield* attemptJson<InstalledPlugin>(() => native.commit(row.id, row.digest, JSON.stringify({ copyleft: accept.copyleft, thirdPartyCode: accept.thirdPartyCode }), JSON.stringify({ installedDirs: dirs }))).pipe(
         Effect.tapError((e) => Effect.sync(() => (e.code === "PLAN_EXPIRED" || (e.code === "PLAN_MISMATCH" && (e.details as { reason?: unknown } | undefined)?.reason !== "digest") ? tables.deletePlan(row.id) : undefined))),
       );
       const prev = tables.installedFull(row.pluginId);
@@ -239,6 +255,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         enabled,
         state,
         autoUpdate,
+        agentsUnasked: agents.value,
       };
       const grants = (placed.permissions ?? []).map(canonical);
       yield* Effect.try({
@@ -267,6 +284,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         plugin: tables.installedOne(placed.id)!,
         plan: staged,
         ...(third === undefined ? {} : { thirdPartyCode: { accepted: accept.thirdPartyCode, confined: third.details?.confined === true } }),
+        ...(agents.change === undefined ? {} : { agents: agents.change }),
       };
     });
 
@@ -336,6 +354,20 @@ export function makeLifecycle(deps: LifecycleDeps) {
       return tables.installedOne(id)!;
     });
 
+  /** `plugin.agents.set` (8J Task 2): the person's "agents may call this plugin unasked". */
+  const setAgents = (id: string, unasked: boolean): Effect.Effect<InstalledRow, FinError> =>
+    Effect.gen(function* () {
+      const row = tables.installedOne(id);
+      if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      // A developer plugin stays ask (8J Task 2 review): its tree changes under the record with no
+      // plan to reset it, so no one may set it unasked.
+      if (row.source === "dev") return yield* Effect.fail(finError("INVALID_REQUEST", `${id} is a developer plugin, so agents are always asked before calling it`, { field: "id", reason: "devPlugin" }, "Install it from a registry to choose."));
+      const refused = agentsSettable(row, tables.grants(id));
+      if (refused !== undefined) return yield* Effect.fail(refused);
+      tables.setAgentsUnasked(id, unasked, clock());
+      return tables.installedOne(id)!;
+    });
+
   const remove = (id: string, purgeData: boolean): Effect.Effect<InstalledRow, FinError> =>
     Effect.gen(function* () {
       const row = tables.installedOne(id);
@@ -381,6 +413,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
           allowDowngrade: prev !== undefined && rebuilt === undefined && !refill,
           ...(prev === undefined || rebuilt !== undefined || refill ? {} : { installed: installedPlugin(prev, tables.grants(entry.id), names.running(entry.id)) }),
           commandSets: names.sets(entry.id),
+          // The record a replacement keeps unless the new version widens what agents reach (8J Task 2).
+          ...(prev === undefined ? {} : { agents: agentsBase(tables, prev.id) }),
         };
         const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));
         if (rebuilt !== undefined) {
@@ -404,7 +438,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
         };
         yield* Effect.try({ try: () => tables.addPlan(row), catch: toFinError });
         // `undefined` keeps the owner's automatic-update choice of the installed version.
-        const done = yield* place(row, { copyleft: false, thirdPartyCode: false }, rebuilt?.autoUpdate, BUNDLED_BY).pipe(
+        const kept: AgentsPrior | undefined = rebuilt === undefined ? undefined : { exists: true, unasked: rebuilt.agentsUnasked };
+        const done = yield* place(row, { copyleft: false, thirdPartyCode: false }, rebuilt?.autoUpdate, BUNDLED_BY, kept).pipe(
           Effect.tapError(() =>
             Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(Effect.ignore(attempt(() => native.discardPlan(row.id))))),
           ),
@@ -459,6 +494,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     /** `project`: ends that project's crash loop alone (8J Task 1; `projectEnableRefusal`). */
     enable: (id: string, project?: ProjectEnable) => locked(changeState(id, true, project)),
     disable: (id: string) => locked(changeState(id, false)),
+    setAgents: (id: string, unasked: boolean) => locked(setAgents(id, unasked)),
     /** After a successful refresh of `id`: revocations for anyone, automatic updates for a person. */
     afterRefresh: (id: string, by: Asker): Effect.Effect<{ revoked: Revoked[]; updated: Installed[] }, FinError> =>
       locked(Effect.gen(function* () {

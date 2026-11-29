@@ -423,7 +423,7 @@ describe("the payload and the database", () => {
     old.db.prepare("INSERT INTO plugins (id, version, source, kind, enabled, state, autoUpdate, installedBy, installedAt, updatedAt, treeHash, dir) VALUES (?, '1.0.0', 'registry', 'code', 1, 'active', 0, 'console:console', 1, 1, 't', 'd')").run(ID);
     expect(old.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'plugin_crash_loops'").get()).toBeUndefined();
     await old.close();
-    const now = openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: chains(9) });
+    const now = openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: chains(9, 9) });
     const loops = new CrashLoops(now);
     expect(loops.add(ID, PA, 7)).toBe(true);
     expect(loops.add(ID, PA, 8)).toBe(false);

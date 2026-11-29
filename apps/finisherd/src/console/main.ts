@@ -192,11 +192,14 @@ These change something (each needs an interactive terminal and your confirmation
                                            no root given: shows the root's SHA-256 and waits for you to type it back
   registry rm <id>
   registry forget --root <sha256>
-  plugin install <id>[@<version>] [--registry <id>] [--auto-update] [--accept-copyleft]
+  plugin install <id>[@<version>] [--registry <id>] [--auto-update] [--accept-copyleft] [--agents allow|ask]
                                            prints the plan with its risks and asks for yes; for third-party code
                                            it warns first and asks for the plugin's id typed back
   plugin update <id>[@<version>] [--registry <id>] [--allow-downgrade] [--auto-update | --no-auto-update]
                                            --allow-downgrade needs the exact version
+                                           both take --agents allow|ask for a plugin holding net or secrets:
+                                           whether agents may call it without asking you (ask when not given)
+  plugin agents <id> allow|ask             change that afterwards
   plugin rm <id> [--purge-data]
   plugin enable <id> [--project <projectId>] | disable <id>
 

@@ -6,7 +6,7 @@ import { Rpc } from "effect/rpc";
 import { FinError } from "../errors.ts";
 import { PluginCommandRunPayload, PluginCommandRunSuccess, PluginCommandsPayload, PluginCommandsSuccess } from "../plugin-commands.ts";
 import { PluginContentGetPayload, PluginContentGetSuccess } from "../plugin-content.ts";
-import { PluginDiscardPayload, PluginDiscardSuccess, PluginEnablePayload, PluginInstallPayload, PluginInstallSuccess, PluginPlanPayload, PluginPlanSuccess, PluginRemovePayload, PluginRemoveSuccess, PluginStatePayload, PluginStateSuccess, PluginSuggestPayload, PluginSuggestSuccess } from "../plugin-lifecycle.ts";
+import { PluginAgentsSetPayload, PluginDiscardPayload, PluginDiscardSuccess, PluginEnablePayload, PluginInstallPayload, PluginInstallSuccess, PluginPlanPayload, PluginPlanSuccess, PluginRemovePayload, PluginRemoveSuccess, PluginStatePayload, PluginStateSuccess, PluginSuggestPayload, PluginSuggestSuccess } from "../plugin-lifecycle.ts";
 import { PluginInfoPayload, PluginInfoSuccess, PluginListPayload, PluginListSuccess, PluginSearchPayload, PluginSearchSuccess, RegistryAddPayload, RegistryForgetPayload, RegistryIdPayload, RegistryListSuccess, RegistryRefreshPayload, RegistryRefreshSuccess, RegistryRemovePayload, RegistryStatusSuccess } from "../plugins.ts";
 import type { ResolverName, RulesFor } from "./rule.ts";
 
@@ -29,6 +29,7 @@ export const RPCS = [
   Rpc.make("plugin.remove", { payload: PluginRemovePayload, success: PluginRemoveSuccess, error: FinError }),
   Rpc.make("plugin.enable", { payload: PluginEnablePayload, success: PluginStateSuccess, error: FinError }),
   Rpc.make("plugin.disable", { payload: PluginStatePayload, success: PluginStateSuccess, error: FinError }),
+  Rpc.make("plugin.agents.set", { payload: PluginAgentsSetPayload, success: PluginStateSuccess, error: FinError }),
   Rpc.make("plugin.suggest", { payload: PluginSuggestPayload, success: PluginSuggestSuccess, error: FinError }),
   // Plugin commands (8B Task 9): the list and a run, committed under the invoker with `Tx.via`.
   Rpc.make("plugin.commands", { payload: PluginCommandsPayload, success: PluginCommandsSuccess, error: FinError }),
@@ -62,6 +63,8 @@ export const RULES: RulesFor<typeof RPCS> = {
   "plugin.remove": { scopes: ["plugin.install"] },
   "plugin.enable": { scopes: ["plugin.admin"] },
   "plugin.disable": { scopes: ["plugin.admin"] },
+  // "Agents may call this plugin unasked" is the owner's (8J Task 2), as enabling is.
+  "plugin.agents.set": { scopes: ["plugin.admin"] },
   "plugin.suggest": { scopes: ["plugin.suggest", "project.read"], resolve: PROJECT },
   // Plugin commands (8B Task 9): a run reads the project, and a command that writes needs
   // `project.write` too. Its commit goes through `tx.commit`'s own rule as the live invoker

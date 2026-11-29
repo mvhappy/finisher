@@ -1,11 +1,12 @@
-// `finisherd plugin search|info|ls|install|update|rm|enable|disable` (plan 8A Task 12b; spec §5.3,
+// `finisherd plugin search|info|ls|install|update|rm|enable|disable|agents` (plan 8A Task 12b; spec §5.3,
 // Decisions 19–21): the owner's plugin lifecycle. Reading needs no terminal. Everything that
 // changes something needs one, and installs and updates go: `plugin.plan` (nothing runs; the plan
 // is staged and checked) → the plan printed with its risks → the owner answers `y` (or, for
 // third-party code, types the plugin's id back) → `plugin.install {planId, digest, accept}` with a
 // fresh `console.challenge` code the console fetches itself. Removing with `--purge-data` deletes
 // the plugin's data, so it takes the plugin's id typed back too. The digest is the one the server printed, so the owner approves exactly
-// what was staged.
+// what was staged. "Agents may call this plugin unasked" (8J Task 2) is the plan's tick, given as
+// `--agents allow|ask` and sent only when the plan offers it; `plugin agents` changes it later.
 import type { InstallPlan } from "@finisher/core-types";
 import type { InstalledRow, PluginInfoResult, PluginInstallSuccess, PluginSearchResult } from "@finisher/contracts";
 import { ConsoleError, consoleError, valueOf } from "./client.ts";
@@ -38,6 +39,8 @@ export async function plugin(ctx: CommandContext): Promise<number> {
     case "enable":
     case "disable":
       return setEnabled(ctx, sub, rest);
+    case "agents":
+      return agents(ctx, rest);
     default:
       return usage(sub === undefined ? "plugin needs a command" : `unknown plugin command: ${sub}`);
   }
@@ -134,13 +137,15 @@ async function plan(c: ConsoleConnection, ctx: CommandContext, request: Record<s
 
 async function install(ctx: CommandContext, rest: ReadonlyArray<string>, update: boolean): Promise<number> {
   const command = update ? "plugin update" : "plugin install";
-  onlyFlags(ctx.args, command, update ? ["registry", "allow-downgrade", "auto-update", "no-auto-update", "accept-copyleft"] : ["registry", "auto-update", "accept-copyleft"]);
+  onlyFlags(ctx.args, command, update ? ["registry", "allow-downgrade", "auto-update", "no-auto-update", "accept-copyleft", "agents"] : ["registry", "auto-update", "accept-copyleft", "agents"]);
   const { id, version } = idAndVersion(command, rest, true);
   const registry = one(ctx.args, "registry");
   const downgrade = has(ctx.args, "allow-downgrade");
   if (downgrade && version === undefined) usage("--allow-downgrade needs the exact version: plugin update <id>@<version> --allow-downgrade");
   if (has(ctx.args, "auto-update") && has(ctx.args, "no-auto-update")) usage("--auto-update and --no-auto-update contradict each other");
   const autoUpdate = has(ctx.args, "auto-update") ? true : has(ctx.args, "no-auto-update") ? false : undefined;
+  const agentsFlag = one(ctx.args, "agents");
+  if (agentsFlag !== undefined && agentsFlag !== "allow" && agentsFlag !== "ask") usage("--agents is allow or ask");
   requireTty(ctx.prompt, command);
   const request = {
     id,
@@ -161,12 +166,19 @@ async function install(ctx: CommandContext, rest: ReadonlyArray<string>, update:
       if (shown.copyleft && !has(ctx.args, "accept-copyleft")) {
         throw consoleError("USAGE", "this plugin is under copyleft terms: nothing was installed", { reason: "copyleft" }, "Read the licence, then run the command again with --accept-copyleft.");
       }
+      // Like `fin`, the tick goes only to a plan that offers it: the server refuses it otherwise.
+      const offered = p.agentAccess?.offered === true;
+      if (agentsFlag !== undefined && !offered) ctx.prompt.show(`--agents does not apply: ${safe(p.plugin.id)} holds neither net nor secrets, so agents call it as any other plugin.`);
+      const agentsUnasked = offered && agentsFlag !== undefined ? agentsFlag === "allow" : undefined;
       const accepting = shown.thirdPartyCode ? ", and accepts the risk of its third-party code above" : "";
-      await ask(ctx.prompt, `This ${p.action}s ${safe(p.plugin.id)} ${safe(p.plugin.version)}, exactly as the plan above${accepting}.`, shown.thirdPartyCode ? typeName("plugin's id", p.plugin.id) : proceed, "plugin.install");
+      // Untouched, a kept unasked is named too: the person approves it again with this update.
+      const kept = offered && p.agentAccess?.current === true && p.agentAccess.reset !== true;
+      const ticking = agentsUnasked === undefined ? (kept ? ", and agents keep calling it without asking you" : "") : agentsUnasked ? ", and lets agents call it without asking you" : ", and has agents ask you before calling it";
+      await ask(ctx.prompt, `This ${p.action}s ${safe(p.plugin.id)} ${safe(p.plugin.version)}, exactly as the plan above${accepting}${ticking}.`, shown.thirdPartyCode ? typeName("plugin's id", p.plugin.id) : proceed, "plugin.install");
       const body = {
         planId: p.planId,
         digest: p.digest,
-        accept: { ...(shown.copyleft ? { copyleft: true } : {}), ...(shown.thirdPartyCode ? { thirdPartyCode: true } : {}) },
+        accept: { ...(shown.copyleft ? { copyleft: true } : {}), ...(shown.thirdPartyCode ? { thirdPartyCode: true } : {}), ...(agentsUnasked === undefined ? {} : { agentsUnasked }) },
         ...(autoUpdate === undefined ? {} : { autoUpdate }),
       };
       // The answer as sent: the installed row is `installed` on the wire (#571).
@@ -207,5 +219,19 @@ async function setEnabled(ctx: CommandContext, sub: "enable" | "disable", rest: 
     confirmed<{ installed: InstalledRow }>(c, ctx.prompt, what, proceed, `plugin.${sub}`, { id, ...(projectId === undefined ? {} : { projectId }) }),
   );
   ctx.output.out(projectId === undefined ? `${safe(row.id)} is now ${row.enabled ? "enabled" : "disabled"}.` : `${safe(row.id)}'s crash loop in project ${safe(projectId)} has ended: it runs there again.`);
+  return 0;
+}
+
+/** `plugin agents <id> allow|ask` (8J Task 2): whether agents may call a plugin holding `net` or `secrets` without asking. */
+async function agents(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
+  onlyFlags(ctx.args, "plugin agents", []);
+  const [arg, answer, ...more] = rest;
+  if (more.length > 0 || (answer !== "allow" && answer !== "ask")) usage("plugin agents takes a plugin id and allow or ask");
+  const { id } = idAndVersion("plugin agents", arg === undefined ? [] : [arg], false);
+  const unasked = answer === "allow";
+  requireTty(ctx.prompt, "plugin agents");
+  const what = unasked ? `This lets agents call ${id} without asking you.` : `This has agents ask you before calling ${id}.`;
+  await withConnection(ctx, (c) => confirmed<{ installed: InstalledRow }>(c, ctx.prompt, what, proceed, "plugin.agents.set", { id, unasked }));
+  ctx.output.out(unasked ? `Agents may now call ${id} without asking you.` : `Agents now ask you before calling ${id}.`);
   return 0;
 }

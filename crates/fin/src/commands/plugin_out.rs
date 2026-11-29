@@ -191,24 +191,11 @@ pub struct InstalledRow {
     /// Code plugins in `plugin.list`: whether its processes start confined.
     #[serde(default)]
     pub confined: Option<bool>,
+    /// "Agents may call this plugin unasked"; absent when it holds neither `net` nor `secrets`.
+    #[serde(default)]
+    pub agents_unasked: Option<bool>,
     /// `plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).
     pub problems: Option<Vec<CrashLoopProblem>>,
-}
-
-/// A crash loop in one project or one library (`CrashLoopProblemSchema`).
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CrashLoopProblem {
-    pub code: CrashLoopCode,
-    pub project_id: Option<String>,
-    pub library_id: Option<String>,
-    pub started_at: UnixMs,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub enum CrashLoopCode {
-    #[serde(rename = "PLUGIN_CRASH_LOOP")]
-    PluginCrashLoop,
 }
 
 /// Where an installed plugin came from (`PluginSourceSchema`).
@@ -594,6 +581,10 @@ pub struct Updated {
 pub struct ForgetOutput {
     pub forgotten: bool,
 }
+
+#[path = "plugin_out_loops.rs"]
+mod loops;
+pub use loops::CrashLoopProblem;
 
 #[cfg(test)]
 #[path = "plugin_out_tests.rs"]

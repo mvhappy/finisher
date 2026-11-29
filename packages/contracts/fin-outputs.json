@@ -59173,6 +59173,209 @@
       ],
       "title": "param.set"
     },
+    "plugin.agents": {
+      "$defs": {
+        "CrashLoopCode": {
+          "enum": [
+            "PLUGIN_CRASH_LOOP"
+          ],
+          "type": "string"
+        },
+        "CrashLoopProblem": {
+          "description": "A crash loop in one project or one library (`CrashLoopProblemSchema`).",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/CrashLoopCode"
+            },
+            "libraryId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code",
+            "startedAt"
+          ],
+          "type": "object"
+        },
+        "InstalledRow": {
+          "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
+          "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "autoUpdate": {
+              "type": "boolean"
+            },
+            "confined": {
+              "default": null,
+              "description": "Code plugins in `plugin.list`: whether its processes start confined.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string"
+            },
+            "installedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "installedBy": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/$defs/PluginKind"
+            },
+            "problem": {
+              "default": null,
+              "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "problems": {
+              "description": "`plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).",
+              "items": {
+                "$ref": "#/$defs/CrashLoopProblem"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "registryId": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "registryStaleDays": {
+              "default": null,
+              "description": "Whole days its registry's metadata is past its expiry; absent while fresh.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source": {
+              "$ref": "#/$defs/PluginSource"
+            },
+            "state": {
+              "$ref": "#/$defs/PluginState"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "version",
+            "source",
+            "kind",
+            "enabled",
+            "state",
+            "autoUpdate",
+            "installedBy",
+            "installedAt"
+          ],
+          "type": "object"
+        },
+        "PluginKind": {
+          "oneOf": [
+            {
+              "const": "content",
+              "description": "Data only, validated in Rust by the batch that consumes it.",
+              "type": "string"
+            },
+            {
+              "const": "code",
+              "description": "OS processes under the `plugin` sandbox profile (8B).",
+              "type": "string"
+            }
+          ]
+        },
+        "PluginSource": {
+          "description": "Where an installed plugin came from (`PluginSourceSchema`).",
+          "enum": [
+            "bundled",
+            "registry",
+            "dev"
+          ],
+          "type": "string"
+        },
+        "PluginState": {
+          "description": "An installed plugin's state (`PluginStateSchema`).",
+          "enum": [
+            "active",
+            "disabled",
+            "revoked",
+            "crashLoop"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin enable|disable`, a person's only: the row after the change\n(`PluginStateSuccess`).",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "installed": {
+          "$ref": "#/$defs/InstalledRow"
+        }
+      },
+      "required": [
+        "installed"
+      ],
+      "title": "plugin.agents",
+      "type": "object"
+    },
     "plugin.commands": {
       "$defs": {
         "CommandEntry": {
@@ -59331,6 +59534,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -59526,6 +59737,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -59733,6 +59952,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -60180,6 +60407,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -60452,6 +60687,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
@@ -61065,6 +61308,14 @@
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
+            "agentsUnasked": {
+              "default": null,
+              "description": "\"Agents may call this plugin unasked\"; absent when it holds neither `net` nor `secrets`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "autoUpdate": {
               "type": "boolean"
             },
