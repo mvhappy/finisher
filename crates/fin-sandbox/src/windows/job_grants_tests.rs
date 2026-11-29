@@ -46,6 +46,7 @@ fn a_cold_worker_gets_its_jobs_roots_and_the_family_its_program_and_caches() {
         tmp: job.join("tmp"),
         caches: vec![data.join("fonts")],
         devices: vec![],
+        gpu_caches: vec![],
         server_data: data.clone(),
         scope: WorkerScope::Cold {
             job_dir: job.clone(),
@@ -78,6 +79,7 @@ fn a_warm_worker_gets_its_own_directory_never_the_jobs_root() {
         tmp: w.join("tmp"),
         caches: vec![],
         devices: vec![],
+        gpu_caches: vec![],
         server_data: data.clone(),
         scope: WorkerScope::Warm {
             worker_dir: w.clone(),
@@ -108,6 +110,7 @@ fn a_worker_input_the_profile_refuses_grants_nothing() {
         tmp: data.join("x").join("tmp"),
         caches: vec![],
         devices: vec![],
+        gpu_caches: vec![],
         server_data: data.clone(),
         scope: WorkerScope::Cold {
             job_dir: data.join("x"),
@@ -129,6 +132,7 @@ fn a_helper_is_not_mapped_on_windows() {
         tmp: dir.join("tmp"),
         caches: vec![],
         devices: vec![],
+        gpu_caches: vec![],
         server_data: data.clone(),
         scope: WorkerScope::Helper {
             job_dir: job.clone(),

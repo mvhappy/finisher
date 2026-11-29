@@ -64,6 +64,8 @@ impl Server {
             tmp: job.path("tmp"),
             caches: vec![],
             devices: vec![],
+            // As the job host's spawner gives a media worker (owner option (b), #189).
+            gpu_caches: fin_sandbox::macos::gpu_cache::metal_caches(),
             server_data: self.root.clone(),
             scope: WorkerScope::Cold {
                 job_dir: job.dir.path().to_path_buf(),
