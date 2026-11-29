@@ -25,10 +25,11 @@ export type ServerLog = (level: ServerLogLevel, message: string) => void;
 
 /**
  * Every control (`\p{Cc}`: C0, DEL, C1) and format character (`\p{Cf}`: the zero-width ones
- * U+200B–200D, U+2060–2064, U+FEFF, the tag characters U+E0001–E007F), U+E0000, the line and
- * paragraph separators and the bidi controls (listed too, though `Cf` holds them).
+ * U+200B, U+2060–2064, U+FEFF, the tag characters U+E0001–E007F), U+E0000, the line and
+ * paragraph separators and the bidi controls (listed too, though `Cf` holds them). ZWNJ (U+200C)
+ * and ZWJ (U+200D) stay: Persian and Indic words and joined emoji need them.
  */
-export const CONTROL_CHARS = new RegExp("[\\p{Cc}\\p{Cf}\\u{E0000}-\\u{E007F}\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "gu");
+export const CONTROL_CHARS = new RegExp("(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}\\u{E0000}-\\u{E007F}\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "gu");
 
 /**
  * Folders resolved before, by folder: a folder is resolved once while it stays a root, so a hung

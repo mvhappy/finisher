@@ -11,7 +11,9 @@ import { stripDelimitedPaths } from "../src/plugins/scrub.ts";
 
 describe("plugin log scrub (#531)", () => {
   test("every control and format character is a space: zero-width, tag characters, bidi, C0, C1 (8J Task 3)", () => {
-    expect(scrubLogText("a​b‍c⁠d⁤e﻿f\u{E0001}g\u{E0041}h\u{E0000}i‮j⁦k\u0007l\u0085m n")).toBe("a b c d e f g h i j k l m n");
+    expect(scrubLogText("a​b﻿c⁠d⁤e﻿f\u{E0001}g\u{E0041}h\u{E0000}i‮j⁦k\u0007l\u0085m n")).toBe("a b c d e f g h i j k l m n");
+    // ZWJ (U+200D) and ZWNJ (U+200C) stay: a joined emoji sequence and a Persian word keep them.
+    expect(scrubLogText("\u{1F469}\u200d\u{1F4BB} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645")).toBe("\u{1F469}\u200d\u{1F4BB} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645");
     // A character of a script stays.
     expect(scrubLogText("Jürgen 東京 👍")).toBe("Jürgen 東京 👍");
   });

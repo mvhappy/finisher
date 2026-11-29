@@ -113,8 +113,11 @@ describe("the scrub (M2)", () => {
     const data = { "k\u202ey": ["a\u0007b\u202ec\u2066d\u2028e\u0085f", 1.5, [false, { z: "\u200fz" }]] };
     expect(scrubData(data, scrub)).toEqual({ "k\u202ey": ["a b c d e f", 1.5, [false, { z: " z" }]] });
     // Zero-width and other format characters (`\p{Cf}`), the tag characters, U+E0000.
-    const unseen = "a\u200bb\u200cc\u200dd\u2060e\u2064f\ufeffg\u{E0001}h\u{E0041}i\u{E007F}j\u{E0000}k\u00adl";
-    expect(scrubData(unseen, scrub)).toBe("a b c d e f g h i j k l");
+    const unseen = "a\u200bd\u2060e\u2064f\ufeffg\u{E0001}h\u{E0041}i\u{E007F}j\u{E0000}k\u00adl";
+    expect(scrubData(unseen, scrub)).toBe("a d e f g h i j k l");
+    // ZWJ (U+200D) and ZWNJ (U+200C) stay: joined emoji and Persian or Indic words need them.
+    const joined = "\u{1F469}\u200d\u{1F4BB} \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+    expect(scrubData(joined, scrub)).toBe(joined);
   });
 
   test("two keys the scrub makes one are both kept", () => {
