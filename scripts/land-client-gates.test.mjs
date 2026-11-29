@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, RUN_ENV, runEnv, runGates, verdict,
+  acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, runEnv, runGates, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -249,4 +249,18 @@ test("acceptEntry: a cache entry serves only when built from a landed commit and
   surfaces.own = surfaces.cached;
   writeFileSync(join(entry, "skew-next/breaking/client/wasm/fin_wasm.js"), "export class Session {\n}\n");
   assert.match(accept(entry, { builtFrom: "landed" }), /breaking wasm bindings differ .*Session\.apply/);
+});
+
+test("projectTimes sums each project's test time per spec file of a Playwright JSON report", () => {
+  const t = (projectName, ...durations) => ({ projectName, results: durations.map((duration) => ({ duration })) });
+  const report = { suites: [
+    { file: "client-path.spec.ts", specs: [{ file: "client-path.spec.ts", tests: [t("chromium", 1500), t("electron", 2000)] }] },
+    { file: "skew.spec.ts", specs: [], suites: [{ specs: [{ file: "skew.spec.ts", tests: [t("chromium", 1000), t("chromium", 500, 250)] }] }] },
+  ] };
+  assert.deepEqual(projectTimes(report), [
+    "chromium client-path.spec.ts: 1 tests, 1.5s",
+    "chromium skew.spec.ts: 2 tests, 1.8s",
+    "electron client-path.spec.ts: 1 tests, 2.0s",
+  ]);
+  assert.deepEqual(projectTimes({}), []);
 });

@@ -35,7 +35,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statfsSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLASSES as SKEW_CLASSES, jsSurface, restoreOrBuild } from "./land-skew-cache.mjs";
 import { pnpmSync } from "./run-pnpm.mjs";
@@ -79,10 +79,17 @@ export function lacksMessage(what, libs) {
 /** The step's verdict: the run's exit, else the report check's. */
 export const verdict = (runStatus, reportStatus) => (runStatus !== 0 ? runStatus || 1 : reportStatus);
 
+const took = (start) => {
+  const s = Math.round((Date.now() - start) / 1000);
+  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+};
+
 function run(cmd, args, opts = {}) {
   console.log(`land-client-gates: ${cmd} ${args.join(" ")}`);
   const o = { cwd: ROOT, stdio: "inherit", ...opts };
+  const start = Date.now();
   const r = cmd === "pnpm" ? pnpmSync(args, o) : spawnSync(cmd, args, o);
+  console.log(`land-client-gates: took ${took(start)}: ${basename(cmd)} ${args.slice(0, 2).join(" ")}`);
   if (r.error?.code === "ENOENT") throw new MachineLacks(`land-check: ${cmd} not found on PATH: the queue machine's environment is broken, not this branch`);
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (${r.signal ?? `exit ${r.status}`})`);
@@ -212,7 +219,8 @@ export function prepare({ cache, env = process.env, runStep = run, skew = restor
   runStep(process.execPath, ["scripts/build-preview.mjs"], { env: own });
   const pin = JSON.parse(readFileSync(join(ROOT, "third_party/skew-client.json"), "utf8"));
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim() || null;
-  return skew({
+  const start = Date.now();
+  const out = skew({
     root: ROOT, cacheDir: join(resolve(cache), "skew"), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head, accept,
     build: () => {
       freeDisk(own.CARGO_TARGET_DIR, own);
@@ -228,6 +236,26 @@ export function prepare({ cache, env = process.env, runStep = run, skew = restor
       rmSync(join(own.CARGO_TARGET_DIR, "skew-next"), { recursive: true, force: true });
     },
   });
+  console.log(`land-client-gates: took ${took(start)}: the skew builds (restored or built)`);
+  return out;
+}
+
+/** Each project's time per spec file in a Playwright JSON report: ["<project> <spec>: <n> tests, <time>"]. */
+export function projectTimes(report) {
+  const sums = new Map();
+  const walk = (suite) => {
+    for (const spec of suite.specs ?? []) {
+      for (const t of spec.tests ?? []) {
+        const key = `${t.projectName} ${basename(spec.file ?? suite.file ?? "?")}`;
+        const ms = (t.results ?? []).reduce((a, r) => a + (r.duration ?? 0), 0);
+        const [n, sum] = sums.get(key) ?? [0, 0];
+        sums.set(key, [n + 1, sum + ms]);
+      }
+    }
+    for (const s of suite.suites ?? []) walk(s);
+  };
+  for (const s of report.suites ?? []) walk(s);
+  return [...sums].sort(([a], [b]) => a.localeCompare(b)).map(([k, [n, ms]]) => `${k}: ${n} tests, ${(ms / 1000).toFixed(1)}s`);
 }
 
 /**
@@ -255,8 +283,15 @@ export function runGates({
     // build-preview.mjs (prepare() ran it).
     const args = ["--filter", "@finisher/preview", "exec", "playwright", "test", "-c", "harness/playwright.config.ts", "client-path", "skew", "--reporter=list,json"];
     console.log(`land-client-gates: pnpm ${args.join(" ")}`);
+    const start = Date.now();
     const r = pw(args, { cwd: ROOT, stdio: "inherit", env: pwEnv });
     const rc = r.error ? 1 : (r.status ?? 1);
+    console.log(`land-client-gates: took ${took(start)}: Playwright`);
+    try {
+      for (const l of projectTimes(JSON.parse(readFileSync(report, "utf8")))) console.log(`land-client-gates:   ${l}`);
+    } catch {
+      // No report or an unreadable one: the check below fails on it.
+    }
     const chk = existsSync(report) ? check(report) : null;
     if (!chk) console.log(`land-client-gates: Playwright wrote no report at ${report}`);
     return verdict(rc, chk ? (chk.status ?? 1) : 1);
