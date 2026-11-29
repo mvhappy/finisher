@@ -243,6 +243,33 @@ impl Details for PluginDisabled {
     const CODE: &'static str = "PLUGIN_DISABLED";
 }
 
+/// Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project: the
+/// server's switch, `managed`, the active profile's lists, `finisher.customise.json`, or the
+/// person's own `plugin.project.set`.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum NotEnabledBy {
+    Server,
+    Managed,
+    Profile,
+    ProjectFile,
+    Person,
+}
+
+/// `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
+/// of `plugin` in `project_id`, where `by` does not enable it; pins and renders are untouched.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PluginNotEnabledForProject {
+    pub plugin: String,
+    pub project_id: String,
+    pub by: NotEnabledBy,
+}
+
+impl Details for PluginNotEnabledForProject {
+    const CODE: &'static str = "PLUGIN_NOT_ENABLED_FOR_PROJECT";
+}
+
 /// `PLUGIN_RUNTIME_UNAVAILABLE`: no runtime for this plugin here. A code plugin (`id`, `kind:
 /// code`) on a server without one; a plugin that is not a code plugin or names a `runtime` this
 /// host does not run (`plugin`, `reason: notCode`); a folder `path` Node's permission flags
