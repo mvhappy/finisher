@@ -4,7 +4,7 @@
 // kept folder is analysed again with `node packages/preview/harness/glass-run.ts <folder>`.
 // macOS only. Test tooling, never shipped.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PANEL_RESPONSE_MS, SCAN_OUT_FRACTION } from "../src/clock/display-constants.ts";
@@ -41,6 +41,40 @@ export function check(tool: string, title?: string): Check {
   const line = r.stdout.trim().split("\n").at(-1);
   if (line === undefined || line === "") throw new Error(`fin-glass-capture check printed nothing (exit ${r.status}): ${r.stderr}`);
   return JSON.parse(line) as Check;
+}
+
+/** A build is stale when it is missing or older than any of its sources (mtimes, ms). */
+export function staleBuild(builtMs: number | undefined, sourcesMs: Iterable<number>): boolean {
+  if (builtMs === undefined) return true;
+  for (const t of sourcesMs) if (t > builtMs) return true;
+  return false;
+}
+
+const SOURCE = /\.rs$|^Cargo\.(toml|lock)$|^build\.rs$/;
+const NOT_SOURCES = new Set(["target", "node_modules", ".git"]);
+
+/** The newest mtime (ms) of the Rust sources under `paths` (folders walked, files taken as they are); 0 when none. */
+export function newestSourceMs(paths: readonly string[]): number {
+  let newest = 0;
+  const walk = (p: string): void => {
+    let st;
+    try {
+      st = statSync(p);
+    } catch {
+      return;
+    }
+    if (st.isFile()) {
+      newest = Math.max(newest, st.mtimeMs);
+      return;
+    }
+    for (const e of readdirSync(p, { withFileTypes: true })) {
+      if (e.isDirectory()) {
+        if (!NOT_SOURCES.has(e.name)) walk(join(p, e.name));
+      } else if (e.isFile() && SOURCE.test(e.name)) newest = Math.max(newest, statSync(join(p, e.name)).mtimeMs);
+    }
+  };
+  for (const p of paths) walk(p);
+  return newest;
 }
 
 /**
@@ -126,7 +160,19 @@ export interface PageRecord {
   /** `hostMs − performance.now()` measured before and after the runs. */
   mapping: { before: { offsetMs: number; uncertaintyMs: number }; after: { offsetMs: number; uncertaintyMs: number } };
   /** Each run's window in page time and what the scheduler reported at its end. */
-  runs: Array<{ fromPerfMs: number; toPerfMs: number; played: number; displayDelayMs: number; probes: number; lateFrames: number; inPageBeeps: number }>;
+  runs: Array<{
+    fromPerfMs: number;
+    toPerfMs: number;
+    played: number;
+    displayDelayMs: number;
+    probes: number;
+    lateFrames: number;
+    inPageBeeps: number;
+    /** The player's own counts (`report.frames`): stale and late draws. */
+    frames?: { drawn: number; stale: number; late: number };
+    /** Every frame event of a flash frame: which were stale (an older picture kept up) or late. */
+    flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null }>;
+  }>;
   /** The Element Timing markers' entries. */
   marks: Array<{ id: number; presentationTime: number; renderTime: number }>;
   canvasRegion: string;

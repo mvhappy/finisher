@@ -1,17 +1,17 @@
 // The glass run's one command (6F Task 24, #810; README.md here): `pnpm --filter @finisher/preview
 // glass [-- --shell chromium|electron|electron-open-codecs] [--runs N] [--video display|window]
 // [--audio display|window] [--prepare]`. Builds the capture tool, checks Screen Recording access, the session and the
-// display before anything slow, builds what the harness needs when it is missing (fin-node and the
-// wasm and preview builds; `--prepare` does only this, ahead of the run), then runs
-// `specs/glass.spec.ts` in one shell with FIN_GLASS=1 and FIN_STRICT_TIMING=1. macOS only.
+// display before anything slow, builds what the harness needs when it is missing or older than
+// the Rust sources (fin-node and the wasm, by mtime; the preview always; `--prepare` does only
+// this, ahead of the run), then runs `specs/glass.spec.ts` in one shell with FIN_GLASS=1 and FIN_STRICT_TIMING=1. macOS only.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { checkoutTarget } from "../../../../scripts/fetch-electron-ffmpeg.mjs";
-import { buildTool, check } from "../glass-run.ts";
+import { buildTool, check, newestSourceMs, staleBuild } from "../glass-run.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = resolve(here, "../..");
@@ -59,9 +59,15 @@ if (!values.prepare) {
     process.exit(2);
   }
 }
+// A build older than any Rust source is rebuilt, not only a missing one: after a merge an old
+// fin-node answered the new server's calls with missing functions.
+const mtime = (p) => (existsSync(p) ? statSync(p).mtimeMs : undefined);
+const sources = newestSourceMs([join(repo, "crates"), join(repo, "Cargo.toml"), join(repo, "Cargo.lock")]);
 const finNode = join(repo, "packages/fin-node");
-if (!readdirSync(finNode).some((n) => n.endsWith(".node")) || !existsSync(join(finNode, "fin-workers"))) step("building fin-node (cargo, release)", "pnpm", ["--filter", "@finisher/fin-node", "build"]);
-if (!existsSync(join(pkg, "dist/wasm/fin_wasm_bg.wasm"))) step("building the wasm and the preview", "pnpm", ["--filter", "@finisher/preview", "build"]);
+const addon = readdirSync(finNode).find((n) => n.endsWith(".node"));
+const finNodeBuilt = [addon === undefined ? undefined : mtime(join(finNode, addon)), mtime(join(finNode, "fin-workers"))];
+if (finNodeBuilt.some((t) => staleBuild(t, [sources]))) step("building fin-node (cargo, release)", "pnpm", ["--filter", "@finisher/fin-node", "build"]);
+if (staleBuild(mtime(join(pkg, "dist/wasm/fin_wasm_bg.wasm")), [sources])) step("building the wasm and the preview", "pnpm", ["--filter", "@finisher/preview", "build"]);
 else step("building the preview", "node", ["scripts/build-preview.mjs"]);
 if (values.prepare) {
   console.log(`glass: prepared; the run is: pnpm --filter @finisher/preview glass -- --shell ${values.shell} --runs ${values.runs}`);

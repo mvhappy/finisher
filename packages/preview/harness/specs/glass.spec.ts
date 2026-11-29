@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { checkoutTarget } from "../../../../scripts/fetch-electron-ffmpeg.mjs";
 import type {} from "../harness.ts";
 import { flashBeepProject, record } from "../budgets.ts";
-import { rationalSeconds } from "../flash-beep.ts";
+import { isFlashFrame, rationalSeconds } from "../flash-beep.ts";
 import { clockMapping } from "../glass.ts";
 import { analyseRunDir, buildTool, check, type Check, checkClock, type PageRecord, startCapture } from "../glass-run.ts";
 import { expect, test } from "../fixtures.ts";
@@ -140,7 +140,18 @@ test.describe("A/V on the glass", () => {
         const r = await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
         const s = r.report.scheduler;
         if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured };
-        runs.push({ fromPerfMs: r.startedAt, toPerfMs: r.stoppedAt, played: r.played, displayDelayMs: s?.displayDelayMs ?? Number.NaN, probes: s?.probes ?? 0, lateFrames: s?.lateFrames ?? 0, inPageBeeps: r.beeps.length });
+        runs.push({
+          fromPerfMs: r.startedAt,
+          toPerfMs: r.stoppedAt,
+          played: r.played,
+          displayDelayMs: s?.displayDelayMs ?? Number.NaN,
+          probes: s?.probes ?? 0,
+          lateFrames: s?.lateFrames ?? 0,
+          inPageBeeps: r.beeps.length,
+          frames: r.report.frames,
+          // Which flash frames were drawn stale or late: a slip on the glass is set against these.
+          flashDraws: r.frames.filter((f) => isFlashFrame(p.tl, f.frame)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null })),
+        });
         await page.waitForTimeout(1000);
       }
       marks = await page.evaluate(() => (window as unknown as { __glassStop: () => PageRecord["marks"] }).__glassStop());

@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyseGlass, type AudioBuf, clockMapping, lightOnsets, parseCapture, soundOnsets, type VideoSample } from "../harness/glass.ts";
 import { judge } from "../harness/budgets.ts";
-import { analyseRunDir, clockAgreement, glassRows, type PageRecord } from "../harness/glass-run.ts";
+import { analyseRunDir, clockAgreement, glassRows, newestSourceMs, type PageRecord, staleBuild } from "../harness/glass-run.ts";
 import { beepPlane, flashBeep } from "../harness/flash-beep.ts";
 
 const MS = 1e6; // ns per ms
@@ -293,5 +293,35 @@ describe("the tool's clock against Node's", () => {
     const off = clockAgreement(1_000 * MS, 5_000_000 * MS, 1_060 * MS);
     expect(off.ok).toBe(false);
     expect(off.outsideMs).toBeCloseTo(4_998_940, 3);
+  });
+});
+
+describe("the glass run's builds", () => {
+  it("a_build_is_stale_when_missing_or_older_than_any_source", () => {
+    expect(staleBuild(undefined, [1])).toBe(true);
+    expect(staleBuild(100, [50, 99])).toBe(false);
+    expect(staleBuild(100, [50, 101])).toBe(true);
+    expect(staleBuild(100, [])).toBe(false);
+  });
+
+  it("the_newest_source_is_found_under_the_listed_folders_and_files", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fin-glass-src-"));
+    try {
+      mkdirSync(join(dir, "crates", "a", "src"), { recursive: true });
+      mkdirSync(join(dir, "crates", "a", "target"), { recursive: true });
+      writeFileSync(join(dir, "crates", "a", "src", "lib.rs"), "");
+      writeFileSync(join(dir, "crates", "a", "README.md"), "");
+      writeFileSync(join(dir, "crates", "a", "target", "x.rs"), "");
+      writeFileSync(join(dir, "Cargo.lock"), "");
+      utimesSync(join(dir, "crates", "a", "src", "lib.rs"), 1000, 1000);
+      utimesSync(join(dir, "Cargo.lock"), 2000, 2000);
+      utimesSync(join(dir, "crates", "a", "README.md"), 9000, 9000); // not a source
+      utimesSync(join(dir, "crates", "a", "target", "x.rs"), 9000, 9000); // a build dir
+      expect(newestSourceMs([join(dir, "crates"), join(dir, "Cargo.lock")])).toBe(2_000_000);
+      utimesSync(join(dir, "crates", "a", "src", "lib.rs"), 3000, 3000);
+      expect(newestSourceMs([join(dir, "crates"), join(dir, "Cargo.lock")])).toBe(3_000_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
