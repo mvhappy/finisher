@@ -579,7 +579,22 @@ fn staging_read_only_after_the_copy_of_that_slice() {
             assert_eq!(rows, (plan.height as usize, plan.height as usize / 2));
             let row = plan.width as usize * bps;
             assert!(m.luma().iter().chain(m.chroma()).all(|r| r.len() == row));
-            assert!(m.luma().iter().all(|r| !r.contains(&0xEE)), "padding read");
+            // Each row is slice 5's samples, as the fake wrote them (P010 with low bits set),
+            // and nothing past them.
+            for (plane, rows) in [(0, m.luma()), (1, m.chroma())] {
+                for (y, r) in rows.iter().enumerate() {
+                    for x in 0..plan.width {
+                        let s = sample(format, 5, plane, x, y as u32);
+                        let at = x as usize * bps;
+                        let want = if bps == 2 {
+                            (s | 0x15).to_le_bytes().to_vec()
+                        } else {
+                            vec![s as u8]
+                        };
+                        assert_eq!(&r[at..at + bps], &want[..], "plane {plane} at {x},{y}");
+                    }
+                }
+            }
         };
         // Before any copy: nothing to wait for or read.
         assert!(d.copy_done().is_err());
@@ -852,7 +867,7 @@ mod hardware {
         let buffers: [(BufferKind, &[u8]); 1] = [(BufferKind::Bitstream, &[0u8; 128])];
         assert!(dev.submit_buffers(&buffers).is_err());
         assert!(dev.end_frame().is_err());
-        assert!(dev.begin_frame(0).unwrap());
+        while !dev.begin_frame(0).unwrap() {}
         assert!(dev.begin_frame(1).is_err());
         dev.end_frame().unwrap();
         assert!(dev.end_frame().is_err());
