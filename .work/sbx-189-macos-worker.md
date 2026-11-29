@@ -9,7 +9,7 @@
 
 ## Next step
 - Stall: reproduced at load 35-55 with jobs.workers on the timeout: proxy540 dispatched, its confined worker alive but not through start-up in 120 s (dirhelper retries). Not starvation; goes with the Metal fix.
-- Metal: found: mach com.apple.bsd.dirhelper (confstr DARWIN_USER_CACHE_DIR) + rw $DARWIN_USER_CACHE_DIR/com.apple.metal + read its parent: 106 ms cold confined. No public env relocates the cache; no per-binary subfolder under com.apple.metal (two shared folders). Decision: archive (wgpu work) else row off. Warm scrub p95 (#810) not measured: host load 35-55.
+- Metal: found: mach com.apple.bsd.dirhelper (confstr DARWIN_USER_CACHE_DIR) + rw $DARWIN_USER_CACHE_DIR/com.apple.metal + read its parent: 106 ms cold confined. No public env relocates the cache; no per-binary subfolder under com.apple.metal (two shared folders). Decision (judge c13290): (d) tried and failed (read-only ~4x unconfined: Metal writes its index on use; also metalfe, gpuarchiver); (a) written as 7C plan Task 21; orch takes (b) to the owner. Warm scrub p95 (#810) not measured: host load 35-55.
 - Re-run #810 budgets at load < 2 once fixed (scrub p95 1.3-1.9 s with the row vs 46 ms).
 
 ## Blockers/questions
