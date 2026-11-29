@@ -85,7 +85,22 @@ impl Compositor {
         let out = Size::new(target.width(), target.height());
         let (skipped, _, mut f) = self.compose(gpu, plan, src, out, Start::OpaqueBlack)?;
         self.output(&mut f, target, stage);
-        gpu.queue().submit([f.enc.finish()]);
+        // A timed frame (`timing.rs`): bracketed by two timestamped passes; the frames done
+        // before it are resolved first.
+        let timed = self.timer.as_ref().and_then(|t| {
+            t.resolve(gpu.device(), gpu.queue());
+            Some((t, t.arm()?))
+        });
+        match timed {
+            Some((t, a)) => {
+                let [begin, end] = t.brackets(gpu.device(), &a, target);
+                gpu.queue().submit([begin, f.enc.finish(), end]);
+                t.submitted(gpu.queue(), a);
+            }
+            None => {
+                gpu.queue().submit([f.enc.finish()]);
+            }
+        }
         Ok(skipped)
     }
 
