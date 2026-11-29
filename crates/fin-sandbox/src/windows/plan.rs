@@ -225,6 +225,7 @@ mod tests {
             library_roots: vec![],
             session_dir: r.join("data").join("agents").join("s1"),
             cli_home: vec![],
+            secret_files: vec![],
             toolchains: vec![],
             server_data: r.join("data"),
             home: r.join("home"),

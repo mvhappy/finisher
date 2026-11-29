@@ -123,6 +123,7 @@ impl Tree {
             library_roots: vec![],
             session_dir: self.p("data/agents/s1"),
             cli_home: home.iter().map(|r| self.p(r)).collect(),
+            secret_files: vec![],
             toolchains: Tree::toolchains(),
             server_data: self.p("data"),
             home: self.p("home"),
@@ -651,4 +652,48 @@ fn every_toolchain_entry_is_canonical() {
         assert_eq!(std::fs::canonicalize(&p).unwrap(), p);
         assert!(Path::new(&p).is_absolute());
     }
+}
+
+/// A secret file the user's environment names (`secret_files`, `SOPS_AGE_KEY_FILE`; #189)
+/// inside the CLI's home, a write root of the CLI process: Landlock cannot deny inside a grant,
+/// so `enumerate` grants the home's other entries around it. It cannot be read, renamed,
+/// renamed away with its parent, hard-linked or read through a symlink from a sibling, while
+/// the rest of the home is the CLI's.
+#[test]
+fn a_secret_file_inside_the_cli_home_is_carved_out() {
+    let Some(_) = abi("a_secret_file_inside_the_cli_home_is_carved_out") else {
+        return;
+    };
+    let t = Tree::new();
+    std::fs::create_dir_all(t.p("home/.claude/age")).unwrap();
+    std::fs::write(t.p("home/.claude/age/keys.txt"), "AGE-SECRET-KEY-1").unwrap();
+    let LaunchRequest::Agent(mut i) = t.agent_cli(
+        Harness::ClaudeCode,
+        None,
+        &["home/.claude", "home/.claude.json"],
+    ) else {
+        unreachable!()
+    };
+    i.secret_files = vec![t.p("home/.claude/age/keys.txt")];
+    let cli = LaunchRequest::Agent(i);
+    let key = t.ps("home/.claude/age/keys.txt");
+    allowed(&cli, &["read", &t.ps("home/.claude/settings.json")]);
+    denied(&cli, &["read", &key]);
+    denied(&cli, &["rename", &key, &t.ps("home/.claude/age/moved")]);
+    denied(
+        &cli,
+        &[
+            "rename",
+            &t.ps("home/.claude/age"),
+            &t.ps("home/.claude/age2"),
+        ],
+    );
+    denied(&cli, &["link", &key, &t.ps("home/.claude/hard")]);
+    // A symlink from a sibling reaches the denied file, which stays denied.
+    std::os::unix::fs::symlink(t.p("home/.claude/age/keys.txt"), t.p("home/.claude/soft")).unwrap();
+    denied(&cli, &["read", &t.ps("home/.claude/soft")]);
+    assert_eq!(
+        std::fs::read_to_string(t.p("home/.claude/age/keys.txt")).unwrap(),
+        "AGE-SECRET-KEY-1"
+    );
 }
