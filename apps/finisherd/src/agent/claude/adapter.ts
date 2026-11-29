@@ -260,8 +260,10 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         if (!frames.send && box.shared === undefined) {
           return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "the session's shared folder is not known, so its frames cannot be withheld", { harness: "claudeCode", reason: "framesRuleUnwritable" }, "start the session again"));
         }
+        const cliTmp = box.cliTmp;
+        if (cliTmp === undefined) return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "the session's sandbox has no Claude Code temporary directory", { harness: "claudeCode", reason: "cliTmpUnusable" }, "start the session again"));
         const plan = yield* attempt(() =>
-          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(readDeny === undefined ? {} : { readDeny }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }), held: deps.heldRoots ?? heldFramesRoots(deps.sandbox.serverData) } }) }),
+          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, cliTmp, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(readDeny === undefined ? {} : { readDeny }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }), held: deps.heldRoots ?? heldFramesRoots(deps.sandbox.serverData) } }) }),
         );
         const usage: ClaudeUsage = new ClaudeUsage({
           baseline: offset,
@@ -369,7 +371,7 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // settings merged in (free); the notice tells the truth, and never refuses the session.
         if (sb.keys !== undefined) {
           // Finisher's own holes in its read denies are no loosening (#189).
-          const keys = readDeny === undefined || readDeny.allowRead.length === 0 ? sb.keys : { ...sb.keys, filesystem: { allowRead: readDeny.allowRead } };
+          const keys = readDeny === undefined || readDeny.allowRead.length === 0 ? sb.keys : { ...sb.keys, filesystem: { allowRead: readDeny.allowRead, ...(readDeny.allowWrite === undefined ? {} : { allowWrite: readDeny.allowWrite }) } };
           const dialog = parseSandboxDialog(yield* Effect.promise(() => i.ask({ subtype: "get_sandbox_dialog" }, deps.sandboxDialogTimeoutMs ?? DIALOG_TIMEOUT_MS)));
           const files = deps.claudeSettingsFiles?.() ?? settingsSources(os);
           const posture = dialog === undefined ? undefined : classifyPosture(dialog, keys, yield* Effect.promise(() => readSettingsSources(files)), readDeny?.rules ?? []);

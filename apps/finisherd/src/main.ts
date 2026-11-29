@@ -43,6 +43,7 @@ import { AgentJournal } from "./agent/journal.ts";
 import { SessionCredentials } from "./agent/credentials.ts";
 import { agentJobPolicy } from "./agent/job-policy.ts";
 import { BranchLineage } from "./agent/reach.ts";
+import { sweepCliTmp } from "./agent/cli-tmp.ts";
 import { sweepHostSandboxes } from "./agent/session-dirs.ts";
 import { layerFonts } from "./fonts.ts";
 import { Diagnostics, makeDiagnostics } from "./diagnostics.ts";
@@ -133,6 +134,8 @@ export const serve = ({
       yield* sweepAtStart(acl);
       // Host sandboxes (plan 7D Task 3b) a crash left: none is alive before anything listens.
       yield* Effect.promise(() => sweepHostSandboxes(serverData));
+      // Claude Code's CLI temporary directories outside server data (#189): this server's only.
+      yield* Effect.promise(() => sweepCliTmp(serverData));
       // The control store (5A Task 1) before any listener: the environment id, the audit log.
       // The id, and why it was just renewed (a copy, or moved): 5B's moved check reads it below.
       const identity = yield* Effect.try({ try: () => serverIdentity(serverData), catch: startFailure });

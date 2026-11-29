@@ -203,7 +203,9 @@ export function probeFlagsHash(os: NodeJS.Platform = process.platform, flags: Pr
   const root = os === "win32" ? "C:\\fin" : "/fin";
   const workspace = (os === "win32" ? win32 : posix).join(root, "workspace", "probe");
   const dirs = sessionDirs(root, "probe", os);
-  return flagsHashOf(probePlan("claude", dirs, os, "stdio", "00000000-0000-0000-0000-000000000000", flags, workspace, probeReadDeny(dirs, os, [root])), flags.helpers);
+  // The CLI temporary directory at a fixed place too (#189): the shape is hashed, not the host's path.
+  const cliTmp = (os === "win32" ? win32 : posix).join(root, "fin-cli", "probe");
+  return flagsHashOf(probePlan("claude", dirs, os, "stdio", "00000000-0000-0000-0000-000000000000", flags, workspace, probeReadDeny(dirs, os, [root], [], cliTmp), cliTmp), flags.helpers);
 }
 
 /** Server data of a host sandbox's directories: the agents root's parent. */
@@ -217,17 +219,21 @@ const dataOf = (dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform): stri
  * where the proof's canary lies; given and resolved at a run), the shell's holes its own
  * folders, given and (`resolvedHoles`, re-check 4) resolved, as a session's are (`read-deny.ts`).
  */
-export function probeReadDeny(dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, data: readonly string[] = [dataOf(dirs, os)], resolvedHoles: readonly string[] = []): ReadDenyPaths {
-  return { roots: [...new Set(data)], holes: [...new Set([dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git, ...resolvedHoles])] };
+export function probeReadDeny(dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, data: readonly string[] = [dataOf(dirs, os)], resolvedHoles: readonly string[] = [], cliTmp?: string): ReadDenyPaths {
+  const holes = [...new Set([dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git, ...resolvedHoles, ...(cliTmp === undefined ? [] : [cliTmp])])];
+  // Its CLI temporary directory's parent refused to the shell, its own written (#189), as a session's.
+  const tmp = cliTmp === undefined ? {} : { shellDeny: [(os === "win32" ? win32 : posix).dirname(cliTmp)], shellWrite: [cliTmp] };
+  return { roots: [...new Set(data)], holes, ...tmp };
 }
 
 // ---- the process ----
 
 /** The probe instance's plan: every CLI tool Finisher maps (`Bash` too), the canary, a cent of budget. */
-function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string, flags: ProbeFlags, workspace: string, readDeny: ReadDenyPaths): Omit<LaunchPlan, "dropped"> {
+function probePlan(binary: string, dirs: ReturnType<typeof sessionDirs>, os: NodeJS.Platform, path: "stdio" | "mcp", uuid: string, flags: ProbeFlags, workspace: string, readDeny: ReadDenyPaths, cliTmp: string): Omit<LaunchPlan, "dropped"> {
   const { tools } = cliTools([...CLI_TOOLS, "fin"]);
   return instancePlan({
     binary,
+    cliTmp,
     dirs,
     os,
     uuid,
@@ -399,7 +405,9 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
   const real = await realpath(data).catch(() => data);
   const given = [dirs.credential, dirs.settings, dirs.tmp, dirs.provider, dirs.git];
   const resolved = await Promise.all(given.map((h) => realpath(h).catch(() => h)));
-  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps, box.workspace, probeReadDeny(dirs, os, [data, real], resolved));
+  const cliTmp = box.cliTmp;
+  if (cliTmp === undefined) throw finError("PROVIDER_UNAVAILABLE", "the probe's sandbox has no CLI temporary directory", { harness: "claudeCode", reason: "cliTmpUnusable" });
+  const plan = probePlan(deps.binary, dirs, os, path, uuid, deps, box.workspace, probeReadDeny(dirs, os, [data, real], resolved, cliTmp), cliTmp);
   await writeLaunchFiles(plan, os);
   const child = await Effect.runPromise(
     Effect.result(box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }) })),

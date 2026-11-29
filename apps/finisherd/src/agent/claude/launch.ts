@@ -108,6 +108,8 @@ export interface LaunchContext {
   readonly framesWithheld?: FrameFolders;
   /** The CLI runs unconfined (#189): its `Read` deny rules and the shell's holes (`read-deny.ts` `claudeReadDeny`). */
   readonly readDeny?: ReadDeny;
+  /** Claude Code's CLI temporary directory (`cli-tmp.ts`, #189): `CLAUDE_CODE_TMPDIR`, outside server data. */
+  readonly cliTmp: string;
 }
 
 /** The CLI tools Finisher maps, in `--tools` order (Decision 2; `Bash` again since 7D Task 20, AM-13). */
@@ -177,7 +179,14 @@ const ClaudeSettings = Schema.Struct({
         }),
       ),
       // The shell's holes in the `Read` denies (#189): absolute paths, never a grant beyond them.
-      filesystem: Schema.optionalKey(Schema.Struct({ allowRead: Schema.Array(Schema.String.check(Schema.isMinLength(1))) })),
+      // and (#189) the CLI temporary directories' parent denied, the session's own written.
+      filesystem: Schema.optionalKey(
+        Schema.Struct({
+          allowRead: Schema.Array(Schema.String.check(Schema.isMinLength(1))),
+          denyRead: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
+          allowWrite: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMinLength(1)))),
+        }),
+      ),
     }),
   ),
   // Exactly `{}`: a settings `env` would reach the CLI's tools past the sandbox's environment.
@@ -264,11 +273,11 @@ export function cliTools(allow: readonly string[] | undefined): { tools: string[
  * choice, as in the plain CLI; background tasks stay off (no turn outside a run) and the
  * auto-updater too (the probed version is the one that runs).
  */
-export function launchEnv(tmp: string, os: NodeJS.Platform = process.platform, parent: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
+export function launchEnv(cliTmp: string, os: NodeJS.Platform = process.platform, parent: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
   // Windows: the Git Bash `finisherd` was told of reaches the CLI (`git-bash.ts`, AM-14).
   const gitBash = os === "win32" ? parent[GIT_BASH_ENV] : undefined;
   return {
-    CLAUDE_CODE_TMPDIR: tmp,
+    CLAUDE_CODE_TMPDIR: cliTmp,
     DISABLE_AUTOUPDATER: "1",
     CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
     ...(gitBash === undefined || gitBash === "" ? {} : { [GIT_BASH_ENV]: gitBash }),
@@ -334,6 +343,7 @@ export function launchPlan(s: Session, spec: SessionSpec, probe: ProbeResult, os
     ...(ctx.sandbox === undefined ? {} : { sandbox: ctx.sandbox }),
     ...(frames === undefined ? {} : { framesDeny: claudeFrameRules(frames, os) }),
     ...(ctx.readDeny === undefined ? {} : { readDeny: ctx.readDeny }),
+    cliTmp: ctx.cliTmp,
     probe,
     model: spec.model,
     system: frames === undefined ? spec.system : withFramesNote(spec.system),
@@ -370,6 +380,8 @@ export interface InstanceArgs {
   readonly framesDeny?: readonly string[];
   /** The read denies (#189, `read-deny.ts`): their rules, and the shell's holes where the sandbox keys are written. */
   readonly readDeny?: ReadDeny;
+  /** `CLAUDE_CODE_TMPDIR` (`cli-tmp.ts`, #189). */
+  readonly cliTmp: string;
 }
 
 /** The argv, files and environment of one instance (Decision 1's order). Throws `INTERNAL` for settings that fail their schema. */
@@ -380,7 +392,9 @@ export function instancePlan(a: InstanceArgs): Omit<LaunchPlan, "dropped"> {
   const deny = [...(a.framesDeny ?? []), ...(a.readDeny?.rules ?? [])];
   const holes = a.readDeny?.allowRead ?? [];
   // Written only with the sandbox keys; then a hole the sandbox could read as a glob refuses (re-check 5).
-  const sandbox = a.sandbox === undefined || holes.length === 0 || deny.length === 0 ? a.sandbox : { ...a.sandbox, filesystem: { allowRead: [...writableHoles(holes)] } };
+  const r = a.readDeny;
+  const lists = (k: "denyRead" | "allowWrite") => (r?.[k] === undefined ? {} : { [k]: [...writableHoles(r[k])] });
+  const sandbox = a.sandbox === undefined || holes.length === 0 || deny.length === 0 ? a.sandbox : { ...a.sandbox, filesystem: { allowRead: [...writableHoles(holes)], ...lists("denyRead"), ...lists("allowWrite") } };
   const files = [
     { path: at(SETTINGS_FILE), body: `${JSON.stringify(sessionSettings(tools, a.mode, sandbox, a.canary === true, deny.length === 0 ? undefined : deny), null, 2)}\n` },
     { path: at(MCP_FILE), body: `${JSON.stringify(mcpConfig(), null, 2)}\n` },
@@ -399,7 +413,7 @@ export function instancePlan(a: InstanceArgs): Omit<LaunchPlan, "dropped"> {
     ...(a.resume ? [`--resume=${a.uuid}`] : ["--session-id", a.uuid]),
     ...(a.budgetUsd === null ? [] : ["--max-budget-usd", a.budgetUsd]),
   ];
-  return { argv, files, env: launchEnv(a.dirs.tmp, a.os), tools, mcpTools, mode: a.mode, asked: a.mode === "auto" ? [] : tools };
+  return { argv, files, env: launchEnv(a.cliTmp, a.os), tools, mcpTools, mode: a.mode, asked: a.mode === "auto" ? [] : tools };
 }
 
 /**

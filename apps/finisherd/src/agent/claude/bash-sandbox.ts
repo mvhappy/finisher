@@ -63,7 +63,7 @@ export interface SandboxSettings {
     readonly allowedDomains?: readonly string[];
   };
   /** The holes in the instance's `Read` denies for its shell (`read-deny.ts`, #189): never in the probe's keys. */
-  readonly filesystem?: { readonly allowRead: readonly string[] };
+  readonly filesystem?: { readonly allowRead: readonly string[]; readonly denyRead?: readonly string[]; readonly allowWrite?: readonly string[] };
 }
 
 /** The proof's verdict (module docs, `bash-proof.ts`); `readable`: confined, but the canary under a `Read` deny was read (#189). */

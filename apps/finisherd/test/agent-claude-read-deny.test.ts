@@ -116,6 +116,18 @@ describe("the session's paths", () => {
     expect(sessionReadDenyPaths({ unconfined: guard })).toEqual({ roots: guard.roots, holes: guard.shell });
   });
 
+  test("cli_tmp (#189, judge 2026-11-29): its parent is no Read deny rule, but the shell's denyRead; its own folder a hole to read and write", () => {
+    const cliTmp = { parent: ["/t/fin-cli-ab"], own: ["/t/fin-cli-ab/S"] };
+    const guard = { roots: ["/srv/data", "/t/fin-cli-ab"], read: ["/t/fin-cli-ab/S"], write: ["/t/fin-cli-ab/S"], dirs: [], shell: ["/srv/data/agents/S/tmp", "/t/fin-cli-ab/S"], cliTmp };
+    const p = sessionReadDenyPaths({ unconfined: guard });
+    expect(p).toEqual({ roots: ["/srv/data"], holes: guard.shell, shellDeny: cliTmp.parent, shellWrite: cliTmp.own });
+    const d = claudeReadDeny(p, "linux");
+    expect(d.rules.some((r) => r.includes("fin-cli-ab"))).toBe(false);
+    expect(d.denyRead).toEqual(["/t/fin-cli-ab"]);
+    expect(d.allowWrite).toEqual(["/t/fin-cli-ab/S"]);
+    expect(d.allowRead).toContain("/t/fin-cli-ab/S");
+  });
+
   test("no_guard_refuses (review S4): an unconfined instance never starts without its denies", () => {
     for (const rule of [undefined, {}]) expect(caught(() => sessionReadDenyPaths(rule)).details).toMatchObject({ harness: "claudeCode", reason: "readDenyUnwritable" });
   });
@@ -127,7 +139,7 @@ describe("in the instance's settings", () => {
   const PROBE: ProbeResult = { version: "2.1.330", permissionPath: "stdio", tools: [], models: [], capabilities: [] };
   const TMP = `/Users/x/data/agents/${SID}/tmp`;
   const spec: SessionSpec = { sessionId: SID, projectId: "P1", model: "default", role: "editor", mode: "draft", system: "role", cwd: `/Users/x/P/workspace/${SID}`, env: { TMPDIR: TMP }, providerRef: null, tools: ["fin", "Read", "Bash"] };
-  const plan = (c: Partial<LaunchContext> = {}) => launchPlan(session, spec, PROBE, "darwin", { binary: "/opt/claude", remainingMoneyMicros: null, planSignIn: true, ...c });
+  const plan = (c: Partial<LaunchContext> = {}) => launchPlan(session, spec, PROBE, "darwin", { binary: "/opt/claude", remainingMoneyMicros: null, planSignIn: true, cliTmp: `/t/fin-cli-ab/${SID}`, ...c });
   const settings = (p: ReturnType<typeof plan>) => JSON.parse(p.files.find((f) => f.path.endsWith("claude.json"))!.body) as { permissions: { deny?: string[] }; sandbox?: { filesystem?: { allowRead: string[] } } };
   const deny = claudeReadDeny({ roots: ["/Users/x/data", "/Users/x/.ssh"], holes: [TMP, `/Users/x/data/agents/${SID}/credential.json`] }, "darwin");
   const keys = sandboxKeys("darwin", "/run/fin.sock")!;
@@ -136,6 +148,18 @@ describe("in the instance's settings", () => {
     const odd = claudeReadDeny({ roots: ["/Users/x/data"], holes: ["/Users/x/data/a[1]/tmp"] }, "darwin");
     expect(settings(plan({ readDeny: odd })).permissions.deny).toEqual(odd.rules);
     expect(caught(() => plan({ readDeny: odd, sandbox: keys })).details).toMatchObject({ reason: "readDenyUnwritable" });
+  });
+
+  test("cli_tmp_in_the_shell_settings (#189): denyRead its parent, allowWrite its own folder, with the keys only", () => {
+    const d = claudeReadDeny({ roots: ["/Users/x/data"], holes: ["/t/fin-cli-ab/S"], shellDeny: ["/t/fin-cli-ab"], shellWrite: ["/t/fin-cli-ab/S"] }, "darwin");
+    const s = settings(plan({ readDeny: d, sandbox: keys }));
+    expect(s.sandbox?.filesystem).toEqual({ allowRead: d.allowRead, denyRead: d.denyRead, allowWrite: d.allowWrite });
+    expect(checkSettings(s)).toEqual(s);
+    expect(settings(plan({ readDeny: d })).sandbox).toBeUndefined();
+  });
+
+  test("claude_code_tmpdir_is_the_cli_tmp (#189): not the session's TMPDIR", () => {
+    expect(plan({ cliTmp: "/t/fin-cli-ab/S" }).env.CLAUDE_CODE_TMPDIR).toBe("/t/fin-cli-ab/S");
   });
 
   test("rules_in_deny_holes_with_the_sandbox_keys", () => {

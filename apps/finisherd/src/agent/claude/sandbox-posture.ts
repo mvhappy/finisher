@@ -197,7 +197,8 @@ export function classifyPosture(d: SandboxDialog, keys: SandboxSettings, sources
     ...listed("sandbox.excludedCommands", d.excludedCommands),
     ...flag("sandbox.autoAllowBashIfSandboxed", d.autoAllow),
     ...flag("sandbox.allowUnsandboxedCommands", d.unsandboxedFallback),
-    ...listed("sandbox.filesystem.allowWrite", d.allowWrite),
+    // Finisher's own write hole, the session's CLI temporary directory (#189), is no loosening.
+    ...listed("sandbox.filesystem.allowWrite", d.allowWrite.filter((x) => !(keys.filesystem?.allowWrite ?? []).includes(x))),
     ...listed("sandbox.filesystem.allowRead", d.allowRead.filter((x) => !holes.has(x))),
     ...listed("sandbox.network.allowUnixSockets", d.unixSockets.filter((x) => !ours.has(x))),
     ...flag("sandbox.network.allowAllUnixSockets", d.allowAllUnixSockets),

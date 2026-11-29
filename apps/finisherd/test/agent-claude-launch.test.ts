@@ -39,6 +39,7 @@ import {
   writeLaunchFiles,
 } from "../src/agent/claude/launch.ts";
 import type { ProbeResult } from "../src/agent/claude/probe-types.ts";
+import { cliTmpOfTmpdir } from "../src/agent/cli-tmp.ts";
 import { probeFlagsHash } from "../src/agent/claude/probe.ts";
 import { instanceSandbox, parseSandboxStatus, sandboxKeys, sandboxNotice, unconfinedBash } from "../src/agent/claude/bash-sandbox.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
@@ -63,6 +64,8 @@ const TMP: Record<Os, string> = {
   darwin: `/Users/x/data/agents/${SID}/tmp`,
   win32: `C:\\data\\agents\\${SID}\\tmp`,
 };
+/** Claude Code's CLI temporary directory, outside server data (`cli-tmp.ts`, #189). */
+const CLI_TMP: Record<Os, string> = { linux: `/run/user/1000/fin-cli-ab/${SID}`, darwin: `/private/var/folders/T/fin-cli-ab/${SID}`, win32: `C:\\Temp\\fin-cli-ab\\${SID}` };
 const SETTINGS: Record<Os, string> = {
   linux: `/srv/data/agents/${SID}/settings`,
   darwin: `/Users/x/data/agents/${SID}/settings`,
@@ -91,6 +94,7 @@ const spec = (over: Partial<SessionSpec> = {}, os: Os = "linux"): SessionSpec =>
 });
 const ctx = (os: Os, over: Partial<LaunchContext> = {}): LaunchContext => ({
   binary: BIN[os],
+  cliTmp: CLI_TMP[os],
   remainingMoneyMicros: null,
   planSignIn: true,
   ...over,
@@ -376,11 +380,13 @@ describe("Claude Code launch plan", () => {
   });
 
   test("settings_paths_and_tmpdir_are_the_sandboxes", () => {
-    // The `settings/` paths and `CLAUDE_CODE_TMPDIR` come from the sandbox's own `TMPDIR`, so
-    // they cannot name another directory than the one the sandbox protects.
+    // The `settings/` paths come from the sandbox's own `TMPDIR`, so they cannot name another
+    // directory than the one the sandbox protects; `CLAUDE_CODE_TMPDIR` is the sandbox's CLI
+    // temporary directory outside server data (#189), never `TMPDIR`.
     for (const os of ["linux", "darwin", "win32"] as const) {
       const p = plan(os);
-      expect(p.env.CLAUDE_CODE_TMPDIR).toBe(TMP[os]);
+      expect(p.env.CLAUDE_CODE_TMPDIR).toBe(CLI_TMP[os]);
+      expect(p.env.CLAUDE_CODE_TMPDIR).not.toBe(TMP[os]);
       for (const f of p.files) expect(f.path.startsWith(SETTINGS[os] + sep(os))).toBe(true);
     }
     const other = "01JC8Z5Q3M4N6P7R8S9T0VWXY0";
@@ -510,11 +516,14 @@ describe("Claude Code launch plan", () => {
 
     test("env_passes_assert_session_env", () => {
       const { dirs, env } = sessionOf(ROOT.linux);
-      const p = launchPlan(session, spec({ env }), PROBE, "linux", ctx("linux"));
+      // The CLI temporary directory the sandbox derives from `TMPDIR` (#189): the check holds it to that.
+      const cliTmp = cliTmpOfTmpdir(env.TMPDIR, { platform: "linux" })!;
+      const p = launchPlan(session, spec({ env }), PROBE, "linux", ctx("linux", { cliTmp }));
       expect(Object.keys(p.env).sort()).toEqual(CLAUDE_CODE_ENV.filter((k) => k !== "CLAUDE_CODE_GIT_BASH_PATH").sort());
+      expect(() => assertSessionEnv({ ...env, ...p.env, CLAUDE_CODE_TMPDIR: dirs.tmp }, session, { extra: harnessExtra("claudeCode"), platform: "linux" })).toThrow(/a wrong value/);
       // Plan 7D Task 19: telemetry, auto memory and `CLAUDE.md` are the user's choice.
       expect(p.env).toEqual({
-        CLAUDE_CODE_TMPDIR: dirs.tmp,
+        CLAUDE_CODE_TMPDIR: cliTmp,
         DISABLE_AUTOUPDATER: "1",
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
       });
@@ -539,7 +548,7 @@ describe("Claude Code launch plan", () => {
       const win = plan("win32");
       if (prev !== undefined) process.env.CLAUDE_CODE_GIT_BASH_PATH = prev;
       expect(Object.keys(win.env).sort()).toEqual(CLAUDE_CODE_ENV.filter((k) => k !== "CLAUDE_CODE_GIT_BASH_PATH").sort());
-      expect(win.env.CLAUDE_CODE_TMPDIR).toBe(`C:\\data\\agents\\${SID}\\tmp`);
+      expect(win.env.CLAUDE_CODE_TMPDIR).toBe(CLI_TMP.win32);
       expect(win.env).not.toHaveProperty("CLAUDE_CODE_GIT_BASH_PATH");
       expect(win.env).not.toHaveProperty("CLAUDE_CODE_ENTRYPOINT");
     });

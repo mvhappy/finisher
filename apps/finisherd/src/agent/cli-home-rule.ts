@@ -365,6 +365,12 @@ export interface UnconfinedGuard {
    * Bash sandbox (`claude/read-deny.ts`, #189). Never a hole for the file tools.
    */
   readonly shell: readonly string[];
+  /**
+   * Claude Code's CLI temporary directory outside server data (`cli-tmp.ts`, #189), each spelling:
+   * its parent `fin-cli-<hash>/` (in `roots`, and the Bash sandbox's `denyRead`; never a `Read` deny
+   * rule, so cross-session protection there rests on this guard) and the session's own folder.
+   */
+  readonly cliTmp?: { readonly parent: readonly string[]; readonly own: readonly string[] };
 }
 
 /** The `cliHome` rule's paths for one instance (spec §7.4), each as written and as resolved. */

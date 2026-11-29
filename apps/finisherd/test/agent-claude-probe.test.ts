@@ -518,7 +518,7 @@ describe("the probe", () => {
   });
 
   test("flags_hash_covers_argv_settings_and_env", () => {
-    const plan = instancePlan({ binary: "claude", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], mode: "manual", probe: { permissionPath: "stdio" }, model: "default", system: "s", budgetUsd: "0.01", canary: true });
+    const plan = instancePlan({ binary: "claude", cliTmp: "/t/fin-cli-ab/host-0", dirs: hostDirs({ env: { TMPDIR: "/fin/agents/host-0/tmp" } }, "linux").dirs, os: "linux", uuid: UUID, resume: false, tools: ["Read"], mode: "manual", probe: { permissionPath: "stdio" }, model: "default", system: "s", budgetUsd: "0.01", canary: true });
     const h = flagsHashOf(plan);
     expect(flagsHashOf({ ...plan, env: Object.fromEntries(Object.entries(plan.env).reverse()) })).toBe(h); // order is not a change
     const [k, v] = Object.entries(plan.env)[0]!;
@@ -614,6 +614,7 @@ describe("the first-turn gate", () => {
       const { dirs } = hostDirs(box, process.platform);
       const plan = instancePlan({
         binary,
+        cliTmp: box.cliTmp!,
         dirs,
         os: process.platform,
         uuid: UUID,

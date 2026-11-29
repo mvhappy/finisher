@@ -151,6 +151,12 @@ describe("the session's own sandbox check (#296 Q3, Q6)", () => {
     expect(parseSandboxDialog({ ...DIALOG, restrictions: { ...DIALOG.restrictions, fs_allow_read: "x" } })).toBeUndefined();
   });
 
+  test("own_write_hole (#189): the session's CLI temporary directory in allowWrite is no loosening; another is", () => {
+    const keys = { ...KEYS, filesystem: { allowRead: ["/t/fin-cli-ab/S"], allowWrite: ["/t/fin-cli-ab/S"] } };
+    expect(classifyPosture(dialog({ r: { fs_allow_write: ["/t/fin-cli-ab/S"] } }), keys, []).loosened).toEqual([]);
+    expect(classifyPosture(dialog({ r: { fs_allow_write: ["/t/fin-cli-ab/S", "/x"] } }), keys, []).loosened).toEqual([{ setting: "sandbox.filesystem.allowWrite", values: ["/x"], from: ["your Claude settings"] }]);
+  });
+
   test("ignored_rules (review S2): the CLI's ignored glob patterns naming Finisher's own Read denies, in any form", () => {
     const rules = ["Read(//srv/d [(]x[)])", "Read(//srv/d [(]x[)]/**)", "Read(//home/u/.ssh/**)"];
     expect(classifyPosture(dialog({}), KEYS, [], rules).ignored).toEqual([]);

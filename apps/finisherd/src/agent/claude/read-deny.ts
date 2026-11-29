@@ -33,12 +33,18 @@ import { rulePathOf } from "../cli/rule-path.ts";
 export interface ReadDenyPaths {
   readonly roots: readonly string[];
   readonly holes: readonly string[];
+  /** Refused to the shell only (`sandbox.filesystem.denyRead`): the CLI temporary directories' parent (#189). */
+  readonly shellDeny?: readonly string[];
+  /** Written by the shell (`sandbox.filesystem.allowWrite`): the session's own CLI temporary directory. */
+  readonly shellWrite?: readonly string[];
 }
 
-/** The settings' parts: `permissions.deny` rules and `sandbox.filesystem.allowRead` holes. */
+/** The settings' parts: `permissions.deny` rules and the shell's `sandbox.filesystem` lists. */
 export interface ReadDeny {
   readonly rules: readonly string[];
   readonly allowRead: readonly string[];
+  readonly denyRead?: readonly string[];
+  readonly allowWrite?: readonly string[];
 }
 
 /** macOS's firm links: `/var`, `/tmp`, `/etc` are `/private/…`. */
@@ -95,7 +101,13 @@ export function claudeReadDeny(p: ReadDenyPaths, os: NodeJS.Platform): ReadDeny 
       rules.add(`Read(${r.path === "//" ? "//**" : `${r.path}/**`})`);
     }
   }
-  return { rules: [...rules], allowRead: [...new Set(p.holes.flatMap((h) => pathSpellings(h, os)))] };
+  const spelt = (ps: readonly string[]) => [...new Set(ps.flatMap((h) => pathSpellings(h, os)))];
+  return {
+    rules: [...rules],
+    allowRead: spelt(p.holes),
+    ...(p.shellDeny === undefined || p.shellDeny.length === 0 ? {} : { denyRead: spelt(p.shellDeny) }),
+    ...(p.shellWrite === undefined || p.shellWrite.length === 0 ? {} : { allowWrite: spelt(p.shellWrite) }),
+  };
 }
 
 /**
@@ -117,5 +129,12 @@ export function writableHoles(holes: readonly string[]): readonly string[] {
 export function sessionReadDenyPaths(rule: Pick<CliHomeRule, "unconfined"> | undefined): ReadDenyPaths {
   const g = rule?.unconfined;
   if (g === undefined) throw unwritable("the session's deny-read list is not known");
-  return { roots: g.roots, holes: g.shell };
+  // The CLI temporary directories' parent is the guard's root and the shell's denyRead, never a
+  // `Read` rule (#189, judge 2026-11-29): the session's own folder there stays readable to `Read`.
+  const parent = new Set(g.cliTmp?.parent ?? []);
+  return {
+    roots: g.roots.filter((r) => !parent.has(r)),
+    holes: g.shell,
+    ...(g.cliTmp === undefined ? {} : { shellDeny: g.cliTmp.parent, shellWrite: g.cliTmp.own }),
+  };
 }
