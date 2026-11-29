@@ -13,7 +13,7 @@ schemas and RULES, protocol constants, fin-errors `ingest` codes, scope `project
 - [ ] T5-T8 Batch B (#956-#959); T9-T11 Batch C (#960-#962); T12 Batch D (#963)
 
 ## Status
-- Task 1 implemented; full gates 60/60. Codex review running on worker2 (thread mcp:launch:90d059c8…).
+- Task 1 implemented; full gates 60/60. Codex review: FIX (device-only rule, hide ingest caps, record tagged begin answer in plan, tmp fixture path, placed-result checks). Fix child on worker1 (thread mcp:launch:8625068d…).
 
 ## Next step
 - Coordinator: review; decide the open points in the report (device-only rule, stub handlers vs capabilities); land with `--task 952`.
