@@ -134,14 +134,13 @@ pub struct LauncherProbe {
 ///   100 ms under the launcher (53.0 ms once it stopped walking a million descriptors).
 /// - `agent` on macOS (2026-11-28, #189), once O11's macOS lists let a confined session run the
 ///   user's toolchains (`data/macos/toolchain-{home,roots}.txt`): with it in `READY` on macOS 27
-///   (Apple M4, Seatbelt, `FIN_REQUIRE_SANDBOX=1`; last run after the re-check fixes),
-///   `cargo test -p fin-sandbox --features test-hooks` (161 passed, escape_common 6,
-///   escape_macos 21) and the e2e claude (manual and auto, both under the launcher), hooks and
-///   sandbox steps pass; finisherd's agent, hook, sandbox, Claude and Codex tests (183 files):
-///   4,195 passed, 154 skipped, 7 failed, each also failing without this branch's changes:
-///   `sandbox-login-path` 4 (#868), `agent-adopt-roots` (format 20 against 21), and two timeouts
-///   of this host's slow login shell (`agent-claude-permissions`' `control_cancel_withdraws_card`,
-///   `hooks-chain`'s `server_scoped_pre_command_for_an_agent_and_a_person`).
+///   (Apple M4, Seatbelt, `FIN_REQUIRE_SANDBOX=1`; last run on the re-check 3 head, host load
+///   33-51), `cargo test -p fin-sandbox --features test-hooks` (167 passed, escape_common 6,
+///   escape_macos 21) and the e2e claude (manual and auto, both under the launcher) and sandbox
+///   steps pass; finisherd's agent, hook, sandbox, Claude and Codex tests (183 files): 4,204
+///   passed, 154 skipped, 3 failed, none from the row: `agent-adopt-roots` (format 20 against
+///   21) and two detection timing bounds under that load (`agent-claude-detect`'s
+///   `garbled_version_is_protocol`, `agent-codex-detect`'s `failed_account_read_is_not_signed_in`).
 ///   `pnpm sandbox:suite`: agent 55 denied / 0 uncontrolled / 11 allowed / 25 skipped
 ///   (Linux-only) / 0 failed. Codex's own Seatbelt cannot nest in the profile, so its probe
 ///   answers `unavailable` there (AM-8's fallback), keyed by the sandbox mode.

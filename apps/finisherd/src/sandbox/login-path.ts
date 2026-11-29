@@ -34,7 +34,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
-import { basename, isAbsolute } from "node:path";
+import { basename, isAbsolute, posix } from "node:path";
 import type { AgentWarning } from "@finisher/contracts";
 
 /** How long the interactive login shell may take (startup files that fetch secrets take seconds). */
@@ -104,7 +104,10 @@ export async function resolveLoginEnv(opts: LoginPathOptions = {}): Promise<Logi
 /** `shell` with `flags` and `-c`, asked for its `PATH` (and `SOPS_AGE_KEY_FILE`) within `ms` (module docs). */
 function askShell(shell: string, flags: readonly string[], parent: NodeJS.ProcessEnv, ms: number, signal?: AbortSignal): Promise<LoginEnv | undefined> {
   const mark = `__FIN_LOGIN_PATH_${randomBytes(8).toString("hex")}__`;
-  const script = `printf '%s' '${mark}'; printenv PATH; printf '%s' '${mark}'; printenv SOPS_AGE_KEY_FILE; printf '%s' '${mark}'`;
+  // `PATH` through the shell's own expansion, never the external `printenv`, which a login `PATH`
+  // without `/usr/bin` cannot find on macOS (#868); the key file through `printenv`, which prints
+  // nothing when unset in every shell family (a builtin in tcsh).
+  const script = [`printf '%s' '${mark}'; printf '%s\\n' "$PATH"; printf '%s' '${mark}'`, ...SECRET_VARS.map((v) => `printenv ${v}; printf '%s' '${mark}'`)].join("; ");
   return new Promise<LoginEnv | undefined>((resolve) => {
     if (signal?.aborted === true) {
       resolve(undefined);
@@ -153,19 +156,51 @@ function askShell(shell: string, flags: readonly string[], parent: NodeJS.Proces
       text += s;
       if (text.length > MAX_OUTPUT) finish(undefined);
       // Every marker seen: the answer is in, whatever the shell still does.
-      else if (text.split(mark).length >= 4) finish(text);
+      else if (text.split(mark).length >= 3 + SECRET_VARS.length) finish(text);
     });
     child.on("error", () => finish(undefined));
     child.on("close", () => finish(text));
   });
 }
 
-/** The absolute file the second and third `mark`s of `out` hold (`SOPS_AGE_KEY_FILE`), if any. */
+/**
+ * The variables the login read prints after `PATH`, each naming a secret file the session's
+ * profile denies (#189): sops's age key and SSH key files, mise's own sops key setting, and
+ * `XDG_CONFIG_HOME` (sops's default `$XDG_CONFIG_HOME/sops/age/keys.txt`).
+ */
+export const SECRET_VARS = ["SOPS_AGE_KEY_FILE", "SOPS_AGE_SSH_PRIVATE_KEY_FILE", "MISE_SOPS_AGE_KEY_FILE", "XDG_CONFIG_HOME"] as const;
+
+/** The secret files `env` names (`SECRET_VARS`), normalised; `XDG_CONFIG_HOME` gives sops's default under it. */
+export function secretFilesOf(env: Readonly<Record<string, string | undefined>>): string[] {
+  const out = SECRET_VARS.map((v) => {
+    const value = env[v];
+    if (value === undefined) return undefined;
+    return secretFile(v === "XDG_CONFIG_HOME" ? `${value}/sops/age/keys.txt` : value);
+  });
+  return [...new Set(out.filter((f): f is string => f !== undefined))];
+}
+
+/** The secret files the marks of `out` hold after `PATH`, one per `SECRET_VARS` entry, normalised. */
 export function parseLoginFiles(out: string, mark: string): string[] {
   const parts = out.split(mark);
   if (parts.length < 4) return [];
-  const v = parts[2]!.replace(/\r?\n$/, "");
-  return v !== "" && isAbsolute(v) && !v.includes("\n") && !v.includes("\0") ? [v] : [];
+  const env: Record<string, string> = {};
+  SECRET_VARS.forEach((v, k) => {
+    const value = parts[2 + k]?.replace(/\r?\n$/, "");
+    if (value !== undefined && value !== "" && 2 + k < parts.length - 1) env[v] = value;
+  });
+  return secretFilesOf(env);
+}
+
+/**
+ * A secret file's path as fin-sandbox takes it (re-check 3 of #189: an unnormalised path refuses
+ * the whole policy): absolute, `//`, `.` and `..` folded, no trailing `/`, never `/` itself; else
+ * `undefined` (dropped).
+ */
+export function secretFile(v: string): string | undefined {
+  if (v === "" || !isAbsolute(v) || v.includes("\n") || v.includes("\0")) return undefined;
+  const n = posix.normalize(v).replace(/\/+$/, "");
+  return n === "" || n === "/" ? undefined : n;
 }
 
 /** The `PATH` between the first two `mark`s of `out`, its absolute entries only, or `undefined`. */
