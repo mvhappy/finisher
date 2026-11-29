@@ -96,8 +96,9 @@ nothing touched (no window moved over the player, no other app making sound), th
 the one to measure and not muted (system volume does not change the capture). Record the output
 device and the display's refresh rate.
 
-Each run keeps its raw data in `glass-runs/<time>-<shell>/` of the checkout's cache root (or
-`FIN_GLASS_OUT`): `capture.ndjson` (every frame's timestamps and region lumas, every audio
+Each run keeps its raw data in a folder of its own, `<time>-<shell>/`, under `glass-runs/` of the
+checkout's cache root, or under `FIN_GLASS_OUT` (a parent folder: back-to-back runs never
+overwrite each other): `capture.ndjson` (every frame's timestamps and region lumas, every audio
 buffer's), `audio.f32` (the mono output), `page.json` (the run windows, the scheduler's report,
 the Element Timing markers, the clock mapping) and `result.json`. The rows print and go to the
 test's JSON output as every row does (`budgets.ts` `record`). A kept folder is analysed again with

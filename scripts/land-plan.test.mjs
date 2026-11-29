@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
 import {
-  changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
+  changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, isDocs, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -442,4 +442,20 @@ test("land-check.sh runs no sccache: a server it started would live, and die, in
   });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /w=unset cw=unset cc=unset cxx=unset keep=clang\n/);
+});
+
+test("isDocs: nothing selected and only the quick steps; a missing field is code", () => {
+  const docs = { crates: [], packages: [], steps: [{ name: "golden-schema" }, { name: "gates" }], wasm: false, plugins: false, gateTests: false, rustChanged: false };
+  assert.equal(isDocs(docs), true);
+  assert.equal(isDocs({ ...docs, crates: ["fin-core"] }), false);
+  assert.equal(isDocs({ ...docs, steps: [...docs.steps, { name: "vitest" }] }), false);
+  assert.equal(isDocs({ ...docs, gateTests: true }), false);
+  const { rustChanged: _, ...partial } = docs;
+  assert.equal(isDocs(partial), false);
+});
+
+test("isDocs agrees with the planner on a docs-only and a code range", () => {
+  const p = (changed) => plan({ changed, crates: CRATES, packages: PACKAGES });
+  assert.equal(isDocs(p(["docs/guide.md"])), true);
+  assert.equal(isDocs(p(["crates/fin-core/src/lib.rs"])), false);
 });
