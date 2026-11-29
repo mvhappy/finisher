@@ -6,6 +6,7 @@
 import type { FinError } from "@finisher/contracts";
 import type { ValidationReport } from "@finisher/core-types";
 import { validateManifest } from "@finisher/fin-node";
+import { whatItIs } from "./provenance.ts";
 import { Effect } from "effect";
 import { attemptJson, finError, finErrorRaw } from "../errors.ts";
 import { storeDirOf } from "./host/program.ts";
@@ -36,7 +37,7 @@ export function refusalOf(report: ValidationReport): Problem | undefined {
 export function makeManifestCheck(serverData: string): ManifestCheck {
   return (row) =>
     Effect.gen(function* () {
-      const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(serverData, row), row.source));
+      const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(serverData, row), whatItIs.validateClass(row)));
       const first = refusalOf(report);
       if (first !== undefined) return yield* Effect.fail(finErrorRaw(first.code, first.message, { ...first.details, plugin: row.id }));
       // A code plugin's `models` enable when the model licence gate passes: validation above
@@ -53,7 +54,7 @@ export type CommandsOf = (row: CheckedRow) => Effect.Effect<ManifestCommand[], F
 export function makeCommandsOf(serverData: string): CommandsOf {
   return (row) =>
     Effect.gen(function* () {
-      const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(serverData, row), row.source));
+      const report = yield* attemptJson<ValidationReport>(() => validateManifest(storeDirOf(serverData, row), whatItIs.validateClass(row)));
       const first = refusalOf(report);
       if (first !== undefined || report.manifest == null) {
         return yield* Effect.fail(finErrorRaw(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? `${row.id}'s manifest does not validate`, { ...first?.details, plugin: row.id }));

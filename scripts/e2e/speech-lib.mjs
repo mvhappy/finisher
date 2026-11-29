@@ -50,13 +50,25 @@ export function compareTranscripts(a, b) {
 /**
  * The `editManifest` hook of a speech fork (see `fork-lib.mjs`): every analyzer's
  * `appliesTo.languages` becomes `languages`. The test hook (`FIN_TEST_SPEECH_LANGUAGES`) widens
- * only the bundled analyzer, so a fork states the same languages itself. Without languages (no
- * hook) there is nothing to edit: `undefined`.
+ * only the bundled analyzer, so a fork states the same languages itself, and drops a model that
+ * serves none of them. Without languages (no hook) there is nothing to edit: `undefined`.
  */
 export function widenLanguages(languages) {
   if (languages === undefined) return undefined;
   return (m) => {
     for (const a of m.contributes?.analyzers ?? []) a.appliesTo = { ...a.appliesTo, languages: [...languages] };
+    // A model serving none of them goes (8C Task 29: a model's languages lie within its
+    // analyzer's); one serving some keeps those (RFC 4647 ranges, either way round).
+    const range = (r, t) => t.toLowerCase() === r.toLowerCase() || t.toLowerCase().startsWith(`${r.toLowerCase()}-`);
+    const within = (l) => languages.some((x) => range(x, l) || range(l, x));
+    const gone = new Set();
+    for (const x of m.models ?? []) {
+      if (!Array.isArray(x.languages)) continue;
+      x.languages = x.languages.filter(within);
+      if (x.languages.length === 0) gone.add(x.id);
+    }
+    if (m.models !== undefined) m.models = m.models.filter((x) => !gone.has(x.id));
+    for (const a of m.contributes?.analyzers ?? []) if (a.models !== undefined) a.models = a.models.filter((id) => !gone.has(id));
   };
 }
 
