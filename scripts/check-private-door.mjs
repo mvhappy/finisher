@@ -23,6 +23,7 @@ import { report, rootArg, walk } from "./walk.mjs";
 import { generatedPaths } from "./regen.mjs";
 import { stripComments } from "./private-door/strip.mjs";
 import { bindingOf, fileFindings, importsOf, uses } from "./private-door/patterns.mjs";
+import { isPluginCode, repoRowTypes } from "./private-door/scope.mjs";
 
 export const SPEC = "docs/specs/2026-11-15-plugins-first-class-design.md";
 export const ALLOW = "scripts/private-door-allow.json";
@@ -35,8 +36,6 @@ const CLIENT_NEVER = new Set(["P5", "P6"]);
 const DEBT_CLOSER = /^\S+ Task \d+$/;
 
 export const isClient = (p) => CLIENT.some((r) => r.test(p));
-/** Plugin-row code, where a `source` member read is a plugin's (S1–S3). */
-export const isPluginCode = (p) => /(?:^|\/)(?:plugins|analysis)\//.test(p) || /(?:^|\/)plugins?[^/]*$/.test(p);
 const isRead = (p, generated) => !TEST.test(p) && !generated.has(p) && (CODE.test(p) || (p.endsWith(".json") && p.includes("/src/"))) && (isClient(p) || HOST.some((r) => r.test(p)));
 
 /** fc §2.3's row titles, in order (a `(**new**, …)` note dropped). */
@@ -81,12 +80,14 @@ export function findings(root, opts = {}) {
   // A merge in progress lists an unmerged path once per stage: each file is read once.
   const files = [...new Set(walk(root))];
   const ctx = { packages: packageNames(root, files), bundledIds: bundledIds(root) };
+  const rows = repoRowTypes(root, files);
   const read = files.filter((p) => isRead(p, generated)).map((path) => ({ path, lines: stripComments(readFileSync(join(root, path), "utf8")).split("\n") }));
   const out = [];
   const exported = new Set();
   const local = new Map();
   for (const f of read) {
-    const found = fileFindings(f.lines.join("\n"), { ...ctx, pluginCode: isPluginCode(f.path) });
+    const text = f.lines.join("\n");
+    const found = fileFindings(text, { ...ctx, pluginCode: isPluginCode(f.path, text, rows) });
     for (const x of found) {
       out.push({ path: f.path, ...x });
       const b = bindingOf(f.lines[x.line - 1]);

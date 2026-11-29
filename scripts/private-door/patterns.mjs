@@ -9,7 +9,7 @@
 //   name, and every bundled manifest's id in both spellings (`finisher/speech` too; an unscoped
 //   label such as `system/init` is not an id);
 // - P6 a `BUNDLED_PLUGINS` read;
-// - S1–S3, in plugin-row code only (`pluginCode`): a `source` member read that decides (compared,
+// - S1–S3, in plugin-row code only (`scope.mjs`, P0 Decided here 9): a `source` member read that decides (compared,
 //   tested, switched on, or used as an index; a copy into a field or an argument is not a read),
 //   destructuring `{ source }` or `{ bundled }`, `.includes(`/`.has(` on a source or a bundled
 //   collection;

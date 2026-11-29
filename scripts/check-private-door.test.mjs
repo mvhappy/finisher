@@ -57,6 +57,26 @@ test("source_member_read_refused", () => {
   assert.deepEqual(rules(out), ["1 S1", "2 S1", "3 S1", "4 S1"]);
 });
 
+const ROW_TYPES = 'export const PluginSourceSchema = Schema.Literals(["bundled", "registry", "dev"]);\nexport const InstalledRowSchema = Schema.Struct({\n  id: Schema.String,\n  source: PluginSourceSchema,\n});\nexport const PluginListSuccessSchema = Schema.Struct({\n  plugins: Schema.Array(InstalledRowSchema),\n});\n';
+
+test("row_passed_to_another_module_is_plugin_code", () => {
+  // A host file outside plugins/ that is handed a row and decides on its source is caught by
+  // the import rule: it imports a row type (derived from the contracts, here through a list
+  // result that holds rows) or anything from plugins/.
+  const out = run({
+    "packages/contracts/src/plugins.ts": ROW_TYPES,
+    "apps/finisherd/src/agent/a.ts": ['import type { PluginListSuccess } from "@finisher/contracts";', "if (row.source === other) go();"].join("\n"),
+    "apps/finisherd/src/agent/b.ts": ['import type { InstalledFull } from "../plugins/tables.ts";', "if (row.source === other) go();"].join("\n"),
+    "apps/finisherd/src/agent/c.ts": ['import type { FinError } from "@finisher/contracts";', "if (row.source === other) go();"].join("\n"),
+  });
+  assert.deepEqual(out.map((v) => v.split(": ").slice(0, 2).join(": ")), ["PRIVATE_DOOR apps/finisherd/src/agent/a.ts:2: S1", "PRIVATE_DOOR apps/finisherd/src/agent/b.ts:2: S1"]);
+});
+
+test("row_outside_plugin_code_caught_by_the_literal_backstop", () => {
+  const out = run({ "packages/contracts/src/plugins.ts": ROW_TYPES, [ELSEWHERE]: ['if (row.source === "dev") go();', "if (row.source === other) go();"].join("\n") });
+  assert.deepEqual(rules(out), ["1 P1"]);
+});
+
 test("source_destructuring_refused", () => {
   const out = run({ [HOST]: ["const { source } = row;", "const { id, bundled } = p;", "const { source: s } = row;", "const { kind } = row;"].join("\n") });
   assert.deepEqual(rules(out), ["1 S2", "2 S2", "3 S2"]);
