@@ -20451,8 +20451,14 @@
     "PluginCommandRunResult": {
       "additionalProperties": false,
       "properties": {
+        "bytes": {
+          "description": "The size in bytes of the `truncated` data's scrubbed JSON.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "data": {
-          "description": "A data command's value as the plugin returned it."
+          "description": "A data command's value: as the plugin returned it to a person; path-scrubbed for an agent\ncaller (`agent`, `mcp`, or any caller from an agent's process; spec fc §6.3 M2), and absent\nwhen it was larger than the inline limit (16 KiB of scrubbed JSON), `spilled` or\n`truncated` then standing for it (M3)."
         },
         "deprecated": {
           "allOf": [
@@ -20484,6 +20490,18 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "spilled": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SpilledData"
+            }
+          ],
+          "description": "An agent caller's scrubbed `data` over the inline limit, written to its session's\nworkspace (M3): the file, relative to the workspace, and its size."
+        },
+        "truncated": {
+          "description": "An agent caller's scrubbed `data` over the inline limit with no session workspace to\nspill it to (an MCP client, a credential with no session) or a full one: always `true`,\n`bytes` its size.",
+          "type": "boolean"
         },
         "txId": {
           "description": "The committed transaction's id (accepted, rebased).",
@@ -26466,6 +26484,27 @@
       "required": [
         "asset",
         "time"
+      ],
+      "type": "object"
+    },
+    "SpilledData": {
+      "additionalProperties": false,
+      "description": "`data` spilled to the caller's session workspace (spec fc §6.3 M3, 8J Task 3).",
+      "properties": {
+        "bytes": {
+          "description": "Its size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The file, relative to the session's workspace (`plugin-data/<command>-<job>.json`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "bytes"
       ],
       "type": "object"
     },

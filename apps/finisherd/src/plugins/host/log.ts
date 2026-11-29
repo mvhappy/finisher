@@ -24,7 +24,7 @@ export type ServerLogLevel = "debug" | "info" | "warning" | "error";
 export type ServerLog = (level: ServerLogLevel, message: string) => void;
 
 /** C0, DEL, C1, line and paragraph separators and bidi controls. */
-const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
+export const CONTROL_CHARS = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
 
 /**
  * Folders resolved before, by folder: a folder is resolved once while it stays a root, so a hung
@@ -176,7 +176,7 @@ export function scrubLogText(text: string, max = LOG_MESSAGE_BYTES): string {
   // At most `max` UTF-16 units go through the scrub (a UTF-8 byte is at least one of them).
   const truncated = text.length > max * 2;
   refresh();
-  const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "), stripLogRoots);
+  const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL_CHARS, " "), stripLogRoots);
   const size = Buffer.byteLength(flat);
   if (!truncated && size <= max) return flat;
   if (size <= max - 3) return `${flat}…`;

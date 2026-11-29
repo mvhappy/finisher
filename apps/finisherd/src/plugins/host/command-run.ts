@@ -10,7 +10,8 @@
 //    rights, runs on the key's warm process; the run is cancelled at the command's own
 //    timeout (`PLUGIN_TIMEOUT`; counted from the submit, so time queued for a process counts)
 //    or when the caller goes away;
-// 4. `CommandOut::Data` is answered as is; `CommandOut::Tx` (only from a command whose manifest
+// 4. `CommandOut::Data` is answered as is to a person and scrubbed for an agent caller, spilled
+//    to its session's workspace when large (`command-data.ts`, 8J Task 3); `CommandOut::Tx` (only from a command whose manifest
 //    says `writes`, and only with the `project:write` grant) is built as `Tx {baseRev, via,
 //    author: the invoker}`, checked by fin-core against the held snapshot
 //    (`PLUGIN_TX_INVALID {problems}`), then committed through the chain's `tx.commit` as the
@@ -34,7 +35,7 @@
 // payload's `seenGeneration`, the generation it was read at (#690), else at the pinned
 // snapshot's (`HostCommit.seenGeneration`), so a rewind between the reader's read and the pin
 // is the store's `HISTORY_REWOUND`, never a judgment over history it did not read.
-import { type ErrorDetails, FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
+import { actsForAgent, type ErrorDetails, FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
 import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
@@ -48,6 +49,7 @@ import type { Generation } from "../../agent/read-cursors.ts";
 import type { HostCommit } from "./commit-channel.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
+import { type CommandDataDeps, type DataCaller, dataCtx, forCaller } from "./command-data.ts";
 import { scrubLogText } from "./log.ts";
 import { checkBranch, type ReachDeps } from "./reach.ts";
 import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
@@ -113,6 +115,8 @@ export interface CommandRunDeps {
   readonly seenOf?: (p: Principal, projectId: string, branch: string) => HostCommit["seen"];
   readonly onRun?: (e: CommandRunEvent) => void;
   readonly clock?: () => number;
+  /** What an agent caller's `data` is scrubbed with and spilled to (`command-data.ts`). */
+  readonly data?: CommandDataDeps;
 }
 
 export function commandTimeout(entry: CommandEntry): FinError {
@@ -155,7 +159,7 @@ export function makeCommandRun(d: CommandRunDeps) {
    * cancelled unless it ended: at the command's timeout (`PLUGIN_TIMEOUT`), on any failure of
    * the wait, and when the caller goes away (an interrupt, even right after the submit).
    */
-  const runJob = (principal: Principal, entry: CommandEntry, params: CommandRun, rights: JobRights): Effect.Effect<unknown, FinError> =>
+  const runJob = (principal: Principal, entry: CommandEntry, params: CommandRun, rights: JobRights): Effect.Effect<{ readonly job: string; readonly out: unknown }, FinError> =>
     Effect.acquireUseRelease(
       d.engine.submit(
         { kind: principal.kind as JobView["owner"]["kind"], id: principal.id },
@@ -168,14 +172,15 @@ export function makeCommandRun(d: CommandRunDeps) {
             .pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => Effect.fail(commandTimeout(entry))));
           const done = ended[0];
           if (done === undefined) return yield* Effect.fail(finError("INTERNAL", "the command's job vanished", { job: job.id }));
-          if (done.state === "succeeded") return done.result;
+          if (done.state === "succeeded") return { job: job.id, out: done.result as unknown };
           if (done.error !== undefined) return yield* Effect.fail(asError(done.error, principalClass(principal) === "person"));
           return yield* Effect.fail(finError("JOB_CANCELLED", `${entry.info.name} was cancelled`, { name: entry.info.name, job: job.id }));
         }),
       (job, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(d.engine.cancel(job.id))),
     );
 
-  const run = (principal: Principal, req: PluginCommandRunRequest): Effect.Effect<PluginCommandRunResult, FinError> => {
+  /** `caller`: who asks (`callerOf`); without it, an `agent` or `mcp` principal is an agent caller. */
+  const run = (principal: Principal, req: PluginCommandRunRequest, caller: DataCaller = { agent: actsForAgent(principal), ...(principal.kind === "agent" ? { session: principal.id } : {}) }): Effect.Effect<PluginCommandRunResult, FinError> => {
     const started = clock();
     const dryRun = req.dryRun === true;
     let entry: CommandEntry | undefined;
@@ -213,7 +218,7 @@ export function makeCommandRun(d: CommandRunDeps) {
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
         (held) => Effect.gen(function* () {
           const params: CommandRun = { command: e.info.command, args, project: req.projectId, branch, rev: pin.rev, snapshot: held.id };
-          const out = yield* runJob(principal, e, params, rights);
+          const { job, out } = yield* runJob(principal, e, params, rights);
           // A read-only command's transaction is refused before fin-core applies anything.
           if (!e.info.writes && (out as { kind?: unknown } | null)?.kind === "tx") return yield* Effect.fail(readOnly(e.info.name));
           const via = { plugin: e.info.plugin, command: e.info.command };
@@ -222,7 +227,11 @@ export function makeCommandRun(d: CommandRunDeps) {
             if ("protocol" in checkedOut) return yield* Effect.fail(finError("PLUGIN_PROTOCOL", `${e.info.name} returned something that is not a command result: ${checkedOut.protocol}`, { name: e.info.name, error: checkedOut.protocol }));
             return yield* Effect.fail(txInvalid(e.info.name, [checkedOut.invalid]));
           }
-          if (checkedOut.kind === "data") return { outcome: "data", data: checkedOut.value as PluginCommandRunResult["data"] & {} } satisfies PluginCommandRunResult;
+          if (checkedOut.kind === "data") {
+            const shown = yield* forCaller(caller.agent, checkedOut.value, dataCtx(d.data ?? {}, caller, req.projectId, `${e.info.command}-${job}`));
+            const answer: PluginCommandRunResult = "data" in shown ? { outcome: "data", data: shown.data as PluginCommandRunResult["data"] & {} } : "spilled" in shown ? { outcome: "data", spilled: shown.spilled } : { outcome: "data", truncated: true, bytes: shown.bytes };
+            return answer;
+          }
           const denied = requirePermission(rights, "project:write");
           if (denied !== undefined) return yield* Effect.fail(denied);
           const ops = checkedOut.tx.ops;
