@@ -73,8 +73,10 @@ The detectors are the same on every host:
 1. builds the capture tool (`GlassCapture.swift`, with `swiftc`, into the checkout's part of the
    cache root, `glass/`), checks Playwright's headed Chromium is installed, and runs the tool's `check`: Screen Recording access for the process that runs it,
    the session unlocked and on the console, the display awake. Any of them missing stops the run here;
-2. builds what the harness needs when it is missing: fin-node (cargo, release, minutes when cold),
-   the wasm and the preview. `--prepare` does steps 1–2 only, so they can run before the session;
+2. rebuilds fin-node (cargo, release, minutes when cold) and the wasm unless its stamp
+   (in the cache root's `glass/stamps/`) names this tree: the commit, the uncommitted changes and
+   the untracked files, as the Rust builds read inputs outside `crates/` too; then the preview.
+   `--prepare` does steps 1–2 only, so they can run before the session;
 3. runs `../specs/glass.spec.ts` with `FIN_GLASS=1 FIN_STRICT_TIMING=1`: a harness server, the
    flash/beep project, the real player on a 640 × 360 canvas in a visible window brought to the
    front, its own window size and scale (no emulated viewport), the tool's clock checked against
