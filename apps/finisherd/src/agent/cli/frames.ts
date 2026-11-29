@@ -15,14 +15,9 @@
 //   rules to its other file-reading tools (`Glob`, `Grep`). Claude Code 2.1.332 also merges
 //   `Read` deny rules into its own Bash sandbox's `denyRead` (its settings schema says so); on
 //   Linux it says glob rules "may be ignored" there, so the shell is not counted on. Paths are
-//   written as the CLI matches them: `//` and the absolute path; on Windows `//c/…` (its
-//   normalisation: drive letter in lower case, forward slashes). `(`, `)` and `[` are written as
-//   one-character classes (`[(]` is the CLI's own hint for a parenthesis); `*` and `?` stay bare,
-//   since its glob translator reads them as wildcards even inside a class: they over-match, which
-//   a deny may (checked against the translator and matcher of the 2.1.332 binary). A path the
-//   rules cannot spell (relative, `.`/`..`, a control character, a POSIX backslash, a Windows UNC
-//   path, whose matching form is not known: the CLI's cwd is the resolved one, so a drive-letter
-//   rule alone would leave its relative reads open) refuses the instance: fail closed.
+//   written as the CLI matches them (`rule-path.ts`); a path the rules cannot spell (the CLI's cwd
+//   is the resolved one, so a drive-letter rule alone would leave its relative reads open)
+//   refuses the instance: fail closed.
 // - **Codex**: `view_image` is `--disable`d whatever the pin's row says (`codex/launch.ts`), and
 //   the instance check reads it back off.
 // - **Best effort** (owner decision 2026-11-26): enforced only for the built-in agent; an OS
@@ -36,6 +31,7 @@
 import { posix, win32 } from "node:path";
 import { finError } from "../../errors.ts";
 import { FRAMES_WITHHELD_WHY } from "../builtin/tool-images.ts";
+import { rulePathOf } from "./rule-path.ts";
 
 /** What a CLI session whose frames are withheld is told, after its role prompt. */
 export const FRAMES_CLI_NOTE = `No rendered frame is shown to you in this session: ${FRAMES_WITHHELD_WHY} Reading frame images (fin look's PNGs) is turned off; do not open them another way (the shell included).`;
@@ -54,26 +50,11 @@ const unwritable = (why: string) =>
     "move the project to a local folder (on Windows, a drive that is not a network share; elsewhere, a path with no backslash or control character), or let frames reach the provider for this project (agents.frames.projects)",
   );
 
-/** `(`, `)` and `[` as literals; `*` and `?` stay wildcards (module docs). */
-const literal = (s: string): string => s.replace(/[()[]/g, (c) => `[${c}]`);
-
-/** `dir` (absolute) as the rule's path: `//` and its absolute path, the CLI's form. Throws `unwritable`. */
+/** `dir` (absolute) as the rule's path (`rule-path.ts`). Throws `unwritable`. */
 function rulePath(dir: string, os: NodeJS.Platform): string {
-  if (/\p{Cc}/u.test(dir)) throw unwritable("a control character in its path");
-  let segs: string[];
-  if (os === "win32") {
-    if (/^[\\/]{2}/.test(dir)) throw unwritable("a network (UNC) path");
-    const m = /^([A-Za-z]):[\\/](.*)$/.exec(dir);
-    if (m === null) throw unwritable("not an absolute path");
-    segs = [m[1]!.toLowerCase(), ...m[2]!.split(/[\\/]+/)];
-  } else {
-    if (!posix.isAbsolute(dir)) throw unwritable("not an absolute path");
-    if (dir.includes("\\")) throw unwritable("a backslash in its path");
-    segs = dir.split("/");
-  }
-  segs = segs.filter((s) => s !== "");
-  if (segs.some((s) => s === "." || s === "..")) throw unwritable("a . or .. in its path");
-  return `//${segs.map(literal).join("/")}`;
+  const r = rulePathOf(dir, os);
+  if ("why" in r) throw unwritable(r.why);
+  return r.path;
 }
 
 /** The folders a session's frame rules cover: its session workspace's spellings and the resolved `shared/`. */
