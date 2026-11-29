@@ -3,8 +3,9 @@
 // `assets/<stem>-<blake3:16>.<ext>` (by content, write-once, read-only) from a confined, bounded,
 // hashed staging copy that is what gets probed and checked; the original is never changed. A file
 // the user owns (the project folder outside `workspace/`, a library root) is linked where it lies.
-// The limits (2 GiB a media file or image, 16 MiB an SVG or Lottie template, fin-probe's type
-// allow-list) are checked before anything probes or copies the file. A commit naming a workspace
+// The limits (a placed copy: 2 GiB a media file or image; a linked file: none for those (#869);
+// 16 MiB an SVG or Lottie template either way; fin-probe's type allow-list) are checked before
+// anything probes or copies the file. A commit naming a workspace
 // file as an asset's path is refused (`PATH_NOT_ALLOWED {reason: workspaceAsset}`); a commit
 // naming a placement sets its `committedAt`.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
@@ -319,15 +320,16 @@ describe("linking a file the user owns", () => {
 
 describe("limits", () => {
   test("limits_before_probe", async () => {
-    const big = join(projectDir, "media", "big.mp4");
+    // #869: a placed copy (a workspace file copied into `assets/`) keeps the 2 GiB media and
+    // image limit; a linked file is never copied, so only an SVG's or Lottie template's applies.
     mkdirSync(join(projectDir, "media"), { recursive: true });
-    sparse(big, Buffer.from("00000018667479706973666f", "hex"), 2 * 2 ** 30 + 1);
     sparse(ws("s1", "big.mp4"), Buffer.from("00000018667479706973666f", "hex"), 2 * 2 ** 30 + 1);
+    sparse(ws("s1", "big.png"), png(8, 8), 2 * 2 ** 30 + 1);
     sparse(join(projectDir, "media", "big.svg"), svg(""), 16 * MIB + 1);
     sparse(ws("s1", "big.svg"), svg(""), 16 * MIB + 1);
     for (const [path, kind, max] of [
-      [big, "media", 2 * 2 ** 30],
       [ws("s1", "big.mp4"), "media", 2 * 2 ** 30],
+      [ws("s1", "big.png"), "image", 2 * 2 ** 30],
       [join(projectDir, "media", "big.svg"), "svg", 16 * MIB],
       [ws("s1", "big.svg"), "svg", 16 * MIB],
     ] as const) {
@@ -341,6 +343,19 @@ describe("limits", () => {
     // (the counting check here is a stand-in that dies: only that it was reached matters).
     await expect(run(ws("s1", "edge.svg"))).rejects.toThrow("no svg worker here");
     expect(checked).toBe(1);
+  });
+
+  test("linked_media_and_images_have_no_size_limit", async () => {
+    // Past 2 GiB, 2^32 and 4 GiB: linked where they lie, probed, nothing copied (#869).
+    mkdirSync(join(projectDir, "media"), { recursive: true });
+    for (const size of [2 * 2 ** 30 + 1, 2 ** 32 + 1, 5 * 2 ** 30]) {
+      const path = join(projectDir, "media", `big-${size}.png`);
+      sparse(path, png(8, 8), size);
+      const a = await run(path);
+      expect([a.kind, a.size, a.image, a.placed], path).toEqual(["image", size, { width: 8, height: 8 }, undefined]);
+    }
+    expect(probes).toHaveLength(3);
+    expect([assets(), staging()]).toEqual([[], []]);
   });
 
   test("type_not_allowed", async () => {
