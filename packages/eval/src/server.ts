@@ -183,14 +183,14 @@ export function armNoChildren(dataDir: string): void {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
   // Windows cannot rename over a file another process holds open (the server reading it at a
-  // decision, an indexer, antivirus: `EPERM`/`EACCES`/`EBUSY`, #861); a brief hold is waited out.
+  // decision, an indexer, antivirus: `EPERM`/`EACCES`/`EBUSY`, #861); a hold of up to 2 s is waited out.
   for (let i = 0; ; i++) {
     try {
       renameSync(tmp, file);
       return;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
-      if (process.platform !== "win32" || i >= HELD_TRIES || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) {
+      if (process.platform !== "win32" || i >= 80 || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) {
         rmSync(tmp, { force: true });
         throw e;
       }
@@ -198,9 +198,6 @@ export function armNoChildren(dataDir: string): void {
     }
   }
 }
-
-/** How often `armNoChildren` tries a rename Windows refuses, 25 ms apart (2 s in all). */
-const HELD_TRIES = 80;
 
 /** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */
 export type AgentCli = "claudeCode" | "codex";
