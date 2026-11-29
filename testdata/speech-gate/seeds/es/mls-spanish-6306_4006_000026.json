@@ -1,0 +1,32 @@
+{
+  "clip": "mls-spanish-6306_4006_000026",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"las","startMs":540,"endMs":860},
+    {"text":"aguas","startMs":860,"endMs":1250},
+    {"text":"se","startMs":1250,"endMs":1390},
+    {"text":"enturbiaron","startMs":1390,"endMs":2390},
+    {"text":"y","startMs":2950,"endMs":3120},
+    {"text":"la","startMs":3120,"endMs":3240},
+    {"text":"barca","startMs":3240,"endMs":3620},
+    {"text":"se","startMs":3620,"endMs":3800},
+    {"text":"conmovió","startMs":3800,"endMs":4580},
+    {"text":"como","startMs":5160,"endMs":5440},
+    {"text":"si","startMs":5440,"endMs":5760},
+    {"text":"alguien","startMs":5760,"endMs":6200},
+    {"text":"con","startMs":6200,"endMs":6450},
+    {"text":"fuerza","startMs":6450,"endMs":6910},
+    {"text":"colosal","startMs":6910,"endMs":7640},
+    {"text":"tirase","startMs":8150,"endMs":8720},
+    {"text":"de","startMs":8720,"endMs":9000},
+    {"text":"ella","startMs":9000,"endMs":9380},
+    {"text":"deteniéndola","startMs":9720,"endMs":10700},
+    {"text":"en","startMs":10700,"endMs":10820},
+    {"text":"su","startMs":10820,"endMs":10980},
+    {"text":"marcha","startMs":10980,"endMs":11610},
+    {"text":"e","startMs":11890,"endMs":11980},
+    {"text":"intentándola","startMs":11980,"endMs":13100},
+    {"text":"hacerla","startMs":13100,"endMs":13620},
+    {"text":"zozobrar","startMs":13620,"endMs":14320}
+  ]
+}

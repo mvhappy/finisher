@@ -4,6 +4,9 @@
 //! decoded frames as planes (`setFrame`: `VideoFrame.copyTo`'s I420 or NV12, ingested by the YUV
 //! path native uses).
 //!
+//! A caption layer's picture is drawn here (#860): the block raster and its word quads, from the
+//! fonts and the frame's requests the compositor was given ([`crate::core::captions`]).
+//!
 //! A layer's picture is the one set under its key ([`checks::picture_key`]: `item@local`, an
 //! image's item), else under its asset (Task 8's `setPicture` by asset); a layer with neither is
 //! skipped as `LAYER_UNAVAILABLE {reason: notYet, asset}`. `removePicture` forgets one key, so a
@@ -18,10 +21,11 @@ use fin_compositor::wgpu;
 use fin_compositor::{
     LayerIssue, Picture, PictureProvider, RgbaColour, RgbaPicture, SourceFrame, TexturePicture,
 };
-use fin_core::Rational;
-use fin_core::eval::Layer;
+use fin_core::eval::{ItemKind, Layer};
+use fin_core::{Rational, Resolution};
 use fin_media::{ColourTags, PixelFormat, Rotation, Size};
 
+use crate::core::captions::Captions;
 use crate::core::compositor::{self as checks, Plane};
 
 /// Spare external-copy textures kept for reuse.
@@ -53,11 +57,12 @@ pub(super) enum Held {
     },
 }
 
-/// The pictures set, by key, and the spare external-copy textures.
+/// The pictures set, by key, the spare external-copy textures and the caption pictures.
 #[derive(Default)]
 pub(super) struct Pictures {
     held: BTreeMap<String, Held>,
     spare: Vec<wgpu::Texture>,
+    pub(super) captions: Captions,
 }
 
 /// `COPY_DST | RENDER_ATTACHMENT | TEXTURE_BINDING`: what `copyExternalImageToTexture`'s
@@ -143,6 +148,9 @@ impl Pictures {
 
 impl PictureProvider for Pictures {
     fn picture(&mut self, l: &Layer) -> Result<Picture<'_>, LayerIssue> {
+        if l.kind == ItemKind::Caption {
+            return self.captions.picture(l);
+        }
         let asset = l.source.as_ref().map(|s| s.asset.as_str()).unwrap_or("");
         let key = checks::picture_key(l);
         let Some(held) = self.held.get(&key).or_else(|| self.held.get(asset)) else {
@@ -192,5 +200,13 @@ impl PictureProvider for Pictures {
                 })
             }
         })
+    }
+
+    fn quad(&mut self, l: &Layer, index: usize) -> Option<Picture<'_>> {
+        self.captions.quad(l, index)
+    }
+
+    fn nest(&mut self, frame: Resolution, out: Size) {
+        self.captions.nest(frame, out);
     }
 }

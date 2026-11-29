@@ -8,6 +8,7 @@ import { expect } from "vitest";
 import { analysesOver } from "../../src/analysis/api.ts";
 import { type AnalyzerRow, setAnalyzerSource } from "../../src/analysis/choose.ts";
 import { makeMaking } from "../../src/analysis/making.ts";
+import type { ModelChoiceView } from "../../src/analysis/model-choice.ts";
 import type { MakingModels } from "../../src/analysis/models.ts";
 import type { ReachAsk } from "../../src/analysis/reach.ts";
 import { analysisHandlers } from "../../src/analysis/rpc.ts";
@@ -26,7 +27,7 @@ export const FP = `fp2:${"1".repeat(64)}`;
 /** The probe's analyzer, with params that drive the probe and defaults that write the transcript. */
 export const RUN_ANALYZER = {
   ...ANALYZER,
-  params: { type: "object", additionalProperties: false, properties: { n: { type: "integer" }, probe: { type: "object", additionalProperties: false, properties: { text: { type: "string" }, blake3: { type: "string" }, sleepMs: { type: "integer" }, calls: { type: "array", items: { type: "object", additionalProperties: false, properties: { method: { type: "string" }, params: { type: "object", additionalProperties: false, properties: { fingerprint: { type: "string" }, rate: { type: "integer" }, channels: { type: "integer" } } } } } } } } } },
+  params: { type: "object", additionalProperties: false, properties: { n: { type: "integer" }, probe: { type: "object", additionalProperties: false, properties: { text: { type: "string" }, blake3: { type: "string" }, sleepMs: { type: "integer" }, release: { type: "string" }, calls: { type: "array", items: { type: "object", additionalProperties: false, properties: { method: { type: "string" }, params: { type: "object", additionalProperties: false, properties: { fingerprint: { type: "string" }, rate: { type: "integer" }, channels: { type: "integer" } } } } } } } } } },
   defaults: { n: 1, probe: writes() },
 };
 
@@ -41,7 +42,11 @@ const project = (assets: Record<string, unknown>) => ({ assets, timelines: [{ tr
 
 export interface Opts {
   readonly models?: boolean;
-  readonly need?: () => { readonly state: "ready" } | MakingModels;
+  readonly need?: (plugin: string, ids: ReadonlyArray<string>) => { readonly state: "ready" } | MakingModels;
+  /** The model choice (8C Task 29; default: every model chosen and ready). */
+  readonly choice?: ModelChoiceView;
+  /** The analyzer's models and languages in place of the probe's one model (Task 29). */
+  readonly modelSet?: { readonly models: ReadonlyArray<Record<string, unknown>>; readonly languages?: ReadonlyArray<string> };
   /** Whether the server holds evidence for an ask (default: yes). */
   readonly evidence?: (ask: ReachAsk) => boolean;
   readonly contentLanguage?: string;
@@ -60,14 +65,17 @@ export interface Opts {
 }
 
 export async function runRig(o: Opts = {}) {
-  const manifest = { contributes: { analyzers: [o.models === true ? { ...RUN_ANALYZER, models: [MODEL.id] } : RUN_ANALYZER] }, ...(o.models === true ? { models: [MODEL] } : {}) };
+  const set = o.modelSet;
+  const refs = set?.models ?? (o.models === true ? [MODEL] : []);
+  const analyzer = set === undefined ? (o.models === true ? { ...RUN_ANALYZER, models: [MODEL.id] } : RUN_ANALYZER) : { ...RUN_ANALYZER, models: refs.map((m) => m.id), appliesTo: { ...RUN_ANALYZER.appliesTo, ...(set.languages === undefined ? {} : { languages: set.languages }) } };
+  const manifest = { contributes: { analyzers: [analyzer] }, ...(refs.length > 0 ? { models: refs } : {}) };
   const rig = await coldRig({ manifest });
   const row: AnalyzerRow = {
     id: `${ID}:transcribe`,
     plugin: { id: ID, version: VERSION, source: "registry", bundled: true },
     grants: [...GRANTS, { perm: "jobs:submit" }],
     contribution: manifest.contributes.analyzers[0] as never,
-    models: o.models === true ? [MODEL as never] : [],
+    models: refs as never,
   };
   uninstall.push(setAnalyzerSource(() => [row]));
   const analyses = analysesOver(rig.cache, rig.serverData, () => {});
@@ -76,6 +84,8 @@ export async function runRig(o: Opts = {}) {
     [P2]: project({ a1: { kind: "media", fingerprint: FP, duration: "10" } }),
   };
   const calls: string[] = [];
+  /** Each `need`'s model ids (Task 29). */
+  const needs: string[][] = [];
   const admitted = new Map<string, string>();
   const asked: ReachAsk[] = [];
   const making = makeMaking({ engine: rig.engine, serve: (p, a) => Effect.asVoid(analyses.serve(p, a)) });
@@ -106,7 +116,15 @@ export async function runRig(o: Opts = {}) {
     },
     admit: (job, fp) => void admitted.set(job, fp),
     ort: () => ({ dir: rig.ortDir, version: "1.31.0" }),
-    ...(o.models === true ? { models: { need: () => Effect.succeed(o.need?.() ?? { state: "ready" as const }) } } : {}),
+    ...(refs.length > 0
+      ? {
+          models: {
+            need: (plugin: string, ids: ReadonlyArray<string>) => Effect.sync(() => (needs.push([...ids]), o.need?.(plugin, ids) ?? { state: "ready" as const })),
+            chosen: o.choice?.chosen ?? (() => true),
+            ready: o.choice?.ready ?? (() => true),
+          },
+        }
+      : {}),
     ...(o.contentLanguage === undefined ? {} : { contentLanguageOf: () => o.contentLanguage }),
     making,
     ...(o.waitMs === undefined ? {} : { waitMs: o.waitMs }),
@@ -139,7 +157,7 @@ export async function runRig(o: Opts = {}) {
   });
   const library = (req: Partial<AnalysisRunLibraryRequest>, principal: Principal = LOCAL) =>
     Effect.runPromise(Effect.result(runLibrary.run(principal, { library: "lib1", fingerprint: FP, kind: "transcript", ...req }))).then(strict);
-  return { rig, analyses, calls, admitted, asked, run, ok, job, handlers, making, row, library };
+  return { rig, analyses, calls, admitted, asked, run, ok, job, handlers, making, row, library, needs };
 }
 
 /**

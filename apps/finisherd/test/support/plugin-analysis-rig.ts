@@ -106,7 +106,7 @@ export async function closeAnalysisRigs(): Promise<void> {
 
 const ALL: Permission[] = [{ perm: "project:read" }, { perm: "media:read" }, { perm: "jobs:submit" }];
 
-export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}): Promise<AnalysisRig> {
+export async function analysisRig(o: { manifest?: Record<string, unknown>; chosen?: (plugin: string, sha256: string) => boolean } = {}): Promise<AnalysisRig> {
   const cold = await coldRig(o.manifest === undefined ? {} : { manifest: o.manifest });
   const media = await MediaCache.open(cold.serverData);
   opened.push(media);
@@ -138,6 +138,7 @@ export async function analysisRig(o: { manifest?: Record<string, unknown> } = {}
       submit: (owner, spec) => cold.engine.submit(owner, spec),
       analyzersOf: (via) => installedAnalyzers({ serverData: cold.serverData, tables: cold.tables }, via),
       generation: (cls) => cold.host.generations.of(cls),
+      ...(o.chosen === undefined ? {} : { chosen: o.chosen }),
     },
   };
   cold.host.serve(deps);

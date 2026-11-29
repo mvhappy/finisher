@@ -1,0 +1,15 @@
+{
+  "clip": "cv-common_voice_uk_38195313",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Коні","startMs":1040,"endMs":1350},
+    {"text":"форкали","startMs":1350,"endMs":2120},
+    {"text":"і","startMs":2390,"endMs":2500},
+    {"text":"перебирали","startMs":2500,"endMs":3270},
+    {"text":"ногами,","startMs":3270,"endMs":3910},
+    {"text":"бажаючи","startMs":4300,"endMs":5290},
+    {"text":"бігти","startMs":5420,"endMs":6080},
+    {"text":"до","startMs":6200,"endMs":6410},
+    {"text":"стайні.","startMs":6410,"endMs":7150}
+  ]
+}

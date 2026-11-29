@@ -43,6 +43,8 @@ const VALUED = new Set([
   "to",
   // `workspace gc` (7G Task 11).
   "older",
+  // `models choose` (8C Task 29).
+  "plugin",
   // Agent sessions (7A Task 12).
   "model", "role", "mode", "base", "title", "prompt", "prompt-file", "budget-usd", "budget-tokens", "provider", "harness", "status", "add",
   // Command rules (7B Task 2).
@@ -56,6 +58,8 @@ const VALUED = new Set([
   "name", "storage", "include", "exclude", "kinds", "poll", "full", "bandwidth", "alias", "accept-unmounted",
   // 5B: pairing and remote access.
   "ttl", "listen", "tls", "cert", "key", "public-url",
+  // "Agents may call this plugin unasked" on `plugin install|update` (8J Task 2).
+  "agents",
 ]);
 /** Flags whose value is optional: taken only when the next word is one of these (`--hydrate` or `--hydrate off`). */
 const OPTIONAL = new Map<string, ReadonlyArray<string>>([["hydrate", ["on", "off"]]]);

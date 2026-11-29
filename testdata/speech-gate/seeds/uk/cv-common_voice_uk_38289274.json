@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_38289274",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"На","startMs":130,"endMs":430},
+    {"text":"жаль,","startMs":430,"endMs":550},
+    {"text":"це","startMs":810,"endMs":1070},
+    {"text":"так.","startMs":1070,"endMs":1490}
+  ]
+}

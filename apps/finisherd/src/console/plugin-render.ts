@@ -5,6 +5,7 @@
 import type { InstallPlan, Listing, Permission, PluginInfo } from "@finisher/core-types";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
 import { safe } from "./safe.ts";
+import { whatItIs } from "../plugins/provenance.ts";
 
 /** The warnings the person must see before anything else, with the words they are shown in. */
 const LOUD: Record<string, (w: { details?: Record<string, unknown> }) => string[]> = {
@@ -81,10 +82,11 @@ export function renderPlan(plan: InstallPlan): Rendered {
     const w = warnings.find((x) => x.code === code);
     if (w !== undefined) lines.push(...say(w), "");
   }
-  const { plugin, source } = plan;
+  const { plugin } = plan;
   const verb = plan.action === "install" ? "Install" : plan.action === "update" ? "Update" : "DOWNGRADE";
   const move = plan.from == null ? safe(plugin.version) : `${safe(plan.from)} → ${safe(plugin.version)}`;
-  const from = source.kind === "registry" && source.registryId != null ? ` from registry ${safe(source.registryId)}` : ` (${safe(source.kind)})`;
+  const of = whatItIs.ofPlan(plan);
+  const from = "registry" in of ? ` from registry ${safe(of.registry)}` : ` (${safe(of.source)})`;
   lines.push(`${verb} ${safe(plugin.id)} ${move}${from}`);
   lines.push(`  ${plugin.kind === "code" ? "a code plugin" : "a content pack"} by ${safe(plugin.publisher)}, ${bytesText(plan.bytes)} unpacked`);
   lines.push(`  Licence: ${safe(plan.licence.spdx)} (${safe(plan.licence.class)})`);
@@ -102,15 +104,52 @@ export function renderPlan(plan: InstallPlan): Rendered {
     for (const w of rest) lines.push(`  ${quieter(w)}`);
   }
   if (plan.registryStaleDays != null && !rest.some((w) => w.code === "registryStale")) lines.push(`  Its registry's data is ${safe(plan.registryStaleDays)} days past its expiry`);
+  lines.push(...agentLines(plan));
   lines.push(`Plan ${safe(plan.planId)} expires ${new Date(plan.expiresAt).toISOString()}`);
   return { lines, thirdPartyCode: warnings.some((w) => w.code === "thirdPartyCode"), copyleft: warnings.some((w) => w.code === "copyleft") };
+}
+
+/**
+ * The plan's "agents may call this plugin unasked" (8J Task 2), offered when the new version holds
+ * `net` or `secrets`: what the record is and how `--agents` changes it. An update that widens what
+ * it reaches sets it to ask unless ticked again; one that does not keeps it.
+ */
+export function agentLines(plan: InstallPlan): string[] {
+  const a = plan.agentAccess;
+  if (a?.offered !== true) return [];
+  const out = ["Agents: it can reach the network or use secrets, so agents ask you before calling it unless you let them."];
+  if (a.reset === true) out.push("  This update widens what it can reach, so agents ask you again unless you add --agents allow.");
+  else if (a.current === true) out.push("  Agents may call it without asking you now; this update keeps that (--agents ask to change).");
+  else out.push("  To let agents call it without asking you, add --agents allow.");
+  return out;
+}
+
+/** "Agents may call this plugin unasked" as `plugin info` shows it; nothing when it does not apply. */
+export function agentsLine(p: InstalledRow): string[] {
+  if (p.agentsUnasked === undefined) return [];
+  return [p.agentsUnasked ? `  agents: may call it without asking you (finisherd plugin agents ${safe(p.id)} ask to change)` : `  agents: ask you before calling it (finisherd plugin agents ${safe(p.id)} allow to change)`];
 }
 
 /** One installed plugin as a line. */
 export function installedLine(p: InstalledRow): string {
   const state = p.state === "active" ? (p.enabled ? "enabled" : "disabled") : p.state;
-  const from = p.source === "registry" && p.registryId !== undefined ? ` from ${safe(p.registryId)}` : ` (${safe(p.source)})`;
+  const of = whatItIs.ofRow(p);
+  const from = "registry" in of ? ` from ${safe(of.registry)}` : ` (${safe(of.source)})`;
   return `${safe(p.id)} ${safe(p.version)}  ${safe(p.kind)}  ${safe(state)}${p.autoUpdate ? "  auto-update" : ""}${from}${p.registryStaleDays === undefined ? "" : `  registry ${safe(p.registryStaleDays)} days stale`}`;
+}
+
+/**
+ * An installed plugin's crash loops in one project or one library (8J Task 1), a line each,
+ * with what ends it: a project's its own enable; a library's only the server-wide one, which
+ * ends every other loop of the plugin too.
+ */
+export function loopLines(p: InstalledRow): string[] {
+  return (p.problems ?? []).map((l) => {
+    const since = new Date(l.startedAt).toISOString();
+    return l.projectId !== undefined
+      ? `  !! crash loop in project ${safe(l.projectId)} since ${since}: finisherd plugin enable ${safe(p.id)} --project ${safe(l.projectId)}`
+      : `  !! crash loop for library ${safe(l.libraryId ?? "?")} since ${since}: finisherd plugin enable ${safe(p.id)} (ends every crash loop of it)`;
+  });
 }
 
 /**
@@ -161,6 +200,7 @@ export function registryLines(e: RegistryEntry): string[] {
 export function infoLines(id: string, installed: InstalledRow | undefined, registries: ReadonlyArray<PluginInfo>): string[] {
   const out = [safe(id)];
   out.push(installed === undefined ? "  not installed" : `  installed: ${installedLine(installed)}`);
+  if (installed !== undefined) out.push(...agentsLine(installed), ...loopLines(installed).map((l) => `  ${l}`));
   for (const r of registries) {
     out.push(`  registry ${safe(r.registryId)}:`);
     for (const v of r.versions) out.push(`    ${safe(v.version)}  ${safe(v.kind)}  ${safe(v.license)}  ${bytesText(v.bytesUnpacked)}${v.yanked ? "  YANKED" : ""}${v.needsNewerHost == null ? "" : `  ${newerHostText(v.needsNewerHost.keys)}`}`);

@@ -74,7 +74,7 @@ keychain access.
 
 Sub-projects 2, 4A, 4B and 4C ship the core with durable storage, history and the full edit model: `finisherd` (the local server)
 and `fin` (the agent CLI, JSON on stdout). Build both, start the server, then edit through `fin`.
-Node 24, pnpm 12.15.0 (`npm install -g pnpm@12.15.0`) and the Rust toolchain from
+Node 26.13.1 LTS (`.node-version`), pnpm 12.15.0 (`npm install -g pnpm@12.15.0`) and the Rust toolchain from
 `rust-toolchain.toml` are required.
 
 macOS / Linux:

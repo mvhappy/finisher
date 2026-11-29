@@ -5,7 +5,7 @@
 // 19) with nothing opened in it by finisherd, and the plain CLI's sign-in commands printed, never
 // run. Everything runs `fake-claude` (no real CLI).
 import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir, userInfo } from "node:os";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -15,6 +15,7 @@ import { AgentAdmin } from "../src/agent/admin.ts";
 import {
   CLAUDE_FLOOR,
   type ClaudeDetectDeps,
+  DETECT_TIMEOUT_MS,
   claudeProviderInfo,
   compareVersions,
   detectClaude,
@@ -23,13 +24,16 @@ import {
   parseVersion,
   resolveClaudePath,
   signinCommands,
+  signinLines,
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
+import { claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
+import { registryPathOf } from "../src/sandbox/registry-path.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { findGitBash, gitBashMissing } from "../src/agent/claude/git-bash.ts";
 import { providerLine } from "../src/agent/console.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
-import { readAgentSettings } from "../src/agent/settings.ts";
+import { expandHome, readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { gitBashEnv } from "./support/git-bash-stub.ts";
@@ -132,6 +136,7 @@ function installMarker(name: string): { dir: string; marker: string } {
 }
 
 // On Windows a stand-in Git Bash, which `pathEnv` alone would leave missing (#486).
+// No login PATH and no fallback folders: a CLI installed on this machine never answers a test.
 const deps = (pathEnv: string, over: Partial<ClaudeDetectDeps> = {}): ClaudeDetectDeps => ({ sandbox: sandboxDeps(), settings: () => ({ enabled: true }), pathEnv, env: { ...process.env, ...gitBashEnv() }, ...over });
 
 async function failure(e: Effect.Effect<unknown, FinError>): Promise<FinError> {
@@ -522,16 +527,155 @@ describe("where the CLI is", () => {
   test("windows_npm_shim_refused", () => {
     const files = new Set(["C:\\npm\\claude.cmd", "C:\\npm\\claude.ps1", "C:\\npm\\claude", "C:\\native\\claude.exe"]);
     const isFile = (p: string) => files.has(p);
-    // The first folder holding a `claude` is npm's: its shim is refused, not skipped.
-    const e = thrown(() => resolveClaudePath({ pathEnv: "C:\\npm;C:\\native", platform: "win32", isFile }));
-    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", fix: "install the native build", details: { harness: "claudeCode", reason: "npmShim" } });
+    // #874: a shim earlier on PATH no longer stops the search: a native build in a later folder wins.
+    expect(resolveClaudePath({ pathEnv: "C:\\npm;C:\\native", platform: "win32", isFile })).toBe("C:\\native\\claude.exe");
     expect(resolveClaudePath({ pathEnv: "C:\\native;C:\\npm", platform: "win32", isFile })).toBe("C:\\native\\claude.exe");
+    // A shim with no native build anywhere (PATH or the fallback folders) is still refused, not skipped.
+    const e = thrown(() => resolveClaudePath({ pathEnv: "C:\\npm;C:\\empty", platform: "win32", isFile, fallbacks: ["C:\\Users\\u\\.local\\bin\\claude.exe"] }));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", fix: "install the native build", details: { harness: "claudeCode", reason: "npmShim" } });
     for (const setting of ["C:\\npm\\claude.cmd", "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js", "C:\\npm\\claude.ps1", "C:\\npm\\claude"]) {
       expect(thrown(() => resolveClaudePath({ setting, platform: "win32", isFile: () => true })).fix, setting).toBe("install the native build");
     }
     expect(resolveClaudePath({ setting: "C:\\native\\claude.exe", platform: "win32", isFile })).toBe("C:\\native\\claude.exe");
     // A setting naming no file is missing, whatever its name: never a (detected) shim.
     expect(thrown(() => resolveClaudePath({ setting: "C:\\nope\\claude", platform: "win32", isFile }))).toMatchObject({ details: { reason: "pathMissing" } });
+  });
+
+  test("windows_npm_shim_maps_to_its_native_exe (#874)", () => {
+    const exe = "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+    const files = new Set(["C:\\npm\\claude.cmd", "C:\\npm\\claude.ps1", exe, "C:\\later\\claude.exe"]);
+    // The shim's own package holds the native build: that is the CLI, ahead of a later folder's.
+    expect(resolveClaudePath({ pathEnv: "C:\\npm;C:\\later", platform: "win32", isFile: (p) => files.has(p) })).toBe(exe);
+    // Without it the shim is skipped for the later native build; a fallback one also beats the shim.
+    files.delete(exe);
+    expect(resolveClaudePath({ pathEnv: "C:\\npm;C:\\later", platform: "win32", isFile: (p) => files.has(p) })).toBe("C:\\later\\claude.exe");
+    const fallback = "C:\\Users\\u\\.local\\bin\\claude.exe";
+    expect(resolveClaudePath({ pathEnv: "C:\\npm", platform: "win32", isFile: (p) => p === fallback || files.has(p), fallbacks: [fallback] })).toBe(fallback);
+    // The Node script beside it is never a native build.
+    const js = new Set(["C:\\npm\\claude.cmd", "C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js"]);
+    expect(thrown(() => resolveClaudePath({ pathEnv: "C:\\npm", platform: "win32", isFile: (p) => js.has(p) }))).toMatchObject({ details: { reason: "npmShim" } });
+  });
+});
+
+describe("where the CLI is looked for (#874)", () => {
+  const set = (...files: string[]) => {
+    const s = new Set(files);
+    return (p: string) => s.has(p);
+  };
+
+  test("login_path_is_searched_first_then_the_process_path", async () => {
+    const isFile = set("/login/bin/claude", "/usr/bin/claude", "/only-own/claude");
+    const search = { loginPath: async () => "/login/bin:/opt/x" };
+    // The process PATH alone has no `claude`: the login PATH's folder holds the only one.
+    expect(await locateClaude({ ownPath: "/usr/local/sbin:/bin", platform: "linux", isFile, search })).toBe("/login/bin/claude");
+    // Both hold one: the login PATH's comes first.
+    expect(await locateClaude({ ownPath: "/usr/bin:/bin", platform: "linux", isFile, search })).toBe("/login/bin/claude");
+    // The process PATH's entries the login PATH lacks still resolve.
+    expect(await locateClaude({ ownPath: "/only-own", platform: "linux", isFile, search: { loginPath: async () => "/opt/x" } })).toBe("/only-own/claude");
+    // A setting is never searched for: the login PATH is not even asked.
+    let asked = 0;
+    expect(await locateClaude({ setting: "/usr/bin/claude", ownPath: "", platform: "linux", isFile, search: { loginPath: async () => (asked++, "/login/bin") } })).toBe("/usr/bin/claude");
+    expect(asked).toBe(0);
+  });
+
+  test("login_path_failure_or_timeout_falls_back_to_the_process_path", async () => {
+    const isFile = set("/own/claude", "/login/claude");
+    const failing = { loginPath: async () => Promise.reject(new Error("no shell")) };
+    expect(await locateClaude({ ownPath: "/own", platform: "linux", isFile, search: failing })).toBe("/own/claude");
+    const hanging = { loginPath: () => new Promise<string | undefined>(() => undefined), loginWaitMs: 20 };
+    expect(await locateClaude({ ownPath: "/own", platform: "linux", isFile, search: hanging })).toBe("/own/claude");
+    expect(await locateClaude({ ownPath: "/own", platform: "linux", isFile, search: { loginPath: async () => undefined } })).toBe("/own/claude");
+  });
+
+  test.skipIf(NO_FAKE || WIN)("login_path_cli_detected: finisherd's own PATH is /usr/bin:/bin, the login PATH holds the only claude", async () => {
+    needFake();
+    const dir = installFake("login-bin");
+    const before = await Effect.runPromise(claudeProviderInfo(deps("/usr/bin:/bin")));
+    expect(before).toMatchObject({ detected: false, problem: { code: "PROVIDER_UNAVAILABLE" } });
+    const d = deps("/usr/bin:/bin", { search: { loginPath: async () => `${dir}:/usr/bin` } });
+    expect((await Effect.runPromise(detectClaude(d))).path).toBe(join(dir, "claude"));
+    expect(await Effect.runPromise(claudeProviderInfo(d))).toMatchObject({ detected: true, version: "2.1.321" });
+    // A login PATH that fails or never answers changes nothing: the process PATH's CLI is found.
+    const own = installFake("own-bin");
+    invalidateClaudeDetection();
+    const failed = deps(`${own}:/usr/bin`, { search: { loginPath: async () => Promise.reject(new Error("no shell")) } });
+    expect(await Effect.runPromise(claudeProviderInfo(failed))).toMatchObject({ detected: true });
+    const hung = deps(`${own}:/usr/bin`, { search: { loginPath: () => new Promise(() => undefined), loginWaitMs: 20 } });
+    expect((await Effect.runPromise(detectClaude(hung))).path).toBe(join(own, "claude"));
+  });
+
+  test("fallback_folders_after_path", async () => {
+    expect(claudeFallbacks("linux", "/h")).toEqual(["/h/.local/bin/claude", "/h/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]);
+    expect(claudeFallbacks("darwin", "/Users/u")[0]).toBe("/Users/u/.local/bin/claude");
+    expect(claudeFallbacks("win32", "C:\\Users\\u")).toEqual(["C:\\Users\\u\\.local\\bin\\claude.exe"]);
+    // An empty PATH finds each of them.
+    for (const f of claudeFallbacks("linux", "/h")) {
+      expect(resolveClaudePath({ pathEnv: "", platform: "linux", isFile: set(f), fallbacks: claudeFallbacks("linux", "/h") }), f).toBe(f);
+    }
+    const win = claudeFallbacks("win32", "C:\\Users\\u")[0]!;
+    expect(resolveClaudePath({ pathEnv: "", platform: "win32", isFile: set(win), fallbacks: [win] })).toBe(win);
+    // A PATH hit still wins over every fallback.
+    const all = set("/p/claude", ...claudeFallbacks("linux", "/h"));
+    expect(resolveClaudePath({ pathEnv: "/p", platform: "linux", isFile: all, fallbacks: claudeFallbacks("linux", "/h") })).toBe("/p/claude");
+    expect(resolveClaudePath({ pathEnv: "C:\\p", platform: "win32", isFile: set("C:\\p\\claude.exe", win), fallbacks: [win] })).toBe("C:\\p\\claude.exe");
+    // None anywhere: not on PATH, as before.
+    expect(thrown(() => resolveClaudePath({ pathEnv: "", platform: "linux", isFile: () => false, fallbacks: claudeFallbacks("linux", "/h") }))).toMatchObject({ details: { reason: "notOnPath" } });
+    // The server's search carries them, under its home.
+    expect(claudeSearch("linux", { home: "/h" }).fallbacks).toEqual(claudeFallbacks("linux", "/h"));
+    expect(await locateClaude({ ownPath: "", platform: "linux", isFile: set("/h/.claude/local/claude"), search: claudeSearch("linux", { home: "/h" }) })).toBe("/h/.claude/local/claude");
+  });
+
+  test("windows_registry_path_is_the_login_path_and_fresh_rereads_it", async () => {
+    let reads = 0;
+    let registry = "C:\\Windows\\system32";
+    const reader = async () => (reads++, registry);
+    const isFile = set("C:\\Tools\\claude.exe");
+    const search = claudeSearch("win32", { registry: reader, home: "C:\\Users\\u" });
+    // The registry PATH has no CLI yet: not installed.
+    await expect(locateClaude({ ownPath: "C:\\Windows", platform: "win32", isFile, search })).rejects.toMatchObject({ details: { reason: "notOnPath" } });
+    // Installed while finisherd runs: the registry is not asked again until a fresh read.
+    registry = "C:\\Windows\\system32;C:\\Tools";
+    await expect(locateClaude({ ownPath: "C:\\Windows", platform: "win32", isFile, search })).rejects.toMatchObject({ details: { reason: "notOnPath" } });
+    expect(reads).toBe(1);
+    // `agent.providers {fresh: true}` clears detection's caches, the registry's PATH with them.
+    invalidateClaudeDetection();
+    expect(await locateClaude({ ownPath: "C:\\Windows", platform: "win32", isFile, search })).toBe("C:\\Tools\\claude.exe");
+    expect(reads).toBe(2);
+    // A failing reader is no login PATH: the process PATH is still searched.
+    invalidateClaudeDetection();
+    const broken = claudeSearch("win32", { registry: async () => Promise.reject(new Error("no powershell")) });
+    expect(await locateClaude({ ownPath: "C:\\Tools", platform: "win32", isFile, search: broken })).toBe("C:\\Tools\\claude.exe");
+    // Machine then User, one per line, each a `;` list; blanks and repeats dropped.
+    expect(registryPathOf("C:\\Windows;C:\\Tools;\r\nC:\\Users\\u\\bin;C:\\Tools\r\n")).toBe("C:\\Windows;C:\\Tools;C:\\Users\\u\\bin");
+    expect(registryPathOf("\r\n\r\n")).toBeUndefined();
+  });
+
+  test("setting_with_a_leading_tilde_is_the_home's (#874)", () => {
+    expect(resolveClaudePath({ setting: "~/bin/claude", home: "/h", platform: "linux", isFile: set("/h/bin/claude") })).toBe("/h/bin/claude");
+    expect(resolveClaudePath({ setting: "~\\bin\\claude.exe", home: "C:\\Users\\u", platform: "win32", isFile: set("C:\\Users\\u\\bin\\claude.exe") })).toBe("C:\\Users\\u\\bin\\claude.exe");
+    // `~user/` and a bare `~` stay relative, so refused.
+    expect(thrown(() => resolveClaudePath({ setting: "~other/claude", home: "/h", platform: "linux", isFile: () => true }))).toMatchObject({ details: { reason: "relativePath" } });
+    expect(expandHome("~/x/claude", "/h", "linux")).toBe("/h/x/claude");
+    expect(expandHome("/abs/claude", "/h", "linux")).toBe("/abs/claude");
+    // settings.json's `~/` reads as this account's home.
+    const d = sandboxDeps();
+    writeFileSync(join(d.serverData, "settings.json"), JSON.stringify({ agents: { claudeCode: { path: "~/.local/bin/claude" } } }));
+    expect(readAgentSettings(d.serverData).settings.claudeCode.path).toBe(join(homedir(), ".local", "bin", "claude"));
+  });
+
+  test("signin_lines_name_the_cli_the_server_finds (#874)", async () => {
+    const isFile = set("/login/bin/claude", "/h/.local/bin/claude");
+    const settings = { enabled: true };
+    const lines = await signinLines(tmp, "login", { platform: "linux", pathEnv: "/usr/bin:/bin", isFile, settings, search: { loginPath: async () => "/login/bin" } });
+    expect(lines).toContain("'/login/bin/claude' auth login");
+    expect(lines.join("\n")).toContain("login shell's PATH");
+    // No login PATH: the fallback folder's, as the server would run.
+    const fallback = await signinLines(tmp, "logout", { platform: "linux", pathEnv: "/usr/bin", isFile, settings, search: claudeSearch("linux", { home: "/h" }) });
+    expect(fallback).toContain("'/h/.local/bin/claude' auth logout");
+  });
+
+  test("version_probe_waits_20_s", () => {
+    expect(DETECT_TIMEOUT_MS).toBe(20_000);
   });
 });
 
@@ -641,7 +785,7 @@ describe("the providers line names the unconfined-Bash residual (7D Task 20, rev
     const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: o.cli ?? join(tmp, "nowhere"), settings }));
     return (info.warnings ?? []).map((w) => w.message).join(" ");
   };
-  const entry = (proof?: "pass" | "fail", version = "2.1.322") => ({ version, flagsHash: "h", os: process.platform, result: { version, permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof }) } } });
+  const entry = (proof?: "pass" | "fail" | "readable", version = "2.1.322", canary = true) => ({ version, flagsHash: "h", os: process.platform, result: { version, permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof, ...(canary ? { canary: true as const } : {}) }) } } });
 
   test("named unless a probe proved the sandbox for the detected CLI version", async () => {
     expect(await warned()).toContain("am-qb-bash-unconfined");
@@ -659,5 +803,8 @@ describe("the providers line names the unconfined-Bash residual (7D Task 20, rev
     expect(proven).toContain("am-q1b-bash-home");
     expect(await warned({ entries: [entry("pass", "2.1.321")] }, { cli })).toContain("am-qb-bash-unconfined");
     expect(await warned({ entries: [entry("pass")] }, { cli, bashSandbox: false })).toContain("am-qb-bash-unconfined");
+    // #189: a pass from before the canary read, or a canary read back, keeps it.
+    expect(await warned({ entries: [entry("pass", "2.1.322", false)] }, { cli })).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry("readable")] }, { cli })).toContain("am-qb-bash-unconfined");
   });
 });

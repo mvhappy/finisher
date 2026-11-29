@@ -465,6 +465,22 @@ fn export_on_heavy_grain_fits_the_level_hrd() {
         "the stream still drains the CPB in its last second ({last:.2} Mbit, low at {})",
         low.1
     );
+    // 6E Task 35: the export's mux measures it as a whole (each level's decoder and MinCR) and
+    // writes the smallest level it fits, at most 5.1; printed, as the driver decides it.
+    let fin_container::CodecConfig::Avc { avcc } = s.config().unwrap() else {
+        panic!("not avcC");
+    };
+    let mut m = fin_codecs::fit::Measure::from_avcc("videotoolbox", &avcc, 68 * 120, 30).unwrap();
+    for (i, p) in packets.iter().enumerate() {
+        m.sample(i as i64, &p.data).unwrap();
+    }
+    eprintln!(
+        "±32 grain at 12 Mb/s: signals {}, fits {} (raised by {:?})",
+        m.signalled(),
+        m.level(),
+        m.raised_by()
+    );
+    assert!(m.level() >= m.signalled());
 }
 
 /// Frame `i` of [`grain_frames`]-like grain, from `i` alone (an LCG seeded by the index).

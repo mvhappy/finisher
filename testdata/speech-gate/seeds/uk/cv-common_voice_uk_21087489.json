@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_21087489",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Як","startMs":1590,"endMs":2080},
+    {"text":"довго","startMs":2110,"endMs":2620},
+    {"text":"тривали","startMs":2620,"endMs":3270},
+    {"text":"зйомки?","startMs":3270,"endMs":3910}
+  ]
+}

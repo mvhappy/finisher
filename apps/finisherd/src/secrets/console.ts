@@ -82,7 +82,7 @@ async function accountConfirm(ctx: CommandContext, rest: ReadonlyArray<string>):
 }
 
 /** Each CLI's sign-in commands. */
-const SIGNIN_PRINTERS: Partial<Record<CliHarness, (serverData: string, verb: "login" | "logout") => string[]>> = { claudeCode: signinLines, codex: (serverData, verb) => codexSigninLines(serverData, verb) };
+const SIGNIN_PRINTERS: Partial<Record<CliHarness, (serverData: string, verb: "login" | "logout") => string[] | Promise<string[]>>> = { claudeCode: signinLines, codex: (serverData, verb) => codexSigninLines(serverData, verb) };
 
 /**
  * Prints the CLI's sign-in (or sign-out) commands for a person to run; runs nothing, needs no
@@ -97,7 +97,7 @@ async function signin(ctx: CommandContext, verb: "signin" | "signout", harness: 
   if (expect) requireTty(ctx.prompt, "provider signin --confirm");
   let lines: string[];
   try {
-    lines = printer(ctx.serverData, verb === "signin" ? "login" : "logout");
+    lines = await printer(ctx.serverData, verb === "signin" ? "login" : "logout");
   } catch (e) {
     if (e instanceof FinError) throw consoleError(e.code, e.message, e.details as Record<string, unknown>, e.fix);
     throw e;

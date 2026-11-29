@@ -10,7 +10,9 @@
 // would receive the event (declared, `hooks:observe` granted, in reach: `plugins/host/hooks.ts`)
 // blocks with `HOOK_BLOCKED {reason: <state>, plugin, pluginState}` and the fix below; no job
 // runs. Observe-only, awaited and `PostCommand` handlers lapse. Only a person's disable or removal
-// (or the owner's enable, which ends the crash loop) lifts them.
+// (or the owner's enable, which ends the crash loop) lifts them. A crash loop of one project
+// (8J Task 1) blocks that project's events alone, `projectId` named, and the fix ends that
+// project's loop (`plugin enable <id> --project <projectId>`).
 //
 // A **failure** that blocks (owner, 2026-11-15; `failsClosed` in `engine.ts`): a plugin handler's
 // on every `blockingBefore` event (an agent could otherwise crash a plugin's `PreCommand` guard
@@ -25,6 +27,7 @@
 import type { FinError, HookEvent } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { HookFailureKind } from "./process.ts";
+import { installedBy } from "../plugins/provenance.ts";
 
 export type PluginBlockState = "crashLoop" | "revoked" | "unreadable" | "storeMissing";
 
@@ -43,15 +46,17 @@ export interface PluginInstall {
 
 /** How a person puts a plugin's missing files back (`storeMissing`). */
 export function reinstallFix(id: string, install?: PluginInstall): string {
-  if (install?.bundled === true) return "restart the server to restore its files from the app (reinstall Finisher if that does not)";
+  if (installedBy.restoredAtStart(install)) return "restart the server to restore its files from the app (reinstall Finisher if that does not)";
   return `reinstall it (finisherd plugin install ${id}${install === undefined ? "" : `@${install.version}`})`;
 }
 
-/** The fix a person is given: what lifts the blocker (`install`: named for `storeMissing`). */
-export function pluginBlockedFix(id: string, state: PluginBlockState, install?: PluginInstall): string {
+/** The fix a person is given: what lifts the blocker (`install`: named for `storeMissing`; `projectId`: one project's crash loop). */
+export function pluginBlockedFix(id: string, state: PluginBlockState, install?: PluginInstall, projectId?: string): string {
   const back =
     state === "crashLoop"
-      ? `fix the plugin's crash and re-enable it (finisherd plugin enable ${id})`
+      ? projectId === undefined
+        ? `fix the plugin's crash and re-enable it (finisherd plugin enable ${id})`
+        : `fix the plugin's crash and enable it again for the project (finisherd plugin enable ${id} --project ${projectId})`
       : state === "revoked"
         ? "install a version its revocation does not name (a bundled plugin: reinstall Finisher)"
         : state === "storeMissing"
@@ -64,14 +69,15 @@ export function pluginBlockedFix(id: string, state: PluginBlockState, install?: 
 export function pluginBlockedError(
   event: HookEvent,
   b: { readonly hook: string; readonly reason: string; readonly layer: string },
-  p: { readonly id: string; readonly state: PluginBlockState; readonly install?: PluginInstall },
+  p: { readonly id: string; readonly state: PluginBlockState; readonly install?: PluginInstall; readonly projectId?: string },
 ): FinError {
-  const why = p.state === "storeMissing" ? "plugin files missing: reinstall" : `the plugin ${p.id} ${WHY[p.state]}`;
+  const project = p.state === "crashLoop" ? p.projectId : undefined;
+  const why = p.state === "storeMissing" ? "plugin files missing: reinstall" : `the plugin ${p.id} ${WHY[p.state]}${project === undefined ? "" : ` in project ${project}`}`;
   return finError(
     "HOOK_BLOCKED",
     `the ${event} hook ${b.hook} blocked this: ${why}${p.state === "storeMissing" ? ` (the plugin ${p.id})` : ""}, and its blocking hooks fail closed`,
-    { hook: b.hook, reason: b.reason, event, layer: b.layer, plugin: p.id, pluginState: p.state },
-    pluginBlockedFix(p.id, p.state, p.install),
+    { hook: b.hook, reason: b.reason, event, layer: b.layer, plugin: p.id, pluginState: p.state, ...(project === undefined ? {} : { projectId: project }) },
+    pluginBlockedFix(p.id, p.state, p.install, project),
   );
 }
 

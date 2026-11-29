@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_32857861",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Мета","startMs":1170,"endMs":1460},
+    {"text":"завжди","startMs":1460,"endMs":1780},
+    {"text":"виправдовує","startMs":1780,"endMs":2440},
+    {"text":"засоби.","startMs":2440,"endMs":3150}
+  ]
+}

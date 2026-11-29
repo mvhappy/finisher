@@ -1,0 +1,20 @@
+{
+  "clip": "cv-common_voice_uk_38211380",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Він","startMs":590,"endMs":750},
+    {"text":"майже","startMs":750,"endMs":1010},
+    {"text":"побіг","startMs":1010,"endMs":1370},
+    {"text":"у","startMs":1400,"endMs":1480},
+    {"text":"тьмі","startMs":1480,"endMs":1780},
+    {"text":"до","startMs":1780,"endMs":1900},
+    {"text":"порога,","startMs":1900,"endMs":2450},
+    {"text":"на","startMs":2830,"endMs":2930},
+    {"text":"зірочку","startMs":2930,"endMs":3370},
+    {"text":"світла","startMs":3370,"endMs":3760},
+    {"text":"у","startMs":3760,"endMs":3790},
+    {"text":"дверях,","startMs":3790,"endMs":4260},
+    {"text":"і","startMs":4410,"endMs":4480},
+    {"text":"застукав.","startMs":4480,"endMs":5090}
+  ]
+}

@@ -1,10 +1,11 @@
 // The `plugins` chain's tables (8A Task 9a, spec §5.1): the only module that touches
-// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s). Importing it registers the chain
+// `registries`, `plugins`, `plugin_grants`, `plugin_plans` (`plugin_authority` is `host/authority.ts`'s, `models` and `model_uses` `analysis/models.ts`'s, `plugin_command_names` `command-names.ts`'s, `plugin_crash_loops` `crash-loops.ts`'s). Importing it registers the chain
 // (`main.ts` imports it before it opens the control store). Statements are prepared once.
 import type { StatementSync } from "node:sqlite";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
+import { CrashLoops } from "./crash-loops.ts";
 import { plugins0001 } from "../control/migrations/plugins/0001.ts";
 import { plugins0002 } from "../control/migrations/plugins/0002.ts";
 import { plugins0003 } from "../control/migrations/plugins/0003.ts";
@@ -13,8 +14,17 @@ import { plugins0005 } from "../control/migrations/plugins/0005.ts";
 import { plugins0006 } from "../control/migrations/plugins/0006.ts";
 import { plugins0007 } from "../control/migrations/plugins/0007.ts";
 import { plugins0008 } from "../control/migrations/plugins/0008.ts";
+import { plugins0009 } from "../control/migrations/plugins/0009.ts";
+import { plugins0010 } from "../control/migrations/plugins/0010.ts";
+import { plugins0011 } from "../control/migrations/plugins/0011.ts";
 
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008], { formatVersion: 8, minReaderVersion: 1 });
+// `minReaderVersion: 10`: a server before 0009 (8J Task 1) would run a project's or a library's
+// crash-looped plugin again (it never reads `plugin_crash_loops`); one before 0010 (8J Task 2)
+// would update a plugin without reading or resetting `agentsUnasked`, so an update that widens
+// `net` or `secrets` would keep "agents may call this plugin unasked". Either refuses this
+// database (`CONTROL_DB_TOO_NEW`): fail closed. 0011 (8C Task 29, `model_choices`) only adds a
+// table, which an older reader that passed that bar would leave alone.
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011], { formatVersion: 11, minReaderVersion: 10 });
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;
@@ -53,6 +63,8 @@ export interface NewPluginRow {
   readonly enabled?: boolean;
   readonly state?: InstalledRow["state"];
   readonly autoUpdate?: boolean;
+  /** "Agents may call this plugin unasked" (8J Task 2): absent or null when it holds neither `net` nor `secrets`. */
+  readonly agentsUnasked?: boolean | null;
   readonly installedBy: string;
   readonly installedAt: number;
 }
@@ -114,7 +126,11 @@ interface PluginDbRow {
   installedBy: string;
   installedAt: number;
   problem: string | null;
+  agentsUnasked: number | null;
 }
+
+/** A nullable boolean column's value: 1, 0 or NULL. */
+const sqlBool = (b: boolean | null | undefined): number | null => (b === true ? 1 : b === false ? 0 : null);
 
 function toRegistryRow(r: RegistryDbRow): RegistryRow {
   const base = { id: r.id, kind: r.kind, rootSha256: r.rootSha256, freshness: r.freshness, addedBy: r.addedBy, addedAt: r.addedAt };
@@ -144,6 +160,8 @@ function toInstalled(r: PluginDbRow): InstalledRow {
     installedBy: r.installedBy,
     installedAt: r.installedAt,
     ...(r.problem === null ? {} : { problem: r.problem }),
+    // NULL is absent, not unasked: the grants decide whether the question arises (`agentsSettable`).
+    ...(r.agentsUnasked === null ? {} : { agentsUnasked: r.agentsUnasked === 1 }),
   };
 }
 
@@ -170,13 +188,16 @@ function changed(store: ControlStore): void {
 
 export class PluginTables {
   readonly store: ControlStore;
+  /** The per-project and per-library crash loops (8J Task 1). */
+  readonly crashLoops: CrashLoops;
   readonly #s: Record<string, StatementSync>;
 
   constructor(store: ControlStore) {
     this.store = store;
+    this.crashLoops = new CrashLoops(store);
     const p = (sql: string): StatementSync => store.db.prepare(sql);
     const REG = "id, kind, rootSha256, freshness, addedBy, addedAt, lastRefreshAt, lastRefreshBy, lastRefreshByHuman, lastRefreshOk, lastRefreshCode";
-    const PLG = "id, version, source, registryId, kind, enabled, state, autoUpdate, installedBy, installedAt, problem";
+    const PLG = "id, version, source, registryId, kind, enabled, state, autoUpdate, installedBy, installedAt, problem, agentsUnasked";
     this.#s = {
       registries: p(`SELECT ${REG} FROM registries ORDER BY id`),
       registry: p(`SELECT ${REG} FROM registries WHERE id = ?`),
@@ -188,15 +209,16 @@ export class PluginTables {
       plugins: p(`SELECT ${PLG} FROM plugins ORDER BY id`),
       plugin: p(`SELECT ${PLG} FROM plugins WHERE id = ?`),
       addPlugin: p(
-        "INSERT INTO plugins (id, version, source, registryId, targetSha256, rootSha256, treeHash, dir, kind, enabled, state, autoUpdate, installedBy, installedAt, updatedAt) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO plugins (id, version, source, registryId, targetSha256, rootSha256, treeHash, dir, kind, enabled, state, autoUpdate, agentsUnasked, installedBy, installedAt, updatedAt) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       full: p(`SELECT ${PLG}, treeHash, targetSha256, rootSha256, dir FROM plugins WHERE id = ?`),
       replacePlugin: p(
-        "UPDATE plugins SET version = ?, source = ?, registryId = ?, targetSha256 = ?, rootSha256 = ?, treeHash = ?, dir = ?, kind = ?, enabled = ?, state = ?, autoUpdate = ?, updatedAt = ? WHERE id = ?",
+        "UPDATE plugins SET version = ?, source = ?, registryId = ?, targetSha256 = ?, rootSha256 = ?, treeHash = ?, dir = ?, kind = ?, enabled = ?, state = ?, autoUpdate = ?, agentsUnasked = ?, updatedAt = ? WHERE id = ?",
       ),
       setState: p("UPDATE plugins SET enabled = ?, state = ?, updatedAt = ? WHERE id = ?"),
       setProblem: p("UPDATE plugins SET problem = ? WHERE id = ?"),
+      setAgents: p("UPDATE plugins SET agentsUnasked = ?, updatedAt = ? WHERE id = ?"),
       deletePlugin: p("DELETE FROM plugins WHERE id = ?"),
       grants: p("SELECT permission FROM plugin_grants WHERE pluginId = ? ORDER BY rowid"),
       deleteGrants: p("DELETE FROM plugin_grants WHERE pluginId = ?"),
@@ -268,6 +290,7 @@ export class PluginTables {
       r.enabled === true ? 1 : 0,
       r.state ?? "active",
       r.autoUpdate === true ? 1 : 0,
+      sqlBool(r.agentsUnasked),
       r.installedBy,
       r.installedAt,
       r.installedAt,
@@ -314,6 +337,7 @@ export class PluginTables {
       r.enabled === true ? 1 : 0,
       r.state ?? "active",
       r.autoUpdate === true ? 1 : 0,
+      sqlBool(r.agentsUnasked),
       at,
       r.id,
     );
@@ -322,6 +346,13 @@ export class PluginTables {
 
   setState(id: string, enabled: boolean, state: InstalledRow["state"], at: number): boolean {
     const done = Number(this.#s.setState!.run(enabled ? 1 : 0, state, at, id).changes) > 0;
+    if (done) changed(this.store);
+    return done;
+  }
+
+  /** "Agents may call this plugin unasked" (8J Task 2): `null` when the question does not arise. */
+  setAgentsUnasked(id: string, unasked: boolean | null, at: number): boolean {
+    const done = Number(this.#s.setAgents!.run(sqlBool(unasked), at, id).changes) > 0;
     if (done) changed(this.store);
     return done;
   }

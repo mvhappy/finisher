@@ -42,8 +42,13 @@
   const durMs = () => (clip ? Math.floor((clip.buffer.length / clip.buffer.sampleRate) * 1000) : 0);
   // A draft is kept per language and clip, never by token or port, so it outlives a restart.
   const draftKey = (id) => `speech-label:${lang}:${id}`;
+  const seedKey = (id) => `speech-label:${lang}:${id}:seed`; // the seed a draft started from
   const snapshot = () => { undo.push(JSON.stringify(clip.marks)); if (undo.length > 200) undo.shift(); };
-  const changed = () => { store.set(draftKey(clip.id), clip.marks); draw(); words(); };
+  const changed = () => {
+    store.set(draftKey(clip.id), clip.marks);
+    if (clip.seed) store.set(seedKey(clip.id), clip.seed); else store.drop(seedKey(clip.id));
+    draw(); words();
+  };
 
   async function loadList(pick) {
     const at = lang;
@@ -101,11 +106,21 @@
       return msg(`could not decode the audio of ${id}: ${why(e)}`, true);
     }
     if (lang !== at) return;
-    const draft = store.get(draftKey(id));
+    // The starting marks: an unsaved draft, else the owner's saved label, else the clip's MFA seed
+    // (never over a draft or a saved label), else none. `seed`: the seed they started from, or null.
+    const stored = store.get(draftKey(id));
+    const draft = Array.isArray(stored) && stored.length === c.body.words.length ? stored : undefined;
     const fromSaved = (c.body.saved || []).map((w) => (w.skip ? { skip: true, reason: w.reason } : { startMs: w.startMs, endMs: w.endMs }));
-    const marks = Array.isArray(draft) && draft.length === c.body.words.length ? draft : fromSaved.length ? fromSaved : c.body.words.map(() => ({}));
+    const savedSeed = fromSaved.length ? c.body.savedSeed ?? null : null;
+    let marks, seed;
+    if (draft) { marks = draft; seed = store.get(seedKey(id)) ?? savedSeed; }
+    else if (fromSaved.length) { marks = fromSaved; seed = savedSeed; }
+    else if (c.body.seed) { marks = c.body.seed.words.map((w) => ({ ...w })); seed = c.body.seed.source; }
+    else { marks = c.body.words.map(() => ({})); seed = null; }
     stop(); // a span of the previous clip played while this one loaded
-    clip = { id, words: c.body.words, marks, buffer, mono: mono(buffer) };
+    clip = { id, words: c.body.words, marks, buffer, mono: mono(buffer), seed };
+    $("prefill").hidden = !(seed && !fromSaved.length);
+    $("prefill").textContent = `pre-filled from ${seed}: these marks are the aligner's guess, not yours. Check every word, fix what is off, then save.`;
     analyse();
     undo = [];
     cur = Math.max(0, marks.findIndex((m) => !m.skip && m.startMs === undefined));
@@ -131,6 +146,7 @@
     clip = undefined;
     $("clipname").textContent = "";
     $("words").textContent = "";
+    $("prefill").hidden = true;
     for (const c of [$("wave"), $("spec")]) c.getContext("2d").clearRect(0, 0, c.width, c.height);
   }
 
@@ -437,10 +453,11 @@
   async function save() {
     const open = clip.marks.findIndex((m) => !m.skip && m.startMs === undefined);
     if (open !== -1) { cur = open; focusWord(); return msg(`word ${open + 1} (“${clip.words[open]}”) is neither marked nor skipped`, true); }
-    const body = { words: clip.marks.map((m, i) => (m.skip ? { text: clip.words[i], skip: true, reason: m.reason } : { text: clip.words[i], startMs: m.startMs, endMs: m.endMs })) };
+    const body = { words: clip.marks.map((m, i) => (m.skip ? { text: clip.words[i], skip: true, reason: m.reason } : { text: clip.words[i], startMs: m.startMs, endMs: m.endMs })), seed: clip.seed };
     const r = await api(`/api/label/${clip.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) return msg(`not saved: ${(r.body.errors || [r.body.error]).join("; ")}`, true);
     store.drop(draftKey(clip.id));
+    store.drop(seedKey(clip.id));
     msg(r.body.next.length ? `saved; label ${r.body.next[0]} next (a clip was excluded)` : "saved");
     await loadList(false);
   }

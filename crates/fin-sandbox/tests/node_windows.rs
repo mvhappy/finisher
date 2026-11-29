@@ -83,6 +83,8 @@ impl Setup {
             library_roots: vec![],
             session_dir: t.p("data/agents/s1"),
             cli_home: vec![],
+            secret_files: vec![],
+            cli_tmp: None,
             toolchains: vec![t.p("tools")],
             server_data: t.p("data"),
             home: t.p("home"),

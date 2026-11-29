@@ -6,7 +6,11 @@
 //   the next event: `digest` is one read of the plugin rows and their states, called at every
 //   dispatch). An enabled plugin that is not active (`crashLoop`, `revoked`) keeps its
 //   `blockingBefore` handlers, which fail closed (`hooks/plugin-closed.ts`): a crash loop an agent
-//   can cause never switches a guard off; only a person's disable or removal does. An enabled
+//   can cause never switches a guard off; only a person's disable or removal does. A plugin in a
+//   crash loop in the event's project only (8J Task 1, `plugins/crash-loops.ts`) is active and
+//   listed; at the run its `blockingBefore` handlers for that project's events block
+//   `crashLoop` with the project named, its others lapse, and every other project's and the
+//   server's events run as usual (a server-scoped event never meets a project's loop). An enabled
 //   plugin whose manifest cannot be read (or whose `hooks` list does not decode) stands as
 //   `plugin:<id>/.manifest` on every blocking event its grants name, blocking `unreadable` (Decision 8), until the manifest reads again;
 //   one whose store folder is gone (deleted before a start, which `store-sync.ts` keeps enabled for
@@ -56,6 +60,7 @@ import type { HookAt } from "../../hooks/engine.ts";
 import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from "../../hooks/process.ts";
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
+import { agentVisible, installedBy, whatItIs } from "../provenance.ts";
 import { hostRoots } from "./log.ts";
 import { grantsOf } from "../store-sync.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
@@ -82,6 +87,8 @@ export interface PluginHooksDeps {
   readonly rightsOf: (invoker: Invoker, grants: ReadonlyArray<Permission>, sessionRoot?: SessionReach) => JobRights;
   /** The known roots of a payload about a project (`PluginHost.rootsOf`, #697); `hostRoots()` without one. */
   readonly rootsOf?: (projectId: string | undefined) => readonly string[];
+  /** Whether the plugin is in a crash loop in a project's scope (`CrashLoops.looped`, 8J Task 1). */
+  readonly looped?: (id: string, scope: string) => boolean;
 }
 
 export interface PluginHooks extends PluginHookSource {
@@ -123,8 +130,10 @@ export function jobFailure(e: { readonly code: string; readonly details?: unknow
     case "PLUGIN_CRASHED":
       return failure("exit", detail);
     // The plugin entered a crash loop or was revoked while the job waited: as an inactive plugin's handler.
-    case "PLUGIN_CRASH_LOOP":
-      return { ...failure("unavailable", detail), closed: "crashLoop" };
+    case "PLUGIN_CRASH_LOOP": {
+      const projectId = (e.details as { projectId?: unknown } | null | undefined)?.projectId;
+      return { ...failure("unavailable", detail), closed: "crashLoop", ...(typeof projectId === "string" ? { closedProject: projectId } : {}) };
+    }
     case "PLUGIN_REVOKED":
       return { ...failure("unavailable", detail), closed: "revoked" };
     case "PLUGIN_PROTOCOL":
@@ -187,7 +196,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   const failed = new Set<string>();
   /** Whether `row`'s store folder is gone (a developer plugin's own folder is not the store's; a bad `dir` is `unreadable`'s). */
   const filesGone = (row: InstalledFull): boolean => {
-    if (row.source === "dev") return false;
+    if (!whatItIs.hasStoreFolder(row)) return false;
     try {
       return !existsSync(storeDirOf(d.serverData, row));
     } catch {
@@ -232,7 +241,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
 
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
   const receives = (row: InstalledFull, at: HookAt, rights: JobRights): string | undefined => {
-    if (row.source === "dev" && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
+    if (!agentVisible.toAgents(row) && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
     if (at.projectId === undefined) return rights.projects === "all" ? undefined : "a server-scoped event reaches only rights over every project";
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
@@ -308,7 +317,9 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       if (row === undefined || row.kind !== "code" || row.enabled !== true) return notReceived("the plugin is not enabled");
       const gone = filesGone(row);
       const hooks = gone ? undefined : hooksOf(row);
-      const closed = gone ? "storeMissing" : hooks === undefined ? "unreadable" : closedState(row.state);
+      // A crash loop in the event's project alone (8J Task 1): a server-scoped event never meets one.
+      const projectLoop = row.state === "active" && at.projectId !== undefined && d.looped?.(row.id, at.projectId) === true;
+      const closed = gone ? "storeMissing" : hooks === undefined ? "unreadable" : (closedState(row.state) ?? (projectLoop ? "crashLoop" : undefined));
       if (row.state !== "active" && closed === undefined) return notReceived("the plugin is not enabled");
       const entry = applying(row, hooks).find((c) => c.event === h.event && c.handler === h.id);
       // The engine listed `h` earlier in this dispatch (#192 review): the plugin's files may have
@@ -318,6 +329,8 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       // plugin reads again, a guard the new version dropped or renamed) fails (closed) once,
       // as what replaces it was not listed.
       const blocking = HOOK_CLASSES[h.event] === "blockingBefore";
+      // Observe, awaited and `PostCommand` handlers of a project's loop lapse, as an inactive plugin's do.
+      if (closed !== undefined && !blocking) return notReceived(`the plugin is ${closed}`);
       const stale = entry === undefined && blocking && closed === undefined;
       if (entry === undefined && !(blocking && closed !== undefined) && !stale) return notReceived("the plugin does not declare this handler");
       const grants = grantsOf(d.tables.grants(row.id));
@@ -326,13 +339,16 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
-      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedInstall: { version: row.version, bundled: row.source === "bundled" } } : {}) };
+      if (closed !== undefined) {
+        const where = projectLoop && closed === "crashLoop" && at.projectId !== undefined ? { closedProject: at.projectId } : {};
+        return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
+      }
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
       // A failure because the folder went after the check above (before or while the job ran) is
       // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass.
-      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: { version: row.version, bundled: row.source === "bundled" } };
+      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: installedBy.facts(row) };
       return ran;
     },
   };

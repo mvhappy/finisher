@@ -118,14 +118,18 @@ export function drawLanguage({ candidates, seed = SEED, lang, exclude = new Set(
   return { clips, shortfall };
 }
 
-const LABEL_KEYS = new Set(["clip", "words", "labeller", "tool", "toolVersion", "date"]);
+const LABEL_KEYS = new Set(["clip", "words", "labeller", "tool", "toolVersion", "date", "seed"]);
+/** A label's `seed`: the source of the MFA seed it started from (PROTOCOL.md revision 2, §4). */
+const SEED_SOURCE = /^mfa-\d+\.\d+\.\d+\/[a-z_]+-v[0-9a-z.]+$/;
 const TIMED_KEYS = new Set(["text", "startMs", "endMs"]);
 const SKIP_KEYS = new Set(["text", "skip", "reason"]);
 const isMs = (v) => Number.isInteger(v) && v >= 0;
 
 /** The label schema: `{clip, words: [{text, startMs, endMs} | {text, skip: true, reason}],
- * labeller: "owner", tool, toolVersion, date}`, one entry per reference word in order, the
- * timed ones in order without overlap and inside the clip. Returns the errors (none = valid). */
+ * labeller: "owner", tool, toolVersion, date, seed?}`, one entry per reference word in order, the
+ * timed ones in order without overlap and inside the clip; `seed` is the source of the MFA seed
+ * the owner's marks started from, or null (absent in labels saved before seeds existed).
+ * Returns the errors (none = valid). */
 export function validateLabel(label, clip) {
   const errs = [];
   if (!label || typeof label !== "object" || Array.isArray(label)) return ["a label is a JSON object"];
@@ -135,6 +139,7 @@ export function validateLabel(label, clip) {
   if (typeof label.tool !== "string" || !label.tool) errs.push("tool is missing");
   if (typeof label.toolVersion !== "string" || !label.toolVersion) errs.push("toolVersion is missing");
   if (typeof label.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(label.date)) errs.push("date must be YYYY-MM-DD");
+  if (label.seed !== undefined && label.seed !== null && !(typeof label.seed === "string" && SEED_SOURCE.test(label.seed))) errs.push(`seed must be null or an MFA source like "mfa-3.4.4/english_mfa-v3.1.0"`);
   const ref = wordsOf(clip.text);
   if (!Array.isArray(label.words)) return [...errs, "words must be a list"];
   if (label.words.length !== ref.length) errs.push(`the label has ${label.words.length} words; the clip has ${ref.length} reference words`);

@@ -91,6 +91,7 @@ export interface ErrorDetails {
   ALREADY_EXISTS: AlreadyExists;
   ALREADY_LINKED: AlreadyLinked;
   ANALYSIS_FAILED: AnalysisFailed;
+  ANALYSIS_LANGUAGE_NOT_CHOSEN: AnalysisLanguageNotChosen;
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupported;
   ANALYZER_NOT_FOUND: AnalyzerNotFound;
   APPLY_INVALID: ApplyInvalid;
@@ -350,6 +351,7 @@ export interface ErrorDetails {
   };
   LEASE_LOST: LeaseLost;
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefused;
+  LEVEL_RAISED: LevelRaised;
   LIBRARY_BATCH_INVALID: LibraryBatchInvalid;
   LIBRARY_BATCH_REFUSED: {
     [k: string]: unknown;
@@ -804,7 +806,10 @@ export interface AlreadyLinked {
  */
 export interface AnalysisFailed {
   artifact?: string | null;
+  asset?: string | null;
   at?: string | null;
+  fix?: string | null;
+  job?: string | null;
   /**
    * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
    */
@@ -815,6 +820,24 @@ export interface AnalysisFailed {
   stage: string;
 }
 /**
+ * `ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard
+ * one whose models are not chosen on this server. The host tells it from the analyzer's
+ * answer (the model it lacked, `model`): `detected` is the languages that model serves outside
+ * the `available` ones (the languages whose models are all chosen and ready), so the speech is
+ * in one of them. Choose that language's models, or analyze in an available language.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AnalysisLanguageNotChosen".
+ */
+export interface AnalysisLanguageNotChosen {
+  asset?: string | null;
+  available: string[];
+  detected: string[];
+  fix?: string | null;
+  job?: string | null;
+  model: string;
+}
+/**
  * `ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`
  * lists the tags it takes.
  *
@@ -822,6 +845,9 @@ export interface AnalysisFailed {
  * via the `definition` "AnalysisLanguageUnsupported".
  */
 export interface AnalysisLanguageUnsupported {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   language: string;
   supported: string[];
 }
@@ -3270,7 +3296,8 @@ export interface RewoundSetAside {
  * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
  * (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
  * names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
- * the plugin's `pluginState` when the plugin cannot run.
+ * the plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one
+ * project's crash loop.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HookBlocked".
@@ -3283,6 +3310,11 @@ export interface HookBlocked {
   layer: string;
   plugin?: string | null;
   pluginState?: string | null;
+  /**
+   * The project whose crash loop blocks the plugin's handler (8J Task 1); absent for a
+   * server-wide one.
+   */
+  projectId?: string | null;
   reason: string;
   timeoutS?: number | null;
 }
@@ -4071,6 +4103,24 @@ export interface LeaseTakeoverRefused {
   reason: string;
 }
 /**
+ * `LEVEL_RAISED` (a warning, 6E Task 35, owner decision 2026-11-28): the export's H.264 stream
+ * did not fit the level its template `derived` (`fin_media::export::fit::h264_level`), so the
+ * mux measured it and `written` the smallest level it fits (at most 5.1) into its `avcC` record
+ * and every SPS; `limit` is the derived level's limit it broke first: `hrd` (its reference
+ * decoder) or `minCr` (an access unit past its compression ratio). Levels as `4.1`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LevelRaised".
+ */
+export interface LevelRaised {
+  asset?: string | null;
+  derived: string;
+  fix?: string | null;
+  job?: string | null;
+  limit: string;
+  written: string;
+}
+/**
  * `LIBRARY_BATCH_INVALID`: why the scan batch file is refused (`reason`), with the entry's `row`, the file's `line` and the schema problem `at`, or its `bytes`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -4691,7 +4741,9 @@ export interface ModelContextExceeded {
 /**
  * `MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is
  * `fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,
- * `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).
+ * `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …), `io` (the model's directory) or
+ * `cancelled` (8C Task 29: its choice was taken back while it downloaded; what arrived is kept,
+ * so choosing it again resumes).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ModelDownloadFailed".
@@ -4753,12 +4805,17 @@ export interface ModelLicenceRefused {
 }
 /**
  * `MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server
- * while `analysis.models.autoFetch` is off, or a placed model whose directory is gone.
+ * while `analysis.models.autoFetch` is off, or a placed model whose directory is gone; or that no
+ * person chose on this server (8C Task 29, `models.choose`: the fix names the models picker).
+ * The analyze kind's `prepare` raises it too, so a job's relays may add `job`, `asset`, `fix`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ModelMissing".
  */
 export interface ModelMissing {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   models: string[];
 }
 /**
@@ -5301,8 +5358,9 @@ export interface PathAmbiguous {
  * `PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin
  * caller, `plugins/scrub.ts`), the folder it had to be in (`root`, `null` when none), the RPC
  * `tag`, and `reason` (`linkOutside`, `symlink`, `notAFolder`, `projectReplaced`,
- * `workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot` …; the ACL
- * broker's `aclProtected` with `why`).
+ * `workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot`, the session
+ * workspace's host-written `plugin-data/` folder's `hostWritten` …; the ACL broker's
+ * `aclProtected` with `why`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PathNotAllowed".
@@ -5675,14 +5733,17 @@ export interface PluginCrashed {
   used?: number | null;
 }
 /**
- * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is
- * stopped until its owner enables it.
+ * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5; 8J Task 1): `plugin` crashed three times in ten
+ * minutes and is stopped until a person enables it: on the whole server, or, when the error
+ * names one, in the project `projectId` or for the library `libraryId` alone.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginCrashLoop".
  */
 export interface PluginCrashLoop {
+  libraryId?: string | null;
   plugin: string;
+  projectId?: string | null;
 }
 /**
  * `PLUGIN_DISABLED`: plugin `id` (a content read) or `plugin` (a run) is disabled.
@@ -8551,7 +8612,10 @@ export const AlreadyLinkedSchema = Schema.Struct({
 export const alreadyLinkedMatches: Same<typeof AlreadyLinkedSchema.Type, AlreadyLinked> = true;
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8559,7 +8623,19 @@ export const AnalysisFailedSchema = Schema.Struct({
   stage: Schema.String,
 });
 export const analysisFailedMatches: Same<typeof AnalysisFailedSchema.Type, AnalysisFailed> = true;
+export const AnalysisLanguageNotChosenSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  available: Schema.mutable(Schema.Array(Schema.String)),
+  detected: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model: Schema.String,
+});
+export const analysisLanguageNotChosenMatches: Same<typeof AnalysisLanguageNotChosenSchema.Type, AnalysisLanguageNotChosen> = true;
 export const AnalysisLanguageUnsupportedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   language: Schema.String,
   supported: Schema.mutable(Schema.Array(Schema.String)),
 });
@@ -9949,6 +10025,7 @@ export const HookBlockedSchema = Schema.Struct({
   layer: Schema.String,
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
   pluginState: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
   timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
@@ -10426,6 +10503,15 @@ export const LeaseTakeoverRefusedSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const leaseTakeoverRefusedMatches: Same<typeof LeaseTakeoverRefusedSchema.Type, LeaseTakeoverRefused> = true;
+export const LevelRaisedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  derived: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.String,
+  written: Schema.String,
+});
+export const levelRaisedMatches: Same<typeof LevelRaisedSchema.Type, LevelRaised> = true;
 export const LibraryBatchInvalidSchema = Schema.Struct({
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -10786,6 +10872,9 @@ export const ModelLicenceRefusedSchema = Schema.Struct({
 });
 export const modelLicenceRefusedMatches: Same<typeof ModelLicenceRefusedSchema.Type, ModelLicenceRefused> = true;
 export const ModelMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   models: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const modelMissingMatches: Same<typeof ModelMissingSchema.Type, ModelMissing> = true;
@@ -11267,7 +11356,9 @@ export const PluginContributionUnsupportedSchema = Schema.Struct({
 });
 export const pluginContributionUnsupportedMatches: Same<typeof PluginContributionUnsupportedSchema.Type, PluginContributionUnsupported> = true;
 export const PluginCrashLoopSchema = Schema.Struct({
+  libraryId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.String,
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginCrashLoopMatches: Same<typeof PluginCrashLoopSchema.Type, PluginCrashLoop> = true;
 export const PluginCrashedSchema = Schema.Struct({
@@ -12833,6 +12924,7 @@ export const ERROR_DETAILS_SCHEMA = {
   ALREADY_EXISTS: AlreadyExistsSchema,
   ALREADY_LINKED: AlreadyLinkedSchema,
   ANALYSIS_FAILED: AnalysisFailedSchema,
+  ANALYSIS_LANGUAGE_NOT_CHOSEN: AnalysisLanguageNotChosenSchema,
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupportedSchema,
   ANALYZER_NOT_FOUND: AnalyzerNotFoundSchema,
   APPLY_INVALID: ApplyInvalidSchema,
@@ -12987,6 +13079,7 @@ export const ERROR_DETAILS_SCHEMA = {
   LAYER_UNAVAILABLE: LayerUnavailableSchema,
   LEASE_LOST: LeaseLostSchema,
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefusedSchema,
+  LEVEL_RAISED: LevelRaisedSchema,
   LIBRARY_BATCH_INVALID: LibraryBatchInvalidSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LIBRARY_METADATA_ONLY: LibraryMetadataOnlySchema,
