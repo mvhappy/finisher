@@ -2,7 +2,8 @@
 // files count, what an incomplete inventory refuses, the cache, and that a search is judged by
 // path before anything under it is listed. Real files under a temp root; listing and `stat`
 // failures are injected through `PathEnv`. fin-node-free.
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -254,4 +255,25 @@ test("an entry a listing calls a link that lstat does not (a non-link reparse po
     },
   };
   expect(cliHomeVerdict(ruleFor(rule, true), ws, "Read", { file_path: put(join(ws, "plain.txt")) }, env)).toBe(false);
+});
+
+// A recent Codex's managed daemon leaves links to Unix sockets in its home (`app-server-daemon/
+// daemon-updater.sock`, `app-server-control/app-server-control.sock`, pointing into /tmp). A socket,
+// FIFO or device is neither a credential nor a folder: the walk passes it by, where it used to call
+// any non-file link target a folder, fail to list it and refuse every in-workspace Read and Write.
+test.skipIf(HOST === "win32")("a link to a socket in a CLI home is neither a folder nor incomplete", async () => {
+  const sockDir = join(root, "sock");
+  mkdirSync(sockDir, { recursive: true });
+  const sock = join(sockDir, "daemon.sock");
+  const server = createServer();
+  await new Promise<void>((done) => server.listen(sock, done));
+  try {
+    for (const at of [join(home, ".claude", "app-server-daemon", "daemon-updater.sock"), join(home, ".claude", "control.sock")]) {
+      mkdirSync(dirname(at), { recursive: true });
+      symlinkSync(sock, at);
+    }
+    expect(cliHomeVerdict(ruleFor(rule, true), ws, "Read", { file_path: put(join(ws, "plain.txt")) }, hostEnv())).toBe(false);
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+  }
 });

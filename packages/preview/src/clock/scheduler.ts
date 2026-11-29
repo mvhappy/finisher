@@ -50,14 +50,25 @@ export interface AudioClockSource {
 /** How far past its last fresh timestamp the clock extrapolates before it holds (a stopped device). */
 const MAX_EXTRAPOLATION_MS = 250;
 
+/** The new timestamp pairs whose offsets the clock averages. */
+const PAIR_WINDOW = 32;
+/** A new pair this far off the average is a real move of the context (a seek, a glitch): the average restarts. */
+const PAIR_JUMP_MS = 15;
+
 /**
  * §27.2: "The player interpolates the audio clock between render callbacks (Windows steps it every
- * 10 ms)". The clock anchors on each new `contextTime` and runs linearly (rate 1) from that anchor's
- * `performanceTime`, so a stepped source reads as a line, never a staircase; it never runs backwards
- * between resets.
+ * 10 ms)". Each new `contextTime` gives one offset, `contextTime − performanceTime`; the clock is
+ * the mean of the last `PAIR_WINDOW` offsets, run at rate 1 from the newest pair's
+ * `performanceTime`, so a stepped source reads as a line, never a staircase. The mean matters on
+ * Windows, whose pairs are themselves off the true line by a slow ±5 ms sawtooth (6F Task 25,
+ * spec §31): re-anchoring on each pair carried it into every frame time. A pair more than
+ * `PAIR_JUMP_MS` off the mean restarts it, so a real move is followed at the next pair. The clock
+ * never runs backwards between resets.
  */
 export class AudioClock {
-  #anchor: { ctx: number; perf: number } | undefined;
+  #offsets: number[] = [];
+  #lastCtx: number | undefined;
+  #lastPerf = 0;
   #last: number | undefined;
 
   readonly source: AudioClockSource;
@@ -66,9 +77,10 @@ export class AudioClock {
     this.source = source;
   }
 
-  /** Forgets the anchor (play, pause, seek: the context may have been suspended or restarted). */
+  /** Forgets the pairs (play, pause, seek: the context may have been suspended or restarted). */
   reset(): void {
-    this.#anchor = undefined;
+    this.#offsets = [];
+    this.#lastCtx = undefined;
     this.#last = undefined;
   }
 
@@ -78,13 +90,23 @@ export class AudioClock {
     const ctx = ts.contextTime ?? 0;
     const perf = ts.performanceTime ?? 0;
     if (!(ctx > 0) && !(perf > 0)) return undefined;
-    if (this.#anchor === undefined || ctx !== this.#anchor.ctx) this.#anchor = { ctx, perf };
-    let v = this.#anchor.ctx + Math.min(atMs - this.#anchor.perf, MAX_EXTRAPOLATION_MS) / 1000;
+    if (ctx !== this.#lastCtx) {
+      const offsetMs = ctx * 1000 - perf;
+      if (this.#offsets.length > 0 && Math.abs(offsetMs - mean(this.#offsets)) > PAIR_JUMP_MS) this.#offsets = [];
+      this.#offsets.push(offsetMs);
+      if (this.#offsets.length > PAIR_WINDOW) this.#offsets.shift();
+      this.#lastCtx = ctx;
+      this.#lastPerf = perf;
+    }
+    const runMs = this.#lastPerf + Math.min(atMs - this.#lastPerf, MAX_EXTRAPOLATION_MS);
+    let v = (runMs + mean(this.#offsets)) / 1000;
     if (this.#last !== undefined && v < this.#last) v = this.#last;
     this.#last = v;
     return v;
   }
 }
+
+const mean = (xs: readonly number[]): number => xs.reduce((a, x) => a + x, 0) / xs.length;
 
 /** Below this many rAF deltas the injected display interval is used. */
 const CADENCE_MIN_SAMPLES = 5;

@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_21596404",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Пішов","startMs":740,"endMs":1290},
+    {"text":"пішком","startMs":1290,"endMs":2000},
+    {"text":"з","startMs":2200,"endMs":2350},
+    {"text":"мішком.","startMs":2350,"endMs":3100}
+  ]
+}

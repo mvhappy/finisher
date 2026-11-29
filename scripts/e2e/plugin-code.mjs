@@ -17,7 +17,9 @@
 //      the tree's generation and retires the root's older process and temp (the root then sees
 //      none of its memory or temp marker, but its tree's pluginData, which the child reads too:
 //      arch D53, #310); the session's end retires the new ones and leaves the data to the next start;
-//   7. the probe's process killed during three runs: `crashLoop` and its audit row;
+//   7. the probe's process killed during three runs in Other: Other's crash loop alone (8J Task 1)
+//      and its audit row; Film still runs it; `plugin.list` shows it; the person's
+//      `plugin.enable {projectId}` ends it;
 //   8. disable with work running and queued: the queued run fails `PLUGIN_DISABLED`;
 //   9. `PLUGINS_UNCONFINED` counts what is still enabled and active;
 //  10. the journal holds `plugin.command`, `plugin.exit` and `worker.exit` kv 2 with a keyed
@@ -218,7 +220,11 @@ export async function run() {
     assertEqual(personFiles.length, 2, "the person's temp and pluginData markers");
     const peek = asAgent(session.id, [probe.id, "run", "--op", "peek", ...personFiles.flatMap((f) => ["--read", f])]);
     need(peek.status === 0, `the agent's peek: ${peek.text} ${peek.stderr}`);
-    for (const f of personFiles) need(/ERR_ACCESS_DENIED|EACCES|EPERM/.test(peek.json.data[f] ?? ""), `the agent read the person's ${f}: ${JSON.stringify(peek.json.data)}`);
+    // The answer is keyed by the paths read, which an agent caller's data never names (8J Task 3,
+    // spec fc §6.3 M2): each key is `<path>`, in the order read (`<path> (2)` …), each a denial.
+    const seen = Object.entries(peek.json.data);
+    assertEqual(seen.map(([k]) => k), personFiles.map((_f, i) => (i === 0 ? "<path>" : `<path> (${i + 1})`)), "the agent's peek names no host path");
+    for (const [i, [, v]] of seen.entries()) need(/ERR_ACCESS_DENIED|EACCES|EPERM/.test(String(v)), `the agent read the person's ${personFiles[i]}: ${JSON.stringify(peek.json.data)}`);
     const generation = (cls) => {
       const db = new DatabaseSync(join(sd, "control.db"), { readOnly: true });
       try {
@@ -267,7 +273,7 @@ export async function run() {
     assertEqual(markerFiles("person-one").length, 2, "the person's markers stay");
     need(alive(again.pid), "the person's process was retired with the agent's");
 
-    step(7, "the probe killed during three runs: crash loop and its audit row");
+    step(7, "the probe killed during three runs in Other: Other's crash loop alone and its audit row");
     for (let i = 1; i <= 3; i++) {
       const pid = asPersonMarker().pid;
       const running = finAsync(FIN, sd, other, [probe.id, "run", "--op", "command", "--sleep-ms", "30000"]);
@@ -276,9 +282,17 @@ export async function run() {
       const r = await running;
       assertEqual(failed(r, `killed run ${i}`), "PLUGIN_CRASHED", `killed run ${i}`);
     }
-    const looped = await row(probe.id);
-    assertEqual([looped.state, looped.problem], ["crashLoop", "PLUGIN_CRASH_LOOP"], "the crash-looped probe");
-    need((await auditRows(server, "plugin.crashLoop")).some((r) => r.details.pluginId === probe.id), "no plugin.crashLoop audit row");
+    // Counted per project (8J Task 1): the row stays active, Other alone is refused, Film runs.
+    assertEqual((await row(probe.id)).state, "active", "the probe after Other's crash loop");
+    await until("Other's crash-loop audit row", async () => (await auditRows(server, "plugin.crashLoop")).some((r) => r.details.pluginId === probe.id && r.details.projectId === otherId), 10_000);
+    const refused = raw(other, [probe.id, "run", "--op", "marker"]);
+    assertEqual([failed(refused, "a run in the looped project"), refused.json?.error?.details?.projectId], ["PLUGIN_CRASH_LOOP", otherId], "a run in Other after its crash loop");
+    need(raw(film, [probe.id, "run", "--op", "marker"]).status === 0, "the probe no longer runs in Film");
+    // `plugin.list` shows the loop as a problem of the row, Other's alone.
+    assertEqual(((await row(probe.id)).problems ?? []).map((p) => [p.code, p.projectId, typeof p.startedAt]), [["PLUGIN_CRASH_LOOP", otherId, "number"]], "the probe's problems after Other's crash loop");
+    await asPerson("plugin.enable", { id: probe.id, projectId: otherId });
+    need(raw(other, [probe.id, "run", "--op", "marker"]).status === 0, "the person's enable for Other did not end its loop");
+    assertEqual((await row(probe.id)).problems, undefined, "the probe's problems after the person's enable for Other");
 
     step(8, "disable with work running and queued: the queued run fails PLUGIN_DISABLED");
     const slow = () => finAsync(FIN, sd, film, [ts.id, "fetch-title", "--url", `https://${API}/slow`]);
@@ -297,7 +311,7 @@ export async function run() {
     log("no PLUGIN_TREE_CHANGED step: Decision 16 (no store re-hash before 7C)");
 
     step(9, "PLUGINS_UNCONFINED counts what is still enabled and active");
-    assertEqual((await pluginWarnings()).map((w) => [w.code, w.details.enabled]), CONFINED ? [] : [["PLUGINS_UNCONFINED", 1]], "server.status after the disable and the crash loop");
+    assertEqual((await pluginWarnings()).map((w) => [w.code, w.details.enabled]), CONFINED ? [] : [["PLUGINS_UNCONFINED", 2]], "server.status after the disable and the crash loop");
 
     step(10, "the journal: plugin.command, plugin.exit, worker.exit kv 2 with a keyed plugin; no free text");
     const entries = await storedEntries(server);

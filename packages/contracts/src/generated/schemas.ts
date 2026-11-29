@@ -1235,7 +1235,15 @@ export const ProjectStatusSchema = Schema.Struct({
   warnings: Schema.mutable(Schema.Array(StatusWarningSchema)),
 });
 export const projectStatusMatches: Same<typeof ProjectStatusSchema.Type, T.ProjectStatus> = true;
+export const RefreshedSchema = Schema.Struct({
+  asset: Schema.String,
+  branch: Schema.String,
+  refreshedAt: Schema.Number.check(Schema.isInt()),
+  txId: Schema.String,
+});
+export const refreshedMatches: Same<typeof RefreshedSchema.Type, T.Refreshed> = true;
 export const ProjectStatusViewSchema = Schema.Struct({
+  autoRefreshed: Schema.optionalKey(Schema.mutable(Schema.Array(RefreshedSchema))),
   beat: BeatStateSchema,
   branches: Schema.mutable(Schema.Array(BranchStatusSchema)),
   busy: Schema.optionalKey(Schema.NullOr(BusySchema)),

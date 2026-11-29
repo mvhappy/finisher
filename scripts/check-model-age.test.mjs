@@ -85,11 +85,16 @@ test("a recorded commitDate that is not the host's date is refused", async () =>
   assert.match(at(await run([r])), /MODEL_AGE_DATE: silero-vad/);
 });
 
-test("own_file_published_under_7_days_fails: our converted file's published commit is the clock", async () => {
+test("own_republish_young_passes: our conversion's published commit has no age rule (owner, 2026-11-28); its upstream pin keeps it", async () => {
   const young = "2026-11-14T00:00:00Z";
   const s = good();
   const src = { ...s, commitDate: async (r) => (r.commit === C3 ? young : s.commitDate(r)) };
-  assert.match(at(await run([published(young)], src)), /MODEL_AGE_YOUNG: parakeet-tdt-0.6b-v2: finisher-models\/parakeet-onnx@3{40}/);
+  assert.deepEqual(await run([published(young)], src), []);
+  // The recorded commitDate must still be the host's.
+  assert.match(at(await run([published("2026-09-01T00:00:00Z")], src)), /MODEL_AGE_DATE: parakeet-tdt-0.6b-v2/);
+  // The upstream source pin stays under the 7-day rule.
+  const upYoung = { ...s, commitDate: async (r) => (r.commit === C3 ? young : young) };
+  assert.match(at(await run([published(young)], upYoung)), /MODEL_AGE_YOUNG: parakeet-tdt-0.6b-v2: (?!finisher-models)/);
 });
 
 test("pending_publication_fails: a converted model not yet published can never pass the age gate", async () => {
@@ -164,3 +169,109 @@ test("packageDate: NuGet's listed version first, else PyPI's earliest unyanked u
   await assert.rejects(date({ [PYPI]: [503, {}] }), /pypi\.org.*HTTP 503/);
   assert.deepEqual(await date({ [NUGET]: [200, { listed: true }], [PYPI]: pypi }), { publishedAt: "2026-10-09T04:18:03.504315Z", from: "PyPI" }, "no NuGet date: PyPI's");
 });
+
+// Decision 25: a model we train ourselves; the published commit is its clock and licence source.
+const C4 = "4".repeat(40);
+const trainedPending = () => ({
+  id: "boundary-start-v1",
+  source: "trained",
+  license: "MIT",
+  training: { state: "pendingPublication", data: ["librispeech"], tools: { xgboost: "3.1.1" } },
+});
+const FILE_URL = `https://huggingface.co/finisher-editor/boundary-v1/resolve/${C4}/boundary-start-v1.bin`;
+const trainedPublished = (date = OLD) => ({
+  ...trainedPending(),
+  commitDate: date,
+  files: [{ name: "boundary-start-v1.bin", sha256: H("b"), bytes: 417476, url: FILE_URL }],
+  training: { ...trainedPending().training, state: "published", published: { host: "huggingface", repo: "finisher-editor/boundary-v1", commit: C4 } },
+});
+/** The published file as the host reports it: the row's by default. */
+const trainedSrc = (date = OLD, licence = "MIT", file = { sha256: H("b"), size: 417476 }) => {
+  const s = good();
+  return {
+    ...s,
+    commitDate: async (r) => (r.commit === C4 ? date : s.commitDate(r)),
+    licenceAt: async (r) => (r.commit === C4 ? licence : s.licenceAt(r)),
+    fileAt: async (r) => (r.commit === C4 && r.repo === "finisher-editor/boundary-v1" && r.path === "boundary-start-v1.bin" ? file : null),
+  };
+};
+
+test("trained_pending_fails: a trained model not yet published can never pass the age gate", async () => {
+  assert.match(at(await run([trainedPending()], trainedSrc())), /MODEL_AGE_UNPUBLISHED: boundary-start-v1: the trained model is not published yet \(training pendingPublication\)/);
+  assert.match(at(await run([{ ...trainedPending(), training: undefined }], trainedSrc())), /MODEL_AGE_UNPUBLISHED: boundary-start-v1: .*training missing/);
+});
+
+test("trained_published_young_passes: our own trained model has no age rule (owner, 2026-11-28)", async () => {
+  const young = "2026-11-14T00:00:00Z";
+  assert.deepEqual(await run([trainedPublished(young)], trainedSrc(young)), []);
+  // The recorded commitDate must be the host's.
+  assert.match(at(await run([trainedPublished("2026-09-01T00:00:00Z")], trainedSrc())), /MODEL_AGE_DATE: boundary-start-v1/);
+});
+
+test("trained_published_old_passes: an old published commit whose card carries the row's licence", async () => {
+  const asked = [];
+  const s = trainedSrc();
+  const src = { ...s, commitDate: async (r) => (asked.push(r.commit), s.commitDate(r)) };
+  assert.deepEqual(await run([trainedPublished()], src), []);
+  assert.deepEqual(asked, [C4], "no upstream commit is asked for");
+});
+
+test("trained_licence_changed_fails: the published card's licence is not the row's", async () => {
+  assert.match(at(await run([trainedPublished()], trainedSrc(OLD, "Apache-2.0"))), /MODEL_AGE_LICENCE: boundary-start-v1: finisher-editor\/boundary-v1@4{40} is licensed Apache-2.0/);
+  assert.match(at(await run([trainedPublished()], trainedSrc(OLD, null))), /MODEL_AGE_LICENCE: boundary-start-v1/);
+});
+
+test("trained_published_file_matches: the published commit holds the row's file", async () => {
+  const asked = [];
+  const s = trainedSrc();
+  const src = { ...s, fileAt: async (r) => (asked.push(r), s.fileAt(r)) };
+  assert.deepEqual(await run([trainedPublished()], src), []);
+  assert.deepEqual(asked, [{ host: "huggingface", repo: "finisher-editor/boundary-v1", commit: C4, path: "boundary-start-v1.bin" }]);
+});
+
+test("trained_published_file_mismatch_fails: another file at the published commit", async () => {
+  // The repro: an unrelated repository whose commit has the right date and licence.
+  const elsewhere = trainedPublished();
+  elsewhere.training = { ...elsewhere.training, published: { host: "huggingface", repo: "someone-else/unrelated", commit: C4 } };
+  elsewhere.files = [{ ...elsewhere.files[0], url: `https://huggingface.co/someone-else/unrelated/resolve/${C4}/boundary-start-v1.bin` }];
+  assert.match(at(await run([elsewhere], trainedSrc())), /MODEL_AGE_FILE: boundary-start-v1: someone-else\/unrelated@4{40} has no boundary-start-v1.bin/);
+  assert.match(at(await run([trainedPublished()], trainedSrc(OLD, "MIT", { sha256: H("c"), size: 417476 }))), /MODEL_AGE_FILE: boundary-start-v1: .*SHA-256 c{64}; the lock pins 417476 bytes, b{64}/);
+});
+
+test("trained_published_file_missing_fails: no such file at the published commit", async () => {
+  assert.match(at(await run([trainedPublished()], trainedSrc(OLD, "MIT", null))), /MODEL_AGE_FILE: boundary-start-v1: finisher-editor\/boundary-v1@4{40} has no boundary-start-v1.bin/);
+  // A row with no file, or a url that names no file at the commit, fails too.
+  assert.match(at(await run([{ ...trainedPublished(), files: [] }], trainedSrc())), /MODEL_AGE_FILE: boundary-start-v1: the row names no file/);
+  const odd = trainedPublished();
+  odd.files = [{ ...odd.files[0], url: "https://huggingface.co/finisher-editor/boundary-v1/resolve/main/boundary-start-v1.bin" }];
+  assert.match(at(await run([odd], trainedSrc())), /MODEL_AGE_FILE: boundary-start-v1: boundary-start-v1.bin: its url is not a file at/);
+});
+
+test("trained_published_file_wrong_size_fails: same hash claimed, other size", async () => {
+  assert.match(at(await run([trainedPublished()], trainedSrc(OLD, "MIT", { sha256: H("b"), size: 417475 }))), /MODEL_AGE_FILE: boundary-start-v1: .* is 417475 bytes/);
+});
+
+test("trained_published_file_unreadable_fails_closed: a host error is a failure", async () => {
+  const s = { ...trainedSrc(), fileAt: async () => { throw new Error("huggingface.co: HTTP 503"); } };
+  assert.match(at(await run([trainedPublished()], s)), /MODEL_AGE_FILE: boundary-start-v1: finisher-editor\/boundary-v1@4{40}: boundary-start-v1.bin: huggingface.co: HTTP 503/);
+});
+
+test("fileAt: Hugging Face's LFS entry, else the file downloaded and hashed; missing is null", async () => {
+  const tree = `https://huggingface.co/api/models/o/r/tree/${C4}`;
+  const lfs = [200, [{ type: "file", path: "m.bin", size: 133, oid: "gitsha", lfs: { oid: H("d"), size: 9 } }, { type: "file", path: "README.md", size: 5, oid: "x" }]];
+  const src = httpSource(table({ [tree]: lfs }), {});
+  assert.deepEqual(await src.fileAt({ host: "huggingface", repo: "o/r", commit: C4, path: "m.bin" }), { sha256: H("d"), size: 9 });
+  assert.equal(await src.fileAt({ host: "huggingface", repo: "o/r", commit: C4, path: "other.bin" }), null);
+  // Not in LFS: downloaded and hashed.
+  const body = Buffer.from("hello\n");
+  const fetchFn = async (url) => (url === tree ? new Response(JSON.stringify(lfs[1]), { status: 200 }) : url === `https://huggingface.co/o/r/resolve/${C4}/README.md` ? new Response(body, { status: 200 }) : new Response("", { status: 404 }));
+  assert.deepEqual(await httpSource(fetchFn, {}).fileAt({ host: "huggingface", repo: "o/r", commit: C4, path: "README.md" }), {
+    sha256: "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+    size: 6,
+  });
+  // A repository or commit the host does not have: null (a failure for the gate).
+  assert.equal(await httpSource(table({}), {}).fileAt({ host: "huggingface", repo: "o/r", commit: C4, path: "m.bin" }), null);
+  const down = async () => new Response("", { status: 502 });
+  await assert.rejects(httpSource(down, {}).fileAt({ host: "huggingface", repo: "o/r", commit: C4, path: "m.bin" }), /HTTP 502/);
+});
+

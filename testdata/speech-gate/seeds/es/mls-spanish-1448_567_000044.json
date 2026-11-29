@@ -1,0 +1,30 @@
+{
+  "clip": "mls-spanish-1448_567_000044",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"oh","startMs":790,"endMs":1010},
+    {"text":"quién","startMs":1010,"endMs":1280},
+    {"text":"tuviera","startMs":1280,"endMs":1700},
+    {"text":"hermosa","startMs":1700,"endMs":2090},
+    {"text":"dulcinea","startMs":2090,"endMs":2740},
+    {"text":"por","startMs":3010,"endMs":3200},
+    {"text":"más","startMs":3200,"endMs":3480},
+    {"text":"comodidad","startMs":3480,"endMs":4080},
+    {"text":"y","startMs":4110,"endMs":4250},
+    {"text":"más","startMs":4250,"endMs":4490},
+    {"text":"reposo","startMs":4490,"endMs":5000},
+    {"text":"a","startMs":5390,"endMs":5470},
+    {"text":"miraflores","startMs":5470,"endMs":6190},
+    {"text":"puesto","startMs":6190,"endMs":6580},
+    {"text":"en","startMs":6580,"endMs":6640},
+    {"text":"el","startMs":6640,"endMs":6750},
+    {"text":"toboso","startMs":6750,"endMs":7230},
+    {"text":"y","startMs":7820,"endMs":7940},
+    {"text":"trocara","startMs":7940,"endMs":8520},
+    {"text":"sus","startMs":8520,"endMs":8790},
+    {"text":"londres","startMs":8790,"endMs":9250},
+    {"text":"con","startMs":9330,"endMs":9500},
+    {"text":"tu","startMs":9500,"endMs":9650},
+    {"text":"aldea","startMs":9650,"endMs":9980}
+  ]
+}

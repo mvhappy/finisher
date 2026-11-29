@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_uk_23551158",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Хто","startMs":720,"endMs":1090},
+    {"text":"не","startMs":1090,"endMs":1240},
+    {"text":"був","startMs":1240,"endMs":1510},
+    {"text":"високо,","startMs":1510,"endMs":2190},
+    {"text":"той","startMs":2810,"endMs":2980},
+    {"text":"зроду","startMs":2980,"endMs":3380},
+    {"text":"не","startMs":3380,"endMs":3560},
+    {"text":"збагне,","startMs":3560,"endMs":4230},
+    {"text":"як","startMs":4720,"endMs":4920},
+    {"text":"страшно","startMs":4920,"endMs":5430},
+    {"text":"впасти.","startMs":5430,"endMs":6050}
+  ]
+}

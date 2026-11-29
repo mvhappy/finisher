@@ -1,0 +1,33 @@
+{
+  "clip": "mls-german-12379_8674_000090",
+  "source": "mfa-3.4.4/german_mfa-v3.0.0",
+  "words": [
+    {"text":"lassen","startMs":370,"endMs":770},
+    {"text":"sie","startMs":770,"endMs":870},
+    {"text":"mich","startMs":870,"endMs":1130},
+    {"text":"reden","startMs":1130,"endMs":1530},
+    {"text":"das","startMs":1980,"endMs":2240},
+    {"text":"ist","startMs":2240,"endMs":2520},
+    {"text":"ja","startMs":2520,"endMs":2650},
+    {"text":"vorläufig","startMs":2650,"endMs":3500},
+    {"text":"noch","startMs":3500,"endMs":3710},
+    {"text":"mein","startMs":3710,"endMs":4050},
+    {"text":"haus","startMs":4050,"endMs":4470},
+    {"text":"jawohl","startMs":4970,"endMs":5520},
+    {"text":"mein","startMs":5630,"endMs":6040},
+    {"text":"haus","startMs":6040,"endMs":6450},
+    {"text":"ohne","startMs":6660,"endMs":6920},
+    {"text":"mich","startMs":6920,"endMs":7370},
+    {"text":"ohne","startMs":7530,"endMs":7740},
+    {"text":"mein","startMs":7740,"endMs":8040},
+    {"text":"geld","startMs":8040,"endMs":8390},
+    {"text":"wär","startMs":8650,"endMs":8820},
+    {"text":"die","startMs":8820,"endMs":8950},
+    {"text":"bude","startMs":8950,"endMs":9530},
+    {"text":"hier","startMs":9640,"endMs":9830},
+    {"text":"längst","startMs":9830,"endMs":10340},
+    {"text":"zugemacht","startMs":10340,"endMs":10910},
+    {"text":"worden","startMs":10910,"endMs":11180},
+    {"text":"anna","startMs":11640,"endMs":12170}
+  ]
+}

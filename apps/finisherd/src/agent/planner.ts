@@ -31,6 +31,7 @@ import { OPENROUTER_ID } from "./catalogue/prices.ts";
 import { accountChanged } from "./cli/account.ts";
 import { type ClaudeAccess, claudeModelOffered } from "./claude/models.ts";
 import { type CodexAccess, codexListDefault, codexModelListed, unsupportedAccount } from "./codex/models.ts";
+import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
 import { budgetFor, MODE_RANK, type Role, roleModel, roleUnknown } from "./roles.ts";
 import { harnessUnknown, pricingUnknown, type SessionPlan, type SessionPlanner, type StartRequest } from "./runtime-deps.ts";
 import type { LocalEndpoint } from "./settings.ts";
@@ -69,7 +70,7 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   return {
     async plan(req: StartRequest, _by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
-      const roleName = req.role ?? (parent === undefined ? "editor" : "");
+      const roleName = req.role ?? (parent === undefined ? BUNDLED_DEFAULT_ROLE : "");
       if (parent !== undefined) childRole(deps.roles, parent, roleName);
       const role = deps.roles.get(roleName) ?? roleUnknown(roleName, deps.roles);
       const mode = req.mode ?? (parent === undefined ? role.defaultMode : lower(role.defaultMode, parent.mode));
@@ -87,7 +88,7 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       if (parent !== undefined && options?.personPresent !== true) childReach(parent, harness, provider);
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       const budget = budgetFor(role, req.budget);
-      const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
+      const base = { harness, role: role.name, mode, budget, tools: role.tools.allow, roleRecord: { id: role.id, sha256: role.sha256, critic: role.critic === true } };
       if (harness === "fake") {
         // Tests only: no model, no key, priced as local (nothing is charged).
         return { ...base, provider, model: req.model ?? "fake", weights: "unknown" };
@@ -170,7 +171,9 @@ async function claudeModel(deps: PlannerDeps, model: string | undefined): Promis
  * its weights are closed. A ChatGPT plan needs no price; an API key needs one (OpenRouter's
  * `openai/<model>` or the owner's `agents.models` entry): `PRICING_UNKNOWN` otherwise. Any other
  * account type is refused (detection refuses it too). Nothing discovered yet accepts a named id
- * (the app-server's own error is the answer then, as for Claude Code).
+ * (the app-server's own error is the answer then, as for Claude Code); with no model named, the
+ * capability probe runs first and seeds the list (#834: a fresh server's first session). Its
+ * failure is the answer: the session's open would meet the same probe.
  */
 async function codexModel(deps: PlannerDeps, named: string | undefined): Promise<{ model: string; weights: Weights }> {
   const access = await deps.codex?.();
@@ -184,9 +187,10 @@ async function codexModel(deps: PlannerDeps, named: string | undefined): Promise
   if ("signedOut" in access) {
     throw finError("PROVIDER_AUTH", "Codex is not signed in (or its account could not be read), so no session can start", { harness: "codex", reason: "signedOut" }, "sign in with the commands `finisherd provider signin codex` prints");
   }
-  const { models, authMethod } = access;
+  const { authMethod } = access;
   if (authMethod === undefined) throw finError("PROVIDER_AUTH", "Codex's account type is unknown", { harness: "codex", reason: "signedOut" }, "sign in with the commands `finisherd provider signin codex` prints");
   if (authMethod !== "chatgpt" && authMethod !== "apiKey") throw unsupportedAccount(authMethod);
+  const models = named === undefined && access.seed !== undefined ? await access.seed() : access.models;
   const asked = named ?? codexListDefault(models);
   // The `model` turn/start takes: an entry's `id` plans as its `model`.
   const model = asked === undefined ? undefined : (models.find((m) => m.id === asked || m.alias === asked)?.id ?? asked);

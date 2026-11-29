@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_26947606",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Знайшли","startMs":610,"endMs":1290},
+    {"text":"і","startMs":1390,"endMs":1460},
+    {"text":"вскочили","startMs":1460,"endMs":2100},
+    {"text":"туди.","startMs":2100,"endMs":2510}
+  ]
+}

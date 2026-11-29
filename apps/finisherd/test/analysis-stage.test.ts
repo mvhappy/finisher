@@ -283,13 +283,15 @@ describe("disable and removal", () => {
   test(
     "disable_mid_job_spends_no_attempt",
     async () => {
-      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(20_000) }], files: ["a.wav"] });
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(20_000, "released") }], files: ["a.wav"] });
       await rig.stages.start();
       const fa = await rig.fp("a.wav");
       const job = await eventually(() => jobsOf(rig, fa).find((j) => j.state === "running"));
       rig.setEnabled(false);
       const ended = await rig.live.t.wait(job.id, WAIT);
       expect(ended.state).toBe("cancelled");
+      // The job caught running is over: the next one need not sleep.
+      rig.release("released");
       // Back to pending, no attempt spent.
       const pending = await eventually(async () => {
         const r = await rig.row(fa);
@@ -334,12 +336,15 @@ describe("disable and removal", () => {
     async () => {
       // `b.wav`'s job is caught running at the disable; registered again at another version, it resumes.
       let version = "1.31.0";
-      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id], defaults: sleeping(15_000) }], models: [MODEL], ready: [MODEL.sha256], files: ["b.wav"], ort: () => version });
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id], defaults: sleeping(15_000, "released") }], models: [MODEL], ready: [MODEL.sha256], files: ["b.wav"], ort: () => version });
       await rig.stages.start();
       const fb = await rig.fp("b.wav");
-      await eventually(() => jobsOf(rig, fb).find((j) => j.state === "running"));
+      const caught = await eventually(() => jobsOf(rig, fb).find((j) => j.state === "running"));
       rig.setEnabled(false);
       await eventually(async () => (await rig.row(fb))?.state === "stale");
+      // Once the job caught running is over, the resumed one need not sleep.
+      await rig.live.t.wait(caught.id, WAIT);
+      rig.release("released");
       version = "1.32.0";
       rig.setEnabled(true);
       await eventually(() => rig.registered.length === 2);

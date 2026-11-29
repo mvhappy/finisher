@@ -1,0 +1,26 @@
+{
+  "clip": "mls-spanish-11266_10604_000031",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"matarás","startMs":670,"endMs":1300},
+    {"text":"una","startMs":1300,"endMs":1510},
+    {"text":"pena","startMs":1510,"endMs":1990},
+    {"text":"sólo","startMs":2330,"endMs":2890},
+    {"text":"con","startMs":2890,"endMs":3160},
+    {"text":"otra","startMs":3160,"endMs":3630},
+    {"text":"si","startMs":4500,"endMs":4790},
+    {"text":"ésta","startMs":4790,"endMs":5080},
+    {"text":"es","startMs":5080,"endMs":5220},
+    {"text":"más","startMs":5220,"endMs":5430},
+    {"text":"pura","startMs":5430,"endMs":5840},
+    {"text":"y","startMs":5840,"endMs":5900},
+    {"text":"grande","startMs":5900,"endMs":6540},
+    {"text":"más","startMs":6870,"endMs":7150},
+    {"text":"divina","startMs":7150,"endMs":7800},
+    {"text":"si","startMs":8320,"endMs":8570},
+    {"text":"ésta","startMs":8570,"endMs":8850},
+    {"text":"es","startMs":8850,"endMs":8990},
+    {"text":"más","startMs":8990,"endMs":9360},
+    {"text":"honda","startMs":9360,"endMs":9920}
+  ]
+}

@@ -1459,10 +1459,12 @@ export type PlanValue =
       asset: string;
     };
 /**
+ * Which fade a [`Shape`] is.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ShapeKind2".
+ * via the `definition` "AudioShapeKind".
  */
-export type ShapeKind2 = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
+export type AudioShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "VideoCodec".
@@ -3725,6 +3727,29 @@ export interface AdapterIds {
    * The PCI vendor id.
    */
   vendorId: number;
+}
+/**
+ * The plan's agent-access question, present only when it is offered.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AgentAccess".
+ */
+export interface AgentAccess {
+  /**
+   * The installed version's record: `true` unasked, `false` ask; absent for a first install
+   * or when the installed version held neither permission.
+   */
+  current?: boolean;
+  /**
+   * The new version holds `net` or `secrets`: the person may tick "agents may call this
+   * plugin unasked" (`accept.agentsUnasked`).
+   */
+  offered: boolean;
+  /**
+   * The update widens what agents could reach unasked, so the record becomes ask unless the
+   * person ticks again. Set whatever `current` is: the record may change before the approval.
+   */
+  reset?: boolean;
 }
 /**
  * `agent.approval`: an approval was answered or expired.
@@ -7007,7 +7032,7 @@ export interface CurveTerm {
  */
 export interface Shape {
   curve: Curve;
-  kind: ShapeKind2;
+  kind: AudioShapeKind;
   /**
    * @minItems 2
    * @maxItems 2
@@ -8647,6 +8672,12 @@ export interface EncoderQualityResult {
  */
 export interface ProjectStatusView {
   /**
+   * `project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a
+   * changed original committed since the project opened on this server, oldest first (the
+   * `system:refresh` records, 6E Task 29).
+   */
+  autoRefreshed?: Refreshed[];
+  /**
    * This server's beat in the project: its age and the last fencing check's trouble.
    */
   beat: BeatState;
@@ -8720,6 +8751,22 @@ export interface ProjectStatusView {
    */
   waiting: string[];
   warnings: StatusWarning[];
+}
+/**
+ * One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it
+ * was committed here, its record's txId and the branch id it was written on.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Refreshed".
+ */
+export interface Refreshed {
+  asset: string;
+  branch: string;
+  /**
+   * A timestamp (the output conventions, #571): `format: unix-ms`.
+   */
+  refreshedAt: number;
+  txId: string;
 }
 /**
  * A project's font summary (fin-node, 4C Decision 34): the pinned files missing on this
@@ -9184,7 +9231,7 @@ export interface ExportReport {
   verify: ReportVerify;
   video: ReportVideo;
   /**
-   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,
    * `SOURCE_OUT_OF_RANGE`, …
    */
   warnings: CoreError[];
@@ -9402,7 +9449,9 @@ export interface ReportVideo {
   encoder: string;
   hw: boolean;
   /**
-   * H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+   * H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest
+   * its measured stream fits and at least the template's derived one (6E Task 35;
+   * `LEVEL_RAISED` among the warnings when above it).
    */
   level?: number;
   profile: Profile;
@@ -10623,6 +10672,11 @@ export interface InputIdentity {
  */
 export interface InstallPlan {
   action: PlanAction;
+  /**
+   * "Agents may call this plugin unasked" (8J Task 2): present when the new version holds
+   * `net` or `secrets`. Not part of the digest.
+   */
+  agentAccess?: AgentAccess;
   /**
    * The package contributes agent-facing content (spec §4.2): an update of it never
    * installs without a person's approval (§5.3).
@@ -12955,7 +13009,14 @@ export interface SeenGeneration {
  */
 export interface PluginCommandRunResult {
   /**
-   * A data command's value as the plugin returned it.
+   * The size in bytes of the `truncated` data's scrubbed JSON.
+   */
+  bytes?: number;
+  /**
+   * A data command's value: as the plugin returned it to a person; path-scrubbed for an agent
+   * caller (`agent`, `mcp`, or any caller from an agent's process; spec fc §6.3 M2), and absent
+   * when it was larger than the inline limit (16 KiB of scrubbed JSON), `spilled` or
+   * `truncated` then standing for it (M3).
    */
   data?: unknown;
   /**
@@ -12984,9 +13045,36 @@ export interface PluginCommandRunResult {
    */
   rev?: number;
   /**
+   * An agent caller's scrubbed `data` over the inline limit, written to its session's
+   * workspace (M3): the file, relative to the workspace, and its size.
+   */
+  spilled?: SpilledData;
+  /**
+   * An agent caller's scrubbed `data` over the inline limit with no session workspace to
+   * spill it to (an MCP client, a credential with no session) or a full one: always `true`,
+   * `bytes` its size.
+   */
+  truncated?: boolean;
+  /**
    * The committed transaction's id (accepted, rebased).
    */
   txId?: string;
+}
+/**
+ * `data` spilled to the caller's session workspace (spec fc §6.3 M3, 8J Task 3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SpilledData".
+ */
+export interface SpilledData {
+  /**
+   * Its size in bytes.
+   */
+  bytes: number;
+  /**
+   * The file, relative to the session's workspace (`plugin-data/<command>-<job>.json`).
+   */
+  file: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

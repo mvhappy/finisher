@@ -1,0 +1,33 @@
+{
+  "clip": "mls-spanish-7678_7613_000104",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"es","startMs":500,"endMs":660},
+    {"text":"un","startMs":660,"endMs":770},
+    {"text":"hombre","startMs":770,"endMs":1030},
+    {"text":"joven","startMs":1030,"endMs":1490},
+    {"text":"dotado","startMs":1960,"endMs":2430},
+    {"text":"de","startMs":2430,"endMs":2590},
+    {"text":"rara","startMs":2590,"endMs":3020},
+    {"text":"elegancia","startMs":3020,"endMs":3780},
+    {"text":"y","startMs":3780,"endMs":3930},
+    {"text":"virilidad","startMs":3930,"endMs":4530},
+    {"text":"de","startMs":4530,"endMs":4700},
+    {"text":"carácter","startMs":4700,"endMs":5280},
+    {"text":"lo","startMs":6140,"endMs":6230},
+    {"text":"había","startMs":6230,"endMs":6460},
+    {"text":"estimado","startMs":6460,"endMs":6970},
+    {"text":"muchos","startMs":6970,"endMs":7370},
+    {"text":"años","startMs":7370,"endMs":7680},
+    {"text":"atrás","startMs":7680,"endMs":8240},
+    {"text":"y","startMs":8310,"endMs":8440},
+    {"text":"entonces","startMs":8440,"endMs":9070},
+    {"text":"volvía","startMs":9070,"endMs":9550},
+    {"text":"de","startMs":9550,"endMs":9840},
+    {"text":"europa","startMs":9840,"endMs":10380},
+    {"text":"después","startMs":10930,"endMs":11460},
+    {"text":"de","startMs":11460,"endMs":11560},
+    {"text":"larga","startMs":11560,"endMs":12010},
+    {"text":"ausencia","startMs":12010,"endMs":12700}
+  ]
+}

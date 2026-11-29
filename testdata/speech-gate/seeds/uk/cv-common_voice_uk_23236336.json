@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_23236336",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Вона","startMs":730,"endMs":1080},
+    {"text":"завжди","startMs":1080,"endMs":1440},
+    {"text":"була","startMs":1440,"endMs":1740},
+    {"text":"завуальована,","startMs":1740,"endMs":2620},
+    {"text":"докорінно","startMs":2850,"endMs":3480},
+    {"text":"перекручена","startMs":3480,"endMs":4260},
+    {"text":"й","startMs":4260,"endMs":4400},
+    {"text":"загорнута","startMs":4400,"endMs":5030},
+    {"text":"в","startMs":5030,"endMs":5120},
+    {"text":"словесну","startMs":5120,"endMs":5670},
+    {"text":"патріотичну","startMs":5670,"endMs":6490},
+    {"text":"упаковку","startMs":6490,"endMs":7120}
+  ]
+}

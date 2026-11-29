@@ -141,6 +141,87 @@ pub fn grant(path: &Path, sid: &Sid, mask: u32, inherit: bool) -> io::Result<()>
     set_dacl(&p, new.0)
 }
 
+/// Adds an explicit ACE for `sid` on `path`, allow or deny, with `mask` and the inheritance
+/// flags `inheritance` (`OBJECT_INHERIT_ACE`, `INHERIT_ONLY_ACE`…), merged by
+/// `SetEntriesInAclW` (a deny goes before the allows): the secret set's entries
+/// (`super::secret`, #189). The DACL's protection flag is kept.
+pub fn add_entry(
+    path: &Path,
+    sid: &Sid,
+    mask: u32,
+    deny: bool,
+    inheritance: u32,
+) -> io::Result<()> {
+    use windows_sys::Win32::Security::Authorization::DENY_ACCESS;
+    let p = wide(path);
+    let _held = super::dacl_lock::take()?;
+    let (dacl, _sd) = dacl_of(&p)?;
+    let ea = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: mask,
+        grfAccessMode: if deny { DENY_ACCESS } else { GRANT_ACCESS },
+        grfInheritance: inheritance,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+            ptstrName: sid.as_psid().cast(),
+        },
+    };
+    let mut new = Local(null_mut::<ACL>());
+    // SAFETY: one entry, the current DACL (or null), a valid out-pointer.
+    win("SetEntriesInAclW", unsafe {
+        SetEntriesInAclW(1, &ea, dacl, &mut new.0)
+    })?;
+    set_dacl(&p, new.0)
+}
+
+/// Whether `path`'s DACL holds an explicit (not inherited) ACE for `sid`, allow or deny, whose
+/// mask covers `mask` and whose inheritance flags are exactly `inheritance` (idempotent
+/// [`add_entry`]: parsed, never matched as SDDL text, whose flag order is the system's).
+pub fn has_entry(
+    path: &Path,
+    sid: &Sid,
+    mask: u32,
+    deny: bool,
+    inheritance: u32,
+) -> io::Result<bool> {
+    let p = wide(path);
+    let (dacl, _sd) = dacl_of(&p)?;
+    if dacl.is_null() {
+        return Ok(false);
+    }
+    let want_type = if deny {
+        ACCESS_DENIED_ACE_TYPE
+    } else {
+        ACCESS_ALLOWED_ACE_TYPE
+    };
+    // SAFETY: the DACL read above; each ACE pointer comes from `GetAce` and is read as the
+    // allow/deny layout (header, mask, SID) only when its type is one of those.
+    unsafe {
+        for i in 0..u32::from((*dacl).AceCount) {
+            let mut ace = null_mut();
+            if GetAce(dacl, i, &mut ace) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let h = ace.cast::<ACE_HEADER>();
+            if (*h).AceType != want_type || u32::from((*h).AceFlags) & INHERITED_ACE != 0 {
+                continue;
+            }
+            let flags = u32::from((*h).AceFlags) & 0x0F;
+            let body = ace.cast::<ACCESS_ALLOWED_ACE>();
+            let who = (&raw mut (*body).SidStart).cast::<std::ffi::c_void>() as PSID;
+            if flags == inheritance
+                && (*body).Mask & mask == mask
+                && EqualSid(who, sid.as_psid()) != 0
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Removes every explicit allow ACE of `sid` on `path`; the number removed.
 pub fn revoke(path: &Path, sid: &Sid) -> io::Result<usize> {
     let p = wide(path);

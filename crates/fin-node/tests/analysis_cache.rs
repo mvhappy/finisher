@@ -19,6 +19,8 @@ mod analysis_support;
 mod commit;
 #[path = "../src/analysis/index.rs"]
 mod index;
+#[path = "../src/analysis/retain.rs"]
+mod retain;
 #[path = "../src/analysis/store.rs"]
 mod store;
 
@@ -417,6 +419,47 @@ fn lru_respects_pins() {
     // The default cap is 2 GiB.
     let (cache, _) = fx.open(None);
     assert_eq!(cache.status().unwrap().cap_bytes, 2 << 30);
+}
+
+/// 6E Task 29: an automatic refresh pins every artifact of the asset's old content for
+/// `refresh:<branch>:<key>` until it can no longer be undone; another content's are not held.
+#[test]
+fn pin_fingerprint_holds_the_old_content_until_released() {
+    let fx = Fx::new();
+    let (mut cache, _) = fx.open(None);
+    let bytes = transcript_bytes(4);
+    let mut commit = |job: &str, fp: &str, n: u64| {
+        fx.tick();
+        let e = cache.commit(&fx.job(job, &recipe(fp, n), &bytes)).unwrap();
+        e.entry.artifact.to_string()
+    };
+    let old = [commit("j0", "fp:old", 0), commit("j1", "fp:old", 1)];
+    let other = commit("j2", "fp:new", 2);
+    assert_eq!(cache.pin_fingerprint("fp:old", "refresh:t1").unwrap(), 2);
+    // Again: nothing more (already held); an unknown content pins nothing.
+    assert_eq!(cache.pin_fingerprint("fp:old", "refresh:t1").unwrap(), 0);
+    assert_eq!(cache.pin_fingerprint("fp:none", "refresh:t1").unwrap(), 0);
+    for id in &old {
+        assert_eq!(cache.pins_of(id).unwrap(), vec!["refresh:t1".to_string()]);
+    }
+    assert!(cache.pins_of(&other).unwrap().is_empty());
+    // Held against eviction; the other content's artifact goes.
+    let g = cache.gc(Some(0)).unwrap();
+    assert_eq!(g.evicted, 1);
+    assert!(cache.get(&old[0], None).unwrap().is_some());
+    // Per branch too (`refresh:<branch>:<key>`), released on its own.
+    assert_eq!(
+        cache.pin_fingerprint("fp:old", "refresh:main:t1").unwrap(),
+        2
+    );
+    assert_eq!(cache.release("refresh:main:t1").unwrap(), 2);
+    // Released (undone, or the asset removed): evictable again.
+    assert_eq!(cache.release("refresh:t1").unwrap(), 2);
+    assert_eq!(cache.gc(Some(0)).unwrap().evicted, 2);
+    // A malformed holder is refused.
+    assert!(cache.pin_fingerprint("fp:old", "refresh:").is_err());
+    assert!(cache.pin_fingerprint("fp:old", "refresh:main:").is_err());
+    assert!(cache.pin_fingerprint("fp:old", "refresh:a:b:c").is_err());
 }
 
 #[test]
