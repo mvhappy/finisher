@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { CLASSES } from "./build-skew-next.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { jsSurface, KEEP, KEY_FILES, parts, problem, prune, restoreOrBuild, skewKey, store, withLock } from "./land-skew-cache.mjs";
 
@@ -111,11 +112,13 @@ test("prune keeps the KEEP most recently used entries and the current one", () =
 });
 
 test("the key follows every line of crates/ that gates the synthetic step, not the other lines of those files", () => {
-  const gated = (extra) => tree({ "crates/fin-core/src/patch.rs": `fn a() {}\n#[cfg(feature = "test-skew-additive")]\nfn b() {}\n${extra}` });
+  // Named as build-skew-next.mjs names them: only it may spell a skew feature (check-skew-features).
+  const [additive, breaking] = CLASSES.map((cls) => `test-skew-${cls}`);
+  const gated = (extra) => tree({ "crates/fin-core/src/patch.rs": `fn a() {}\n#[cfg(feature = "${additive}")]\nfn b() {}\n${extra}` });
   const k = skewKey(gated(""));
   assert.equal(skewKey(gated("fn c() {}\n")), k, "an ungated line");
-  assert.notEqual(skewKey(gated('#[cfg(feature = "test-skew-breaking")]\n')), k, "a new gate");
-  assert.notEqual(skewKey(tree({ "crates/fin-core/Cargo.toml": 'test-skew-additive = ["x"]\n' })), skewKey(tree({ "crates/fin-core/Cargo.toml": 'test-skew-additive = []\n' })));
+  assert.notEqual(skewKey(gated(`#[cfg(feature = "${breaking}")]\n`)), k, "a new gate");
+  assert.notEqual(skewKey(tree({ "crates/fin-core/Cargo.toml": `${additive} = ["x"]\n` })), skewKey(tree({ "crates/fin-core/Cargo.toml": `${additive} = []\n` })));
 });
 
 test("jsSurface lists a wasm-bindgen glue file's functions, consts, classes and members", () => {
