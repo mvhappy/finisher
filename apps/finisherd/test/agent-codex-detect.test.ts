@@ -245,7 +245,7 @@ describe("detection", () => {
     const line = answer.providers.find((p) => p.harness === "codex") as ProviderInfo;
     expect(line).toMatchObject({ detected: true, version: PIN, supported: true, signedIn: true, authMethod: "chatgpt", planType: "plus", enabled: true, capabilities: CODEX_CAPABILITIES });
     expect(line.account).toBeUndefined();
-    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "harness", "planType", "signedIn", "supported", "version"]);
+    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "harness", "path", "planType", "signedIn", "supported", "version"]);
   });
 
   test.skipIf(NO_FAKE)("detect_never_sends_refresh", async () => {

@@ -432,7 +432,7 @@ describe("detection", () => {
     // Task 11: the account as its keyed hash only (`claude/account.ts`).
     expect(line.accountHash).toMatch(/^[0-9a-f]{8}$/);
     // `warnings`: the documented residuals (7D Task 20 item 11), never a label or token.
-    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "floor", "harness", "signedIn", "supported", "version", "warnings"]);
+    expect(Object.keys(line).sort()).toEqual(["accountHash", "authMethod", "capabilities", "detected", "enabled", "floor", "harness", "path", "signedIn", "supported", "version", "warnings"]);
     // The schema holds `accountHash` to 8 hex characters.
     // (Decoded from the wire's form: `harnessCapabilities` there, #571.)
     const wireLine = encoded.providers.find((p) => p.harness === "claudeCode")!;
