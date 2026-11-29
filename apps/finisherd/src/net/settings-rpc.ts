@@ -41,6 +41,7 @@ const KEYS: Record<SettingsPath, string> = {
   "server.projectRoots": "projectRoots",
   "server.origins": "origins",
   "server.loopback": "loopback",
+  "server.ingest": "ingest",
 };
 
 /** The `server` section's `key` now, as stored. */
@@ -97,13 +98,14 @@ export function settingsHandlers(d: SettingsDeps) {
       let handedOff = false;
       const write = Effect.gen(function* () {
         // A device cannot widen its own reach (review of Task 11): its roots, or TLS files it
-        // would have the server read. The owner sets those from the console.
+        // would have the server read; nor lift the disk headroom or the expiry of its own uploads
+        // (remote ingest, owner decision 3). The owner sets those from the console.
         const by = chainOf(options)?.principal;
         if (by !== undefined && isDevice(by)) {
           const files = path === "server.remote" && (value as { tls?: { mode?: unknown } } | null)?.tls?.mode === "files";
-          if (path === "server.projectRoots" || files) {
+          if (path === "server.projectRoots" || path === "server.ingest" || files) {
             return yield* Effect.fail(
-              finError("PATH_NOT_ALLOWED", "a device cannot change the server's roots or certificate files", { reason: "deviceSettings", path }, "Ask the owner to change it at the server's own console."),
+              finError("PATH_NOT_ALLOWED", "a device cannot change the server's roots, ingest limits or certificate files", { reason: "deviceSettings", path }, "Ask the owner to change it at the server's own console."),
             );
           }
         }

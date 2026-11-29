@@ -123,6 +123,13 @@ describe("a device's roots over a server", () => {
     expect(readServerSettings(server.serverData).projectRoots).toEqual([roots]);
   });
 
+  test("device_cannot_write_ingest_settings (remote ingest, Owner decision 3: a device cannot lift its own headroom)", async () => {
+    const { ws } = await deviceWs();
+    expect(codeOf(await exitOf(ws, "settings.write", { path: "server.ingest", value: { reserveBytes: 0, reservePercent: 0 } }))).toBe("PATH_NOT_ALLOWED");
+    expect(codeOf(await exitOf(ws, "settings.write", { path: "server.ingest", value: { idleHours: 9999 } }))).toBe("PATH_NOT_ALLOWED");
+    expect(readServerSettings(server.serverData).ingest).toMatchObject({ reserveBytes: 10 * 2 ** 30, reservePercent: 5, idleHours: 48 });
+  });
+
   test("a device's reopen by id is checked against its roots (review of Task 11)", async () => {
     const local = await asLocal();
     const outside = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "Closed"), name: "C", rate: "30" })).projectId;
