@@ -36,7 +36,10 @@
 //   tool with no model turn; a run that writes inside the workspace, is refused outside it and
 //   reaches a listener of the session's `FIN_SERVER` kind is `proof: "pass"`; `fail` is a silent
 //   fallback (the outside write landed), `refused` a `Bash` that does not run, `unreached` a
-//   confined `Bash` whose `fin` cannot reach the server; no answer leaves it unproven.
+//   confined `Bash` whose `fin` cannot reach the server, `readable` a confined `Bash` that read
+//   the canary under the instance's `Read` denies (#189: the CLI version does not enforce them
+//   for `Bash`, so server data and the user's credential files stay readable, the residual);
+//   no answer leaves it unproven.
 // - **The session's own check** (`sandbox-posture.ts`, owner Q3 and Q6): the user's settings merge
 //   their arrays with Finisher's, so each instance asks its own CLI `get_sandbox_dialog` (free)
 //   at start and reports the truth: loosened (commands that skip the sandbox, extra write folders,
@@ -59,10 +62,12 @@ export interface SandboxSettings {
     readonly allowUnixSockets?: readonly string[];
     readonly allowedDomains?: readonly string[];
   };
+  /** The holes in the instance's `Read` denies for its shell (`read-deny.ts`, #189): never in the probe's keys. */
+  readonly filesystem?: { readonly allowRead: readonly string[]; readonly denyRead?: readonly string[]; readonly allowWrite?: readonly string[] };
 }
 
-/** The proof's verdict (module docs, `bash-proof.ts`). */
-export type SandboxProof = "pass" | "fail" | "refused" | "unreached";
+/** The proof's verdict (module docs, `bash-proof.ts`); `readable`: confined, but the canary under a `Read` deny was read (#189). */
+export type SandboxProof = "pass" | "fail" | "refused" | "unreached" | "readable";
 
 /** What the probe learned of the sandbox for one flags hash (`ProbeResult.bashSandbox`). */
 export interface SandboxProbe {
@@ -72,13 +77,15 @@ export interface SandboxProbe {
   readonly reason?: string;
   /** The probe's confinement proof (module docs), when one ran. */
   readonly proof?: SandboxProof;
+  /** The proof read #189's canary (`bash-proof.ts` target (d)); an older cache's result did not. */
+  readonly canary?: true;
 }
 
 /** The state an instance reports (`notice {bashSandbox}`). */
 export type BashSandboxState = "on" | "off" | "unavailable";
 
 /** Why an instance's sandbox is not on. */
-export type SandboxReason = "setting" | "windows" | "finisherProfile" | "notStarting" | "unproven" | "silentFallback" | "bashRefused" | "finUnreachable" | "loosened" | "unchecked";
+export type SandboxReason = "setting" | "windows" | "finisherProfile" | "notStarting" | "unproven" | "silentFallback" | "bashRefused" | "finUnreachable" | "readOpen" | "loosened" | "unchecked";
 
 /** One way the user's (or a policy's) settings loosened Finisher's (`sandbox-posture.ts`). */
 export interface Loosened {
@@ -99,6 +106,8 @@ export interface Posture {
   readonly loosened: readonly Loosened[];
   /** Extra websites beyond Finisher's one allowance. */
   readonly sites: readonly string[];
+  /** Finisher's own `Read` deny rules the sandbox ignores (`ignored_glob_patterns`, review S2). */
+  readonly ignored?: readonly string[];
 }
 
 /**
@@ -134,6 +143,8 @@ export interface InstanceSandbox {
   readonly detail?: string;
   /** What the user's settings loosened (the session's own check). */
   readonly loosened?: readonly Loosened[];
+  /** Finisher's own `Read` deny rules the sandbox ignores (the session's own check, review S2). */
+  readonly ignored?: readonly string[];
   /** Extra websites the user's settings allow (the session's own check). */
   readonly sites?: readonly string[];
 }
@@ -157,14 +168,19 @@ export function instanceSandbox(i: SandboxInputs): InstanceSandbox {
   if (i.probe === undefined || !i.probe.enabled) return { state: "unavailable", reason: "notStarting", ...(i.probe?.reason === undefined ? {} : { detail: i.probe.reason }) };
   const keys = sandboxKeys(i.os, i.finServer);
   const k = keys === undefined ? {} : { keys };
-  if (i.probe.proof === "pass") return { ...k, state: "on" };
+  // Only a pass proved with the refused canary read (#189, review S4): an older cache's is unproven.
+  if (i.probe.proof === "pass" && i.probe.canary === true) return { ...k, state: "on" };
+  if (i.probe.proof === "pass") return { ...k, state: "unavailable", reason: "unproven" };
   return { ...k, state: "unavailable", reason: PROOF_REASON[i.probe.proof ?? "none"] };
 }
 
-const PROOF_REASON: Readonly<Record<Exclude<SandboxProof, "pass"> | "none", SandboxReason>> = { fail: "silentFallback", refused: "bashRefused", unreached: "finUnreachable", none: "unproven" };
+const PROOF_REASON: Readonly<Record<Exclude<SandboxProof, "pass"> | "none", SandboxReason>> = { fail: "silentFallback", refused: "bashRefused", unreached: "finUnreachable", readable: "readOpen", none: "unproven" };
 
-/** The settings that let commands run outside the sandbox: loosened so, `Bash` may run unconfined. */
-const SKIPS_SANDBOX = new Set(["sandbox.excludedCommands", "sandbox.allowUnsandboxedCommands", "sandbox.enabled"]);
+/**
+ * The settings that let commands run outside the sandbox, or re-open what the instance's `Read`
+ * denies refuse (`sandbox.filesystem.allowRead`, #189): loosened so, `Bash` may read as if unconfined.
+ */
+const SKIPS_SANDBOX = new Set(["sandbox.excludedCommands", "sandbox.allowUnsandboxedCommands", "sandbox.enabled", "sandbox.filesystem.allowRead"]);
 
 /** `loosened by your Claude settings: <setting> (<values>) in <files>; …`, capped. */
 const loosenedText = (l: readonly Loosened[]): string =>
@@ -182,6 +198,14 @@ export function settleSandbox(sb: InstanceSandbox, p: Posture | undefined): Inst
   if (p === undefined) return sb.state === "on" ? { ...sb, state: "unavailable", reason: "unchecked" } : sb;
   if (!p.started) return { keys: sb.keys, state: "unavailable", reason: "notStarting", ...(p.reason === undefined ? {} : { detail: p.reason.slice(0, 512) }) };
   const sites = p.sites.length === 0 ? {} : { sites: p.sites };
+  // Its `Read` denies dropped (review S2): reads are open to `Bash`, whatever the probe proved.
+  const ignored = p.ignored ?? [];
+  // A refused `Bash`, or one with `fin` cut off, keeps its reason (re-check 6): the rules are listed.
+  if (ignored.length > 0 && (sb.reason === "bashRefused" || sb.reason === "finUnreachable")) return { ...sb, ignored, ...sites };
+  if (ignored.length > 0) {
+    const detail = `the sandbox ignores ${ignored.length} of Finisher's Read deny rules: ${ignored.join(", ")}`.slice(0, 1024);
+    return { keys: sb.keys, state: "unavailable", reason: "readOpen", detail, ignored, ...(p.loosened.length === 0 ? {} : { loosened: p.loosened }), ...sites };
+  }
   if (p.loosened.length === 0) return { ...sb, ...sites };
   const loosened = { loosened: p.loosened, ...sites };
   if (sb.state !== "on") return { ...sb, ...loosened };
@@ -201,6 +225,7 @@ export function sandboxNotice(s: InstanceSandbox): ProviderEvent {
       ...(s.detail === undefined ? {} : { detail: s.detail }),
       ...(s.loosened === undefined ? {} : { loosened: s.loosened }),
       ...(s.sites === undefined ? {} : { sites: s.sites }),
+      ...(s.ignored === undefined ? {} : { ignored: s.ignored }),
       unconfined,
       ...(unconfined ? { residual: UNCONFINED_BASH_RESIDUAL.id } : {}),
     },
@@ -211,12 +236,15 @@ export function sandboxNotice(s: InstanceSandbox): ProviderEvent {
  * `Bash` may run with no sandbox at all, neither Claude Code's nor Finisher's profile (the
  * residual): not where Finisher's profile confines it, where it is refused, where it is confined
  * but `fin` is cut off, nor where the user's settings only widened it (unless they let commands
- * skip it).
+ * skip it or re-open denied reads). A confined `Bash` that read the proof's canary (`readOpen`,
+ * #189) counts as unconfined: server data and the credential files are open to it.
  */
 export function unconfinedBash(s: InstanceSandbox): boolean {
   if (s.reason === "finisherProfile") return false;
   // Commands the user's settings let skip the sandbox run unconfined, whatever else holds (review O6).
   if ((s.loosened ?? []).some((l) => SKIPS_SANDBOX.has(l.setting))) return true;
+  // Dropped `Read` denies leave reads open to a `Bash` that runs (re-check 6).
+  if ((s.ignored ?? []).length > 0 && s.reason !== "bashRefused") return true;
   return !(s.state === "on" || s.reason === "bashRefused" || s.reason === "finUnreachable" || s.reason === "loosened");
 }
 

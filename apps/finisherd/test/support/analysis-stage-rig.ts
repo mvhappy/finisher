@@ -99,6 +99,10 @@ export class FakeModels implements StageModels {
   readonly #watchers = new Set<(e: ModelWatchEvent) => void>();
   readonly #failed = new Set<(sha: string) => void>();
   autoFetch = true;
+  /** Every model counts as chosen unless a test chooses (8C Task 29): `choose` turns this off. */
+  chosenAll = true;
+  readonly chosen = new Set<string>();
+  readonly #choices = new Set<(plugin: string, sha: string, chosen: boolean) => void>();
   readonly #dir: (sha: string) => string;
   constructor(modelDir: (sha: string) => string) {
     this.#dir = modelDir;
@@ -107,11 +111,30 @@ export class FakeModels implements StageModels {
     for (const r of refs) this.#refs.set(r.sha256, r);
   }
   list(): ModelInfo[] {
-    return [...this.#refs.values()].map((r) => ({ id: r.id, sha256: r.sha256, bytes: r.bytes, licence: r.license, plugins: [ID], received: 0, ...(this.ready.has(r.sha256) ? { state: "ready" as const } : {}) }));
+    return [...this.#refs.values()].map((r) => ({ id: r.id, sha256: r.sha256, bytes: r.bytes, licence: r.license, plugins: [ID], chosen: this.isChosen(ID, r.sha256), received: 0, ...(this.ready.has(r.sha256) ? { state: "ready" as const } : {}) }));
+  }
+  isChosen(_plugin: string, sha: string): boolean {
+    return this.chosenAll || this.chosen.has(sha);
+  }
+  isReady(sha: string): boolean {
+    return this.ready.has(sha);
+  }
+  onChosen(f: (plugin: string, sha: string, chosen: boolean) => void): () => void {
+    this.#choices.add(f);
+    return () => this.#choices.delete(f);
+  }
+  /** A person's choice (`models.choose`): from now on only chosen models count. */
+  choose(sha: string, chosen: boolean): void {
+    this.chosenAll = false;
+    if (chosen) this.chosen.add(sha);
+    else this.chosen.delete(sha);
+    for (const f of this.#choices) f(ID, sha, chosen);
   }
   need(plugin: string, ids: ReadonlyArray<string>) {
     return Effect.suspend(() => {
       this.asked.push({ plugin, ids: [...ids] });
+      const unchosen = ids.filter((id) => ![...this.#refs.values()].some((r) => r.id === id && this.isChosen(plugin, r.sha256)));
+      if (unchosen.length > 0) return Effect.fail(finError("MODEL_MISSING", "not chosen", { models: unchosen }));
       if (!this.autoFetch) return Effect.fail(finError("MODEL_MISSING", "fetching is off", { models: [...ids] }));
       return Effect.succeed({ state: "making" as const, models: [] });
     });
@@ -129,7 +152,7 @@ export class FakeModels implements StageModels {
     this.ready.add(sha);
     mkdirSync(this.#dir(sha), { recursive: true });
     const r = this.#refs.get(sha);
-    for (const w of this.#watchers) w({ sha256: sha, id: r?.id ?? sha, bytes: r?.bytes ?? 0, received: r?.bytes ?? 0, state: "ready" });
+    for (const w of this.#watchers) w({ event: "state", sha256: sha, id: r?.id ?? sha, bytes: r?.bytes ?? 0, received: r?.bytes ?? 0, state: "ready" });
   }
   fail(sha: string): void {
     this.ready.delete(sha);
@@ -235,6 +258,7 @@ export async function stageRig(o: StageRigOptions = {}): Promise<StageRig> {
           analyses: () => analyses,
           ort,
           modelDirs: (models) => Effect.succeed(models.map((m) => ({ id: m.id, dir: modelDir(m.sha256) }))),
+          chosen: (p, sha) => models.isChosen(p, sha),
         }) as unknown as KindSpec,
       );
       registerTestStageKind(k);

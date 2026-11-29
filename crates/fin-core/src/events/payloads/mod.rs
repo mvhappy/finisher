@@ -46,7 +46,8 @@ pub use agent::{
 };
 pub use agent_call::{AgentToolCall, AgentToolCallV1, MAX_TOOL_COMMANDS};
 pub use analysis::{
-    AnalysisModelRef, AnalysisProvider, AnalysisRun, AnalyzerRef, ModelFetch, analysis_payload,
+    AnalysisModelRef, AnalysisProvider, AnalysisRun, AnalyzerRef, ModelFetch, ModelFetchOutcome,
+    analysis_payload,
 };
 pub use auth::{AuthPair, PairOutcome, PairPlatform, PairRoute};
 pub use cli::CliCommand;
@@ -161,7 +162,7 @@ approx_fixed!(10 =>
     super::Basis, super::Source, super::Purposes,
     AgentMode, Harness, SessionPhase, SessionTrigger, Weights, SignIn, StopReason, CostBasis,
     Capture, TurnPurpose, Attribution, ApprovalKind, ApprovalDecision, DecidedBy,
-    PanicThread, PanicWhere, FetchOutcome, CommitOutcome, CommitRecord, IntentOmitted,
+    PanicThread, PanicWhere, FetchOutcome, ModelFetchOutcome, CommitOutcome, CommitRecord, IntentOmitted,
     Arch, BuildProfile, OsFamily, StorageMode,
     JobOutcome, JobPriority, ProcessRole, ProcessHelperKind, ExitReason,
     LibraryStorageName, ScanTrigger,

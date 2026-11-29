@@ -3,6 +3,7 @@
 export * from "./analysis-cache.js";
 export * from "./asset-place.js";
 export * from "./beneath.js";
+export * from "./canonical.js";
 export * from "./credential.js";
 export * from "./engine.js";
 export * from "./fonts.js";

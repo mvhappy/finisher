@@ -59,6 +59,9 @@ async function wired(o: { models?: boolean; ready?: boolean; mode?: Mode } = {})
         if (opts?.fetch === false) return Effect.fail(finError("MODEL_MISSING", "not ready", { models: [...ids] }));
         return Effect.succeed({ state: "making" as const, models: [{ id: MODEL.id, bytes: MODEL.bytes, licence: MODEL.license }] });
       }),
+    // A person chose every model (8C Task 29); ready as the test says.
+    isChosen: () => true,
+    isReady: () => o.ready === true,
   } as unknown as ModelManager;
   const runs = analysisRunsOf({
     analyses: r.analyses,
@@ -132,8 +135,10 @@ describe("a plan session's analysis", () => {
     const got = await run({}, agent);
     if (got._tag === "Success") throw new Error(JSON.stringify(got.success));
     expect(got.failure).toMatchObject({ code: "MODEL_MISSING", details: { models: [MODEL.id] } });
-    expect(got.failure.fix).toMatch(/draft or auto session, or the user/);
-    expect(got.failure.fix).toContain(`fin models fetch ${MODEL.id}`);
+    // 8C Task 29 (owner, 2026-11-28): the fix names the models picker and the console, never `fin`.
+    expect(got.failure.fix).toMatch(/draft or auto session, or a person/);
+    expect(got.failure.fix).toContain("models picker");
+    expect(got.failure.fix).toContain(`finisherd models fetch ${MODEL.id}`);
     expect(calls).toEqual([`register:${ID}:registry:${MODEL.id}`, `need:${ID}:${MODEL.id}:nofetch`]);
     expect(refusedErrors({ code: got.failure.code, message: got.failure.message, details: got.failure.details })).toEqual([]);
   });

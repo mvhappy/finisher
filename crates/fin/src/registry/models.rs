@@ -1,6 +1,7 @@
 //! The `models` commands (plan 8C Task 20a): each command's row, with its marks, and its RPC
 //! row. A new `models` command is a row in both lists here; `pnpm regen` lists the module in
-//! `index_gen.rs`. `models rm` is the console's only (human-only).
+//! `index_gen.rs`. `models rm` and `models choose` are the console's only (human-only; 8C Task
+//! 29: `fin` runs as `local` or an agent, which the choice refuses, so it has no command).
 
 use crate::commands::analysis::{models, out};
 use crate::commands::project;
@@ -20,7 +21,7 @@ pub const COMMANDS: &[Command] = &[
             "models.ls",
             "models",
             "",
-            "models enabled plugins name: size, licence, attribution, state on this server",
+            "models enabled plugins name: languages, size, licence, attribution, chosen, state on this server",
             || schema_of::<project::NoArgs>("models.ls"),
         )
     },

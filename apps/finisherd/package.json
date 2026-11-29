@@ -7,6 +7,9 @@
   "bin": {
     "finisherd": "./src/main.ts"
   },
+  "engines": {
+    "node": ">=26.13.1 <27"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "capture-rpc-fixtures": "node scripts/capture-rpc-fixtures.ts",

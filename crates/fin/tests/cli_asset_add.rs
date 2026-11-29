@@ -107,7 +107,11 @@ fn limits_before_probe() {
         .unwrap()
         .set_len((16 << 20) + 1)
         .unwrap();
-    let big_mp4 = dir.join("big.mp4");
+    // A placed copy (a file from the project's workspace/) keeps the 2 GiB media limit, checked
+    // by the server before any byte is copied; a linked file has no media limit (#869).
+    let ws = dir.join("workspace/s1");
+    std::fs::create_dir_all(&ws).unwrap();
+    let big_mp4 = ws.join("big.mp4");
     std::fs::write(&big_mp4, b"\0\0\0\x18ftypisom").unwrap();
     std::fs::File::options()
         .write(true)
@@ -115,10 +119,8 @@ fn limits_before_probe() {
         .unwrap()
         .set_len((2 << 30) + 1)
         .unwrap();
-    for (file, kind, max) in [
-        (&big_svg, "svg", 16u64 << 20),
-        (&big_mp4, "media", 2u64 << 30),
-    ] {
+    {
+        let (file, kind, max) = (&big_svg, "svg", 16u64 << 20);
         let online = fin(
             &server.sd,
             &dir,
@@ -141,6 +143,26 @@ fn limits_before_probe() {
         assert_error(&off, 3, "ASSET_TOO_LARGE");
         assert_eq!(off.json["error"], online.json["error"]);
     }
+    let placed = fin(
+        &server.sd,
+        &dir,
+        &["asset", "add", &big_mp4.display().to_string()],
+    );
+    assert_error(&placed, 3, "ASSET_TOO_LARGE");
+    assert_eq!(placed.json["error"]["details"]["kind"], "media");
+    assert_eq!(placed.json["error"]["details"]["max"], json!(2u64 << 30));
+    let linked_mp4 = dir.join("big.mp4");
+    std::fs::rename(&big_mp4, &linked_mp4).unwrap();
+    let linked = fin(
+        &server.sd,
+        &dir,
+        &["asset", "add", &linked_mp4.display().to_string()],
+    );
+    assert_ne!(
+        linked.json["error"]["code"], "ASSET_TOO_LARGE",
+        "a linked media file has no size limit: {}",
+        linked.stdout
+    );
     assert!(assets_dir(&dir).is_empty());
 }
 
