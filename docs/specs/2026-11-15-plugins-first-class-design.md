@@ -82,7 +82,8 @@ A plugin's **source** (`bundled | registry | dev` as built, pl §5.1; `local` is
 | Removable | no (can be disabled) | yes | gone at server stop | the person deletes the files | pl §5.3 |
 | Publisher scopes | the reserved `@finisher`, `@fin`, `@official`, `@system` | any other | `@dev` | exactly `@local/user` and `@local/workspace` (`@local` is reserved, pl §4.1; no bundled plugin may use it) | pl §4.1 |
 | Named in diagnostics | by name, from closed tables | keyed hash | keyed hash | the two fixed names | pl §11 |
-| Licence class `unknown` | refused | a warning in the plan | a warning | `unknown` is not flagged (these packs are never published through a registry); `nonCommercial` is refused, as for every source | pl §4.3 (as built) |
+| Licence refusals | `unknown`, copyleft and weak copyleft refused (a bundled plugin is installed at start with no one to accept them, audit PLUG-9); a model's licence must be on the model licence list (pl §18.2) or validation refuses it | `unknown` and copyleft are warnings in the plan; a model licence off the list is a warning | the same warnings | `unknown` is not flagged (these packs are never published through a registry) | pl §4.3, §18.2 (as built) |
+| Model download origins | only the hosts its manifest's model files name, and their CDN hosts | any origin the egress policy admits | any origin the egress policy admits | — (no models) | 8C Decision 9 (as built) |
 | Visible to `agent` and `mcp` principals | yes | yes | never | yes | pl §3.8, §5.5 |
 | Default agent rule for plugins that can send data out (**new**, M5, §6.3) | the install tick "agents may call this plugin unasked" pre-set (§14.0 answer 10): its origins and catalogs ship and are reviewed with the app | the tick unset unless the person sets it at install: `ask` | never offered to agents | — (no code) | §14.0 answer 10 |
 | A short name without an alias (**new**, §4.4) | yes | no: qualified id, or a person's alias | no | yes: the person named it | §4.4 |
@@ -92,6 +93,8 @@ A plugin's **source** (`bundled | registry | dev` as built, pl §5.1; `local` is
 The last three rows are conveniences of provenance, not capability: each is what "shipped and reviewed with the app" or "the person's own" buys, and a person's alias, default or binding gives any plugin the same. **The fork test (§2.4) therefore addresses a fork by qualified ids, sets its defaults explicitly, and binds its keys in the `user` layer.**
 
 `ValidateCtx` gains the source class `local`, which admits exactly `@local/user` and `@local/workspace` (8A's `validate` refuses reserved publishers outside bundled sources, pl §4.1; an amendment, §11).
+
+A `nonCommercial` licence, on the plugin or on a model, is refused for every source; it is not a difference.
 
 **Decision P2.** This table is closed. A new source-dependent branch in host code is a design change that amends this table first. Permissions, reach, limits, rate limits, sandbox profile, host API methods, contribution kinds and UI surfaces are the same for every source.
 
