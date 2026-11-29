@@ -15,6 +15,7 @@ import { AgentStore } from "../src/agent/store.ts";
 import { GC_AGES, type GcDeps, GcLists, type GcRequest, LIST_TTL_MS, workspaceGc } from "../src/agent/workspace/gc.ts";
 import { CommittedCache, committedPaths, type HistorySource } from "../src/agent/workspace/history.ts";
 import { workspaceList } from "../src/agent/workspace/list.ts";
+import { writeSpill } from "../src/agent/workspace/spill.ts";
 import { type PlaceDeps, placingCommit, placeWorkspaceFile, STAGING_DIR, workspaceTarget } from "../src/agent/workspace/place.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
@@ -843,4 +844,14 @@ describe("emptied folders (#668)", () => {
     expect(done.foldersTotal).toBe(0);
     expect(existsSync(join(dir, "workspace/S1/a/b/new.png"))).toBe(true);
   });
+});
+
+test("spill_removed_with_session_gc: a plugin command's spilled data (read-only) goes with its ended session's files (8J Task 3)", async () => {
+  session("S1", "ended");
+  const spilled = await writeSpill(join(dir, "workspace", "S1"), "look-01j0", JSON.stringify({ rows: "y".repeat(20_000) }));
+  expect(spilled).toMatchObject({ file: "plugin-data/look-01j0.json" });
+  const { listed, done } = await listThenDelete();
+  expect(listed.deletedFiles).toContain("workspace/S1/plugin-data/look-01j0.json");
+  expect(done.deletedFiles).toContain("workspace/S1/plugin-data/look-01j0.json");
+  expect(existsSync(join(dir, "workspace", "S1", "plugin-data"))).toBe(false);
 });

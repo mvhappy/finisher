@@ -18,6 +18,7 @@ import { kindVersion } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
+import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { credentialPath, MODE_SCOPES, NEVER_SESSION_SCOPES, openSession, registryBranchOps } from "../src/agent/credentials.ts";
 import { BranchReach } from "../src/agent/reach.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -373,7 +374,10 @@ describe("critics on child branches", () => {
     const core = server.core;
     const ops = { ...rpcBranchOps(local), underReview: (p: string, b: string) => core.reviewLink.underReview(p, b) };
     const req = { projectId, harness: "fake" as const, provider: "local" as const, model: "fake", weights: "unknown" as const, mode: "draft" as const, budget: {}, createdBy: { principal: { kind: "local" as const, id: "local" } }, root };
-    const refused = await Effect.runPromise(Effect.flip(openSession({ creds: core.credentials, store: core.store, ops, ids: core.ids }, { ...req, role: "critic" }, LOCAL)));
+    // The critic's branch rule follows its role's `critic: true` (8J Task 5), as the planner records it.
+    const critic = BUNDLED_ROLES.get("critic")!;
+    const roleRecord = { id: critic.id, sha256: critic.sha256, critic: true };
+    const refused = await Effect.runPromise(Effect.flip(openSession({ creds: core.credentials, store: core.store, ops, ids: core.ids }, { ...req, role: "critic", roleRecord }, LOCAL)));
     expect(refused).toMatchObject({ code: "INVALID_REQUEST", details: { field: "root", reason: "underReview" } });
     // Another role may still work on it.
     const fixer = await Effect.runPromise(openSession({ creds: core.credentials, store: core.store, ops, ids: core.ids }, { ...req, role: "fixer" }, LOCAL));

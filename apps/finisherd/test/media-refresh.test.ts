@@ -3,7 +3,7 @@
 // changed on disk is refreshed on its own only when every condition holds; each failed condition
 // commits nothing and lists the asset with its reason (Task 28's list).
 import { copyFileSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix, resolve } from "node:path";
 import type { FormatTemplate } from "@finisher/core-types";
 import { type Engine, probe, templateFind, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -15,6 +15,7 @@ import { refusedErrors } from "../src/strict-errors.ts";
 import { changedOfJob, type Considered, REFRESH_AUTHOR } from "../src/media/refresh.ts";
 import { fileIdOf } from "../src/media/vetted.ts";
 import { agentWritePlaces, cliWritePlaces, refreshPolicy } from "../src/media/refresh-wiring.ts";
+import { resolveNearest } from "../src/agent/cli-home-core.ts";
 import { BranchLineage } from "../src/agent/reach.ts";
 import { type S, setup, useRefreshHarness, work } from "./support/refresh-harness.ts";
 
@@ -285,16 +286,24 @@ describe("the refresh's server side (refresh-wiring.ts)", () => {
   });
 
   test("an agent's write places: every project's workspace, the session folders, the sign-in stores", () => {
-    expect(agentWritePlaces("/srv/data", ["/p/one", "/p/two"])).toEqual(["/p/one/workspace", "/p/two/workspace", "/srv/data/agents"]);
+    // Resolved on the host: `<drive>:\p\one\workspace` on Windows.
+    expect(agentWritePlaces("/srv/data", ["/p/one", "/p/two"])).toEqual(["/p/one/workspace", "/p/two/workspace", "/srv/data/agents"].map((p) => resolve(p)));
   });
 
   test("each CLI's write grant is a write place (review B2)", async () => {
-    const home = join(work, "no-such-home");
+    // Linux's places, joined as Linux joins them (`pathOf(platform)`), under a POSIX home: on a
+    // Windows host a folder that does not exist, resolved no further than `/`.
+    const base = process.platform === "win32" ? "/fin-test-no-such-folder" : work;
+    const home = posix.join(base, "no-such-home");
     const linux = await cliWritePlaces("linux", { HOME: home });
-    for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) expect(linux).toContain(join(home, p));
+    // Each as the grant holds it. On a Windows host resolved as far as it exists
+    // (`<drive>:\/fin-test-…`); elsewhere the home's own path, joined.
+    for (const p of [".claude", ".claude.json", ".codex", ".cache/claude-cli-nodejs", ".local/state/claude"]) {
+      expect(linux).toContain(process.platform === "win32" ? await resolveNearest(posix.join(home, p), undefined, "linux") : posix.join(home, p));
+    }
     expect(linux.some((p) => p.includes("anthropic"))).toBe(true);
-    const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: join(work, "cfg-claude"), CODEX_HOME: join(work, "cfg-codex") });
-    expect(set).toEqual(expect.arrayContaining([join(work, "cfg-claude"), join(work, "cfg-codex")]));
+    const set = await cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: posix.join(base, "cfg-claude"), CODEX_HOME: posix.join(base, "cfg-codex") });
+    expect(set).toEqual(expect.arrayContaining([posix.join(base, "cfg-claude"), posix.join(base, "cfg-codex")]));
     // A relative home is refused: the check fails, and the refresh is held (fail closed).
     await expect(cliWritePlaces("linux", { HOME: home, CLAUDE_CONFIG_DIR: "rel/claude" })).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
   });

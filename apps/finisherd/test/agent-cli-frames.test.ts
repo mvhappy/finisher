@@ -168,7 +168,7 @@ describe("Claude Code: launch with frames withheld or sent", () => {
 
 describe("Codex: launch with frames withheld or sent", () => {
   const session = { id: SID, harness: "codex" } as Session;
-  const PROBE: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", codexSandbox: "ok", models: [] };
+  const PROBE: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", sandbox: "direct", codexSandbox: "ok", models: [] };
   const COMMITTED = readFileSync(new URL("../../../vendor/codex/0.167.0/features.txt", import.meta.url), "utf8");
   const PARENT: Record<Os, NodeJS.ProcessEnv> = {
     linux: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: "/home/u", SHELL: "/bin/zsh" },

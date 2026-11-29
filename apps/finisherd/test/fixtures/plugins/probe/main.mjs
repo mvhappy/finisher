@@ -165,8 +165,8 @@ async function run(job) {
       return { kind: "data", value };
     }
     case "connect": {
-      // A TCP connection to `port` on loopback (sp8b Task 16): Node's permission model has no
-      // network control, so only the OS sandbox refuses it.
+      // A TCP connection to `port` on loopback (sp8b Task 16): Node 26's permission model refuses
+      // sockets (`ERR_ACCESS_DENIED`), and so does the OS sandbox; under Node 24 it did not.
       const net = await import("node:net");
       return await new Promise((resolve) => {
         const s = net.connect(v.port, "127.0.0.1");
@@ -215,6 +215,8 @@ async function run(job) {
       if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
       // `fail`: a `JobError` as JSON, sent as the job's error (the SDKs' wire form: `fix` in `details`).
       if (v.fail) return { [FAIL]: JSON.parse(v.fail) };
+      // `big`: data whose one string is that many `y`s (8J Task 3: the spill and the 1 MiB limit).
+      if (v.big) return { kind: "data", value: { rows: "y".repeat(v.big) } };
       return JSON.parse((v.out ?? '{"kind":"data","value":null}').replaceAll("$REV", String(rev)));
     }
     case "startLine":

@@ -148,6 +148,38 @@ export function stripPluginPaths(text: string, roots: (t: string) => string = (t
   return stripPaths(roots(stripDelimitedPaths(text))).replace(new RegExp(PLUGIN_PATH.source, "g"), "$1<path>");
 }
 
+/**
+ * The strictest form, for a command's `data` an agent sees (8J Task 3, spec fc §6.3 M2): a run
+ * that starts at a root (`/`, `\`) or a drive (`C:x`, `C:\x`) after anything but more of a name
+ * (`;`, `|`, `{`, `→`, an unseen character …), one part or many, and goes on across a space when
+ * the next word holds a separator (`/srv/My Project/cut.mov` whole). A relative path (`a/b`,
+ * `./a`, `~/a`) stays.
+ */
+// Across a space, a word that holds a separator is more of the path before it.
+const MORE = String.raw`(?:[ \t][^\s"',;)\]\/\\]*[\/\\][^\s"',;)\]]*)`;
+const DATA_PATH = new RegExp(String.raw`(?<![\p{L}\p{N}\p{M}_.@~+\-\/\\])(?:[\/\\]|[A-Za-z]:)[^\s"',;)\]]+${MORE}*`, "gu");
+/** A `<path>` the earlier passes left (a root, `PATH_LIKE`) and the words of the path after it. */
+const PATH_MORE = new RegExp(`<path>${MORE}+`, "gu");
+/** A URL with a scheme of its own (`https://…`, never `file:`), kept as it is. */
+const URL_RUN = /(?<![\p{L}\p{N}\p{M}_.@~+\-])(?!file:)[A-Za-z][A-Za-z0-9+.-]+:\/\/[^\s"'<>]*/giu;
+
+/**
+ * `text` as an agent may see a plugin's `data` (spec fc §6.3 M2): `stripPluginPaths`'s order
+ * (delimited runs, `roots` whole, `PATH_LIKE`) and then `DATA_PATH` for what they leave, so every
+ * location is `<path>`. A `scheme://` URL stays as it is; a root inside it still goes (`roots`).
+ */
+export function stripDataPaths(text: string, roots: (t: string) => string = (t) => t): string {
+  const t = roots(stripDelimitedPaths(text));
+  const strip = (s: string) => stripPaths(s).replace(DATA_PATH, "<path>").replace(PATH_MORE, "<path>");
+  let out = "";
+  let at = 0;
+  for (const m of t.matchAll(URL_RUN)) {
+    out += strip(t.slice(at, m.index)) + m[0];
+    at = m.index + m[0].length;
+  }
+  return out + strip(t.slice(at));
+}
+
 function cleanValue(v: unknown, has: (t: string) => boolean = hasPath): unknown {
   if (typeof v === "string") return has(v) ? undefined : v;
   if (Array.isArray(v)) return v.map((x) => cleanValue(x, has)).filter((x) => x !== undefined);
