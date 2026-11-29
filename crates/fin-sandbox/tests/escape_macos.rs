@@ -1016,3 +1016,41 @@ fn the_plugin_shape_keeps_out_of_personal_folders_and_apple_events() {
     assert_denied(dir, &policy, &["read", &t.ps("home/Documents/letter.txt")]);
     assert_denied(dir, &policy, &["read", &t.ps("home/Desktop/note.txt")]);
 }
+
+/// A secret file the user's environment names (`secret_files`, `SOPS_AGE_KEY_FILE`; #189)
+/// inside the CLI's home, a write root of the CLI process: carved out, it cannot be read,
+/// renamed, renamed away with its parent, hard-linked or read through a symlink from a sibling,
+/// while the rest of the home is the CLI's.
+#[test]
+fn a_secret_file_inside_the_cli_home_is_carved_out() {
+    let t = Tree::new();
+    std::fs::create_dir_all(t.p("home/.claude/age")).unwrap();
+    std::fs::write(t.p("home/.claude/age/keys.txt"), "AGE-SECRET-KEY-1").unwrap();
+    let mut i = t.cli_input(
+        Harness::ClaudeCode,
+        None,
+        &["home/.claude", "home/.claude.json"],
+    );
+    i.secret_files = vec![t.p("home/.claude/age/keys.txt")];
+    let cli = LaunchRequest::Agent(i);
+    let key = t.ps("home/.claude/age/keys.txt");
+    allowed(&cli, &["read", &t.ps("home/.claude/settings.json")]);
+    denied(&cli, &["read", &key]);
+    denied(&cli, &["rename", &key, &t.ps("home/.claude/age/moved")]);
+    denied(
+        &cli,
+        &[
+            "rename",
+            &t.ps("home/.claude/age"),
+            &t.ps("home/.claude/age2"),
+        ],
+    );
+    denied(&cli, &["link", &key, &t.ps("home/.claude/hard")]);
+    // A symlink from a sibling reaches the denied file, which stays denied.
+    std::os::unix::fs::symlink(t.p("home/.claude/age/keys.txt"), t.p("home/.claude/soft")).unwrap();
+    denied(&cli, &["read", &t.ps("home/.claude/soft")]);
+    assert_eq!(
+        std::fs::read_to_string(t.p("home/.claude/age/keys.txt")).unwrap(),
+        "AGE-SECRET-KEY-1"
+    );
+}

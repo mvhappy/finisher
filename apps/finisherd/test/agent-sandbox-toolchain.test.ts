@@ -4,7 +4,7 @@
 // toolchain installed under the home runs, while the rest of the home, its secrets and every
 // write outside the session's roots stay denied. `FIN_REQUIRE_LANDLOCK=1` (Linux) or
 // `FIN_REQUIRE_SANDBOX=1` turns the skip on a host without the mechanism into a failure.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Session } from "@finisher/contracts";
@@ -236,5 +236,22 @@ describe.skipIf(!CONFINED_OS)("a named secret file is denied (#189)", () => {
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
+  });
+});
+
+// Re-check 4: Landlock grants inodes and Seatbelt the other path, so a secret file with a second
+// hard link could be read through a granted name: such a secret refuses the sandbox, naming the
+// file and the fix (fail closed).
+describe.skipIf(process.platform === "win32")("a hard-linked secret file refuses the sandbox (#189)", () => {
+  test("a_secret_file_with_two_links_is_sandbox_unavailable", async () => {
+    const key = join(tmp, "age.txt");
+    writeFileSync(key, "AGE-SECRET-KEY-1\n");
+    const input = { home: tmp, toolchains: [] } as unknown as Parameters<typeof withUserToolchains>[1];
+    const ok = await withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => undefined, loginSecrets: () => [key], userToolchains: () => [] }, process.platform);
+    expect(ok.input.secretFiles).toContain(key);
+    linkSync(key, join(tmp, "copy.txt"));
+    await expect(withUserToolchains({ PATH: "/usr/bin" }, input, { loginPath: async () => undefined, loginSecrets: () => [key], userToolchains: () => [] }, process.platform)).rejects.toMatchObject({
+      code: "SANDBOX_UNAVAILABLE",
+    });
   });
 });
