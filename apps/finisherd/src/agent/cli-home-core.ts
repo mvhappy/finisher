@@ -70,7 +70,8 @@ const SOURCE_FIX: Readonly<Record<Exclude<HomeSource, "default">, (name: string,
  * The CLI home for `harness` (#874, owner decision B): `setting` (`agents.<harness>.home`), else
  * `finisherd`'s own variable (`CLI_HOME_ENV`), else the login shell's, else the CLI's default (no
  * value). A relative value from any of them is refused `relativeHome`, its fix naming the source
- * (the CLI would take it inside the session's workspace, review 7D-4).
+ * (the CLI would take it inside the session's workspace, review 7D-4); one with a CR or LF in it
+ * `homeHasNewline` (review of e1c555581).
  */
 export function chooseCliHome(
   harness: Harness,
@@ -89,6 +90,11 @@ export function chooseCliHome(
   const hit = pick.find(([, v]) => v !== undefined);
   if (hit === undefined) return { source: "default" };
   const [source, value] = hit as [Exclude<HomeSource, "default">, string];
+  const label = source === "setting" ? `agents.${harness}.home` : name;
+  // Review of e1c555581: refused with a reason, never read as another home or the default.
+  if (/[\r\n]/.test(value)) {
+    throw finError("PROVIDER_UNAVAILABLE", `${label} has a line break in it, which no home folder's path has`, { harness, reason: "homeHasNewline", name: label }, SOURCE_FIX[source](name, `agents.${harness}.home`));
+  }
   if (!pathOf(platform).isAbsolute(value)) {
     const key = `agents.${harness}.home`;
     throw finError(

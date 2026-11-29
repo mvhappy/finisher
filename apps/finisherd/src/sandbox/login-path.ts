@@ -213,14 +213,19 @@ export function parseLoginEnv(out: string, mark: string): LoginEnv | undefined {
   return path === undefined ? undefined : { path, secretFiles: parseLoginFiles(out, mark), homes: parseLoginHomes(out, mark) };
 }
 
-/** The CLI home variables the marks of `out` hold after the secret ones (`HOME_VARS`): set, one line, no NUL. */
+/**
+ * The CLI home variables the marks of `out` hold after the secret ones (`HOME_VARS`): set and not
+ * blank. A value with a CR or LF in it is kept as printed (only `printf`'s own newline dropped),
+ * for `cli-home-core.ts` to refuse it `homeHasNewline` naming the login shell (review of
+ * e1c555581), never a silent fall back to the default home.
+ */
 export function parseLoginHomes(out: string, mark: string): Partial<Record<HomeVar, string>> {
   const parts = out.split(mark);
   const homes: Partial<Record<HomeVar, string>> = {};
   HOME_VARS.forEach((v, k) => {
     const n = 2 + SECRET_VARS.length + k;
     const value = parts[n]?.replace(/\r?\n$/, "");
-    if (value !== undefined && value.trim() !== "" && n < parts.length - 1 && !/[\n\r\0]/.test(value)) homes[v] = value;
+    if (value !== undefined && value.trim() !== "" && n < parts.length - 1 && !value.includes("\0")) homes[v] = value;
   });
   return homes;
 }
@@ -333,10 +338,15 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
   let retrying = false;
   let attempts = 0;
   let retryAt = 0;
-  const attempt = (): Promise<string | undefined> =>
-    read({ ...opts, signal: stop.signal })
+  // Bumped by `refresh`: a read begun before it never publishes after it (review of e1c555581).
+  let generation = 0;
+  const attempt = (): Promise<string | undefined> => {
+    const gen = generation;
+    return read({ ...opts, signal: stop.signal })
       .catch(() => undefined)
       .then((e) => {
+        // Stale: its own callers get its answer, the resolver keeps the newer read's.
+        if (gen !== generation) return e?.path;
         if (e !== undefined) {
           found = e.path;
           secrets = e.secretFiles;
@@ -355,6 +365,7 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
         }
         return undefined;
       });
+  };
   const get = (): Promise<string | undefined> => {
     if (found !== undefined) return Promise.resolve(found);
     if (stop.signal.aborted) return first ?? Promise.resolve(undefined);
@@ -381,6 +392,8 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
   };
   const refresh = () => {
     if (stop.signal.aborted) return;
+    generation++;
+    retrying = false;
     found = undefined;
     first = undefined;
     attempts = 0;

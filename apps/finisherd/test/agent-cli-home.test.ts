@@ -746,6 +746,20 @@ describe("the chosen home (#874, owner decision B)", () => {
     }
   });
 
+  test("a_home_with_a_line_break_is_refused (review of e1c555581): homeHasNewline, never the default", () => {
+    for (const [harness, name] of [["claudeCode", "CLAUDE_CONFIG_DIR"], ["codex", "CODEX_HOME"]] as const) {
+      for (const bad of ["/a\n/b", "/a\r", "/a\r\n/b"]) {
+        for (const [o, parent, fix] of [
+          [{ login: { [name]: bad } }, {}, /shell's startup files/],
+          [{}, { [name]: bad }, /finisherd's environment/],
+          [{ setting: bad }, {}, /settings\.json/],
+        ] as const) {
+          expect(() => chooseCliHome(harness, HOST, parent, o)).toThrow(expect.objectContaining({ code: "PROVIDER_UNAVAILABLE", details: expect.objectContaining({ reason: "homeHasNewline" }), fix: expect.stringMatching(fix) }));
+        }
+      }
+    }
+  });
+
   test("guard_protects_the_setting_chosen_home: a file tool in it is denied, the default home's folder no longer the CLI's", async () => {
     const data = join(tmp, "data");
     mkdirSync(data, { mode: 0o700 });

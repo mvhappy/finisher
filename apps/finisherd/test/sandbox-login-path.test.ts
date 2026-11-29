@@ -424,7 +424,9 @@ describe("the CLI homes the login shell sets (#874, owner decision B)", () => {
     expect(homes("/a\n", "/b")).toEqual({ CLAUDE_CONFIG_DIR: "/a", CODEX_HOME: "/b" });
     // A relative one is kept: `cli-home-core.ts` refuses it, naming the login shell.
     expect(homes("rel", "")).toEqual({ CLAUDE_CONFIG_DIR: "rel" });
-    expect(homes("/a\n/b", "  ")).toEqual({});
+    // A line break is kept as printed, for `chooseCliHome` to refuse (`homeHasNewline`); blank is unset.
+    expect(homes("/a\n/b", "  ")).toEqual({ CLAUDE_CONFIG_DIR: "/a\n/b" });
+    expect(homes("/a\r", "")).toEqual({ CLAUDE_CONFIG_DIR: "/a\r" });
   });
 
   test("refresh_reads_the_login_shell_again (a person's fresh: true)", async () => {
@@ -437,5 +439,23 @@ describe("the CLI homes the login shell sets (#874, owner decision B)", () => {
     r.refresh();
     expect(await r()).toBe("/two");
     expect(reads).toBe(2);
+  });
+
+  test("a_stale_read_never_publishes_after_refresh (review of e1c555581)", async () => {
+    // The first read is slow; a refresh starts a second, which answers first.
+    const gates: Array<(v: { path: string; secretFiles: string[]; homes: Record<string, string> }) => void> = [];
+    const r = loginPathResolver({ readEnv: () => new Promise((resolve) => gates.push(resolve)) });
+    const old = r();
+    r.refresh();
+    const fresh = r();
+    expect(gates).toHaveLength(2);
+    gates[1]!({ path: "/new", secretFiles: [], homes: { CODEX_HOME: "/h/new" } });
+    expect(await fresh).toBe("/new");
+    // The slow one lands after it: its own caller gets it, the resolver keeps the newer answer.
+    gates[0]!({ path: "/old", secretFiles: ["/old/key"], homes: { CODEX_HOME: "/h/old" } });
+    expect(await old).toBe("/old");
+    expect(await r()).toBe("/new");
+    expect(await r.homes()).toEqual({ CODEX_HOME: "/h/new" });
+    expect(r.secretFiles()).toEqual([]);
   });
 });
