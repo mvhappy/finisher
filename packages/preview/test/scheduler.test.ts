@@ -203,8 +203,8 @@ describe("PresentationProbe", () => {
 describe("display constants", () => {
   it("display_constants_table", () => {
     const mac = displayConstantsFor({ os: "macos", browser: "chromium" });
-    expect(mac).toMatchObject({ offsetMs: 1.75, measured: true, panelResponseMs: 5, panelVerified: false });
-    expect(displayConstantsFor({ os: "macos", browser: "electron" }).offsetMs).toBe(1.75);
+    expect(mac).toMatchObject({ offsetMs: -0.54, measured: true, panelResponseMs: 5, panelVerified: false });
+    expect(displayConstantsFor({ os: "macos", browser: "electron" }).offsetMs).toBe(-0.54);
     const win = displayConstantsFor({ os: "windows", browser: "chromium" });
     expect(win).toMatchObject({ offsetMs: -4.8, measured: true, panelResponseMs: 5 });
     for (const pf of [{ os: "linux", browser: "chromium" }, { os: "linux", browser: "electron" }, { os: "other", browser: "other" }, { os: "macos", browser: "other" }] as const) {

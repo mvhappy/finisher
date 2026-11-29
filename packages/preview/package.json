@@ -23,6 +23,7 @@
   "scripts": {
     "build": "node ../../scripts/build-wasm.mjs && node ../../scripts/build-preview.mjs",
     "test": "vitest run --root ../.. packages/preview",
-    "harness": "node ../../scripts/build-preview.mjs && playwright test -c harness/playwright.config.ts"
+    "harness": "node ../../scripts/build-preview.mjs && playwright test -c harness/playwright.config.ts",
+    "glass": "node harness/av-capture/run.mjs"
   }
 }
