@@ -3,7 +3,7 @@
 // model turn; the proof writes inside the workspace, writes outside it and reaches a listener of
 // the session's `FIN_SERVER` kind. Here `support/fake-claude-mcp.mjs` plays the CLI (it confines
 // nothing: the confined case is a host directory the proof cannot write).
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -34,8 +34,7 @@ beforeEach(() => {
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
 
 const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
-function deps(): SessionSandboxDeps {
-  const data = join(tmp, "data");
+function deps(data = join(tmp, "data")): SessionSandboxDeps {
   for (const d of [data, join(tmp, "hosts")]) mkdirSync(d, { recursive: true, mode: 0o700 });
   return { serverData: data, projectDirOf: () => undefined, finPath: "/bin/sh", localEndpoint: join(data, "run", "fin.sock"), status: NOT_READY, killGraceMs: 2000, parent: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", LANG: "C.UTF-8" }, hostRoot: join(tmp, "hosts") };
 }
@@ -50,10 +49,10 @@ function install(mode: "run" | "refuse" | "exit" | "garble"): { binary: string; 
   return { binary, calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []) };
 }
 
-async function inBox<A>(f: (box: SessionSandbox) => Promise<A>): Promise<A> {
+async function inBox<A>(f: (box: SessionSandbox) => Promise<A>, data?: string): Promise<A> {
   const scope = await Effect.runPromise(Scope.make());
   try {
-    return await f(await Effect.runPromise(Scope.provide(scope)(openHostSandbox("probe", "claudeCode", deps())) as Effect.Effect<SessionSandbox>));
+    return await f(await Effect.runPromise(Scope.provide(scope)(openHostSandbox("probe", "claudeCode", deps(data))) as Effect.Effect<SessionSandbox>));
   } finally {
     await Effect.runPromise(Scope.close(scope, Exit.void));
   }
@@ -190,6 +189,39 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
       } finally {
         chmodSync(host, 0o700);
       }
+    });
+  });
+
+  // Gitea #845: a Unix socket path holds at most 103 bytes on macOS (107 on Linux), and server
+  // data nests the host directory deep (`<server-data>/agents/host-<ulid>/tmp/`): the listener
+  // lives in the host project folder outside server data instead.
+  test.skipIf(process.getuid?.() === 0)("socket_listener_outside_deep_server_data (#845): the proof's socket fits, is reached and is removed", async () => {
+    const cli = install("run");
+    const data = join(tmp, "d".repeat(60), "server-data");
+    expect(Buffer.byteLength(join(data, "agents", "host-01M8GQQW3STK7QP7M17NZRJT1Q", "tmp", "proof.sock"))).toBeGreaterThan(107);
+    await inBox(async (box) => {
+      const host = dirname(box.env.TMPDIR!);
+      const p = plan(box, cli.binary, "/fin/server.sock");
+      chmodSync(host, 0o500);
+      try {
+        expect(await runBashProof({ box, plan: p, os: "darwin", kind: "socket", timeoutMs: 20_000 })).toBe("pass");
+      } finally {
+        chmodSync(host, 0o700);
+      }
+      const sockets = cli.calls().map((c) => (JSON.parse(c.settings!) as { sandbox: { network: { allowUnixSockets: string[] } } }).sandbox.network.allowUnixSockets[0]!);
+      expect(sockets).toHaveLength(1);
+      expect(Buffer.byteLength(sockets[0]!)).toBeLessThanOrEqual(103);
+      expect(sockets[0]!.startsWith(join(tmp, "hosts"))).toBe(true);
+      expect(readdirSync(dirname(sockets[0]!)).filter((n) => n.endsWith(".sock"))).toEqual([]);
+    }, data);
+  });
+
+  test("refused_socket_proof_leaves_no_socket (#845)", async () => {
+    const cli = install("refuse");
+    await inBox(async (box) => {
+      expect(await runBashProof({ box, plan: plan(box, cli.binary, "/fin/server.sock"), os: "darwin", kind: "socket", timeoutMs: 20_000 })).toBe("refused");
+      const project = dirname(dirname(box.workspace));
+      expect(readdirSync(project).filter((n) => n.endsWith(".sock"))).toEqual([]);
     });
   });
 

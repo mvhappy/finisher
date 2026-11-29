@@ -198,30 +198,16 @@ pub(super) fn probe(dir: &Path) -> StorageKind {
 #[cfg(windows)]
 pub(super) fn probe(dir: &Path) -> StorageKind {
     use super::{WinFacts, classify_windows, is_unc, normalize_windows, parse_dropbox_info};
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::CloudFilters::{
         CF_SYNC_ROOT_INFO_STANDARD, CF_SYNC_ROOT_STANDARD_INFO, CfGetSyncRootInfoByPath,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        GetDriveTypeW, GetFileAttributesW, GetVolumeInformationW, GetVolumePathNameW,
-        INVALID_FILE_ATTRIBUTES,
+        GetDriveTypeW, GetFileAttributesW, GetVolumeInformationW, INVALID_FILE_ATTRIBUTES,
     };
 
-    fn wide(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(Some(0)).collect()
-    }
     fn from_wide(buf: &[u16]) -> String {
         let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         String::from_utf16_lossy(&buf[..n])
-    }
-    /// Without the `\\?\` prefix (the Cloud Files and volume APIs want plain paths).
-    fn plain(p: &Path) -> PathBuf {
-        let s = p.to_string_lossy();
-        match s.strip_prefix("\\\\?\\UNC\\") {
-            Some(rest) => PathBuf::from(format!("\\\\{rest}")),
-            None => PathBuf::from(s.strip_prefix("\\\\?\\").unwrap_or(&s).to_string()),
-        }
     }
 
     let real = plain(&real_path(dir));
@@ -234,32 +220,28 @@ pub(super) fn probe(dir: &Path) -> StorageKind {
     let mut facts = WinFacts::default();
 
     // The volume that holds the folder (handles folder-mounted volumes too).
-    if !is_unc(&normalize_windows(&text)) {
-        let mut root = vec![0u16; 1024];
-        let path_w = wide(real.as_os_str());
-        // SAFETY: NUL-terminated input and a buffer of the stated length.
-        if unsafe { GetVolumePathNameW(path_w.as_ptr(), root.as_mut_ptr(), root.len() as u32) } != 0
-        {
-            // SAFETY: `root` is NUL-terminated by the call above.
-            facts.drive_type = Some(unsafe { GetDriveTypeW(root.as_ptr()) });
-            let (mut label, mut fs) = (vec![0u16; 261], vec![0u16; 261]);
-            // SAFETY: buffers of the stated lengths; the other out-parameters are optional.
-            let ok = unsafe {
-                GetVolumeInformationW(
-                    root.as_ptr(),
-                    label.as_mut_ptr(),
-                    label.len() as u32,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    fs.as_mut_ptr(),
-                    fs.len() as u32,
-                )
-            };
-            if ok != 0 {
-                facts.volume_label = Some(from_wide(&label));
-                facts.volume_fs = Some(from_wide(&fs));
-            }
+    if !is_unc(&normalize_windows(&text))
+        && let Some(root) = volume_root(&real)
+    {
+        // SAFETY: `root` is NUL-terminated (`volume_root`).
+        facts.drive_type = Some(unsafe { GetDriveTypeW(root.as_ptr()) });
+        let (mut label, mut fs) = (vec![0u16; 261], vec![0u16; 261]);
+        // SAFETY: buffers of the stated lengths; the other out-parameters are optional.
+        let ok = unsafe {
+            GetVolumeInformationW(
+                root.as_ptr(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                fs.as_mut_ptr(),
+                fs.len() as u32,
+            )
+        };
+        if ok != 0 {
+            facts.volume_label = Some(from_wide(&label));
+            facts.volume_fs = Some(from_wide(&fs));
         }
     }
 
@@ -372,10 +354,47 @@ pub(super) fn network_fs(dir: &Path) -> Option<bool> {
     Some(kind == StorageKind::Network)
 }
 
-/// [`network_fs`] on Windows: a UNC path is a share; anything else cannot be told here.
+/// [`network_fs`] on Windows: a UNC path is a share; else the drive type of the volume that
+/// holds `dir` ([`super::drive_is_network`]: a mapped drive is a share, a fixed or removable
+/// disk is not), `None` when that cannot be told (#861).
 #[cfg(windows)]
 pub(super) fn network_fs(dir: &Path) -> Option<bool> {
-    super::is_unc(&super::normalize_windows(&dir.to_string_lossy())).then_some(true)
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    let real = plain(&real_path(dir));
+    if super::is_unc(&super::normalize_windows(&real.to_string_lossy())) {
+        return Some(true);
+    }
+    let root = volume_root(&real)?;
+    // SAFETY: `root` is NUL-terminated (`volume_root`).
+    super::drive_is_network(unsafe { GetDriveTypeW(root.as_ptr()) })
+}
+
+#[cfg(windows)]
+fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.encode_wide().chain(Some(0)).collect()
+}
+
+/// Without the `\\?\` prefix (the Cloud Files and volume APIs want plain paths).
+#[cfg(windows)]
+fn plain(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix("\\\\?\\UNC\\") {
+        Some(rest) => PathBuf::from(format!("\\\\{rest}")),
+        None => PathBuf::from(s.strip_prefix("\\\\?\\").unwrap_or(&s).to_string()),
+    }
+}
+
+/// The root of the volume that holds `real` (a plain path; folder-mounted volumes too),
+/// NUL-terminated, or `None` when `GetVolumePathNameW` fails.
+#[cfg(windows)]
+fn volume_root(real: &Path) -> Option<Vec<u16>> {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumePathNameW;
+    let mut root = vec![0u16; 1024];
+    let path_w = wide(real.as_os_str());
+    // SAFETY: NUL-terminated input and a buffer of the stated length.
+    (unsafe { GetVolumePathNameW(path_w.as_ptr(), root.as_mut_ptr(), root.len() as u32) } != 0)
+        .then_some(root)
 }
 
 /// [`network_fs`] elsewhere: never told.

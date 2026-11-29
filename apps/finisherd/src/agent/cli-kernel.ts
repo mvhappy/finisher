@@ -97,7 +97,7 @@ function makeHostEnv(platform: NodeJS.Platform): PathEnv {
         const dev = st.dev;
         const ino = (st as unknown as { ino: bigint; fileIndex?: bigint }).fileIndex ?? st.ino;
         const key = `${dev}:${ino}`;
-        return { key, dev: String(dev), nlink: Number(st.nlink), isFile: st.isFile(), stamp: `${key}:${st.nlink}:${st.mtimeNs}:${st.size}` };
+        return { key, dev: String(dev), nlink: Number(st.nlink), isFile: st.isFile(), isDir: st.isDirectory(), stamp: `${key}:${st.nlink}:${st.mtimeNs}:${st.size}` };
       } catch (e) {
         const code = (e as NodeJS.ErrnoException).code;
         if (code === "ENOENT" || code === "ENOTDIR") return null;

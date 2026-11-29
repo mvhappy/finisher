@@ -4,4 +4,4 @@
 // the tests' switch (strict payload and error checks), as the root config sets it.
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({ test: { include: ["src/**/*.test.ts"], env: { FIN_STRICT_ERRORS: "1" } } });
+export default defineConfig({ test: { include: ["src/**/*.test.ts"], env: { FIN_SECRETS: "file", FIN_STRICT_ERRORS: "1" } } });

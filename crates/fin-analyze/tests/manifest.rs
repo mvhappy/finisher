@@ -1,12 +1,18 @@
-//! The bundled `@finisher/speech` manifest against this binary (8C Task 21): the analyzer id,
-//! its version's `+s<SPEECH_VERSION>`, the models it names and the params the host accepts
-//! must be what `speech::run` serves. Every `endRules` value the schema allows is a rule this
-//! build runs (no end corrector ships yet, so none needs it), its keys are the six tags, and the
+//! The bundled `@finisher/speech` manifest against this binary (8C Tasks 21 and 24): the analyzer
+//! id, its version (`ANALYZER_VERSION+s<SPEECH_VERSION>`), the models it names, the start model
+//! it reads under `pkg` and the params the host accepts must be what `speech::run` serves. Every
+//! `endRules` value the schema allows is a rule this build runs (the end corrector is a Task 25
+//! candidate the analyzer does not use, so none needs it), its keys are the six tags, and the
 //! defaults name `raw` for each.
 
 use std::str::FromStr;
 
-use fin_analyze::speech::{ANALYZER, PARAKEET, SILERO, WAV2VEC2, WHISPER};
+use fin_analyze::speech::{
+    ANALYZER, ANALYZER_VERSION, PARAKEET, SILERO, START_CORRECTOR, StartCorrector, WAV2VEC2,
+    WHISPER,
+};
+use fin_speech::boundary::Boundary;
+use fin_speech::boundary::gbt::Model;
 use fin_speech::boundary::rules::EndRule;
 use serde_json::Value;
 
@@ -29,6 +35,12 @@ fn manifest_names_this_analyzer_and_its_models() {
         version.ends_with(&format!("+s{}", fin_speech::SPEECH_VERSION)),
         "{version} must carry +s{}",
         fin_speech::SPEECH_VERSION
+    );
+    // The binary's own analyzer version (bumped with any change to its output, the start
+    // corrector's file included: recipes and artifact ids change with it).
+    assert_eq!(
+        version,
+        format!("{ANALYZER_VERSION}+s{}", fin_speech::SPEECH_VERSION)
     );
     let models: Vec<&str> = a["models"]
         .as_array()
@@ -57,7 +69,7 @@ fn every_allowed_end_rule_runs_here() {
                 .unwrap_or_else(|e| panic!("{f}: {}", e.message));
             assert!(
                 !rule.needs_corrector(),
-                "{f} needs the end corrector, which does not ship"
+                "{f} needs the end corrector, which the analyzer does not use"
             );
             assert_eq!(
                 rule.to_string(),
@@ -76,4 +88,19 @@ fn every_allowed_end_rule_runs_here() {
         rules["properties"]["en"]["enum"].as_array().unwrap().len(),
         all
     );
+}
+
+/// The start model the binary reads under `pkg` ships in this package and parses as a start
+/// model of this build's feature set.
+const START_FILE: &[u8] =
+    include_bytes!("../../../resources/plugins/bundled/speech/data/boundary-start-v1.bin");
+
+#[test]
+fn package_ships_the_start_corrector() {
+    assert_eq!(
+        START_CORRECTOR,
+        StartCorrector::File("data/boundary-start-v1.bin")
+    );
+    let m = Model::parse_for(START_FILE, Boundary::Start, "data/boundary-start-v1.bin").unwrap();
+    assert!(m.trees() > 0);
 }

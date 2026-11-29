@@ -5,6 +5,7 @@
 // here is relative to the document (6F Decision 30).
 import type { AudioRows } from "./audio-rows.ts";
 import type { BudgetRows } from "./budget-rows.ts";
+import type { ClockRows } from "./clock-rows.ts";
 import type { ClientPath } from "./client-path.ts";
 import type { DecodeRows } from "./decode-rows.ts";
 import type { H264Rows } from "./h264-rows.ts";
@@ -112,6 +113,8 @@ export interface Harness {
   sampling: SamplingRows;
   /** 6F Tasks 24–25's H.264 decode host row: `h264-rows.ts`. */
   h264: H264Rows;
+  /** 6F Task 25's audio clock host row: `clock-rows.ts`. */
+  clock: ClockRows;
 }
 
 declare global {
@@ -334,5 +337,6 @@ const ingest = lazy(() => import("./ingest-rows.ts").then((m) => m.ingestRows));
 const parity = lazy(() => import("./parity-rows.ts").then((m) => m.parityRows));
 const sampling = lazy(() => import("./sampling-rows.ts").then((m) => m.samplingRows));
 const h264 = lazy(() => import("./h264-rows.ts").then((m) => m.h264Rows));
+const clock = lazy(() => import("./clock-rows.ts").then((m) => m.clockRows));
 
-window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie, t2, budgets, ingest, parity, sampling, h264 };
+window.__harness = { isolation, smokeModules, webgpu, av1Decode, audioWorklet, codecHints, clientPath, decode, audio, player, lottie, t2, budgets, ingest, parity, sampling, h264, clock };

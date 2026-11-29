@@ -24,10 +24,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
+#[cfg(unix)] // Only the tests that deny a delete with chmod wait for a parked retry.
+use fin_store::COMPACT_PARKED_RETRY;
 use fin_store::lease::{LeaseState, MonoClock, names, record};
-use fin_store::{
-    BranchCreate, COMPACT_PARKED_RETRY, CompactFail, MAIN, ReadOnlyReason, Store, TickOptions,
-};
+use fin_store::{BranchCreate, CompactFail, MAIN, ReadOnlyReason, Store, TickOptions};
 use integration_support::{Env, asset, commit, edit_project_file, env};
 
 const OFF: TickOptions = TickOptions {
@@ -443,7 +443,12 @@ fn a_lease_whose_gate_is_pending_is_not_idle_released() {
     assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     // No pass lifts the gate (no poll): past the 30 s window, the lease is kept.
     e.advance(35);
-    assert!(!released_within(&a, MAIN, 1), "released while catching up");
+    assert!(
+        !released_within(&a, MAIN, 1),
+        "released while catching up: {:?}, {:?}",
+        a.lease_state(),
+        a.read_only_for(MAIN)
+    );
     assert!(held(&a, MAIN).is_some());
     // The gate lifts at the next poll; then the window runs.
     poll_with(&e, &mut a, OFF);
@@ -534,11 +539,13 @@ fn set_mode(dir: &std::path::Path, mode: u32) {
 }
 
 /// The steps of `r` that waited because a delete failed.
+#[cfg(unix)]
 fn failed_deletes(r: &fin_store::TickReport) -> usize {
     failed_deletes_in(&r.compact)
 }
 
 /// The steps of a run's report `r` that waited because a delete failed.
+#[cfg(unix)]
 fn failed_deletes_in(r: &fin_store::CompactReport) -> usize {
     let w = &r.waiting;
     w.iter()

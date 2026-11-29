@@ -111,3 +111,25 @@ test("amiWords reads each speaker's role from corpusResources/meetings.xml, refu
   const unnamed = derived("words", "words.json", ["mt", "wa", "wc"], recipe, json(table));
   await assert.rejects(deriveItem(manifest(meetings, a, c, unnamed), "words", opts()), /ES2002a\.C\.words\.xml.*no speaker C in meeting ES2002a/);
 });
+
+test("srt: one SubRip cue per row of a word table, at the row's span and with its text", async () => {
+  const table = [
+    { asset: "a1_<tag>", id: "spk-ch-0001", startUs: 1_500_000, endUs: 3_725_000, text: "GENERAL KENOBI" },
+    { asset: "a1_<tag>", id: "spk-ch-0000", startUs: 0, endUs: 1_500_000, text: "HELLO THERE" },
+    { asset: "a1_<tag>", id: "spk-ch-0002", startUs: 3_661_725_000, endUs: 3_662_000_000, text: "AN HOUR ON" },
+  ];
+  const t = served("table", "table.json", json(table));
+  const want = Buffer.from(
+    "1\n00:00:00,000 --> 00:00:01,500\nHELLO THERE\n\n" + "2\n00:00:01,500 --> 00:00:03,725\nGENERAL KENOBI\n\n" + "3\n01:01:01,725 --> 01:01:02,000\nAN HOUR ON\n",
+  );
+  const srt = derived("cues", "cues.srt", "table", { kind: "srt" }, want);
+  assert.equal(readFileSync(await deriveItem(manifest(t, srt), "cues", opts()), "utf8"), want.toString());
+  // A time off the millisecond grid, or a row without text, is refused (SubRip holds milliseconds).
+  for (const [row, why] of [
+    [{ ...table[1], endUs: 1_500_500 }, /not on the millisecond grid/],
+    [{ ...table[1], text: " " }, /no text/],
+  ]) {
+    const bad = served("bad", "bad.json", json([row]));
+    await assert.rejects(deriveItem(manifest(bad, derived("out", "out.srt", "bad", { kind: "srt" }, Buffer.from("x"))), "out", opts()), why);
+  }
+});

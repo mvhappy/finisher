@@ -269,6 +269,21 @@ describe("registration", () => {
   });
 });
 
+describe("the model (#834)", () => {
+  withFake("unnamed_model_on_fresh_server: no model named starts on model/list's isDefault, after one probe", async () => {
+    const r = await codexServer({ turns: [{ steps: [{ say: "Done." }] }] });
+    expect(existsSync(join(r.serverData, "agents", "codex-probe.json"))).toBe(false);
+    const started = ok<{ sessionInfo: { id: string; model: string } }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "codex", prompt: "go" })).sessionInfo;
+    // The fake's bundled catalogue flags `gpt-6.1-sol` (MODEL) `isDefault`.
+    expect(started.model).toBe(MODEL);
+    expect((await settle(r, started.id)).status, JSON.stringify(errors(nodes(started.id)))).toBe("idle");
+    expect(sessions(r.fake.observed).flatMap((p) => sent(p, "thread/start").map((x) => x.params?.model))).toEqual([MODEL]);
+    // Planning's probe is the session's: the open found it cached.
+    const all = JSON.parse(readFileSync(r.fake.observed, "utf8")) as { clientInfo?: { version: string } }[];
+    expect(all.filter((p) => p.clientInfo?.version === "probe")).toHaveLength(1);
+  });
+});
+
 describe("the interrupt (Decision 16)", () => {
   withFake("interrupt_order: turn/interrupt, the wait, stdin's end, then the group kill", async () => {
     const w = await openWatched({ onInterrupt: "ignore", turns: [{ steps: [{ say: "working" }, { sleep: 60_000 }] }] }, { holdStdin: true, interruptWaitMs: 400, stdinGraceMs: 300 });

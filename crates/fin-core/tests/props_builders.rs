@@ -112,6 +112,37 @@ fn shown(p: &Project, t: &Transcript) -> Option<WordRange> {
     fin_core::analysis::words_within(t, fin_core::analysis::clip_span(c1).unwrap())
 }
 
+/// For a two-word `cap1` whose first start and last end the import held inward (inside the
+/// clip's line from source to caption time), the larger held amount; `None` otherwise. Such a
+/// caption is resync's kept blind spot (#728, judge 2026-11-26; #798): only its inner edges
+/// lie on the line, so no line through its untouched words is certain.
+fn held_two(p: &Project, c: &Case, t: &Transcript) -> Option<Rational> {
+    let (b, cap) = (block(p, "cap1"), item(p, "cap1"));
+    let ([w0, w1], Some(src)) = (b.words.as_slice(), &b.source) else {
+        return None;
+    };
+    let (f, l) = (
+        &t.words[src.word_range[0] as usize],
+        &t.words[src.word_range[1] as usize - 1],
+    );
+    let speed = rat(c.speed.0, c.speed.1);
+    let offset = rat(c.at_frames, 30).checked_sub(cap.start).unwrap();
+    let at = |ms: u64| {
+        let s = rat(ms as i64, 1000)
+            .checked_sub(rat(c.source_in_ms, 1000))
+            .unwrap();
+        offset.checked_add(s.checked_div(speed).unwrap()).unwrap()
+    };
+    let (lo, hi) = (at(f.start_ms), at(l.end_ms));
+    (w0.start > lo && w1.end < hi).then(|| {
+        let (a, z) = (
+            w0.start.checked_sub(lo).unwrap(),
+            hi.checked_sub(w1.end).unwrap(),
+        );
+        a.max(z)
+    })
+}
+
 /// Ranges inside `s`, from fractions.
 fn ranges(s: WordRange, fr: &[(u8, u8)]) -> Vec<WordRange> {
     let n = s.last - s.first + 1;
@@ -245,8 +276,9 @@ proptest! {
     }
 
     /// A resync straight after the import changes nothing, whatever the clip's `sourceIn` and
-    /// speed and a trim of the caption since; after a typed correction a resync restores the
-    /// words, and a second resync changes nothing (review S3).
+    /// speed and a trim of the caption since, but for a two-word caption held at both edges
+    /// (`held_two`: retimed once, within the held amounts, #798); after a typed correction a
+    /// resync restores the words, and a second resync changes nothing (review S3).
     #[test]
     fn resync_after_import_is_a_noop(c in case(), edge in any::<bool>(), frames in -6i64..12) {
         let t = c.transcript();
@@ -273,7 +305,40 @@ proptest! {
             Err(e) if e.details["reason"] == "remapEmpty" => return Ok(()),
             Err(e) => return Err(TestCaseError::fail(format!("{e:?}"))),
         };
-        prop_assert!(again.ops.is_empty(), "{:?}", again.ops);
+        match held_two(&made, &c, &t) {
+            None => prop_assert!(again.ops.is_empty(), "{:?}", again.ops),
+            // The kept blind spot (#728, #798): timed by another line, within the held amounts,
+            // and then settled.
+            Some(held) => {
+                // As shown: a trim may leave stored times outside the caption.
+                let dur = item(&made, "cap1").duration;
+                let was: Vec<fin_core::Word> = block(&made, "cap1")
+                    .words
+                    .iter()
+                    .map(|w| fin_core::Word {
+                        start: w.start.clamp(Rational::zero(), dur),
+                        end: w.end.clamp(Rational::zero(), dur),
+                        ..w.clone()
+                    })
+                    .collect();
+                if let Some(op) = again.ops.first() {
+                    prop_assert_eq!(again.ops.len(), 1);
+                    let now = serde_json::to_value(op).unwrap()["words"].clone();
+                    let now: Vec<fin_core::Word> = serde_json::from_value(now).unwrap();
+                    prop_assert_eq!(now.len(), 2);
+                    prop_assert_eq!((now[0].start, now[1].end), (was[0].start, was[1].end));
+                    for (a, b) in now.iter().zip(&was) {
+                        for d in [a.start.checked_sub(b.start), a.end.checked_sub(b.end)] {
+                            let d = d.unwrap();
+                            prop_assert!(d.max(d.checked_neg().unwrap()) <= held, "{now:?} {was:?}");
+                        }
+                    }
+                    let settled = apply(&made, again.ops).project;
+                    let third = caption_resync(&settled, "cap1", &t, &art('a'), None).unwrap();
+                    prop_assert!(third.ops.is_empty(), "{:?}", third.ops);
+                }
+            }
+        }
         // Twice is once, from a typed correction of the fresh import.
         let n = block(&fresh, "cap1").words.len();
         let edited = apply(

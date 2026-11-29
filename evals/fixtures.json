@@ -250,6 +250,24 @@
       }
     },
     {
+      "id": "ls-6930-75918-srt",
+      "source": "LibriSpeech ASR corpus (OpenSLR SLR12)",
+      "release": "SLR12 test-clean.tar.gz (346663984 bytes, SHA-256 39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23)",
+      "file": "ls-6930-75918-chapter.srt",
+      "sha256": "4b91afe0bf6ba5cc5622293fc3b713411f497d1280bdc0109f5e9c6378bf3a53",
+      "bytes": 1709,
+      "licence": "CC-BY-4.0",
+      "licenceUrl": "https://www.openslr.org/12/",
+      "licenceReadAt": "2026-11-28",
+      "attribution": "LibriSpeech (c) 2014 by Vassil Panayotov, CC BY 4.0 (LibriSpeech/LICENSE.TXT in the archive; Panayotov, Chen, Povey and Khudanpur, ICASSP 2015); chapter 6930-75918, read by LibriVox speaker 6930",
+      "derived": {
+        "from": "ls-6930-75918-words",
+        "recipe": {
+          "kind": "srt"
+        }
+      }
+    },
+    {
       "id": "mls-es-dev-transcripts",
       "source": "Multilingual LibriSpeech (OpenSLR SLR94), Spanish",
       "release": "SLR94 mls_spanish_opus.tar.gz (14661858849 bytes, SHA-256 3cabe3f3a4661df1ad4768cfa39c245c3479f5bc3dc76ccc16541d0c230007af), dev split",

@@ -6,8 +6,8 @@
 // - `layouts.json`: per caption item of the final snapshot, its layout at the block's midpoint
 //   from `fin eval frame` (the server's measurer, with the fonts the eval server has): `{layout}`,
 //   or `{layout: null, unmeasured}` with the reason `eval.frame` gave. The eval server fetches no
-//   fonts, so until a task pins and caches its fonts every block is unmeasured, and a
-//   `noOverflow` check fails closed on it. A block `eval.frame` does not draw at its midpoint
+//   fonts: only the run's task fonts (`fonts.ts`, copied into its cache before it starts) measure;
+//   a block in any other font is unmeasured, and a `noOverflow` check fails closed on it. A block `eval.frame` does not draw at its midpoint
 //   (disabled, hidden by a solo) is unmeasured `noMeasurer`.
 // - `words.json`: the task's word table, when it has one from a fixture (Decision 5), and
 //   `reference.json`, the task's reference: both with the key's tag in every string, as the
