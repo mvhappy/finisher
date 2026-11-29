@@ -87,7 +87,7 @@ export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
       if (parent !== undefined && options?.personPresent !== true) childReach(parent, harness, provider);
       if (!deps.harnesses().has(harness)) harnessUnknown(harness);
       const budget = budgetFor(role, req.budget);
-      const base = { harness, role: role.name, mode, budget, tools: role.tools.allow };
+      const base = { harness, role: role.name, mode, budget, tools: role.tools.allow, roleRecord: { id: role.id, sha256: role.sha256, critic: role.critic === true } };
       if (harness === "fake") {
         // Tests only: no model, no key, priced as local (nothing is charged).
         return { ...base, provider, model: req.model ?? "fake", weights: "unknown" };

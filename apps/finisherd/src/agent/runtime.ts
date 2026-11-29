@@ -43,7 +43,6 @@ import { type RuntimeDeps, RuntimeEngine, STOP_GRACE_MS } from "./runtime-engine
 import { budgetError, harnessUnknown, pricingUnknown, type StartRequest } from "./runtime-deps.ts";
 import { call, closeLive, type Live } from "./runtime-live.ts";
 import { LiveLimits } from "./live-limits.ts";
-import { CRITIC_ROLE } from "./outcomes.ts";
 import { BUNDLED_ROLES } from "./roles.ts";
 import { DEFAULT_LIMITS } from "./settings.ts";
 import type { Appended, Applied, NewNode, Recovery } from "./store.ts";
@@ -248,8 +247,9 @@ export class Runtime extends RuntimeEngine {
       if (plan.provider !== "local" && !this.pricing.known(plan.provider, plan.model)) throw pricingUnknown(plan.provider, plan.model);
       // A person's prompt passes the `UserPrompt` hooks before anything is opened; a child's brief does not.
       const pre = parent === undefined && req.prompt !== undefined ? await this.deps.hooks?.startPrompt(req.projectId, by, req.prompt) : undefined;
-      // A critic on a branch under review works on a child branch of it (7B Decision 26, `review-link.ts`).
-      const under = child === undefined && plan.role === CRITIC_ROLE && req.base !== undefined ? await exitOf(this.core.reviewLink.criticUnder(req.projectId, req.base)) : undefined;
+      // A critic on a branch under review works on a child branch of it (7B Decision 26, `review-link.ts`):
+      // a session whose role declares `critic: true` (8J Task 5), whatever its name.
+      const under = child === undefined && plan.roleRecord?.critic === true && req.base !== undefined ? await exitOf(this.core.reviewLink.criticUnder(req.projectId, req.base)) : undefined;
       const link = this.core.reviewLink;
       const ops = registryBranchOps(this.deps.registry, meta, {
         archived: (p, b) => link.archived(p, b, principalRef(by)),

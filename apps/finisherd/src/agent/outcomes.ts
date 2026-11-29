@@ -13,8 +13,10 @@
 //   `via: critic` when a critic session did it;
 // - `branch.set {archived: true}` of a session's root, or `agent.session.delete` → each
 //   transaction no merge carried out → `abandoned`, `via: archive`;
-// - `by`: `agent` for an agent session (the session itself or another), `critic` for a critic
-//   session, `user` for a person (`local`, `console`, `device`);
+// - `by`: `agent` for an agent session (the session itself or another), `critic` for a session
+//   whose role declared `critic: true` (8J Task 5, `critics.ts`; never by its name), its ledger
+//   row's `details.critic.roleId` the role's qualified id, `user` for a person (`local`,
+//   `console`, `device`);
 // - a rollback's undos (7B Task 8, `rollback.ts`; not through the chain) → `undone`, `via: undo`,
 //   with `details.rollback {toRun, by}` (`by` the principal: a person, or the parent session).
 //
@@ -38,14 +40,13 @@ import { Effect } from "effect";
 import type { ChainHooks } from "../chain/hooks.ts";
 import type { ChainProjects } from "../chain/resolve.ts";
 import { committedOf } from "../history.ts";
+import { isCritic } from "./critics.ts";
 import type { BranchLineage } from "./reach.ts";
 import type { OpenTx, OutcomeBy, OutcomeVia } from "./store-outcomes.ts";
 import type { AgentStore } from "./store.ts";
 import type { TxOutcome } from "./store-tables.ts";
 
 export const VERDICT_KIND = "review.verdict";
-/** The role whose sessions judge others' work (sub-project 10's critic, spec §6.2). */
-export const CRITIC_ROLE = "critic";
 
 /** One `review.verdict` the tracker emits (spec §1.7 item 5): one transaction each. */
 export interface OutcomeVerdict {
@@ -119,9 +120,9 @@ export class OutcomeTracker {
           return target === undefined ? Effect.void : this.#merged(projectId, origins, target, by, projects);
         }
         case "history.undo":
-          return Effect.sync(() => this.#took(projectId, origins, "undone", by === "critic" ? "critic" : "undo", by));
+          return Effect.sync(() => this.#took(projectId, origins, "undone", by === "critic" ? "critic" : "undo", by, this.#criticOf(principal)));
         case "history.revert":
-          return Effect.sync(() => this.#took(projectId, origins, "reverted", by === "critic" ? "critic" : "revert", by));
+          return Effect.sync(() => this.#took(projectId, origins, "reverted", by === "critic" ? "critic" : "revert", by, this.#criticOf(principal)));
         case "branch.set": {
           const link = (result as CommittedTx | null)?.link;
           return link?.kind === "branchSet" && link.archived === true
@@ -167,7 +168,7 @@ export class OutcomeTracker {
   observeRollback(s: Session, origins: ReadonlyArray<string>, toRun: number, principal: Principal): void {
     try {
       const by = this.#byOf(principal);
-      const details = { rollback: { toRun, by: `${principal.kind}:${principal.id}` } };
+      const details = { rollback: { toRun, by: `${principal.kind}:${principal.id}` }, ...this.#criticOf(principal) };
       this.#took(s.projectId, origins, "undone", by === "critic" ? "critic" : "undo", by, details);
     } catch (e) {
       this.#warn(`cannot record session ${s.id}'s rollback outcomes: ${String(e)}`);
@@ -242,8 +243,14 @@ export class OutcomeTracker {
   }
 
   #byOf(p: Principal): OutcomeBy {
-    if (isAgentSession(p)) return this.#d.store.get(p.id)?.role === CRITIC_ROLE ? "critic" : "agent";
+    if (isAgentSession(p)) return isCritic(this.#d.store.roleRecords.of(p.id)) ? "critic" : "agent";
     return actsForAgent(p) ? "agent" : "user";
+  }
+
+  /** A critic's attribution (8J Task 5): its role's qualified id, so a bundled critic's verdict is told from another's. */
+  #criticOf(p: Principal): Record<string, unknown> | undefined {
+    const record = isAgentSession(p) ? this.#d.store.roleRecords.of(p.id) : undefined;
+    return isCritic(record) ? { critic: { roleId: record!.id } } : undefined;
   }
 }
 

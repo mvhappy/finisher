@@ -1,7 +1,8 @@
 // What `Runtime.start` asks `openSession` for (plan 7A Decision 15, steps 2–5; extracted from
 // `runtime.ts` by 8J Task 5): the session record from the planner's plan, a child's place in its
 // tree and carve, the base the starter named (a child's is its parent's), the reviewed branch a
-// critic's root goes under, the trigger and an eval session's tag.
+// critic's root goes under, the trigger, an eval session's tag and what the session records of
+// its role (its qualified id, content hash and `critic` flag: agent 0022).
 import type { Principal, Session } from "@finisher/contracts";
 import type { Carve } from "./carve.ts";
 import type { OpenSession } from "./credentials.ts";
@@ -43,5 +44,6 @@ export function openRequest(p: StartParts): OpenSession {
     ...(trigger === undefined ? {} : { trigger }),
     ...(tag === undefined && parent?.trigger !== "eval" ? {} : { trigger: "eval" as const, ...(tag === undefined ? {} : { eval: { runId: tag.runId, taskId: tag.taskId, variant: tag.variant } }) }),
     ...(plan.tools === undefined ? {} : { tools: plan.tools }),
+    ...(plan.roleRecord === undefined ? {} : { roleRecord: plan.roleRecord }),
   };
 }

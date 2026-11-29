@@ -35,12 +35,14 @@ import { reviews0001 } from "../control/migrations/reviews/0001.ts";
 import { reviews0002 } from "../control/migrations/reviews/0002.ts";
 import { reviews0003 } from "../control/migrations/reviews/0003.ts";
 import { reviews0004 } from "../control/migrations/reviews/0004.ts";
+import { reviews0005 } from "../control/migrations/reviews/0005.ts";
 import { ulid } from "../control/ulid.ts";
 import { finError } from "../errors.ts";
 
 // 0003's author items would be whole-branch items to a format-2 reader (#307): it must not read
 // them. 0004's internal `sourceArchived` (#367) is ignored by a format-3 reader: it stays a reader.
-registerChain("reviews", [reviews0001, reviews0002, reviews0003, reviews0004], { formatVersion: 4, minReaderVersion: 3 });
+// 0005's qualified role ids (8J Task 5) admit no session of a format-4 reader's: it fails closed.
+registerChain("reviews", [reviews0001, reviews0002, reviews0003, reviews0004, reviews0005], { formatVersion: 5, minReaderVersion: 3 });
 
 /** A new item. `snapshot` is a `branchReview`'s; `subject` a conflict list or `{pluginId}`. */
 export interface NewItem {
@@ -465,6 +467,7 @@ export class ReviewStore {
       autoMerge: {
         enabled: autoMerge.enabled,
         ...(autoMerge.roles === undefined ? {} : { roles: autoMerge.roles }),
+        ...(autoMerge.critics === undefined ? {} : { critics: autoMerge.critics }),
         ...(autoMerge.into === undefined ? {} : { into: autoMerge.into }),
       },
     };
@@ -495,9 +498,11 @@ export class ReviewStore {
       const by = p.autoMerge.enabled ? (enabledBy ?? this.autoMergeEnabledBy(projectId)) : undefined;
       const roles = p.autoMerge.roles === undefined ? undefined : [...new Set(p.autoMerge.roles)];
       const into = p.autoMerge.into;
+      const critics = p.autoMerge.critics;
       const autoMerge: StoredAutoMerge = {
         enabled: p.autoMerge.enabled,
         ...(roles === undefined ? {} : { roles }),
+        ...(critics === undefined ? {} : { critics: critics.map((c) => ({ id: c.id, sha256: c.sha256 })) }),
         ...(into === undefined ? {} : { into }),
         ...(by === undefined ? {} : { enabledBy: by }),
       };
@@ -534,10 +539,15 @@ export class ReviewStore {
   }
 }
 
-/** `branch_policy.autoMerge` as stored: the switch, the roles it admits (absent: all), its target (absent: `main`) and who turned it on. */
+/**
+ * `branch_policy.autoMerge` as stored: the switch, the roles it admits (qualified ids since reviews
+ * 0005; absent: all), the recorded critics (8J Task 5; absent: none), its target (absent: `main`)
+ * and who turned it on.
+ */
 interface StoredAutoMerge {
   readonly enabled: boolean;
   readonly roles?: ReadonlyArray<string>;
+  readonly critics?: ReadonlyArray<{ readonly id: string; readonly sha256: string }>;
   /** The branch id it merges into; absent: `main`. */
   readonly into?: string;
   readonly enabledBy?: string;

@@ -3,6 +3,7 @@
 import { Schema } from "effect";
 import { PLATFORMS, ROUTE_KINDS, SETTINGS_PATHS } from "./devices.ts";
 import { HookEvent, HookLayer } from "./hooks.ts";
+import { ROLE_ID_PATTERN } from "./reviews.ts";
 
 /**
  * Every audit kind (spec §3.3); the six after `console.refused` are reserved for sub-projects 7
@@ -244,14 +245,16 @@ const RULE_FIELDS = {
 const TxWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z._:-]{1,128}$/));
 /** A branch id, tagged since U2 stage 1 (`br1_7kq3`, spec 4 §4.9.1). */
 const BranchIdWord = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z]{1,59}(_[0-9a-hjkmnp-tv-z]{4})?$/));
-/** A role's name, as `branch_policy.autoMerge.roles` holds it (7B Task 12). */
-const RoleWord = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/), Schema.isMaxLength(64));
+/** A role's qualified id (or, before 8J Task 5, its bare name), as `branch_policy.autoMerge.roles` holds it (7B Task 12). */
+const RoleWord = Schema.String.check(Schema.isPattern(ROLE_ID_PATTERN), Schema.isMaxLength(200));
 const PolicyWord = Schema.Struct({
   protected: Schema.Array(BranchIdWord),
   requireReview: Schema.Boolean,
   autoMerge: Schema.Boolean,
   /** The roles auto merge admits; absent: every role. */
   autoMergeRoles: Schema.optional(Schema.Array(RoleWord).check(Schema.isMaxLength(32))),
+  /** The critics the gate accepts (8J Task 5): qualified ids and content hashes. */
+  autoMergeCritics: Schema.optional(Schema.Array(Schema.Struct({ id: RoleWord, sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)) })).check(Schema.isMaxLength(8))),
   /** The branch (id) auto merge merges into; absent: `main`. */
   autoMergeInto: Schema.optional(BranchIdWord),
 });

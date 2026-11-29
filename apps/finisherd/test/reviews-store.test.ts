@@ -58,12 +58,13 @@ describe("the reviews chain", () => {
   test("reviews_chain_migrates_once", async () => {
     const s = control();
     const n = () => s.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number };
-    expect(n().n).toBe(4);
+    expect(n().n).toBe(5);
     const meta = (k: string) => (s.db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string }).value;
     // 0002 (7B Task 12) adds `review_verdicts.session`, which an older reader ignores; 0003
     // (#307) adds `reviews.author`, which a format-2 reader would read as a whole-branch item;
-    // 0004 (#367) adds the internal `reviews.sourceArchived`, which a format-3 reader ignores.
-    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["4", "3"]);
+    // 0004 (#367) adds the internal `reviews.sourceArchived`, which a format-3 reader ignores;
+    // 0005 (8J Task 5) qualifies `autoMerge.roles`, which admits no session of an older reader.
+    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["5", "3"]);
     const columns = (t: string) => (s.db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all() as Array<{ name: string }>).map((c) => c.name);
     expect(columns("review_verdicts")).toContain("session");
     expect(columns("reviews")).toContain("author");
@@ -74,7 +75,7 @@ describe("the reviews chain", () => {
     await s.close();
     stores.pop();
     const again = control();
-    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(4);
+    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(5);
     expect(new ReviewStore(again).list(P)).toHaveLength(1);
   });
 
