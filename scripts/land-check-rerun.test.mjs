@@ -446,7 +446,8 @@ test("LAND_FAILURES_OUT names the vitest files that failed twice", { skip: SKIP 
 test("a step of a parallel group killed by a signal, its row never written, fails the check and is named", { skip: SKIP }, () => {
   const s = setup();
   // Kills the group's job that runs the step (the parent of the step's own subshell), as a signal would.
-  const kill = 'me=$BASHPID; kill -TERM "$(ps -o ppid= -p "$me" | tr -d " ")"; sleep 1';
+  // The step's own pid from a child's PPID: bash 3.2 (macOS) has no $BASHPID.
+  const kill = 'me=$(sh -c \'echo $PPID\'); kill -TERM "$(ps -o ppid= -p "$me" | tr -d " ")"; sleep 1';
   const r = check(s, [["slow", "tests", kill, "-"], ["fast", "tests", "true", "-"]]);
   assert.notEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(summary(r), /slow +FAILED: killed before it finished/);
