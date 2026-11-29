@@ -450,8 +450,9 @@ class Engine implements HookEngineImpl {
             ran += 1;
             counters.runs += 1;
           }
-          if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined && LAPSES_WHEN_ADVISORY.has(r.closed) && !failsClosed(h, event)) {
-            // An advisory handler of a crash-looped or revoked plugin lapses with a notice (OD1, `plugin-closed.ts`).
+          if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined && r.advisory === true && LAPSES_WHEN_ADVISORY.has(r.closed) && !failsClosed(h, event)) {
+            // An advisory handler of a crash-looped or revoked plugin lapses with a notice (OD1, `plugin-closed.ts`):
+            // both the listing and the installed manifest at its turn (`advisory`, #980 review) say `allow`.
             const where = r.closedProject === undefined ? {} : { projectId: r.closedProject };
             this.#failed(h, at, { ...r, detail: lapsedDetail(h.plugin, r.closed, r.closedProject) }, tag, dir, { plugin: h.plugin, pluginState: r.closed, ...where });
             continue;

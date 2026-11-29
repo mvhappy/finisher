@@ -8,7 +8,11 @@
 //   `blockingBefore` handlers, which answer `closed` (`hooks/plugin-closed.ts`): a crash loop an
 //   agent can cause never switches a guard off; only a person's disable or removal does. The
 //   engine lets an advisory one (`onTimeout: allow`, not `PreMerge`/`PreRender`) lapse with a
-//   notice (owner decision OD1); no job runs for either. A plugin in a
+//   notice (owner decision OD1); no job runs for either. A lapse rests on the installed manifest
+//   at the handler's turn (#980 review), never the engine's listing or the cached read: read
+//   again, its store folder's tree hash the one recorded at install (`tree-hash.ts`), and
+//   declaring the handler `onTimeout: allow` (`advisory`); a manifest that no longer reads or
+//   matches blocks `unreadable`, and a handler it no longer marks advisory blocks. A plugin in a
 //   crash loop in the event's project only (8J Task 1, `plugins/crash-loops.ts`) is active and
 //   listed; at the run its `blockingBefore` handlers for that project's events block
 //   `crashLoop` with the project named, its others lapse, and every other project's and the
@@ -50,6 +54,7 @@
 //   {unknownHook | badReply}`, its own error) `invalid`, anything else (not runnable, refused,
 //   cancelled) `unavailable`.
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { actsForAgent, type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, isAgentSession, type JobView } from "@finisher/contracts";
 import type { HookContribution, JobRights, Permission, PluginHookRequest } from "@finisher/core-types";
@@ -59,6 +64,7 @@ import type { JobEngine } from "../../jobs/api.ts";
 import { HOOK_KIND } from "../../jobs/kinds/plugin.hook.ts";
 import type { ConfiguredHook, PluginHookRow } from "../../hooks/config.ts";
 import type { HookAt } from "../../hooks/engine.ts";
+import { LAPSES_WHEN_ADVISORY, PLUGIN_ALWAYS_CLOSED } from "../../hooks/plugin-closed.ts";
 import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from "../../hooks/process.ts";
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
@@ -67,6 +73,7 @@ import { hostRoots } from "./log.ts";
 import { grantsOf } from "../store-sync.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
+import { treeHashOf } from "./tree-hash.ts";
 
 /** A handler's timeout without one in its manifest, and the most it may give (`DEFAULT_HOOK_TIMEOUT_S`, `MAX_HOOK_TIMEOUT_S`). */
 export const DEFAULT_HOOK_TIMEOUT_S = 10;
@@ -248,6 +255,38 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
 
+  /**
+   * The manifest as installed now, for a lapse (#980 review): read again, never the cache, and
+   * for a store plugin its folder's tree hash the one the store recorded at install (read first,
+   * so an edit after the read changes the hash too). `undefined`: it no longer reads or matches.
+   */
+  const installedHooks = async (row: InstalledFull): Promise<readonly HookContribution[] | undefined> => {
+    try {
+      const dir = storeDirOf(d.serverData, row);
+      const hooks = hooksOfManifest(JSON.parse(await readFile(join(dir, MANIFEST_FILE), "utf8")));
+      if (whatItIs.hasStoreFolder(row) && (await treeHashOf(dir)) !== row.treeHash) return undefined;
+      return hooks;
+    } catch {
+      return undefined;
+    }
+  };
+
+  /**
+   * An inactive plugin's `closed` answer `r` for `h`, as a lapse is granted now (OD1, #980 review):
+   * `advisory` only when the engine listed `h` with `onTimeout: allow` and the plugin's installed
+   * manifest (`installedHooks`, its row as it is now) still declares it so; the folder gone is
+   * `storeMissing`, a manifest that no longer reads or matches `unreadable`; else `r` (it blocks).
+   */
+  const closedNow = async (h: ConfiguredHook, r: HookFailure): Promise<HookFailure> => {
+    if (r.closed === undefined || !LAPSES_WHEN_ADVISORY.has(r.closed) || h.onTimeout !== "allow" || PLUGIN_ALWAYS_CLOSED.has(h.event)) return r;
+    const row = h.plugin === undefined ? undefined : d.tables.installedFull(h.plugin);
+    if (row === undefined || row.kind !== "code" || row.enabled !== true) return r;
+    const hooks = await installedHooks(row);
+    if (filesGone(row)) return { ...failure(r.kind, r.detail), closed: "storeMissing", closedInstall: installedBy.facts(row) };
+    if (hooks === undefined) return { ...failure(r.kind, "the plugin's manifest does not match its install"), closed: "unreadable" };
+    return hooks.some((c) => c.event === h.event && c.handler === h.id && c.onTimeout === "allow") ? { ...r, advisory: true } : r;
+  };
+
   /** Each event payload's redacted JSON, shared by the event's handlers (#511). */
   const redacted: RedactionMemo = new WeakMap();
 
@@ -343,15 +382,17 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
       if (closed !== undefined) {
         const where = projectLoop && closed === "crashLoop" && at.projectId !== undefined ? { closedProject: at.projectId } : {};
-        return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
+        return closedNow(h, { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) });
       }
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
       // A failure because the folder went after the check above (before or while the job ran) is
-      // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass.
-      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: installedBy.facts(row) };
-      return ran;
+      // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass, nor a
+      // refusal (`PLUGIN_CRASH_LOOP`, `PLUGIN_REVOKED`) that would lapse (#980 review).
+      if ("kind" in ran && filesGone(row)) return { ...failure(ran.kind, ran.detail, ran.started === true), closed: "storeMissing", closedInstall: installedBy.facts(row) };
+      // A refusal queued while the job waited lapses only on the manifest installed now.
+      return "kind" in ran ? closedNow(h, ran) : ran;
     },
   };
 }

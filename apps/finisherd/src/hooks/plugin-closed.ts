@@ -21,7 +21,10 @@
 // notice naming the plugin and its state (`lapsedDetail`), no job. A crash loop an agent causes
 // never switches a guard off, but a handler its author marked advisory does not stop every
 // command while the plugin is down. `unreadable` and `storeMissing` keep blocking every handler:
-// with no manifest to read, nothing says which one is advisory.
+// with no manifest to read, nothing says which one is advisory. The manifest that says so is the
+// installed one at the handler's turn (#980 review, `plugins/host/hooks.ts` `closedNow`): read
+// again and matching the tree hash recorded at install, not the engine's listing or a cached
+// read, so an update that makes an advisory handler a guard mid-event blocks.
 //
 // A **failure** that blocks (owner, 2026-11-15; `failsClosed` in `engine.ts`): a plugin handler's
 // on every `blockingBefore` event (an agent could otherwise crash a plugin's `PreCommand` guard
