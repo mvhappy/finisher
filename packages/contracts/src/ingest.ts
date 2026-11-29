@@ -116,6 +116,24 @@ export const IngestListPayload = Schema.Struct({ projectId: Schema.optional(Sche
 export const IngestStateSchema = Schema.Literals(["open", "placing", "done", "failed"]);
 export type IngestState = typeof IngestStateSchema.Type;
 
+/** `fp2:` and 64 lower-case hex digits: a placed file's sampled fingerprint (arch D40, `fin_core::model::asset`). */
+export const IngestFingerprintSchema = Schema.String.check(Schema.isPattern(/^fp2:[0-9a-f]{64}$/));
+
+/**
+ * Where an upload is placed: the project root's `sources/` (Decision 2), a path below it whose
+ * every component is a name (not empty, `.` or `..`). Any other root is refused.
+ */
+export const IngestLocationSchema = AssetLocationSchema.check(
+  Schema.makeFilter((loc: typeof AssetLocationSchema.Type) =>
+    loc.root.kind !== "project" ? "the project root"
+    : !loc.path.startsWith("sources/") || loc.path.slice("sources/".length).split("/").some((c) => c === "" || c === "." || c === "..") ? "a path below `sources/`"
+    : undefined,
+  ),
+);
+
+/** The placed file's canonical absolute path on the server: `/…`, `C:\…` or `C:/…`, or a UNC `\\…`. */
+export const IngestAbsolutePathSchema = Schema.String.check(Schema.isPattern(/^(\/|[A-Za-z]:[\\/]|\\\\)/));
+
 /**
  * What a finished upload answers: where the file is (`location`, schema 9, and `path` the
  * canonical absolute path `asset.probe` takes), its `fp2:` fingerprint and `blake3:` content
@@ -123,9 +141,9 @@ export type IngestState = typeof IngestStateSchema.Type;
  * content-named file name).
  */
 export const IngestResult = Schema.Struct({
-  location: AssetLocationSchema,
-  path: Schema.String,
-  fingerprint: Schema.String,
+  location: IngestLocationSchema,
+  path: IngestAbsolutePathSchema,
+  fingerprint: IngestFingerprintSchema,
   contentHash: IngestContentHashSchema,
   bytes: Count,
   displayName: Schema.String,
@@ -134,9 +152,9 @@ export type IngestResultValue = typeof IngestResult.Type;
 
 /** The placed file a begin found already there: no session is made. */
 export const IngestPlaced = Schema.Struct({
-  location: AssetLocationSchema,
-  path: Schema.String,
-  fingerprint: Schema.String,
+  location: IngestLocationSchema,
+  path: IngestAbsolutePathSchema,
+  fingerprint: IngestFingerprintSchema,
   contentHash: IngestContentHashSchema,
 });
 
@@ -149,7 +167,7 @@ export const IngestSyncNotice = Schema.Struct({ kind: Schema.Literal("syncUpload
  * `sessionExpiresAt` the absolute one, both ms since the epoch, and `syncNotice` when the file
  * will upload to a sync provider), or `existing`: the file is already placed (`placed`), and no
  * session is made. (The output conventions refuse an untagged union and a key typed one way here
- * and another elsewhere, so the plan's bare `existing` and `notice` keys are these.)
+ * and another elsewhere, hence the tag and `syncNotice`: plan, Protocol item 1.)
  */
 export const IngestBeginSuccess = Schema.Union([
   Schema.Struct({

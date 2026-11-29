@@ -1,9 +1,11 @@
 // Remote ingest, Task 1 (plan 2026-11-28-remote-ingest): the `ingest.*` RPCs and their rules, the
 // protocol constants, the codes' classes and HTTP statuses, the begin payload's bounds and the
 // settings' defaults.
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
-import { defaultScopes } from "./auth.ts";
+import { defaultScopes, PrincipalKind } from "./auth.ts";
 import { exitCodeOf, isKnownCode } from "./error-catalogue.ts";
 import {
   CHUNK_MAX,
@@ -19,6 +21,7 @@ import {
   INGEST_TOKEN_HEADER,
   IngestBeginPayload,
   IngestBeginSuccess,
+  IngestPlaced,
   IngestResult,
   IngestSettingsSchema,
   IngestStateSchema,
@@ -26,7 +29,7 @@ import {
 } from "./ingest.ts";
 import { RPCS as INGEST_RPCS, RULES as INGEST_RULES } from "./rpc/ingest.ts";
 import { FinRpcs } from "./rpc.ts";
-import { requiredScopes, ruleOf } from "./scope-checks.ts";
+import { mayCall, requiredScopes, ruleOf } from "./scope-checks.ts";
 import { HUMAN_ONLY, RPC_SCOPES, SCOPES } from "./scopes.ts";
 
 const TAGS = ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"] as const;
@@ -52,6 +55,19 @@ describe("rules and scope", () => {
   test("a console principal's call carries the typed code like every human-only call", () => {
     expect(decode(IngestBeginPayload, begin({ challenge: "123456" }))).toBe(true);
     for (const tag of TAGS) expect(ruleOf(tag).unconfirmed, tag).toBeUndefined();
+  });
+
+  test("ingest_is_for_paired_devices_only (Decision 5)", () => {
+    // Whatever it holds and whether a person is present: the console holds `project.ingest`
+    // too, and must still be `SCOPE_DENIED` (the chain's `only` stage, `chain/authorize.ts`).
+    for (const tag of TAGS) {
+      expect(ruleOf(tag).only, tag).toBe("pairedDevices");
+      for (const kind of PrincipalKind.literals) {
+        const p = { kind, human: true, scopes: [...SCOPES] };
+        expect(mayCall(p, tag, {}), `${tag} × ${kind}`).toBe(kind === "device");
+      }
+      expect(mayCall({ kind: "device", human: true, scopes: defaultScopes("device") }, tag, {}), tag).toBe(true);
+    }
   });
 
   test("project_ingest_is_human_only", () => {
@@ -143,13 +159,15 @@ describe("begin payload", () => {
 
 describe("answers", () => {
   const location = { root: { kind: "project" }, path: "sources/clip-0123456789abcdef.mp4" };
-  const result = { location, path: "/p/sources/clip-0123456789abcdef.mp4", fingerprint: "fp2:abc", contentHash: HASH, bytes: 1024, displayName: "clip.mp4" };
+  const FP = `fp2:${"cd".repeat(32)}`;
+  const result = { location, path: join(tmpdir(), "p", location.path), fingerprint: FP, contentHash: HASH, bytes: 1024, displayName: "clip.mp4" };
+  const placed = { location, path: result.path, fingerprint: FP, contentHash: HASH };
 
   test("begin_answers_a_session_or_an_existing_file", () => {
     const session = { kind: "session", session: "s1", offset: 0, chunkBytes: 16 << 20, token: "tok", expiresAt: 1, sessionExpiresAt: 2 };
     expect(decode(IngestBeginSuccess, session)).toBe(true);
     expect(decode(IngestBeginSuccess, { ...session, syncNotice: { kind: "syncUpload", provider: "icloud", bytes: 1024 } })).toBe(true);
-    expect(decode(IngestBeginSuccess, { kind: "existing", placed: { location, path: result.path, fingerprint: "fp2:abc", contentHash: HASH } })).toBe(true);
+    expect(decode(IngestBeginSuccess, { kind: "existing", placed })).toBe(true);
     expect(decode(IngestBeginSuccess, {})).toBe(false);
   });
 
@@ -159,6 +177,31 @@ describe("answers", () => {
     expect(decode(IngestStateSchema, "cancelled")).toBe(false);
     expect(decode(IngestResult, result)).toBe(true);
     expect(decode(IngestResult, { ...result, contentHash: "sha:1" })).toBe(false);
+  });
+
+  test("placed_file_is_in_the_project_sources_with_an_absolute_path_and_fp2", () => {
+    const BAD: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ["legacy root", { location: { ...location, root: { kind: "legacy" } } }],
+      ["library root", { location: { ...location, root: { kind: "library", id: "l1" } } }],
+      ["folder root", { location: { ...location, root: { kind: "folder", id: "f1" } } }],
+      ["outside sources/", { location: { ...location, path: "clip.mp4" } }],
+      ["sources/ itself", { location: { ...location, path: "sources/" } }],
+      ["climbs out of sources/", { location: { ...location, path: "sources/../project.json" } }],
+      ["relative path", { path: "relative.mp4" }],
+      ["empty path", { path: "" }],
+      ["bad fingerprint", { fingerprint: "bad" }],
+      ["blake3 fingerprint", { fingerprint: HASH }],
+      ["short fp2", { fingerprint: "fp2:abc" }],
+      ["upper-case fp2", { fingerprint: `fp2:${"CD".repeat(32)}` }],
+    ];
+    expect(decode(IngestResult, result)).toBe(true);
+    expect(decode(IngestPlaced, placed)).toBe(true);
+    expect(decode(IngestPlaced, { ...placed, path: "C:\\p\\sources\\clip.mp4" })).toBe(true);
+    for (const [why, over] of BAD) {
+      expect(decode(IngestResult, { ...result, ...over }), `result: ${why}`).toBe(false);
+      expect(decode(IngestPlaced, { ...placed, ...over }), `placed: ${why}`).toBe(false);
+      expect(decode(IngestBeginSuccess, { kind: "existing", placed: { ...placed, ...over } }), `begin: ${why}`).toBe(false);
+    }
   });
 });
 

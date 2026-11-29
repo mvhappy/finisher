@@ -20,14 +20,15 @@ export const RPCS = [
 ] as const;
 
 export const RULES: RulesFor<typeof RPCS> = {
-  // Decision 5: a paired device's own sessions (`project.ingest` is human-only: no agent, MCP or
-  // `local` credential holds it). Only `begin` and `list` name a project; the others name a
-  // session, which belongs to one device and is `INGEST_NOT_FOUND` to any other.
-  "ingest.begin": { scopes: ["project.ingest"], resolve: ["project"] },
-  "ingest.resume": { scopes: ["project.ingest"] },
-  "ingest.status": { scopes: ["project.ingest"] },
-  "ingest.list": { scopes: ["project.ingest"], resolve: ["project"] },
-  "ingest.cancel": { scopes: ["project.ingest"] },
+  // Decision 5: a paired device's own sessions, so `only: "pairedDevices"` (any other principal
+  // is `SCOPE_DENIED`, the console too, which holds `project.ingest`; no agent, MCP or `local`
+  // credential holds the scope at all). Only `begin` and `list` name a project; the others name
+  // a session, which belongs to one device and is `INGEST_NOT_FOUND` to any other.
+  "ingest.begin": { scopes: ["project.ingest"], resolve: ["project"], only: "pairedDevices" },
+  "ingest.resume": { scopes: ["project.ingest"], only: "pairedDevices" },
+  "ingest.status": { scopes: ["project.ingest"], only: "pairedDevices" },
+  "ingest.list": { scopes: ["project.ingest"], resolve: ["project"], only: "pairedDevices" },
+  "ingest.cancel": { scopes: ["project.ingest"], only: "pairedDevices" },
 };
 
 export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];

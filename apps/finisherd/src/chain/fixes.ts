@@ -74,9 +74,11 @@ export function wrongKind(tag: string, principal: Principal, who: RuleWho): FinE
     "SCOPE_DENIED",
     `${tag} is not available to a ${principal.kind} principal`,
     { tag, scopes: [], principal: principal.kind, allowed: [...allowed], reason: "principalKind" },
-    allowed.includes("agent")
-      ? "This call is for a running agent session's own credential only."
-      : "Agent sessions are started and driven by a person, from the Finisher app or the console.",
+    who === "pairedDevices"
+      ? "This call is for the Finisher app on a paired device only."
+      : allowed.includes("agent")
+        ? "This call is for a running agent session's own credential only."
+        : "Agent sessions are started and driven by a person, from the Finisher app or the console.",
   );
 }
 
