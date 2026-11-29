@@ -11,6 +11,9 @@ granted sources (originals, library files, cache entries).
   (`open/windows/leaf.rs`): leaf as itself, then for data, same id, exact final path, facts.
 - fin-sandbox: `AclGrant.inherit`, `TRAVERSE` job-dir row; finisherd `grantTable` passes inherit.
 - Specs: sp6 §3.4 as-built line, sp7 "The job host".
+- Review fixes: fin-shm final path exact past the volume, or case-only when `FILE_NAME_OPENED`
+  keeps the requested spelling (`spelling.rs`); full-path read only with no anchor on the path;
+  fin-library case-only final path needs the binding's file id; leaf doc no longer claims volume.
 - PC run of 8801f9fa08: anchor_windows 8/0, commit_confined 6/0, refusals 15/0; media_sandbox
   failed only on the clip original (fin-library root open denied): fixed by the leaf open.
 
@@ -19,6 +22,9 @@ granted sources (originals, library files, cache entries).
   contained_read_windows --test refusals --test commit_confined_windows`, `cargo test -p
   fin-library --test open_contained_windows --test open_windows --test open_absolute`, then
   `cargo test --release -p fin-workers --features test-hooks --test media_sandbox_windows -- --ignored`.
+  New PC-only checks: case tests (`a_path_spelled_in_another_case_opens` proves the
+  FILE_NAME_OPENED assumption; SKIP lines if fsutil setCaseSensitiveInfo is missing), swap
+  between the leaf opens, anchor gating (icacls deny).
 - l4-189 lands first: then `container_support::Granted` passes `a.inherit`; drop `#[ignore]` on
   media_sandbox_windows once it passes.
 - Plugins: SDK `checked_open` reads now take the full-path read; its `create_output` in `out/`
