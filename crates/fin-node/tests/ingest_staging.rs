@@ -676,3 +676,18 @@ fn piece_over_1mib_refused() {
     assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 0);
     assert_eq!(chunk(&s, "s1", &bytes, 0, n, staging::MAX_PIECE), n as u64);
 }
+
+/// Item 4: a resume of a session opened in this process reads the handle it was created with
+/// (on Windows that handle was write-only at the first review; a reopened one was not, which is
+/// why no earlier test saw it).
+#[test]
+fn resume_of_a_session_opened_here_reads_its_own_handle() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 2048, 1000);
+    assert_eq!(s.resume(tmp.path(), "s1", 3000, 2048).unwrap(), 2048);
+    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..2048]));
+    assert_eq!(s.resume(tmp.path(), "s1", 3000, 1000).unwrap(), 1000);
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
+    assert_eq!(chunk(&s, "s1", &bytes, 1000, 2000, 1000), 3000);
+    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes));
+}
