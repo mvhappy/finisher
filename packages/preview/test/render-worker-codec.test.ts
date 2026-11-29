@@ -40,10 +40,13 @@ describe("render worker codec", () => {
       },
     };
     const caps = { readRangeSized: async () => ({ bytes: new Uint8Array(), total: 0 }), readRange: async () => new Uint8Array() };
-    const done = proxyAudio(rpc, caps as never, { projectId: "p1", branch: "main" } as never, "a1", stop.signal);
+    const making: unknown[] = [];
+    const done = proxyAudio(rpc, caps as never, { projectId: "p1", branch: "main" } as never, "a1", stop.signal, (job) => making.push(job));
     const settled = expect(done).rejects.toMatchObject({ name: "AbortError" });
     await vi.advanceTimersByTimeAsync(1_000);
     await settled;
     expect(asked).toEqual([{ projectId: "p1", asset: "a1", branch: "main", tier: "540", wait: false }]);
+    // Still being made: the feeder is told (it stops waiting for this source, #966).
+    expect(making).toEqual(["j1"]);
   });
 });
