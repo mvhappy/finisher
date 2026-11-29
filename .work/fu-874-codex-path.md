@@ -20,4 +20,4 @@ Blockers/questions:
 - Owner: macOS admin group (Intel Homebrew /usr/local/bin): no exception; one line in trustedGroups.
 - Risk: sign-in line builders now read the chosen home; exact-output tests may see a test CODEX_HOME.
 
-Last verification: none of the e1c555581 fixes yet.
+Last verification: sandbox-login-path 5x + 8x parallel (load 60-135) + 2x FIN_STRICT_TIMING=1 green; rest of e1c555581 fixes unverified.

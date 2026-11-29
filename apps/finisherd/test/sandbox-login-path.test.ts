@@ -54,6 +54,27 @@ function alive(pid: number): boolean {
   }
 }
 
+/** Absolute latency budgets hold only on a quiet machine (`FIN_STRICT_TIMING=1`, the repository pattern). */
+const STRICT = process.env.FIN_STRICT_TIMING === "1";
+
+/**
+ * Waits until `cond` holds, polling; false when it still fails after `ms`. A killed process is
+ * reaped asynchronously, and later under load (a zombie still answers `kill(pid, 0)`), so a
+ * test waits for the death instead of looking once. The 30 s bound is far under the stand-ins'
+ * 300 s sleep, so a shell nobody killed still fails the wait.
+ */
+async function until(cond: () => boolean, ms = 30_000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) return false;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return true;
+}
+
+/** `pid` is gone within `until`'s bound. */
+const gone = (pid: number) => until(() => !alive(pid));
+
 describe.skipIf(WIN)("the login PATH", () => {
   test("the_interactive_login_shells_path_is_read_between_the_markers", async () => {
     const parent = { SHELL: fakeShell("zsh"), PATH: "/usr/bin:/bin" };
@@ -71,8 +92,7 @@ describe.skipIf(WIN)("the login PATH", () => {
     expect(await resolveLoginPath({ parent, interactiveMs: 800 })).toBe("/opt/login/bin:/usr/bin:/bin");
     expect(Date.now() - t0).toBeLessThan(5_000);
     const pid = Number(readFileSync(join(tmp, "interactive.pid"), "utf8"));
-    for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
-    expect(alive(pid)).toBe(false);
+    expect(await gone(pid)).toBe(true);
   });
 
   test("no_answer_leaves_finisherds_own_path", async () => {
@@ -82,8 +102,7 @@ describe.skipIf(WIN)("the login PATH", () => {
       const f = join(tmp, `${kind}.pid`);
       if (!existsSync(f)) continue;
       const pid = Number(readFileSync(f, "utf8"));
-      for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
-      expect(alive(pid), kind).toBe(false);
+      expect(await gone(pid), kind).toBe(true);
     }
     // A shell that does not exist: the account's own shell is asked instead (`loginShell`).
     expect(loginShell({ SHELL: join(tmp, "missing") })).toBe(userInfo().shell ?? "/bin/sh");
@@ -108,8 +127,7 @@ describe.skipIf(WIN)("the login PATH", () => {
     const parent = { SHELL: fakeShell("dash", [], `sleep 300 & echo $! > "${tmp}/grandchild.pid"`), PATH: "/usr/bin:/bin" };
     expect(await resolveLoginPath({ parent })).toBe("/opt/login/bin:/usr/bin:/bin");
     const pid = Number(readFileSync(join(tmp, "grandchild.pid"), "utf8"));
-    for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
-    expect(alive(pid)).toBe(false);
+    expect(await gone(pid)).toBe(true);
   });
 
   test("a_shell_that_exits_without_the_markers_answers_nothing_at_once", async () => {
@@ -195,7 +213,9 @@ describe("a failed read", () => {
     const t0 = Date.now();
     expect(await get()).toBeUndefined();
     expect(await get()).toBeUndefined();
-    expect(Date.now() - t0).toBeLessThan(100);
+    // The retry never answers until released, so a caller that waited on it would hang: the
+    // bound is a latency budget, absolute only on a quiet machine.
+    expect(Date.now() - t0).toBeLessThan(STRICT ? 100 : 5_000);
     expect(reads).toBe(2);
     release("/late/bin");
     await settle();
@@ -288,35 +308,41 @@ describe("a failed read", () => {
     const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
     const get = loginPathResolver({ parent });
     const pending = get();
-    for (let n = 0; n < 100 && !(existsSync(join(tmp, "interactive.pid")) && existsSync(join(tmp, "login.pid"))); n++) await new Promise((r) => setTimeout(r, 20));
+    expect(await until(() => existsSync(join(tmp, "interactive.pid")) && existsSync(join(tmp, "login.pid")))).toBe(true);
     const t0 = Date.now();
     get.close();
     expect(await pending).toBeUndefined();
-    expect(Date.now() - t0).toBeLessThan(1_000);
+    // Below the 10 s login limit even under load: a close that did not end the read waits it out.
+    expect(Date.now() - t0).toBeLessThan(STRICT ? 1_000 : 9_000);
     for (const kind of ["interactive", "login"]) {
       const pid = Number(readFileSync(join(tmp, `${kind}.pid`), "utf8"));
-      for (let n = 0; n < 50 && alive(pid); n++) await new Promise((r) => setTimeout(r, 20));
-      expect(alive(pid), kind).toBe(false);
+      expect(await gone(pid), kind).toBe(true);
     }
     // Closed: no further read starts.
     expect(await get()).toBeUndefined();
   });
 
-  test("a_read_in_flight_keeps_no_process_alive_and_its_shells_go_with_it", () => {
+  test("a_read_in_flight_keeps_no_process_alive_and_its_shells_go_with_it", async () => {
     // Re-review O5: the shells' timers and pipes are unref'd, and an exiting process kills them.
     const parent = { SHELL: fakeShell("zsh", ["interactive", "login"]), PATH: "/bin" };
     // A file URL, not a path: an ESM loader on Windows reads `c:\…` as a URL scheme.
     const mod = new URL("../src/sandbox/login-path.ts", import.meta.url).href;
-    const script = `import(${JSON.stringify(mod)}).then((m) => { void m.resolveLoginPath({ parent: ${JSON.stringify(parent)} }); });`;
+    // The shells' limits are held far past the spawn's guard: a timer or a pipe left ref'd keeps
+    // the child alive for at least the stand-ins' 300 s sleep, so an exit within the guard proves
+    // neither is, however slowly a loaded machine starts `node`. The absolute budget is strict only.
+    const hold = 600_000;
+    const script = `import(${JSON.stringify(mod)}).then((m) => { void m.resolveLoginPath({ parent: ${JSON.stringify(parent)}, interactiveMs: ${hold}, loginMs: ${hold} }); });`;
     const t0 = Date.now();
-    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 15_000 });
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+    expect(r.signal, r.stderr).toBeNull();
     expect(r.status, r.stderr).toBe(0);
-    expect(Date.now() - t0).toBeLessThan(10_000);
+    if (STRICT) expect(Date.now() - t0).toBeLessThan(10_000);
     for (const kind of ["interactive", "login"]) {
       const f = join(tmp, `${kind}.pid`);
       if (!existsSync(f)) continue;
       const pid = Number(readFileSync(f, "utf8"));
-      expect(alive(pid), kind).toBe(false);
+      // Killed as the child exits, then reaped by whoever inherits it: a wait, not a single look.
+      expect(await gone(pid), kind).toBe(true);
     }
   });
 
