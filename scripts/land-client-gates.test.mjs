@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
@@ -189,6 +189,44 @@ test("a failed client-gates run is never rerun, alone or in the tests group: the
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.equal(readFileSync(count, "utf8"), "x\n");
   assert.match(r.stdout, /client gates +FAILED/);
+});
+
+test("a step of a parallel group killed by a signal, its row never written, fails the check and is named", { skip: SKIP }, () => {
+  // Kills the group's job that runs the step (the parent of the step's own subshell), as a signal would.
+  const kill = 'me=$BASHPID; kill -TERM "$(ps -o ppid= -p "$me" | tr -d " ")"; sleep 1';
+  const r = runShell(shellRepo(0), [["client gates", "tests", kill, "-"], ["vitest", "tests", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "1" });
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  const summary = r.stdout.slice(r.stdout.indexOf("land-check summary"));
+  assert.match(summary, /client gates +FAILED: killed before it finished/);
+  assert.match(summary, /vitest +ok/);
+  assert.match(summary, /land-check: FAILED/);
+  assert.doesNotMatch(r.stdout, /land-check: passed/);
+});
+
+test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, naming the steps it cut short", { skip: SKIP }, async () => {
+  const root = shellRepo(0);
+  const started = join(fixtureRoot({}), "started");
+  const file = join(fixtureRoot({ "steps.tsv": `client gates\ttests\ttouch ${started}; sleep 30\t-\nvitest\ttests\ttrue\t-\n` }), "steps.tsv");
+  const child = spawn("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
+    cwd: root, detached: true,
+    env: { ...baseEnv, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_CARGO_TARGET_DIR: fixtureRoot({}) },
+  });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  const done = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+  for (let i = 0; i < 200 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(existsSync(started), out);
+  await new Promise((r) => setTimeout(r, 300)); // vitest's row is written by now
+  process.kill(-child.pid, "SIGTERM");
+  assert.equal(await done, 143, out);
+  const summary = out.slice(out.indexOf("land-check summary"));
+  assert.match(summary, /client gates +FAILED: killed before it finished/);
+  assert.match(summary, /vitest +ok/);
+  assert.match(out, /killed by SIGTERM/);
+  assert.match(out, /=== land-check: cut short, the log so far:\n\n=== land-check: client gates: touch /, "the killed group's logs are printed");
+  assert.match(summary, /land-check: FAILED \(exit 143\)/);
+  assert.doesNotMatch(out, /land-check: passed/);
 });
 
 test("acceptEntry: a cache entry serves only when built from a landed commit and exporting what this tree's builds export", () => {
