@@ -13,8 +13,8 @@ use fin_core::CoreError;
 
 use crate::d3d11va::dxva::BufferKind;
 use crate::d3d11va::{
-    AdapterInfo, ArrayPlan, DXVA_NO_ENCRYPT, DecoderConfigDesc, DeviceHost, Frames, Guid,
-    Mapped, StagedLayout, Staging, VideoDevice, check_config_index, check_plan, hr_error,
+    AdapterInfo, ArrayPlan, DXVA_NO_ENCRYPT, DecoderConfigDesc, DeviceHost, Frames, Guid, Mapped,
+    StagedLayout, Staging, VideoDevice, check_config_index, check_plan, hr_error,
 };
 use crate::stateless::SurfaceFormat;
 
@@ -455,7 +455,11 @@ impl VideoDevice for FakeDevice {
         let (mw, mh) = self.adapter.max_size;
         let fits = plan.visible.0 <= mw && plan.visible.1 <= mh;
         let listed = fits && self.check_listed(plan.profile.guid(), plan.format);
-        let count = if listed { self.adapter.configs.len() } else { 0 };
+        let count = if listed {
+            self.adapter.configs.len()
+        } else {
+            0
+        };
         check_config_index(config.index, count as u32)?;
         self.decoder = true;
         Ok(())

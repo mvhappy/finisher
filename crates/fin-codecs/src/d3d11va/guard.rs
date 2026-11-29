@@ -24,7 +24,8 @@ use crate::stateless::SurfaceFormat;
 pub const MAX_ARRAY_SIZE: u32 = 2048;
 
 fn failed(message: &str, details: serde_json::Value) -> CoreError {
-    let mut e = CoreError::new("DECODE_FAILED", message).with_details(json!({ "backend": BACKEND }));
+    let mut e =
+        CoreError::new("DECODE_FAILED", message).with_details(json!({ "backend": BACKEND }));
     if let (Some(d), serde_json::Value::Object(more)) = (e.details.as_object_mut(), details) {
         d.extend(more);
     }
@@ -152,11 +153,7 @@ impl StagedLayout {
         // Below `pitch` (`mapped_extent`), so neither overflows past `mapped`.
         let row = width as usize * bps;
         let rows = height as usize + height as usize / 2;
-        let extent = if rows == 0 {
-            0
-        } else {
-            mapped - pitch + row
-        };
+        let extent = if rows == 0 { 0 } else { mapped - pitch + row };
         Ok(StagedLayout {
             pitch,
             row,
@@ -237,7 +234,13 @@ mod tests {
     #[test]
     fn plan_picture_inside_the_array() {
         use super::super::{DxvaProfile, plan};
-        let p = plan(DxvaProfile::Vp9Profile0, SurfaceFormat::Nv12, (1366, 767), 14).unwrap();
+        let p = plan(
+            DxvaProfile::Vp9Profile0,
+            SurfaceFormat::Nv12,
+            (1366, 767),
+            14,
+        )
+        .unwrap();
         assert_eq!(check_plan(&p).unwrap(), 14);
         for visible in [(1920, 1080), (p.width + 1, 767), (1366, p.height + 1)] {
             let e = check_plan(&ArrayPlan { visible, ..p }).unwrap_err();

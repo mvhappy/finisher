@@ -955,7 +955,11 @@ fn vp9_submitted_frame_rechecked_against_its_headers() {
     };
     let mut a = Assembler::default();
     a.begin(&pic).unwrap();
-    let e = a.add(&Unit::Vp9 { frame: &frame[..59] }).unwrap_err();
+    let e = a
+        .add(&Unit::Vp9 {
+            frame: &frame[..59],
+        })
+        .unwrap_err();
     assert_eq!(e.code, "DECODE_FAILED");
     assert_eq!(e.details["reason"], "headerSize", "{e:?}");
     a.add(&Unit::Vp9 { frame: &frame }).unwrap();

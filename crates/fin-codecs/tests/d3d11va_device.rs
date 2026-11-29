@@ -652,7 +652,11 @@ fn array_count_past_d3d11s_range_refused_before_anything_is_made() {
     assert_eq!(host.live_arrays(), 1);
     let (p, _) = d.array().unwrap();
     let count = (1usize << 32) + 1;
-    assert!(d.device_mut().create_array(&ArrayPlan { count, ..p }).is_err());
+    assert!(
+        d.device_mut()
+            .create_array(&ArrayPlan { count, ..p })
+            .is_err()
+    );
     assert_eq!(host.live_arrays(), 0);
     assert!(d.device_mut().copy_out(0).is_err());
 }
@@ -885,7 +889,8 @@ mod hardware {
         // only for that slice, row samples only; decoder calls in order; listed configs only;
         // an array count D3D11 does not take refused before anything is made.
         let mut d = device(VideoCodec::Vp9, 8);
-        d.alloc_surfaces(SurfaceFormat::Nv12, (1366, 767), 14).unwrap();
+        d.alloc_surfaces(SurfaceFormat::Nv12, (1366, 767), 14)
+            .unwrap();
         let (plan, cfg) = d.array().unwrap();
         let dev = d.device_mut();
         let mut never = |_: &Mapped<'_>| panic!("read without a completed copy");
@@ -902,8 +907,14 @@ mod hardware {
         })
         .unwrap();
         let (luma, chroma, widths) = rows.unwrap();
-        assert_eq!((luma, chroma), (plan.height as usize, plan.height as usize / 2));
-        assert!(widths.iter().all(|&w| w == plan.width as usize), "{widths:?}");
+        assert_eq!(
+            (luma, chroma),
+            (plan.height as usize, plan.height as usize / 2)
+        );
+        assert!(
+            widths.iter().all(|&w| w == plan.width as usize),
+            "{widths:?}"
+        );
         assert!(dev.copy_out(14).is_err());
 
         let buffers: [(BufferKind, &[u8]); 1] = [(BufferKind::Bitstream, &[0u8; 128])];
@@ -921,7 +932,9 @@ mod hardware {
 
         // A picture larger than the array, refused before anything is made.
         let visible = (plan.width + 16, plan.height);
-        let e = dev.create_array(&ArrayPlan { visible, ..plan }).unwrap_err();
+        let e = dev
+            .create_array(&ArrayPlan { visible, ..plan })
+            .unwrap_err();
         assert_eq!(e.details["arrayWidth"], plan.width, "{e:?}");
         // A new array holds no copy: the old slice's read is refused.
         dev.create_array(&plan).unwrap();
