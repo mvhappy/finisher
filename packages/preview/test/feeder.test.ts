@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { AudioFeeder, type AudioPlanLike, type SourceReader } from "../src/audio/feeder.ts";
+import { AudioFeeder, type AudioPlanLike, type FeederNotice, type SourceReader } from "../src/audio/feeder.ts";
 import { type AudioDataLike, type OpusDecoderInit, OpusProxyReader, type OpusTrack, Pcm48Reader, PCM48_CHUNK_BYTES, sourcesFor } from "../src/audio/sources.ts";
 import { fillWindow, RATE } from "../src/audio/pcm-ring.ts";
 import { BUDGET_MIN, BUDGET_WINDOW, MixAhead, QuantumBudget } from "../src/audio/mix-ahead.ts";
@@ -382,6 +382,104 @@ describe("the copy loop", () => {
     expect(l[100]).toBe(0);
     expect(core.stats()[2]! - before).toBe(28);
     feeder.close();
+  });
+});
+
+describe("a source that opens late", () => {
+  test("late_source_joins_filled: it reaches the mixer with its window already in its ring, so its first quantum is no underrun (#966)", async () => {
+    const a1 = new RampReader(2, 90 * RATE);
+    let release: (r: SourceReader) => void = () => undefined;
+    const late = new Promise<SourceReader>((done) => (release = done));
+    const core = new MixerCore(fakeMixer());
+    const stalls: StallNotice[] = [];
+    core.onStall = (n) => stalls.push(n);
+    let heldAtJoin: boolean | undefined;
+    const feeder = new AudioFeeder({
+      open: (asset) => (asset === "a1" ? Promise.resolve(a1) : late),
+      // What the worklet does with the message: the source is added, the next quantum reads it.
+      onSource: (s) => {
+        heldAtJoin = holds(feeder, "a2", 0, RATE / 2);
+        core.addSource(s);
+      },
+      openGraceMs: 10,
+      margin: 0.5,
+    });
+    const p = plan([item("c1", "a1", 0, 60, 0), item("c2", "a2", 0, 60, 0)]);
+    const sources = await feeder.setPlan(p);
+    expect(sources.map((s) => s.asset)).toEqual(["a1"]);
+    feeder.setPlayhead(0);
+    await feeder.pump();
+    core.load(JSON.stringify(p), sources);
+    const l = new Float32Array(QUANTUM);
+    const r = new Float32Array(QUANTUM);
+    // a2 is missing from the mix until it opens (by design): a1 alone, no underrun.
+    expect(core.quantum(l, r)).toBe(0);
+    expect(l[5]).toBe(5);
+    expect(core.stats()[2]).toBe(0);
+    release(new RampReader(2, 90 * RATE));
+    await expect.poll(() => heldAtJoin, { timeout: 1000 }).toBeDefined();
+    expect(heldAtJoin).toBe(true);
+    // The quanta after the join mix both items from their rings: no frame is an underrun.
+    for (let i = 0; i < 40; i++) core.quantum(l, r);
+    expect(core.stats()[2]).toBe(0);
+    expect(stalls).toEqual([]);
+    feeder.close();
+  });
+
+  test("slow_open_holds_the_plan: a ready source that opens slowly is waited for (up to the grace); one being made is not", async () => {
+    const a1 = new RampReader(2, 90 * RATE);
+    const notices: FeederNotice[] = [];
+    // a2 opens in 400 ms (past the old 200 ms grace; a loaded host took up to 0.7 s, #966), a3 is
+    // still being made: the answer waits for a2 only, well within the 2 s grace.
+    const open = (asset: string, _signal: AbortSignal, making: () => void): Promise<SourceReader> => {
+      if (asset === "a1") return Promise.resolve(a1);
+      if (asset === "a2") return new Promise((done) => setTimeout(() => done(new RampReader(2, 90 * RATE)), 400));
+      making();
+      return new Promise(() => undefined);
+    };
+    const feeder = new AudioFeeder({ open, onNotice: (n) => notices.push(n) });
+    const t0 = Date.now();
+    const sources = await feeder.setPlan(plan([item("c1", "a1", 0, 60, 0), item("c2", "a2", 0, 60, 0), item("c3", "a3", 0, 60, 0)]));
+    expect(sources.map((s) => s.asset)).toEqual(["a1", "a2"]);
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(notices).toEqual([]);
+    feeder.close();
+  });
+
+  test("past the grace a source still opening is a notice, and joins later", async () => {
+    const notices: FeederNotice[] = [];
+    let release: (r: SourceReader) => void = () => undefined;
+    const joined: string[] = [];
+    const feeder = new AudioFeeder({ open: () => new Promise<SourceReader>((done) => (release = done)), onNotice: (n) => notices.push(n), onSource: (s) => joined.push(s.asset), openGraceMs: 10 });
+    expect(await feeder.setPlan(plan([item("c1", "a1", 0, 60, 0)]))).toEqual([]);
+    expect(notices).toEqual([{ code: "PREVIEW_STALLED", message: expect.any(String), details: { what: "audio", asset: "a1", reason: "source", millis: 10 } }]);
+    feeder.setPlayhead(0);
+    release(new RampReader(2, 90 * RATE));
+    await expect.poll(() => joined, { timeout: 1000 }).toEqual(["a1"]);
+    expect(holds(feeder, "a1", 0, RATE)).toBe(true);
+    feeder.close();
+  });
+
+  test("a proxy still being made says so once and stops the wait", async () => {
+    const notices: FeederNotice[] = [];
+    let made = 0;
+    const open = sourcesFor({
+      rpc: { mediaPcm: async () => ({ key: "k", state: "ready" as const }) },
+      caps: { readAll: async () => new Uint8Array(0) },
+      projectId: "p",
+      branch: "main",
+      assets: { v1: { channels: 2, video: true } },
+      onNotice: (n) => notices.push(n),
+      proxyAudio: (_asset, making) => {
+        making("j1");
+        making("j1");
+        return new Promise(() => undefined);
+      },
+    });
+    void open("v1", undefined, () => made++);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made).toBe(1);
+    expect(notices).toEqual([{ code: "PREVIEW_STALLED", message: "the audio of asset v1 is still being made", details: { what: "audio", asset: "v1", reason: "making", millis: 0, job: "j1" } }]);
   });
 });
 

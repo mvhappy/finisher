@@ -44,14 +44,24 @@ export interface FeederNotice {
 }
 
 export interface FeederOptions {
-  /** The reader of an asset (`sourcesFor`); a rejection leaves the asset out (missing, as natively). `signal` aborts at `close`. */
-  readonly open: (asset: string, signal: AbortSignal) => Promise<SourceReader>;
   /**
-   * An asset that opened after `setPlan` answered (its audio was still being made): post it to
-   * the worklet (`{type: "source"}`, `MixerCore.addSource`).
+   * The reader of an asset (`sourcesFor`); a rejection leaves the asset out (missing, as natively).
+   * `signal` aborts at `close`. `making` is called when the asset's audio turns out to be still
+   * being made (its own `PREVIEW_STALLED {reason: making}` is the source's to raise): `setPlan`
+   * then stops waiting for it.
+   */
+  readonly open: (asset: string, signal: AbortSignal, making: () => void) => Promise<SourceReader>;
+  /**
+   * An asset that opened after `setPlan` answered (its audio was still being made, or slow to
+   * open): post it to the worklet (`{type: "source"}`, `MixerCore.addSource`). Called once its
+   * spans around the playhead are filled (a pump), never with an empty ring.
    */
   readonly onSource?: (s: SourceRing) => void;
-  /** How long `setPlan` waits for new assets to open before answering without them (200 ms). */
+  /**
+   * How long at most `setPlan` waits for a new asset that is opening (not being made) before it
+   * answers without it (2 s): past it the asset is `PREVIEW_STALLED {reason: source}`, missing from
+   * the mix until it opens.
+   */
   readonly openGraceMs?: number;
   /** A ring's buffers changed: post them to the worklet (`{type: "spans"}`). */
   readonly onSpans?: (asset: string, spans: readonly PcmSpan[]) => void;
@@ -96,7 +106,8 @@ export class AudioFeeder {
   #abort = new AbortController();
   #pumping: Promise<void> | undefined;
   #again = false;
-  readonly #opening = new Map<string, Promise<void>>();
+  /** Assets opening: `settled` once open, failed or known to be still being made. */
+  readonly #opening = new Map<string, { settled: Promise<void>; making: boolean }>();
   readonly #told = new Map<string, number>();
   #playhead: number | undefined;
 
@@ -110,8 +121,10 @@ export class AudioFeeder {
 
   /**
    * A new plan: opens the assets it has not seen (one ring each) and answers the mixer's sources:
-   * those open within `openGraceMs`. One still opening (a `pcm48` being made) never holds up the
-   * rest: it comes later through `onSource`, and its items are missing from the mix until then.
+   * those that opened. It waits for each asset that is opening, at most `openGraceMs`, but not for
+   * one still being made (a `pcm48` or a proxy a job is making): that never holds up the rest. One
+   * not in the answer comes later through `onSource`, and its items are missing from the mix until
+   * then (#966: on a loaded host a ready proxy took up to 0.7 s to open, past a 200 ms grace).
    */
   async setPlan(plan: AudioPlanLike): Promise<SourceRing[]> {
     this.#plan = plan;
@@ -119,31 +132,50 @@ export class AudioFeeder {
     const signal = this.#abort.signal;
     for (const asset of assets) {
       if (this.#sources.has(asset) || this.#opening.has(asset)) continue;
-      const opened = this.#o.open(asset, signal).then(
+      let settle: () => void = () => undefined;
+      const entry = { settled: new Promise<void>((done) => (settle = done)), making: false };
+      const making = (): void => {
+        entry.making = true;
+        settle();
+      };
+      void this.#o.open(asset, signal, making).then(
         (reader) => {
           this.#opening.delete(asset);
+          settle();
           if (signal.aborted) return;
           const ring = new PcmRing(asset, reader.channels);
           if (reader.total >= 0) ring.setTotal(reader.total);
           this.#sources.set(asset, { ring, reader, wanted: [] });
           if (!this.#answered.has(asset)) return;
-          // Late: lay its spans out at the playhead, then hand it to the mixer.
+          // Late: lay its spans out at the playhead and fill them, then hand it to the mixer, as
+          // `setPlan`'s answer is handed over filled. Handed over empty, the mixer's next quantum
+          // would read nothing of it: an underrun of a source that was only late (#966).
           if (this.#playhead !== undefined) this.setPlayhead(this.#playhead);
-          if (this.#plan?.items.some((i) => i.asset === asset)) this.#o.onSource?.({ asset, channels: ring.channels, spans: ring.spans });
-          void this.pump();
+          const hand = (): void => {
+            // A newer plan answered meanwhile: it handed this asset over itself, or has none of it.
+            if (signal.aborted || !this.#answered.has(asset)) return;
+            if (this.#plan?.items.some((i) => i.asset === asset)) this.#o.onSource?.({ asset, channels: ring.channels, spans: ring.spans });
+          };
+          void this.pump().then(hand, hand);
         },
         (e: unknown) => {
           this.#opening.delete(asset);
+          settle();
           if (signal.aborted) return;
           this.#notice("PREVIEW_STALLED", `asset ${asset} has no audio source here: it is missing from the mix`, { what: "audio", asset, reason: "source", millis: 0, cause: (e as Partial<FinErrorLike>).code ?? String(e) });
         },
       );
-      this.#opening.set(asset, opened);
+      this.#opening.set(asset, entry);
     }
-    const pending = assets.flatMap((a) => this.#opening.get(a) ?? []);
+    const pending = assets.flatMap((a) => this.#opening.get(a)?.settled ?? []);
+    const graceMs = this.#o.openGraceMs ?? 2000;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.all(pending), new Promise<void>((done) => (timer = setTimeout(done, this.#o.openGraceMs ?? 200)))]);
+    await Promise.race([Promise.all(pending), new Promise<void>((done) => (timer = setTimeout(done, graceMs)))]);
     clearTimeout(timer);
+    for (const asset of assets) {
+      const o = this.#opening.get(asset);
+      if (o !== undefined && !o.making) this.#notice("PREVIEW_STALLED", `the audio of asset ${asset} is not open yet: it is missing from the mix until it is`, { what: "audio", asset, reason: "source", millis: graceMs });
+    }
     const ready = assets.flatMap((asset) => {
       const s = this.#sources.get(asset);
       return s === undefined ? [] : [{ asset, channels: s.ring.channels, spans: s.ring.spans }];

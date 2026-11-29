@@ -350,9 +350,9 @@ class WorkerAudio {
     this.#port = port;
     const decoding = typeof AudioDecoder === "function" ? { decoder: (init: unknown) => new AudioDecoder(init as AudioDecoderInit) as never, chunk: (c: unknown) => new EncodedAudioChunk(c as EncodedAudioChunkInit) } : undefined;
     const closed = this.#closed.signal;
-    const open = sourcesFor({ rpc, caps, projectId: target.projectId, branch: target.branch, assets: target.assets, ...(decoding === undefined ? {} : { decoding }), onNotice, proxyAudio: (asset) => proxyAudio(rpc, caps, target, asset, closed) });
+    const open = sourcesFor({ rpc, caps, projectId: target.projectId, branch: target.branch, assets: target.assets, ...(decoding === undefined ? {} : { decoding }), onNotice, proxyAudio: (asset, making) => proxyAudio(rpc, caps, target, asset, closed, making) });
     this.#feeder = new AudioFeeder({
-      open: (asset, signal) => open(asset, signal),
+      open: (asset, signal, making) => open(asset, signal, making),
       onNotice,
       onSpans: (asset, spans) => this.#post({ type: "spans", asset, spans: spans.map((s) => s.buffer) }),
       onSource: (s) => {
@@ -417,8 +417,9 @@ function wasm(): Promise<Glue> {
  * A video asset's Opus track: its `540` proxy (`media.proxy`, `wait: false`), demuxed by `fin-wasm`.
  * No codec is named: the Opus track is the same in either proxy, so the server's own choice (the
  * one `fin media proxy` makes: H.264 where a hardware encoder exists, 6F Task 24) is ready soonest.
+ * While none is ready it calls `making` at each ask (the caller tells it once) and asks again in 1 s.
  */
-export async function proxyAudio(rpc: Pick<PreviewRpc, "mediaProxy">, caps: Pick<CapUrls, "readRangeSized" | "readRange">, t: AudioTarget, asset: string, signal: AbortSignal) {
+export async function proxyAudio(rpc: Pick<PreviewRpc, "mediaProxy">, caps: Pick<CapUrls, "readRangeSized" | "readRange">, t: AudioTarget, asset: string, signal: AbortSignal, making?: (job?: string | null) => void) {
   for (;;) {
     signal.throwIfAborted();
     const p = await rpc.mediaProxy({ projectId: t.projectId, asset, branch: t.branch, tier: "540", wait: false });
@@ -428,6 +429,7 @@ export async function proxyAudio(rpc: Pick<PreviewRpc, "mediaProxy">, caps: Pick
       const g = await wasm();
       return proxyOpusTrack(new g.ProxyDemux(total), total, (from, to, signal) => caps.readRange(target, from, to, signal));
     }
+    making?.(p.job);
     await new Promise((r) => setTimeout(r, 1_000));
   }
 }
