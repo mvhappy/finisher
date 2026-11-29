@@ -84,4 +84,4 @@ if (values.prepare) {
   process.exit(0);
 }
 const env = { ...process.env, FIN_GLASS: "1", FIN_STRICT_TIMING: "1", FIN_GLASS_TOOL: tool, FIN_GLASS_RUNS: values.runs, FIN_GLASS_AUDIO: values.audio, FIN_GLASS_VIDEO: values.video };
-step(`capturing ${values.runs} runs in ${values.shell} (keep the Mac unlocked, the display awake and the window uncovered)`, "pnpm", ["exec", "playwright", "test", "-c", "harness/playwright.config.ts", "glass", "--project", values.shell], { cwd: pkg, env });
+step(`capturing ${values.runs} runs in ${values.shell} (keep the Mac unlocked, the display awake and the window uncovered)`, "pnpm", ["exec", "playwright", "test", "-c", "harness/playwright.config.ts", "harness/specs/glass.spec.ts", "--project", values.shell], { cwd: pkg, env });
