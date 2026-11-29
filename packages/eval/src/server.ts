@@ -182,7 +182,21 @@ export function armNoChildren(dataDir: string): void {
   const file = join(dataDir, "managed-settings.json");
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
-  renameSync(tmp, file);
+  // Windows cannot rename over a file another process holds open (the server reading it at a
+  // decision, an indexer, antivirus: `EPERM`/`EACCES`/`EBUSY`, #861); a hold of up to 2 s is waited out.
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || i >= 80 || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) {
+        rmSync(tmp, { force: true });
+        throw e;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
 }
 
 /** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */

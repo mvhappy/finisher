@@ -1,7 +1,7 @@
 //! A real `finisherd` for `fin`'s online tests, and a `fin` runner.
 //!
 //! `Server::start()` spawns `node apps/finisherd/src/main.ts --server-data <tmp>` and waits for
-//! `finisherd.json`. When Node 24+, `pnpm install` or the fin-node binary is missing it returns
+//! `finisherd.json`. When Node 26+, `pnpm install` or the fin-node binary is missing it returns
 //! `None` (after printing why) — but never silently: each test binary also has
 //! `server_tests_ran_or_explicitly_skipped`, which fails in that case (or when the test-hooks
 //! binary is missing) with one message naming the build to run (`SETUP_COMMAND`), unless
@@ -82,8 +82,8 @@ fn node_problem() -> Option<String> {
         .next()
         .and_then(|m| m.parse().ok())
         .unwrap_or(0);
-    (major < 24)
-        .then(|| format!("finisherd needs Node 24+, found {version} (source .superpowers/env.sh)"))
+    (major < 26)
+        .then(|| format!("finisherd needs Node 26+, found {version} (source .superpowers/env.sh)"))
 }
 
 /// Whether `dir` holds a napi `.node` binary.

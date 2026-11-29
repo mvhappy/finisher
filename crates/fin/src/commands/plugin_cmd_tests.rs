@@ -116,6 +116,23 @@ fn a_conflict_is_fins_conflict() {
     );
 }
 
+/// An agent caller's large `data` (8J Task 3, spec fc §6.3 M3): `fin` decodes the handle and
+/// prints it as the server sent it, `spilled` or `truncated` in place of `data`.
+#[test]
+fn a_spilled_or_truncated_answer_is_printed_as_its_handle() {
+    for v in [
+        json!({ "outcome": "data", "spilled": { "file": "plugin-data/look-01j0.json", "bytes": 20000 } }),
+        json!({ "outcome": "data", "truncated": true, "bytes": 20000 }),
+    ] {
+        let decoded = serde_json::from_value::<PluginCommandRunResult>(v.clone());
+        assert!(decoded.is_ok(), "{v}: {decoded:?}");
+        assert_eq!(answer(v.clone(), "plugin:@a/b/look").unwrap(), v);
+    }
+    // A handle with more than its fields is no handle.
+    let odd = json!({ "outcome": "data", "spilled": { "file": "f", "bytes": 1, "path": "/x" } });
+    assert!(serde_json::from_value::<PluginCommandRunResult>(odd).is_err());
+}
+
 #[test]
 fn ids_and_names() {
     assert_eq!(id_of("@acme/tools@1.2.0"), "@acme/tools");

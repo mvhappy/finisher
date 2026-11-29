@@ -1122,6 +1122,14 @@ export type ArgsOmitted = "tooLarge";
 export type PluginCommandOutcome =
   ("conflict" | "timeout" | "failed") | "accepted" | "rebased" | "refused" | "invalid" | "data";
 /**
+ * How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
+ * its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelFetchOutcome".
+ */
+export type ModelFetchOutcome = "ok" | "failed" | "cached" | "cancelled";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SrcLoc".
  */
@@ -2172,7 +2180,7 @@ export type EventPayload =
     }
   | {
       kind: "model.fetch";
-      kv: 1;
+      kv: 2;
       payload: ModelFetch;
     }
   | {
@@ -3821,6 +3829,11 @@ export interface AgentInput {
   libraryRoots?: string[];
   mode: AgentMode;
   projectDir: string;
+  /**
+   * Secret files the user's environment names, denied like the sensitive home paths (#189:
+   * `SOPS_AGE_KEY_FILE` from the login shell, read when the session opens). Absolute.
+   */
+  secretFiles?: string[];
   serverData: string;
   /**
    * `<serverData>/agents/<sessionId>`.
@@ -6087,7 +6100,7 @@ export interface ModelFetch {
   code?: Code;
   micros: number;
   model: AnalysisModelRef;
-  outcome: FetchOutcome;
+  outcome: ModelFetchOutcome;
   /**
    * A file continued from an earlier attempt's `part.json`.
    */
@@ -12091,6 +12104,13 @@ export interface ModelRef {
    */
   files?: ModelFile[];
   id: string;
+  /**
+   * The content languages it serves (plan 8C Task 29): BCP 47 tags in fin-core's canonical
+   * form, each once, at least one, within each naming analyzer's `appliesTo.languages` when
+   * that list is non-empty. Absent: every language its analyzers cover. An analysis in a
+   * language runs on the models that serve it (`field:models[].languages`).
+   */
+  languages?: string[];
   license: string;
   provenance?: string;
   /**
@@ -12492,6 +12512,19 @@ export interface MergeReport {
   sourceState: BranchState;
 }
 /**
+ * A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),
+ * from any client: the model, the plugin it was chosen for, and whether it is chosen now.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelChoiceEvent".
+ */
+export interface ModelChoiceEvent {
+  chosen: boolean;
+  id: string;
+  plugin: string;
+  sha256: string;
+}
+/**
  * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -12523,8 +12556,22 @@ export interface ModelEvent {
 export interface ModelInfo {
   attribution?: string;
   bytes: number;
+  /**
+   * A person chose it on this server for one of its plugins (`models.choose`, Task 29): only
+   * chosen models are fetched and analyses run on them alone.
+   */
+  chosen?: boolean;
+  /**
+   * The plugins it is chosen for (a choice is per plugin and model), sorted.
+   */
+  chosenBy?: string[];
   error?: CoreError;
   id: string;
+  /**
+   * The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:
+   * every language its analyzers cover.
+   */
+  languages?: string[];
   /**
    * When a job last used it (Unix ms).
    */
@@ -12533,6 +12580,11 @@ export interface ModelInfo {
    * The model's SPDX licence id.
    */
   licence: string;
+  /**
+   * The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when
+   * none. `models.rm` deletes them.
+   */
+  partialBytes?: number;
   /**
    * The enabled plugins whose manifests name it.
    */
@@ -13004,7 +13056,14 @@ export interface SeenGeneration {
  */
 export interface PluginCommandRunResult {
   /**
-   * A data command's value as the plugin returned it.
+   * The size in bytes of the `truncated` data's scrubbed JSON.
+   */
+  bytes?: number;
+  /**
+   * A data command's value: as the plugin returned it to a person; path-scrubbed for an agent
+   * caller (`agent`, `mcp`, or any caller from an agent's process; spec fc §6.3 M2), and absent
+   * when it was larger than the inline limit (16 KiB of scrubbed JSON), `spilled` or
+   * `truncated` then standing for it (M3).
    */
   data?: unknown;
   /**
@@ -13033,9 +13092,36 @@ export interface PluginCommandRunResult {
    */
   rev?: number;
   /**
+   * An agent caller's scrubbed `data` over the inline limit, written to its session's
+   * workspace (M3): the file, relative to the workspace, and its size.
+   */
+  spilled?: SpilledData;
+  /**
+   * An agent caller's scrubbed `data` over the inline limit with no session workspace to
+   * spill it to (an MCP client, a credential with no session) or a full one: always `true`,
+   * `bytes` its size.
+   */
+  truncated?: boolean;
+  /**
    * The committed transaction's id (accepted, rebased).
    */
   txId?: string;
+}
+/**
+ * `data` spilled to the caller's session workspace (spec fc §6.3 M3, 8J Task 3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SpilledData".
+ */
+export interface SpilledData {
+  /**
+   * Its size in bytes.
+   */
+  bytes: number;
+  /**
+   * The file, relative to the session's workspace (`plugin-data/<command>-<job>.json`).
+   */
+  file: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

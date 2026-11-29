@@ -6,4 +6,5 @@ export const MODELS_PAYLOADS: { readonly [T in Extract<FinRpcTag, `models.${stri
   "models.fetch": { models: ["silero-vad"] },
   "models.watch": {},
   "models.rm": { models: ["silero-vad"] },
+  "models.choose": { plugin: "@finisher/speech", model: "silero-vad", chosen: true },
 };

@@ -17,6 +17,7 @@ import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { type AutoMergeOutcome, type AutoMergeTriggerOptions } from "../src/agent/auto-merge.ts";
 import { DEFAULT_BUDGET } from "../src/agent/budget.ts";
+import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { credentialPath } from "../src/agent/credentials.ts";
 import { utcDay } from "../src/agent/ledger.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
@@ -141,11 +142,19 @@ async function boot(o: { available?: boolean; verdicts?: VerdictSource | "none";
   return { local, projectId, ready, outcomes, source };
 }
 
-/** The project's policy, written as the owner would once sub-project 10 allows it (`review.policy` refuses it today). */
+/** A bundled role's qualified id. */
+const roleId = (name: string) => BUNDLED_ROLES.get(name)!.id;
+/** The bundled critic as a person records it (8J Task 5). */
+const CRITICS = [{ id: roleId("critic"), sha256: BUNDLED_ROLES.get("critic")!.sha256 }];
+
+/**
+ * The project's policy, written as the owner would once sub-project 10 allows it (`review.policy`
+ * refuses it today): `roles` by local name (stored as qualified ids), the bundled critic recorded.
+ */
 function policy(projectId: string, p: { enabled?: boolean; roles?: string[]; requireReview?: boolean; into?: string } = {}): void {
   const db = new DatabaseSync(controlDbPath(serverData));
   try {
-    const autoMerge = { enabled: p.enabled ?? true, enabledBy: "console:console", ...(p.roles === undefined ? {} : { roles: p.roles }), ...(p.into === undefined ? {} : { into: p.into }) };
+    const autoMerge = { enabled: p.enabled ?? true, enabledBy: "console:console", critics: CRITICS, ...(p.roles === undefined ? {} : { roles: p.roles.map(roleId) }), ...(p.into === undefined ? {} : { into: p.into }) };
     db.prepare(
       "INSERT INTO branch_policy (projectId, protected, requireReview, autoMerge) VALUES (?, ?, ?, ?) " +
         "ON CONFLICT (projectId) DO UPDATE SET protected = excluded.protected, requireReview = excluded.requireReview, autoMerge = excluded.autoMerge",
@@ -334,7 +343,7 @@ describe("the session-side checks", () => {
     const grandchild = await start(child.client, b.projectId, { role: "clip-finder" });
     expect(get(grandchild.session.id).rootSession).toBe(author.session.id);
     // Another descendant of the author's root, as a critic (its role set behind the server's back).
-    sql("UPDATE sessions SET role = 'critic' WHERE id = ?", grandchild.session.id);
+    sql("UPDATE sessions SET role = 'critic', roleId = ?, roleSha256 = ?, roleCritic = 1 WHERE id = ?", CRITICS[0]!.id, CRITICS[0]!.sha256, grandchild.session.id);
     const cases: Array<[string | undefined, string]> = [
       [childCritic.session.id, "criticNotDistinct"],
       [grandchild.session.id, "criticNotDistinct"],
@@ -349,7 +358,7 @@ describe("the session-side checks", () => {
       expect(b.outcomes.at(-1), String(critic)).toEqual({ merged: false, reason });
     }
     // The author itself as a critic (its role set too): still its own tree.
-    sql("UPDATE sessions SET role = 'critic' WHERE id = ?", author.session.id);
+    sql("UPDATE sessions SET role = 'critic', roleId = ?, roleSha256 = ?, roleCritic = 1 WHERE id = ?", CRITICS[0]!.id, CRITICS[0]!.sha256, author.session.id);
     b.source.list = passing(item.snapshot!, author.session.id);
     await request(author.client, b.projectId, root);
     expect(b.outcomes.at(-1)).toEqual({ merged: false, reason: "criticNotDistinct" });
@@ -365,7 +374,7 @@ describe("the session-side checks", () => {
     const author = await start(parent.client, b.projectId, { role: "clip-finder" });
     const sibling = await start(parent.client, b.projectId, { role: "critic" });
     sql("UPDATE sessions SET mode = 'auto' WHERE id = ?", author.session.id);
-    sql("UPDATE sessions SET role = 'critic' WHERE id = ?", parent.session.id);
+    sql("UPDATE sessions SET role = 'critic', roleId = ?, roleSha256 = ?, roleCritic = 1 WHERE id = ?", CRITICS[0]!.id, CRITICS[0]!.sha256, parent.session.id);
     const root = author.session.rootBranch!;
     await edit(author.client, b.projectId, root);
     const item = await request(author.client, b.projectId, root);

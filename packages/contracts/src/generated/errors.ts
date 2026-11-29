@@ -91,6 +91,7 @@ export interface ErrorDetails {
   ALREADY_EXISTS: AlreadyExists;
   ALREADY_LINKED: AlreadyLinked;
   ANALYSIS_FAILED: AnalysisFailed;
+  ANALYSIS_LANGUAGE_NOT_CHOSEN: AnalysisLanguageNotChosen;
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupported;
   ANALYZER_NOT_FOUND: AnalyzerNotFound;
   APPLY_INVALID: ApplyInvalid;
@@ -805,7 +806,10 @@ export interface AlreadyLinked {
  */
 export interface AnalysisFailed {
   artifact?: string | null;
+  asset?: string | null;
   at?: string | null;
+  fix?: string | null;
+  job?: string | null;
   /**
    * `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
    */
@@ -816,6 +820,24 @@ export interface AnalysisFailed {
   stage: string;
 }
 /**
+ * `ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard
+ * one whose models are not chosen on this server. The host tells it from the analyzer's
+ * answer (the model it lacked, `model`): `detected` is the languages that model serves outside
+ * the `available` ones (the languages whose models are all chosen and ready), so the speech is
+ * in one of them. Choose that language's models, or analyze in an available language.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "AnalysisLanguageNotChosen".
+ */
+export interface AnalysisLanguageNotChosen {
+  asset?: string | null;
+  available: string[];
+  detected: string[];
+  fix?: string | null;
+  job?: string | null;
+  model: string;
+}
+/**
  * `ANALYSIS_LANGUAGE_UNSUPPORTED` (pl §13): the analysis takes no `language`; `supported`
  * lists the tags it takes.
  *
@@ -823,6 +845,9 @@ export interface AnalysisFailed {
  * via the `definition` "AnalysisLanguageUnsupported".
  */
 export interface AnalysisLanguageUnsupported {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   language: string;
   supported: string[];
 }
@@ -4717,7 +4742,9 @@ export interface ModelContextExceeded {
 /**
  * `MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is
  * `fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,
- * `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).
+ * `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …), `io` (the model's directory) or
+ * `cancelled` (8C Task 29: its choice was taken back while it downloaded; what arrived is kept,
+ * so choosing it again resumes).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ModelDownloadFailed".
@@ -4779,12 +4806,17 @@ export interface ModelLicenceRefused {
 }
 /**
  * `MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server
- * while `analysis.models.autoFetch` is off, or a placed model whose directory is gone.
+ * while `analysis.models.autoFetch` is off, or a placed model whose directory is gone; or that no
+ * person chose on this server (8C Task 29, `models.choose`: the fix names the models picker).
+ * The analyze kind's `prepare` raises it too, so a job's relays may add `job`, `asset`, `fix`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "ModelMissing".
  */
 export interface ModelMissing {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   models: string[];
 }
 /**
@@ -5327,8 +5359,9 @@ export interface PathAmbiguous {
  * `PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin
  * caller, `plugins/scrub.ts`), the folder it had to be in (`root`, `null` when none), the RPC
  * `tag`, and `reason` (`linkOutside`, `symlink`, `notAFolder`, `projectReplaced`,
- * `workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot` …; the ACL
- * broker's `aclProtected` with `why`).
+ * `workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot`, the session
+ * workspace's host-written `plugin-data/` folder's `hostWritten` …; the ACL broker's
+ * `aclProtected` with `why`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PathNotAllowed".
@@ -8580,7 +8613,10 @@ export const AlreadyLinkedSchema = Schema.Struct({
 export const alreadyLinkedMatches: Same<typeof AlreadyLinkedSchema.Type, AlreadyLinked> = true;
 export const AnalysisFailedSchema = Schema.Struct({
   artifact: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   line: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -8588,7 +8624,19 @@ export const AnalysisFailedSchema = Schema.Struct({
   stage: Schema.String,
 });
 export const analysisFailedMatches: Same<typeof AnalysisFailedSchema.Type, AnalysisFailed> = true;
+export const AnalysisLanguageNotChosenSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  available: Schema.mutable(Schema.Array(Schema.String)),
+  detected: Schema.mutable(Schema.Array(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  model: Schema.String,
+});
+export const analysisLanguageNotChosenMatches: Same<typeof AnalysisLanguageNotChosenSchema.Type, AnalysisLanguageNotChosen> = true;
 export const AnalysisLanguageUnsupportedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   language: Schema.String,
   supported: Schema.mutable(Schema.Array(Schema.String)),
 });
@@ -10825,6 +10873,9 @@ export const ModelLicenceRefusedSchema = Schema.Struct({
 });
 export const modelLicenceRefusedMatches: Same<typeof ModelLicenceRefusedSchema.Type, ModelLicenceRefused> = true;
 export const ModelMissingSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   models: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const modelMissingMatches: Same<typeof ModelMissingSchema.Type, ModelMissing> = true;
@@ -12874,6 +12925,7 @@ export const ERROR_DETAILS_SCHEMA = {
   ALREADY_EXISTS: AlreadyExistsSchema,
   ALREADY_LINKED: AlreadyLinkedSchema,
   ANALYSIS_FAILED: AnalysisFailedSchema,
+  ANALYSIS_LANGUAGE_NOT_CHOSEN: AnalysisLanguageNotChosenSchema,
   ANALYSIS_LANGUAGE_UNSUPPORTED: AnalysisLanguageUnsupportedSchema,
   ANALYZER_NOT_FOUND: AnalyzerNotFoundSchema,
   APPLY_INVALID: ApplyInvalidSchema,

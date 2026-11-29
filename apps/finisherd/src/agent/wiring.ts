@@ -335,6 +335,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
         }),
       finPath,
       loginPath,
+      loginSecrets: () => (loginPath as Partial<LoginPathResolver>).secretFiles?.() ?? [],
       localEndpoint: d.endpoint,
       ...(d.agentListener === undefined ? {} : { agentListener: d.agentListener }),
       // #296 (owner Q2): a Linux Claude Code session with its own Bash sandbox reaches `fin` over the listener.
