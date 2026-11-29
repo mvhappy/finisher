@@ -358,6 +358,7 @@ mod tests {
             tmp: "/srv/fin/jobs/j1/tmp".into(),
             caches: vec![],
             devices: vec![],
+            gpu_caches: vec![],
             server_data: "/srv/fin".into(),
             scope: WorkerScope::Cold {
                 job_dir: "/srv/fin/jobs/j1".into(),
