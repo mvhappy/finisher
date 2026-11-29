@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_27639272",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Очима","startMs":830,"endMs":1390},
+    {"text":"показую","startMs":1390,"endMs":1960},
+    {"text":"на","startMs":1960,"endMs":2070},
+    {"text":"неї","startMs":2070,"endMs":2370},
+    {"text":"Чорноті.","startMs":2370,"endMs":3010}
+  ]
+}

@@ -3028,6 +3028,24 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.agents",
+      "identity": [
+        "id"
+      ],
+      "mutates": true,
+      "name": "plugin.agents",
+      "rpcs": [
+        {
+          "method": "plugin.agents.set"
+        }
+      ],
+      "toolName": "plugin_agents",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "plugin",
       "id": "plugin.commands",
       "identity": [],
       "mutates": false,

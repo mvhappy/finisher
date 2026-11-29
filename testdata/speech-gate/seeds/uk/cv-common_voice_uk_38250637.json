@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_uk_38250637",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Не","startMs":880,"endMs":960},
+    {"text":"можна","startMs":960,"endMs":1270},
+    {"text":"було","startMs":1270,"endMs":1460},
+    {"text":"з","startMs":1460,"endMs":1540},
+    {"text":"нього","startMs":1540,"endMs":1730},
+    {"text":"нічого","startMs":1730,"endMs":2180},
+    {"text":"видобути,","startMs":2180,"endMs":2840},
+    {"text":"і","startMs":2870,"endMs":3010},
+    {"text":"його","startMs":3010,"endMs":3430},
+    {"text":"виведено","startMs":3430,"endMs":3950},
+    {"text":"назад.","startMs":3950,"endMs":4280}
+  ]
+}

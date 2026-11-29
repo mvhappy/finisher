@@ -270,6 +270,16 @@
 **Failing tests first:** `drag_offer_host_performs_drop`, `drop_accept_delivers_ids_only`, `focus_release`, `reserved_chord_never_routed_to_panel`, `host_action_taken_from_panel_view`, `panel_action_reaches_panel`, `escape_in_panel_returns_focus_to_host`, `route_uses_task_11_resolver`, `route_matches_golden_cases` (Task 11's cases among them).
 - [ ] Tests → FAIL; implement; → PASS. **Commit** `feat(plugins): the panel bridge's drag, drop and focus methods`.
 
+### Task 25: The drop shield: no OS or host drop reaches a panel view — tier: opus — E
+
+**Why:** S-UI1's last run (#244, fc §5.8) found that a host element or a Finder file dropped onto a panel's area is delivered **to the panel** (`dragenter` and `drop`, type `Files`), against §5.9's rule that the host performs drops and a panel gets ids only. No engine switch turns it off, so the shell must keep drops away from panel views.
+**Depends on:** Task 24; Task 16.
+**Files:** `packages/contracts/src/ui-panels/drop-shield.ts` (pure `shieldPlan(views, dragState)` → which panel views get an overlay view, and where; and `dropTarget(point, views, shields)` → `host` or `none`, never a panel), its golden table exported from `fin-plugin-api` beside Task 16's filter tables (`export_schema.rs`), `bridge-dnd.ts` (Task 24: `drop.accept` delivers ids only, through the host), the owed shell checks listed in the plan's Batch E preamble.
+**Rule:** during every drag (a host drag, or an OS drag entering the window), the shell places an overlay view over each panel view before the first `dragenter` reaches it, and removes it when the drag ends or leaves; a drop over a panel's area lands on the overlay and the host decides: a drop the panel declared with `drop.accept` is delivered as ids through the bridge, anything else is refused. A panel never receives a native `drop`, a `DataTransfer`, a `File` or a path.
+**Failing tests first:** `shield_covers_every_panel_view_during_a_drag`, `shield_removed_when_drag_ends_or_leaves`, `drop_over_panel_targets_host`, `accepted_kind_delivered_as_ids_only`, `undeclared_drop_refused`, `panel_never_receives_native_drop` (golden table), and owed by sub-project 9's shell, each per desktop OS: `os_file_drop_on_panel_reaches_host_only`, `host_element_drop_on_panel_reaches_host_only`, **`panel_cannot_read_dropped_file_contents`** (a Finder file and a host element dropped on a panel's area: the panel's document observes no `drop`, no `DataTransfer.files`, no bytes, and no path), `drag_types_not_exposed_to_panel` (the S-UI1 finding that a passing host drag exposes its types; recorded as a residual if the overlay cannot hide them).
+**Also owed (sub-project 9, per desktop OS):** the drag ghost over a panel view, VoiceOver (and the platform screen readers) over panel content, and the Windows 11 and Linux runs of every Batch E shell check.
+- [ ] Tests → FAIL; implement; → PASS. **Commit** `feat(plugins): the panel drop shield`.
+
 ## Decided here (2026-11-28)
 
 The plan's three open points are implementation choices inside fc §3.13, §5.6 and §5.8; none is an owner question.

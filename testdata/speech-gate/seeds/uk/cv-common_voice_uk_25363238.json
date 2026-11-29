@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_25363238",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Коли","startMs":940,"endMs":1250},
+    {"text":"густо,","startMs":1250,"endMs":1790},
+    {"text":"а","startMs":1920,"endMs":2040},
+    {"text":"коли","startMs":2040,"endMs":2260},
+    {"text":"й","startMs":2260,"endMs":2350},
+    {"text":"пусто.","startMs":2350,"endMs":2960}
+  ]
+}

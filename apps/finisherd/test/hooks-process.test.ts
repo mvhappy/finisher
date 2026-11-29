@@ -8,6 +8,7 @@
 // no server data, writes only in its temp. Windows (AppContainer) cases are skipped elsewhere;
 // the grant and revoke of a launch's table run everywhere through a recording broker.
 // `FIN_REQUIRE_LANDLOCK=1` turns a skip of the launcher cases into a failure.
+import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -709,6 +710,67 @@ describe("Windows grants (Decision 12)", () => {
     expect(r.read[join(f.dir, "readme.txt")]).toBe("ok");
     expect(r.write[join(f.dir, "planted.txt")]).not.toBe("ok");
     expect(r.write["own.txt"]).toBe("ok");
+  });
+
+  // The Linux and macOS cases below, in the AppContainer (#189: the Windows `hook` row).
+  const contained = async (f: Fixture) => {
+    const { aclBroker } = await import("../src/sandbox/broker.ts");
+    return deps(f, { status: sandboxStatus, acl: aclBroker(f.serverData) });
+  };
+
+  test.skipIf(!WIN)("windows_hook_cannot_read_server_data: auth/local.key", async () => {
+    if (!enforced("windows_hook_cannot_read_server_data")) return;
+    const f = fixture();
+    mkdirSync(join(f.serverData, "auth"), { recursive: true });
+    const key = join(f.serverData, "auth", "local.key");
+    writeFileSync(key, "secret\n");
+    const h = projectHook(f, [fakeSpec("p", ["--read", key])], "p");
+    // The control: unconfined, it reads it.
+    expect(seen(await run(h, request(f), deps(f))).read[key]).toBe("ok");
+    expect(seen(await run(h, request(f), await contained(f))).read[key]).toMatch(/EACCES|EPERM|ENOENT/);
+  });
+
+  test.skipIf(!WIN)("windows_hook_cannot_reach_network: TCP to loopback refused", async () => {
+    if (!enforced("windows_hook_cannot_reach_network")) return;
+    const f = fixture();
+    const server = createServer((s) => s.end());
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const port = (server.address() as { port: number }).port;
+      expect(seen(await run(userHook(f, ["--connect", String(port)]), request(f), deps(f))).connect).toBe("ok");
+      expect(seen(await run(userHook(f, ["--connect", String(port)]), request(f), await contained(f))).connect).not.toBe("ok");
+    } finally {
+      server.close();
+    }
+  });
+
+  test.skipIf(!WIN)("windows_hook_writes_only_its_temp", async () => {
+    if (!enforced("windows_hook_writes_only_its_temp")) return;
+    const f = fixture();
+    const elsewhere = join(tmp, "elsewhere.txt");
+    const planted = join(f.serverData, "planted.txt");
+    const h = projectHook(f, [fakeSpec("p", ["--write", "own.txt", "--write", elsewhere, "--write", planted])], "p");
+    const r = seen(await run(h, request(f), await contained(f)));
+    expect(r.write["own.txt"]).toBe("ok");
+    expect(r.write[elsewhere]).toMatch(/EACCES|EPERM/);
+    expect(r.write[planted]).toMatch(/EACCES|EPERM/);
+    expect(existsSync(elsewhere) || existsSync(planted)).toBe(false);
+  });
+
+  test.skipIf(!WIN)("windows_timeout_kills_tree_in_appcontainer", async () => {
+    if (!enforced("windows_timeout_kills_tree_in_appcontainer")) return;
+    const f = fixture();
+    const marker = `hook-sleeper-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 2 });
+    expect(await run(h, request(f), await contained(f))).toMatchObject({ kind: "timeout" });
+    // The forked sleeper went with the tree (the container's job), found by the marker in its
+    // command line.
+    const alive = () =>
+      Number(
+        execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${marker}*' -and $_.Name -ne 'powershell.exe' }).Count`], { encoding: "utf8" }).trim(),
+      );
+    await until(() => (alive() === 0 ? true : undefined));
+    expect(alive()).toBe(0);
   });
 });
 

@@ -1,0 +1,28 @@
+{
+  "clip": "mls-german-1660_869_000059",
+  "source": "mfa-3.4.4/german_mfa-v3.0.0",
+  "words": [
+    {"text":"heidi","startMs":1440,"endMs":1630},
+    {"text":"schaute","startMs":1630,"endMs":1990},
+    {"text":"unverwandt","startMs":1990,"endMs":2620},
+    {"text":"zu","startMs":2620,"endMs":2750},
+    {"text":"ihm","startMs":2750,"endMs":2960},
+    {"text":"auf","startMs":2960,"endMs":3200},
+    {"text":"und","startMs":3200,"endMs":3320},
+    {"text":"sagte","startMs":3320,"endMs":3630},
+    {"text":"ganz","startMs":3630,"endMs":3870},
+    {"text":"erfreut","startMs":3870,"endMs":4420},
+    {"text":"großvater","startMs":5410,"endMs":6050},
+    {"text":"heut","startMs":6480,"endMs":6660},
+    {"text":"wirst","startMs":6660,"endMs":6890},
+    {"text":"du","startMs":6890,"endMs":6980},
+    {"text":"immer","startMs":7070,"endMs":7360},
+    {"text":"schöner","startMs":7360,"endMs":7890},
+    {"text":"so","startMs":7890,"endMs":8120},
+    {"text":"warst","startMs":8120,"endMs":8380},
+    {"text":"du","startMs":8380,"endMs":8460},
+    {"text":"noch","startMs":8460,"endMs":8690},
+    {"text":"gar","startMs":8690,"endMs":8940},
+    {"text":"nie","startMs":8940,"endMs":9230}
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "clip": "cv-common_voice_uk_21364584",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Після","startMs":630,"endMs":930},
+    {"text":"позбавлення","startMs":930,"endMs":1670},
+    {"text":"парламенту","startMs":1670,"endMs":2310},
+    {"text":"повноважень","startMs":2310,"endMs":3000},
+    {"text":"приймати","startMs":3000,"endMs":3500},
+    {"text":"нічого","startMs":3500,"endMs":3920},
+    {"text":"не","startMs":3920,"endMs":4000},
+    {"text":"можна.","startMs":4000,"endMs":4360}
+  ]
+}

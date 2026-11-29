@@ -15,6 +15,11 @@
 //! YUV path). `warm()` builds every pipeline the player reaches (`Compositor::warm_web`). A
 //! failure rejects with `{code, message, details, fix?}`; the argument checks and refusals are
 //! [`crate::core::compositor`]'s.
+//!
+//! Captions (#860): `setCaptionFonts(fonts)` gives the compositor the render worker's fetched
+//! fonts, `setCaptions(requestsJson)` the drawn plan's caption requests (the session's
+//! `captionRequestsJson(planJson)`); each measured caption layer is then drawn from them
+//! ([`crate::core::captions`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -27,8 +32,10 @@ use serde_json::json;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
+use super::fonts::FetchedFonts;
 use super::pictures::{Held, Pictures};
 use super::session::throw;
+use crate::core::captions;
 use crate::core::compositor::{self as checks, CanvasFormat};
 
 struct Inner {
@@ -357,6 +364,30 @@ impl Compositor {
         Ok(())
     }
 
+    /// Caption layers are shaped and drawn with `fonts` (the pinned files the render worker
+    /// fetched) from now on; a copy is kept (the bytes are shared), so the JS object stays the
+    /// caller's to add to and set again.
+    #[wasm_bindgen(js_name = setCaptionFonts)]
+    pub fn set_caption_fonts(&self, fonts: &FetchedFonts) -> Result<(), JsValue> {
+        let mut held = self.0.borrow_mut();
+        let inner = held.as_mut().ok_or_else(busy)?;
+        inner.pictures.captions.set_fonts(fonts.0.clone());
+        Ok(())
+    }
+
+    /// The caption requests of the plan drawn next, by item: the session's
+    /// `captionRequestsJson(planJson)` for that plan (`INVALID_FORMAT {what: captionRequests}`;
+    /// nothing changes). A measured caption with no request draws nothing (`LAYER_UNAVAILABLE
+    /// {reason: notYet}`).
+    #[wasm_bindgen(js_name = setCaptions)]
+    pub fn set_captions(&self, requests_json: &str) -> Result<(), JsValue> {
+        let requests = captions::parse_requests(requests_json).map_err(|e| throw(&e))?;
+        let mut held = self.0.borrow_mut();
+        let inner = held.as_mut().ok_or_else(busy)?;
+        inner.pictures.captions.set_requests(requests);
+        Ok(())
+    }
+
     /// Forgets every picture set (and destroys the textures made for external copies).
     #[wasm_bindgen(js_name = clearPictures)]
     pub fn clear_pictures(&self) -> Result<(), JsValue> {
@@ -376,6 +407,7 @@ impl Compositor {
             let plan = checks::plan(&plan_json).map_err(|e| throw(&e))?;
             let mut taken = inner.borrow_mut().take().ok_or_else(busy)?;
             let out = Size::new(width, height);
+            taken.pictures.captions.nest(plan.resolution, out);
             let rendered = taken
                 .compositor
                 .render_readback(&taken.gpu, &plan, &mut taken.pictures, out)
@@ -470,6 +502,8 @@ async fn draw_on_canvas(
 ) -> Result<fin_compositor::RenderReport, fin_core::CoreError> {
     let canvas = inner.canvas.as_mut().ok_or_else(checks::no_canvas)?;
     let target = canvas.current(&inner.gpu)?;
+    let out = Size::new(target.texture.width(), target.texture.height());
+    inner.pictures.captions.nest(plan.resolution, out);
     let report = inner
         .compositor
         .render_to_canvas(&inner.gpu, plan, &mut inner.pictures, &target)

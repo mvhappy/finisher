@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_30375987",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Гаряча","startMs":900,"endMs":1500},
+    {"text":"сльоза","startMs":1500,"endMs":1940},
+    {"text":"материна","startMs":1940,"endMs":2880},
+    {"text":"впала","startMs":3060,"endMs":3510},
+    {"text":"йому","startMs":3510,"endMs":3790},
+    {"text":"на","startMs":3790,"endMs":3940},
+    {"text":"щоку.","startMs":3940,"endMs":4520}
+  ]
+}

@@ -12,7 +12,8 @@ import type { EvalTask } from "./generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "./guard.ts";
 import { readLedger } from "./ledger.ts";
 import { readResults } from "./results.ts";
-import { runDirOf } from "./server.ts";
+import { evalAccountKey } from "./account-key.ts";
+import { runDirOf, startServer } from "./server.ts";
 
 /** What `agent.session.start` answers: the refusal's code, or a session; and how `agent.providers` reports the CLI's sign-in (`null`: the call fails). */
 const server = vi.hoisted(() => ({ refuse: undefined as string | undefined, starts: 0, authMethod: "claude.ai" as string | null, dieOnStart: false, providers: [] as unknown[] }));
@@ -119,6 +120,17 @@ describe("the sign-in right before the start", () => {
     // Not detection's 30 s cache: a switch to a key just before the start is seen.
     expect(server.providers).toEqual([{ fresh: true }]);
     expect(readLedger(join(root, "archive", "evals")).sessions).toEqual([]);
+  });
+});
+
+describe("the run's server", () => {
+  it("run_server_account_key: the run's server is seeded with the ledger's account key, the preflight's too (#831)", async () => {
+    server.authMethod = "console"; // the guard stops the CLI before a start: only the server matters here
+    let guard: SubscriptionGuard | undefined;
+    await runOf([A], (d) => (guard = subscriptionGuard(d)));
+    guard!.close();
+    const o = vi.mocked(startServer).mock.calls.at(-1)![0];
+    expect(o.accountKey).toBe(evalAccountKey(join(root, "archive", "evals")));
   });
 });
 

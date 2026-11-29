@@ -57,6 +57,17 @@ export function installedPlugin(row: InstalledFull, grants: ReadonlyArray<string
   };
 }
 
+/**
+ * fin-registry's `AgentsBase` of installed `id` (8J Task 2): its "agents may call this plugin
+ * unasked" record and the grants it was given for, so a plan that replaces it says whether it
+ * resets the record; `undefined` when nothing is installed.
+ */
+export function agentsBase(tables: PluginTables, id: string): { unasked?: boolean; permissions: Permission[] } | undefined {
+  const row = tables.installedOne(id);
+  if (row === undefined) return undefined;
+  return { ...(row.agentsUnasked === undefined ? {} : { unasked: row.agentsUnasked }), permissions: tables.grants(id).map((g) => JSON.parse(g) as Permission) };
+}
+
 export interface PlanDeps {
   readonly native: Registry;
   readonly tables: PluginTables;
@@ -161,6 +172,7 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
       knownIds: known,
       // The host's record of the plugin's command names, kept after an uninstall (#727): the plan refuses re-pointing.
       commandSets: commandNamesOf(tables.store).sets(req.id),
+      ...(installed === undefined ? {} : { agents: agentsBase(tables, req.id) }),
       ...(registryChanged(deps, installed, registry) ? { registryChanged: true } : {}),
       ...(deps.testAgentFacing?.(req.id) === true ? { testAgentFacing: true } : {}),
     };

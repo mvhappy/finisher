@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_28714646",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Усі","startMs":770,"endMs":1080},
+    {"text":"прізвища","startMs":1080,"endMs":1700},
+    {"text":"розстріляних,","startMs":1700,"endMs":2510},
+    {"text":"за","startMs":2510,"endMs":2680},
+    {"text":"малим","startMs":2680,"endMs":3070},
+    {"text":"винятком,","startMs":3100,"endMs":3540},
+    {"text":"українські.","startMs":3540,"endMs":4320}
+  ]
+}

@@ -6,7 +6,9 @@
 // again since (`INVALID_REQUEST {field: expect, reason: changed}`), committing nothing.
 // `action: keep` keeps the old file (the new fingerprint is declined, so it is never refreshed to
 // on its own and not offered again); `action: relink` imports the file as a new asset and repoints
-// every item that showed the old one (`item.relink`, OD2d).
+// every item that showed the old one (`item.relink`, OD2d). `action: undo` (owner, 2026-11-28)
+// reverts one asset's latest automatic refresh still in effect, as the person; with `dryRun` it
+// lists what it would undo.
 import { Schema } from "effect";
 
 export const MediaRefreshPayload = Schema.Struct({
@@ -14,10 +16,13 @@ export const MediaRefreshPayload = Schema.Struct({
   branch: Schema.String,
   asset: Schema.optional(Schema.String),
   all: Schema.optional(Schema.Boolean),
-  /** What the person saw: each asset's new file fingerprint (from the dry run). Required for a real call. */
-  expect: Schema.optional(Schema.Array(Schema.Struct({ asset: Schema.String, fingerprint: Schema.String }))),
+  /**
+   * What the person saw: each asset's new file fingerprint (from the dry run). Required for a real
+   * call. An undo's is the record's fingerprint now and `refreshTxId`, the refresh it showed.
+   */
+  expect: Schema.optional(Schema.Array(Schema.Struct({ asset: Schema.String, fingerprint: Schema.String, refreshTxId: Schema.optional(Schema.String) }))),
   dryRun: Schema.optional(Schema.Boolean),
-  action: Schema.optional(Schema.Literals(["keep", "relink"])),
+  action: Schema.optional(Schema.Literals(["keep", "relink", "undo"])),
   /** The transactions' author (the person). */
   author: Schema.optional(Schema.String),
 });
@@ -73,6 +78,8 @@ export const MediaRefreshAsset = Schema.Struct({
   unchanged: Schema.optional(Schema.Literal(true)),
   /** `action: keep`: the new fingerprint is declined, for any asset (it is not offered again). */
   kept: Schema.optional(Schema.Boolean),
+  /** `action: undo`: the refresh taken back (`refreshTxId`) and the revert record (absent in a dry run); `to` is the fingerprint the asset went back to. */
+  refreshUndone: Schema.optional(Schema.Struct({ refreshTxId: Schema.String, txId: Schema.optional(Schema.String), rev: Schema.optional(Schema.Number) })),
   /** The file changed again during the call: nothing committed for it. */
   changed: Schema.optional(Schema.Literal(true)),
   /** This asset could not be refreshed or read (the others are answered on their own). */

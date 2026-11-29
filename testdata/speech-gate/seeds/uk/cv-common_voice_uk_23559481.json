@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_23559481",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Князь","startMs":720,"endMs":1190},
+    {"text":"був","startMs":1190,"endMs":1360},
+    {"text":"сторонньою","startMs":1360,"endMs":2010},
+    {"text":"людиною","startMs":2010,"endMs":2660}
+  ]
+}

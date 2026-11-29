@@ -1,0 +1,24 @@
+{
+  "clip": "ls-1688-142285-0024",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"PAPA","startMs":510,"endMs":1070},
+    {"text":"I","startMs":1880,"endMs":2020},
+    {"text":"DO","startMs":2020,"endMs":2220},
+    {"text":"THINK","startMs":2220,"endMs":2430},
+    {"text":"MISTER","startMs":2430,"endMs":2730},
+    {"text":"THORNTON","startMs":2730,"endMs":3340},
+    {"text":"A","startMs":3670,"endMs":3720},
+    {"text":"VERY","startMs":3720,"endMs":3970},
+    {"text":"REMARKABLE","startMs":3970,"endMs":4630},
+    {"text":"MAN","startMs":4630,"endMs":5070},
+    {"text":"BUT","startMs":6120,"endMs":6270},
+    {"text":"PERSONALLY","startMs":6270,"endMs":7020},
+    {"text":"I","startMs":7340,"endMs":7460},
+    {"text":"DON'T","startMs":7460,"endMs":7630},
+    {"text":"LIKE","startMs":7630,"endMs":7840},
+    {"text":"HIM","startMs":7840,"endMs":7980},
+    {"text":"AT","startMs":7980,"endMs":8150},
+    {"text":"ALL","startMs":8150,"endMs":8600}
+  ]
+}

@@ -3,9 +3,10 @@
 // test families (`--test`, feature `test-hooks`) for `build:test`. The cargo target directory
 // comes from `cargo metadata`, so `CARGO_TARGET_DIR` is honoured. Needs no network.
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, renameSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sweepTemps, tempPath } from "./addon-copy.mjs";
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(pkg, "../..");
@@ -37,11 +38,18 @@ if (test) {
 const target = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--no-deps"])).target_directory;
 const out = test ? join(pkg, "test", "native") : pkg;
 mkdirSync(out, { recursive: true });
-for (const name of ["fin-workers", "fin-sandbox-exec"]) {
+const names = ["fin-workers", "fin-sandbox-exec"];
+sweepTemps(out, names);
+for (const name of names) {
   const exe = process.platform === "win32" ? `${name}.exe` : name;
-  // Copy then rename, so a running test never sees a half-written binary.
-  const tmp = join(out, `.${exe}.tmp`);
-  copyFileSync(join(target, "release", exe), tmp);
-  if (process.platform !== "win32") chmodSync(tmp, 0o755);
-  renameSync(tmp, join(out, exe));
+  // Copy then rename, through a temp name unique to this process: a running test never sees a
+  // half-written binary, and two builds at once never write the same temp file.
+  const tmp = tempPath(join(out, exe));
+  try {
+    copyFileSync(join(target, "release", exe), tmp);
+    if (process.platform !== "win32") chmodSync(tmp, 0o755);
+    renameSync(tmp, join(out, exe));
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }

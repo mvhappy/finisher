@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_23565704",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Це","startMs":1190,"endMs":1610},
+    {"text":"великороси","startMs":1770,"endMs":2550},
+    {"text":"згодом","startMs":2550,"endMs":3100},
+    {"text":"замовчували…","startMs":3100,"endMs":4050}
+  ]
+}

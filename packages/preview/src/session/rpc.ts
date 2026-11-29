@@ -25,6 +25,8 @@ import type {
   MediaProxyPayload,
   MediaPreviewFramesPayload,
   MediaPreviewFramesSuccess,
+  MediaSvgVerdictPayload,
+  MediaSvgVerdictSuccess,
   MediaTemplateVerdictPayload,
   MediaTemplateVerdictSuccess,
   MediaUrlPayload,
@@ -87,6 +89,8 @@ export type JobWatchEvent = typeof JobWatchEventSchema.Encoded;
 export type MediaPreviewFramesResult = typeof MediaPreviewFramesSuccess.Type;
 export type MediaTemplateVerdictParams = typeof MediaTemplateVerdictPayload.Type;
 export type MediaTemplateVerdictResult = typeof MediaTemplateVerdictSuccess.Type;
+export type MediaSvgVerdictParams = typeof MediaSvgVerdictPayload.Type;
+export type MediaSvgVerdictResult = typeof MediaSvgVerdictSuccess.Type;
 
 /**
  * `{code, message, details, fix?, class?}`: the shape of every error the server and `fin-wasm`
@@ -128,6 +132,8 @@ export interface PreviewRpc {
   mediaPreviewFrames(params: MediaPreviewFramesParams): Promise<MediaPreviewFramesResult>;
   /** `media.templateVerdict`: the look's listing of a Lottie template, before the Lottie worker draws it (6F Task 17; `side` starts a sized check). */
   mediaTemplateVerdict(params: MediaTemplateVerdictParams): Promise<MediaTemplateVerdictResult>;
+  /** `media.svgVerdict`: the `media.svgCheck` verdict of an SVG asset's current bytes, before the raster worker draws it (6F Decision 16, #860; a miss starts a check). */
+  mediaSvgVerdict(params: MediaSvgVerdictParams): Promise<MediaSvgVerdictResult>;
   /** `fonts.url`: a capability URL for a font file the project pins (6F Task 5; the Lottie worker's text slots, Task 9). */
   fontsUrl(params: { readonly projectId: string; readonly sha256: string; readonly branch?: string }): Promise<MediaUrlResult>;
 }

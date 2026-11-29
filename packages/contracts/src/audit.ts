@@ -67,6 +67,9 @@ export const AUDIT_KINDS = [
   "plugin.grant",
   // A code plugin stopped after three crashes in ten minutes (sp8b Task 5).
   "plugin.crashLoop",
+  // "Agents may call this plugin unasked" (8J Task 2): set by a person (`plugin.agents.set`, an
+  // install's tick) or automatically (a bundled install's preset, a widening update's reset).
+  "plugin.agents",
   "registry.add",
   "registry.remove",
   "registry.trust",
@@ -210,6 +213,16 @@ const PLUGIN_FIELDS = {
   planId: Schema.optional(Schema.String.check(Schema.isMaxLength(64), Schema.isPattern(/^[0-9A-Za-z]+$/))),
   risk: Schema.optional(Schema.Literals(["low", "medium", "high"])),
   thirdPartyCode: Schema.optional(Schema.Struct({ accepted: Schema.Boolean, confined: Schema.Boolean })),
+  /**
+   * `plugin.agents`: the record now (`true` unasked, `false` ask), `reset` when an update's
+   * widening set it to ask, and `dropped` when an update holding neither `net` nor `secrets`
+   * cleared an unasked (8J Task 2 review).
+   */
+  unasked: Schema.optional(Schema.Boolean),
+  reset: Schema.optional(Schema.Literal(true)),
+  dropped: Schema.optional(Schema.Literal(true)),
+  /** A library's crash loop (`plugin.crashLoop`, 8J Task 1); a project's is `projectId`. */
+  libraryId: Schema.optional(Id),
 };
 const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer) };
 /**

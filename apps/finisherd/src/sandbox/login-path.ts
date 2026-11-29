@@ -159,13 +159,13 @@ export function parseLoginPath(out: string, mark: string): string | undefined {
 
 /**
  * The login `PATH` first, then `own`'s entries it lacks (what `finisherd` itself was given still
- * resolves), or `own` alone when there is no login `PATH`.
+ * resolves), or `own` alone when there is no login `PATH`; `delimiter` is `;` for a Windows `PATH`.
  */
-export function mergePath(login: string | undefined, own: string | undefined): string | undefined {
+export function mergePath(login: string | undefined, own: string | undefined, delimiter = ":"): string | undefined {
   if (login === undefined) return own;
-  const first = login.split(":");
-  const rest = (own ?? "").split(":").filter((e) => e !== "" && !first.includes(e));
-  return [...first, ...rest].join(":");
+  const first = login.split(delimiter);
+  const rest = (own ?? "").split(delimiter).filter((e) => e !== "" && !first.includes(e));
+  return [...first, ...rest].join(delimiter);
 }
 
 export interface LoginPathResolverOptions extends LoginPathOptions {

@@ -95,7 +95,13 @@ const write = (rel: string, bytes: string | Buffer = rel) => {
   mkdirSync(join(p, ".."), { recursive: true });
   writeFileSync(p, bytes);
 };
-const waitFor = async (f: () => boolean, ms = 5000) => {
+/**
+ * How long `waitFor` waits by default: 5 s on a quiet machine (`FIN_STRICT_TIMING=1`), else 60 s,
+ * as `vitest.config.ts` scales its timeouts (#846: at load 34 a watcher event came after 5 s).
+ * Still under the 90 s test timeout, so a missing event fails here with what was seen.
+ */
+const WAIT_MS = process.env.FIN_STRICT_TIMING === "1" ? 5000 : 60_000;
+const waitFor = async (f: () => boolean, ms = WAIT_MS) => {
   const until = Date.now() + ms;
   while (!f()) {
     if (Date.now() > until) throw new Error(`timed out; saw ${JSON.stringify(seen.map((e) => e.type))}`);
@@ -103,6 +109,9 @@ const waitFor = async (f: () => boolean, ms = 5000) => {
   }
 };
 const settle = () => new Promise((r) => setTimeout(r, 150));
+/** Refreshes finished (`onRefresh`, called once a scan's result is applied and the next may run). */
+let refreshes = 0;
+const onRefresh = () => void refreshes++;
 /** Every name the real watcher reported (`heardWatch`), before the triggers filter it. */
 let heard: (string | null)[] = [];
 const heardWatch: WatchFn = (d, hint) =>
@@ -178,6 +187,7 @@ beforeEach(() => {
   timers = new Fake();
   scans.calls = 0;
   scans.hashed = 0;
+  refreshes = 0;
   commitsClosed = false;
   pushCommit = () => {
     throw new Error("no commit subscription yet");
@@ -424,7 +434,7 @@ describe("the buffer", () => {
     release();
     await waitFor(() => ended !== undefined);
     expect(ended).toMatchObject({ code: "WATCH_LAGGING", details: { buffer: 256 } });
-  }, 30_000);
+  }, 90_000);
 });
 
 describe("the triggers", () => {
@@ -541,7 +551,7 @@ describe("the triggers", () => {
     write("assets/reg-0123456789abcdef.png", "REG");
     store.placements.record({ projectId: P, path: "assets/reg-0123456789abcdef.png", blake3: blake3Hex(Buffer.from("REG")), at: 1 });
     heads.add("assets/reg-0123456789abcdef.png");
-    deps = { ...deps, watchTiming: { timers, native: false, racyMs: 0 } };
+    deps = { ...deps, watchTiming: { timers, native: false, racyMs: 0, onRefresh } };
     // With no racy window a file is kept only when its mtime and ctime are before the scan's
     // clock reading: let a timestamp tick pass first (Windows stamps files at ~15.6 ms; a scan
     // in the same tick as the write hashed the file again on the next refresh, #739).
@@ -552,9 +562,9 @@ describe("the triggers", () => {
     expect(scans.hashed).toBe(1);
     for (let i = 0; i < 2; i++) {
       const before = scans.calls;
+      const done = refreshes;
       timers.fireMs(WATCH_POLL_MS);
-      await waitFor(() => scans.calls > before);
-      await settle();
+      await waitFor(() => scans.calls > before && refreshes > done);
     }
     expect(scans.hashed).toBe(1);
     // A changed file is hashed again (same size, new bytes: it is a draft now).
@@ -698,15 +708,15 @@ describe("the re-review", () => {
     write("assets/reg-0123456789abcdef.png", "REG");
     store.placements.record({ projectId: P, path: "assets/reg-0123456789abcdef.png", blake3: blake3Hex(Buffer.from("REG")), at: 1 });
     heads.add("assets/reg-0123456789abcdef.png");
-    deps = { ...deps, watchTiming: { timers, native: false } };
+    deps = { ...deps, watchTiming: { timers, native: false, onRefresh } };
     start();
     await waitFor(() => seen.length === 1);
     expect(scans.hashed).toBe(1);
     const refresh = async () => {
       const before = scans.calls;
+      const done = refreshes;
       timers.fireMs(WATCH_POLL_MS);
-      await waitFor(() => scans.calls > before);
-      await settle();
+      await waitFor(() => scans.calls > before && refreshes > done);
     };
     await refresh();
     expect(scans.hashed).toBe(2);
@@ -719,20 +729,24 @@ describe("the re-review", () => {
 
   test("failing_watcher_backs_off: after three failures the stream stays on the poll", async () => {
     const { w, watch } = fakeWatch();
-    deps = { ...deps, watchTiming: { timers, watch } };
+    deps = { ...deps, watchTiming: { timers, watch, onRefresh } };
     mkdirSync(join(dir, "workspace"));
     start();
     await waitFor(() => seen.length === 1);
+    // A poll re-arms the watcher before it refreshes: its refresh's end is the step's end.
+    const poll = async () => {
+      const done = refreshes;
+      timers.fireMs(WATCH_POLL_MS);
+      await waitFor(() => refreshes > done);
+    };
     for (let i = 1; i <= 3; i++) {
       expect(w.dirs).toHaveLength(i);
       w.fail?.(Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }));
       expect(timers.ms()).toEqual([WATCH_POLL_MS]);
-      timers.fireMs(WATCH_POLL_MS);
-      await settle();
+      await poll();
     }
     expect(w.dirs).toHaveLength(3);
-    timers.fireMs(WATCH_POLL_MS);
-    await settle();
+    await poll();
     expect(w.dirs).toHaveLength(3);
     expect(timers.ms()).toEqual([WATCH_POLL_MS]);
   });

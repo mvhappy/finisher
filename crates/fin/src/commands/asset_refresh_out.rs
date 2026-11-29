@@ -29,6 +29,8 @@ pub enum AssetRefreshKind {
     Kept,
     /// `--relink`: each file is a new asset, and the items that showed the old one show it.
     Relinked,
+    /// `--undo`: the asset's latest automatic refresh is undone, by the person.
+    Undone,
 }
 
 /// One asset of the answer.
@@ -63,6 +65,10 @@ pub struct AssetRefreshItem {
     /// `--keep`: the new file is declined (`false`: not saved, `needs` says why).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<bool>,
+    /// `--undo`: the refresh taken back and the record that undid it (absent in a dry run); `to`
+    /// is the fingerprint the asset goes back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_undone: Option<AssetRefreshUndone>,
     /// The file changed again during the call: nothing committed for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<bool>,
@@ -121,6 +127,17 @@ pub struct AssetRefreshRelink {
     pub tx_id: String,
     pub rev: u64,
     pub items: Vec<String>,
+}
+
+/// `--undo`: the automatic refresh taken back, and the person's record that undid it.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssetRefreshUndone {
+    pub refresh_tx_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -200,6 +217,11 @@ fn item(x: &Value) -> AssetRefreshItem {
         }),
         unchanged: flag(&x["unchanged"]),
         kept: flag(&x["kept"]),
+        refresh_undone: x.get("refreshUndone").map(|u| AssetRefreshUndone {
+            refresh_tx_id: text(&u["refreshTxId"]).unwrap_or_default(),
+            tx_id: text(&u["txId"]),
+            rev: u["rev"].as_u64(),
+        }),
         changed: flag(&x["changed"]),
         error: x.get("error").map(|e| AssetRefreshError {
             code: text(&e["code"]).unwrap_or_else(|| "INTERNAL".into()),
@@ -257,4 +279,22 @@ pub(super) fn document(
         lines: (!json).then_some(lines),
     };
     serde_json::to_value(out).unwrap_or_else(|_| json!({}))
+}
+
+/// An asset the server refreshed on its own (its file changed on disk): when (Unix ms) and the
+/// record's txId, by `system:refresh` (`fin undo` does not reach it: it is not the person's).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefreshedRow {
+    pub asset: String,
+    pub refreshed_at: crate::registry_output::UnixMs,
+    pub tx_id: String,
+}
+
+/// The server status's `autoRefreshed` written on branch id `branch`, as [`RefreshedRow`]s.
+pub fn refreshed_rows(st: &Value, branch: &str) -> Vec<Value> {
+    let on = |r: &&Value| r["branch"] == json!(branch);
+    let row = |r: &Value| json!({ "asset": r["asset"], "refreshedAt": r["refreshedAt"], "txId": r["txId"] });
+    let rows = st["autoRefreshed"].as_array().into_iter().flatten();
+    rows.filter(on).map(row).collect()
 }

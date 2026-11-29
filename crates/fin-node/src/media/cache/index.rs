@@ -4,8 +4,8 @@
 //!   meta}`: `bytes` counts the files and `meta.json`; `meta` is the entry's `meta.json` as
 //!   checked at commit or adoption, so a lookup reads no file;
 //! - `entry_projects {key, project_id}`: the projects an entry serves (reach, spec §7.3);
-//! - `pins {key, holder}`: holders `job:<id>`, `project:<id>` and `http:<n>` (a response being
-//!   served); a pinned entry is never evicted. Pins do not outlive a server run: [`Index::clear_pins`] at open, and the server
+//! - `pins {key, holder}`: holders `job:<id>`, `project:<id>`, `http:<n>` (a response being
+//!   served) and `refresh:<branch>:<key>` (an automatic refresh's old content, 6E Task 29); a pinned entry is never evicted. Pins do not outlive a server run: [`Index::clear_pins`] at open, and the server
 //!   pins again for what it opens.
 //!
 //! Rows of `entry_projects` and `pins` go with their entry (`ON DELETE CASCADE`). A damaged
@@ -371,6 +371,20 @@ impl Index {
                 .execute("DELETE FROM pins WHERE holder = ?1", [holder]),
         }
         .map_err(db)?;
+        Ok(n as u64)
+    }
+
+    /// Pins every entry made from the source with `fingerprint` for `holder`; how many it
+    /// pinned that it did not hold already.
+    pub fn pin_fingerprint(&self, fingerprint: &str, holder: &str) -> Result<u64, CoreError> {
+        let n = self
+            .conn
+            .execute(
+                "INSERT OR IGNORE INTO pins (key, holder) \
+                 SELECT key, ?2 FROM entries WHERE fingerprint = ?1",
+                params![fingerprint, holder],
+            )
+            .map_err(db)?;
         Ok(n as u64)
     }
 

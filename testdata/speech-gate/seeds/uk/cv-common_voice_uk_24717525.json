@@ -1,0 +1,9 @@
+{
+  "clip": "cv-common_voice_uk_24717525",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Від","startMs":920,"endMs":1140},
+    {"text":"лютої","startMs":1140,"endMs":1510},
+    {"text":"напасті:","startMs":1510,"endMs":2260}
+  ]
+}

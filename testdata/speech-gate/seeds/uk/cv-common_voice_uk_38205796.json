@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_uk_38205796",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"І","startMs":1080,"endMs":1170},
+    {"text":"самі","startMs":1170,"endMs":1560},
+    {"text":"будемо","startMs":1560,"endMs":2000},
+    {"text":"конати","startMs":2000,"endMs":2510},
+    {"text":"з","startMs":2510,"endMs":2570},
+    {"text":"голоду,","startMs":2570,"endMs":3150},
+    {"text":"і","startMs":3340,"endMs":3430},
+    {"text":"горя,","startMs":3430,"endMs":3850},
+    {"text":"і","startMs":3900,"endMs":3990},
+    {"text":"безсилої","startMs":3990,"endMs":4650},
+    {"text":"люті?","startMs":4650,"endMs":5050}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_37123417",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ой","startMs":770,"endMs":1060},
+    {"text":"ні,","startMs":1060,"endMs":1520},
+    {"text":"навіть","startMs":2210,"endMs":2720},
+    {"text":"певно,","startMs":2720,"endMs":3130},
+    {"text":"що","startMs":3130,"endMs":3430},
+    {"text":"ні!","startMs":3430,"endMs":3770}
+  ]
+}

@@ -34,12 +34,15 @@ import { type DriveResult, drive, type Harness, type LoadedTask, MET_NEEDS } fro
 import { finSuffix, RUN_ID, variantProblem } from "./eval-tag.ts";
 import { claudeCodeHarness } from "./harness/claude-code.ts";
 import { codexHarness } from "./harness/codex.ts";
+import { evalAccountKey } from "./account-key.ts";
+import { finReach } from "./fin-reach.ts";
+import { homesOf } from "./homes.ts";
 import { type Caps, capsOf, checkSignIn, checkVariant, clampBudget, type GuardRecord, GuardError, needsSignIn, preflight, type ProviderInfo, type SignInCheck, stopDeadRunServer, SubscriptionGuard } from "./guard.ts";
 import { ledgerDir, readLedger, readLockHolder, runIdCounted } from "./ledger.ts";
 import { FontMissing, taskFonts } from "./fonts.ts";
 import { GENERATE_BUILD, generateBuild, generates } from "./media.ts";
 import { findRunDir, readResults } from "./results.ts";
-import { type AgentCli, attachServer, berlinDate, type EvalServer, checkRunDir, checkServerLink, consoleCall, portablePath, removeServerData, resolvePortable, runDirOf, scrubEnv, serverDataPlace, shortServerData, shownPath, startServer, stopRunServer, stopServer } from "./server.ts";
+import { type AgentCli, attachServer, berlinDate, type EvalServer, checkRunDir, checkServerLink, consoleCall, portablePath, removeServerData, resolvePortable, runDirOf, scrubEnv, serverDataPlace, serverEnv, shortServerData, shownPath, startServer, stopRunServer, stopServer } from "./server.ts";
 import { FixtureMissing, taskFixtures } from "./setup.ts";
 
 export interface CliOut {
@@ -147,6 +150,9 @@ const count = (o: ReturnType<typeof options>, name: string): number | undefined 
   return Number(v);
 };
 
+/** The harnesses' switches for the eval server's environment (`server.ts` `serverEnv`). */
+const harnessEnv = (harnesses: readonly Harness[]): Record<string, string> => Object.assign({}, ...harnesses.map((h) => h.serverEnv?.() ?? {}));
+
 /**
  * `agent.providers` as an eval server with these harnesses' settings reports it, read on a
  * server of its own in a temp folder under `archive/evals/` (removed after). Only when a harness
@@ -156,16 +162,14 @@ async function readProviders(root: string, harnesses: readonly Harness[], fin: s
   const base = join(ledgerDir(root), "preflight");
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, "p-"));
-  const env: Record<string, string> = {};
+  const env = harnessEnv(harnesses);
   const agents: Record<string, unknown> = {};
-  for (const h of harnesses) {
-    Object.assign(env, h.serverEnv?.() ?? {});
-    Object.assign(agents, h.agents?.() ?? {});
-  }
+  for (const h of harnesses) Object.assign(agents, h.agents?.() ?? {});
   let server: EvalServer | undefined;
   let failed: { readonly e: unknown } | undefined;
   try {
-    server = await startServer({ dataDir: join(dir, "server"), settings: { finPath: fin, agents }, env, realClis });
+    // The ledger's account key: the hash it reports is the run server's too (`account-key.ts`).
+    server = await startServer({ dataDir: join(dir, "server"), settings: { finPath: fin, agents }, env, realClis, accountKey: evalAccountKey(ledgerDir(root)) });
     return (await consoleCall<{ providers: ProviderInfo[] }>(server, "agent.providers", {}, false)).providers;
   } catch (e) {
     failed = { e };
@@ -250,6 +254,10 @@ async function prepare(o: { root: string; clis: readonly string[]; endpoint?: st
   const signIns = signing.map((h) => (noBuild === undefined ? checkSignIn(h.harness, providers) : { harness: h.harness, ok: false, notChecked: "the test-hooks build is missing" }));
   const p = preflight({ harnesses, tasks: runnable, skipped, signIns, removed, caps: o.caps, ledgerDir: ledgerDir(o.root) });
   if (noBuild !== undefined) p.refused.push(noBuild);
+  // A CLI session runs `fin` by name: its PATH must find this one (#831).
+  const noFin = harnesses.some((h) => needsSignIn(h.harness)) ? await finReach(fin, serverEnv(fin, harnessEnv(harnesses))) : undefined;
+  p.lines.push(`  fin: ${noFin === undefined ? "on the sessions' PATH" : "not on the sessions' PATH"} (${fin})`);
+  if (noFin !== undefined) p.refused.push(noFin);
   p.lines.push(`  server data: ${shownPath(serverDataPlace(o.runDir))} (holds the sessions' content; removed once every key is scored, or by pnpm eval clean)`);
   return { harnesses, tasks, removed, signIns, lines: p.lines, refused: p.refused, fin, finEval, realClis };
 }
@@ -377,6 +385,7 @@ export function evalRun(args: readonly string[], out: CliOut, defaultRoot: strin
         tasks: p.tasks.map((t) => t.task.id),
         ...(finBlake3 === undefined ? {} : { fin: { path: portablePath(p.fin, root), blake3: finBlake3 } }),
         ...(serverData === join(runDir, "server") ? {} : { serverData: portablePath(serverData, root) }),
+        homes: homesOf(p.harnesses, p.signIns),
       });
       out.log(`eval: run ${runId}: ${p.tasks.length} tasks x ${p.harnesses.length} CLIs in ${runDir}`);
       const r = await drive({ root, runId, runDir, tasks: p.tasks, harnesses: p.harnesses, fin: p.fin, finEval: p.finEval, ...(finBlake3 === undefined ? {} : { finBlake3 }), guard, realClis: p.realClis, log: out.log });

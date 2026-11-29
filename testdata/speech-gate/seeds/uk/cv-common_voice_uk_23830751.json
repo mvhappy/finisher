@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_23830751",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Дай","startMs":890,"endMs":1230},
+    {"text":"мені","startMs":1230,"endMs":1450},
+    {"text":"твій","startMs":1450,"endMs":1790},
+    {"text":"обладунок.","startMs":1790,"endMs":2600}
+  ]
+}
