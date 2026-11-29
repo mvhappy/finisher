@@ -62,12 +62,14 @@ const ROW_TYPES = 'export const PluginSourceSchema = Schema.Literals(["bundled",
 test("row_passed_to_another_module_is_plugin_code", () => {
   // A host file outside plugins/ that is handed a row and decides on its source is caught by
   // the import rule: it imports a row type (derived from the contracts, here through a list
-  // result that holds rows) or anything from plugins/.
+  // result that holds rows, or from plugins/tables.ts); another plugins/ module (a constant) does not count.
   const out = run({
     "packages/contracts/src/plugins.ts": ROW_TYPES,
     "apps/finisherd/src/agent/a.ts": ['import type { PluginListSuccess } from "@finisher/contracts";', "if (row.source === other) go();"].join("\n"),
     "apps/finisherd/src/agent/b.ts": ['import type { InstalledFull } from "../plugins/tables.ts";', "if (row.source === other) go();"].join("\n"),
     "apps/finisherd/src/agent/c.ts": ['import type { FinError } from "@finisher/contracts";', "if (row.source === other) go();"].join("\n"),
+    "apps/finisherd/src/plugins/tables.ts": "export interface InstalledFull extends InstalledRow {\n  readonly dir: string;\n}\n",
+    "apps/finisherd/src/agent/d.ts": ['import { bundledAgentsPack } from "../plugins/bundled-packs.ts";', "if (info.source === other) go();"].join("\n"),
   });
   assert.deepEqual(out.map((v) => v.split(": ").slice(0, 2).join(": ")), ["PRIVATE_DOOR apps/finisherd/src/agent/a.ts:2: S1", "PRIVATE_DOOR apps/finisherd/src/agent/b.ts:2: S1"]);
 });

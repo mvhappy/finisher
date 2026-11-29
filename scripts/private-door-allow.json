@@ -192,6 +192,28 @@
       "row": "debt",
       "closes": "8C Task 25",
       "why": "the same hook widens only the bundled speech analyzer"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/bundled-packs.ts",
+      "rule": "P5",
+      "sites": 1,
+      "row": "debt",
+      "closes": "P0 Task 11",
+      "why": "the one place host code names @finisher/agents until the pack replaces agent/roles/*.json (8J Decision 7)"
+    },
+    {
+      "path": "apps/finisherd/src/control/migrations/reviews/0005.ts",
+      "rule": "P5",
+      "sites": 1,
+      "row": "shortName",
+      "why": "a frozen migration qualifies stored bare role names with the bundled pack's id (fc §4.4: what is written down is the qualified id); its text cannot change"
+    },
+    {
+      "path": "apps/finisherd/src/control/migrations/reviews/0005.ts",
+      "rule": "taint",
+      "sites": 1,
+      "row": "shortName",
+      "why": "the same migration's use of its pack constant"
     }
   ]
 }

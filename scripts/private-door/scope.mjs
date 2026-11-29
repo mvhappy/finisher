@@ -2,16 +2,17 @@
 // `source` from the many other `source` fields host code reads (review items, agent rules, media
 // frames), and there is no type-aware TypeScript API to ask (TypeScript 7 is the Go compiler, and
 // the gate takes no new dependency). So a file is plugin-row code when it lives under a `plugins/`
-// or `analysis/` folder or is named `plugin…`, or it imports a plugin-row type, or it imports from
-// `apps/finisherd/src/plugins/`. The row types are derived, not listed: every declaration in the
-// contracts, core-types and fin-node type sources whose body names the plugin source vocabulary
+// or `analysis/` folder or is named `plugin…`, or it imports a plugin-row type (from the contracts,
+// core-types, fin-node or finisherd's `plugins/tables.ts`; importing another module of `plugins/`,
+// say a constant, does not hand it a row). The row types are derived, not listed: every
+// declaration in the contracts, core-types, fin-node type sources and `plugins/tables.ts` whose body names the plugin source vocabulary
 // (`PluginSourceSchema`, `PluginSourceName`, `SourceKind`, the literal union), then every one that
 // names one of those, to a fixpoint.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The type sources rows are declared in, and the vocabulary that marks a row. */
-export const TYPE_SOURCES = ["packages/contracts/src/plugins.ts", "packages/core-types/src/generated/index.ts"];
+export const TYPE_SOURCES = ["packages/contracts/src/plugins.ts", "packages/core-types/src/generated/index.ts", "apps/finisherd/src/plugins/tables.ts"];
 const VOCABULARY = /\bPluginSourceSchema\b|\bPluginSourceName\b|\bSourceKind\b|"bundled"\s*\|\s*"registry"\s*\|\s*"dev"/;
 const DECLARATION = /^export\s+(?:declare\s+)?(?:interface|type|const|class)\s+([\w$]+)/;
 
@@ -38,7 +39,7 @@ export function rowTypes(texts) {
     grew = false;
     for (const d of decls) {
       if (rows.has(d.name)) continue;
-      const body = d.body.slice(d.body.indexOf("\n") + 1);
+      const body = d.body.replace(DECLARATION, "");
       if ([...rows].some((r) => new RegExp(String.raw`\b${r}(?:Schema)?\b`).test(body))) {
         rows.add(d.name);
         grew = true;
@@ -64,8 +65,7 @@ export function isPluginCode(path, text, rows) {
   if (PATH_RULE(path)) return true;
   for (const m of text.matchAll(IMPORT)) {
     const from = m[2];
-    if (/(?:^|\/)plugins\/[^/]+$/.test(from) && from.startsWith(".")) return true;
-    if (!ROW_MODULES.test(from)) continue;
+    if (!ROW_MODULES.test(from) && !/(?:^|\/)plugins\/tables(?:\.ts)?$/.test(from)) continue;
     const names = m[1].split(",").map((s) => s.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]).filter(Boolean);
     if (names.some((n) => rows.has(n))) return true;
   }
