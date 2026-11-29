@@ -47,9 +47,9 @@ export type CustomiseLayer =
  * Who holds a locked key: only the `managed` ceiling does.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
- * via the `definition` "LockedBy".
+ * via the `definition` "CustomiseLockedBy".
  */
-export type LockedBy = "managed";
+export type CustomiseLockedBy = "managed";
 /**
  * One of `FONT_UNPINNED.items`: a caption id (the status warning) or a refusing skip (an
  * export's render failure).
@@ -105,14 +105,14 @@ export type NameUnqualifiedReason = "noDefault";
  */
 export type NameChangeReason = "dropped" | "retiredEarly" | "revived" | "noAlias" | "removedEarly" | "notRemoved";
 /**
- * Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project: the
- * server's switch, `managed`, the active profile's lists, `finisher.customise.json`, or the
- * person's own `plugin.project.set`.
+ * Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project, in the
+ * order they are checked: the server's switch, `managed`, the active profile's lists,
+ * `finisher.customise.json`, the person's own `plugin.project.set`.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
- * via the `definition` "NotEnabledBy".
+ * via the `definition` "PluginNotEnabledBy".
  */
-export type NotEnabledBy = "server" | "managed" | "profile" | "projectFile" | "person";
+export type PluginNotEnabledBy = "server" | "managed" | "profile" | "projectFile" | "person";
 /**
  * Why `SANDBOX_NETWORK_UNFILTERED` was raised.
  *
@@ -2406,7 +2406,7 @@ export interface CustomiseKeyUnknown {
  * via the `definition` "CustomiseLocked".
  */
 export interface CustomiseLocked {
-  by: LockedBy;
+  by: CustomiseLockedBy;
   key: string;
 }
 /**
@@ -5143,6 +5143,8 @@ export interface NameTaken {
  * `@local`, trusted-project, kernel or bundled definition; `candidates` are installed plugins'
  * qualified ids (the `fix` spells them). Without a `name`, `reason: noDefault`: nothing was
  * named and no default resolves, for instance `fin render` with `@finisher/formats` disabled.
+ * The fields are flat optionals, as the plan types them: the resolver (Task 6) sends one of the
+ * two shapes, and the catalogue does not refuse a mix of them.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "NameUnqualified".
@@ -6130,13 +6132,14 @@ export interface PluginNodeVersion {
 }
 /**
  * `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
- * of `plugin` in `project_id`, where `by` does not enable it; pins and renders are untouched.
+ * of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
+ * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginNotEnabledForProject".
  */
 export interface PluginNotEnabledForProject {
-  by: NotEnabledBy;
+  by: PluginNotEnabledBy;
   plugin: string;
   projectId: string;
 }
@@ -9711,10 +9714,10 @@ export const CustomiseKeyUnknownSchema = Schema.Struct({
   key: Schema.String,
 });
 export const customiseKeyUnknownMatches: Same<typeof CustomiseKeyUnknownSchema.Type, CustomiseKeyUnknown> = true;
-export const LockedBySchema = Schema.Literal("managed");
-export const lockedByMatches: Same<typeof LockedBySchema.Type, LockedBy> = true;
+export const CustomiseLockedBySchema = Schema.Literal("managed");
+export const customiseLockedByMatches: Same<typeof CustomiseLockedBySchema.Type, CustomiseLockedBy> = true;
 export const CustomiseLockedSchema = Schema.Struct({
-  by: LockedBySchema,
+  by: CustomiseLockedBySchema,
   key: Schema.String,
 });
 export const customiseLockedMatches: Same<typeof CustomiseLockedSchema.Type, CustomiseLocked> = true;
@@ -11366,8 +11369,6 @@ export const NotAdjacentSchema = Schema.Struct({
   with: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const notAdjacentMatches: Same<typeof NotAdjacentSchema.Type, NotAdjacent> = true;
-export const NotEnabledBySchema = Schema.Literals(["server", "managed", "profile", "projectFile", "person"]);
-export const notEnabledByMatches: Same<typeof NotEnabledBySchema.Type, NotEnabledBy> = true;
 export const NotFoundTargetSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   branch: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11802,8 +11803,10 @@ export const PluginNodeVersionSchema = Schema.Struct({
   wanted: Schema.String,
 });
 export const pluginNodeVersionMatches: Same<typeof PluginNodeVersionSchema.Type, PluginNodeVersion> = true;
+export const PluginNotEnabledBySchema = Schema.Literals(["server", "managed", "profile", "projectFile", "person"]);
+export const pluginNotEnabledByMatches: Same<typeof PluginNotEnabledBySchema.Type, PluginNotEnabledBy> = true;
 export const PluginNotEnabledForProjectSchema = Schema.Struct({
-  by: NotEnabledBySchema,
+  by: PluginNotEnabledBySchema,
   plugin: Schema.String,
   projectId: Schema.String,
 });

@@ -243,12 +243,12 @@ impl Details for PluginDisabled {
     const CODE: &'static str = "PLUGIN_DISABLED";
 }
 
-/// Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project: the
-/// server's switch, `managed`, the active profile's lists, `finisher.customise.json`, or the
-/// person's own `plugin.project.set`.
+/// Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project, in the
+/// order they are checked: the server's switch, `managed`, the active profile's lists,
+/// `finisher.customise.json`, the person's own `plugin.project.set`.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum NotEnabledBy {
+pub enum PluginNotEnabledBy {
     Server,
     Managed,
     Profile,
@@ -257,13 +257,14 @@ pub enum NotEnabledBy {
 }
 
 /// `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
-/// of `plugin` in `project_id`, where `by` does not enable it; pins and renders are untouched.
+/// of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
+/// order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PluginNotEnabledForProject {
     pub plugin: String,
     pub project_id: String,
-    pub by: NotEnabledBy,
+    pub by: PluginNotEnabledBy,
 }
 
 impl Details for PluginNotEnabledForProject {

@@ -59,6 +59,8 @@ pub enum NameUnqualifiedReason {
 /// `@local`, trusted-project, kernel or bundled definition; `candidates` are installed plugins'
 /// qualified ids (the `fix` spells them). Without a `name`, `reason: noDefault`: nothing was
 /// named and no default resolves, for instance `fin render` with `@finisher/formats` disabled.
+/// The fields are flat optionals, as the plan types them: the resolver (Task 6) sends one of the
+/// two shapes, and the catalogue does not refuse a mix of them.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NameUnqualified {
@@ -103,7 +105,7 @@ impl Details for CustomiseKeyUnknown {
 /// Who holds a locked key: only the `managed` ceiling does.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum LockedBy {
+pub enum CustomiseLockedBy {
     Managed,
 }
 
@@ -112,7 +114,7 @@ pub enum LockedBy {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct CustomiseLocked {
     pub key: String,
-    pub by: LockedBy,
+    pub by: CustomiseLockedBy,
 }
 
 impl Details for CustomiseLocked {

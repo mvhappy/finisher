@@ -4106,7 +4106,7 @@
       "description": "`CUSTOMISE_LOCKED` (fc §4.3): `managed` fixes `key`, so no layer below it may set it.",
       "properties": {
         "by": {
-          "$ref": "#/$defs/LockedBy"
+          "$ref": "#/$defs/CustomiseLockedBy"
         },
         "key": {
           "type": "string"
@@ -4117,6 +4117,13 @@
         "by"
       ],
       "type": "object"
+    },
+    "CustomiseLockedBy": {
+      "description": "Who holds a locked key: only the `managed` ceiling does.",
+      "enum": [
+        "managed"
+      ],
+      "type": "string"
     },
     "CustomiseNotProjectSettable": {
       "additionalProperties": false,
@@ -10543,13 +10550,6 @@
       ],
       "type": "object"
     },
-    "LockedBy": {
-      "description": "Who holds a locked key: only the `managed` ceiling does.",
-      "enum": [
-        "managed"
-      ],
-      "type": "string"
-    },
     "LoginPathUnread": {
       "additionalProperties": false,
       "description": "`LOGIN_PATH_UNREAD` (owner answer O11, #551; spec 7 §8.6.5): the user's login shell did not\nprint its `PATH` within its limits, so CLI sessions run with `finisherd`'s own `PATH` and the\ntoolchains it names; the server asks again after a backoff. A warning (`server.status`,\n`agent.providers`, a session's start), never the error a command exits with.",
@@ -12492,7 +12492,7 @@
     },
     "NameUnqualified": {
       "additionalProperties": false,
-      "description": "`NAME_UNQUALIFIED` (fc §4.4, §9): the short `name` of alias kind `kind` has no alias and no\n`@local`, trusted-project, kernel or bundled definition; `candidates` are installed plugins'\nqualified ids (the `fix` spells them). Without a `name`, `reason: noDefault`: nothing was\nnamed and no default resolves, for instance `fin render` with `@finisher/formats` disabled.",
+      "description": "`NAME_UNQUALIFIED` (fc §4.4, §9): the short `name` of alias kind `kind` has no alias and no\n`@local`, trusted-project, kernel or bundled definition; `candidates` are installed plugins'\nqualified ids (the `fix` spells them). Without a `name`, `reason: noDefault`: nothing was\nnamed and no default resolves, for instance `fin render` with `@finisher/formats` disabled.\nThe fields are flat optionals, as the plan types them: the resolver (Task 6) sends one of the\ntwo shapes, and the catalogue does not refuse a mix of them.",
       "properties": {
         "candidates": {
           "items": {
@@ -13006,17 +13006,6 @@
         }
       },
       "type": "object"
-    },
-    "NotEnabledBy": {
-      "description": "Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project: the\nserver's switch, `managed`, the active profile's lists, `finisher.customise.json`, or the\nperson's own `plugin.project.set`.",
-      "enum": [
-        "server",
-        "managed",
-        "profile",
-        "projectFile",
-        "person"
-      ],
-      "type": "string"
     },
     "NotFoundDetails": {
       "additionalProperties": false,
@@ -15380,12 +15369,23 @@
       ],
       "type": "object"
     },
+    "PluginNotEnabledBy": {
+      "description": "Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project, in the\norder they are checked: the server's switch, `managed`, the active profile's lists,\n`finisher.customise.json`, the person's own `plugin.project.set`.",
+      "enum": [
+        "server",
+        "managed",
+        "profile",
+        "projectFile",
+        "person"
+      ],
+      "type": "string"
+    },
     "PluginNotEnabledForProject": {
       "additionalProperties": false,
-      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in `project_id`, where `by` does not enable it; pins and renders are untouched.",
+      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in project `projectId`, where `by` does not enable it (the first term, in the\norder of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.",
       "properties": {
         "by": {
-          "$ref": "#/$defs/NotEnabledBy"
+          "$ref": "#/$defs/PluginNotEnabledBy"
         },
         "plugin": {
           "type": "string"

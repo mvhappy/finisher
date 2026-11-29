@@ -63,6 +63,10 @@ fn customise_codes_typed() {
         json!({"capability": "transcribe", "candidates": ["@a/x", "@b/y"]}),
     );
     bad("PROVIDER_AMBIGUOUS", json!({"capability": "transcribe"}));
+    bad(
+        "PROVIDER_AMBIGUOUS",
+        json!({"capability": "transcribe", "candidates": [], "default": "@a/x"}),
+    );
 
     for code in ["CUSTOMISE_KEY_UNKNOWN", "CUSTOMISE_NOT_PROJECT_SETTABLE"] {
         ok(code, json!({"key": "defaults.render.template"}));
@@ -81,6 +85,14 @@ fn customise_codes_typed() {
 
     ok("PROFILE_UNKNOWN", json!({"id": "@acme/pack:studio"}));
     bad("PROFILE_UNKNOWN", json!({}));
+    bad(
+        "PROFILE_UNKNOWN",
+        json!({"id": "@acme/pack:studio", "layer": "user"}),
+    );
+    bad(
+        "PLUGIN_NOT_ENABLED_FOR_PROJECT",
+        json!({"plugin": "@acme/x", "projectId": "p", "by": "person", "branch": "main"}),
+    );
 
     let by = ["server", "managed", "profile", "projectFile", "person"];
     for b in by {
@@ -132,6 +144,14 @@ fn warning_class_for_status_codes() {
     bad("PROFILE_CHANGED", json!({"id": "@acme/pack:studio"}));
     bad("CUSTOMISE_EDITED", json!({"layer": "user"}));
     bad(
+        "PROFILE_CHANGED",
+        json!({"id": "@acme/pack:studio", "layer": "user", "sha256": "aa"}),
+    );
+    bad(
+        "CUSTOMISE_EDITED",
+        json!({"layer": "user", "keys": [], "by": "person"}),
+    );
+    bad(
         "CUSTOMISE_EDITED",
         json!({"layer": "user", "keys": "agent.harness"}),
     );
@@ -159,4 +179,19 @@ fn catalogue_has_8i_codes() {
         assert!(r["details"]["$ref"].is_string(), "{code} details are typed");
     }
     assert_eq!(row("PLUGIN_NOT_ENABLED_FOR_PROJECT")["feature"], "plugins");
+    // The warnings' layers are exactly the value order's (owner answer 3), `folder` reserved and
+    // no `workspace`: a new or renamed layer is a change of this catalogue, not of a reader.
+    let layers: Vec<&str> = doc["$defs"]["CustomiseLayer"]["enum"]
+        .as_array()
+        .expect("CustomiseLayer is a string enum")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        layers,
+        [
+            "kernel", "bundled", "plugin", "server", "user", "folder", "project", "local",
+            "managed"
+        ]
+    );
 }
