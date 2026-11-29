@@ -5,7 +5,7 @@
 // wrap the sandbox's `spawn` to see every signal and option.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -1421,14 +1421,14 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
       return JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")) as { permissions: { deny?: string[] }; sandbox?: { filesystem?: { allowRead: string[] } } };
     };
     const data = (mkdirSync(join(tmp, "data"), { recursive: true }), realpathSync(join(tmp, "data")));
-    // 1. Server data denied in full; the session's own folders (its CLAUDE_CODE_TMPDIR, its credential) the holes; on.
-    const w = await open({});
-    const s = await turn(w);
+    // 1. Server data denied in full; the session's own folders (its credential, its CLI temporary directory) the holes; on.
+    const w = await open({}), s = await turn(w);
     expect(s.permissions.deny).toEqual(expect.arrayContaining([`Read(/${data})`, `Read(/${data}/**)`]));
-    const own = realpathSync(String(w.spawns.at(-1)!.opts.env?.CLAUDE_CODE_TMPDIR));
-    const holes = s.sandbox?.filesystem?.allowRead ?? [];
-    expect(holes).toEqual(expect.arrayContaining([own, join(dirname(own), "credential.json")]));
-    expect(holes).not.toContain(data);
+    // Its CLI temporary directory outside server data (#189): read and written, its parent the shell's denyRead, no Read rule.
+    const [own, holes] = [realpathSync(String(w.spawns.at(-1)!.opts.env?.CLAUDE_CODE_TMPDIR)), s.sandbox?.filesystem?.allowRead ?? []];
+    expect([holes.includes(own), holes.some((h) => h.startsWith(join(data, "agents")) && h.endsWith("/credential.json"))]).toEqual([true, true]);
+    expect([own.startsWith(data), holes.includes(data), s.permissions.deny!.some((r) => r.includes(basename(dirname(own))))]).toEqual([false, false, false]);
+    expect(s.sandbox?.filesystem).toMatchObject({ denyRead: expect.arrayContaining([dirname(own)]), allowWrite: expect.arrayContaining([own]) });
     expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "on", unconfined: false })]);
     await w.close();
     // 2. Holes and rules reach the check: exactly the holes loosen nothing, another is loosened, an ignored rule is read open.
