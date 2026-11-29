@@ -5,6 +5,7 @@
 import type { InstallPlan, Listing, Permission, PluginInfo } from "@finisher/core-types";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
 import { safe } from "./safe.ts";
+import { whatItIs } from "../plugins/provenance.ts";
 
 /** The warnings the person must see before anything else, with the words they are shown in. */
 const LOUD: Record<string, (w: { details?: Record<string, unknown> }) => string[]> = {
@@ -81,10 +82,11 @@ export function renderPlan(plan: InstallPlan): Rendered {
     const w = warnings.find((x) => x.code === code);
     if (w !== undefined) lines.push(...say(w), "");
   }
-  const { plugin, source } = plan;
+  const { plugin } = plan;
   const verb = plan.action === "install" ? "Install" : plan.action === "update" ? "Update" : "DOWNGRADE";
   const move = plan.from == null ? safe(plugin.version) : `${safe(plan.from)} → ${safe(plugin.version)}`;
-  const from = source.kind === "registry" && source.registryId != null ? ` from registry ${safe(source.registryId)}` : ` (${safe(source.kind)})`;
+  const of = whatItIs.ofPlan(plan);
+  const from = "registry" in of ? ` from registry ${safe(of.registry)}` : ` (${safe(of.source)})`;
   lines.push(`${verb} ${safe(plugin.id)} ${move}${from}`);
   lines.push(`  ${plugin.kind === "code" ? "a code plugin" : "a content pack"} by ${safe(plugin.publisher)}, ${bytesText(plan.bytes)} unpacked`);
   lines.push(`  Licence: ${safe(plan.licence.spdx)} (${safe(plan.licence.class)})`);
@@ -109,7 +111,8 @@ export function renderPlan(plan: InstallPlan): Rendered {
 /** One installed plugin as a line. */
 export function installedLine(p: InstalledRow): string {
   const state = p.state === "active" ? (p.enabled ? "enabled" : "disabled") : p.state;
-  const from = p.source === "registry" && p.registryId !== undefined ? ` from ${safe(p.registryId)}` : ` (${safe(p.source)})`;
+  const of = whatItIs.ofRow(p);
+  const from = "registry" in of ? ` from ${safe(of.registry)}` : ` (${safe(of.source)})`;
   return `${safe(p.id)} ${safe(p.version)}  ${safe(p.kind)}  ${safe(state)}${p.autoUpdate ? "  auto-update" : ""}${from}${p.registryStaleDays === undefined ? "" : `  registry ${safe(p.registryStaleDays)} days stale`}`;
 }
 

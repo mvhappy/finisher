@@ -13,6 +13,7 @@ import { finError, toFinError } from "../../errors.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
 import { type NodeArgv, nodeArgs } from "./node-runtime.ts";
+import { whatItIs } from "../provenance.ts";
 
 /** The manifest's file name in a package (`fin_plugin_api::MANIFEST_FILE`). */
 export const MANIFEST_FILE = "finisher-plugin.json";
@@ -46,7 +47,7 @@ export function unusable(row: InstalledFull): ReturnType<typeof finError> | unde
  * developer plugin (Task 11) runs from its own folder: its `dir` is that folder's real path.
  */
 export function storeDirOf(serverData: string, row: Pick<InstalledFull, "id" | "source" | "dir">): string {
-  if (row.source === "dev") {
+  if (whatItIs.oneRun(row)) {
     if (!isAbsolute(row.dir)) throw finError("PLUGIN_NOT_FOUND", `${row.id} has no folder`, { plugin: row.id, reason: "devDir" });
     return row.dir;
   }

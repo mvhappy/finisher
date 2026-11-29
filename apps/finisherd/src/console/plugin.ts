@@ -16,6 +16,7 @@ import { has, one, onlyFlags, usage } from "./format.ts";
 import { infoLines, installedLine, listingLines, renderPlan, widens } from "./plugin-render.ts";
 import { safe } from "./safe.ts";
 import type { ConsoleConnection } from "./client.ts";
+import { verifiedBy } from "../plugins/provenance.ts";
 
 const ID = /^@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}$/;
 const VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -97,7 +98,7 @@ async function ls(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<num
   else {
     if (list.plugins.length === 0) ctx.output.out("No plugins installed.");
     for (const p of list.plugins) ctx.output.out(installedLine(p));
-    for (const b of list.bundled?.plugins ?? []) if (!b.ok) ctx.output.out(`!! ${safe(b.id)} ${safe(b.version)}: ${safe(b.code ?? "its files do not match this build")}`);
+    for (const b of verifiedBy.shippedChecks(list)) if (!b.ok) ctx.output.out(`!! ${safe(b.id)} ${safe(b.version)}: ${safe(b.code ?? "its files do not match this build")}`);
     for (const p of list.problems ?? []) ctx.output.out(`!! ${safe(p.id)} ${safe(p.version)}: ${safe(p.reason)}; it was switched off`);
   }
   return 0;

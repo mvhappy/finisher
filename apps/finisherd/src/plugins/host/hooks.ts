@@ -56,6 +56,7 @@ import type { HookAt } from "../../hooks/engine.ts";
 import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from "../../hooks/process.ts";
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
+import { agentVisible, installedBy, whatItIs } from "../provenance.ts";
 import { hostRoots } from "./log.ts";
 import { grantsOf } from "../store-sync.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
@@ -187,7 +188,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   const failed = new Set<string>();
   /** Whether `row`'s store folder is gone (a developer plugin's own folder is not the store's; a bad `dir` is `unreadable`'s). */
   const filesGone = (row: InstalledFull): boolean => {
-    if (row.source === "dev") return false;
+    if (!whatItIs.hasStoreFolder(row)) return false;
     try {
       return !existsSync(storeDirOf(d.serverData, row));
     } catch {
@@ -232,7 +233,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
 
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
   const receives = (row: InstalledFull, at: HookAt, rights: JobRights): string | undefined => {
-    if (row.source === "dev" && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
+    if (!agentVisible.toAgents(row) && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
     if (at.projectId === undefined) return rights.projects === "all" ? undefined : "a server-scoped event reaches only rights over every project";
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
   };
@@ -326,13 +327,13 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       const refused = receives(row, at, rights);
       if (refused !== undefined) return notReceived(refused);
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
-      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedInstall: { version: row.version, bundled: row.source === "bundled" } } : {}) };
+      if (closed !== undefined) return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
       // A failure because the folder went after the check above (before or while the job ran) is
       // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass.
-      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: { version: row.version, bundled: row.source === "bundled" } };
+      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: installedBy.facts(row) };
       return ran;
     },
   };

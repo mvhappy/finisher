@@ -31,6 +31,7 @@ import type { PluginHostHooks } from "./host/processes.ts";
 import { commandNamesOf, type ManifestCommand } from "./command-names.ts";
 import type { CommandsOf, ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
+import { installedBy, publisherScopes, removable, verifiedBy, whatItIs } from "./provenance.ts";
 
 /** A version a refresh revoked. */
 export type Revoked = RefreshApplied["revocations"][number];
@@ -69,9 +70,6 @@ export interface LifecycleDeps extends PlanDeps {
   /** Where suggestions live (5E Decision 11): review items. */
   readonly suggestions: PluginSuggestions;
 }
-
-/** Who installs the plugins that come with Finisher. */
-export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false, present: false };
 
 const notInstalled = (id: string) => finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "Check the plugin's id in the list of installed plugins.");
 
@@ -169,7 +167,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (baseOf(tables, row.pluginId) !== row.base) return yield* Effect.fail(changed());
       const staged = yield* attemptJson<InstallPlan>(() => native.stagedPlan(row.id));
       const dirs = tables.installed().flatMap((p) => {
-        const full = p.id === row.pluginId || p.source === "dev" ? undefined : tables.installedFull(p.id);
+        const full = p.id === row.pluginId || !whatItIs.hasStoreFolder(p) ? undefined : tables.installedFull(p.id);
         return full === undefined ? [] : [full.dir];
       });
       const placed = yield* attemptJson<InstalledPlugin>(() => native.commit(row.id, row.digest, JSON.stringify(accept), JSON.stringify({ installedDirs: dirs }))).pipe(
@@ -193,7 +191,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const content = placed.kind === "content";
       // The owner's switch survives an update: a pack they turned off stays off, also a bundled
       // one that was revoked meanwhile (its `enabled` is still their choice, review M2).
-      const keepOff = content && prev !== undefined && (prev.state === "disabled" || (prev.state === "revoked" && prev.source === "bundled" && !prev.enabled));
+      const keepOff = content && prev !== undefined && (prev.state === "disabled" || (prev.state === "revoked" && installedBy.byApp(prev) && !prev.enabled));
       // A code plugin installs disabled (8A); an approved update of one keeps what it had: an
       // enabled one stays enabled (the person approved the new version's plan), one in a crash
       // loop stays there until its owner enables it (sp8b Task 5).
@@ -253,7 +251,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       // Only what was verified under the root `id` has now updates by itself (review M1).
       const rows = tables
         .installed()
-        .filter((p) => p.registryId === id && p.source === "registry" && p.kind === "content" && p.autoUpdate && p.state !== "revoked")
+        .filter((p) => p.registryId === id && installedBy.byRegistry(p) && p.kind === "content" && p.autoUpdate && p.state !== "revoked")
         .filter((p) => tables.installedRootMatches(p.id));
       for (const p of rows) {
         const staged = yield* Effect.option(stagedHere(stagePlan(deps, { id: p.id, update: true, registry: id }, by, id, true)));
@@ -305,7 +303,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     Effect.gen(function* () {
       const row = tables.installedOne(id);
       if (row === undefined) return yield* Effect.fail(notInstalled(id));
-      if (row.source === "bundled") return yield* Effect.fail(finError("PLUGIN_BUNDLED", `${id} comes with Finisher and cannot be removed`, { id }, "Disable it instead."));
+      if (removable.disableOnly(row)) return yield* Effect.fail(finError("PLUGIN_BUNDLED", `${id} comes with Finisher and cannot be removed`, { id }, "Disable it instead."));
       if (row.kind === "code") yield* stopCode(id, { fail: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) });
       // A row whose store directory is already gone (a removal interrupted after it) is removed too.
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
@@ -325,7 +323,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     locked(
       Effect.gen(function* () {
         let prev = tables.installedFull(entry.id);
-        if (prev !== undefined && prev.source !== "bundled") {
+        if (prev !== undefined && publisherScopes.heldElsewhere(prev)) {
           return yield* Effect.fail(finError("PLUGIN_ALREADY_INSTALLED", `${entry.id} is installed from elsewhere`, { id: entry.id }, "Remove it to use the one that comes with Finisher."));
         }
         // `refill` (#192): the installed version and tree, whose store folder is gone, placed again;
@@ -339,7 +337,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         const rebuilt = !refill && prev !== undefined && prev.version === entry.version ? prev : undefined;
         const body = {
           id: entry.id,
-          source: { kind: "bundled", root },
+          source: installedBy.appPlanSource(root),
           update: prev !== undefined && rebuilt === undefined && !refill,
           // An older app than the installed version (a rollback) installs its own version.
           allowDowngrade: prev !== undefined && rebuilt === undefined && !refill,
@@ -356,11 +354,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
           digest: plan.digest,
           pluginId: plan.plugin.id,
           version: plan.plugin.version,
-          source: "bundled",
+          ...installedBy.appPlanRow,
           action: plan.action,
-          byKind: BUNDLED_BY.kind,
-          byId: BUNDLED_BY.id,
-          human: false,
           base: baseOf(tables, entry.id),
           unusable: false,
           createdAt: clock(),
@@ -368,7 +363,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         };
         yield* Effect.try({ try: () => tables.addPlan(row), catch: toFinError });
         // `undefined` keeps the owner's automatic-update choice of the installed version.
-        const done = yield* place(row, { copyleft: false, thirdPartyCode: false }, rebuilt?.autoUpdate, BUNDLED_BY).pipe(
+        const done = yield* place(row, { copyleft: false, thirdPartyCode: false }, rebuilt?.autoUpdate, installedBy.app).pipe(
           Effect.tapError(() =>
             Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(Effect.ignore(attempt(() => native.discardPlan(row.id))))),
           ),
@@ -387,7 +382,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     locked(
       Effect.sync(() => {
         const row = tables.installedOne(id);
-        if (row === undefined || row.source !== "bundled" || row.state === "revoked") return false;
+        if (row === undefined || !verifiedBy.compiledHash(row) || row.state === "revoked") return false;
         // Only `state` changes: `enabled` stays the owner's choice, so the restore below puts
         // back what they had (review M2). Nothing is served while the state is `revoked`.
         return tables.setState(id, row.enabled, "revoked", clock());
@@ -404,7 +399,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     locked(
       Effect.gen(function* () {
         const row = tables.installedOne(id);
-        if (row === undefined || row.source !== "bundled" || row.state !== "revoked") return false;
+        if (row === undefined || !verifiedBy.compiledHash(row) || row.state !== "revoked") return false;
         const on = row.kind === "content" && row.enabled;
         // A refusal leaves it revoked and fails the sync's item, so the status names why.
         if (on) yield* deps.manifestCheck(tables.installedFull(id)!);

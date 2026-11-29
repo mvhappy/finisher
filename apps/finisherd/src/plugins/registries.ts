@@ -26,6 +26,7 @@ import { actorOf, PluginTables, type RegistryRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import { ReviewStore } from "../reviews/store.ts";
 import { type PluginSuggestions, pluginSuggestions } from "../reviews/suggestions.ts";
+import { whatItIs } from "./provenance.ts";
 
 export { actorOf, PluginTables } from "./tables.ts";
 
@@ -229,7 +230,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         // Rows of plugins no longer installed run nothing (an uninstall by an older build left them live).
         Effect.ignore(Effect.try({ try: () => commandNamesOf(tables.store).clearExcept(new Set(tables.installed().map((p) => p.id))), catch: toFinError })),
         Effect.forEach(
-        tables.installed().filter((p) => p.kind === "code" && p.source !== "dev"),
+        tables.installed().filter((p) => p.kind === "code" && !whatItIs.oneRun(p)),
         (p) =>
           Effect.flatMap(commandsOf(tables.installedFull(p.id)!), (commands) => Effect.try({ try: () => tables.store.tx(() => commandNamesOf(tables.store).record(p.id, commands)), catch: toFinError })).pipe(
             Effect.catch((e) => Effect.logWarning(`finisherd: the command names of ${p.id} could not be recorded: ${e.code}: ${e.message}`)),
