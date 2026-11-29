@@ -48,8 +48,8 @@ const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): Dis
 });
 
 /**
- * The measured rows. Electron is Chromium's renderer and compositor, so it shares Chromium's row:
- * inferred from that compositor, not measured in Electron itself.
+ * The measured rows. Electron is Chromium's renderer and compositor, so it shares Chromium's row
+ * (on macOS measured in Electron too: −0.531 ms, 2026-11-29, spec 6 §30.7).
  *
  * - macOS −0.54 ms: 6F Task 24's glass capture, 2026-11-29 (spec 6 §30.7; harness
  *   `specs/glass.spec.ts`), Chromium on an Apple M4's built-in 60 Hz display, ScreenCaptureKit's
