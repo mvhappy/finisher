@@ -83,7 +83,13 @@ pub struct PluginManifestInvalid {
     pub feature: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
-    /// `hostApiTooLow`: the host API the features need and the lowest one the range admits.
+    /// A file command's media type that is not in the host's table (`mediaType`) or is listed
+    /// twice (`duplicateMediaType`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    /// `hostApiTooLow`: the host API the features need (the lowest one the range admits is
+    /// `admits`); a file command's `permissionMissing`: the permission its direction needs
+    /// (`project:write`, `project:read` or `net`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

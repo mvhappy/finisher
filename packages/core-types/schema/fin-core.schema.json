@@ -4834,6 +4834,14 @@
           },
           "type": "array"
         },
+        "fileCommands": {
+          "default": [],
+          "description": "File commands, once the host announces `kind:fileCommands`.",
+          "items": {
+            "$ref": "#/$defs/FileCommandContribution"
+          },
+          "type": "array"
+        },
         "fontCatalogs": {
           "default": [],
           "items": {
@@ -7932,6 +7940,74 @@
         "cached"
       ],
       "type": "string"
+    },
+    "FileCommandContribution": {
+      "additionalProperties": false,
+      "description": "One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.",
+      "properties": {
+        "accepts": {
+          "description": "The input's media types (`import`, `publish`: at least one, at most 16, each once, from the\nhost's table); refused for `export`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "args": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin among file commands and the names and\naliases of its `commands`.",
+          "type": "string"
+        },
+        "produces": {
+          "description": "The outputs' media types (`export`: at least one, at most 16, each once, from the host's\ntable); refused for `import` and `publish`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeoutS": {
+          "description": "Seconds, 1 to 3,600; 600 when absent.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "direction",
+        "args"
+      ],
+      "type": "object"
+    },
+    "FileDirection": {
+      "description": "Which way the file goes.",
+      "oneOf": [
+        {
+          "const": "import",
+          "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:write`; lists `accepts`.",
+          "type": "string"
+        },
+        {
+          "const": "export",
+          "description": "The plugin reads a snapshot and writes files to `out/`, placed under the shared exports\nfolder. Needs `project:read`; lists `produces`.",
+          "type": "string"
+        },
+        {
+          "const": "publish",
+          "description": "A finished export is placed in `in/` and the plugin sends it through brokered egress;\nfor an agent it always asks. Needs `net`; lists `accepts`.",
+          "type": "string"
+        }
+      ]
     },
     "FileGrant": {
       "description": "One mapped file (or directory, `name` ending in `/`) of the job directory.",

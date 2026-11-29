@@ -243,9 +243,15 @@ pub const HOST_FEATURES: &[Feature] = &[
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve
 /// yet, with the batch that serves them. They are in neither [`host_features`] nor the
 /// announcement, so a manifest requiring one is `PLUGIN_HOST_API {missing}` and a call answers
-/// `featureMissing`; the batch moves its rows into [`HOST_FEATURES`] in one commit.
-/// None since 8C Task 16 served the analysis calls.
-pub const PENDING_FEATURES: &[(Feature, &str)] = &[];
+/// `featureMissing`; the batch moves its rows into [`HOST_FEATURES`] in one commit. A pending
+/// kind is typed and validated where a host consumes it, and refused here as
+/// `PLUGIN_CONTRIBUTION_UNSUPPORTED`; its row is the id that covers its manifest fields
+/// (`tests/manifest_freeze.rs`). No method has been pending since 8C Task 16 served the analysis
+/// calls.
+pub const PENDING_FEATURES: &[(Feature, &str)] = &[
+    // File commands (8L Task 1 types them; Task 7 serves `plugin.file.run` and consumes them).
+    (Feature::Kind(ContributionKind::FileCommands), "8L Task 7"),
+];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
 pub fn pending_method(m: HostMethod) -> bool {
