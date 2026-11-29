@@ -42,7 +42,8 @@ const MEMBER = String.raw`(?:\??\.\s*source|\[\s*["']source["']\s*\])(?:\??\.kin
 const S1 = [
   new RegExp(String.raw`${MEMBER}\s*(?:[!=]==?|\?(?!\.)|&&|\|\|)`),
   new RegExp(String.raw`(?:[!=]==?|&&|\|\|)\s*[\w$?.\]\)]*${MEMBER}`),
-  new RegExp(String.raw`!\s*[\w$?.]*${MEMBER}`),
+  // A negation, not TypeScript's non-null `x!.source` (an `!` right after a name or a bracket).
+  new RegExp(String.raw`(?<![\w$\])\]])!\s*[\w$?.]*${MEMBER}`),
   new RegExp(String.raw`\bif\s*\(\s*[\w$?.]*${MEMBER}\s*\)`),
   new RegExp(String.raw`\[\s*[\w$?.]+${MEMBER}\s*\]`),
   new RegExp(String.raw`\bswitch\s*\(\s*[\w$?.]*${MEMBER}\s*\)`),

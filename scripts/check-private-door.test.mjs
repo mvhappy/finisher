@@ -53,7 +53,7 @@ const CLIENT = "apps/finisherd/src/console/x.ts";
 const rules = (out) => out.map((v) => v.match(/^PRIVATE_DOOR \S+:(\d+): (\S+):/)?.slice(1).join(" ") ?? v);
 
 test("source_member_read_refused", () => {
-  const out = run({ [HOST]: ["if (row.source === other) go();", "const k = row.source.kind ? 1 : 2;", 'if (row["source"] === s) go();', "if (!row?.source) go();", "const copy = { source: row.source };", "f(row.source);"].join("\n") });
+  const out = run({ [HOST]: ["if (row.source === other) go();", "const k = row.source.kind ? 1 : 2;", 'if (row["source"] === s) go();', "if (!row?.source) go();", "const copy = { source: row.source };", "f(row.source);", "f(of[0]!.plugin.source);", "f(row!.source, x);"].join("\n") });
   assert.deepEqual(rules(out), ["1 S1", "2 S1", "3 S1", "4 S1"]);
 });
 
