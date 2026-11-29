@@ -89,10 +89,10 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   assert.equal(cmd(p, "rust fin-node"), NFF(SEPARATE_LINES["fin-node"]));
   assert.deepEqual(names(p), [
     "golden-schema", "gates", "clippy", "fin-node build", "fin-node build:test", "font cache", "rust build",
-    "wasm build", "wasm checks", "codex pin", "client-gates build", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
+    "wasm build", "wasm checks", "codex pin", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
   ]);
   // The tests run side by side, after every build they need.
-  assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
+  assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["client gates", "tests"], ["rust tests", "tests"], ["vitest", "tests"]]);
   assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
   assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
   assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
@@ -114,7 +114,7 @@ test("a fin-wasm-only change: its native tests, the browser builds and the previ
   assert.deepEqual(p.packages, ["@finisher/preview"]);
   // fin-wasm is the client: the client gates run, on fin-node's production build too.
   assert.deepEqual(names(p), [
-    "golden-schema", "gates", "fin-node build", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "client-gates build", "client gates",
+    "golden-schema", "gates", "fin-node build", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "client gates",
     "rust tests", "vitest", "doc tests",
   ]);
   assert.equal(cmd(p, "rust tests"), `${RUN} fin-wasm`);
@@ -147,8 +147,7 @@ test("a spec-only change (the red-run demo's: one assertion in client-path.spec.
     const p = JSON.parse(r.stdout);
     assert.equal(p.clientGates, true, f);
     const gates = p.steps.find((s) => s.name === "client gates");
-    assert.deepEqual([gates?.group, gates?.rerun], ["", ""], `${f}: alone and never rerun`);
-    assert.ok(p.steps.some((s) => s.name === "client-gates build"), f);
+    assert.deepEqual([gates?.group, gates?.rerun], ["tests", ""], `${f}: in the tests group, never rerun`);
   }
   // And in the fixture workspace, by ownership alone.
   assert.equal(run(["packages/preview/harness/specs/client-path.spec.ts"]).clientGates, true);
@@ -168,19 +167,19 @@ test("every script the client gates start, and all it imports, selects them", ()
   assert.ok(seen.size > CLIENT_GATE_ENTRIES.length, "the walk followed imports");
 });
 
-test("the client gates come after every build they read, alone before the other tests, with no rerun", () => {
+test("the client gates run in the tests group, after every build they read, with no rerun", () => {
   for (const f of ["crates/fin/src/main.rs", "apps/finisherd/src/main.ts", "third_party/skew-client.json", "packages/core-types/src/index.ts"]) {
     const p = run([f]);
     // The client package and its wasm are selected; so is fin-node's production build.
     assert.ok(p.packages.includes("@finisher/preview") && p.wasm, f);
     const n = names(p);
-    for (const before of ["fin-node build", "fin-node build:test", "rust build", "wasm build"]) assert.ok(n.indexOf(before) !== -1 && n.indexOf(before) < n.indexOf("client-gates build"), `${f}: ${before}`);
-    assert.equal(n.indexOf("client gates"), n.indexOf("client-gates build") + 1, f);
+    for (const before of ["fin-node build", "fin-node build:test", "rust build", "wasm build"]) assert.ok(n.indexOf(before) !== -1 && n.indexOf(before) < n.indexOf("client gates"), `${f}: ${before}`);
     const gates = p.steps.find((s) => s.name === "client gates");
-    // Alone (no group), before the tests group, never rerun.
-    assert.deepEqual([gates.run, gates.group, gates.rerun], ['node scripts/land-client-gates.mjs run --cache "$cache"', "", ""], f);
-    assert.ok(n.indexOf("client gates") < n.indexOf("vitest"), f);
-    assert.equal(cmd(p, "client-gates build"), "land_wasm_bindgen && node scripts/land-client-gates.mjs build", f);
+    assert.deepEqual([gates.run, gates.group, gates.rerun], ['land_wasm_bindgen && node scripts/land-client-gates.mjs gates --cache "$cache"', "tests", ""], f);
+    // One run of the group: the steps beside it are its neighbours in the plan.
+    const grouped = p.steps.filter((s) => s.group === "tests").map((s) => s.name);
+    assert.deepEqual(n.slice(n.indexOf("client gates"), n.indexOf("client gates") + grouped.length), grouped, f);
+    assert.ok(!n.includes("client-gates build"), f);
   }
 });
 

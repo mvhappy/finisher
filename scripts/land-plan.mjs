@@ -36,7 +36,8 @@
 //   when anything that reaches the server, the client or the wire is selected (CLIENT_GATE_CRATES,
 //   CLIENT_GATE_PACKAGES, closed over their dependencies as above, so a fin-core or contracts change
 //   counts) or a file the run reads changes (CLIENT_GATE_FILES). They select @finisher/preview (its
-//   wasm build) and fin-node's production build; their tools are land-check.sh's setup.
+//   wasm build) and fin-node's production build, and run in the tests group; their tools are
+//   land-check.sh's setup.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -73,12 +74,11 @@ export const CLIENT_GATE_CRATES = ["fin", "fin-node", "fin-workers", "fin-sandbo
 /** Packages on it: the daemon, the client and the addon's package (contracts and core-types reach them as dependencies). */
 export const CLIENT_GATE_PACKAGES = ["finisherd", "@finisher/preview", "@finisher/fin-node"];
 /**
- * The client gates' group: none, so they run alone, before the tests group. The run is short (3m06s
- * on CI's 4-core runner, GitHub run 46069647313; the skew builds before it are the long part), it
- * gets no rerun, and on the queue machine (11 GB of memory) three browser shells, finisherd and
- * lavapipe beside the Rust tests and vitest would turn load into rejections.
+ * The client gates' group: the tests group, beside the Rust tests and vitest (owner, #317: not a
+ * serial step). Its cargo work has its own target dir and core share (land-client-gates.mjs), the
+ * skew builds come from a cache keyed by the pins, and it is never rerun.
  */
-export const CLIENT_GATES_GROUP = "";
+export const CLIENT_GATES_GROUP = "tests";
 /**
  * Files the client gates read that no package or crate owns: the pins, the workflow they mirror,
  * the land check's own wiring of them, and every script the run starts with all it imports
@@ -87,7 +87,7 @@ export const CLIENT_GATES_GROUP = "";
 export const CLIENT_GATE_FILES = new Set([
   "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml", "THIRD_PARTY_NOTICES.md", "scripts/land-check.sh",
   ...["land-plan", "land-refs", "land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "check-skew-pin", "fetch-electron-ffmpeg",
-    "build-preview", "check-vendored-notices", "build-wasm", "cache-root", "run-pnpm", "walk"].map((n) => `scripts/${n}.mjs`),
+    "land-skew-cache", "build-preview", "check-vendored-notices", "build-wasm", "cache-root", "run-pnpm", "walk"].map((n) => `scripts/${n}.mjs`),
 ]);
 /** The scripts the client gates start (land-client-gates.mjs and what it runs). */
 export const CLIENT_GATE_ENTRIES = ["land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "fetch-electron-ffmpeg", "build-preview", "build-wasm"].map((n) => `scripts/${n}.mjs`);
@@ -355,12 +355,9 @@ export function steps(sel, { crates, packages }) {
     if (sel.gateTests) add("gate tests", "pnpm test:gates");
   }
   if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
-  // After the builds it reads (rust build: `fin`; wasm build; fin-node's two): its own (the fixture
-  // writer, the harness page, the skew builds). The tools are land-check.sh's setup ("client-gates tools").
-  if (sel.clientGates) {
-    add("client-gates build", "land_wasm_bindgen && node scripts/land-client-gates.mjs build");
-    add("client gates", 'node scripts/land-client-gates.mjs run --cache "$cache"', CLIENT_GATES_GROUP);
-  }
+  // In the tests group, after the builds it reads (rust build: `fin`; wasm build; fin-node's two);
+  // its own builds run inside it. The tools are land-check.sh's setup ("client-gates tools").
+  if (sel.clientGates) add("client gates", 'land_wasm_bindgen && node scripts/land-client-gates.mjs gates --cache "$cache"', CLIENT_GATES_GROUP);
   // The test binaries take no cargo lock, so vitest (whose setup's builds are no-ops by now) runs beside them.
   // Each test step names its rerun: only what failed, once, serially, after the group (land-check.sh).
   if (defaultPicked.length > 0) {

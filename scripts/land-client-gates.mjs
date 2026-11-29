@@ -4,57 +4,47 @@
 // whenever land-plan.mjs selects them (`clientGates`).
 //
 //   node scripts/land-client-gates.mjs tools --cache <dir>   # land-check.sh's setup, before any step
-//   node scripts/land-client-gates.mjs build                  # the "client-gates build" step
-//   node scripts/land-client-gates.mjs run --cache <dir>      # the "client gates" step
+//   node scripts/land-client-gates.mjs gates --cache <dir>   # the "client gates" step, in the tests group
 //
 // tools: what preview.yml installs, fetched once and kept, each checked the way CI checks it:
 //   Playwright's chromium-headless-shell of the locked Playwright, under <cache>/ms-playwright
 //   (`playwright install`, which keeps what it has; the revision is third_party/preview-tools.json's);
 //   Electron's binary (its install.js, checked against its checksums.json; the zip is kept in
-//   <cache>/electron); the open-codecs ffmpeg (fetch-electron-ffmpeg.mjs, SHA-256 checked, kept under
-//   the target dir's `preview/`). Then the machine's part, which no script can fetch: lavapipe
-//   (FIN_GPU=software) and every shared library the two shells load (`ldd`). Either missing exits
-//   2, the land check's "the machine lacks a tool" code, naming the packages to install: never a
-//   skip, and never this branch's fault.
-// build: what the run reads, built beside the check's own builds (which it never rebuilds: `fin`,
-//   fin-node, the wasm and its preview are the plan's steps before this one):
-//   the fixture writer (`make_fixture`, as CI builds it); the harness page (build-preview.mjs);
-//   the pinned previous client (build-skew-client.mjs, its old tree installed online, so this
-//   machine's pnpm can check the packages' age: built once per pin and recipe, as CI keys it, re-checked after; its old tree's target dir goes as in CI, other pins' builds go); the
-//   servers one synthetic step ahead (build-skew-next.mjs, each class kept under a key of what CI's
-//   cache keys it by plus the root manifest, cargo's config and third_party/, so a range that
-//   changes none of it reuses them; their own target dirs stay, so a rebuild is incremental, and
-//   count in the check's LAND_TARGET_MAX_GB). Below the skew builds' disk floor the step fails
-//   naming the machine.
-// run: Playwright on both specs with CI's FIN_REQUIRE_BROWSER=1 FIN_REQUIRE_BROWSER_GPU=1 (and the
-//   check's FIN_GPU=software FIN_REQUIRE_GPU=1), no display (as CI), no retries (the config's 0 holds: nothing here
-//   adds any), then `check-client-gates.mjs --report` on its JSON report, which fails on any skip,
+//   <cache>/electron); the open-codecs ffmpeg (fetch-electron-ffmpeg.mjs, SHA-256 checked). Then the
+//   machine's part, which no script can fetch: lavapipe (FIN_GPU=software) and every shared library
+//   the two shells load (`ldd`). Either missing exits 2, the land check's "the machine lacks a tool"
+//   code, naming the packages to install: never a skip, and never this branch's fault.
+// gates: beside the Rust tests and vitest (the plan's tests group), so its cargo work has its own
+//   target dir, `<CARGO_TARGET_DIR>/client-gates` (gatesTarget): the check's own never sees a
+//   lock or a rebuild from it, and its builds use LAND_CLIENT_GATES_JOBS (default 4) of the
+//   machine's cores. It reads what the plan built before the group (`fin`, linked in from the
+//   check's target; fin-node's two builds; the wasm), builds the fixture writer (`make_fixture`, as
+//   CI builds it, and as the harness then finds it) and the harness page (build-preview.mjs; it
+//   keeps dist/wasm, the one part vitest reads), and takes the skew builds (the pinned previous
+//   client, the servers one synthetic step ahead) from land-skew-cache.mjs: keyed by the pins and
+//   their recipe, so a batch that changes Rust reuses them; a miss builds them (the old tree
+//   installed online, so this machine's pnpm can check its packages' age), below the skew builds'
+//   disk floor failing as the machine's problem. Then Playwright on both specs with CI's
+//   FIN_REQUIRE_BROWSER=1 FIN_REQUIRE_BROWSER_GPU=1 (and the check's FIN_GPU=software
+//   FIN_REQUIRE_GPU=1), no display (as CI), no retries (the config's 0 holds: nothing here adds
+//   any), then `check-client-gates.mjs --report` on its JSON report, which fails on any skip,
 //   failure, flaky result or step that did not run, in each shell. The step fails if either does,
 //   and the land check never reruns it.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statfsSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { restoreOrBuild } from "./land-skew-cache.mjs";
 import { pnpmSync } from "./run-pnpm.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** CI's env for both specs (preview.yml's client-gates job). */
 export const RUN_ENV = Object.freeze({ FIN_REQUIRE_BROWSER: "1", FIN_REQUIRE_BROWSER_GPU: "1" });
-/** What CI keys the servers one step ahead by (preview.yml, "Restore the servers one synthetic step ahead"). */
-export const CI_SKEW_NEXT_INPUTS = Object.freeze([
-  "Cargo.lock", "pnpm-lock.yaml", "rust-toolchain.toml", "crates", "packages/fin-node/package.json", "packages/fin-node/scripts",
-  "scripts/build-skew-next.mjs", "scripts/build-wasm.mjs",
-]);
-/**
- * The land key's inputs: CI's, and what else the builds read (the root manifest's profiles and
- * patches, cargo's config, the vendored and submodule sources). CI's cache is evicted within days;
- * this one never is, so nothing they read may change under it.
- */
-export const SKEW_NEXT_INPUTS = Object.freeze([...CI_SKEW_NEXT_INPUTS, "Cargo.toml", ".cargo", "third_party"]);
 export const CLASSES = Object.freeze(["additive", "breaking"]);
+/** Cargo jobs of the step's builds, beside the Rust tests and vitest (LAND_CLIENT_GATES_JOBS). */
+export const DEFAULT_JOBS = 4;
 /** Ubuntu 24.04 packages for the shells' libraries (preview.yml's apt line; Playwright's own list for the headless shell). */
 export const LIB_PACKAGES = Object.freeze({
   "libgtk-3.so.0": "libgtk-3-0t64", "libnss3.so": "libnss3", "libnssutil3.so": "libnss3", "libsmime3.so": "libnss3", "libnspr4.so": "libnspr4",
@@ -85,24 +75,8 @@ export function lacksMessage(what, libs) {
   return `land-check: the queue machine lacks ${libs.join(", ")} (${what} loads them): ${pkgs.length ? `sudo apt-get install ${pkgs.join(" ")}` : "install them"}${unknown.length ? ` (and whatever ships ${unknown.join(", ")})` : ""}; not this branch's fault`;
 }
 
-/** The skew-next key: the git objects of SKEW_NEXT_INPUTS at HEAD, or null when one has local changes (no reuse then). */
-export function skewNextKey(root, git = gitOut) {
-  const dirty = git(root, ["status", "--porcelain", "--untracked-files=all", "--", ...SKEW_NEXT_INPUTS]);
-  if (dirty === null || dirty.trim() !== "") return null;
-  const ids = SKEW_NEXT_INPUTS.map((p) => `${p} ${git(root, ["rev-parse", `HEAD:${p}`])?.trim() ?? "-"}`);
-  return createHash("sha256").update(ids.join("\n")).digest("hex");
-}
-
-/** The previous client's land key: the pin's commit and the recipe that built it (CI keys its cache by both). */
-export const skewClientKey = (commit, recipe) => createHash("sha256").update(`${commit}\n`).update(recipe).digest("hex");
-
 /** The step's verdict: the run's exit, else the report check's. */
 export const verdict = (runStatus, reportStatus) => (runStatus !== 0 ? runStatus || 1 : reportStatus);
-
-function gitOut(root, args) {
-  const r = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-  return r.status === 0 ? r.stdout : null;
-}
 
 function run(cmd, args, opts = {}) {
   console.log(`land-client-gates: ${cmd} ${args.join(" ")}`);
@@ -118,6 +92,14 @@ const target = (env = process.env) => {
   return resolve(env.CARGO_TARGET_DIR);
 };
 const browsersPath = (cache) => join(resolve(cache), "ms-playwright");
+/** The step's own target dir, inside the check's (its size counts in LAND_TARGET_MAX_GB; `cargo clean` takes it too). */
+export const gatesTarget = (env = process.env) => join(target(env), "client-gates");
+/** The environment of the step's builds and run: its own target dir, its share of the cores. */
+export function gatesEnv(env = process.env) {
+  const jobs = Number(env.LAND_CLIENT_GATES_JOBS ?? DEFAULT_JOBS);
+  if (!Number.isInteger(jobs) || jobs < 1) throw new Error(`land-client-gates: LAND_CLIENT_GATES_JOBS=${env.LAND_CLIENT_GATES_JOBS} is not a positive integer`);
+  return { ...env, CARGO_TARGET_DIR: gatesTarget(env), CARGO_BUILD_JOBS: String(jobs) };
+}
 
 /** The headless shell Playwright installed, at the pinned revision. */
 export function headlessShell(cache, root = ROOT) {
@@ -148,41 +130,13 @@ export function tools({ cache, env = process.env }) {
   const shell = headlessShell(cache);
   if (!existsSync(shell.dir)) throw new Error(`land-client-gates: playwright installed no chromium_headless_shell-${shell.rev} (third_party/preview-tools.json's revision) under ${browsersPath(cache)}`);
   run(process.execPath, ["packages/preview/node_modules/electron/install.js"], { env: { ...env, electron_config_cache: join(resolve(cache), "electron") } });
-  run(process.execPath, ["scripts/fetch-electron-ffmpeg.mjs"], { env });
+  run(process.execPath, ["scripts/fetch-electron-ffmpeg.mjs"], { env: gatesEnv(env) });
   if (process.platform !== "linux") return;
   if (!lavapipeFound())
     throw new MachineLacks("land-check: the queue machine lacks lavapipe (FIN_GPU=software; the server frames render on it): sudo apt-get install mesa-vulkan-drivers libvulkan1; not this branch's fault");
   checkLibs("Playwright's chromium-headless-shell", shell.exe);
   checkLibs("Electron", electronExe());
   console.log(`land-client-gates: tools ready (chromium-headless-shell r${shell.rev}, Electron ${electronExe()})`);
-}
-
-/** The previous client: built once per pin and recipe (its lockfile's packages fetched first, as CI does); other pins go. */
-function buildSkewClient(env) {
-  const pin = JSON.parse(readFileSync(join(ROOT, "third_party/skew-client.json"), "utf8"));
-  const dir = join(target(env), "skew-client");
-  const key = pin.commit ? skewClientKey(pin.commit, readFileSync(join(ROOT, "scripts/build-skew-client.mjs"))) : null;
-  const keyFile = pin.commit ? join(dir, pin.commit, "land-key") : null;
-  // Built by another recipe (or before the key existed): build-skew-client.mjs only re-checks a
-  // finished build, so it goes, worktree and all.
-  if (pin.commit && existsSync(join(dir, pin.commit, "built.json")) && (!existsSync(keyFile) || readFileSync(keyFile, "utf8").trim() !== key)) {
-    run(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env });
-  }
-  if (pin.commit && !existsSync(join(dir, pin.commit, "built.json"))) freeDisk(dir, env);
-  // Online (CI seeds the store and installs offline): this machine's pnpm checks each package's
-  // release age, which needs metadata that `pnpm fetch` does not cache (ERR_PNPM_NO_OFFLINE_META).
-  run(process.execPath, ["scripts/build-skew-client.mjs"], { env: { ...env, FIN_SKEW_CLIENT_ONLINE: "1" } });
-  if (keyFile && existsSync(join(dir, pin.commit, "built.json"))) writeFileSync(keyFile, `${key}\n`);
-  if (!existsSync(dir)) return;
-  for (const name of readdirSync(dir)) {
-    const at = join(dir, name);
-    if (name === pin.commit) rmSync(join(at, "target"), { recursive: true, force: true });
-    else {
-      if (existsSync(join(at, "src"))) spawnSync("git", ["worktree", "remove", "--force", join(at, "src")], { cwd: ROOT });
-      rmSync(at, { recursive: true, force: true });
-    }
-  }
-  spawnSync("git", ["worktree", "prune"], { cwd: ROOT });
 }
 
 /**
@@ -198,31 +152,38 @@ export function freeDisk(dir, env = process.env, statfs = statfsSync) {
   if (gb < floor) throw new Error(`land-check: the queue machine has only ${gb} GB free at ${at} (the skew builds need ${floor}): free space on it; not this branch's fault`);
 }
 
-/** The servers one synthetic step ahead, each class rebuilt only when what it is built from changed. */
-export function buildSkewNext({ env = process.env, key = skewNextKey(ROOT), runStep = run } = {}) {
-  for (const cls of CLASSES) {
-    const dir = join(target(env), "skew-next", cls);
-    const keyFile = join(dir, "land-key");
-    const built = existsSync(join(dir, "addon")) && existsSync(join(dir, "client", "wasm"));
-    if (key !== null && built && existsSync(keyFile) && readFileSync(keyFile, "utf8").trim() === key) {
-      console.log(`land-client-gates: skew-next ${cls}: kept (its inputs are unchanged)`);
-      continue;
-    }
-    rmSync(keyFile, { force: true });
-    if (runStep === run) freeDisk(dir, env);
-    runStep(process.execPath, ["scripts/build-skew-next.mjs", "--class", cls], { env });
-    if (key !== null) writeFileSync(keyFile, `${key}\n`);
-  }
-}
-
-/** The run's builds. `fin` comes from the plan's rust build (a `-p fin` build here could relink it with other features). */
-export function build({ env = process.env }) {
-  const fin = join(target(env), "release", process.platform === "win32" ? "fin.exe" : "fin");
-  if (!existsSync(fin)) throw new Error(`land-client-gates: ${fin} is missing: the plan's rust build step builds it before this one`);
-  run("cargo", ["build", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture"], { env });
-  run(process.execPath, ["scripts/build-preview.mjs"], { env });
-  buildSkewClient(env);
-  buildSkewNext({ env });
+/**
+ * The step's builds, in its own target dir: `fin` linked from the check's (a `-p fin` build could
+ * relink it with other features), the fixture writer, the harness page, the skew builds (cached).
+ */
+export function prepare({ cache, env = process.env, runStep = run, skew = restoreOrBuild }) {
+  const own = gatesEnv(env);
+  const exe = process.platform === "win32" ? "fin.exe" : "fin";
+  const fin = join(target(env), "release", exe);
+  if (!existsSync(fin)) throw new Error(`land-client-gates: ${fin} is missing: the plan's rust build step builds it before the tests group`);
+  mkdirSync(join(own.CARGO_TARGET_DIR, "release"), { recursive: true });
+  rmSync(join(own.CARGO_TARGET_DIR, "release", exe), { force: true });
+  symlinkSync(fin, join(own.CARGO_TARGET_DIR, "release", exe));
+  runStep("cargo", ["build", "--release", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture"], { env: own });
+  runStep(process.execPath, ["scripts/build-preview.mjs"], { env: own });
+  const pin = JSON.parse(readFileSync(join(ROOT, "third_party/skew-client.json"), "utf8"));
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim() || null;
+  return skew({
+    root: ROOT, cacheDir: join(resolve(cache), "skew"), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head,
+    build: () => {
+      freeDisk(own.CARGO_TARGET_DIR, own);
+      runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
+      // Online (CI seeds the store and installs offline): this machine's pnpm checks each package's
+      // release age, which needs metadata that `pnpm fetch` does not cache (ERR_PNPM_NO_OFFLINE_META).
+      runStep(process.execPath, ["scripts/build-skew-client.mjs"], { env: { ...own, FIN_SKEW_CLIENT_ONLINE: "1" } });
+      for (const cls of CLASSES) runStep(process.execPath, ["scripts/build-skew-next.mjs", "--class", cls], { env: own });
+    },
+    // The builds' own trees (the old tree's worktree, the feature builds' target dirs) go once stored.
+    cleanup: () => {
+      runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
+      rmSync(join(own.CARGO_TARGET_DIR, "skew-next"), { recursive: true, force: true });
+    },
+  });
 }
 
 /**
@@ -247,7 +208,7 @@ export function runGates({
   try {
     const pwEnv = runEnv(env, cache, report);
     // CI's `pnpm --filter @finisher/preview harness client-path skew`, without the harness script's
-    // build-preview.mjs (the build step ran it; the run reads only what the builds left).
+    // build-preview.mjs (prepare() ran it).
     const args = ["--filter", "@finisher/preview", "exec", "playwright", "test", "-c", "harness/playwright.config.ts", "client-path", "skew", "--reporter=list,json"];
     console.log(`land-client-gates: pnpm ${args.join(" ")}`);
     const r = pw(args, { cwd: ROOT, stdio: "inherit", env: pwEnv });
@@ -269,11 +230,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [cmd] = process.argv.slice(2);
   const cache = arg(process.argv, "--cache");
   try {
-    if ((cmd === "tools" || cmd === "run") && !cache) throw new Error(`land-client-gates: ${cmd} needs --cache <dir>`);
+    if (!cache) throw new Error(`land-client-gates: ${cmd ?? "a command"} needs --cache <dir>`);
     if (cmd === "tools") tools({ cache });
-    else if (cmd === "build") build({});
-    else if (cmd === "run") process.exitCode = runGates({ cache });
-    else throw new Error("usage: node scripts/land-client-gates.mjs tools|build|run [--cache <dir>]");
+    else if (cmd === "gates") {
+      prepare({ cache });
+      process.exitCode = runGates({ cache, env: gatesEnv() });
+    } else throw new Error("usage: node scripts/land-client-gates.mjs tools|gates --cache <dir>");
   } catch (e) {
     console.error(e.message);
     process.exitCode = e instanceof MachineLacks ? 2 : 1;

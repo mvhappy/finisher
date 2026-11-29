@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  buildSkewNext, checkLibs, runGates, CI_SKEW_NEXT_INPUTS, freeDisk, lacksMessage, lavapipeFound, MachineLacks, missingLibs, RUN_ENV, runEnv, SKEW_NEXT_INPUTS, skewClientKey, skewNextKey, verdict,
+  checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, RUN_ENV, runEnv, runGates, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -46,19 +46,6 @@ test("lavapipeFound looks for Mesa's lvp ICD file", () => {
   assert.equal(lavapipeFound([join(none, "icd.d"), join(lvp, "icd.d")]), true);
 });
 
-test("skewNextKey follows CI's cache key inputs, changes with any of them, and refuses a dirty tree", () => {
-  const ids = Object.fromEntries(SKEW_NEXT_INPUTS.map((p, i) => [p, `id${i}`]));
-  const git = (status) => (_root, args) => (args[0] === "status" ? status : `${ids[args[1].slice(5)]}\n`);
-  const a = skewNextKey("/r", git(""));
-  assert.match(a, /^[0-9a-f]{64}$/);
-  assert.equal(skewNextKey("/r", git("")), a);
-  ids.crates = "other";
-  assert.notEqual(skewNextKey("/r", git("")), a);
-  assert.equal(skewNextKey("/r", git(" M crates/fin-core/src/lib.rs\n")), null);
-  assert.equal(skewNextKey("/r", () => null), null);
-  assert.ok(SKEW_NEXT_INPUTS.includes("crates") && SKEW_NEXT_INPUTS.includes("Cargo.lock"));
-});
-
 test("runGates: a failing spec fails the step whatever the report check says; no report fails; no retries are asked for", () => {
   const cache = fixtureRoot({});
   const calls = [];
@@ -91,22 +78,6 @@ test("the step fails when Playwright fails or the report check fails", () => {
   assert.equal(verdict(3, 1), 3);
 });
 
-test("the land key hashes every input of preview.yml's skew-next cache key, and the root manifest, cargo config and third_party", () => {
-  const yml = readFileSync(new URL("../.github/workflows/preview.yml", import.meta.url), "utf8");
-  const key = /key: skew-next-\$\{\{ runner\.os \}\}-\$\{\{ hashFiles\(([^)]*)\) \}\}/.exec(yml)?.[1];
-  assert.ok(key, "the skew-next cache key in preview.yml");
-  const paths = [...key.matchAll(/'([^']+)'/g)].map((m) => m[1].replace(/\/\*\*$/, ""));
-  assert.deepEqual([...paths].sort(), [...CI_SKEW_NEXT_INPUTS].sort());
-  for (const p of [...CI_SKEW_NEXT_INPUTS, "Cargo.toml", ".cargo", "third_party"]) assert.ok(SKEW_NEXT_INPUTS.includes(p), p);
-});
-
-test("the previous client's key changes with its pin and with the recipe that builds it", () => {
-  const a = skewClientKey("abc", "recipe 1");
-  assert.equal(skewClientKey("abc", "recipe 1"), a);
-  assert.notEqual(skewClientKey("abd", "recipe 1"), a);
-  assert.notEqual(skewClientKey("abc", "recipe 2"), a);
-});
-
 test("checkLibs: a missing library is the machine's (MachineLacks), an unreadable shell or a failed ldd is not a pass", () => {
   const exe = join(fixtureRoot({ "shell": "" }), "shell");
   const ldd = (out, status = 0) => () => ({ stdout: out, stderr: "", status });
@@ -131,34 +102,42 @@ test("freeDisk fails below the skew builds' floor, naming the machine", () => {
   assert.doesNotThrow(() => freeDisk(dir, { FIN_SKEW_MIN_FREE_GB: "8" }, fs(10)));
 });
 
-test("buildSkewNext reuses a class built under the same key, rebuilds on another key, a null key or a partial build", () => {
-  const target = fixtureRoot({});
-  const env = { CARGO_TARGET_DIR: target };
-  const built = [];
-  const runStep = (_cmd, args) => {
-    const cls = args.at(-1);
-    built.push(cls);
-    mkdirSync(join(target, "skew-next", cls, "addon"), { recursive: true });
-    mkdirSync(join(target, "skew-next", cls, "client", "wasm"), { recursive: true });
+test("the step's builds use their own target dir inside the check's, and LAND_CLIENT_GATES_JOBS of the cores", () => {
+  const env = gatesEnv({ CARGO_TARGET_DIR: "/t", PATH: "/bin" });
+  assert.deepEqual([env.CARGO_TARGET_DIR, env.CARGO_BUILD_JOBS, env.PATH, gatesTarget({ CARGO_TARGET_DIR: "/t" })], ["/t/client-gates", "4", "/bin", "/t/client-gates"]);
+  assert.equal(gatesEnv({ CARGO_TARGET_DIR: "/t", LAND_CLIENT_GATES_JOBS: "6" }).CARGO_BUILD_JOBS, "6");
+  assert.throws(() => gatesEnv({ CARGO_TARGET_DIR: "/t", LAND_CLIENT_GATES_JOBS: "0" }), /positive integer/);
+  assert.throws(() => gatesEnv({}), /CARGO_TARGET_DIR is not set/);
+});
+
+test("prepare: fin linked from the check's target, every build in the step's own, the skew builds from the cache (a miss builds them online)", { skip: SKIP }, () => {
+  const main = fixtureRoot({ "release/fin": "bin" });
+  const cache = fixtureRoot({});
+  const calls = [];
+  const runStep = (cmd, args, { env }) => calls.push({ cmd: `${cmd.endsWith("node") || cmd === process.execPath ? "node" : cmd} ${args.join(" ")}`, target: env.CARGO_TARGET_DIR, jobs: env.CARGO_BUILD_JOBS, online: env.FIN_SKEW_CLIENT_ONLINE });
+  let given;
+  const skew = (o) => {
+    given = o;
+    o.build();
+    o.cleanup();
+    return { hit: false };
   };
-  const keyOf = (cls) => readFileSync(join(target, "skew-next", cls, "land-key"), "utf8").trim();
-  buildSkewNext({ env, key: "k1", runStep });
-  assert.deepEqual(built.splice(0), ["additive", "breaking"]);
-  assert.equal(keyOf("breaking"), "k1");
-  buildSkewNext({ env, key: "k1", runStep });
-  assert.deepEqual(built.splice(0), [], "same key: both kept");
-  buildSkewNext({ env, key: "k2", runStep });
-  assert.deepEqual(built.splice(0), ["additive", "breaking"]);
-  writeFileSync(join(target, "skew-next", "additive", "land-key"), "k2\n");
-  buildSkewNext({ env, key: null, runStep });
-  assert.deepEqual(built.splice(0), ["additive", "breaking"], "a dirty tree: no reuse");
-  assert.equal(existsSync(join(target, "skew-next", "additive", "land-key")), false, "and no key written");
-  writeFileSync(join(target, "skew-next", "additive", "land-key"), "k3\n");
-  writeFileSync(join(target, "skew-next", "breaking", "land-key"), "k3\n");
-  // A partial build (no client) is rebuilt even under its key.
-  rmSync(join(target, "skew-next", "breaking", "client"), { recursive: true, force: true });
-  buildSkewNext({ env, key: "k3", runStep });
-  assert.deepEqual(built.splice(0), ["breaking"]);
+  prepare({ cache, env: { CARGO_TARGET_DIR: main, PATH: process.env.PATH, FIN_SKEW_MIN_FREE_GB: "0" }, runStep, skew });
+  const own = join(main, "client-gates");
+  assert.equal(readFileSync(join(own, "release/fin"), "utf8"), "bin", "fin is the check's own build");
+  assert.deepEqual(calls.map((c) => c.cmd), [
+    "cargo build --release -p fin-codecs --features testing --example make_fixture",
+    "node scripts/build-preview.mjs",
+    "node scripts/build-skew-client.mjs --clean",
+    "node scripts/build-skew-client.mjs",
+    "node scripts/build-skew-next.mjs --class additive",
+    "node scripts/build-skew-next.mjs --class breaking",
+    "node scripts/build-skew-client.mjs --clean",
+  ]);
+  assert.ok(calls.every((c) => c.target === own && c.jobs === "4"), "never the check's target dir, never all the cores");
+  assert.deepEqual(calls.map((c) => c.online ?? "-"), ["-", "-", "-", "1", "-", "-", "-"], "only the old tree's install is online");
+  assert.deepEqual([given.target, given.cacheDir, given.commit], [own, join(cache, "skew"), JSON.parse(readFileSync(new URL("../third_party/skew-client.json", import.meta.url), "utf8")).commit]);
+  assert.throws(() => prepare({ cache, env: { CARGO_TARGET_DIR: fixtureRoot({}) }, runStep, skew }), /release\/fin is missing/);
 });
 
 /** A repository with land-check.sh and a fake land-client-gates.mjs whose `tools` exits `code`; a fake pnpm. */
@@ -204,9 +183,9 @@ test("land-check.sh sets the client gates' tools up before any step when the pla
   assert.equal(without.toolsRan, null, "no client gates in the plan: no tools step");
 });
 
-test("a failed client-gates run is never rerun: the check fails", { skip: SKIP }, () => {
+test("a failed client-gates run is never rerun, alone or in the tests group: the check fails", { skip: SKIP }, () => {
   const count = join(fixtureRoot({}), "count");
-  const r = runShell(shellRepo(0), [["client gates", "-", `echo x >> ${count}; exit 1`, "-"], ["other", "tests", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "1" });
+  const r = runShell(shellRepo(0), [["client gates", "tests", `echo x >> ${count}; exit 1`, "-"], ["other", "tests", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "1" });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.equal(readFileSync(count, "utf8"), "x\n");
   assert.match(r.stdout, /client gates +FAILED/);
