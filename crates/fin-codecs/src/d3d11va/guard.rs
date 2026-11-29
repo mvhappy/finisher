@@ -2,7 +2,8 @@
 //! portable so they are tested on every OS and shared with the scripted fake:
 //!
 //! - [`array_size`]: a texture array's slice count as D3D11 takes it, refused past D3D11's cap
-//!   before anything is made (no truncation to `u32`);
+//!   before anything is made (no truncation to `u32`); [`check_plan`] also refuses a picture
+//!   size past the array's, which a decoder made for it would write past its surfaces;
 //! - [`check_config_index`]: a decoder config index the device listed;
 //! - [`Staging`]: which slice the staging texture holds, so it is read only after a completed
 //!   copy, and only for the slice copied;
@@ -15,8 +16,8 @@ use std::ops::Range;
 use fin_core::CoreError;
 use serde_json::json;
 
-use super::BACKEND;
 use super::download::mapped_extent;
+use super::{ArrayPlan, BACKEND};
 use crate::stateless::SurfaceFormat;
 
 /// `D3D11_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION`: the most slices a D3D11 texture array has.
@@ -40,6 +41,21 @@ pub fn array_size(count: usize) -> Result<u32, CoreError> {
             json!({ "count": count, "max": MAX_ARRAY_SIZE }),
         )),
     }
+}
+
+/// `plan`'s slice count ([`array_size`]), refusing first a coded picture size past the array's:
+/// the decoder is made for `plan.visible` and writes the array's slices.
+pub fn check_plan(plan: &ArrayPlan) -> Result<u32, CoreError> {
+    let (w, h) = plan.visible;
+    if w > plan.width || h > plan.height {
+        return Err(failed(
+            "the picture is larger than the texture array",
+            json!({
+                "width": w, "height": h, "arrayWidth": plan.width, "arrayHeight": plan.height,
+            }),
+        ));
+    }
+    array_size(plan.count)
 }
 
 /// Refuses a decoder config `index` past the `count` the device listed for the description.
@@ -216,6 +232,26 @@ mod tests {
             assert_eq!(e.code, "DECODE_FAILED", "{count}");
             assert_eq!(e.details["count"], count, "{count}");
         }
+    }
+
+    #[test]
+    fn plan_picture_inside_the_array() {
+        use super::super::{DxvaProfile, plan};
+        let p = plan(DxvaProfile::Vp9Profile0, SurfaceFormat::Nv12, (1366, 767), 14).unwrap();
+        assert_eq!(check_plan(&p).unwrap(), 14);
+        for visible in [(1920, 1080), (p.width + 1, 767), (1366, p.height + 1)] {
+            let e = check_plan(&ArrayPlan { visible, ..p }).unwrap_err();
+            assert_eq!(e.code, "DECODE_FAILED", "{visible:?}");
+            assert_eq!(e.details["width"], visible.0);
+        }
+        // The size is checked before the count.
+        let bad = ArrayPlan {
+            count: 0,
+            visible: (4096, 4096),
+            ..p
+        };
+        assert!(check_plan(&bad).unwrap_err().details["arrayWidth"].is_number());
+        assert!(check_plan(&ArrayPlan { count: 0, ..p }).is_err());
     }
 
     #[test]

@@ -610,6 +610,15 @@ fn staging_read_only_after_the_copy_of_that_slice() {
         // A copy past the array is refused and changes nothing held.
         assert!(d.copy_out(14).is_err());
         d.read_staging(5, &mut read).unwrap();
+        // A second copy replaces the first: neither is read until it completes, then only it.
+        d.copy_out(5).unwrap();
+        d.copy_out(6).unwrap();
+        assert!(d.read_staging(5, &mut read).is_err());
+        assert!(d.read_staging(6, &mut read).is_err());
+        while !d.copy_done().unwrap() {}
+        assert!(d.read_staging(5, &mut read).is_err());
+        d.copy_out(5).unwrap();
+        while !d.copy_done().unwrap() {}
         // A new array holds nothing.
         d.drop_array();
         d.create_array(&plan).unwrap();
@@ -638,6 +647,28 @@ fn array_count_past_d3d11s_range_refused_before_anything_is_made() {
     }
     assert_eq!(host.live_arrays(), 0);
     assert_eq!(array_size(MAX_ARRAY_SIZE as usize).unwrap(), MAX_ARRAY_SIZE);
+    // A refused array leaves none behind, as on the real device: the old one is gone too.
+    d.alloc_surfaces(SurfaceFormat::Nv12, (64, 64), 4).unwrap();
+    assert_eq!(host.live_arrays(), 1);
+    let (p, _) = d.array().unwrap();
+    let count = (1usize << 32) + 1;
+    assert!(d.device_mut().create_array(&ArrayPlan { count, ..p }).is_err());
+    assert_eq!(host.live_arrays(), 0);
+    assert!(d.device_mut().copy_out(0).is_err());
+}
+
+#[test]
+fn picture_larger_than_the_array_refused() {
+    // #979 review: a decoder made for a larger picture than the array would write past its
+    // surfaces; the plan is refused before the array is made.
+    let mut d = FakeDevice::standalone(full(DGPU, 0x7550));
+    let ok = plan(DxvaProfile::Vp9Profile0, SurfaceFormat::Nv12, (64, 64), 4).unwrap();
+    for visible in [(1920, 1080), (ok.width + 1, 64), (64, ok.height + 1)] {
+        let e = d.create_array(&ArrayPlan { visible, ..ok }).unwrap_err();
+        assert_eq!(e.details["width"], visible.0, "{e:?}");
+        assert_eq!(e.details["arrayWidth"], ok.width, "{e:?}");
+    }
+    d.create_array(&ok).unwrap();
 }
 
 #[test]
@@ -654,6 +685,17 @@ fn decoder_calls_in_order_and_listed_configs_only() {
     d.end_frame().unwrap();
     assert!(d.end_frame().is_err(), "a second end");
     assert!(d.submit_buffers(&buffers).is_err());
+    // An array made again mid-frame takes the decoder and the frame with it.
+    assert!(d.begin_frame(0).unwrap());
+    d.create_array(&plan).unwrap();
+    assert!(d.submit_buffers(&buffers).is_err());
+    assert!(d.end_frame().is_err());
+    assert!(d.begin_frame(0).is_err(), "no decoder for the new array");
+    d.create_decoder(&plan, &raw_config(0)).unwrap();
+    // A decoder made again mid-frame: the old frame is gone.
+    assert!(d.begin_frame(0).unwrap());
+    d.create_decoder(&plan, &raw_config(0)).unwrap();
+    assert!(d.end_frame().is_err());
     // A config the device did not list: refused, and no decoder is left.
     let e = d.create_decoder(&plan, &raw_config(7)).unwrap_err();
     assert_eq!(e.details["config"], 7, "{e:?}");
@@ -876,6 +918,14 @@ mod hardware {
         let e = dev.create_decoder(&plan, &unlisted).unwrap_err();
         assert_eq!(e.details["config"], 1000, "{e:?}");
         assert!(dev.begin_frame(0).is_err(), "no decoder left");
+
+        // A picture larger than the array, refused before anything is made.
+        let visible = (plan.width + 16, plan.height);
+        let e = dev.create_array(&ArrayPlan { visible, ..plan }).unwrap_err();
+        assert_eq!(e.details["arrayWidth"], plan.width, "{e:?}");
+        // A new array holds no copy: the old slice's read is refused.
+        dev.create_array(&plan).unwrap();
+        assert!(dev.read_staging(7, &mut never).is_err());
 
         let count = (1usize << 32) + 1;
         let e = dev.create_array(&ArrayPlan { count, ..plan }).unwrap_err();

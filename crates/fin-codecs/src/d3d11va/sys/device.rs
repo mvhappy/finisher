@@ -27,7 +27,7 @@ use super::super::download::check_slice;
 use super::super::dxva::BufferKind;
 use super::super::{
     AdapterInfo, ArrayPlan, DecoderConfigDesc, DeviceHost, Frames, Guid, Mapped, StagedLayout,
-    Staging, VideoDevice, array_size, check_config_index, device_lost, hr_error,
+    Staging, VideoDevice, check_config_index, check_plan, device_lost, hr_error,
 };
 use super::decoder;
 use crate::mf::sys as mfsys;
@@ -321,8 +321,9 @@ impl VideoDevice for SysDevice {
         self.decoder = None;
         self.frames.reset();
         self.array = None;
-        // Refused before anything is made: a count that would truncate (#979).
-        let slices = array_size(plan.count)?;
+        // Refused before anything is made: a count that would truncate, a picture past the
+        // array (#979).
+        let slices = check_plan(plan)?;
         let desc = D3D11_TEXTURE2D_DESC {
             Width: plan.width,
             Height: plan.height,
@@ -461,7 +462,10 @@ impl VideoDevice for SysDevice {
             // (`StagedLayout`: below its extent, checked against overflow and `isize::MAX`).
             // `r` is one row's `width` samples, which the completed full-slice copy
             // (`check_read`) wrote: the row padding past them, which D3D11 never writes, is
-            // in no slice. Nothing writes the mapping while the slices live (the GPU's copy
+            // in no slice. The premise: bytes the GPU's copy wrote into the mapped memory are
+            // initialised, whatever the source slice held (a slice never decoded into has
+            // unspecified values, still bytes the copy wrote, never uninitialised memory to
+            // Rust). Nothing writes the mapping while the slices live (the GPU's copy
             // completed); it lives until `_unmap` drops, after `read`.
             unsafe { std::slice::from_raw_parts(data.cast_const().add(r.start), r.len()) }
         });

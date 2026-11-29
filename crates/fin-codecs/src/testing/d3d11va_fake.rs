@@ -14,7 +14,7 @@ use fin_core::CoreError;
 use crate::d3d11va::dxva::BufferKind;
 use crate::d3d11va::{
     AdapterInfo, ArrayPlan, DXVA_NO_ENCRYPT, DecoderConfigDesc, DeviceHost, Frames, Guid,
-    Mapped, StagedLayout, Staging, VideoDevice, array_size, check_config_index, hr_error,
+    Mapped, StagedLayout, Staging, VideoDevice, check_config_index, check_plan, hr_error,
 };
 use crate::stateless::SurfaceFormat;
 
@@ -368,8 +368,14 @@ impl VideoDevice for FakeDevice {
 
     fn create_array(&mut self, plan: &ArrayPlan) -> Result<(), CoreError> {
         self.log(Query::CreateArray(self.luid(), *plan));
-        array_size(plan.count)?;
+        // As the real device: the old array, its decoder and frame go first, also on a refusal.
+        self.decoder = false;
+        self.frames.reset();
         self.staging = Staging::Empty;
+        if self.array.take().is_some() {
+            with(&self.state, |s| s.live -= 1);
+        }
+        check_plan(plan)?;
         with(&self.state, |s| {
             s.arrays.push(*plan);
             s.live += 1;
@@ -440,12 +446,17 @@ impl VideoDevice for FakeDevice {
         config: &DecoderConfigDesc,
     ) -> Result<(), CoreError> {
         self.log(Query::CreateDecoder(self.luid(), *plan, config.index));
+        self.decoder = false;
+        self.frames.reset();
         if self.array != Some(*plan) {
             return Err(fake_error("CreateVideoDecoder without its array"));
         }
-        self.decoder = false;
-        self.frames.reset();
-        check_config_index(config.index, self.adapter.configs.len() as u32)?;
+        // The configs the device lists for this decoder's description (as `configs`).
+        let (mw, mh) = self.adapter.max_size;
+        let fits = plan.visible.0 <= mw && plan.visible.1 <= mh;
+        let listed = fits && self.check_listed(plan.profile.guid(), plan.format);
+        let count = if listed { self.adapter.configs.len() } else { 0 };
+        check_config_index(config.index, count as u32)?;
         self.decoder = true;
         Ok(())
     }

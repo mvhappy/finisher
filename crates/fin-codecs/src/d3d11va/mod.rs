@@ -51,7 +51,7 @@ pub use caps::{
 pub use decode::{D3d11vaBackend, D3d11vaDecoderBackend, open_local};
 pub use download::download_deadline;
 pub use guard::{
-    Frames, MAX_ARRAY_SIZE, StagedLayout, Staging, array_size, check_config_index,
+    Frames, MAX_ARRAY_SIZE, StagedLayout, Staging, array_size, check_config_index, check_plan,
 };
 pub use surfaces::{ArrayPlan, alignment, max_surfaces, plan};
 #[cfg(windows)]
@@ -139,9 +139,10 @@ pub trait VideoDevice {
         size: (u32, u32),
         format: SurfaceFormat,
     ) -> Result<Vec<DecoderConfigDesc>, CoreError>;
-    /// Makes the texture array (`plan.count` slices, decoder-bound; [`array_size`] refuses a
-    /// count D3D11 does not take before anything is made) and a decoder output view per slice;
-    /// the caller dropped the previous one.
+    /// Makes the texture array (`plan.count` slices, decoder-bound; [`check_plan`] refuses a
+    /// count D3D11 does not take, or a picture larger than the array, before anything is made)
+    /// and a decoder output view per slice. The previous array, its decoder and any begun frame
+    /// are gone after the call, whether it succeeds or not.
     fn create_array(&mut self, plan: &ArrayPlan) -> Result<(), CoreError>;
     /// Releases the texture array, its views and the staging texture.
     fn drop_array(&mut self);
