@@ -8,7 +8,8 @@ use fin_core::{CommittedTx, CoreError, Rational, Tx};
 use serde_json::{Value, json};
 
 use super::Globals;
-use super::view::{refreshed_rows, status};
+use super::asset_refresh_out::refreshed_rows;
+use super::view::status;
 use crate::backend::{Backend, CommitOpts, Probed, Snapshot, TxLookup};
 use crate::commands::inspect::SUMMARY_CAP;
 

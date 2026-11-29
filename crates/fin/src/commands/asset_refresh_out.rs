@@ -280,3 +280,21 @@ pub(super) fn document(
     };
     serde_json::to_value(out).unwrap_or_else(|_| json!({}))
 }
+
+/// An asset the server refreshed on its own (its file changed on disk): when (Unix ms) and the
+/// record's txId, by `system:refresh` (`fin undo` does not reach it: it is not the person's).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefreshedRow {
+    pub asset: String,
+    pub refreshed_at: crate::registry_output::UnixMs,
+    pub tx_id: String,
+}
+
+/// The server status's `autoRefreshed` written on branch id `branch`, as [`RefreshedRow`]s.
+pub fn refreshed_rows(st: &Value, branch: &str) -> Vec<Value> {
+    let on = |r: &&Value| r["branch"] == json!(branch);
+    let row = |r: &Value| json!({ "asset": r["asset"], "refreshedAt": r["refreshedAt"], "txId": r["txId"] });
+    let rows = st["autoRefreshed"].as_array().into_iter().flatten();
+    rows.filter(on).map(row).collect()
+}

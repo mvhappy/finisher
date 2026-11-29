@@ -71,27 +71,9 @@ pub struct StatusOutput {
     pub warnings_total: Option<usize>,
     /// The branch's automatic refreshes since the project opened on the server (6E Task 29).
     #[serde(default)]
-    pub auto_refreshed: Option<Vec<RefreshedRow>>,
+    pub auto_refreshed: Option<Vec<super::asset_refresh_out::RefreshedRow>>,
     #[serde(default)]
     pub auto_refreshed_total: Option<usize>,
-}
-
-/// An asset the server refreshed on its own (its file changed on disk): when (Unix ms) and the
-/// record's txId, by `system:refresh` (`fin undo` does not reach it: it is not the person's).
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RefreshedRow {
-    pub asset: String,
-    pub refreshed_at: crate::registry_output::UnixMs,
-    pub tx_id: String,
-}
-
-/// The server status's `autoRefreshed` written on branch id `branch`, as [`RefreshedRow`]s.
-pub fn refreshed_rows(st: &Value, branch: &str) -> Vec<Value> {
-    let on = |r: &&Value| r["branch"] == json!(branch);
-    let row = |r: &Value| json!({ "asset": r["asset"], "refreshedAt": r["refreshedAt"], "txId": r["txId"] });
-    let rows = st["autoRefreshed"].as_array().into_iter().flatten();
-    rows.filter(on).map(row).collect()
 }
 
 /// One branch lease of `fin status` (U2 stage 3, spec 4 §4.9.3 "Status"): held here, held or
@@ -339,7 +321,7 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         "fonts": { "missing": list("missing"), "fetching": list("fetching"),
                    "failed": list("failed"), "unmeasured": unmeasured_list(&marks) },
         "warnings": warnings(backend, &st["warnings"]),
-        "autoRefreshed": refreshed_rows(&st, &id),
+        "autoRefreshed": super::asset_refresh_out::refreshed_rows(&st, &id),
     });
     summarise(&mut doc);
     Ok(crate::seen::saw(backend, &reference, &snap, doc))
