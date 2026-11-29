@@ -801,3 +801,23 @@ fn unprobed_targets_lean_to_sync() {
         StorageKind::Sync(Provider::ICloud)
     );
 }
+
+/// #861: on Windows a drive letter's volume tells network from local by its drive type, as a
+/// UNC path does; a type that cannot be told stays `None` (never a guess).
+#[test]
+fn windows_drive_type_tells_network() {
+    // DRIVE_UNKNOWN, DRIVE_NO_ROOT_DIR, REMOVABLE, FIXED, REMOTE, CDROM, RAMDISK.
+    let want = [
+        None,
+        None,
+        Some(false),
+        Some(false),
+        Some(true),
+        Some(false),
+        Some(false),
+    ];
+    for (t, w) in (0u32..).zip(want) {
+        assert_eq!(drive_is_network(t), w, "drive type {t}");
+    }
+    assert_eq!(drive_is_network(7), None);
+}

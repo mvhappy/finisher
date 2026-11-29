@@ -284,6 +284,12 @@ pub struct EvalTask {
     /// What must exist for the task to run (`"8C"`); unmet needs skip it, never fail it.
     #[serde(default)]
     pub needs: Vec<String>,
+    /// Font catalog entries (`crates/fin-fonts/catalog/catalog.json` ids) whose pinned files the
+    /// runner copies from the fixture cache into the eval server's font cache before it starts,
+    /// so the task's captions are measured (the server never fetches a font). A file missing
+    /// from the fixture cache skips the task, as a missing fixture does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<String>,
     /// The scripted solution: `fin` argv lines the `fake` harness runs (Decision 3).
     pub oracle: Vec<Vec<String>>,
 }
@@ -321,6 +327,21 @@ impl EvalTask {
             return Err(TaskError::Invalid(
                 "no check is `required: true`, so success could never fail".into(),
             ));
+        }
+        let mut fonts = std::collections::BTreeSet::new();
+        for f in &self.fonts {
+            let plain = !f.is_empty()
+                && f.len() <= 64
+                && f.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !plain {
+                return Err(TaskError::Invalid(format!(
+                    "font {f:?} is not a catalog entry id ([a-z0-9-], at most 64)"
+                )));
+            }
+            if !fonts.insert(f.as_str()) {
+                return Err(TaskError::Invalid(format!("font {f:?} is named twice")));
+            }
         }
         let mut labels: std::collections::BTreeMap<&str, usize> = Default::default();
         for l in self

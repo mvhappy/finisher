@@ -208,7 +208,7 @@
     "analyzers": [
       {
         "id": "speech",
-        "version": "0.1.0+s5",
+        "version": "0.2.0+s5",
         "artifact": "transcript",
         "kv": 1,
         "inputs": {

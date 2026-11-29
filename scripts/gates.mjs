@@ -59,6 +59,9 @@ export const steps = [
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
   ro("scripts/check-worker-spawn.mjs"),
+  // Test servers keep their secrets in files, never the OS keychain (6F Task 25).
+  // Serial: it reads vitest configs (gate-runner.test.mjs keeps any script naming vitest out of the parallel ones).
+  ["node", ["scripts/check-test-secrets.mjs"]],
   ro("scripts/check-agent-spawn.mjs"),
   // The pinned Codex keeps only Apache-2.0 files (never bwrap) and its committed schema is the pin's (7E Task 2).
   ro("scripts/check-codex-pin.mjs"),
@@ -77,7 +80,8 @@ export const steps = [
   ro("scripts/check-vendored-notices.mjs"),
   ["node", ["scripts/check-runtime-libs.mjs"]],
   // Model locks, the ONNX Runtime pin and the corpus list (8C Task 1): commit-pinned, licence read
-  // at the upstream commit, nothing unpublished shipped. Ages are check-model-age.mjs (network).
+  // at the upstream commit; an unpublished model ships only while no analyzer offers a language
+  // it covers. Ages are check-model-age.mjs (network).
   ro("scripts/check-model-pins.mjs"),
   ["node", ["scripts/check-crate-deps.mjs"]],
   // No H.264 or HEVC code in Finisher's Rust (6B-2 OD1); the shipped binaries are check-release-binaries.mjs's (CI).

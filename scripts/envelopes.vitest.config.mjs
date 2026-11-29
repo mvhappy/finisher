@@ -3,5 +3,5 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  test: { include: ["packages/contracts/src/envelopes.test.ts"] },
+  test: { env: { FIN_SECRETS: "file" }, include: ["packages/contracts/src/envelopes.test.ts"] },
 });

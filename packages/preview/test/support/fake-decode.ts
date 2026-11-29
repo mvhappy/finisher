@@ -227,13 +227,15 @@ type ProxyAnswer = "ready" | { making: string } | { error: { code: string; messa
 export class FakeDecodeRpc implements DecodeRpc {
   readonly proxyCalls: MediaProxyParams[] = [];
   readonly watchCalls: string[][] = [];
-  /** How `media.proxy` answers a tier (default: ready, in the codec asked for). */
+  /** How `media.proxy` answers a tier (default: ready, in the codec asked for, else the server's own). */
   answer: (p: MediaProxyParams) => ProxyAnswer = () => "ready";
+  /** The codec of the server's own proxy, the one a request naming no codec gets (`proxyCodec`). */
+  serverCodec: "h264" | "av1" = "av1";
   #watchers: Array<{ ids: readonly string[]; push(e: JobWatchEvent): void }> = [];
   async mediaProxy(p: MediaProxyParams): Promise<MediaProxyResult> {
     this.proxyCalls.push(p);
     const a = this.answer(p);
-    const codec = p.codec ?? "av1";
+    const codec = p.codec ?? this.serverCodec;
     const tier = p.tier ?? "540";
     const key = `k-${p.asset}-${tier}-${codec}`;
     if (typeof a === "object" && "error" in a) throw a.error;
