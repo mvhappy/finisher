@@ -74,10 +74,10 @@ import { claudeProviderInfo } from "./claude/detect.ts";
 import { claudeSearch } from "./claude/locate.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings } from "./claude/residuals.ts";
 import { CodexAdapter } from "./codex/adapter.ts";
-import { codexProviderInfo, detectCodex } from "./codex/detect.ts";
+import { codexProviderInfo } from "./codex/detect.ts";
 import { codexSearch } from "./codex/locate.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
-import { probeCodex, sharedCodexProbe } from "./codex/probe.ts";
+import { codexProbeWiring } from "./codex/probe-wiring.ts";
 import { remainingIn } from "./claude/usage.ts";
 import { type ClaudeAccess, ClaudeModelCache, claudeAccess, withClaudePricing } from "./claude/models.ts";
 import { type SessionSandboxDeps, sessionSandboxes } from "./sandbox.ts";
@@ -362,11 +362,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const codexInfo = () => codexProviderInfo({ sandbox: sandboxDeps, search: codexLookup });
     // One probe run per binary and mode at a time, for planning's seed (#834) and the adapter's
     // open alike; the mode is the one the adapter's process start reads (AM-1).
-    const codexProbe = sharedCodexProbe((binary, mode) => probeCodex({ sandbox: sandboxDeps, binary, os: sandboxDeps.platform ?? process.platform, mode }));
-    const codexSeed = Effect.gen(function* () {
-      const found = yield* detectCodex({ sandbox: sandboxDeps, search: codexLookup });
-      yield* codexProbe(found.real ?? found.path, codexGuardian(codexSettings(serverData)) ? "auto" : "manual");
-    });
+    // Both probe the version detection read (review of e1c555581, `codex/probe-wiring.ts`).
+    const { probe: codexProbe, seed: codexSeed } = codexProbeWiring({ sandbox: sandboxDeps, search: codexLookup, mode: () => (codexGuardian(codexSettings(serverData)) ? "auto" : "manual") });
     const codex = codexWiring(() => Effect.runPromise(codexInfo()), serverData, undefined, () => Effect.runPromise(Effect.result(codexSeed)).then((r) => (r._tag === "Failure" ? Promise.reject(r.failure) : undefined)));
     const admin = new AgentAdmin({
       serverData,
