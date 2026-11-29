@@ -1,30 +1,32 @@
 # fu-870-shm-jobdir-opener
 
 ## Goal
-#870: a media worker in the Windows `worker` AppContainer opens its own job's files.
-fin-shm's Windows walk starts at the job directory (anchor) inside a container; the broker
-grants the cold worker's capability TRAVERSE on the job dir, not inherited.
+#870: a media worker in the Windows `worker` AppContainer opens its own job's files and its
+granted sources (originals, library files, cache entries).
 
 ## Status
-- fin-shm: `open/windows/anchor.rs`; `JobDir::resolve` anchors on access denied in an AppContainer.
-- fin-sandbox: `AclGrant.inherit` (absent = true), `TRAVERSE`, cold-worker job-dir row.
-- finisherd `grantTable` passes `g.inherit ?? true`.
+- fin-shm: job-dir anchor (`open/windows/anchor.rs`); a read with no anchor that the container's
+  walk is refused opens by full path (`anchor::by_full_path`), same leaf and final-path checks.
+- fin-library: `open_for_read` in a container refused its root opens the file by full path
+  (`open/windows/leaf.rs`): leaf as itself, then for data, same id, exact final path, facts.
+- fin-sandbox: `AclGrant.inherit`, `TRAVERSE` job-dir row; finisherd `grantTable` passes inherit.
 - Specs: sp6 §3.4 as-built line, sp7 "The job host".
+- PC run of 8801f9fa08: anchor_windows 8/0, commit_confined 6/0, refusals 15/0; media_sandbox
+  failed only on the clip original (fin-library root open denied): fixed by the leaf open.
 
 ## Next step
-- Windows run on the PC, merged with l4-189-windows-ready (commands in the PR/report):
-  `cargo test -p fin-shm --test anchor_windows --test refusals` and
+- PC rerun, merged with l4-189: `cargo test -p fin-shm --test anchor_windows --test
+  contained_read_windows --test refusals --test commit_confined_windows`, `cargo test -p
+  fin-library --test open_contained_windows --test open_windows --test open_absolute`, then
   `cargo test --release -p fin-workers --features test-hooks --test media_sandbox_windows -- --ignored`.
-- l4-189 lands first (queued): then merge integration here, make `container_support::Granted`
-  pass `a.inherit` to `acl::grant`, and drop `#[ignore]` on media_sandbox_windows once p3b's run passes.
-- Plugins: the SDK's `checked_open` (fin-plugin-sdk files.rs) gets no anchor; check on Windows
-  (a Rust SDK plugin reading an input under default server data) before filing anything.
+- l4-189 lands first: then `container_support::Granted` passes `a.inherit`; drop `#[ignore]` on
+  media_sandbox_windows once it passes.
+- Plugins: SDK `checked_open` reads now take the full-path read; its `create_output` in `out/`
+  still walks from the volume root (no anchor): check on Windows before filing.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- 2026-11-29 (Linux): cargo test -p fin-shm -p fin-sandbox 274 passed; clippy -D warnings
-  (linux and x86_64-pc-windows-msvc, CARGO_FEATURE_PURE=1 for blake3's C build); fmt clean;
-  finisherd tsc + acl-broker grantTable vitest pass; gates 60/60. Windows run: booked with p3b (c13604).
-- Security review (Opus, read-only): CLEAN; option 3 (key comment) applied.
+- 2026-11-29 (Linux): cargo test -p fin-shm -p fin-library -p fin-sandbox 388 passed; clippy
+  -D warnings linux and x86_64-pc-windows-msvc (CARGO_FEATURE_PURE=1); fmt clean; gates 60/60.
