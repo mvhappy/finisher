@@ -15,4 +15,5 @@ PATH, then the usual install folders; Windows native build behind npm shims; reg
 - None.
 
 ## Last verification
-- See the final report in this branch's thread.
+- 2026-11-29: vitest (9 detection/account/login-path/providers files, FIN_NODE_BINARY_DIR=test addon) 149/149;
+  finisherd typecheck clean; node scripts/gates.mjs 60/60.
