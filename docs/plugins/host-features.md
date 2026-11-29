@@ -118,6 +118,12 @@ A command's `aliases`, its old names, at most 16 live ones. An older host refuse
 
 To rely on it, add `"requires": ["field:commands[].aliases"]` to the manifest.
 
+### `field:models[].languages`
+
+A model's `languages`: the host runs an analysis on the models that serve its language and fetches only the models a person chose. An older host refuses the pack rather than drop the field.
+
+To rely on it, add `"requires": ["field:models[].languages"]` to the manifest.
+
 ## Host methods
 
 What a plugin may ask the host, `call {id, method, params}` over the plugin protocol. Each method's params are below.
