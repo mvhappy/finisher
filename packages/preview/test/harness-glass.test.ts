@@ -325,6 +325,7 @@ describe("the run folder", () => {
     expect(runFolder({ target: "/t", shell: "chromium", at })).toBe(join("/t", "glass-runs", "2026-11-29T21-49-26-538Z-chromium"));
     // FIN_GLASS_OUT names the parent, not the run: back-to-back runs never overwrite each other.
     expect(runFolder({ parent: "/keep", target: "/t", shell: "electron", at })).toBe(join("/keep", "2026-11-29T21-49-26-538Z-electron"));
+    expect(runFolder({ parent: "", target: "/t", shell: "electron", at })).toBe(join("/t", "glass-runs", "2026-11-29T21-49-26-538Z-electron"));
     expect(runFolder({ parent: "/keep", target: "/t", shell: "electron", at: new Date(at.getTime() + 1) })).not.toBe(runFolder({ parent: "/keep", target: "/t", shell: "electron", at }));
   });
 });

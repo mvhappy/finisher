@@ -218,7 +218,8 @@ async function open(shell: Shell, url: string, visible = false): Promise<{ opene
   const cleanUp = () => removeRunDirs([userData]);
   // Playwright's Electron launch handshake sometimes never completes on a heavily loaded machine
   // (the app itself is up); a failed launch kills the process, so it is tried again with more time.
-  // The attempts (60 + 90 + 120 s of launch, 30 s for the window each) fit the test's timeout.
+  // The attempts (60 + 90 + 120 s of launch, 30 s for the window and 30 s for the page each) fit
+  // the test's timeout.
   for (let attempt = 1; ; attempt++) {
     let app: ElectronApplication | undefined;
     try {
@@ -230,7 +231,7 @@ async function open(shell: Shell, url: string, visible = false): Promise<{ opene
       });
       const page = await app.firstWindow({ timeout: 30_000 });
       // The window waits on about:blank (electron-main.mjs): the page is loaded once Playwright is attached.
-      await page.goto(url);
+      await page.goto(url, { timeout: 30_000 });
       const launched = app;
       return {
         opened: { page, app: launched },

@@ -49,12 +49,13 @@ const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): Dis
 
 /**
  * The measured rows. Electron is Chromium's renderer and compositor, so it shares Chromium's row
- * (on macOS measured in Electron too: −0.531 ms, 2026-11-29, spec 6 §30.7).
+ * (on macOS measured in both Electron shells too, −0.528 to −0.538 ms, 2026-11-29, spec 6 §30.7).
  *
  * - macOS −0.54 ms: 6F Task 24's glass capture, 2026-11-29 (spec 6 §30.7; harness
  *   `specs/glass.spec.ts`), Chromium on an Apple M4's built-in 60 Hz display, ScreenCaptureKit's
  *   composite: the median of the fit half of 523 Element Timing markers against their own glass
- *   onsets, 506 of them on the same refresh. One run; arch §27.2's spike had +1.75 ms.
+ *   onsets, 506 of them on the same refresh. Six runs agree (−0.528 to −0.554 ms, three shells);
+ *   arch §27.2's spike had +1.75 ms.
  * - Windows −4.8 ms: arch §27.2 S3b, not re-measured yet.
  */
 export const DISPLAY_CONSTANTS: readonly DisplayConstant[] = [

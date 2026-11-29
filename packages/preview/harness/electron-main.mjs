@@ -65,5 +65,6 @@ void app.whenReady().then(async () => {
     if (process.platform === "darwin") app.focus({ steal: true });
     win.focus();
   }
-  await win.loadURL("about:blank");
+  // The fixture navigates the window once Playwright has attached; an interrupted blank load is fine.
+  await win.loadURL("about:blank").catch(() => undefined);
 });
