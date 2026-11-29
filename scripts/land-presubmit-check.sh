@@ -4,9 +4,10 @@
 # For a code range it runs the merge queue's own check, land-check.sh, so a red test stops at the
 # submitter instead of costing a queue cycle; a docs-only range (land-runner's rule: land-plan.mjs
 # --class) gets the fast gates alone. A green check writes `Check: land-check green at <merged
-# commit>` to LAND_PRESUBMIT_RESULT (land copies it into the entry's metadata); with
-# LAND_PRESUBMIT_SKIP_CHECK=1 (land submit --skip-check) it writes `Check: skipped by <submitter>
-# at <UTC time>` and runs nothing.
+# commit> (branch <commit> on <target>)` to LAND_PRESUBMIT_RESULT (land copies it into the entry's
+# metadata), a docs-only range `Check: not needed: a docs-only range`; with
+# LAND_PRESUBMIT_SKIP_CHECK=1 (an older land's --skip-check) it writes `Check: skipped by
+# <submitter> at <UTC time>` and runs nothing.
 # Inputs, from land: LAND_BASE (the target), LAND_HEAD (the merged commit), LAND_BRANCH,
 # LAND_SOURCE_TREE (the submitting checkout), LAND_SUBMITTER, and the host's presubmit.env
 # (CARGO_BUILD_JOBS, the nice level, any land-check.sh setting, LAND_PRESUBMIT_TARGET_ROOT).
@@ -24,16 +25,21 @@ cd "$(dirname "$0")/.."
 head=${LAND_HEAD:-$(git rev-parse HEAD)}
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 record() { if [ -n "${LAND_PRESUBMIT_RESULT:-}" ]; then printf 'Check: %s\n' "$1" >> "$LAND_PRESUBMIT_RESULT"; fi; }
-# As land-runner: a plan that fails is code.
-class=$(node scripts/land-plan.mjs --class --base "$LAND_BASE" --head "$head") || class=code
-if [ "$class" = docs ]; then echo "land-presubmit-check: a docs-only range: no land-check"; exit 0; fi
-if [ "$(uname -s)" != Linux ]; then
-  echo "land-presubmit-check: land-check runs on Linux only (lavapipe, as CI's Linux job): not run here"; exit 0
-fi
+# An older land runs this script for --skip-check too (a current one records the skip itself).
 if [ "${LAND_PRESUBMIT_SKIP_CHECK:-0}" = 1 ]; then
   record "skipped by ${LAND_SUBMITTER:-$(id -un)} at $(now)"
   echo "land-presubmit-check: --skip-check: land-check not run"
   exit 0
+fi
+# As land-runner: a plan that fails is code. A docs-only range records that, so the runner, which
+# classifies the branch's own range, does not take it for an unchecked code entry.
+class=$(node scripts/land-plan.mjs --class --base "$LAND_BASE" --head "$head") || class=code
+if [ "$class" = docs ]; then
+  record "not needed: a docs-only range"
+  echo "land-presubmit-check: a docs-only range: no land-check"; exit 0
+fi
+if [ "$(uname -s)" != Linux ]; then
+  echo "land-presubmit-check: land-check runs on Linux only (lavapipe, as CI's Linux job): not run here"; exit 0
 fi
 
 src=${LAND_SOURCE_TREE:-}
@@ -65,7 +71,9 @@ rc=0
 LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_FAILURES_OUT=$failures \
   bash -e -o pipefail scripts/land-check.sh || rc=$?
 if [ "$rc" = 0 ]; then
-  record "land-check green at $head"
+  # The merged commit is local to the submitter's temp tree: name the branch commit and the target too.
+  branch_commit=$(git rev-parse -q --verify "$head^2" >/dev/null && git rev-parse "$head^1" || echo "$head")
+  record "land-check green at $head (branch $branch_commit on $(git rev-parse "$LAND_BASE"))"
   rm -rf "$target_dir"
   exit 0
 fi

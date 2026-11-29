@@ -51,13 +51,13 @@ const BRANCH = "l4/some branch";
 const DIR = (root) => `${root}/presubmit-l4-some-branch-${spawnSync("git", ["hash-object", "--stdin"], { input: BRANCH, encoding: "utf8" }).stdout.slice(0, 8)}`;
 const result = (s) => (existsSync(s.result) ? readFileSync(s.result, "utf8") : "");
 
-test("a docs-only range runs no land-check and records nothing", { skip: SKIP }, () => {
+test("a docs-only range runs no land-check and records that", { skip: SKIP }, () => {
   const s = setup();
   const r = run(s, { FAKE_CLASS: "docs" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /a docs-only range: no land-check/);
   assert.equal(existsSync(s.log), false);
-  assert.equal(result(s), "");
+  assert.equal(result(s), "Check: not needed: a docs-only range\n");
 });
 
 test("a code range runs land-check in the branch's own target dir, with a real install, and records the green check", { skip: SKIP }, () => {
@@ -66,7 +66,7 @@ test("a code range runs land-check in the branch's own target dir, with a real i
   assert.equal(r.status, 0, r.stderr);
   const dir = DIR(`${s.home}/.cache/fin-targets`);
   assert.equal(readFileSync(s.log, "utf8"), `base=${s.head} head=${s.head} target=${dir} linked=no\n`);
-  assert.equal(result(s), `Check: land-check green at ${s.head}\n`);
+  assert.equal(result(s), `Check: land-check green at ${s.head} (branch ${s.head} on ${s.head})\n`);
   assert.equal(existsSync(dir), false, "a green check removes its target dir");
 });
 
@@ -103,4 +103,28 @@ test("a red check fails, records nothing and ends with what failed", { skip: SKI
   assert.equal(r.status, 1);
   assert.equal(result(s), "");
   assert.match(r.stdout, /land-check failed:\n {2}steps: rust tests\n {2}Rust crates: fin-a\n {2}vitest files: apps\/x\/a\.test\.ts\n$/);
+});
+
+test("a green check of a merge names the merge, the branch commit and the target", { skip: SKIP }, () => {
+  const s = setup();
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: s.root, encoding: "utf8" });
+  git("checkout", "-q", "-b", "br");
+  git("commit", "-q", "--allow-empty", "-m", "branch");
+  const branch = git("rev-parse", "HEAD").stdout.trim();
+  git("checkout", "-q", "-");
+  git("commit", "-q", "--allow-empty", "-m", "target");
+  const base = git("rev-parse", "HEAD").stdout.trim();
+  git("checkout", "-q", "br");
+  git("merge", "-q", "--no-ff", "--no-edit", base);
+  const merged = git("rev-parse", "HEAD").stdout.trim();
+  const r = run(s, { LAND_BASE: base, LAND_HEAD: merged });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(result(s), `Check: land-check green at ${merged} (branch ${branch} on ${base})\n`);
+});
+
+test("--skip-check skips before the docs and platform tests", { skip: SKIP }, () => {
+  const s = setup();
+  const r = run(s, { LAND_PRESUBMIT_SKIP_CHECK: "1", FAKE_CLASS: "docs" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(result(s), /^Check: skipped by l4 at /);
 });
