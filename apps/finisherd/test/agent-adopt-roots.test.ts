@@ -199,8 +199,8 @@ describe("old servers and the store", () => {
       { ruleId: "new", rootBinding: "b" },
       { ruleId: "old", rootBinding: null },
     ]);
-    // Additive, so readers from 15 still open it; a later migration raises the format past 20.
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ minReaderVersion: 15 });
+    // Additive, so 0020 left readers from 15; agent 0022 (8J Task 5) raised them to 22.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ minReaderVersion: 22 });
     expect(CONTROL_CHAINS.get("agent")!.formatVersion).toBeGreaterThanOrEqual(20);
     db.close();
   });

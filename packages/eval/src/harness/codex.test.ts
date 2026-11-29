@@ -5,11 +5,12 @@
 // only with a run's permit, and `--codex-bin` takes only a fake install).
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { findBinary } from "../attempts.ts";
 import { main } from "../cli.ts";
 import { FIN, FIN_EVAL, FORMAT, loaded, makeRoot, REPO } from "../drive.fixtures.ts";
 import { drive } from "../drive.ts";
+import { setLoginPathRead } from "../fin-reach.ts";
 import type { EvalTask } from "../generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "../guard.ts";
 import { readLedger } from "../ledger.ts";
@@ -37,8 +38,16 @@ vi.mock("../server.ts", async (actual) => {
   };
 });
 
+// No login PATH for the plan's fin check (`fin-reach.ts`): no test here depends on (or spawns) the
+// developer's own login shell.
+let restoreLogin: (() => void) | undefined;
+beforeAll(() => {
+  restoreLogin = setLoginPathRead(async () => undefined);
+});
+
 const roots: string[] = [];
 afterAll(async () => {
+  restoreLogin?.();
   // Only a server a test here started, by the pid it started, while its own child handle says it still runs.
   for (const s of started) if (!s.dead()) await stopServer(s);
   for (const r of roots) rmSync(r, { recursive: true, force: true });
@@ -245,15 +254,16 @@ describe("the codex variant", () => {
     expect(() => codexHarness({ model: "bad model" })).toThrow(/is not a model name/);
   });
 
-  it("needs_named_model: a bare --cli codex and codex:default are usage errors, before anything starts (no model/list on a fresh server)", async () => {
-    for (const cli of ["codex", "codex:default"]) {
-      const r = await evalCli("plan", [FORMAT], ORACLE, { cli });
-      expect(r.code).toBe(2);
-      expect(r.errs.join("\n")).toContain("--cli codex needs a model (codex:<model> or --model <model>)");
-      expect(r.fake.processes()).toEqual([]);
-    }
-    expect(() => codexHarness({ model: undefined })).toThrow(/needs a model/);
-  }, 120_000);
+  it("default_model (#834): a bare --cli codex runs on model/list's isDefault, the first session on fresh server data included", async () => {
+    const r = await evalCli("run", [FORMAT], ORACLE, { cli: "codex" });
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    expect(r.lines).toContainEqual("eval plan: 1 tasks x 1 CLIs (codex=codex:default)");
+    expect(r.results.map((e) => [e.key, e.variant, e.score.status, e.score.success])).toEqual([["codex:tiny-format:1", "codex:default", "ok", true]]);
+    // The start named no model; the server planned the fake's `isDefault` and the thread asked for it.
+    expect(threadModels(r.fake)).toEqual([MODEL]);
+    for (const o of [{}, { model: undefined }, { model: "default" }]) expect(codexHarness(o).startFields(FORMAT)).toEqual({ harness: "codex" });
+    expect(codexHarness().variant).toBe("codex:default");
+  }, 300_000);
 });
 
 describe("the eval server's Codex switch (#403)", () => {

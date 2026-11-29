@@ -101,6 +101,10 @@ export class AnalysisCache {
     return call(this.#native.pin(ref, holder));
   }
 
+  pinFingerprint(fingerprint, holder) {
+    return call(this.#native.pinFingerprint(fingerprint, holder));
+  }
+
   unpin(ref, holder) {
     return call(this.#native.unpin(ref, holder));
   }

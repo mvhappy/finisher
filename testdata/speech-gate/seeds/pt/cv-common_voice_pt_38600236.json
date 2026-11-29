@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_pt_38600236",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Doze,","startMs":1730,"endMs":2280},
+    {"text":"treze,","startMs":2330,"endMs":2790},
+    {"text":"quatorze,","startMs":2790,"endMs":3460},
+    {"text":"quinze,","startMs":3460,"endMs":3930},
+    {"text":"dezesseis,","startMs":4080,"endMs":4930},
+    {"text":"dezessete","startMs":4930,"endMs":5690}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_pt_19450327",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Compromisso","startMs":1130,"endMs":1810},
+    {"text":"de","startMs":1810,"endMs":1900},
+    {"text":"longo","startMs":1900,"endMs":2280},
+    {"text":"prazo","startMs":2280,"endMs":2820}
+  ]
+}

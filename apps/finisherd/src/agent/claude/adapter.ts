@@ -40,7 +40,7 @@ import type { SandboxedChild, SessionSandbox, SessionSandboxDeps } from "../sand
 import type { FramesPolicy } from "../builtin/tool-images.ts";
 import { claudeAutoMode, claudeBashSandbox, claudeCodeSettings, framesPolicy } from "../settings.ts";
 import { heldFramesRoots } from "../../media/held-frames.ts";
-import { CLAUDE_CAPABILITIES, type ClaudeDetection, detectClaude, noAccount } from "./detect.ts";
+import { CLAUDE_CAPABILITIES, type ClaudeDetection, type ClaudeSearch, detectClaude, noAccount } from "./detect.ts";
 import { launchPlan, sessionUuid, writeLaunchFiles } from "./launch.ts";
 import { instanceSandbox, probeServer, sandboxKeys, sandboxNotice, settleSandbox, underFinisherProfile } from "./bash-sandbox.ts";
 import { classifyPosture, parseSandboxDialog, readSettingsSources, settingsSources } from "./sandbox-posture.ts";
@@ -84,8 +84,10 @@ export interface ClaudeDeps {
   readonly turnEstimateTokens?: number;
   readonly os?: NodeJS.Platform;
   readonly ids?: Ids;
-  /** Detection (default `detectClaude` over `sandbox`; tests). */
+  /** Detection (default `detectClaude` over `sandbox` and `search`; tests). */
   readonly detect?: () => Effect.Effect<ClaudeDetection, FinError>;
+  /** Where detection looks beyond the server's `PATH` (`claudeSearch`, #874; default nowhere). */
+  readonly search?: ClaudeSearch;
   /** Decision 16's waits (tests shorten them). */
   readonly interruptWaitMs?: number;
   readonly sigintGraceMs?: number;
@@ -143,7 +145,7 @@ const noRollback = () => Effect.fail(finError("PROVIDER_UNAVAILABLE", "Claude Co
 export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
   const os = deps.os ?? deps.sandbox.platform ?? process.platform;
   const ids = deps.ids ?? systemIds();
-  const detect = deps.detect ?? (() => detectClaude({ sandbox: deps.sandbox }));
+  const detect = deps.detect ?? (() => detectClaude({ sandbox: deps.sandbox, ...(deps.search === undefined ? {} : { search: deps.search }) }));
   // One notice per version per server (spec §4.5).
   const untested = untestedVersionNotices();
   const log = deps.log ?? (() => {});

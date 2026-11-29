@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_37864611",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Мусить","startMs":680,"endMs":1090},
+    {"text":"бути","startMs":1090,"endMs":1490},
+    {"text":"весела","startMs":1490,"endMs":1930},
+    {"text":"дівчина.","startMs":1930,"endMs":2550}
+  ]
+}

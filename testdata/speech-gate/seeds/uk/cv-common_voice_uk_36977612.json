@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_36977612",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Хлопці","startMs":550,"endMs":980},
+    {"text":"тупотіли","startMs":980,"endMs":1500},
+    {"text":"ногами,","startMs":1500,"endMs":2060},
+    {"text":"качалися","startMs":2060,"endMs":2700},
+    {"text":"по","startMs":2700,"endMs":2860},
+    {"text":"землі.","startMs":2860,"endMs":3350}
+  ]
+}

@@ -123,8 +123,9 @@ impl Details for HumanOnly {
 /// `PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin
 /// caller, `plugins/scrub.ts`), the folder it had to be in (`root`, `null` when none), the RPC
 /// `tag`, and `reason` (`linkOutside`, `symlink`, `notAFolder`, `projectReplaced`,
-/// `workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot` …; the ACL
-/// broker's `aclProtected` with `why`).
+/// `workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot`, the session
+/// workspace's host-written `plugin-data/` folder's `hostWritten` …; the ACL broker's
+/// `aclProtected` with `why`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PathNotAllowed {

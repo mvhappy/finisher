@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_pt_32838606",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"É","startMs":880,"endMs":910},
+    {"text":"difícil","startMs":910,"endMs":1560},
+    {"text":"dar","startMs":1560,"endMs":1760},
+    {"text":"um","startMs":1760,"endMs":1840},
+    {"text":"tempo","startMs":1840,"endMs":2200},
+    {"text":"de","startMs":2200,"endMs":2310},
+    {"text":"cozimento","startMs":2310,"endMs":3010},
+    {"text":"para","startMs":3010,"endMs":3280},
+    {"text":"este","startMs":3280,"endMs":3620},
+    {"text":"prato.","startMs":3620,"endMs":4000}
+  ]
+}

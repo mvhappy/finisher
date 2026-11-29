@@ -5,12 +5,12 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FinError, Principal } from "@finisher/contracts";
+import type { FinError, Principal, Session } from "@finisher/contracts";
 import type { CommittedTx, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit, type Fiber, Layer, Scope } from "effect";
 import { chainOf, withChain, writeGuardOf } from "../../src/chain/chain.ts";
 import { withoutVia } from "../../src/chain/client-via.ts";
-import { Connections } from "../../src/connections.ts";
+import { type AgentOrigin, Connections } from "../../src/connections.ts";
 import { ControlStoreTag, openControlStore } from "../../src/control/db.ts";
 import { actorFor } from "../../src/diagnostics.ts";
 import type { JobEngine } from "../../src/jobs/engine.ts";
@@ -53,6 +53,8 @@ export interface CommandRigOptions {
   readonly cleanups: Array<() => Promise<void> | void>;
   /** Read cursors (arch D41): the chain stamps from them and the host pins them, as `handlers.ts` wires them. */
   readonly cursors?: ReadCursors;
+  /** The agent sessions by id (8J Task 3: a spill's workspace is its session's, in the rig's project). */
+  readonly sessions?: (id: string) => { readonly id: string } | undefined;
 }
 
 export interface CommandRig {
@@ -76,6 +78,8 @@ export interface CommandRig {
   run(command: string, args: unknown, more?: Record<string, unknown>): Promise<Exit.Exit<PluginCommandRunResult, FinError>>;
   head(): Promise<number>;
   commit(t: Record<string, unknown>): Promise<CommittedTx>;
+  /** Where the connection's requests come from (`agentOriginOf`); `undefined`: no agent's process. */
+  origin(o: AgentOrigin | undefined): void;
 }
 
 export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
@@ -124,6 +128,9 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
   const connections = new Connections("socket", () => "/sd/run/fin.sock");
   connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
   connections.get(1)!.principal = LOCAL;
+  let origin: AgentOrigin | undefined;
+  connections.get(1)!.peer = { pid: 4242 };
+  connections.useLineage({ match: () => (origin === undefined ? undefined : "session" in origin ? { session: origin.session, pid: 4242, start: "s" } : origin), lives: () => false });
   let liveInvoker: Principal | undefined = LOCAL;
   host.serve({
     live: (o) => (liveInvoker !== undefined && o.kind === liveInvoker.kind && o.id === liveInvoker.id ? liveInvoker : undefined),
@@ -134,7 +141,12 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
   const service: PluginCommandsService = { registry, host, engine, onRun: (e) => void runs.push(e) };
   let chained: Record<string, Handler> = {};
   const cursors = opts.cursors;
-  const commands = commandHandlers({ service, projects, chained: () => chained, guard: (_t, self) => self, ...(cursors === undefined ? {} : { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b) }) });
+  const sessionById = (id: string) => (opts.sessions?.(id) === undefined ? undefined : { id, projectId });
+  const data = { rootsOf: (p: string | undefined) => host.rootsOf(p), dirOf: (p: string) => projects.dirOf(p), sessionById };
+  // An agent session's reach is its root branch (`sessionReach`): the rig's sessions are rooted at `main`.
+  const mainId = await Effect.runPromise(projects.resolveBranch(projectId, "main"));
+  const sessionOf = (p: Principal) => (p.kind === "agent" && sessionById(p.id) !== undefined ? ({ id: p.id, projectId, mode: "draft", rootBranch: mainId } as unknown as Session) : undefined);
+  const commands = commandHandlers({ service, projects, data, sessionOf, chained: () => chained, guard: (_t, self) => self, ...(cursors === undefined ? {} : { cursorOf: (a: string, p: string, b: string) => cursors.get(a, p, b) }) });
   const commits: CommandRig["commits"] = [];
   const chainProjects = {
     isOpen: projects.isOpen,
@@ -179,6 +191,9 @@ export async function commandRig(opts: CommandRigOptions): Promise<CommandRig> {
     run: (command, args, more = {}) => call<PluginCommandRunResult>("plugin.command.run", { projectId, name: `plugin:${opts.id}/${command}`, args, ...more }),
     head: async () => (await Effect.runPromise(projects.snapshot(projectId, "main"))).rev,
     commit: (t) => Effect.runPromise(projects.commit(projectId, t)),
+    origin(o) {
+      origin = o;
+    },
   };
 }
 

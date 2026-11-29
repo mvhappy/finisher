@@ -249,6 +249,28 @@
         }
       ]
     },
+    "AgentAccess": {
+      "additionalProperties": false,
+      "description": "The plan's agent-access question, present only when it is offered.",
+      "properties": {
+        "current": {
+          "description": "The installed version's record: `true` unasked, `false` ask; absent for a first install\nor when the installed version held neither permission.",
+          "type": "boolean"
+        },
+        "offered": {
+          "description": "The new version holds `net` or `secrets`: the person may tick \"agents may call this\nplugin unasked\" (`accept.agentsUnasked`).",
+          "type": "boolean"
+        },
+        "reset": {
+          "description": "The update widens what agents could reach unasked, so the record becomes ask unless the\nperson ticks again. Set whatever `current` is: the record may change before the approval.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "offered"
+      ],
+      "type": "object"
+    },
     "AgentApproval": {
       "description": "`agent.approval`: an approval was answered or expired.",
       "properties": {
@@ -7552,7 +7574,7 @@
           "$ref": "#/$defs/ReportVideo"
         },
         "warnings": {
-          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,\n`SOURCE_OUT_OF_RANGE`, …",
+          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,\n`SOURCE_OUT_OF_RANGE`, …",
           "items": {
             "$ref": "#/$defs/CoreError"
           },
@@ -10677,6 +10699,14 @@
       "properties": {
         "action": {
           "$ref": "#/$defs/PlanAction"
+        },
+        "agentAccess": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentAccess"
+            }
+          ],
+          "description": "\"Agents may call this plugin unasked\" (8J Task 2): present when the new version holds\n`net` or `secrets`. Not part of the digest."
         },
         "agentFacing": {
           "description": "The package contributes agent-facing content (spec §4.2): an update of it never\ninstalls without a person's approval (§5.3).",
@@ -20432,8 +20462,14 @@
     "PluginCommandRunResult": {
       "additionalProperties": false,
       "properties": {
+        "bytes": {
+          "description": "The size in bytes of the `truncated` data's scrubbed JSON.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "data": {
-          "description": "A data command's value as the plugin returned it."
+          "description": "A data command's value: as the plugin returned it to a person; path-scrubbed for an agent\ncaller (`agent`, `mcp`, or any caller from an agent's process; spec fc §6.3 M2), and absent\nwhen it was larger than the inline limit (16 KiB of scrubbed JSON), `spilled` or\n`truncated` then standing for it (M3)."
         },
         "deprecated": {
           "allOf": [
@@ -20465,6 +20501,18 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "spilled": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/SpilledData"
+            }
+          ],
+          "description": "An agent caller's scrubbed `data` over the inline limit, written to its session's\nworkspace (M3): the file, relative to the workspace, and its size."
+        },
+        "truncated": {
+          "description": "An agent caller's scrubbed `data` over the inline limit with no session workspace to\nspill it to (an MCP client, a credential with no session) or a full one: always `true`,\n`bytes` its size.",
+          "type": "boolean"
         },
         "txId": {
           "description": "The committed transaction's id (accepted, rebased).",
@@ -22292,6 +22340,13 @@
     "ProjectStatusView": {
       "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
       "properties": {
+        "autoRefreshed": {
+          "description": "`project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a\nchanged original committed since the project opened on this server, oldest first (the\n`system:refresh` records, 6E Task 29).",
+          "items": {
+            "$ref": "#/$defs/Refreshed"
+          },
+          "type": "array"
+        },
         "beat": {
           "allOf": [
             {
@@ -24000,6 +24055,33 @@
       ],
       "type": "object"
     },
+    "Refreshed": {
+      "additionalProperties": false,
+      "description": "One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it\nwas committed here, its record's txId and the branch id it was written on.",
+      "properties": {
+        "asset": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "refreshedAt": {
+          "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+          "format": "unix-ms",
+          "type": "integer"
+        },
+        "txId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset",
+        "refreshedAt",
+        "txId",
+        "branch"
+      ],
+      "type": "object"
+    },
     "RegistryList": {
       "description": "`registry.list`'s answer.",
       "properties": {
@@ -24681,7 +24763,7 @@
           "type": "boolean"
         },
         "level": {
-          "description": "H.264 only: `level_idc` (10 × the level: 42 is 4.2).",
+          "description": "H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest\nits measured stream fits and at least the template's derived one (6E Task 35;\n`LEVEL_RAISED` among the warnings when above it).",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,
@@ -26447,6 +26529,27 @@
       "required": [
         "asset",
         "time"
+      ],
+      "type": "object"
+    },
+    "SpilledData": {
+      "additionalProperties": false,
+      "description": "`data` spilled to the caller's session workspace (spec fc §6.3 M3, 8J Task 3).",
+      "properties": {
+        "bytes": {
+          "description": "Its size in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file": {
+          "description": "The file, relative to the session's workspace (`plugin-data/<command>-<job>.json`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "bytes"
       ],
       "type": "object"
     },

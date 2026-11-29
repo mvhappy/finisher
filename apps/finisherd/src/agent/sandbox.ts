@@ -51,6 +51,13 @@
 // (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`, plan Task 4) is not attributed:
 // the exit status of a process the filter killed is the same as one that sent itself `SIGSYS`,
 // so an agent could forge it.
+// **Windows outside the container** (O10: every CLI session; any session while the `agent` profile
+// is not ready there): each process starts as `fin-sandbox-exec --restricted -- <argv>`, a
+// restricted copy of `finisherd`'s token with the logon SID deny-only, in a kill-on-close job
+// (owner decision 2026-11-28, #189 option B): the tree runs as the user, the CLI's home and the
+// user's files as before, but cannot open the per-start keys `rotateKeys` grants through the
+// logon SID alone, nor `finisherd`'s or `fin`'s hardened process objects (spec 7 §25.4 for what
+// it leaves).
 // On Windows the launcher's AppContainer reaches only what the ACL broker granted (plan 7C
 // Task 10): the agent table (`sandboxAgentGrants`: the masks follow the policy) is granted
 // before the first process starts (re-granting an entry the broker already holds is a no-op),
@@ -385,7 +392,10 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         }
         await grant(base);
       }
-      const launcher = mode === "launcher" ? (deps.launcher ?? resolveSandboxExecPath)() : "";
+      // Windows outside the container (O10, or the profile not ready): every process through the
+      // launcher's restricted token (#189 option B, module docs).
+      const restricted = process.platform === "win32" && platform === "win32";
+      const launcher = mode === "launcher" || restricted ? (deps.launcher ?? resolveSandboxExecPath)() : "";
       // A profile that confines nothing anyway keeps its own warning (it says more).
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
       // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
@@ -460,7 +470,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 }
               }
               if (closed.v) throw finError("SESSION_INTERRUPTED", "the session's sandbox is closed", { sessionId: b.id });
-              const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, argv, cwd, childEnv, platform, (exit, launcherFailed) => {
+              // Any process of the session not in the container (per spawn, #189 review).
+              const run = !launched && restricted ? [launcher, "--restricted", "--", ...argv] : argv;
+              const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, run, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });
               const kept = keepOutput(child);

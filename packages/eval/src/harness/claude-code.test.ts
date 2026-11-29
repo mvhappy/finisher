@@ -5,16 +5,17 @@
 // process, and the "real" binary of `real_cli_needs_explicit_run` is a fake without its sidecar).
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { findBinary } from "../attempts.ts";
 import { main } from "../cli.ts";
 import { FIN, FIN_EVAL, FORMAT, loaded, makeRoot, REPO } from "../drive.fixtures.ts";
 import { drive } from "../drive.ts";
+import { setLoginPathRead } from "../fin-reach.ts";
 import type { EvalTask } from "../generated/eval-types.ts";
 import { capsOf, SubscriptionGuard } from "../guard.ts";
 import { readLedger } from "../ledger.ts";
 import { readResults, type ResultEntry } from "../results.ts";
-import { checkCliSwitches, type EvalServer, evalSettings, runDirOf, ServerError, startServer, stopServer } from "../server.ts";
+import { checkCliSwitches, type EvalServer, evalSettings, runDirOf, ServerError, shownPath, startServer, stopServer } from "../server.ts";
 import { claudeCodeHarness } from "./claude-code.ts";
 
 const FAKE_CLAUDE = findBinary("fake-claude", REPO);
@@ -35,8 +36,17 @@ vi.mock("../server.ts", async (actual) => {
   };
 });
 
+// The sessions' login PATH, as the plan's fin check reads it (`fin-reach.ts`): none by default, so
+// no test here depends on (or spawns) the developer's own login shell.
+const login = { path: undefined as string | undefined };
+let restoreLogin: (() => void) | undefined;
+beforeAll(() => {
+  restoreLogin = setLoginPathRead(async () => login.path);
+});
+
 const roots: string[] = [];
 afterAll(async () => {
+  restoreLogin?.();
   // Only a server a test here started, by the pid it started, while its own child handle says it
   // still runs: also one hung past proving its console key, and never a reused pid.
   for (const s of started) if (!s.dead()) await stopServer(s);
@@ -122,8 +132,9 @@ function rootOf(tasks: readonly EvalTask[]) {
 }
 
 /** `pnpm eval <cmd> --cli claude --claude-path <fake>` on a checkout of `tasks`, the fake's home as the CLI's. */
-async function evalCli(cmd: "plan" | "run", tasks: readonly EvalTask[], script: unknown, o: { signedIn?: boolean; sidecar?: boolean; args?: string[] } = {}) {
-  const { root, cache, tasksDir } = rootOf(tasks);
+async function evalCli(cmd: "plan" | "run", tasks: readonly EvalTask[], script: unknown, o: { signedIn?: boolean; sidecar?: boolean; args?: string[]; at?: ReturnType<typeof rootOf> } = {}) {
+  const at = o.at ?? rootOf(tasks);
+  const { root, cache, tasksDir } = at;
   const fake = installFake(root, script, o);
   const r = out();
   const args = [cmd, "--cli", "claude", "--claude-path", fake.binary, "--root", root, "--tasks", tasksDir, ...(cmd === "run" ? ["--run-id", "c", "--yes"] : []), ...(o.args ?? [])];
@@ -135,7 +146,7 @@ async function evalCli(cmd: "plan" | "run", tasks: readonly EvalTask[], script: 
     .find((d) => existsSync(d));
   const results: ResultEntry[] = runDir === undefined ? [] : readResults(join(runDir, "runs.jsonl"));
   const guard = runDir === undefined ? undefined : (JSON.parse(readFileSync(join(runDir, "guard.json"), "utf8")) as { stopped: Record<string, string>; runStopped?: string });
-  return { code, ...r, root, fake, results, guard, ledger: readLedger(dir).sessions.map((e) => e.key) };
+  return { code, ...r, root, at, runDir, fake, results, guard, ledger: readLedger(dir).sessions.map((e) => e.key) };
 }
 
 let happy: ReturnType<typeof evalCli> | undefined;
@@ -268,6 +279,49 @@ describe("the claude variant", () => {
     expect(r.lines).toContain("  sign-in claude: not checked (the test-hooks build is missing)");
     expect(r.fake.invocations()).toEqual([]);
   }, 120_000);
+});
+
+describe("fin and the CLI's home in the plan and run.json (#831)", () => {
+  const hashOf = (lines: readonly string[]) => lines.map((l) => /^ {2}sign-in claude: .*accountHash ([0-9a-f]{8})/.exec(l)?.[1]).find((h) => h !== undefined);
+
+  it("fin_line_planned: the plan says the sessions' PATH finds the configured fin", async () => {
+    const r = await happyRun();
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    expect(r.lines).toContain(`  fin: on the sessions' PATH (${FIN})`);
+  }, 300_000);
+
+  it.skipIf(process.platform === "win32")("fin_shadowed_refused: a fin earlier on the login PATH refuses the plan and the run, and no session starts", async () => {
+    const other = join(rootOf([FORMAT]).root, "other-bin");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "fin"), "#!/bin/sh\n", { mode: 0o755 });
+    login.path = other;
+    try {
+      const plan = await evalCli("plan", [FORMAT], ORACLE);
+      expect(plan.code).toBe(1);
+      expect(plan.lines).toContain(`  fin: not on the sessions' PATH (${FIN})`);
+      expect(plan.errs.join("\n")).toContain(`EVAL_NO_FIN: a session's PATH (the login PATH, then the server's) finds ${join(other, "fin")} first`);
+      const run = await evalCli("run", [FORMAT], ORACLE);
+      expect(run.code).toBe(1);
+      expect(run.errs.join("\n")).toContain("EVAL_NO_FIN");
+      expect(run.results).toEqual([]);
+      expect(run.fake.invocations().filter(sessionProcess)).toEqual([]);
+    } finally {
+      login.path = undefined;
+    }
+  }, 240_000);
+
+  it("homes_recorded: run.json records the CLI's home and account, and the account hash is the same in a later plan", async () => {
+    const r = await happyRun();
+    expect(r.code, r.errs.join("\n")).toBe(0);
+    const hash = hashOf(r.lines);
+    expect(hash).toMatch(/^[0-9a-f]{8}$/);
+    const plan = JSON.parse(readFileSync(join(r.runDir!, "run.json"), "utf8")) as { homes?: unknown };
+    expect(plan.homes).toEqual([{ cli: "claude", harness: "claudeCode", home: shownPath(r.fake.home), authMethod: "claude.ai", accountHash: hash }]);
+    // Another preflight server of the same ledger hashes the account alike: the hash names it.
+    const again = await evalCli("plan", [FORMAT], ORACLE, { at: r.at });
+    expect(again.code, again.errs.join("\n")).toBe(0);
+    expect(hashOf(again.lines)).toBe(hash);
+  }, 300_000);
 });
 
 describe("the eval server's CLI switches (#403)", () => {

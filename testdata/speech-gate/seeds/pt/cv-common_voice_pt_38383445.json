@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_pt_38383445",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"O","startMs":850,"endMs":960},
+    {"text":"vestido","startMs":960,"endMs":1460},
+    {"text":"verde","startMs":1460,"endMs":1850},
+    {"text":"é","startMs":1850,"endMs":1950},
+    {"text":"lindo.","startMs":1950,"endMs":2460}
+  ]
+}

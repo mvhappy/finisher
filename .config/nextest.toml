@@ -10,3 +10,12 @@ retries = 0
 fail-fast = false
 # Only reports a test as slow after 60 s; it never ends one (no terminate-after), as under `cargo test`.
 slow-timeout = { period = "60s" }
+
+# The land check's profile (scripts/land-nextest.mjs): the default one, plus a JUnit report from
+# which the check reads the failed tests for its serial rerun. No retries here: the check's own
+# guarded rerun is its only retry.
+[profile.land]
+retries = 0
+
+[profile.land.junit]
+path = "junit.xml"

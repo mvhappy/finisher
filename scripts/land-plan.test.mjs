@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
 import {
-  changedFiles, CI_STEPS, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
+  changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -93,7 +93,7 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   ]);
   // The tests run side by side, after every build they need.
   assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
-  assert.equal(cmd(p, "vitest"), "FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd");
+  assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
   assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
   assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
 });
@@ -136,8 +136,9 @@ test("a TS-only change: the package and its dependents, fin for finisherd, and c
   const q = run(["packages/eval/src/index.ts"]);
   assert.deepEqual(q.crates, []);
   assert.deepEqual(q.packages, ["@finisher/eval"]);
-  // The default members are still built (vitest runs fin and the fakes from the target dir).
-  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "rust build", "vitest"]);
+  // The default members are still built (vitest runs fin and the fakes from the target dir), and
+  // the font cache is warmed (vitest's real-font tests read it under FIN_REQUIRE_FONTS=1).
+  assert.deepEqual(names(q), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust build", "vitest"]);
 });
 
 test("scripts a test reads select that test's crate or package (and the gate tests)", () => {
@@ -165,7 +166,7 @@ test("global triggers select everything", () => {
   for (const f of ["pnpm-lock.yaml", "package.json", "vitest.config.ts", "tsconfig.base.json", "pnpm-workspace.yaml"]) {
     const p = run([f]);
     assert.equal(p.packages.length, PACKAGES.length, f);
-    assert.equal(cmd(p, "vitest"), "FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 pnpm exec vitest run --passWithNoTests", f);
+    assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN}`, f);
   }
 });
 
@@ -418,4 +419,27 @@ test("the real tree's plan: a script only imported indirectly selects the tests 
   assert.ok(planOf("scripts/output-conventions-lists.mjs").packages.includes("@finisher/contracts"));
   const walk = planOf("scripts/walk.mjs").packages;
   assert.ok(walk.includes("finisherd") && walk.includes("@finisher/eval"), walk.join(", "));
+});
+
+test("the plan names its packages' dirs and the dirs its vitest step runs (land-blame.mjs reads them)", () => {
+  const p = run(["packages/eval/src/index.ts"]);
+  assert.deepEqual(p.packageDirs, ["packages/eval"]);
+  assert.deepEqual(p.vitestDirs, ["packages/eval"]);
+  assert.match(cmd(p, "vitest"), / packages\/eval$/);
+  const none = run(["docs/specs/x.md"]);
+  assert.deepEqual([none.packageDirs, none.vitestDirs], [[], []]);
+  // Every package: vitest runs unfiltered, the whole suite ("."), not only the package dirs.
+  const all = run(["pnpm-lock.yaml"]);
+  assert.deepEqual(all.vitestDirs, ["."]);
+  assert.deepEqual(all.packageDirs, PACKAGES.map((x) => x.dir).sort());
+  assert.ok(!/ packages\//.test(cmd(all, "vitest")));
+});
+
+test("land-check.sh runs no sccache: a server it started would live, and die, in land-runner's cgroup", { skip: process.platform === "win32" && "bash runner" }, () => {
+  const probe = 'echo "w=${RUSTC_WRAPPER-unset} cw=${CARGO_BUILD_RUSTC_WRAPPER-unset} cc=${CC_x86_64_unknown_linux_gnu-unset} cxx=${CXX-unset} keep=${CC_aarch64_unknown_linux_gnu-unset}"';
+  const r = runShell(shellRepo(), [["probe", "-", probe]], fixtureRoot({}), {
+    RUSTC_WRAPPER: "sccache", CARGO_BUILD_RUSTC_WRAPPER: "/opt/bin/sccache", CC_x86_64_unknown_linux_gnu: "sccache cc", CXX: "/usr/local/bin/sccache c++", CC_aarch64_unknown_linux_gnu: "clang",
+  });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /w=unset cw=unset cc=unset cxx=unset keep=clang\n/);
 });

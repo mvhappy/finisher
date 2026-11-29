@@ -10,6 +10,12 @@
 //   first start: then a new key is a **rotation**, every device is revoked (they pair again)
 //   and it is audited `identity.rotate {reason: lost, count}`. A key whose pin differs from the
 //   recorded one refuses the start (`IDENTITY_MISMATCH`: another server data's secrets).
+// - On a first start (no store on record) `auto` takes the keychain when its
+//   probe answers; one that then refuses a write or a read outright (`keychainError`,
+//   `keychainLocked`: a Windows Credential Manager that takes no new entries, #865) is a failing
+//   keychain too: what it took is removed (best effort), the pin is forgotten and the start goes
+//   on in the file store, `SECRETS_FILE_STORE {reason}`. A call past its deadline
+//   (`keychainPrompt`, `keychainAbsent`) still fails the start: its write may land later.
 // - **The store sticks** (`meta.secretsBackend`): `auto` keeps a file store chosen before, so a
 //   keychain that unlocks later never strands secrets in the files; and when the keychain that
 //   holds this environment's secrets does not answer (locked, absent), the server starts
@@ -288,15 +294,67 @@ export function openSecrets(deps: OpenSecretsDeps): ServerSecrets {
       promoteEnv: refuse,
     };
   }
+  const env = deps.env ?? process.env;
+  // Every completed open records its store, so none on record means no server ever ran on this
+  // data (a pin without one was left by a start that failed before, #865).
+  const asked = env.FIN_SECRETS ?? "auto";
+  const firstStart = recorded === undefined && backend.kind === "keychain" && (asked === "auto" || asked === "");
+  // Such a pin was never served: forgotten, a key it names is found and pinned again, and a
+  // missing one is a first key, not a rotation.
+  const forgetPin = () => deps.store.db.prepare("DELETE FROM meta WHERE key = ?").run(IDENTITY_SPKI_META);
+  if (firstStart) forgetPin();
+  let opened: Opened;
+  try {
+    opened = openReady(vault, backend, recorded, deps);
+  } catch (e) {
+    const why = firstStart ? refusedReason(e) : undefined;
+    if (why === undefined) throw e;
+    for (const name of ["identity", DEK_NAME]) {
+      try {
+        vault.delete(name);
+      } catch (d) {
+        // The entry stays, under this environment's account only; a later FIN_SECRETS=keychain
+        // would read it (IDENTITY_MISMATCH), so say which one.
+        process.stderr.write(`finisherd: warning: cannot remove any keychain entry ${deps.store.envId}:${name} (service finisher): ${String(d)}\n`);
+      }
+    }
+    forgetPin();
+    const files = openVault(deps.serverData, deps.store.envId, { ...env, FIN_SECRETS: "file" });
+    opened = openReady(files, { kind: files.backend().kind, reason: why }, recorded, deps);
+  }
+  return readySecrets(opened, deps);
+}
+
+/** A vault ready to serve: its identity loaded, its box made, its store on record. */
+interface Opened {
+  readonly vault: Vault;
+  readonly backend: VaultBackend;
+  readonly identity: IdentityKey;
+  readonly box: SecretBox;
+}
+
+function openReady(vault: Vault, backend: VaultBackend, recorded: string | undefined, deps: OpenSecretsDeps): Opened {
   recoverStaged(vault, readMeta(deps.store, IDENTITY_SPKI_META));
   const identity = loadIdentity(vault, deps);
+  const box = vaultBox(vault);
+  // Recorded last: a start that fails before here stays a first start (#865).
   if (recorded !== backend.kind) writeMeta(deps.store, SECRETS_BACKEND_META, backend.kind);
+  return { vault, backend, identity, box };
+}
+
+/** The reason of a keychain that refused a call outright (#865); `undefined` for a deadline or any other error. */
+function refusedReason(e: unknown): VaultBackend["reason"] {
+  const reason = unavailableReason(e);
+  return reason === "keychainError" || reason === "keychainLocked" ? reason : undefined;
+}
+
+function readySecrets({ vault, backend, identity, box }: Opened, deps: OpenSecretsDeps): ServerSecrets {
   const pem = (k: IdentityKey) => Buffer.from(k.pem, "utf8");
   const secrets: ServerSecrets = {
     vault,
     backend,
     identity,
-    box: vaultBox(vault),
+    box,
     warnings: () => secretsWarnings(backend),
     stageIdentity: (fresh) => secrets.vault.set(STAGED_IDENTITY, pem(fresh)),
     promoteIdentity: (fresh) => {

@@ -360,7 +360,7 @@ describe("the crash loop's window (M3)", () => {
     const states: string[] = [];
     const row = { id: ID, version: "1.0.0", enabled: true, state: "active" };
     const tables = { installedOne: () => row, store: { tx: (g: () => void) => g() }, setState: (_: string, __: boolean, st: string) => states.push(st), setProblem: () => {} };
-    const loop = makeCrashLoop({ tables: tables as never, clock: () => clock.now, stop: () => states.push("stop") });
+    const loop = makeCrashLoop({ tables: tables as never, clock: () => clock.now, stop: () => states.push("stop"), stopScope: () => states.push("stopScope") });
     for (const t of times) {
       clock.now = t;
       loop.onDone(job(t));
@@ -377,7 +377,7 @@ describe("the crash loop's window (M3)", () => {
     const clock = { now: 0 };
     const states: string[] = [];
     const tables = { installedOne: () => ({ id: ID, version: "1.0.0", enabled: true, state: "active" }), store: { tx: (g: () => void) => g() }, setState: (_: string, __: boolean, st: string) => states.push(st), setProblem: () => {} };
-    const loop = makeCrashLoop({ tables: tables as never, clock: () => clock.now, stop: () => {} });
+    const loop = makeCrashLoop({ tables: tables as never, clock: () => clock.now, stop: () => {}, stopScope: () => {} });
     loop.onDone(job(0));
     loop.onDone(job(1));
     loop.clear(ID);

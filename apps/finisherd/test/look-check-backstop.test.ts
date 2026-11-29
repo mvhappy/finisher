@@ -26,15 +26,21 @@ beforeAll(() => {
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 let n = 0;
-/** Long enough that a test sets a job's state (polling for its submit) before the backstop reads it, on a loaded machine. */
+/** The backstop's wait: long enough that a test sets a job's state (polling for its submit) before the backstop reads it, on a loaded machine. */
 const BACKOFF_MS = 500;
+/**
+ * The looks' back-off the tests use unless they watch it end: it starts when a look ends and must
+ * outlast what a test does before it checks it (the next look's whole run, on a loaded machine),
+ * so it is not the backstop's short wait, which production shares (#569).
+ */
+const HELD_BACKOFF_MS = 60_000;
 
 /** One kind's checks over a fake engine, as the tests drive them. */
 interface Kind {
   readonly name: string;
   /** A file of this kind, distinct by `tag`. */
   file(tag: string): string;
-  make(opts: { waitMs: number; looks?: LookCheckQueue }): {
+  make(opts: { waitMs: number; looks?: LookCheckQueue; backoffMs?: number }): {
     readonly fake: ReturnType<typeof fakeCheckEngine>;
     /** A look's check; resolves when the look stops. */
     ensure(fp: string, path: string): Promise<unknown>;
@@ -55,11 +61,11 @@ const svgKind: Kind = {
     writeFileSync(path, `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect id="${tag}" width="4" height="4"/></svg>`);
     return path;
   },
-  make: ({ waitMs, looks }) => {
+  make: ({ waitMs, looks, backoffMs = HELD_BACKOFF_MS }) => {
     const serverData = mkdtempSync(join(work, "sd-"));
     let staged: (b: string) => string | undefined = () => undefined;
     const fake = fakeCheckEngine((p) => staged(p.blake3) !== undefined);
-    const checks = makeSvgChecks({ serverData, engine: () => fake.engine, waitMs, hungBackoffMs: BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
+    const checks = makeSvgChecks({ serverData, engine: () => fake.engine, waitMs, hungBackoffMs: backoffMs, backstopMs: BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
     staged = checks.staged;
     const stageDir = join(serverData, "tmp", "svg-check");
     return {
@@ -89,11 +95,11 @@ const templateKind: Kind = {
     writeDotLottie(path, lottieTemplate(tag));
     return path;
   },
-  make: ({ waitMs, looks }) => {
+  make: ({ waitMs, looks, backoffMs = HELD_BACKOFF_MS }) => {
     const serverData = mkdtempSync(join(work, "sd-"));
     let staged: (b: string) => string | undefined = () => undefined;
     const fake = fakeCheckEngine((p) => staged(p.blake3) !== undefined);
-    const checks = makeTemplateChecks({ serverData, engine: () => fake.engine, waitMs, backoffMs: BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
+    const checks = makeTemplateChecks({ serverData, engine: () => fake.engine, waitMs, backoffMs, backstopMs: BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
     staged = checks.staged;
     const stageDir = join(serverData, "tmp", "template-check");
     return {
@@ -240,7 +246,8 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
 
   test("a later look joining a held paused job stops at once: no second hold, the job never failed", async () => {
     const looks = makeLookCheckQueue();
-    const s = kind.make({ waitMs: 50, looks });
+    // A back-off that ends between the looks below: each one after it joins the paused job.
+    const s = kind.make({ waitMs: 50, looks, backoffMs: BACKOFF_MS });
     const path = kind.file("rejoined");
     const fp = await fingerprintOf(path);
     const first = s.ensure(fp, path);

@@ -157,6 +157,20 @@ describe("role_invalid_fails_start", () => {
     for (const role of BUNDLED_ROLES.values()) for (const r of role.rules) expect(r.where?.costOver, `${role.name} ${r.id}`).toBeUndefined();
   });
 
+  it("a pack that is not a qualified pack id is refused before any role takes it", () => {
+    for (const pack of ["", "agents", "@Finisher/agents", "@finisher", "@finisher/agents:x"]) {
+      let e: { code?: string; details?: { field?: string } } = {};
+      try {
+        loadRoles(ROLES_DIR, pack);
+      } catch (x) {
+        e = x as typeof e;
+      }
+      expect(e.code, pack).toBe("ROLE_INVALID");
+      expect(e.details?.field, pack).toBe("pack");
+    }
+    expect(loadRoles(ROLES_DIR, "@a-b/c-d").get("editor")?.id).toBe("@a-b/c-d:editor");
+  });
+
   it("a file that is not JSON fails too", () => {
     const dir = mkdtempSync(join(tmpdir(), "fin-roles-"));
     writeFileSync(join(dir, "editor.json"), "{");

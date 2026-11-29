@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_21343482",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Один","startMs":1030,"endMs":1360},
+    {"text":"з","startMs":1360,"endMs":1480},
+    {"text":"дядькiв","startMs":1480,"endMs":1860},
+    {"text":"насунувся","startMs":1860,"endMs":2420},
+    {"text":"на","startMs":2420,"endMs":2490},
+    {"text":"перекинений","startMs":2490,"endMs":3260},
+    {"text":"вiз","startMs":3260,"endMs":3680},
+    {"text":"i","startMs":3980,"endMs":4040},
+    {"text":"не","startMs":4040,"endMs":4320},
+    {"text":"мiг","startMs":4320,"endMs":4420},
+    {"text":"далi","startMs":4420,"endMs":4640},
+    {"text":"йти.","startMs":4640,"endMs":4880}
+  ]
+}

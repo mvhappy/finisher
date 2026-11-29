@@ -141,6 +141,10 @@ pub struct LauncherProbe {
 ///   passed, 154 skipped, 3 failed, none from the row: `agent-adopt-roots` (format 20 against
 ///   21) and two detection timing bounds under that load (`agent-claude-detect`'s
 ///   `garbled_version_is_protocol`, `agent-codex-detect`'s `failed_account_read_is_not_signed_in`).
+///   The Landlock half of re-check 4 ran on a Linux 7.0 host (worker2, `FIN_REQUIRE_LANDLOCK=1`):
+///   `cargo test -p fin-sandbox --features test-hooks` 213 passed, 0 failed, 2 ignored (the
+///   real-CLI seccomp runs), escape_agent_linux 13 (a secret in the CLI home carved out),
+///   secret_files 2, linux_landlock 12; the confined `agent-sandbox-toolchain.test.ts` 7/7.
 ///   `pnpm sandbox:suite`: agent 55 denied / 0 uncontrolled / 11 allowed / 25 skipped
 ///   (Linux-only) / 0 failed. Codex's own Seatbelt cannot nest in the profile, so its probe
 ///   answers `unavailable` there (AM-8's fallback), keyed by the sandbox mode.

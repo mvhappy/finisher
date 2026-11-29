@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_21809085",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"У","startMs":930,"endMs":1030},
+    {"text":"нас","startMs":1030,"endMs":1320},
+    {"text":"є","startMs":1320,"endMs":1410},
+    {"text":"порядок.","startMs":1410,"endMs":2000}
+  ]
+}

@@ -1,14 +1,13 @@
 // Claude Code's detection, its line in `agent.providers` and the sign-in commands (plan 7D
 // Decisions 9, 22, 23; spec §4.5, §8.6).
 //
-// - **The binary**: `agents.claudeCode.path` (an absolute path), else `claude` on the server's
-//   `PATH`, resolved through absolute entries only (a relative entry names whatever folder the
-//   server happens to run in). On Windows only the native build (`claude.exe`) is used: an npm
-//   shim (`claude.cmd`, `.bat`, `.ps1`) or a Node script needs a shell, and Node in the container
-//   hits `WINDOWS_NODE_PIPES`, so it is refused `PROVIDER_UNAVAILABLE` with the fix "install the
-//   native build".
+// - **The binary** (`locate.ts`, #874): `agents.claudeCode.path` (absolute, or `~/` for the home),
+//   else `claude` on the login `PATH` (the login shell's; on Windows the registry's), then the
+//   server's own, through absolute entries only, then the usual install folders. On Windows only
+//   the native build (`claude.exe`) is used: an npm shim with no native build beside it or
+//   anywhere later is refused `PROVIDER_UNAVAILABLE {reason: "npmShim"}` ("install the native build").
 // - **The version**: `claude --version` must print `<x.y.z> (Claude Code)` (Task 0: `2.1.321
-//   (Claude Code)`) within 10 s; anything else is `PROVIDER_PROTOCOL`. Below the floor
+//   (Claude Code)`) within 20 s; anything else is `PROVIDER_PROTOCOL`. Below the floor
 //   (`CLAUDE_FLOOR`, data changed per Finisher release) is `PROVIDER_VERSION {version, floor}`.
 // - **Signed in**: `claude auth status --json`, whose JSON answer Finisher reads (the CLI reads
 //   its own store). Task 0: it exits 1 when signed out, which is an answer, not a failure. Only
@@ -26,8 +25,7 @@
 // **Finisher opens nothing in the CLI's home**: only the CLI reads it; the sign-in commands
 // below are printed for a person to run, and are the plain CLI's own.
 import { homeOverlapProblem } from "../cli-overlap.ts";
-import { realpathSync, statSync, accessSync, constants } from "node:fs";
-import { posix, win32 } from "node:path";
+import { realpathSync, statSync } from "node:fs";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
@@ -41,6 +39,10 @@ import { labelOfOutput } from "./account.ts";
 import { readProbeCache } from "./probe.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, residualsOffFix, residualsWarning } from "./residuals.ts";
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
+import { resolveLoginPath } from "../../sandbox/login-path.ts";
+import { type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
+
+export { type ClaudeSearch, type ResolveInput, resolveClaudePath } from "./locate.ts";
 
 /**
  * The lowest supported version (Decision 9): at least 2.1.314 (the `--setting-sources` leak fix)
@@ -53,7 +55,7 @@ export const CLAUDE_FLOOR = "2.1.321";
 export const VERSION_LINE = /^(\d+\.\d+\.\d+) \(Claude Code\)$/;
 
 /** How long `--version` and `auth status` may each take. */
-export const DETECT_TIMEOUT_MS = 10_000;
+export const DETECT_TIMEOUT_MS = 20_000;
 
 /** What detection reads of a command's output at most. */
 const OUTPUT_CAP = 64 * 1024;
@@ -102,16 +104,6 @@ export interface ClaudeDetection {
   readonly gitBash?: GitBash | null;
 }
 
-export interface ResolveInput {
-  /** `agents.claudeCode.path`. */
-  readonly setting?: string | undefined;
-  /** The server's `PATH`. */
-  readonly pathEnv?: string | undefined;
-  readonly platform: NodeJS.Platform;
-  /** Whether `p` is a file this account may run (tests: a fake file system). */
-  readonly isFile?: (p: string) => boolean;
-}
-
 export interface ClaudeDetectDeps {
   /** The host sandbox's dependencies (`serverData` is the server data, links resolved). */
   readonly sandbox: SessionSandboxDeps;
@@ -119,8 +111,10 @@ export interface ClaudeDetectDeps {
   readonly settings?: () => ClaudeCodeSettings;
   /** The documented residuals the line warns about (default `CLAUDE_CODE_RESIDUALS`; tests). */
   readonly residuals?: readonly ClaudeCodeResidual[];
-  /** The server's `PATH` (default: this process's). */
+  /** The server's own `PATH` (default: this process's), searched after the login `PATH`. */
   readonly pathEnv?: string;
+  /** The login `PATH` and the fallback folders (`claudeSearch`; default: neither, this process's `PATH` alone). */
+  readonly search?: ClaudeSearch;
   readonly platform?: NodeJS.Platform;
   readonly isFile?: (p: string) => boolean;
   /** Resolves links of the found path (default `realpathSync`; tests). */
@@ -133,69 +127,6 @@ export interface ClaudeDetectDeps {
 }
 
 const HARNESS = "claudeCode";
-const NATIVE_FIX = "install the native build";
-const INSTALL_FIX = "install Claude Code's native build, or set agents.claudeCode.path in settings.json to its absolute path";
-
-const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
-
-/** Absolute for `platform`; on Windows with a drive or a UNC share (a rooted `\x` depends on the current drive). */
-function absolute(p: string, platform: NodeJS.Platform): boolean {
-  return platform === "win32" ? /^[A-Za-z]:[\\/]/.test(p) || /^\\\\[^\\]/.test(p) : posix.isAbsolute(p);
-}
-
-function defaultIsFile(platform: NodeJS.Platform): (p: string) => boolean {
-  return (p) => {
-    try {
-      if (!statSync(p).isFile()) return false;
-      if (platform !== "win32") accessSync(p, constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-}
-
-const notInstalled = (reason: string) => finError("PROVIDER_UNAVAILABLE", "Claude Code is not installed on this server", { harness: HARNESS, reason }, INSTALL_FIX);
-
-/** Windows: only `claude.exe` (the native build); a shim or a script is refused. */
-function checkNative(p: string, platform: NodeJS.Platform): void {
-  if (platform !== "win32") return;
-  if (win32.extname(p).toLowerCase() !== ".exe") {
-    throw finError("PROVIDER_UNAVAILABLE", "this Claude Code is an npm shim or a Node script, which Finisher cannot run in its sandbox", { harness: HARNESS, reason: "npmShim" }, NATIVE_FIX);
-  }
-}
-
-/** On Windows, what a `PATH` folder may hold under the name `claude`, in `PATHEXT`'s order. */
-const WINDOWS_NAMES = ["claude.com", "claude.exe", "claude.bat", "claude.cmd", "claude.ps1", "claude.js"];
-
-/**
- * The CLI to run: `setting` (absolute, else refused), else the first `claude` in the absolute
- * entries of `pathEnv`. Throws `PROVIDER_UNAVAILABLE`.
- */
-export function resolveClaudePath(i: ResolveInput): string {
-  const isFile = i.isFile ?? defaultIsFile(i.platform);
-  const p = pathOf(i.platform);
-  if (i.setting !== undefined) {
-    if (!absolute(i.setting, i.platform)) {
-      throw finError("PROVIDER_UNAVAILABLE", "agents.claudeCode.path must be an absolute path", { harness: HARNESS, reason: "relativePath" }, "set agents.claudeCode.path in settings.json to the CLI's absolute path");
-    }
-    // Missing first: a missing file is not installed, whatever its name (never a detected shim).
-    if (!isFile(i.setting)) throw notInstalled("pathMissing");
-    checkNative(i.setting, i.platform);
-    return i.setting;
-  }
-  for (const raw of (i.pathEnv ?? "").split(p.delimiter)) {
-    const dir = i.platform === "win32" ? raw.replace(/^"(.*)"$/, "$1") : raw;
-    // A relative entry (`.`, `bin`, empty) is never searched.
-    if (dir === "" || !absolute(dir, i.platform)) continue;
-    const names = i.platform === "win32" ? WINDOWS_NAMES : ["claude"];
-    const found = names.map((n) => p.join(dir, n)).find((c) => isFile(c));
-    if (found === undefined) continue;
-    checkNative(found, i.platform);
-    return found;
-  }
-  throw notInstalled("notOnPath");
-}
 
 /** `x.y.z` against `floor`: negative when below. */
 export function compareVersions(a: string, b: string): number {
@@ -330,6 +261,7 @@ const flights = new Map<string, Promise<Exit.Exit<AuthAnswer & { version: string
 /** Forgets what detection has kept (a settings change; a sign-in or sign-out finishing in this process). */
 export function invalidateClaudeDetection(): void {
   generation++;
+  invalidateClaudeSearch();
   versions.clear();
   auths.clear();
   flights.clear();
@@ -377,6 +309,15 @@ function probe(deps: ClaudeDetectDeps, real: string, key: string | undefined, pl
   );
 }
 
+/** What `locateClaude` is given: the setting, the server's own `PATH` and its search. */
+const locateInput = (deps: ClaudeDetectDeps, settings: ClaudeCodeSettings, platform: NodeJS.Platform) => ({
+  setting: settings.path,
+  ownPath: deps.pathEnv ?? process.env.PATH ?? process.env.Path,
+  platform,
+  ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }),
+  ...(deps.search === undefined ? {} : { search: deps.search }),
+});
+
 /**
  * Finds the CLI, reads its version (`PROVIDER_VERSION {version, floor}` below the floor) and
  * whether it is signed in. Runs the CLI in a host sandbox (twice at most; answers are reused, see
@@ -386,9 +327,7 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
   const platform = deps.platform ?? deps.sandbox.platform ?? process.platform;
   return Effect.gen(function* () {
     const settings = (deps.settings ?? (() => claudeCodeSettings(deps.sandbox.serverData)))();
-    const path = yield* sync(() =>
-      resolveClaudePath({ setting: settings.path, pathEnv: deps.pathEnv ?? process.env.PATH ?? process.env.Path, platform, ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }) }),
-    );
+    const path = yield* Effect.tryPromise({ try: () => locateClaude(locateInput(deps, settings, platform)), catch: (e) => e as FinError });
     const real = yield* sync(() => {
       try {
         return (deps.realpath ?? realpathSync)(path);
@@ -446,18 +385,20 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
     const base = { harness: HARNESS, capabilities: CLAUDE_CAPABILITIES, floor: CLAUDE_FLOOR, enabled: settings.enabled } as const;
     const residuals = deps.residuals ?? CLAUDE_CODE_RESIDUALS;
     if (!settings.enabled) {
-      let found = false;
-      try {
-        resolveClaudePath({ setting: settings.path, pathEnv: deps.pathEnv ?? process.env.PATH ?? process.env.Path, platform, ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }) });
-        found = true;
-      } catch {
-        found = false;
-      }
-      return Effect.succeed<ProviderInfo>({
-        ...base,
-        detected: found,
-        problem: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server", fix: residualsOffFix(residuals) },
-      });
+      return Effect.promise(() =>
+        locateClaude(locateInput(deps, settings, platform)).then(
+          () => true,
+          () => false,
+        ),
+      ).pipe(
+        Effect.map(
+          (found): ProviderInfo => ({
+            ...base,
+            detected: found,
+            problem: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is off on this server", fix: residualsOffFix(residuals) },
+          }),
+        ),
+      );
     }
     return detectClaude({ ...deps, settings: () => settings }).pipe(
       Effect.map((d): ProviderInfo => {
@@ -550,7 +491,11 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
   const where =
     i.source === undefined
       ? []
-      : [i.source === "setting" ? "# The CLI is the one agents.claudeCode.path names." : "# The CLI was found on this console's PATH, which can differ from the server's; agents.claudeCode.path in settings.json overrides the search."];
+      : [
+          i.source === "setting"
+            ? "# The CLI is the one agents.claudeCode.path names."
+            : "# The CLI was found on your login shell's PATH, then this console's, then the usual install folders, as the server looks; agents.claudeCode.path in settings.json overrides the search.",
+        ];
   const home = "# finisherd uses Claude Code's own home (~/.claude, or CLAUDE_CONFIG_DIR when finisherd's environment sets it): sign in there as you would for the plain CLI.";
   const alt = `# Or run /${verb} inside an interactive claude.`;
   if (i.platform === "win32") {
@@ -563,13 +508,14 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
  * `finisherd provider signin|signout claudeCode`: the CLI as detection would find it, and the
  * commands for it. Runs nothing and opens nothing; throws `PROVIDER_UNAVAILABLE`.
  */
-export function signinLines(
+export async function signinLines(
   serverData: string,
   verb: "login" | "logout",
-  o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings } = {},
-): string[] {
+  o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings; search?: ClaudeSearch } = {},
+): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? claudeCodeSettings(serverData);
-  const path = resolveClaudePath({ setting: settings.path, pathEnv: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
+  const search = o.search ?? claudeSearch(platform, { loginPath: () => resolveLoginPath({ platform }) });
+  const path = await locateClaude({ setting: settings.path, ownPath: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, search, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
   return signinCommands(verb, { path, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting" });
 }

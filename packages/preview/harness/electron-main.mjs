@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { app, BrowserWindow } from "electron";
+import { loadedFfmpegPath, windowsModulePaths } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 
 const url = process.env.FIN_HARNESS_URL;
 if (!url) throw new Error("FIN_HARNESS_URL is not set");
@@ -24,19 +25,19 @@ app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 // (Headless Ozone, for a Linux box with no display server, is a command-line flag: fixtures.ts passes it.)
 
 /**
- * The ffmpeg library this process has loaded: on Linux from the process's own mappings, on macOS
- * from the shared objects Node's diagnostic report lists (the images dyld loaded, 6F Task 24).
+ * The ffmpeg library this process has loaded (`loadedFfmpegPath`): on Linux from the process's own
+ * mappings, on macOS (6F Task 24) from the shared objects of Node's report, on Windows (Task 25) from
+ * the modules of every process of this executable.
  */
 function loadedFfmpeg() {
-  let path;
-  if (process.platform === "linux") {
-    const maps = readFileSync("/proc/self/maps", "utf8");
-    path = /\s(\/\S*libffmpeg\.so)\s*$/m.exec(maps)?.[1];
-  } else if (process.platform === "darwin") {
-    path = (process.report.getReport().sharedObjects ?? []).find((p) => p.endsWith("/libffmpeg.dylib"));
-  } else {
-    return { path: undefined, sha256: undefined, note: "read on Linux and macOS only" };
-  }
+  const platform = process.platform;
+  if (platform !== "linux" && platform !== "darwin" && platform !== "win32") return { path: undefined, sha256: undefined, note: "read on Linux, macOS and Windows only" };
+  const path = loadedFfmpegPath({
+    platform,
+    maps: platform === "linux" ? readFileSync("/proc/self/maps", "utf8") : "",
+    // Windows: the main process never loads ffmpeg.dll; the shell's other processes (renderer, GPU) do.
+    sharedObjects: platform === "linux" ? [] : [...(process.report.getReport().sharedObjects ?? []), ...(platform === "win32" ? windowsModulePaths(process.execPath) : [])],
+  });
   if (path === undefined) return { path: undefined, sha256: undefined, note: "no libffmpeg loaded" };
   return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex") };
 }
@@ -46,6 +47,12 @@ globalThis.__finHarness = { loadedFfmpeg, versions: { electron: process.versions
 app.on("window-all-closed", () => app.quit());
 // No top-level await: Playwright's launch waits for the main module to finish evaluating.
 void app.whenReady().then(async () => {
-  const win = new BrowserWindow({ show: false, width: 1280, height: 720, webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  // Windows: a window never shown gets about one frame a second once its page draws a canvas (2D or
+  // WebGPU; `backgroundThrottling: false` and Chromium's occlusion and backgrounding switches do not
+  // change it), which starved every playback row there (6F Task 25). It is shown without taking focus
+  // or a taskbar button instead; elsewhere it stays hidden.
+  const shown = process.platform === "win32";
+  const win = new BrowserWindow({ show: false, width: 1280, height: 720, ...(shown ? { skipTaskbar: true, focusable: false } : {}), webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  if (shown) win.showInactive();
   await win.loadURL(url);
 });

@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_24711922",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Мусиш","startMs":530,"endMs":1000},
+    {"text":"се","startMs":1000,"endMs":1130},
+    {"text":"зробити","startMs":1130,"endMs":1640},
+    {"text":"для","startMs":1640,"endMs":1820},
+    {"text":"землі","startMs":1820,"endMs":2180},
+    {"text":"Руської.","startMs":2180,"endMs":2710}
+  ]
+}

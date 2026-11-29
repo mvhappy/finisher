@@ -65,7 +65,9 @@ pub fn list_in(dir: &Path, claims: Claims) -> io::Result<Vec<ClaimFile>> {
 }
 
 /// [`list_in`] of the directory `entries` lists (the names `keep` takes, each with its mtime):
-/// a directory read through a handle (`super::folder`). `dir` is its path, for the test hooks.
+/// a directory read through a handle (`super::folder`, Unix only). `dir` is its path, for the
+/// test hooks.
+#[cfg(unix)]
 pub(super) fn list_by(dir: &Path, claims: Claims, entries: &Entries) -> io::Result<Vec<ClaimFile>> {
     let found = retried(|| list_once(dir, &|n| claims.parse(n).map(|e| ((), e)), entries))?;
     Ok(found.into_iter().map(|((), c)| c).collect())

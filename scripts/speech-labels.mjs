@@ -4,10 +4,11 @@
 //   node scripts/speech-labels.mjs draw --lang <lang> [--cache <dir>]   (23a; refused once labels exist)
 //   node scripts/speech-labels.mjs status --lang <lang>                  (what is labelled, what is next)
 //   node scripts/speech-labels.mjs check [--record]                      (23b: every rule over every label)
+//   node scripts/speech-labels.mjs music                                  (Task 24: §9's music copies)
 //
 // The label schema (`validateLabel`), the seeded draw with its speaker-disjoint `select`/`gate`
 // split (`drawLanguage`), the skip rule's replacements and the minimum retained counts
-// (`outcome`), and the coverage report (`check`). Labels live in
+// (`outcome`), the music copies of §9 (`musicCopies`), and the coverage report (`check`). Labels live in
 // `testdata/speech-gate/labels/<lang>/<clip>.json`; audio is never committed (speech-fixtures.mjs
 // fetches it by hash). Nothing here reads model output or alignments.
 import { createHash } from "node:crypto";
@@ -117,14 +118,18 @@ export function drawLanguage({ candidates, seed = SEED, lang, exclude = new Set(
   return { clips, shortfall };
 }
 
-const LABEL_KEYS = new Set(["clip", "words", "labeller", "tool", "toolVersion", "date"]);
+const LABEL_KEYS = new Set(["clip", "words", "labeller", "tool", "toolVersion", "date", "seed"]);
+/** A label's `seed`: the source of the MFA seed it started from (PROTOCOL.md revision 2, §4). */
+const SEED_SOURCE = /^mfa-\d+\.\d+\.\d+\/[a-z_]+-v[0-9a-z.]+$/;
 const TIMED_KEYS = new Set(["text", "startMs", "endMs"]);
 const SKIP_KEYS = new Set(["text", "skip", "reason"]);
 const isMs = (v) => Number.isInteger(v) && v >= 0;
 
 /** The label schema: `{clip, words: [{text, startMs, endMs} | {text, skip: true, reason}],
- * labeller: "owner", tool, toolVersion, date}`, one entry per reference word in order, the
- * timed ones in order without overlap and inside the clip. Returns the errors (none = valid). */
+ * labeller: "owner", tool, toolVersion, date, seed?}`, one entry per reference word in order, the
+ * timed ones in order without overlap and inside the clip; `seed` is the source of the MFA seed
+ * the owner's marks started from, or null (absent in labels saved before seeds existed).
+ * Returns the errors (none = valid). */
 export function validateLabel(label, clip) {
   const errs = [];
   if (!label || typeof label !== "object" || Array.isArray(label)) return ["a label is a JSON object"];
@@ -134,6 +139,7 @@ export function validateLabel(label, clip) {
   if (typeof label.tool !== "string" || !label.tool) errs.push("tool is missing");
   if (typeof label.toolVersion !== "string" || !label.toolVersion) errs.push("toolVersion is missing");
   if (typeof label.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(label.date)) errs.push("date must be YYYY-MM-DD");
+  if (label.seed !== undefined && label.seed !== null && !(typeof label.seed === "string" && SEED_SOURCE.test(label.seed))) errs.push(`seed must be null or an MFA source like "mfa-3.4.4/english_mfa-v3.1.0"`);
   const ref = wordsOf(clip.text);
   if (!Array.isArray(label.words)) return [...errs, "words must be a list"];
   if (label.words.length !== ref.length) errs.push(`the label has ${label.words.length} words; the clip has ${ref.length} reference words`);
@@ -277,10 +283,32 @@ export function drawErrors(lang, entry) {
   return errs;
 }
 
-/** Every rule over every label. `labels`: Map lang → Map clip id → label (as read from disk).
- * Returns `{errors, languages: {<lang>: report}}`. */
-export function check(doc, labels) {
+/** Where the recorded copies first differ from the rule's, or null. */
+function firstDifference(got, want) {
+  for (let i = 0; i < Math.max(got.length, want.length); i++) {
+    if (!got[i] || !want[i]) return `entry ${i}: ${got[i] ? "not in the rule's list" : "missing from the recorded list"}`;
+    for (const f of new Set([...Object.keys(want[i]), ...Object.keys(got[i])]))
+      if (JSON.stringify(got[i][f]) !== JSON.stringify(want[i][f])) return `entry ${i} (${want[i].clip}): ${f} is ${JSON.stringify(got[i][f])}, the rule gives ${JSON.stringify(want[i][f])}`;
+  }
+  return null;
+}
+
+/** Every rule over every label. `music` is §9's list (`musicList`): the recorded copies must be
+ * the rule's; `null` means `corpora.json` is missing, an error, since §9 needs it; `undefined`
+ * leaves the copies out (the rows that test the draw and the labels alone). */
+export function check(doc, labels, music) {
   const errors = [];
+  if (music === null) errors.push("musicCopies: no corpora.json, so §9's copies cannot be checked");
+  else if (music !== undefined) {
+    let want = null;
+    try {
+      want = musicCopies(doc, labels, music);
+    } catch (e) {
+      errors.push(`musicCopies: ${e.message}`);
+    }
+    const diff = want && firstDifference(doc.musicCopies ?? [], want);
+    if (diff) errors.push(`musicCopies: ${diff} (run \`node scripts/speech-labels.mjs music\`)`);
+  }
   const languages = {};
   for (const [lang, entry] of Object.entries(doc.languages ?? {})) {
     const mine = labels.get(lang) ?? new Map();
@@ -313,7 +341,41 @@ export function check(doc, labels) {
   return { errors, languages };
 }
 
-/** The labels on disk: Map lang → Map clip id → parsed label (a file that does not parse is
+/** PROTOCOL.md §9's SNR of every music copy, dB. */
+export const MUSIC_SNR_DB = 10;
+
+/** The music list of §9: every MUSAN file of `corpora.json` (each one passes §1's licence filter;
+ * `scripts/check-model-pins.mjs` refuses any other), sorted by path, with its length in samples. */
+export function musicList(corpora) {
+  const musan = (corpora?.corpora ?? []).find((c) => c.id === "musan");
+  const files = (musan?.files ?? []).map((f) => ({ path: f.path, samples: f.samples }));
+  for (const f of files) if (!Number.isInteger(f.samples) || f.samples <= 0) throw new Error(`${f.path}: no length in samples`);
+  return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** §9's copies: one per clip of each language's final set (`outcome(…).active`: the drawn clips
+ * and the replacements called up, minus the excluded), in clips.json's language and draw order.
+ * The file is list[key(`music:` ‖ id) mod N], the key read as a big-endian integer; a file
+ * shorter than the clip (M < C, C = durationMs × 16 samples) gives way to the next, cyclically. */
+export function musicCopies(doc, labels, music, seed = SEED) {
+  if (!music.length) throw new Error("corpora.json lists no MUSAN music file");
+  const out = [];
+  for (const [lang, entry] of Object.entries(doc.languages ?? {})) {
+    const o = outcome(entry, labels.get(lang) ?? new Map());
+    const byId = new Map(entry.clips.map((c) => [c.id, c]));
+    for (const id of o.active) {
+      const c = Math.ceil(byId.get(id).durationMs * 16);
+      const first = Number(BigInt(`0x${keyOf(seed, lang, `music:${id}`)}`) % BigInt(music.length));
+      let k = 0;
+      while (k < music.length && music[(first + k) % music.length].samples < c) k++;
+      if (k === music.length) throw new Error(`${lang}/${id}: no music file is as long as the clip`);
+      out.push({ clip: id, musanFile: music[(first + k) % music.length].path, snrDb: MUSIC_SNR_DB, seed });
+    }
+  }
+  return out;
+}
+
+/** The labels on disk: Map lang/** The labels on disk: Map lang → Map clip id → parsed label (a file that does not parse is
  * kept as `null`, which `check` reports). */
 export function readLabels(root) {
   const dir = join(root, "testdata/speech-gate/labels");
@@ -352,7 +414,28 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     return;
   }
   const doc = readClips(root);
-  const r = check(doc, readLabels(root));
+  const corporaPath = join(root, "testdata/speech-gate/corpora.json");
+  let music = null;
+  if (existsSync(corporaPath)) {
+    try {
+      music = musicList(JSON.parse(readFileSync(corporaPath, "utf8")));
+    } catch (e) {
+      if (cmd === "music") throw e;
+      music = [];
+      console.error(`  corpora.json: ${e.message}`);
+      process.exitCode = 1;
+    }
+  }
+  if (cmd === "music") {
+    // §9's copies, mechanically: written whole, from clips.json, the labels and the music list.
+    if (!music) throw new Error("no corpora.json: §9's music list is its MUSAN files");
+    const copies = musicCopies(doc, readLabels(root), music);
+    const { musicCopiesOwed: _, ...rest } = doc;
+    writeClips(root, { ...rest, musicCopies: copies });
+    console.log(`musicCopies: ${copies.length} copies over ${music.length} music files`);
+    return;
+  }
+  const r = check(doc, readLabels(root), music);
   if (cmd === "status") {
     const lang = arg(argv, "--lang");
     const l = r.languages[lang];
@@ -361,7 +444,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     if (l.outcome.next.length) console.log(`label next: ${l.outcome.next.join(", ")}`);
     return;
   }
-  if (cmd !== "check") throw new Error("usage: speech-labels.mjs draw --lang <lang> | status --lang <lang> | check [--record]");
+  if (cmd !== "check") throw new Error("usage: speech-labels.mjs draw --lang <lang> | status --lang <lang> | check [--record] | music");
   for (const [lang, l] of Object.entries(r.languages)) {
     console.log(`${lang}: ${l.status}, ${l.labelledWords} labelled words, ${l.skipped} skipped, ${l.outcome.excluded.length} excluded, ${l.outcome.replaced} replaced`);
     for (const s of l.shortfall) console.log(`  shortfall: ${s}`);

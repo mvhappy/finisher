@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { SandboxStatus } from "@finisher/fin-node";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { agentWarnings } from "../src/agent/warnings.ts";
-import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginFiles, parseLoginPath, secretFilesOf, pushLoginPathWarningSource, resolveLoginEnv, resolveLoginPath } from "../src/sandbox/login-path.ts";
+import { LOGIN_RETRY_MAX_MS, LOGIN_RETRY_MIN_MS, loginPathResolver, loginPathWarning, loginShell, mergePath, parseLoginEnv, parseLoginFiles, parseLoginPath, secretFilesOf, pushLoginPathWarningSource, resolveLoginEnv, resolveLoginPath } from "../src/sandbox/login-path.ts";
 
 const WIN = process.platform === "win32";
 let tmp: string;
@@ -370,6 +370,20 @@ describe("the secret files the login shell names (#189)", () => {
     expect(secretFilesOf({ SOPS_AGE_KEY_FILE: "/k//a.txt/", XDG_CONFIG_HOME: "rel" })).toEqual(["/k/a.txt"]);
   });
 
+  // Re-check 4: the secret variables too are read without the external `printenv` (a login
+  // `PATH` without `/usr/bin` read them as empty: fail open); a read whose markers are not all
+  // there is a failed read (`LOGIN_PATH_UNREAD`), never an empty list.
+  test.skipIf(WIN)("secret_vars_are_read_without_printenv_and_a_short_read_fails_closed", async () => {
+    const sh = fakeShell("zsh");
+    const env = await resolveLoginEnv({ parent: { SHELL: sh, PATH: "/bin", SOPS_AGE_KEY_FILE: "/k/a.txt" } });
+    expect(env?.secretFiles).toEqual(["/k/a.txt"]);
+    // An answer that stops after `PATH` (a variable's read failed): no answer at all.
+    const m = "M";
+    expect(parseLoginEnv(`${m}/bin${m}`, m)).toBeUndefined();
+    expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}`, m)).toBeUndefined();
+    expect(parseLoginEnv(`${m}/bin${m}/k.txt${m}${m}${m}${m}`, m)).toEqual({ path: "/bin", secretFiles: ["/k.txt"] });
+  });
+
   test("the_named_file_is_normalised", () => {
     const m = "M";
     const one = (v: string) => parseLoginFiles(`${m}/bin${m}${v}${m}`, m);
@@ -379,5 +393,6 @@ describe("the secret files the login shell names (#189)", () => {
     expect(one("/h/x/../keys.txt")).toEqual(["/h/keys.txt"]);
     expect(one("/")).toEqual([]);
     expect(one("//")).toEqual([]);
+    expect(one("/h/k\r.txt")).toEqual([]);
   });
 });

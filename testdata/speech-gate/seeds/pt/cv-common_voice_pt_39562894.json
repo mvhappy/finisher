@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_pt_39562894",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Glórias","startMs":610,"endMs":1130},
+    {"text":"eternas","startMs":1130,"endMs":1680},
+    {"text":"ao","startMs":1680,"endMs":1770},
+    {"text":"Presidente","startMs":1770,"endMs":2350},
+    {"text":"Gonzalo,","startMs":2350,"endMs":3030},
+    {"text":"ele","startMs":3340,"endMs":3570},
+    {"text":"marcha","startMs":3570,"endMs":3980},
+    {"text":"em","startMs":3980,"endMs":4060},
+    {"text":"espírito","startMs":4060,"endMs":4600},
+    {"text":"ao","startMs":4600,"endMs":4720},
+    {"text":"nosso","startMs":4720,"endMs":5110},
+    {"text":"lado","startMs":5110,"endMs":5510}
+  ]
+}

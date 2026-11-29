@@ -26,8 +26,11 @@
 // newest warning source and removes it when it stops (`agent/wiring.ts`), closing the resolver it
 // made: a read in flight ends and its shells are killed. Nothing of a read keeps the process
 // alive (its timer and pipes are unref'd) and an exiting process kills the shells.
-// The same read names `SOPS_AGE_KEY_FILE`, a secret file the session's profile then denies like
-// the sensitive home paths (`LoginEnv.secretFiles`, `AgentInput.secretFiles`; #189).
+// The same read prints the secret variables (`SECRET_VARS`: `SOPS_AGE_KEY_FILE`,
+// `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `MISE_SOPS_AGE_KEY_FILE`, and `XDG_CONFIG_HOME` for sops's
+// `$XDG_CONFIG_HOME/sops/age/keys.txt`), the files the session's profile then denies like the
+// sensitive home paths (`LoginEnv.secretFiles`, `AgentInput.secretFiles`; #189); an answer without
+// all of them is a failed read.
 // A project's own tool versions (mise's `.mise.toml`, `.nvmrc`, `.tool-versions` in the project
 // folder) do not reach this `PATH`: the shell runs in `finisherd`'s folder, not the project's.
 import { spawn } from "node:child_process";
@@ -78,7 +81,7 @@ export function loginShell(parent: NodeJS.ProcessEnv = process.env, exists: (p: 
   return own !== undefined && own !== null && isAbsolute(own) && exists(own) ? own : "/bin/sh";
 }
 
-/** What the login shell answered: its `PATH`, and the secret files it names (`SOPS_AGE_KEY_FILE`). */
+/** What the login shell answered: its `PATH`, and the secret files its `SECRET_VARS` name. */
 export interface LoginEnv {
   readonly path: string;
   readonly secretFiles: readonly string[];
@@ -101,13 +104,21 @@ export async function resolveLoginEnv(opts: LoginPathOptions = {}): Promise<Logi
   return interactive ?? (await plain);
 }
 
-/** `shell` with `flags` and `-c`, asked for its `PATH` (and `SOPS_AGE_KEY_FILE`) within `ms` (module docs). */
+/**
+ * `shell` with `flags` and `-c`, asked for its `PATH` and the secret variables (`SECRET_VARS`:
+ * `SOPS_AGE_KEY_FILE`, `SOPS_AGE_SSH_PRIVATE_KEY_FILE`, `MISE_SOPS_AGE_KEY_FILE`,
+ * `XDG_CONFIG_HOME`) within `ms` (module docs); an answer without every marker is none.
+ */
 function askShell(shell: string, flags: readonly string[], parent: NodeJS.ProcessEnv, ms: number, signal?: AbortSignal): Promise<LoginEnv | undefined> {
   const mark = `__FIN_LOGIN_PATH_${randomBytes(8).toString("hex")}__`;
-  // `PATH` through the shell's own expansion, never the external `printenv`, which a login `PATH`
-  // without `/usr/bin` cannot find on macOS (#868); the key file through `printenv`, which prints
-  // nothing when unset in every shell family (a builtin in tcsh).
-  const script = [`printf '%s' '${mark}'; printf '%s\\n' "$PATH"; printf '%s' '${mark}'`, ...SECRET_VARS.map((v) => `printenv ${v}; printf '%s' '${mark}'`)].join("; ");
+  // Every value through the shell's own expansion, never the external `printenv`, which a login
+  // `PATH` without `/usr/bin` cannot find on macOS (#868; a secret read empty there failed open);
+  // `printf` is a builtin of the sh family. A csh-family shell has no `${V-}` and no builtin
+  // `printf` (its markers already take `/usr/bin/printf`), so it prints the variables with its
+  // builtin `printenv` (tcsh).
+  const csh = CSH.has(basename(shell));
+  const value = (v: string) => (csh ? `printenv ${v}` : `printf '%s\\n' "\${${v}-}"`);
+  const script = [`printf '%s' '${mark}'`, `printf '%s\\n' "$PATH"`, `printf '%s' '${mark}'`, ...SECRET_VARS.flatMap((v) => [value(v), `printf '%s' '${mark}'`])].join("; ");
   return new Promise<LoginEnv | undefined>((resolve) => {
     if (signal?.aborted === true) {
       resolve(undefined);
@@ -139,8 +150,7 @@ function askShell(shell: string, flags: readonly string[], parent: NodeJS.Proces
       signal?.removeEventListener("abort", aborted);
       process.removeListener("exit", kill);
       kill();
-      const path = v === undefined ? undefined : parseLoginPath(v, mark);
-      resolve(path === undefined ? undefined : { path, secretFiles: parseLoginFiles(v!, mark) });
+      resolve(v === undefined ? undefined : parseLoginEnv(v, mark));
     };
     const aborted = () => finish(undefined);
     // Nothing of the read keeps `finisherd` alive (a stopping server does not wait on a hanging
@@ -180,6 +190,17 @@ export function secretFilesOf(env: Readonly<Record<string, string | undefined>>)
   return [...new Set(out.filter((f): f is string => f !== undefined))];
 }
 
+/**
+ * The login `PATH` and secret files `out` holds, or `undefined` when a marker is missing: a read
+ * that stopped before the secret variables is a failed read (`LOGIN_PATH_UNREAD`), never an
+ * empty list (fail closed).
+ */
+export function parseLoginEnv(out: string, mark: string): LoginEnv | undefined {
+  if (out.split(mark).length < 3 + SECRET_VARS.length) return undefined;
+  const path = parseLoginPath(out, mark);
+  return path === undefined ? undefined : { path, secretFiles: parseLoginFiles(out, mark) };
+}
+
 /** The secret files the marks of `out` hold after `PATH`, one per `SECRET_VARS` entry, normalised. */
 export function parseLoginFiles(out: string, mark: string): string[] {
   const parts = out.split(mark);
@@ -198,7 +219,7 @@ export function parseLoginFiles(out: string, mark: string): string[] {
  * `undefined` (dropped).
  */
 export function secretFile(v: string): string | undefined {
-  if (v === "" || !isAbsolute(v) || v.includes("\n") || v.includes("\0")) return undefined;
+  if (v === "" || !isAbsolute(v) || /[\n\r\0]/.test(v)) return undefined;
   const n = posix.normalize(v).replace(/\/+$/, "");
   return n === "" || n === "/" ? undefined : n;
 }
@@ -216,13 +237,13 @@ export function parseLoginPath(out: string, mark: string): string | undefined {
 
 /**
  * The login `PATH` first, then `own`'s entries it lacks (what `finisherd` itself was given still
- * resolves), or `own` alone when there is no login `PATH`.
+ * resolves), or `own` alone when there is no login `PATH`; `delimiter` is `;` for a Windows `PATH`.
  */
-export function mergePath(login: string | undefined, own: string | undefined): string | undefined {
+export function mergePath(login: string | undefined, own: string | undefined, delimiter = ":"): string | undefined {
   if (login === undefined) return own;
-  const first = login.split(":");
-  const rest = (own ?? "").split(":").filter((e) => e !== "" && !first.includes(e));
-  return [...first, ...rest].join(":");
+  const first = login.split(delimiter);
+  const rest = (own ?? "").split(delimiter).filter((e) => e !== "" && !first.includes(e));
+  return [...first, ...rest].join(delimiter);
 }
 
 export interface LoginPathResolverOptions extends LoginPathOptions {

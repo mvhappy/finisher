@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_26229067",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ти","startMs":1070,"endMs":1220},
+    {"text":"знаєш,","startMs":1220,"endMs":1630},
+    {"text":"кого","startMs":1630,"endMs":1920},
+    {"text":"ти","startMs":1920,"endMs":2060},
+    {"text":"вбив?","startMs":2060,"endMs":2590}
+  ]
+}

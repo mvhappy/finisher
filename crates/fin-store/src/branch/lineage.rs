@@ -203,7 +203,7 @@ pub(crate) fn read_mark(
 /// `seqs` (of `branch`'s rows after `after`) must be `after + 1, after + 2, …`, through
 /// `through` when given: an ancestor that does not reach a child's fork, or a gap, is damage
 /// (`DB_ERROR`), never a state or a history labelled with seqs it does not have.
-fn check_contiguous(
+pub(crate) fn check_contiguous(
     branch: &str,
     after: u64,
     through: Option<u64>,
