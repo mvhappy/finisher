@@ -155,8 +155,10 @@ pub struct LauncherProbe {
 ///   (Apple M4, `FIN_REQUIRE_SANDBOX=1`, load ~4-5) finisherd's job, media, warm, helper and
 ///   sandbox tests (90 files, 1,241 passed) and the e2e look, proxy, render, preview, listen,
 ///   layers, reel and sandbox scenarios pass with it; a confined cold two-frame `media.look` is
-///   p50/p95 103/149 ms against 88/169 ms unconfined. Residual (spec 7 §25.4): a confined media
-///   worker can write the user's shared Metal shader caches.
+///   p50/p95 103/149 ms against 88/169 ms unconfined; #810's warm scrub (`FIN_STRICT_TIMING=1
+///   pnpm --filter @finisher/preview harness budgets`, load 1.7 at the start) p95 102.8 / 97.1 /
+///   112.8 ms (Chromium / Electron / open-codecs), within §14's 120 ms. Residual (spec 7 §25.4):
+///   a confined media worker can write the user's shared Metal shader caches.
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
