@@ -200,8 +200,9 @@ export class MixerCore {
   }
 
   /**
-   * A source that opened after the plan (an asset whose audio was still being made): registered
-   * now, which rebuilds the mixer at its position (allocates, as a plan change does).
+   * A source that opened after the plan (an asset whose audio was still being made, or slow to
+   * open), its ring already filled around the playhead: registered now, which rebuilds the mixer
+   * at its position (allocates, as a plan change does).
    */
   addSource(s: SourceRing): void {
     const x = this.x;

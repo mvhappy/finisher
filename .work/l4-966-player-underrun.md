@@ -9,9 +9,14 @@ Status: cause found and fixed in the product (not the threshold, not the test).
 - Fix: setPlan waits for opening sources (≤ 2 s), not ones being made (notice `making`, proxies
   too); past 2 s `PREVIEW_STALLED {reason: source}`; late joins are handed over filled.
 
-Next step: finish interleaved before/after counts; injected long underrun must still fail;
-review; delete this file; land submit.
+Review (fresh Opus): B1 late join waited on the shared pump (never settles while the playhead
+ticks) → own-asset fill; B2 grace notice hid a later open failure → limiter keyed on cause;
+no re-wait/re-notice on a later plan; no notice after close; tests for each (mutation-checked).
+
+Next step: worker2 child (worker1 disk): player spec all projects, injected long underrun must
+fail, loaded counts on final code, pnpm gates. Then delete this file; land submit.
 
 Blockers/questions: none.
 
-Last verification: preview vitest 365/365; typecheck clean; loaded runs before 6/8 underrun.
+Last verification: preview vitest 368/368; typecheck clean; loaded chromium (load 6-35):
+old feeder 10/12 runs one underrun, fixed 0/8.

@@ -460,6 +460,67 @@ describe("a source that opens late", () => {
     feeder.close();
   });
 
+  test("a late source joins once its own window is filled, while the playhead ticks and the shared pump never rests", async () => {
+    // Every read takes 30 ms: one steady pass over both assets' spans is longer than a 50 ms tick.
+    const slow = (r: RampReader): SourceReader => ({ channels: r.channels, get total() { return r.total; }, read: async (from, to) => (await new Promise((d) => setTimeout(d, 30)), r.read(from, to)) });
+    let release: (r: SourceReader) => void = () => undefined;
+    const late = new Promise<SourceReader>((done) => (release = done));
+    const joined: string[] = [];
+    const feeder = new AudioFeeder({ open: (asset) => (asset === "a1" ? Promise.resolve(slow(new RampReader(2, 90 * RATE))) : late), onSource: (s) => joined.push(s.asset), openGraceMs: 10, margin: 0.5 });
+    await feeder.setPlan(plan([item("c1", "a1", 0, 60, 0), item("c2", "a2", 0, 60, 0)]));
+    let t = 0;
+    feeder.setPlayhead(t);
+    const tick = setInterval(() => {
+      t += 0.05;
+      feeder.setPlayhead(t);
+      void feeder.pump();
+    }, 50);
+    try {
+      release(slow(new RampReader(2, 90 * RATE)));
+      await expect.poll(() => joined, { timeout: 5000 }).toEqual(["a2"]);
+      expect(holds(feeder, "a2", Math.ceil(t * RATE), Math.ceil((t + 5) * RATE))).toBe(true);
+    } finally {
+      clearInterval(tick);
+      feeder.close();
+    }
+  });
+
+  test("a newer plan answered while the late source filled: that plan hands it over, onSource does not", async () => {
+    const slow = (r: RampReader): SourceReader => ({ channels: r.channels, get total() { return r.total; }, read: async (from, to) => (await new Promise((d) => setTimeout(d, 5)), r.read(from, to)) });
+    let release: (r: SourceReader) => void = () => undefined;
+    const late = new Promise<SourceReader>((done) => (release = done));
+    const joined: string[] = [];
+    const feeder = new AudioFeeder({ open: (asset) => (asset === "a1" ? Promise.resolve(new RampReader(2, 90 * RATE)) : late), onSource: (s) => joined.push(s.asset), openGraceMs: 10 });
+    const p = plan([item("c1", "a1", 0, 60, 0), item("c2", "a2", 0, 60, 0)]);
+    await feeder.setPlan(p);
+    feeder.setPlayhead(0);
+    release(slow(new RampReader(2, 90 * RATE)));
+    await new Promise((r) => setTimeout(r, 0));
+    // A seek's plan while a2's own fill runs: a2 is open now, so this answer has it.
+    expect((await feeder.setPlan(p)).map((s) => s.asset)).toEqual(["a1", "a2"]);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(joined).toEqual([]);
+    feeder.close();
+  });
+
+  test("a late source that then fails says both, once each; a later plan does not wait for it again", async () => {
+    const notices: FeederNotice[] = [];
+    let fail: (e: unknown) => void = () => undefined;
+    const feeder = new AudioFeeder({ open: () => new Promise<SourceReader>((_, no) => (fail = no)), onNotice: (n) => notices.push(n), openGraceMs: 50 });
+    const p = plan([item("c1", "a1", 0, 60, 0)]);
+    await feeder.setPlan(p);
+    const t0 = Date.now();
+    expect(await feeder.setPlan(p)).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(40);
+    fail({ code: "PROXY_UNAVAILABLE" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(notices.map((n) => [n.details.reason, n.details.cause])).toEqual([
+      ["source", undefined],
+      ["source", "PROXY_UNAVAILABLE"],
+    ]);
+    feeder.close();
+  });
+
   test("a proxy still being made says so once and stops the wait", async () => {
     const notices: FeederNotice[] = [];
     let made = 0;
