@@ -996,6 +996,7 @@ fn the_real_grant_tables_pass_the_protect_rules() {
         session_dir: d.join("agents/s1"),
         cli_home: vec![],
         secret_files: vec![],
+        cli_tmp: None,
         toolchains: toolchains.clone(),
         server_data: d.clone(),
         home: home.clone(),

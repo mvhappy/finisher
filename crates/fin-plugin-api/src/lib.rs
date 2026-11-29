@@ -44,7 +44,7 @@ pub use manifest::{
     MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginId,
     PluginKind, Publisher, Runtime,
 };
-pub use model_info::{ModelEvent, ModelInfo, ModelState};
+pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{
     FsAccess, FsScope, Origin, Permission, PermissionDiff, SecretMode, Widening, diff,
 };

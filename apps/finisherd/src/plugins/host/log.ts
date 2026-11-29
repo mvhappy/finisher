@@ -13,6 +13,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { rootStripper, stripPluginPaths } from "../scrub.ts";
+import { diagnostics } from "../provenance.ts";
 
 export const LOG_MESSAGE_BYTES = 4096;
 export const LOG_PER_SECOND = 20;
@@ -247,7 +248,7 @@ export function makePluginLog(d: PluginLogDeps) {
   const key = randomBytes(32);
   const name = (plugin: string): string => {
     const id = idOf(plugin);
-    return d.bundled?.(id) === true ? id : `plugin#${createHmac("sha256", key).update(id).digest("hex").slice(0, 16)}`;
+    return diagnostics.logsInClear(d, id) ? id : `plugin#${createHmac("sha256", key).update(id).digest("hex").slice(0, 16)}`;
   };
   const windows = new Map<string, Window>();
   const windowOf = (source: string, make: () => Window): Window => {

@@ -2,7 +2,7 @@
 // and their streams. Payloads are in `analysis-models.ts`.
 import { Schema } from "effect";
 import { Rpc } from "effect/rpc";
-import { ModelEventSchema, ModelsFetchPayload, ModelsListSuccess, ModelsRmPayload, ModelsRmSuccess, ModelsWatchPayload } from "../analysis-models.ts";
+import { ModelEventSchema, ModelsChoosePayload, ModelsChooseSuccess, ModelsFetchPayload, ModelsListSuccess, ModelsRmPayload, ModelsRmSuccess, ModelsWatchPayload } from "../analysis-models.ts";
 import { FinError } from "../errors.ts";
 import type { RulesFor } from "./rule.ts";
 
@@ -11,6 +11,7 @@ export const RPCS = [
   Rpc.make("models.fetch", { payload: ModelsFetchPayload, success: ModelsListSuccess, error: FinError }),
   Rpc.make("models.watch", { payload: ModelsWatchPayload, success: ModelEventSchema, error: FinError, stream: true }),
   Rpc.make("models.rm", { payload: ModelsRmPayload, success: ModelsRmSuccess, error: FinError }),
+  Rpc.make("models.choose", { payload: ModelsChoosePayload, success: ModelsChooseSuccess, error: FinError }),
 ] as const;
 
 export const RULES: RulesFor<typeof RPCS> = {
@@ -18,6 +19,8 @@ export const RULES: RulesFor<typeof RPCS> = {
   "models.fetch": { scopes: ["jobs.submit"] },
   "models.watch": { scopes: ["server.read"] },
   "models.rm": { scopes: ["plugin.admin"] },
+  // A person's (8C Task 29, owner 2026-11-28): choosing starts downloads of gigabytes.
+  "models.choose": { scopes: ["plugin.admin"] },
 };
 
 export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = ["models.watch"];

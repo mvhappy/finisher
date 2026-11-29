@@ -36,6 +36,7 @@ fn agent_input() -> AgentInput {
         // The CLI process's own input (spec §8.6.3, plan 7D Task 19).
         cli_home: vec![p("/u/home/.claude"), p("/u/home/.claude.json")],
         secret_files: vec![],
+        cli_tmp: None,
         toolchains: vec![p("/usr"), p("/bin"), p("/private/etc")],
         server_data: p("/u/data"),
         home: p("/u/home"),

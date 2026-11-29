@@ -65,6 +65,24 @@ test("widen_languages_edits_every_analyzer", () => {
   assert.deepEqual(m.contributes.analyzers[0].appliesTo, { languages: ["en", "de"], media: ["audio"] });
   assert.deepEqual(m.contributes.analyzers[1].appliesTo, { languages: ["en", "de"] });
   widenLanguages(["en"])({ id: "@e2e/none" });
+  // A model serving none of them is dropped (8C Task 29: a model's languages lie within its
+  // analyzer's): whisper serves uk, de, es, fr and pt, so an en-only fork names it nowhere; one
+  // serving some keeps those (an `en-US` model under `en`).
+  const all = ["silero-vad", "parakeet-tdt-0.6b-v2", "whisper-large-v3-turbo", "wav2vec2-base-960h"];
+  const speech = () => ({
+    id: "@e2e/speech",
+    contributes: { analyzers: [{ id: "speech", appliesTo: { languages: [] }, models: [...all] }] },
+    models: [{ id: "silero-vad" }, { id: "parakeet-tdt-0.6b-v2", languages: ["en-US"] }, { id: "whisper-large-v3-turbo", languages: ["uk", "de", "es", "fr", "pt"] }, { id: "wav2vec2-base-960h" }],
+  });
+  const en = speech();
+  widenLanguages(["en"])(en);
+  assert.deepEqual(en.models.map((x) => x.id), ["silero-vad", "parakeet-tdt-0.6b-v2", "wav2vec2-base-960h"]);
+  assert.deepEqual(en.contributes.analyzers[0].models, ["silero-vad", "parakeet-tdt-0.6b-v2", "wav2vec2-base-960h"]);
+  assert.deepEqual(en.models[1].languages, ["en-US"]);
+  const de = speech();
+  widenLanguages(["de", "en"])(de);
+  assert.deepEqual(de.contributes.analyzers[0].models, all, "every model serves one of them");
+  assert.deepEqual(de.models[2].languages, ["de"], "whisper keeps only de");
 });
 
 test("seed_models_links_each_model_read_only", () => {

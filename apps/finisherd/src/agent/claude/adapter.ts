@@ -51,6 +51,7 @@ import { gitBashMissing } from "./git-bash.ts";
 import { labelOf } from "./account.ts";
 import { type InstanceAccount, instanceAccount, instanceAccountHash } from "../cli/account.ts";
 import type { ClaudeModelCache } from "./models.ts";
+import { claudeReadDeny, sessionReadDenyPaths } from "./read-deny.ts";
 import { completeProbe, probe, probeFlagsHash, sandboxHelpers } from "./probe.ts";
 import { signInIgnored, untestedVersionNotices } from "./probe-check.ts";
 import { CliSession, type EventSink, IDLE_CLOSE_MS } from "../cli/instances.ts";
@@ -225,7 +226,16 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // `agents.frames` (#365), read per process start: withheld, the deny rules cover each spelling of the workspace.
         const frames = (deps.frames ?? ((p: string) => framesPolicy(deps.sandbox.serverData, p)))(spec.projectId);
         const workspaces = [...new Set([spec.cwd, box.workspaceGiven, box.workspace].filter((w): w is string => typeof w === "string" && w !== ""))];
-        const flags = { mode, ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }), ...(helpers === undefined ? {} : { helpers }), ...(frames.send ? {} : { framesWithheld: true as const }) } as const;
+        // #189: where the CLI runs unconfined, `Read` denies of the profile's deny-read list minus the
+        // CLI home (a path they cannot spell refuses the start); the probe proves them with its canary.
+        const readDeny = underProfile ? undefined : yield* attempt(() => claudeReadDeny(sessionReadDenyPaths(box.cliHome), os));
+        const flags = {
+          mode,
+          ...(probeKeys === undefined ? {} : { bashSandboxKeys: probeKeys }),
+          ...(helpers === undefined ? {} : { helpers }),
+          ...(frames.send ? {} : { framesWithheld: true as const }),
+          ...(readDeny === undefined ? {} : { readDeny: true as const }),
+        } as const;
         const flagsHash = probeFlagsHash(os, flags);
         const found = yield* probe(asDetection(d), flagsHash, { sandbox: deps.sandbox, binary, os, extraRead, ...flags, ...(deps.bashSandboxProof === undefined ? {} : { bashSandboxProof: deps.bashSandboxProof }) });
         const sb = instanceSandbox({ setting: sandboxOn, os, underProfile, ...(found.bashSandbox === undefined ? {} : { probe: found.bashSandbox }), ...(finServer === undefined ? {} : { finServer }) });
@@ -255,8 +265,10 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         if (!frames.send && box.shared === undefined) {
           return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "the session's shared folder is not known, so its frames cannot be withheld", { harness: "claudeCode", reason: "framesRuleUnwritable" }, "start the session again"));
         }
+        const cliTmp = box.cliTmp;
+        if (cliTmp === undefined) return yield* Effect.fail(finError("PROVIDER_UNAVAILABLE", "the session's sandbox has no Claude Code temporary directory", { harness: "claudeCode", reason: "cliTmpUnusable" }, "start the session again"));
         const plan = yield* attempt(() =>
-          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }), held: deps.heldRoots ?? heldFramesRoots(deps.sandbox.serverData) } }) }),
+          launchPlan(s, { ...spec, providerRef: resume ? ref : null }, found, os, { binary, cliTmp, remainingMoneyMicros: deps.remaining?.(s.id).moneyMicros ?? null, planSignIn, restoredCostMicros, mode, ...(sb.keys === undefined ? {} : { sandbox: sb.keys }), ...(readDeny === undefined ? {} : { readDeny }), ...(frames.send ? {} : { framesWithheld: { workspaces, ...(box.shared === undefined ? {} : { shared: box.shared }), held: deps.heldRoots ?? heldFramesRoots(deps.sandbox.serverData) } }) }),
         );
         const usage: ClaudeUsage = new ClaudeUsage({
           baseline: offset,
@@ -363,10 +375,11 @@ export function ClaudeCodeAdapter(deps: ClaudeDeps): ProviderAdapter {
         // #296 (owner Q3, Q6): the instance's own CLI says what its sandbox enforces, the user's
         // settings merged in (free); the notice tells the truth, and never refuses the session.
         if (sb.keys !== undefined) {
-          const keys = sb.keys;
+          // Finisher's own holes in its read denies are no loosening (#189).
+          const keys = readDeny === undefined || readDeny.allowRead.length === 0 ? sb.keys : { ...sb.keys, filesystem: { allowRead: readDeny.allowRead, ...(readDeny.allowWrite === undefined ? {} : { allowWrite: readDeny.allowWrite }) } };
           const dialog = parseSandboxDialog(yield* Effect.promise(() => i.ask({ subtype: "get_sandbox_dialog" }, deps.sandboxDialogTimeoutMs ?? DIALOG_TIMEOUT_MS)));
           const files = deps.claudeSettingsFiles?.() ?? settingsSources(os);
-          const posture = dialog === undefined ? undefined : classifyPosture(dialog, keys, yield* Effect.promise(() => readSettingsSources(files)));
+          const posture = dialog === undefined ? undefined : classifyPosture(dialog, keys, yield* Effect.promise(() => readSettingsSources(files)), readDeny?.rules ?? []);
           i.notice(sandboxNotice(settleSandbox(sb, posture)));
         }
         return i;

@@ -82,10 +82,12 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "jobs.submit",
   "jobs.watch",
   "jobs.workers",
-  // 8C's model manager: the console's stream and removal (human-only); `fin models ls|fetch`
-  // name `models.list|fetch` (8C Task 20a).
+  // 8C's model manager: the console's stream, removal and choice (human-only; `fin` runs as
+  // `local` or an agent, which the choice refuses, so it has no command: 8C Task 29); `fin
+  // models ls|fetch` name `models.list|fetch` (8C Task 20a).
   "models.watch",
   "models.rm",
+  "models.choose",
   // The library's person-only and internal RPCs (the `fin library` ones are its commands'), and
   // the training store.
   "library.add",

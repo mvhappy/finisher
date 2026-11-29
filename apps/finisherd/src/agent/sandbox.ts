@@ -88,7 +88,8 @@ import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-mark
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { cliHomeParent } from "./cli-home-choice.ts";
-import { unconfinedGuard } from "./cli-unconfined.ts";
+import { denyRootsOf, unconfinedGuard } from "./cli-unconfined.ts";
+import { acquireCliTmp, removeCliTmp } from "./cli-tmp.ts";
 import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.ts";
 import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
@@ -268,6 +269,7 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
         cleanup: async () => {
           if (workspace !== undefined) await rm(workspace, { recursive: true, force: true, maxRetries: 3 }).catch(() => 0);
           await removeHostDirs(agents, id).catch(() => 0);
+          await removeCliTmp(deps.serverData, id).catch(() => 0);
         },
       },
       deps,
@@ -343,6 +345,8 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
   const marker = randomBytes(16).toString("hex");
   // Set once a process may start without the launcher: the close then sweeps the marker.
   const unlaunched = { v: false };
+  // Claude Code's CLI temporary directory, held until the box closes (review 3: `cli-tmp.ts`).
+  const tmpHold: { v: (() => Promise<void>) | undefined } = { v: undefined };
   // Where the marker is recorded for crash recovery (`scope-marker.ts`), once it is.
   let recorded: string | undefined;
   const forget = () => {
@@ -364,7 +368,13 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const mode: SandboxMode = unconfinable === "O10" ? "direct" : first;
       const cliDirect = unconfinable === "O5";
       const p = await b.prepare(mode, status.os);
-      const { workspace, input: base } = p;
+      const { workspace, input: prepared } = p;
+      // Claude Code's CLI temporary directory, outside server data (#189, `cli-tmp.ts`): refused
+      // where it would lie in a folder the session is denied reading; the profile grants it.
+      const held = b.harness === "claudeCode" ? await acquireCliTmp(deps.serverData, b.id, await denyRootsOf(prepared, status.os, platform, deps.agentDenyRead)) : undefined;
+      tmpHold.v = held?.release;
+      const cliTmp = held?.dir;
+      const base: AgentInput = cliTmp === undefined ? prepared : { ...prepared, cliTmp };
       const env = { ...p.env, [SCOPE_ENV]: marker };
       unlaunched.v = mode === "direct" || cliDirect;
       // Before any process: a crash then leaves the marker for the next start's sweep (issue #526).
@@ -393,7 +403,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
       // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
       // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
-      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
+      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead, cliTmp));
       // No inventory source may lie where a session can write (reviews 7D codexo-12 C, codexo-13):
       // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
       // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
@@ -422,6 +432,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         workspace,
         ...(p.workspaceGiven === undefined ? {} : { workspaceGiven: p.workspaceGiven }),
         ...(p.shared === undefined ? {} : { shared: p.shared }),
+        ...(cliTmp === undefined ? {} : { cliTmp }),
         ...(rule === undefined ? {} : { cliHome: rule }),
         spawn: (argv, opts) =>
           Effect.tryPromise({
@@ -482,11 +493,13 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
     },
     catch: toFinError,
   });
-  const opened = open.pipe(Effect.tapError(() => Effect.promise(async () => (forget(), await gone()))));
+  const opened = open.pipe(Effect.tapError(() => Effect.promise(async () => (forget(), await tmpHold.v?.(), await gone()))));
   return Effect.acquireRelease(opened, () =>
     Effect.promise(async () => {
       closed.v = true;
       await killAll(children, deps.killGraceMs ?? 5_000);
+      // No process of the box is left: its CLI temporary directory goes with its last holder.
+      await tmpHold.v?.();
       // What left its group without the launcher (module docs), on this host (`platform` may be
       // a test's): Linux and macOS.
       if (unlaunched.v && (process.platform === "linux" || process.platform === "darwin")) {

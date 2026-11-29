@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, five fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds, six fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -183,6 +183,7 @@ fn the_host_announces_the_built_rows() {
             "field:analyzers[].artifact.qualified",
             "field:analyzers[].artifactSchema",
             "field:commands[].aliases",
+            "field:models[].languages",
             "call:project.snapshot",
             "call:project.view",
             "call:net.fetch",
@@ -255,6 +256,7 @@ fn host_features_equal_the_legacy_baseline() {
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
         "field:commands[].aliases",
+        "field:models[].languages",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()

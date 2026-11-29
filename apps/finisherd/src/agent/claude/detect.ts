@@ -465,7 +465,7 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
           Effect.map((entries): ProviderInfo => {
             const version = info.version;
             const proven =
-              claudeBashSandbox(settings) && version !== undefined && entries.some((e) => e.version === version && e.os === platform && e.result.bashSandbox?.proof === "pass");
+              claudeBashSandbox(settings) && version !== undefined && entries.some((e) => e.version === version && e.os === platform && e.result.bashSandbox?.proof === "pass" && e.result.bashSandbox.canary === true);
             const w = residualsWarning(proven ? instanceResiduals(false, residuals) : residuals);
             return w === undefined ? info : { ...info, warnings: [...(info.warnings ?? []), w] };
           }),

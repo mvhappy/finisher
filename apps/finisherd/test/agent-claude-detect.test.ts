@@ -790,7 +790,7 @@ describe("the providers line names the unconfined-Bash residual (7D Task 20, rev
     const info = await Effect.runPromise(claudeProviderInfo({ sandbox: d, pathEnv: o.cli ?? join(tmp, "nowhere"), settings }));
     return (info.warnings ?? []).map((w) => w.message).join(" ");
   };
-  const entry = (proof?: "pass" | "fail", version = "2.1.322") => ({ version, flagsHash: "h", os: process.platform, result: { version, permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof }) } } });
+  const entry = (proof?: "pass" | "fail" | "readable", version = "2.1.322", canary = true) => ({ version, flagsHash: "h", os: process.platform, result: { version, permissionPath: "stdio", tools: [], models: [], capabilities: [], bashSandbox: { enabled: true, ...(proof === undefined ? {} : { proof, ...(canary ? { canary: true as const } : {}) }) } } });
 
   test("named unless a probe proved the sandbox for the detected CLI version", async () => {
     expect(await warned()).toContain("am-qb-bash-unconfined");
@@ -808,6 +808,9 @@ describe("the providers line names the unconfined-Bash residual (7D Task 20, rev
     expect(proven).toContain("am-q1b-bash-home");
     expect(await warned({ entries: [entry("pass", "2.1.321")] }, { cli })).toContain("am-qb-bash-unconfined");
     expect(await warned({ entries: [entry("pass")] }, { cli, bashSandbox: false })).toContain("am-qb-bash-unconfined");
+    // #189: a pass from before the canary read, or a canary read back, keeps it.
+    expect(await warned({ entries: [entry("pass", "2.1.322", false)] }, { cli })).toContain("am-qb-bash-unconfined");
+    expect(await warned({ entries: [entry("readable")] }, { cli })).toContain("am-qb-bash-unconfined");
   });
 });
 
