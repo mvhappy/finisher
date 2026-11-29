@@ -206,6 +206,10 @@ pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
         "A command's `aliases`, its old names, at most 16 live ones. An older host refuses the pack rather than drop them.",
     ),
     (
+        MODEL_LANGUAGES,
+        "A model's `languages`: the host runs an analysis on the models that serve its language and fetches only the models a person chose. An older host refuses the pack rather than drop the field.",
+    ),
+    (
         TX_FLOOR,
         "A `tx` command result's `minSchemaVersion`: the reader floor beside the plugin's `schemaVersion`. Send it only to a host that announces this id.",
     ),
