@@ -17,7 +17,7 @@ use fin_codecs::d3d11va::dxva::*;
 use fin_codecs::fixture::{
     ClipSpec, SvtKnobs, av1_packets, av1_packets_with, pattern_frame, zooming_frame,
 };
-use fin_codecs::stateless::{CodecPicture, PictureDesc, REF_SLOTS, SurfaceId};
+use fin_codecs::stateless::{CodecPicture, PictureDesc, REF_SLOTS, SurfaceId, Unit};
 use fin_codecs::testing::av1_streams;
 use fin_codecs::testing::av1w::{self, FrameHeader, FrameKind, GlobalMotion, SeqHeader};
 use fin_codecs::testing::dxva::{
@@ -929,6 +929,45 @@ fn vp9_header_lengths_past_the_frame_refused() {
             assert_eq!(e.details["reason"], "headerSize");
         }
     }
+}
+
+#[test]
+fn vp9_submitted_frame_rechecked_against_its_headers() {
+    // #979: `begin` checks the picture's frame, but the driver reads the frame submitted; one
+    // shorter than the headers is refused there too, and a full one is taken.
+    let header = Vp9Header {
+        uncompressed_header_size_in_bytes: 20,
+        header_size_in_bytes: 40,
+        ..Vp9Header::default()
+    };
+    let frame = vec![0u8; 60];
+    let pic = PictureDesc {
+        target: SurfaceId(0),
+        coded: (64, 64),
+        bit_depth: 8,
+        codec: CodecPicture::Vp9 {
+            header: &header,
+            frame: &frame,
+            refs: [None; REF_SLOTS],
+            ref_sizes: [(0, 0); REF_SLOTS],
+            use_prev_frame_mvs: false,
+        },
+    };
+    let mut a = Assembler::default();
+    a.begin(&pic).unwrap();
+    let e = a
+        .add(&Unit::Vp9 {
+            frame: &frame[..59],
+        })
+        .unwrap_err();
+    assert_eq!(e.code, "DECODE_FAILED");
+    assert_eq!(e.details["reason"], "headerSize", "{e:?}");
+    a.add(&Unit::Vp9 { frame: &frame }).unwrap();
+    let done = a.finish().unwrap();
+    let DxvaPicture::Vp9(b) = &done.picture else {
+        panic!("{:?}", done.picture)
+    };
+    assert_eq!(b.slice.slice_bytes_in_buffer, 60);
 }
 
 #[test]

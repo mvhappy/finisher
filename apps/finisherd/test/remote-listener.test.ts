@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect as tlsConnect } from "node:tls";
 import { generateIdentityKey, selfSignedCert } from "@finisher/fin-node";
+import { INGEST_DEFAULTS } from "@finisher/contracts";
 import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { openControlStore } from "../src/control/db.ts";
@@ -333,7 +334,7 @@ describe("the remote listener", () => {
   });
 
   test("fin_listen_wins_over_settings", () => {
-    const settings = { remote: { enabled: false }, projectRoots: [], invalid: [] };
+    const settings = { remote: { enabled: false }, projectRoots: [], ingest: INGEST_DEFAULTS, invalid: [] };
     expect(remoteConfigOf(settings, {})).toBeUndefined();
     expect(remoteConfigOf(settings, { FIN_LISTEN: "0.0.0.0:7311" })).toMatchObject({ listen: "0.0.0.0:7311", tls: { mode: "selfSigned" }, source: "env" });
     expect(remoteConfigOf(settings, { FIN_LISTEN: "0.0.0.0:7311", FIN_TLS_CERT: "/c.pem", FIN_TLS_KEY: "/k.pem" })).toMatchObject({ tls: { mode: "files", certFile: "/c.pem", keyFile: "/k.pem" } });
