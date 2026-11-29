@@ -31,9 +31,7 @@ use serde_json::json;
 
 use crate::error::RegistryError;
 use crate::package::tree_hash;
-use crate::plan::{
-    Accept, InstallPlan, InstalledPlugin, PLAN_TTL_MS, is_plan_id, plan_digest,
-};
+use crate::plan::{Accept, InstallPlan, InstalledPlugin, PLAN_TTL_MS, is_plan_id, plan_digest};
 
 /// A server's plugin directories.
 #[derive(Debug, Clone)]
@@ -449,8 +447,8 @@ fn check_accept(plan: &InstallPlan, accept: &Accept) -> Result<(), RegistryError
         )
         .with_fix("accept the copyleft licence"));
     }
-    let third_party =
-        plan.plugin.kind == PluginKind::Code && crate::provenance::third_party_code(plan.source.kind);
+    let third_party = plan.plugin.kind == PluginKind::Code
+        && crate::provenance::third_party_code(plan.source.kind);
     if third_party && !accept.third_party_code {
         return Err(RegistryError::new(
             "THIRD_PARTY_CODE_NOT_ACCEPTED",

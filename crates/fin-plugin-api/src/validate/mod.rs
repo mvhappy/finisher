@@ -42,8 +42,8 @@ use serde_json::{Map, Value, json};
 
 use crate::features::FeatureId;
 use crate::licence::{LicenceClass, classify};
-use crate::provenance;
 use crate::manifest::{Manifest, Platform};
+use crate::provenance;
 
 pub use files::is_package_path;
 

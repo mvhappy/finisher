@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use semver::{Op, VersionReq};
 
 use super::{Invalid, ValidateCtx};
-use crate::provenance::{self, ScopeRefusal};
 use crate::manifest::{Manifest, PluginKind, Runtime};
+use crate::provenance::{self, ScopeRefusal};
 
 pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     identity(m, ctx, out);

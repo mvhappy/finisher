@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fin_plugin_api::{
-    Manifest, PackageFiles, Platform, PluginKind, Runtime, StructuralChecks,
-    ValidateCtx, host_api, validate,
+    Manifest, PackageFiles, Platform, PluginKind, Runtime, StructuralChecks, ValidateCtx, host_api,
+    validate,
 };
 use serde_json::{Value, json};
 

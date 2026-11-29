@@ -218,7 +218,8 @@ fn build(
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;
 
-    let third_party_code = manifest.kind == PluginKind::Code && crate::provenance::third_party_code(source.kind);
+    let third_party_code =
+        manifest.kind == PluginKind::Code && crate::provenance::third_party_code(source.kind);
     let mut risk = overall(&manifest.permissions, manifest.agent_facing());
     if third_party_code {
         risk = Risk::High;

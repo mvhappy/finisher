@@ -138,7 +138,9 @@ const CDN_HOSTS: [(&str, &[&str]); 2] = [
 /// a registry or dev manifest's, any origin the rest of the policy admits; any other source
 /// (refused by [`ModelSpec::check`]), none.
 pub fn origins_for(spec: &ModelSpec) -> Origins {
-    match fin_plugin_api::provenance::parse(&spec.source).map(fin_plugin_api::provenance::model_origins) {
+    match fin_plugin_api::provenance::parse(&spec.source)
+        .map(fin_plugin_api::provenance::model_origins)
+    {
         Some(ModelOrigins::Listed) => {}
         Some(ModelOrigins::Any) => return Origins::Any,
         None => return Origins::Listed(Vec::new()),

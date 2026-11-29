@@ -10,8 +10,8 @@ use fin_core::events::Code;
 use fin_core::events::Source;
 use fin_core::events::names::PLUGIN_ACTIONS;
 use fin_core::events::payloads::{
-    PluginKindName, PluginLifecycle, PluginOutcome, PluginRef, RegistryRefresh,
-    RiskName, log2_bucket,
+    PluginKindName, PluginLifecycle, PluginOutcome, PluginRef, RegistryRefresh, RiskName,
+    log2_bucket,
 };
 use fin_plugin_api::{PluginKind, Risk};
 use fin_registry::RegistryError;

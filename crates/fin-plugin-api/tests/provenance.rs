@@ -4,7 +4,11 @@
 use fin_plugin_api::provenance::{self, ModelOrigins, ScopeRefusal};
 use fin_plugin_api::{PluginId, SourceClass};
 
-const ALL: [SourceClass; 3] = [SourceClass::Bundled, SourceClass::Registry, SourceClass::Dev];
+const ALL: [SourceClass; 3] = [
+    SourceClass::Bundled,
+    SourceClass::Registry,
+    SourceClass::Dev,
+];
 
 fn id(s: &str) -> PluginId {
     PluginId::parse(s).expect("an id")
@@ -13,9 +17,19 @@ fn id(s: &str) -> PluginId {
 #[test]
 fn reserved_scopes_are_a_bundled_plugins_and_dev_is_developer_modes() {
     let reserved = ALL.map(|c| provenance::scope_refusal(&id("@finisher/pack"), c));
-    assert_eq!(reserved, [None, Some(ScopeRefusal::Reserved), Some(ScopeRefusal::Reserved)]);
+    assert_eq!(
+        reserved,
+        [
+            None,
+            Some(ScopeRefusal::Reserved),
+            Some(ScopeRefusal::Reserved)
+        ]
+    );
     let dev = ALL.map(|c| provenance::scope_refusal(&id("@dev/pack"), c));
-    assert_eq!(dev, [Some(ScopeRefusal::Dev), Some(ScopeRefusal::Dev), None]);
+    assert_eq!(
+        dev,
+        [Some(ScopeRefusal::Dev), Some(ScopeRefusal::Dev), None]
+    );
     let other = ALL.map(|c| provenance::scope_refusal(&id("@acme/pack"), c));
     assert_eq!(other, [None, None, None]);
 }
@@ -43,7 +57,10 @@ fn only_registry_code_warns_and_updates_from_a_registry() {
 #[test]
 fn bundled_models_come_from_their_listed_origins_only() {
     let origins = ALL.map(provenance::model_origins);
-    assert_eq!(origins, [ModelOrigins::Listed, ModelOrigins::Any, ModelOrigins::Any]);
+    assert_eq!(
+        origins,
+        [ModelOrigins::Listed, ModelOrigins::Any, ModelOrigins::Any]
+    );
 }
 
 #[test]
