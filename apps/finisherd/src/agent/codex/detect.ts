@@ -43,7 +43,8 @@ import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinned
 import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
 import { type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
-import { codexNotInstalled, locateCodex } from "./locate.ts";
+import { codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
+import { resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import type { ResultOf } from "./rpc.ts";
 
@@ -452,6 +453,7 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
         return {
           ...base,
           detected: true,
+          path: d.real ?? d.path,
           version: d.version,
           supported: true,
           signedIn: d.signedIn,
@@ -528,11 +530,14 @@ export function codexSigninCommands(verb: "login" | "logout", i: { path: string;
 export async function codexSigninLines(
   serverData: string,
   verb: "login" | "logout",
-  o: { platform?: NodeJS.Platform; pin?: PinDeps; settings?: CodexSettings; pathEnv?: string; isFile?: (p: string) => boolean; search?: CliSearch; path?: string } = {},
+  o: { platform?: NodeJS.Platform; pin?: PinDeps; settings?: CodexSettings; pathEnv?: string; isFile?: (p: string) => boolean; search?: CliSearch; path?: string; local?: true } = {},
 ): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? codexSettings(serverData);
-  const { settings: _, path: given, ...find } = o;
-  const path = given ?? (await findCodex({ ...find, platform }, settings));
-  return codexSigninCommands(verb, { path, platform, enabled: settings.enabled });
+  const { settings: _, path: given, local, ...find } = o;
+  const path = given ?? (await findCodex({ ...find, ...(o.search === undefined ? { search: codexSearch(platform, { loginPath: () => resolveLoginPath({ platform }) }) } : {}), platform }, settings));
+  const lines = codexSigninCommands(verb, { path, platform, enabled: settings.enabled });
+  // Where it came from (#874): the running server's answer, or this console's own lookup.
+  const note = given !== undefined ? "# This is the Codex the running finisherd uses." : local === true ? "# finisherd is not running, so this is the Codex this console finds, looking as the server does." : undefined;
+  return note === undefined ? lines : [lines[0]!, note, ...lines.slice(1)];
 }

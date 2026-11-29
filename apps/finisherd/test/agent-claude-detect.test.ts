@@ -30,12 +30,16 @@ import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
 import { CLAUDE_SPEC, claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
 import { checkProbed, trustProblem } from "../src/agent/cli/locate.ts";
 import { registryPathOf } from "../src/sandbox/registry-path.ts";
+import { loginPathResolver } from "../src/sandbox/login-path.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
 import { findGitBash, gitBashMissing } from "../src/agent/claude/git-bash.ts";
 import { providerLine } from "../src/agent/console.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { expandHome, readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
+import { consoleError } from "../src/console/client.ts";
+import { parseArgs } from "../src/console/format.ts";
+import { provider } from "../src/secrets/console.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { gitBashEnv } from "./support/git-bash-stub.ts";
 import { debugBin } from "./support/debug-bin.ts";
@@ -704,12 +708,12 @@ describe("the sign-in commands", () => {
       const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
       // The plain CLI's own sign-in (plan 7D Task 19): no variable, no folder.
       // On by default (owner 2026-11-16 "ship"): no "off" line.
-      expect(lines).toEqual(["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", "# The CLI is the one agents.claudeCode.path names.", home, `${q(path)} auth login`, "# Or run /login inside an interactive claude."]);
+      expect(lines).toEqual(["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", "# finisherd is not running, so this is the CLI this console finds, looking as the server does.", "# The CLI is the one agents.claudeCode.path names.", home, `${q(path)} auth login`, "# Or run /login inside an interactive claude."]);
       // Explicitly off: the commands say how it is turned on.
       writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { claudeCode: { path, enabled: false } } }));
       lines.length = 0;
       expect(await runConsole(["provider", "signin", "claudeCode", "--server-data", data], { output })).toBe(0);
-      expect(lines[1]).toBe("# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json.");
+      expect(lines[2]).toBe("# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json.");
       writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { claudeCode: { path } } }));
       expect(text).not.toMatch(/CLAUDE_SECURESTORAGE_CONFIG_DIR|CLAUDE_CONFIG_DIR=|umask|mkdir/);
       lines.length = 0;
@@ -893,6 +897,22 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     expect(thrown(() => resolveClaudePath({ pathEnv: "C:\\a", platform: "win32", isFile: set("C:\\a\\claude.com") }))).toMatchObject({ details: { reason: "npmShim" } });
   });
 
+  test("fresh_rereads_the_posix_login_path: a changed shell PATH is found without a restart", async () => {
+    let path = "/a";
+    let reads = 0;
+    const resolver = loginPathResolver({ read: async () => (reads++, path) });
+    const search = claudeSearch("linux", { loginPath: resolver, home: "/h" });
+    const isFile = (p: string) => p === "/a/claude" || p === "/b/claude";
+    expect(await locateClaude({ ownPath: "", platform: "linux", isFile, search })).toBe("/a/claude");
+    path = "/b";
+    expect(await locateClaude({ ownPath: "", platform: "linux", isFile, search })).toBe("/a/claude");
+    // A person's `agent.providers {fresh: true}` clears detection's caches (`rpc.ts`), the login PATH with them.
+    invalidateClaudeDetection();
+    expect(await locateClaude({ ownPath: "", platform: "linux", isFile, search })).toBe("/b/claude");
+    expect(reads).toBe(2);
+    resolver.close();
+  });
+
   test("a_tilde_user_setting_is_refused (~user/bin/claude)", () => {
     expect(thrown(() => resolveClaudePath({ setting: "~user/bin/claude", home: "/h", platform: "linux", isFile: () => true }))).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "relativePath" } });
     expect(thrown(() => resolveClaudePath({ setting: "~", home: "/h", platform: "linux", isFile: () => true }))).toMatchObject({ details: { reason: "relativePath" } });
@@ -912,5 +932,59 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     expect(checkProbed(CLAUDE_SPEC, d.real!, d.identity)).toBe(d.real);
     utimesSync(d.real!, new Date(), new Date(Date.now() - 60_000));
     expect(thrown(() => checkProbed(CLAUDE_SPEC, d.real!, d.identity))).toMatchObject({ details: { reason: "binaryChanged" } });
+  });
+});
+
+describe("the sign-in lines name the server's binary (#874, review of 014e68664)", () => {
+  /** `provider signin <harness>` against a stand-in server answering `agent.providers` with `lines`, or none running. */
+  async function signinVia(harness: string, lines: Record<string, unknown>[] | "notRunning"): Promise<{ code: number; out: string[]; err: string[]; calls: string[] }> {
+    const data = join(tmp, "data");
+    mkdirSync(data, { recursive: true, mode: 0o700 });
+    const out: string[] = [];
+    const err: string[] = [];
+    const calls: string[] = [];
+    const ctx = {
+      args: parseArgs(["provider", "signin", harness]),
+      serverData: data,
+      prompt: {} as never,
+      output: { out: (s: string) => void out.push(s), err: (s: string) => void err.push(s) },
+      connect: async () => {
+        if (lines === "notRunning") throw consoleError("SERVER_UNAVAILABLE", "the Finisher server is not running for this server data", { reason: "notListening" });
+        return {
+          call: async (tag: string) => (calls.push(tag), { ok: true as const, value: { providers: lines } }),
+          stream: () => ({ done: Promise.resolve({ ok: true as const, value: null }), stop: () => undefined }),
+          close: async () => undefined,
+        };
+      },
+    };
+    const code = await provider({ ...ctx, args: { ...ctx.args, words: ctx.args.words.slice(1) } }).catch((e: unknown) => (err.push(String(e)), 1));
+    return { code, out, err, calls };
+  }
+
+  test("the_running_server's_resolved_binary_is_printed", async () => {
+    const r = await signinVia("claudeCode", [{ harness: "claudeCode", detected: true, path: "/srv/real/claude" }]);
+    expect(r.code, r.err.join("\n")).toBe(0);
+    expect(r.calls).toEqual(["agent.providers"]);
+    expect(r.out).toContain("'/srv/real/claude' auth login");
+    expect(r.out.join("\n")).toContain("the running finisherd uses");
+    const c = await signinVia("codex", [{ harness: "codex", detected: true, path: "/srv/real/codex" }]);
+    expect(c.out.join("\n")).toContain("'/srv/real/codex' login");
+    expect(c.out.join("\n")).toContain("the running finisherd uses");
+    // The server found none: its problem, never a guess from this console's PATH.
+    const none = await signinVia("claudeCode", [{ harness: "claudeCode", detected: false, error: { code: "PROVIDER_UNAVAILABLE", message: "Claude Code is not installed on this server", fix: "install it" } }]);
+    expect(none.code).not.toBe(0);
+    expect(none.err.join("\n")).toContain("PROVIDER_UNAVAILABLE");
+  });
+
+  test("no_server_running: this console's own lookup, saying so", async () => {
+    const path = join(tmp, "bin", WIN ? "claude.exe" : "claude");
+    mkdirSync(join(tmp, "bin"));
+    writeFileSync(path, "", { mode: 0o755 });
+    mkdirSync(join(tmp, "data"), { mode: 0o700 });
+    writeFileSync(join(tmp, "data", "settings.json"), JSON.stringify({ agents: { claudeCode: { path } } }));
+    const r = await signinVia("claudeCode", "notRunning");
+    expect(r.code, r.err.join("\n")).toBe(0);
+    expect(r.out[1]).toBe("# finisherd is not running, so this is the CLI this console finds, looking as the server does.");
+    expect(r.out.join("\n")).toContain("auth login");
   });
 });

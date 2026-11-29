@@ -240,7 +240,11 @@ export function agentHandlers(deps: AgentRpcDeps) {
             invalidateClaudeDetection();
             invalidateCodexDetection();
           }
-          return admin.providers(agents.adapters, inReachOf(by(options)));
+          // The CLI binaries' paths (#874) go to a person only.
+          const person = !NO_FRESH.has(by(options).kind);
+          return admin.providers(agents.adapters, inReachOf(by(options))).pipe(
+            Effect.map((r) => (person ? r : { ...r, providers: r.providers.map(({ path: _, ...p }) => p) })),
+          );
         }),
       ),
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
