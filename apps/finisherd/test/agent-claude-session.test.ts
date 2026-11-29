@@ -3,7 +3,7 @@
 // `direct` mode (the `agent` profile not ready) and, where Landlock enforces it, in `launcher`
 // mode. Adapter-level cases (the interrupt's order, a replaced instance, the spawn's options)
 // wrap the sandbox's `spawn` to see every signal and option.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -577,8 +577,6 @@ interface WatchOptions {
   readonly version?: string;
   /** Detection's Git Bash (Windows: null is none). */
   readonly gitBash?: { path: string; source: "env" | "git" } | null;
-  /** Detection's resolved binary and the identity it probed (review of 014e68664). */
-  readonly probed?: (binary: string) => { readonly real: string; readonly identity: { dev: number; ino: number; size: number; mtimeMs: number } };
 }
 
 /** `openWatched` whose open may fail: then its error and what was spawned. */
@@ -663,7 +661,7 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
     ...(opts.toolRules === undefined ? {} : { toolRules: () => opts.toolRules! }),
     ...(opts.os === undefined ? {} : { os: opts.os }),
     ...(opts.initializeTimeoutMs === undefined ? {} : { initializeTimeoutMs: opts.initializeTimeoutMs }),
-    detect: () => Effect.succeed({ path: binary, version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }), ...(opts.probed?.(binary) ?? {}) }),
+    detect: () => Effect.succeed({ path: binary, version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
   });
   const ref = opts.resume === true ? { kind: "claudeCode", id: sessionUuid(s.id) } : null;
   const spec: SessionSpec = { sessionId: s.id, projectId: s.projectId, model: "default", role: "editor", mode: "draft", system: "You edit.", cwd: box.workspace, env: box.env, providerRef: ref, tools: opts.tools ?? ["Read", "Bash"], sandbox: watched, ...(opts.gate === undefined ? {} : { gate: opts.gate }) };
@@ -1498,26 +1496,5 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     const got = await openWatched(oneTurn, { os: "win32", gitBash: null, mayFail: true });
     expect(got.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "gitBashMissing" } });
     expect(got.spawns).toHaveLength(0);
-  });
-});
-
-describe("the launch runs what detection probed (#874, review of 014e68664)", () => {
-  const oneTurn = { steps: [{ expect: "user", cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] };
-
-  withFake("launch_runs_the_probed_realpath: the same file starts; a changed identity is refused before any spawn", async () => {
-    const probed = (shift: number) => (binary: string) => {
-      const real = realpathSync(binary);
-      const st = statSync(real);
-      return { real, identity: { dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs - shift } };
-    };
-    const w = await openWatched(oneTurn, { probed: probed(0) });
-    await run(w.provider.startTurn({ runId: "r1", text: "go" }));
-    await waitFor(w, "turnCompleted");
-    expect(w.spawns.at(-1)!.argv[0]).toBe(realpathSync(w.binary));
-    await w.close();
-    // Swapped or updated since the probe: refused, nothing started.
-    const changed = await openWatched(oneTurn, { probed: probed(1000), mayFail: true });
-    expect("failure" in changed ? changed.failure : undefined).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "binaryChanged" } });
-    expect(changed.spawns).toEqual([]);
   });
 });

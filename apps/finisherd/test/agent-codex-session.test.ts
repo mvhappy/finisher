@@ -257,6 +257,14 @@ describe("a turn through the runtime", () => {
   });
 });
 
+describe("the launch runs what detection probed (#874, review of 014e68664)", () => {
+  withFake("a_changed_binary_is_refused_before_any_spawn: the identity detection probed is checked at the launch", async () => {
+    const changed = await openWatched({}, { detection: { identity: { dev: 0, ino: 0, size: 0, mtimeMs: 0 } }, mayFail: true });
+    expect(changed.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(changed.spawns).toEqual([]);
+  });
+});
+
 describe("registration", () => {
   withFake("harness_absent_when_disabled: planning refuses, nothing runs; an open after the setting was turned off is refused", async () => {
     const r = await codexServer({}, { enabled: false });
@@ -412,7 +420,7 @@ describe("the instance", () => {
     expect(w.events.at(-1)).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
   });
 
-  withFake("spawn_only_through_sandbox: the gate passes; the bundled directory alone is read; no sandbox, no process", async () => {
+  withFake("spawn_only_through_sandbox: the gate passes; the user's Codex alone is read; no sandbox, no process", async () => {
     const { checked, findings } = (await import(new URL("../../../scripts/check-agent-spawn.mjs", import.meta.url).href)) as { checked: (p: string) => boolean; findings: (p: string, text: string) => string[] };
     for (const f of ["adapter.ts", "session.ts", "map.ts", "handshake.ts", "permissions.ts", "backstop.ts"]) {
       const path = `apps/finisherd/src/agent/codex/${f}`;
@@ -424,7 +432,7 @@ describe("the instance", () => {
     expect(w.spawns[0]!.argv[0]).toBe(w.rig.fake.bin);
     expect(w.spawns[0]!.argv.slice(1, 4)).toEqual(["app-server", "--listen", "stdio://"]);
     // The app server alone runs on the user's own home (9R).
-    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.dir], env: { NO_COLOR: "1" }, cliHome: true });
+    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.bin], env: { NO_COLOR: "1" }, cliHome: true });
     const adapter = CodexAdapter({ sandbox: w.rig.sandboxDeps, sessions: { get: () => w.rig.session }, models: new CodexModelCache(ctx.tmp), detect: () => Effect.die("never") });
     const spec = { sessionId: SESSION_ID, projectId: "p", model: MODEL, role: "editor", mode: "draft", system: "", cwd: ctx.tmp, env: {}, providerRef: null } as SessionSpec;
     expect(JSON.stringify(await Effect.runPromiseExit(Effect.scoped(adapter.open(spec))))).toMatch(/SANDBOX_UNAVAILABLE/);
