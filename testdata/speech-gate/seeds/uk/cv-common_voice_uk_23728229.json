@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_23728229",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Стережи","startMs":830,"endMs":1420},
+    {"text":"коліно!","startMs":1420,"endMs":2080},
+    {"text":"гукнув","startMs":2280,"endMs":2910},
+    {"text":"йому","startMs":2910,"endMs":3150},
+    {"text":"Сікур,","startMs":3150,"endMs":3670},
+    {"text":"і","startMs":4090,"endMs":4220},
+    {"text":"Гано","startMs":4220,"endMs":4790},
+    {"text":"знову","startMs":4940,"endMs":5380},
+    {"text":"понісся","startMs":5380,"endMs":5880},
+    {"text":"назустріч","startMs":5880,"endMs":6510},
+    {"text":"білому","startMs":6510,"endMs":6940},
+    {"text":"жеребцеві.","startMs":6940,"endMs":7730}
+  ]
+}

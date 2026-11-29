@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_30518695",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Не","startMs":990,"endMs":1260},
+    {"text":"встояти","startMs":1260,"endMs":2000},
+    {"text":"їм","startMs":2000,"endMs":2280},
+    {"text":"проти","startMs":2280,"endMs":2570},
+    {"text":"такої","startMs":2570,"endMs":3080},
+    {"text":"сили","startMs":3080,"endMs":3460},
+    {"text":"козацтва.","startMs":3460,"endMs":4420}
+  ]
+}

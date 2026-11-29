@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_38192893",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Батько","startMs":490,"endMs":1190},
+    {"text":"доньку","startMs":1290,"endMs":1900},
+    {"text":"свою","startMs":1960,"endMs":2360},
+    {"text":"позбавив","startMs":2360,"endMs":2890},
+    {"text":"волі!","startMs":2890,"endMs":3340}
+  ]
+}

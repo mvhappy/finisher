@@ -1,0 +1,9 @@
+{
+  "clip": "cv-common_voice_uk_24088469",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Скільки","startMs":690,"endMs":1220},
+    {"text":"ж","startMs":1220,"endMs":1290},
+    {"text":"маєш?","startMs":1320,"endMs":1860}
+  ]
+}

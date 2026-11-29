@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_uk_21564515",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Історія","startMs":1280,"endMs":1870},
+    {"text":"оповідає","startMs":1870,"endMs":2650},
+    {"text":"про","startMs":2650,"endMs":3090},
+    {"text":"Шіня","startMs":3190,"endMs":3830},
+    {"text":"Коґамі,","startMs":3870,"endMs":4580},
+    {"text":"який","startMs":4700,"endMs":5120},
+    {"text":"повинен","startMs":5120,"endMs":5720},
+    {"text":"розкривати","startMs":5750,"endMs":6560},
+    {"text":"злочини","startMs":6560,"endMs":7080},
+    {"text":"в","startMs":7080,"endMs":7170},
+    {"text":"цьому","startMs":7170,"endMs":7570},
+    {"text":"темному","startMs":7570,"endMs":8250},
+    {"text":"майбутньому.","startMs":8290,"endMs":9090}
+  ]
+}

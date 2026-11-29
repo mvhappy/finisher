@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_pt_26359379",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Não;","startMs":880,"endMs":1330},
+    {"text":"Naquele","startMs":1620,"endMs":2110},
+    {"text":"ano","startMs":2140,"endMs":2570},
+    {"text":"não","startMs":2640,"endMs":2900},
+    {"text":"estava","startMs":2900,"endMs":3300},
+    {"text":"acontecendo.","startMs":3300,"endMs":4070}
+  ]
+}

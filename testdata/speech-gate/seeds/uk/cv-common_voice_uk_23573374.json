@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_23573374",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Довкола","startMs":230,"endMs":590},
+    {"text":"цієї","startMs":1360,"endMs":1770},
+    {"text":"людини","startMs":1770,"endMs":2060},
+    {"text":"групувалося","startMs":2060,"endMs":2770},
+    {"text":"чимало","startMs":2770,"endMs":3150},
+    {"text":"молодих","startMs":3150,"endMs":3530},
+    {"text":"хлопців","startMs":3530,"endMs":3980},
+    {"text":"і","startMs":3980,"endMs":4010},
+    {"text":"дівчат","startMs":4010,"endMs":4470},
+    {"text":"вихідців","startMs":4670,"endMs":5100},
+    {"text":"з","startMs":5100,"endMs":5170},
+    {"text":"України","startMs":5170,"endMs":5760}
+  ]
+}

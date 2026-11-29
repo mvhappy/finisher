@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_38214384",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Надворі","startMs":1160,"endMs":1810},
+    {"text":"дніло,","startMs":1840,"endMs":2420},
+    {"text":"верещали","startMs":2840,"endMs":3570},
+    {"text":"молотки.","startMs":3570,"endMs":4190}
+  ]
+}

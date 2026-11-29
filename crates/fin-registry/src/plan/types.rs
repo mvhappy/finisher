@@ -42,6 +42,10 @@ pub struct InstallPlan {
     /// installs without a person's approval (§5.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_facing: bool,
+    /// "Agents may call this plugin unasked" (8J Task 2): present when the new version holds
+    /// `net` or `secrets`. Not part of the digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_access: Option<super::AgentAccess>,
     /// `package::tree_hash` of the staged tree; re-checked at commit.
     pub tree_hash: String,
     /// The signed target's SHA-256, for registry plans.

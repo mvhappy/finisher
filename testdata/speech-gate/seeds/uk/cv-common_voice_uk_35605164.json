@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_35605164",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Тоді","startMs":880,"endMs":1140},
+    {"text":"влада","startMs":1140,"endMs":1580},
+    {"text":"повинна","startMs":1580,"endMs":1970},
+    {"text":"бути","startMs":1970,"endMs":2280},
+    {"text":"вибрана.","startMs":2280,"endMs":2910}
+  ]
+}

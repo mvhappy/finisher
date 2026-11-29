@@ -59,12 +59,13 @@ export declare function keychainWait(ms: number): "answered" | "waiting" | "idle
  * @internal `test-hooks` builds only: a new fake keychain in place of the OS one (`undefined`:
  * the OS one again). The first read of each name in `slow` (and the first write of each in
  * `slowWrites`) answers after `delayMs`, past `deadlineMs`; a slow read of a name in `deny`
- * answers a refused dialog; `seed` maps accounts (`<envId>:<name>`) to UTF-8 values.
+ * answers a refused dialog; every write of a name in `refuseWrites` fails (`keychainError`);
+ * `seed` maps accounts (`<envId>:<name>`) to UTF-8 values.
  */
 export declare const keychainFakeForTest:
   | ((
       fake?:
-        | { slow: string[]; deny?: string[]; slowWrites?: string[]; seed?: Record<string, string>; delayMs: number; deadlineMs: number }
+        | { slow: string[]; deny?: string[]; slowWrites?: string[]; refuseWrites?: string[]; seed?: Record<string, string>; delayMs: number; deadlineMs: number }
         | undefined
         | null,
     ) => void)

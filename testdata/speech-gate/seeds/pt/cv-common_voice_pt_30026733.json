@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_pt_30026733",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"O","startMs":640,"endMs":760},
+    {"text":"medo","startMs":760,"endMs":1250},
+    {"text":"é","startMs":1300,"endMs":1390},
+    {"text":"livre","startMs":1390,"endMs":1980}
+  ]
+}

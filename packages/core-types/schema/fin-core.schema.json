@@ -253,6 +253,28 @@
         }
       ]
     },
+    "AgentAccess": {
+      "additionalProperties": false,
+      "description": "The plan's agent-access question, present only when it is offered.",
+      "properties": {
+        "current": {
+          "description": "The installed version's record: `true` unasked, `false` ask; absent for a first install\nor when the installed version held neither permission.",
+          "type": "boolean"
+        },
+        "offered": {
+          "description": "The new version holds `net` or `secrets`: the person may tick \"agents may call this\nplugin unasked\" (`accept.agentsUnasked`).",
+          "type": "boolean"
+        },
+        "reset": {
+          "description": "The update widens what agents could reach unasked, so the record becomes ask unless the\nperson ticks again. Set whatever `current` is: the record may change before the approval.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "offered"
+      ],
+      "type": "object"
+    },
     "AgentApproval": {
       "description": "`agent.approval`: an approval was answered or expired.",
       "properties": {
@@ -7545,7 +7567,7 @@
           "$ref": "#/$defs/ReportVideo"
         },
         "warnings": {
-          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,\n`SOURCE_OUT_OF_RANGE`, …",
+          "description": "`EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,\n`SOURCE_OUT_OF_RANGE`, …",
           "items": {
             "$ref": "#/$defs/CoreError"
           },
@@ -10670,6 +10692,14 @@
       "properties": {
         "action": {
           "$ref": "#/$defs/PlanAction"
+        },
+        "agentAccess": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentAccess"
+            }
+          ],
+          "description": "\"Agents may call this plugin unasked\" (8J Task 2): present when the new version holds\n`net` or `secrets`. Not part of the digest."
         },
         "agentFacing": {
           "description": "The package contributes agent-facing content (spec §4.2): an update of it never\ninstalls without a person's approval (§5.3).",
@@ -24674,7 +24704,7 @@
           "type": "boolean"
         },
         "level": {
-          "description": "H.264 only: `level_idc` (10 × the level: 42 is 4.2).",
+          "description": "H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest\nits measured stream fits and at least the template's derived one (6E Task 35;\n`LEVEL_RAISED` among the warnings when above it).",
           "format": "uint8",
           "maximum": 255,
           "minimum": 0,

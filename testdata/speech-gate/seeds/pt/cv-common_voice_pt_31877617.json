@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_pt_31877617",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Espere","startMs":1030,"endMs":1520},
+    {"text":"por","startMs":1520,"endMs":1770},
+    {"text":"mim","startMs":1770,"endMs":1980},
+    {"text":"em","startMs":1980,"endMs":2110},
+    {"text":"casa;","startMs":2110,"endMs":2710},
+    {"text":"Eu","startMs":3100,"endMs":3280},
+    {"text":"irei","startMs":3280,"endMs":3760},
+    {"text":"então","startMs":3900,"endMs":4240},
+    {"text":"terminarei","startMs":4240,"endMs":4980},
+    {"text":"este","startMs":5010,"endMs":5290},
+    {"text":"rosário.","startMs":5290,"endMs":5830}
+  ]
+}

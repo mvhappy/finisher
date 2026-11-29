@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_23553336",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"названим","startMs":860,"endMs":1490},
+    {"text":"сном","startMs":1490,"endMs":1830},
+    {"text":"тих,","startMs":1830,"endMs":2220},
+    {"text":"що","startMs":2260,"endMs":2570},
+    {"text":"не","startMs":2570,"endMs":2700},
+    {"text":"сплять.","startMs":2700,"endMs":3260}
+  ]
+}

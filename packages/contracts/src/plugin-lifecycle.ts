@@ -3,6 +3,7 @@
 // `InstallPlan` (a generated type of `@finisher/core-types`); the rows are `control.db`'s.
 import type { InstallPlan } from "@finisher/core-types";
 import { Schema } from "effect";
+import { AUDIT_ID_PATTERN } from "./audit.ts";
 import { ChallengeField } from "./auth.ts";
 import { InstalledRowSchema, RegistryIdSchema } from "./plugins.ts";
 
@@ -36,6 +37,12 @@ export type PluginPlanResult = InstallPlan;
 export const PluginAcceptSchema = Schema.Struct({
   copyleft: Schema.optional(Schema.Boolean),
   thirdPartyCode: Schema.optional(Schema.Boolean),
+  /**
+   * The plan's tick "agents may call this plugin unasked" (8J Task 2): only when the plan offers
+   * it (`agentAccess.offered`; else `INVALID_REQUEST {reason: notOffered}`). Absent on a first
+   * install records ask; on an update it keeps the installed record unless the plan resets it.
+   */
+  agentsUnasked: Schema.optional(Schema.Boolean),
 });
 
 /**
@@ -75,7 +82,21 @@ export const PluginRemoveSuccess = Schema.Struct({ removed: Schema.Boolean });
 
 /** `plugin.enable` / `plugin.disable` (`plugin.admin`, owner), per server: the id and the console's challenge code. */
 export const PluginStatePayload = Schema.Struct({ id: PluginIdSchema, challenge: ChallengeField });
+/**
+ * `plugin.enable` (`plugin.admin`, owner): with `projectId` (a project's id, 26 characters: what
+ * an audit row may name), it ends that project's crash loop alone (8J Task 1, Decision 3);
+ * without it, the server's and every project's and library's. A library's loop has no field of
+ * its own: only the plain enable ends it.
+ */
+export const PluginEnablePayload = Schema.Struct({ id: PluginIdSchema, projectId: Schema.optional(Schema.String.check(Schema.isPattern(AUDIT_ID_PATTERN))), challenge: ChallengeField });
 export const PluginStateSuccess = Schema.Struct({ plugin: InstalledRowSchema }).pipe(Schema.encodeKeys({ plugin: "installed" }));
+
+/**
+ * `plugin.agents.set` (`plugin.admin`, owner): "agents may call this plugin unasked" for a plugin
+ * holding `net` or `secrets` (8J Task 2), `unasked: false` to ask again. Audited `plugin.agents`.
+ */
+export const PluginAgentsSetPayload = Schema.Struct({ id: PluginIdSchema, unasked: Schema.Boolean, challenge: ChallengeField });
+export type PluginAgentsSetRequest = typeof PluginAgentsSetPayload.Type;
 
 /**
  * `plugin.suggest` (`plugin.suggest` and `project.read`): an agent suggests a plugin for a

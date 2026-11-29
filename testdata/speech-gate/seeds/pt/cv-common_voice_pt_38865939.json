@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_pt_38865939",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Aquela","startMs":720,"endMs":1090},
+    {"text":"moto","startMs":1090,"endMs":1400},
+    {"text":"não","startMs":1400,"endMs":1540},
+    {"text":"parece","startMs":1540,"endMs":1960},
+    {"text":"muito","startMs":1960,"endMs":2200},
+    {"text":"nova,","startMs":2200,"endMs":2580},
+    {"text":"tem","startMs":2580,"endMs":2780},
+    {"text":"certeza","startMs":2780,"endMs":3390},
+    {"text":"que","startMs":3390,"endMs":3530},
+    {"text":"vai","startMs":3530,"endMs":3660},
+    {"text":"comprar.","startMs":3660,"endMs":4130}
+  ]
+}

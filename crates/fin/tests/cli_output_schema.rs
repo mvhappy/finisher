@@ -941,6 +941,10 @@ const UNRUN: &[(&str, &str)] = &[
         "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
     ),
     (
+        "plugin.agents",
+        "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
+    ),
+    (
         "registry.add",
         "human-only (plugin.admin): the server refuses fin with HUMAN_ONLY (plugin_cmd.rs)",
     ),

@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_pt_20069129",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Um","startMs":1090,"endMs":1270},
+    {"text":"homem","startMs":1270,"endMs":1660},
+    {"text":"usa","startMs":1690,"endMs":1940},
+    {"text":"ferramentas","startMs":1940,"endMs":2630},
+    {"text":"para","startMs":2630,"endMs":2880},
+    {"text":"trabalhar","startMs":2880,"endMs":3450},
+    {"text":"em","startMs":3450,"endMs":3560},
+    {"text":"um","startMs":3560,"endMs":3650},
+    {"text":"portão","startMs":3650,"endMs":4040},
+    {"text":"mecânico.","startMs":4040,"endMs":4690}
+  ]
+}

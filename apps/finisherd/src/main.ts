@@ -17,7 +17,7 @@ import {
   socketPath,
   writeServerInfo,
 } from "./config.ts";
-import { serverIdentity } from "@finisher/fin-node";
+import { sandboxHardenProcess, sandboxProtectServerData, serverIdentity } from "@finisher/fin-node";
 import { canonicalEndpoint } from "./auth/crypto.ts";
 import { isEntry } from "./entry.ts";
 import { Handshake, HandshakeTag } from "./auth/handshake.ts";
@@ -121,6 +121,10 @@ export const serve = ({
 }: ServeOptions) =>
   Effect.scoped(
     Effect.gen(function* () {
+      // Windows: this process, its token and its threads closed to the user SID before any secret
+      // is read, so the restricted agent CLI tree cannot read the keys from its memory (#189 option
+      // B; a no-op elsewhere). A failure fails the start.
+      yield* Effect.try({ try: () => sandboxHardenProcess(), catch: startFailure });
       yield* Effect.try({ try: () => ensureServerData(serverData), catch: startFailure });
       // Held until shutdown, before touching the socket: claim + listen is then race-free.
       yield* withServerLock(serverData);
@@ -152,6 +156,10 @@ export const serve = ({
       // New `local.key` and `console.key` (5A Task 2) before the socket is claimed: a key read
       // while this server listens is always this server's. `auth/` and `run/` are private.
       const keys = yield* Effect.try({ try: () => rotateKeys(serverData), catch: startFailure });
+      // Windows: the secret set (`auth/`, `secrets/`, the journal, the trace store, `control.db`,
+      // `settings.json`) denied to the agent CLI tree's marker SID (#189 option (d)), before any
+      // session starts; a no-op elsewhere. A failure fails the start.
+      yield* Effect.try({ try: () => sandboxProtectServerData(serverData), catch: startFailure });
       // `auth/` stays out of Time Machine (review of Tasks 8–9, M3): a backup of
       // `credential.master` would outlive every rotation. Best effort: a warning if it fails.
       excludeFromBackups(authDir(serverData));

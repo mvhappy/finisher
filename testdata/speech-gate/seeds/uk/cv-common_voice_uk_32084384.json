@@ -1,0 +1,14 @@
+{
+  "clip": "cv-common_voice_uk_32084384",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Він","startMs":840,"endMs":1180},
+    {"text":"перший","startMs":1180,"endMs":1560},
+    {"text":"раз","startMs":1560,"endMs":1810},
+    {"text":"у","startMs":1810,"endMs":1870},
+    {"text":"житті","startMs":1870,"endMs":2140},
+    {"text":"бачив","startMs":2140,"endMs":2490},
+    {"text":"таку","startMs":2490,"endMs":2770},
+    {"text":"красуню.","startMs":2770,"endMs":3450}
+  ]
+}

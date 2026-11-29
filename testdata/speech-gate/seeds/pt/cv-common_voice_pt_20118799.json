@@ -1,0 +1,14 @@
+{
+  "clip": "cv-common_voice_pt_20118799",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Mãe","startMs":840,"endMs":1270},
+    {"text":"de","startMs":1270,"endMs":1420},
+    {"text":"mãe","startMs":1420,"endMs":1780},
+    {"text":"e","startMs":1780,"endMs":1820},
+    {"text":"filha,","startMs":1820,"endMs":2460},
+    {"text":"prato","startMs":2580,"endMs":2920},
+    {"text":"de","startMs":2920,"endMs":3100},
+    {"text":"cobre.","startMs":3100,"endMs":3640}
+  ]
+}

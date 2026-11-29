@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_43549827",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Йому","startMs":750,"endMs":1130},
+    {"text":"лишалося","startMs":1130,"endMs":1670},
+    {"text":"вже","startMs":1670,"endMs":1810},
+    {"text":"дуже","startMs":1810,"endMs":2160},
+    {"text":"мало","startMs":2160,"endMs":2460},
+    {"text":"рости.","startMs":2460,"endMs":2870}
+  ]
+}

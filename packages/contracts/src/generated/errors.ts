@@ -350,6 +350,7 @@ export interface ErrorDetails {
   };
   LEASE_LOST: LeaseLost;
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefused;
+  LEVEL_RAISED: LevelRaised;
   LIBRARY_BATCH_INVALID: LibraryBatchInvalid;
   LIBRARY_BATCH_REFUSED: {
     [k: string]: unknown;
@@ -3270,7 +3271,8 @@ export interface RewoundSetAside {
  * `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
  * (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
  * names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
- * the plugin's `pluginState` when the plugin cannot run.
+ * the plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one
+ * project's crash loop.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HookBlocked".
@@ -3283,6 +3285,11 @@ export interface HookBlocked {
   layer: string;
   plugin?: string | null;
   pluginState?: string | null;
+  /**
+   * The project whose crash loop blocks the plugin's handler (8J Task 1); absent for a
+   * server-wide one.
+   */
+  projectId?: string | null;
   reason: string;
   timeoutS?: number | null;
 }
@@ -4069,6 +4076,24 @@ export interface LeaseTakeoverRefused {
   job?: string | null;
   projectId?: string | null;
   reason: string;
+}
+/**
+ * `LEVEL_RAISED` (a warning, 6E Task 35, owner decision 2026-11-28): the export's H.264 stream
+ * did not fit the level its template `derived` (`fin_media::export::fit::h264_level`), so the
+ * mux measured it and `written` the smallest level it fits (at most 5.1) into its `avcC` record
+ * and every SPS; `limit` is the derived level's limit it broke first: `hrd` (its reference
+ * decoder) or `minCr` (an access unit past its compression ratio). Levels as `4.1`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LevelRaised".
+ */
+export interface LevelRaised {
+  asset?: string | null;
+  derived: string;
+  fix?: string | null;
+  job?: string | null;
+  limit: string;
+  written: string;
 }
 /**
  * `LIBRARY_BATCH_INVALID`: why the scan batch file is refused (`reason`), with the entry's `row`, the file's `line` and the schema problem `at`, or its `bytes`.
@@ -5675,14 +5700,17 @@ export interface PluginCrashed {
   used?: number | null;
 }
 /**
- * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is
- * stopped until its owner enables it.
+ * `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5; 8J Task 1): `plugin` crashed three times in ten
+ * minutes and is stopped until a person enables it: on the whole server, or, when the error
+ * names one, in the project `projectId` or for the library `libraryId` alone.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PluginCrashLoop".
  */
 export interface PluginCrashLoop {
+  libraryId?: string | null;
   plugin: string;
+  projectId?: string | null;
 }
 /**
  * `PLUGIN_DISABLED`: plugin `id` (a content read) or `plugin` (a run) is disabled.
@@ -9949,6 +9977,7 @@ export const HookBlockedSchema = Schema.Struct({
   layer: Schema.String,
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
   pluginState: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
   timeoutS: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
@@ -10426,6 +10455,15 @@ export const LeaseTakeoverRefusedSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const leaseTakeoverRefusedMatches: Same<typeof LeaseTakeoverRefusedSchema.Type, LeaseTakeoverRefused> = true;
+export const LevelRaisedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  derived: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  limit: Schema.String,
+  written: Schema.String,
+});
+export const levelRaisedMatches: Same<typeof LevelRaisedSchema.Type, LevelRaised> = true;
 export const LibraryBatchInvalidSchema = Schema.Struct({
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -11267,7 +11305,9 @@ export const PluginContributionUnsupportedSchema = Schema.Struct({
 });
 export const pluginContributionUnsupportedMatches: Same<typeof PluginContributionUnsupportedSchema.Type, PluginContributionUnsupported> = true;
 export const PluginCrashLoopSchema = Schema.Struct({
+  libraryId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.String,
+  projectId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginCrashLoopMatches: Same<typeof PluginCrashLoopSchema.Type, PluginCrashLoop> = true;
 export const PluginCrashedSchema = Schema.Struct({
@@ -12987,6 +13027,7 @@ export const ERROR_DETAILS_SCHEMA = {
   LAYER_UNAVAILABLE: LayerUnavailableSchema,
   LEASE_LOST: LeaseLostSchema,
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefusedSchema,
+  LEVEL_RAISED: LevelRaisedSchema,
   LIBRARY_BATCH_INVALID: LibraryBatchInvalidSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LIBRARY_METADATA_ONLY: LibraryMetadataOnlySchema,

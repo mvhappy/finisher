@@ -9,6 +9,9 @@
 //!                   | crash av|fastfail | handle <n> | spawn-wait <exe>
 //!                   | connect <ip:port> | cred-read <target> | cred-write <target>
 //!                   | cred-list | spawn <exe> | junction <link> <target>
+//!                   | groups | child <exe> <op> … | open-file <path> <mask>
+//!                   | open-process <pid> <mask> | open-thread <tid> <mask> | alive <pid>
+//!                   | harden-wait
 //! ```
 //! Each op prints one JSON line, also written to the file `FIN_PROBE_OUT` names when it is set
 //! (a process started without the caller's pipes). `wait` prints the `token` line, then waits
@@ -23,6 +26,8 @@ use serde_json::{Value, json};
 use windows_sys::Win32::System::Diagnostics::Debug::GetErrorMode;
 #[path = "windows_escape.rs"]
 mod escape;
+#[path = "windows_restricted.rs"]
+mod restricted;
 
 use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -193,6 +198,7 @@ pub fn main() {
             json!({ "op": op, "open": ok != 0 })
         }
         _ => escape::run(op, &|i| a(i).to_owned())
+            .or_else(|| restricted::run(op, &|i| a(i).to_owned(), &args[1..]))
             .unwrap_or_else(|| usage(&format!("unknown op {op:?}"))),
     };
     // With `FIN_PROBE_OUT` the answer goes only to that file: a job host reads a stdout line

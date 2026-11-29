@@ -215,6 +215,10 @@ fn fin_plugin_install_is_human_only() {
         vec!["plugin", "disable", "@acme/pack"],
         vec!["plugin", "enable", "@acme/pack"],
         vec!["plugin", "disable", PACK],
+        // "Agents may call this plugin unasked" is a person's too (8J Task 2).
+        vec!["plugin", "agents", "@acme/pack", "allow"],
+        vec!["plugin", "agents", "@acme/pack", "ask"],
+        vec!["plugin", "install", "@acme/other", "--agents", "allow"],
         vec![
             "registry",
             "add",

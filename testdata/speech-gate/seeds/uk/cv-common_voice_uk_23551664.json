@@ -1,0 +1,9 @@
+{
+  "clip": "cv-common_voice_uk_23551664",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Настав","startMs":290,"endMs":990},
+    {"text":"час","startMs":1020,"endMs":1390},
+    {"text":"висповідатися","startMs":1440,"endMs":2780}
+  ]
+}
