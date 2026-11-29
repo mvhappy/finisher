@@ -13,16 +13,23 @@
 //!    a name that is gone with a stub there is `CloudOnly`, else [`OpenError::NotFound`].
 //! 2. **Open for data** without `FILE_OPEN_REPARSE_POINT` (data-bearing filters serve it), the
 //!    walk's access, share and options; its tag and recall bits checked again.
-//! 3. **Where it is:** the handle's final path must be the requested one (case-insensitively):
-//!    a link or mounted folder anywhere above the leaf (or a short name) gives another path and
-//!    is `NameSurrogate`, a leaf of another name (its short name) `Changed`. So the file is on
-//!    the requested path's own volume, the root's ([`Expect::check_volume`] without a device
-//!    passes). Then the id must be the leaf's from step 1, and size, mtime and id `expect`'s.
+//! 3. **Where it is:** the handle's final path must be the requested one: a link or mounted
+//!    folder anywhere above the leaf (or a short name) gives another path and is
+//!    `NameSurrogate`, a leaf of another name (its short name) `Changed`. The volume part
+//!    (`\\?\C:`) is compared without case; the rest matches without case only when the
+//!    binding has a file id: in a case-sensitive folder a junction `A` to its sibling `a` gives
+//!    the same final path but for case, and only the id then says it is the bound file. With no
+//!    id, a path spelled otherwise than on disk is `NameSurrogate`. Then the id must be the
+//!    leaf's from step 1, and size, mtime and id `expect`'s. A catalogued device must be the
+//!    handle's volume; with none the volume is not checked further (the root, whose volume the
+//!    walk compares, cannot be opened here), so a folder mounted on the way that keeps the
+//!    requested final path is crossed as the walk crosses a nested mount.
 //!
 //! Stricter than the walk in one way: the walk resolves links in the root's own path (the
 //! owner's canonical root); here none may be on the way. The host spells every binding
 //! canonically (fin-node `locate.rs` resolves an absolute original; library roots are
-//! canonical), so no binding it writes is refused for it.
+//! canonical), so no binding it writes is refused for it. A relative original keeps its stored
+//! spelling, which NTFS and ReFS bindings carry a file id for, so its case does not refuse it.
 
 use std::fs::File;
 use std::io;
@@ -53,6 +60,21 @@ const LEAF_OPTIONS: u32 =
 #[cfg(feature = "test-hooks")]
 thread_local! {
     static PRETEND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BETWEEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` once, on this thread, between the next contained open's leaf open and its open for
+/// data (test hook: to swap the file or a folder above it in between).
+#[cfg(feature = "test-hooks")]
+pub fn between_leaf_opens(f: impl FnOnce() + 'static) {
+    BETWEEN.with(|b| *b.borrow_mut() = Some(Box::new(f)));
+}
+
+fn between() {
+    #[cfg(feature = "test-hooks")]
+    if let Some(f) = BETWEEN.with(|b| b.borrow_mut().take()) {
+        f();
+    }
 }
 
 /// From now on, on this thread, [`crate::open_for_read`] acts as in an AppContainer that may
@@ -175,12 +197,30 @@ fn fold(w: &[u16]) -> String {
     String::from_utf16_lossy(w).to_lowercase()
 }
 
-/// Whether the handle's final path `at` is `full`: `Ok` when it is, `Changed` when only the
-/// leaf's name differs, else `NameSurrogate` (something on the way leads elsewhere).
-fn same_place(full: &[u16], at: &[u16]) -> Result<(), OpenError> {
+/// The length of `p`'s volume part: `\\?\C:` or `\\?\UNC\server\share`.
+fn volume_len(p: &[u16]) -> usize {
+    let unc = p
+        .get(4..8)
+        .is_some_and(|s| String::from_utf16_lossy(s).eq_ignore_ascii_case("UNC\\"));
+    let nth = if unc { 5 } else { 3 };
+    p.iter()
+        .enumerate()
+        .filter(|(_, c)| **c == u16::from(b'\\'))
+        .nth(nth)
+        .map_or(p.len(), |(i, _)| i)
+}
+
+/// Whether the handle's final path `at` is `full`: `Ok(true)` when it is but for the volume
+/// part's case, `Ok(false)` when it is only without case, `Changed` when only the leaf's name
+/// differs, else `NameSurrogate` (something on the way leads elsewhere).
+fn same_place(full: &[u16], at: &[u16]) -> Result<bool, OpenError> {
+    let (i, j) = (volume_len(full), volume_len(at));
+    if full[i..] == at[j..] && fold(&full[..i]) == fold(&at[..j]) {
+        return Ok(true);
+    }
     let (want, got) = (fold(full), fold(at));
     if want == got {
-        return Ok(());
+        return Ok(false);
     }
     let parent = |s: &str| s.rsplit_once('\\').map(|(d, _)| d.to_owned());
     if parent(&want) == parent(&got) {
@@ -223,6 +263,7 @@ pub(super) fn open(
     }
     let (_, first) = win::file_id(&leaf)?;
     drop(leaf);
+    between();
 
     // 2. Open for data.
     let h = by_path(&full, win::FILE_ACCESS, win::FILE_OPTIONS).map_err(map_error)?;
@@ -235,7 +276,9 @@ pub(super) fn open(
     }
 
     // 3. Where it is, and which file.
-    same_place(&full, &dos_path(&h)?)?;
+    if !same_place(&full, &dos_path(&h)?)? && expect.file_id.is_none() {
+        return Err(OpenError::NameSurrogate);
+    }
     let (serial, id) = win::file_id(&h)?;
     if id != first {
         return Err(OpenError::Changed);
@@ -275,7 +318,11 @@ mod tests {
     #[test]
     fn the_final_path_must_be_the_requested_one() {
         let full = w(r"\\?\C:\Lib\a\b.mov");
-        assert!(same_place(&full, &w(r"\\?\c:\lib\A\B.MOV")).is_ok());
+        assert!(same_place(&full, &w(r"\\?\c:\Lib\a\b.mov")).unwrap());
+        assert!(!same_place(&full, &w(r"\\?\c:\lib\A\B.MOV")).unwrap());
+        let unc = w(r"\\?\UNC\Srv\Share\a");
+        assert!(same_place(&unc, &w(r"\\?\unc\srv\share\a")).unwrap());
+        assert!(!same_place(&unc, &w(r"\\?\UNC\Srv\Share\A")).unwrap());
         assert!(matches!(
             same_place(&full, &w(r"\\?\C:\Lib\a\LONGNA~1.MOV")),
             Err(OpenError::Changed)

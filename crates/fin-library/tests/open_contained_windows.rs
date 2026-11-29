@@ -11,9 +11,9 @@ mod win_support;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fin_library::open::pretend_contained;
+use fin_library::open::{between_leaf_opens, pretend_contained};
 use fin_library::{Expect, OpenError, RawRel, open_for_read};
-use win_support::{err, expect_of, junction, read, rel, skip, tempdir};
+use win_support::{err, expect_of, junction, read, rel, run, skip, tempdir};
 
 /// `p` resolved, in the drive form (`C:\…`) `mklink` takes: the host spells bindings so.
 fn canon(p: &Path) -> PathBuf {
@@ -129,4 +129,102 @@ fn a_contained_open_refuses_as_the_walk_does() {
         read(contained(&root, &rel("f.mov"), &good).unwrap()),
         b"one"
     );
+}
+
+/// `expect_of` without its file id (a binding the file system gave none).
+fn no_id(root: &Path, r: &RawRel) -> Expect {
+    Expect {
+        file_id: None,
+        ..expect_of(root, r)
+    }
+}
+
+/// Writes `bytes` to `path` with `like`'s modification time.
+fn write_like(path: &Path, bytes: &[u8], like: &Path) {
+    fs::write(path, bytes).unwrap();
+    let t = fs::metadata(like).unwrap().modified().unwrap();
+    let f = fs::OpenOptions::new().write(true).open(path).unwrap();
+    f.set_modified(t).unwrap();
+}
+
+#[test]
+fn a_file_swapped_between_the_two_opens_is_refused() {
+    let t = tempdir();
+    let root = canon(t.path());
+    fs::write(root.join("f.mov"), b"one").unwrap();
+    // Another file with the same size and mtime: only the leaf's id tells them apart.
+    write_like(&root.join("g.mov"), b"two", &root.join("f.mov"));
+    let expect = no_id(&root, &rel("f.mov"));
+    let (g, f) = (root.join("g.mov"), root.join("f.mov"));
+    between_leaf_opens(move || fs::rename(g, f).unwrap());
+    let got = err(contained(&root, &rel("f.mov"), &expect));
+    assert!(matches!(got, OpenError::Changed), "{got:?}");
+    // Unswapped, the same facts open the file now there.
+    let now = no_id(&root, &rel("f.mov"));
+    assert_eq!(read(contained(&root, &rel("f.mov"), &now).unwrap()), b"two");
+}
+
+#[test]
+fn a_folder_swapped_for_a_junction_between_the_two_opens_is_refused() {
+    let t = tempdir();
+    let root = canon(t.path());
+    fs::create_dir_all(root.join("d")).unwrap();
+    fs::create_dir_all(root.join("other")).unwrap();
+    fs::write(root.join("d/f.mov"), b"one").unwrap();
+    write_like(&root.join("other/f.mov"), b"two", &root.join("d/f.mov"));
+    let expect = no_id(&root, &rel("d/f.mov"));
+    let r2 = root.clone();
+    between_leaf_opens(move || {
+        fs::rename(r2.join("d"), r2.join("d0")).unwrap();
+        junction(&r2.join("d"), &r2.join("other"));
+    });
+    let got = err(contained(&root, &rel("d/f.mov"), &expect));
+    assert!(matches!(got, OpenError::NameSurrogate), "{got:?}");
+}
+
+/// Makes `dir` (new, empty) case-sensitive; `false` where this Windows cannot.
+fn case_sensitive(dir: &Path) -> bool {
+    fs::create_dir(dir).unwrap();
+    let d = dir.to_str().unwrap();
+    run("fsutil.exe", &["file", "setCaseSensitiveInfo", d, "enable"]).is_some()
+}
+
+#[test]
+fn a_junction_to_a_sibling_of_another_case_is_refused_without_an_id() {
+    let t = tempdir();
+    let root = canon(t.path());
+    if !case_sensitive(&root.join("cs")) {
+        return skip(
+            "a_junction_to_a_sibling_of_another_case_is_refused_without_an_id",
+            "fsutil setCaseSensitiveInfo is not available",
+        );
+    }
+    fs::create_dir(root.join("cs/a")).unwrap();
+    fs::write(root.join("cs/a/f.mov"), b"lower").unwrap();
+    junction(&root.join("cs").join("A"), &root.join("cs").join("a"));
+    let real = rel("cs/a/f.mov");
+    // `A` is a junction: only the final path's case shows it.
+    let got = err(contained(&root, &rel("cs/A/f.mov"), &no_id(&root, &real)));
+    assert!(matches!(got, OpenError::NameSurrogate), "{got:?}");
+    // With the binding's id the file reached is the bound one.
+    let f = contained(&root, &rel("cs/A/f.mov"), &expect_of(&root, &real)).unwrap();
+    assert_eq!(read(f), b"lower");
+}
+
+#[test]
+fn a_path_spelled_in_another_case_opens_with_an_id() {
+    let t = tempdir();
+    let root = canon(t.path());
+    fs::create_dir(root.join("Sub")).unwrap();
+    fs::write(root.join("Sub/f.mov"), b"sub").unwrap();
+    let r = rel("Sub/f.mov");
+    let f = contained(&root, &rel("sub/f.mov"), &expect_of(&root, &r)).unwrap();
+    assert_eq!(read(f), b"sub");
+    let got = err(contained(&root, &rel("sub/f.mov"), &no_id(&root, &r)));
+    assert!(matches!(got, OpenError::NameSurrogate), "{got:?}");
+    // The drive letter's case is never a folder's: a lower-case one opens without an id.
+    let s = root.to_string_lossy().into_owned();
+    let lower = PathBuf::from(format!("{}{}", s[..1].to_lowercase(), &s[1..]));
+    let f = contained(&lower, &r, &no_id(&root, &r)).unwrap();
+    assert_eq!(read(f), b"sub");
 }
