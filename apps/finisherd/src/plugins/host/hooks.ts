@@ -5,8 +5,10 @@
 //   rows at each resolution (an enable, a disable, a crash loop, a revocation or an update shows at
 //   the next event: `digest` is one read of the plugin rows and their states, called at every
 //   dispatch). An enabled plugin that is not active (`crashLoop`, `revoked`) keeps its
-//   `blockingBefore` handlers, which fail closed (`hooks/plugin-closed.ts`): a crash loop an agent
-//   can cause never switches a guard off; only a person's disable or removal does. A plugin in a
+//   `blockingBefore` handlers, which answer `closed` (`hooks/plugin-closed.ts`): a crash loop an
+//   agent can cause never switches a guard off; only a person's disable or removal does. The
+//   engine lets an advisory one (`onTimeout: allow`, not `PreMerge`/`PreRender`) lapse with a
+//   notice (owner decision OD1); no job runs for either. A plugin in a
 //   crash loop in the event's project only (8J Task 1, `plugins/crash-loops.ts`) is active and
 //   listed; at the run its `blockingBefore` handlers for that project's events block
 //   `crashLoop` with the project named, its others lapse, and every other project's and the

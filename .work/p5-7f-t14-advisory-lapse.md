@@ -2,10 +2,10 @@
 
 Goal: 7F Task 14 (#980, OD1): an advisory plugin handler (`onTimeout: allow`) on an event other than PreMerge/PreRender lapses with a notice while its plugin is crashLoop/revoked (server-wide or the event's project's loop); guards, `unreadable` and `storeMissing` keep blocking.
 
-Status: failing tests in `apps/finisherd/test/plugins-hooks-closed.test.ts`; engine change next.
+Status: fix and docs committed; merge of home/sp4c-edit-breadth, gates and e2e hooks next.
 
-Next step: lapse in `hooks/engine.ts` #chain when `r.closed` is crashLoop|revoked and `!failsClosed`; docs (fc §4.6 part 1, §6.5; spec 7 §9.2, §27.4a).
+Next step: merge home/sp4c-edit-breadth, `node scripts/gates.mjs`, `pnpm e2e -- hooks`, push.
 
 Blockers/questions: none.
 
-Last verification: none yet.
+Last verification: plugins-hooks-closed 13/13 (7 failed before the fix), neighbours 161/161, pnpm -r typecheck ok.
