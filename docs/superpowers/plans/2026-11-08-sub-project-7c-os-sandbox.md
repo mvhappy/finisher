@@ -307,7 +307,7 @@ The `/usr/bin` developer shims (`git` and friends) are a trap. With a fresh `HOM
    - Claude Code reads its file store.
    - Codex runs on the file store and a CA bundle.
 6. The adapters set these environment variables:
-   - 7D sets `CLAUDE_CODE_TMPDIR` to the session's `tmp/`.
+   - 7D sets `CLAUDE_CODE_TMPDIR` to the session's `tmp/` (*amended 2026-11-29 for #189, judge decision: to the session's CLI temporary directory outside server data, `AgentInput.cliTmp`, granted read and write; spec 7 §8.5*).
    - 7E sets `CODEX_CA_CERTIFICATE=/etc/ssl/cert.pem`.
 
    A user whose TLS roots live only in the keychain (a corporate proxy) needs `trustd.agent` and `SecurityServer` in the Codex list, which is a per-provider opt-in under Decision 15.

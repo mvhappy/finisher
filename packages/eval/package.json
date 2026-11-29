@@ -4,6 +4,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=26.13.1 <27"
+  },
   "scripts": {
     "generate": "node scripts/generate.mjs"
   },

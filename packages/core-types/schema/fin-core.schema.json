@@ -330,6 +330,10 @@
           },
           "type": "array"
         },
+        "cliTmp": {
+          "description": "Claude Code's CLI temporary directory (`CLAUDE_CODE_TMPDIR`, #189, judge decision\n2026-11-29): `<OS temp>/fin-cli-<hash of server data>/<sessionId>`, outside server data, read\nand written by the session; nothing else of its parent. Absolute, never in a denied path.",
+          "type": "string"
+        },
         "fin": {
           "$ref": "#/$defs/FinEndpoint"
         },
@@ -6767,7 +6771,7 @@
               "type": "string"
             },
             "kv": {
-              "const": 1,
+              "const": 2,
               "type": "integer"
             },
             "payload": {
@@ -16558,6 +16562,31 @@
       ],
       "type": "object"
     },
+    "ModelChoiceEvent": {
+      "additionalProperties": false,
+      "description": "A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),\nfrom any client: the model, the plugin it was chosen for, and whether it is chosen now.",
+      "properties": {
+        "chosen": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha256",
+        "id",
+        "plugin",
+        "chosen"
+      ],
+      "type": "object"
+    },
     "ModelEvent": {
       "additionalProperties": false,
       "description": "One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.",
@@ -16621,7 +16650,7 @@
           "$ref": "#/$defs/AnalysisModelRef"
         },
         "outcome": {
-          "$ref": "#/$defs/FetchOutcome"
+          "$ref": "#/$defs/ModelFetchOutcome"
         },
         "resumed": {
           "description": "A file continued from an earlier attempt's `part.json`.",
@@ -16636,6 +16665,16 @@
         "micros"
       ],
       "type": "object"
+    },
+    "ModelFetchOutcome": {
+      "description": "How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking\nits choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).",
+      "enum": [
+        "ok",
+        "failed",
+        "cached",
+        "cancelled"
+      ],
+      "type": "string"
     },
     "ModelFile": {
       "additionalProperties": false,
@@ -16677,11 +16716,31 @@
           "minimum": 0,
           "type": "integer"
         },
+        "chosen": {
+          "default": false,
+          "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
+          "type": "boolean"
+        },
+        "chosenBy": {
+          "default": [],
+          "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "error": {
           "$ref": "#/$defs/CoreError"
         },
         "id": {
           "type": "string"
+        },
+        "languages": {
+          "description": "The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:\nevery language its analyzers cover.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "lastUsedAt": {
           "description": "When a job last used it (Unix ms).",
@@ -16691,6 +16750,12 @@
         "licence": {
           "description": "The model's SPDX licence id.",
           "type": "string"
+        },
+        "partialBytes": {
+          "description": "The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when\nnone. `models.rm` deletes them.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "plugins": {
           "description": "The enabled plugins whose manifests name it.",
@@ -16777,6 +16842,13 @@
         },
         "id": {
           "type": "string"
+        },
+        "languages": {
+          "description": "The content languages it serves (plan 8C Task 29): BCP 47 tags in fin-core's canonical\nform, each once, at least one, within each naming analyzer's `appliesTo.languages` when\nthat list is non-empty. Absent: every language its analyzers cover. An analysis in a\nlanguage runs on the models that serve it (`field:models[].languages`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "license": {
           "type": "string"

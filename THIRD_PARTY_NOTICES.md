@@ -1022,7 +1022,11 @@ tag `v1.31.0`, commit `402979ac1bef89dcd55add41eaa7277c407599eb`, released 2026-
 shared library per platform (macOS arm64, Linux x64 and arm64, Windows x64), pinned by archive
 and library SHA-256 in `third_party/onnxruntime.json` and placed by
 `scripts/fetch-onnxruntime.mjs` together with the release's `LICENSE` and
-`ThirdPartyNotices.txt`, which ship beside the library. Analyzer plugins load it by absolute path
+`ThirdPartyNotices.txt`, which ship beside the library. When neither the release nor its forge
+backup can be reached, the same library comes from NuGet's `Microsoft.ML.OnnxRuntime` 1.31.0
+(same SHA-256; never for macOS, whose NuGet build differs, #791, #228); its notices are then
+NuGet's copies, the Windows archive's CRLF files, so Linux gets those instead of the Linux
+archive's LF ones. They are pinned separately, by SHA-256 and size, in `nuget.notices`. Analyzer plugins load it by absolute path
 through the `ort` crate 2.0.0-rc.15 (`ort` and `ort-sys`, MIT OR Apache-2.0, `load-dynamic`, no
 downloaded binaries; plan Decision 12). The library is MIT, "Copyright (c) Microsoft
 Corporation"; its `LICENSE` (the MIT text with that notice) is placed beside it.

@@ -110,6 +110,8 @@ async function cold(job, v) {
     fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
   }
   if (v.sleepMs) await held(v.sleepMs, v.release);
+  // An analyzer's own failure, as it answers it (8C Task 29: a model it was not given).
+  if (v.fail) return { [FAIL]: v.fail };
   for (const c of v.calls ?? []) {
     const r = await call(c.method, c.params ?? {});
     if (r.error !== undefined) return { [FAIL]: r.error };
@@ -165,8 +167,8 @@ async function run(job) {
       return { kind: "data", value };
     }
     case "connect": {
-      // A TCP connection to `port` on loopback (sp8b Task 16): Node's permission model has no
-      // network control, so only the OS sandbox refuses it.
+      // A TCP connection to `port` on loopback (sp8b Task 16): Node 26's permission model refuses
+      // sockets (`ERR_ACCESS_DENIED`), and so does the OS sandbox; under Node 24 it did not.
       const net = await import("node:net");
       return await new Promise((resolve) => {
         const s = net.connect(v.port, "127.0.0.1");

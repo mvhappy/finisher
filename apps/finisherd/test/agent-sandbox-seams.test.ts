@@ -126,7 +126,8 @@ describe("a process's own environment (SpawnOptions.env)", () => {
     const marker = join(tmp, "started");
     const d = deps();
     await within(openSessionSandbox(session("claudeCode"), "claudeCode", d), async (box) => {
-      const tmpDir = box.env.TMPDIR!;
+      // The CLI temporary directory outside server data (#189), not `TMPDIR`.
+      const tmpDir = box.cliTmp!;
       const add = { CLAUDE_CODE_TMPDIR: tmpDir, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" };
       const r = await run(box, printEnv("CLAUDE_CODE_TMPDIR", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "FIN_SESSION", "FIN_PROJECT_DIR", "CLAUDE_CONFIG_DIR"), add);
       expect(r.code, r.stderr).toBe(0);
@@ -212,14 +213,15 @@ describe("a process's own environment (SpawnOptions.env)", () => {
   test("spawn_env_values_checked", async () => {
     const flags = ["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"];
     await within(openSessionSandbox(session("claudeCode"), "claudeCode", deps()), async (box) => {
-      const tmpDir = box.env.TMPDIR!;
-      // Plan 7D Decision 5's values, and a call id as `fin` takes it (`agent/reach.ts`).
+      const tmpDir = box.cliTmp!;
+      // Plan 7D Decision 5's values (as amended 2026-11-29, #189: `TMPDIR` itself is refused), and a call id as `fin` takes it (`agent/reach.ts`).
       const good: Record<string, string> = { CLAUDE_CODE_TMPDIR: tmpDir, ...Object.fromEntries(flags.map((k) => [k, "1"])) };
       const r = await run(box, printEnv(...Object.keys(good)), good);
       expect(r.code, r.stderr).toBe(0);
       expect(lines(r.stdout)).toEqual(good);
       const bad: Array<readonly [string, string]> = [
         ["CLAUDE_CODE_TMPDIR", "/tmp"],
+        ["CLAUDE_CODE_TMPDIR", box.env.TMPDIR!],
         ["CLAUDE_CODE_TMPDIR", join(tmpDir, "x")],
         ["CLAUDE_CODE_TMPDIR", `${tmpDir}/`],
         ["CLAUDE_CODE_TMPDIR", ""],
@@ -268,7 +270,7 @@ describe("a process's own environment (SpawnOptions.env)", () => {
     await within(openHostSandbox("probe", "claudeCode", deps()), async (box) => {
       expect(await refusal(box, ["/bin/true"], { CLAUDE_CODE_TMPDIR: "/tmp" })).toEqual({ code: "SANDBOX_ENV", name: "CLAUDE_CODE_TMPDIR", reason: "a wrong value" });
       expect(await refusal(box, ["/bin/true"], { claude_securestorage_config_dir: "/x" })).toEqual({ code: "SANDBOX_ENV", name: "claude_securestorage_config_dir", reason: "a variable that never passes" });
-      expect((await run(box, printEnv("CLAUDE_CODE_TMPDIR"), { CLAUDE_CODE_TMPDIR: box.env.TMPDIR! })).stdout.trim()).toBe(`CLAUDE_CODE_TMPDIR=${box.env.TMPDIR}`);
+      expect((await run(box, printEnv("CLAUDE_CODE_TMPDIR"), { CLAUDE_CODE_TMPDIR: box.cliTmp! })).stdout.trim()).toBe(`CLAUDE_CODE_TMPDIR=${box.cliTmp}`);
     });
   });
 });

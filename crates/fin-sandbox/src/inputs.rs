@@ -54,6 +54,11 @@ pub struct AgentInput {
     /// `SOPS_AGE_KEY_FILE` from the login shell, read when the session opens). Absolute.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secret_files: Vec<PathBuf>,
+    /// Claude Code's CLI temporary directory (`CLAUDE_CODE_TMPDIR`, #189, judge decision
+    /// 2026-11-29): `<OS temp>/fin-cli-<hash of server data>/<sessionId>`, outside server data, read
+    /// and written by the session; nothing else of its parent. Absolute, never in a denied path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_tmp: Option<PathBuf>,
     /// The base toolchain list plus the harness's own (files and directories, read-only).
     #[serde(default)]
     pub toolchains: Vec<PathBuf>,

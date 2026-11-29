@@ -305,9 +305,9 @@ export interface FamilySpec {
   /**
    * A worker's own error answer (`t: error`) as the family accepts it, when it is read (before
    * the retry policy and `mapError`): the `plugin` family keeps a plugin from answering with the
-   * host's codes (sp8b, `plugin-errors.ts`). Errors the engine makes never pass through it.
+   * host's codes (sp8b, `plugin-errors.ts`), its cold kinds read theirs first (8C Task 29). Errors the engine makes never pass through it.
    */
-  readonly workerError?: (e: JobErrorMsg) => JobErrorMsg;
+  readonly workerError?: (e: JobErrorMsg, job: JobView) => JobErrorMsg;
 }
 
 /** Variables and read grants a family adds to a process at spawn (`FamilySpec.spawnExtras`). */

@@ -114,7 +114,7 @@ async function promptsOf(role: Role, fin: string, project: string): Promise<Arra
     const system = (await env.prepare(s)).system;
     const spec: SessionSpec = { sessionId: SID, projectId: "P1", model: "default", role: role.name, mode: "draft", system, cwd: `${PROJECT}/workspace/${SID}`, env: {}, providerRef: null, tools: role.tools.allow };
     if (harness === "claudeCode") {
-      const p = launchPlan(s, { ...spec, env: { TMPDIR: `${ROOT}/${SID}/tmp` } }, { version: "2.1.321", permissionPath: "stdio", tools: [], models: [], capabilities: [] }, "linux", { binary: "/opt/claude", remainingMoneyMicros: null, planSignIn: true });
+      const p = launchPlan(s, { ...spec, env: { TMPDIR: `${ROOT}/${SID}/tmp` } }, { version: "2.1.321", permissionPath: "stdio", tools: [], models: [], capabilities: [] }, "linux", { binary: "/opt/claude", cliTmp: "/t/fin-cli-ab/S", remainingMoneyMicros: null, planSignIn: true });
       out.push([harness, p.files.find((f) => f.path.endsWith("role.md"))!.body]);
     } else if (harness === "codex") {
       const parent = { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: "/home/u", SHELL: "/bin/zsh" };
