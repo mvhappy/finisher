@@ -31,6 +31,11 @@
 // `$XDG_CONFIG_HOME/sops/age/keys.txt`), the files the session's profile then denies like the
 // sensitive home paths (`LoginEnv.secretFiles`, `AgentInput.secretFiles`; #189); an answer without
 // all of them is a failed read.
+// After them it prints the CLI home variables (`HOME_VARS`: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`;
+// #874, owner decision B): the homes a user's terminal gives Claude Code and Codex, which
+// `agent/cli-home-choice.ts` takes when `finisherd`'s own environment sets neither; kept as the
+// shell printed them (a relative one is refused there, naming the login shell).
+// A person's `agent.providers {fresh: true}` makes the resolver read again (`refresh`).
 // A project's own tool versions (mise's `.mise.toml`, `.nvmrc`, `.tool-versions` in the project
 // folder) do not reach this `PATH`: the shell runs in `finisherd`'s folder, not the project's.
 import { spawn } from "node:child_process";
@@ -85,7 +90,14 @@ export function loginShell(parent: NodeJS.ProcessEnv = process.env, exists: (p: 
 export interface LoginEnv {
   readonly path: string;
   readonly secretFiles: readonly string[];
+  /** The CLI home variables the shell sets (`HOME_VARS`), each only when set and one line. */
+  readonly homes?: Readonly<Partial<Record<HomeVar, string>>>;
 }
+
+/** The CLI home variables the login read prints after `SECRET_VARS` (module docs). */
+export const HOME_VARS = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] as const;
+export type HomeVar = (typeof HOME_VARS)[number];
+
 
 /** Reads the login `PATH` (module docs); `undefined` when it cannot be read. */
 export async function resolveLoginPath(opts: LoginPathOptions = {}): Promise<string | undefined> {
@@ -118,7 +130,7 @@ function askShell(shell: string, flags: readonly string[], parent: NodeJS.Proces
   // builtin `printenv` (tcsh).
   const csh = CSH.has(basename(shell));
   const value = (v: string) => (csh ? `printenv ${v}` : `printf '%s\\n' "\${${v}-}"`);
-  const script = [`printf '%s' '${mark}'`, `printf '%s\\n' "$PATH"`, `printf '%s' '${mark}'`, ...SECRET_VARS.flatMap((v) => [value(v), `printf '%s' '${mark}'`])].join("; ");
+  const script = [`printf '%s' '${mark}'`, `printf '%s\\n' "$PATH"`, `printf '%s' '${mark}'`, ...[...SECRET_VARS, ...HOME_VARS].flatMap((v) => [value(v), `printf '%s' '${mark}'`])].join("; ");
   return new Promise<LoginEnv | undefined>((resolve) => {
     if (signal?.aborted === true) {
       resolve(undefined);
@@ -166,7 +178,7 @@ function askShell(shell: string, flags: readonly string[], parent: NodeJS.Proces
       text += s;
       if (text.length > MAX_OUTPUT) finish(undefined);
       // Every marker seen: the answer is in, whatever the shell still does.
-      else if (text.split(mark).length >= 3 + SECRET_VARS.length) finish(text);
+      else if (text.split(mark).length >= 3 + SECRET_VARS.length + HOME_VARS.length) finish(text);
     });
     child.on("error", () => finish(undefined));
     child.on("close", () => finish(text));
@@ -196,9 +208,21 @@ export function secretFilesOf(env: Readonly<Record<string, string | undefined>>)
  * empty list (fail closed).
  */
 export function parseLoginEnv(out: string, mark: string): LoginEnv | undefined {
-  if (out.split(mark).length < 3 + SECRET_VARS.length) return undefined;
+  if (out.split(mark).length < 3 + SECRET_VARS.length + HOME_VARS.length) return undefined;
   const path = parseLoginPath(out, mark);
-  return path === undefined ? undefined : { path, secretFiles: parseLoginFiles(out, mark) };
+  return path === undefined ? undefined : { path, secretFiles: parseLoginFiles(out, mark), homes: parseLoginHomes(out, mark) };
+}
+
+/** The CLI home variables the marks of `out` hold after the secret ones (`HOME_VARS`): set, one line, no NUL. */
+export function parseLoginHomes(out: string, mark: string): Partial<Record<HomeVar, string>> {
+  const parts = out.split(mark);
+  const homes: Partial<Record<HomeVar, string>> = {};
+  HOME_VARS.forEach((v, k) => {
+    const n = 2 + SECRET_VARS.length + k;
+    const value = parts[n]?.replace(/\r?\n$/, "");
+    if (value !== undefined && value.trim() !== "" && n < parts.length - 1 && !/[\n\r\0]/.test(value)) homes[v] = value;
+  });
+  return homes;
 }
 
 /** The secret files the marks of `out` hold after `PATH`, one per `SECRET_VARS` entry, normalised. */
@@ -262,6 +286,10 @@ export interface LoginPathResolver {
   (): Promise<string | undefined>;
   /** The secret files the answered read named (`SOPS_AGE_KEY_FILE`), none before an answer. */
   secretFiles(): readonly string[];
+  /** The CLI home variables the login shell sets (`HOME_VARS`): awaits the read as a call does; none without an answer. */
+  homes(): Promise<Readonly<Partial<Record<HomeVar, string>>>>;
+  /** Reads again on the next call (a person's `agent.providers {fresh: true}`, #874); the last answer stands meanwhile only for `secretFiles`. */
+  refresh(): void;
   /** `LOGIN_PATH_UNREAD` while the last read failed, `retryInMs` counted down to the next read; none once one answered. */
   warning(): AgentWarning | undefined;
   /** Ends a read in flight (its shells killed) and starts no other: the server stops. */
@@ -297,6 +325,7 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
     return (opts.readEnv ?? resolveLoginEnv)(o);
   };
   let secrets: readonly string[] = [];
+  let homes: Readonly<Partial<Record<HomeVar, string>>> = {};
   const shell = () => loginShell(opts.parent ?? process.env);
   const stop = new AbortController();
   let found: string | undefined;
@@ -311,6 +340,7 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
         if (e !== undefined) {
           found = e.path;
           secrets = e.secretFiles;
+          homes = e.homes ?? {};
           attempts = 0;
           return e.path;
         }
@@ -349,7 +379,14 @@ export function loginPathResolver(opts: LoginPathResolverOptions = {}): LoginPat
       fix: shellFix(sh, opts),
     };
   };
-  return Object.assign(get, { warning, secretFiles: () => secrets, close: () => stop.abort() });
+  const refresh = () => {
+    if (stop.signal.aborted) return;
+    found = undefined;
+    first = undefined;
+    attempts = 0;
+    retryAt = 0;
+  };
+  return Object.assign(get, { warning, secretFiles: () => secrets, homes: async () => ((await get()) === undefined ? {} : homes), refresh, close: () => stop.abort() });
 }
 
 /** The agent runtimes' warning sources, newest last (`agent/wiring.ts`); none by default. */

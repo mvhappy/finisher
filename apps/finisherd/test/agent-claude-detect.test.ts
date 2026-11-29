@@ -853,7 +853,7 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     expect(resolveClaudePath({ pathEnv: "/bad:/good", platform: "linux", isFile, trust })).toBe("/good/claude");
     // Only untrusted ones: refused with the reason, never run.
     const e = thrown(() => resolveClaudePath({ pathEnv: "/bad", platform: "linux", isFile, trust }));
-    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "untrusted", skipped: [{ path: "/bad/claude", reason: "/bad is writable by other users" }] } });
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "untrusted", cause: "/bad is writable by other users", count: 1 } });
     expect(e.message).toContain("/bad is writable");
     // A fallback is checked as well, and a setting is refused (its file can be swapped all the same).
     expect(thrown(() => resolveClaudePath({ pathEnv: "", fallbacks: ["/bad/claude"], platform: "linux", isFile, trust }))).toMatchObject({ details: { reason: "untrusted" } });

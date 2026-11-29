@@ -309,7 +309,7 @@ export function resolveCli(spec: CliSpec, i: CliResolveInput): { path: string; s
     throw finError(
       "PROVIDER_UNAVAILABLE",
       `${spec.product} was found only where Finisher does not run it: ${first.reason}`,
-      { harness: spec.harness, reason: "untrusted", skipped: c.skipped.slice(0, 8) },
+      { harness: spec.harness, reason: "untrusted", cause: first.reason, count: c.skipped.length },
       "make the CLI and its folders writable only by you (or root), or set its path in settings.json",
     );
   }

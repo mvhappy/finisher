@@ -10,9 +10,9 @@
 //   `PROVIDER_PROTOCOL`). **Drift against the pin** (`pin.ts`, the tested version): the same runs;
 //   a newer one runs with the line's `untestedVersion` warning and a session's `notice
 //   {untestedVersion}` once per version per server (`notices.ts`); an older one is
-//   `PROVIDER_VERSION {version, pinned}`, and a newer one whose handshake below (`initialize`, then
-//   `account/read`) fails or does not decode through `rpc.ts` is `PROVIDER_PROTOCOL {version,
-//   pinned, reason: "handshake"}`, both naming the two versions.
+//   `PROVIDER_VERSION {version, pinned, reason: "older"}`, and a newer one whose handshake below
+//   (`initialize`, then `account/read`) fails (exits, times out) or does not decode through `rpc.ts` is
+//   `PROVIDER_VERSION {version, pinned, reason: "handshake"}`, both naming the two versions.
 // - **Signed in**: a short app-server (`initialize`, `initialized`, `account/read`, then stdin
 //   closed) with the launch plan's session-independent `-c` flags and the `--disable`s of a role
 //   without commands in manual mode (`launch.ts` `DETECT_CONFIG`, `DETECT_FEATURES`: Decision 6's
@@ -131,12 +131,12 @@ export function compareCodexVersions(a: string, b: string): number {
 
 /** An older Codex than the tested one (module docs). */
 export const codexTooOld = (version: string, pinned: string) =>
-  finError("PROVIDER_VERSION", `Codex ${version} is older than ${pinned}, the version this Finisher is tested with`, { harness: HARNESS, version, pinned }, `update Codex to ${pinned} or later (\`npm install -g @openai/codex\`)`);
+  finError("PROVIDER_VERSION", `Codex ${version} is older than ${pinned}, the version this Finisher is tested with`, { harness: HARNESS, version, pinned, reason: "older" }, `update Codex to ${pinned} or later (\`npm install -g @openai/codex\`)`);
 
 /** A newer Codex whose handshake failed or did not decode (module docs). */
 export const codexDrifted = (version: string, pinned: string, cause: FinError) =>
   finError(
-    "PROVIDER_PROTOCOL",
+    "PROVIDER_VERSION",
     `Codex ${version} does not answer as ${pinned}, the version this Finisher is tested with, does (${cause.message})`,
     { harness: HARNESS, version, pinned, reason: "handshake" },
     `install Codex ${pinned} (\`npm install -g @openai/codex@${pinned}\`), or a Finisher tested with ${version}`,
@@ -339,7 +339,9 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
       const drift = compareCodexVersions(version, pinned);
       if (drift < 0) return yield* Effect.fail(codexTooOld(version, pinned));
       // A newer Codex is trusted only as far as its handshake decodes (module docs).
-      if (drift > 0 && answer!.problem?.code === "PROVIDER_PROTOCOL") return yield* Effect.fail(codexDrifted(version, pinned, answer!.problem));
+      // A sign-in Finisher refuses (an unsupported account, one naming no e-mail) is an answer, not drift.
+      const failed = answer!.signedIn === null && answer!.problem !== undefined ? answer!.problem : undefined;
+      if (drift > 0 && failed !== undefined) return yield* Effect.fail(codexDrifted(version, pinned, failed));
       return { version, ...answer!, ...(drift > 0 ? { untested: true as const } : {}), ...(fresh ? { fresh } : {}) };
     }),
   );
@@ -530,6 +532,7 @@ export async function codexSigninLines(
 ): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? codexSettings(serverData);
-  const path = o.path ?? (await findCodex({ ...o, platform }, settings));
+  const { settings: _, path: given, ...find } = o;
+  const path = given ?? (await findCodex({ ...find, platform }, settings));
   return codexSigninCommands(verb, { path, platform, enabled: settings.enabled });
 }

@@ -14,6 +14,7 @@ import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, type CodexDetectDeps, c
 import { providerLine } from "../src/agent/console.ts";
 import { DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
+import { codexFallbacks, codexPackageNative, codexSearch, codexSpec, locateCodex } from "../src/agent/codex/locate.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { readAgentSettings } from "../src/agent/settings.ts";
 import { runConsole } from "../src/console/main.ts";
@@ -78,19 +79,10 @@ function installFake(name: string, o: { version?: string; script?: Record<string
   return { bin, observed };
 }
 
-const pinDeps = (bin: string | undefined): PinDeps => ({
-  env: bin === undefined ? {} : { FIN_CODEX_BIN: bin },
-  testHooks: true,
-  devCheckout: false,
-  platform: process.platform,
-  arch: process.arch,
-  resourcesDir: join(tmp, "no-resources"),
-  cacheRoot: join(tmp, "no-cache"),
-  version: PIN,
-  exists: (p) => existsSync(p),
-});
+const pinDeps = (bin: string | undefined): PinDeps => ({ env: bin === undefined ? {} : { FIN_CODEX_BIN: bin }, testHooks: true, version: PIN, exists: (p) => existsSync(p) });
 
-const deps = (bin: string | undefined, over: Partial<CodexDetectDeps> = {}): CodexDetectDeps => ({ sandbox: sandboxDeps(), settings: () => ({ enabled: true }), pin: pinDeps(bin), ...over });
+// No login PATH and no fallback folders, and an empty own PATH: a Codex installed on this machine never answers a test.
+const deps = (bin: string | undefined, over: Partial<CodexDetectDeps> = {}): CodexDetectDeps => ({ sandbox: sandboxDeps(), settings: () => ({ enabled: true }), pin: pinDeps(bin), pathEnv: "", ...over });
 
 async function failure(e: Effect.Effect<unknown, FinError>): Promise<FinError> {
   const exit = await Effect.runPromiseExit(e);
@@ -104,24 +96,82 @@ const received = (observed: string): { method: string; params?: Record<string, u
   (JSON.parse(readFileSync(observed, "utf8")) as { received: { method: string; params?: Record<string, unknown> }[] }[]).flatMap((p) => p.received ?? []);
 
 describe("detection", () => {
-  test("not_bundled_is_unavailable", async () => {
+  test("not_installed_is_unavailable_with_the_install_hint (#874)", async () => {
     const e = await failure(detectCodex(deps(undefined)));
-    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "notBundled" } });
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", message: "Codex is not installed on this server", details: { harness: "codex", reason: "notOnPath" } });
+    expect(e.fix).toContain("npm install -g @openai/codex");
     const info = await Effect.runPromise(codexProviderInfo(deps(undefined)));
-    expect(info).toMatchObject({ harness: "codex", detected: false, enabled: true, problem: { code: "PROVIDER_UNAVAILABLE" } });
+    expect(info).toMatchObject({ harness: "codex", detected: false, enabled: true, problem: { code: "PROVIDER_UNAVAILABLE", fix: expect.stringContaining("install Codex") } });
   });
 
-  test.skipIf(NO_FAKE)("version_must_equal_pin", async () => {
+  test.skipIf(NO_FAKE)("drift_policy: the pin runs quietly, a newer one with a warning, an older one is refused naming both (#874)", async () => {
     expect(parseCodexVersion("codex-cli 0.167.0\n")).toBe("0.167.0");
     const ok = await Effect.runPromise(detectCodex(deps(installFake("ok").bin)));
     expect(ok).toMatchObject({ version: PIN, pinned: PIN });
-    for (const v of ["0.166.0", "0.168.0", "1.167.0"]) {
+    expect(ok.untested).toBeUndefined();
+    expect((await Effect.runPromise(codexProviderInfo(deps(installFake("ok2").bin)))).warnings).toBeUndefined();
+    const [maj, min, pat] = PIN.split(".").map(Number) as [number, number, number];
+    for (const v of [`${maj}.${min + 1}.0`, `${maj}.${min}.${pat + 1}`, `${maj + 1}.0.0`]) {
+      invalidateCodexDetection();
       const bin = installFake(`v${v}`, { version: v }).bin;
+      const d = await Effect.runPromise(detectCodex(deps(bin)));
+      expect(d, v).toMatchObject({ version: v, pinned: PIN, untested: true });
+      const info = await Effect.runPromise(codexProviderInfo(deps(bin)));
+      expect(info, v).toMatchObject({ detected: true, version: v, supported: true, warnings: [{ code: "untestedVersion", message: `untested Codex version ${v}, tested with ${PIN}` }] });
+      expect(info.problem?.code, v).not.toBe("PROVIDER_VERSION");
+    }
+    for (const v of [`${maj}.${min - 1}.0`, ...(pat > 0 ? [`${maj}.${min}.${pat - 1}`] : []), "0.0.1"]) {
+      invalidateCodexDetection();
+      const bin = installFake(`old${v}`, { version: v }).bin;
       const e = await failure(detectCodex(deps(bin)));
-      expect(e, v).toMatchObject({ code: "PROVIDER_VERSION", details: { version: v, pinned: PIN } });
+      expect(e, v).toMatchObject({ code: "PROVIDER_VERSION", details: { version: v, pinned: PIN, reason: "older" } });
+      expect(e.message).toContain(v);
+      expect(e.message).toContain(PIN);
       const info = await Effect.runPromise(codexProviderInfo(deps(bin)));
       expect(info).toMatchObject({ detected: true, version: v, supported: false, problem: { code: "PROVIDER_VERSION" } });
     }
+  });
+
+  test.skipIf(NO_FAKE)("drift_policy: a newer Codex whose handshake fails is refused naming both versions (#874)", async () => {
+    const [maj, min] = PIN.split(".").map(Number) as [number, number];
+    const v = `${maj}.${min + 1}.0`;
+    for (const [name, script, ms] of [["hang", { accountRead: "hang" }, 500], ["crash", { accountRead: "crash" }, undefined]] as const) {
+      invalidateCodexDetection();
+      const fake = installFake(name, { version: v, script });
+      const d = deps(fake.bin, ms === undefined ? {} : { timeoutMs: ms });
+      signIn(d.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
+      const e = await failure(detectCodex(d));
+      expect(e, name).toMatchObject({ code: "PROVIDER_VERSION", details: { harness: "codex", version: v, pinned: PIN, reason: "handshake" } });
+      expect(e.message).toContain(`Codex ${v} does not answer as ${PIN}`);
+      expect(await Effect.runPromise(codexProviderInfo(d))).toMatchObject({ detected: true, version: v, supported: false, problem: { code: "PROVIDER_VERSION" } });
+    }
+    // The pinned version's failed read stays a problem on the line, as before (not a refusal).
+    invalidateCodexDetection();
+    const same = installFake("same-crash", { script: { accountRead: "crash" } });
+    expect(await Effect.runPromise(detectCodex(deps(same.bin)))).toMatchObject({ version: PIN, signedIn: null, problem: { code: "PROVIDER_EXITED" } });
+  });
+
+  test.skipIf(NO_FAKE || WIN)("the_user's_codex_on_the_login_path, in_a_fallback_folder, by_the_setting (#874)", async () => {
+    const fake = installFake("login-bin");
+    const dir = join(fake.bin, "..");
+    // Not on finisherd's own PATH; on the login shell's.
+    const login = await Effect.runPromise(detectCodex(deps(undefined, { search: { loginPath: async () => `${dir}:/usr/bin` } })));
+    expect(login).toMatchObject({ path: join(dir, "codex"), real: realpathSync(fake.bin), version: PIN });
+    invalidateCodexDetection();
+    // No PATH holds it: a fallback folder's.
+    expect(codexFallbacks("linux", "/h", {})).toEqual(["/h/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/h/.npm-global/bin/codex"]);
+    expect(codexFallbacks("linux", "/h", { NPM_CONFIG_PREFIX: "/p" }).at(-1)).toBe("/p/bin/codex");
+    expect(codexFallbacks("win32", "C:\\Users\\u", { APPDATA: "C:\\Users\\u\\AppData\\Roaming" })).toEqual(["C:\\Users\\u\\AppData\\Roaming\\npm\\codex.exe", "C:\\Users\\u\\.local\\bin\\codex.exe"]);
+    const local = installFake(join(".local", "bin"));
+    const fallback = await Effect.runPromise(detectCodex(deps(undefined, { search: codexSearch("linux", { home: tmp, env: {} }) })));
+    expect(fallback).toMatchObject({ path: local.bin, version: PIN });
+    invalidateCodexDetection();
+    // `agents.codex.path`, absolute or `~/`.
+    const set = await Effect.runPromise(detectCodex(deps(undefined, { settings: () => ({ enabled: true, path: fake.bin }) })));
+    expect(set.path).toBe(fake.bin);
+    expect(await failure(detectCodex(deps(undefined, { settings: () => ({ enabled: true, path: "bin/codex" }) })))).toMatchObject({ details: { reason: "relativePath" } });
+    // FIN_CODEX_BIN (test-hooks) still wins over the search.
+    expect((await Effect.runPromise(detectCodex(deps(fake.bin, { search: { loginPath: async () => "/nowhere" } })))).path).toBe(fake.bin);
   });
 
   test.skipIf(NO_FAKE)("garbled_version_is_protocol", async () => {
@@ -393,7 +443,7 @@ describe("signin", () => {
     const path = join(dir, WIN ? "codex.exe" : "codex");
     const marker = join(tmp, "ran");
     writeFileSync(path, WIN ? "" : `#!/bin/sh\necho "$@" >> '${marker}'\n`, { mode: 0o755 });
-    process.env.FIN_RESOURCES_DIR = join(tmp, "it's res");
+    writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { codex: { path } } }));
     const lines: string[] = [];
     const errs: string[] = [];
     const output = { out: (s: string) => void lines.push(s), err: (s: string) => void errs.push(s) };
@@ -423,17 +473,15 @@ describe("signin", () => {
     for (const name of [hostname(), userInfo().username]) if (name.length > 2) expect(rest, name).not.toContain(name);
   });
 
-  test("signin_refused_when_not_bundled", () => {
+  test("signin_refused_when_not_installed", async () => {
     const data = join(tmp, "data2");
     mkdirSync(data, { mode: 0o700 });
-    // A pin that points at nothing: no test override, no resources, no dev cache.
-    let e: FinError | undefined;
-    try {
-      codexSigninLines(data, "login", { pin: pinDeps(undefined), settings: { enabled: true } });
-    } catch (x) {
-      e = x as FinError;
-    }
-    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "notBundled" } });
+    // No test override and nothing on PATH or in the fallback folders.
+    const e = await codexSigninLines(data, "login", { pin: pinDeps(undefined), settings: { enabled: true }, pathEnv: "", search: {} }).then(
+      () => undefined,
+      (x: unknown) => x as FinError,
+    );
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "notOnPath" } });
     expect(existsSync(join(data, "providers"))).toBe(false);
   });
 
@@ -474,5 +522,34 @@ describe("signin", () => {
     const logout = codexSigninCommands("logout", { path: "C:\\Users\\O\u2019Neil\\codex.exe", platform: "win32" });
     expect(logout).toContain("& 'C:\\Users\\O\u2019\u2019Neil\\codex.exe' logout");
     expect(logout.join("\n")).not.toMatch(/New-Item|CODEX_HOME =|cli_auth_credentials_store/);
+  });
+});
+
+describe("where the user's Codex is (#874)", () => {
+  const set = (...f: string[]) => (p: string) => f.includes(p);
+  test("an_npm_launcher_maps_to_its_platform_package's_native_binary", async () => {
+    const spec = codexSpec("x64");
+    const pkg = "/g/lib/node_modules/@openai/codex";
+    const native = "/g/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex";
+    const realpath = (p: string) => (p === "/g/bin/codex" ? `${pkg}/bin/codex.js` : p);
+    const found = await locateCodex({ ownPath: "/g/bin", platform: "linux", isFile: set("/g/bin/codex", native), realpath }, spec);
+    expect(found).toBe(native);
+    // Nested under the package (an older npm) or its own `vendor/`.
+    const nested = `${pkg}/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex`;
+    expect(codexPackageNative(pkg, "linux", "x64", set(nested))).toBe(nested);
+    // A launcher whose package holds no native build is passed over for a later native one.
+    expect(await locateCodex({ ownPath: "/g/bin:/n", platform: "linux", isFile: set("/g/bin/codex", "/n/codex"), realpath }, spec)).toBe("/n/codex");
+    await expect(locateCodex({ ownPath: "/g/bin", platform: "linux", isFile: set("/g/bin/codex"), realpath }, spec)).rejects.toMatchObject({ details: { reason: "npmShim" } });
+  });
+
+  test("windows_npm_shim_maps_to_codex.exe_and_.exe_comes_first", async () => {
+    const spec = codexSpec("x64");
+    const npm = "C:\\Users\\u\\AppData\\Roaming\\npm";
+    const exe = `${npm}\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
+    expect(await locateCodex({ ownPath: npm, platform: "win32", isFile: set(`${npm}\\codex.cmd`, `${npm}\\codex.ps1`, exe) }, spec)).toBe(exe);
+    expect(await locateCodex({ ownPath: "C:\\a", platform: "win32", isFile: set("C:\\a\\codex.com", "C:\\a\\codex.exe") }, spec)).toBe("C:\\a\\codex.exe");
+    // The fallback `%APPDATA%\npm` is searched the same way.
+    const search = codexSearch("win32", { home: "C:\\Users\\u", env: { APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, registry: async () => undefined });
+    expect(await locateCodex({ ownPath: "", platform: "win32", isFile: set(`${npm}\\codex.cmd`, exe), search }, spec)).toBe(exe);
   });
 });
