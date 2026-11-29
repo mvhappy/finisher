@@ -6,10 +6,11 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
 `tests/ingest_staging.rs`, the `packages/fin-node` wrapper and its `.d.ts`.
 
 ## Status
-- Started: worktree from `sp4c-edit-breadth`; failing tests next.
+- Built (ee28b0ab3): 14 native tests (plan 13 + `short_first_chunk_sniffed_at_end`) pass; clippy, fmt clean.
+- Departures (in the commit): `ingestResume`/`ingestDiscard` take `dir` (and `bytes`); hasher clone, not re-read.
 
 ## Next step
-- Write the plan's 13 failing tests, then the implementation.
+- Package tests (`packages/fin-node`), `pnpm regen` x2, gates --fast, merge integration, land-check.
 
 ## Blockers/questions
 - None.
