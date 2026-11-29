@@ -9,11 +9,11 @@ export const CUSTOMISE_KEYS_VERSION = 1;
 export const KEY_NAME_PATTERN = new RegExp("^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9:-]*)+$");
 
 /** Any capability of `defaults.provider.<capability>` (the closed list `CAPABILITY_PATTERNS`). */
-export const CAPABILITY_PATTERN = new RegExp("^(?:transcribe:[a-z]{2,3}|matte|generate:(image|video|voice|music|sfx|dubbing))$");
+export const CAPABILITY_PATTERN = new RegExp("^(?:transcribe:[a-z]{2,8}|matte|generate:(image|video|voice|music|sfx|dubbing))$");
 
 /** The closed capability list, each as its spec spelling and its pattern. */
 export const CAPABILITY_PATTERNS: ReadonlyArray<CapabilityPattern> = [
-  {"pattern":"transcribe:<bcp47 primary>","regex":"^transcribe:[a-z]{2,3}$"},
+  {"pattern":"transcribe:<bcp47 primary>","regex":"^transcribe:[a-z]{2,8}$"},
   {"pattern":"matte","regex":"^matte$"},
   {"pattern":"generate:<modality>","regex":"^generate:(image|video|voice|music|sfx|dubbing)$"},
 ];

@@ -31380,7 +31380,7 @@
     "capabilities": [
       {
         "pattern": "transcribe:<bcp47 primary>",
-        "regex": "^transcribe:[a-z]{2,3}$"
+        "regex": "^transcribe:[a-z]{2,8}$"
       },
       {
         "pattern": "matte",

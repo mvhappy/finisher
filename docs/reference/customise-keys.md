@@ -22,7 +22,9 @@ aliases; guarded keys and aliases are watched for edits made outside `customise.
 | `ui.theme` | ref `theme` | V | yes | no | no | unset | 8K / sub-project 9 |
 
 A `ref` value is a qualified id (`@publisher/pack:name`) or a kernel or bundled bare name; no type
-admits a path. For a `generate:<modality>` capability the provider value is `{provider, model}`.
+admits a path; a built-in caption style is spelled `preset:<name>`. An alias target is a qualified
+id (or `preset:<name>` for a caption style), never a bare name. For a `generate:<modality>`
+capability the provider value is `{provider, model}`.
 
 ## Alias kinds
 
@@ -47,7 +49,7 @@ admits a path. For a `generate:<modality>` capability the provider value is `{pr
 
 | Capability | Pattern |
 |---|---|
-| `transcribe:<bcp47 primary>` | `^transcribe:[a-z]{2,3}$` |
+| `transcribe:<bcp47 primary>` | `^transcribe:[a-z]{2,8}$` |
 | `matte` | `^matte$` |
 | `generate:<modality>` | `^generate:(image\|video\|voice\|music\|sfx\|dubbing)$` |
 
