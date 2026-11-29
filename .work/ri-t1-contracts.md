@@ -13,13 +13,14 @@ schemas and RULES, protocol constants, fin-errors `ingest` codes, scope `project
 - [ ] T5-T8 Batch B (#956-#959); T9-T11 Batch C (#960-#962); T12 Batch D (#963)
 
 ## Status
-- Task 1 implemented; full gates 60/60. Codex review: FIX (device-only rule, hide ingest caps, record tagged begin answer in plan, tmp fixture path, placed-result checks). Fix child on worker1 (thread mcp:launch:8625068d…).
+- Review fixes in: `only: "pairedDevices"` on all five rules; `UNBUILT_RPCS` kept out of `server.hello` capabilities (Task 5 deletes it); placed result checked (project `sources/`, absolute path, `fp2:`); tmp fixture path; plan names the tagged begin answer.
 
 ## Next step
-- Coordinator: review; decide the open points in the report (device-only rule, stub handlers vs capabilities); land with `--task 952`.
+- Re-review, then `land submit --lane l3 --task 952`.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- cargo test -p fin-errors 24 pass, clippy -D warnings clean; vitest contracts + finisherd ingest/device-roots/remote-listener green; finisherd tsc clean; lite node gates; then `node scripts/gates.mjs` 60/60 (cargo-deny yanked check offline only).
+- `pnpm regen` twice: no change. vitest contracts ingest/principal-is/scopes/output-conventions 48 pass; finisherd test/ingest (rules, settings), handlers-assembly pass; chain 44/45: `mayCall_agrees_with_the_chain` hits its 5 s timeout with other files in parallel on this loaded host, passes alone (3.8-4.1 s; base 3.6-3.9 s).
+- tsc finisherd and contracts clean. `node scripts/gates.mjs --fast` 58/60: `check-native-deps` and the fin-node/fin-media clippy step need the codec submodules, not in this worktree (no Rust or native change).
