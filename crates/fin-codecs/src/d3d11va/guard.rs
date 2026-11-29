@@ -122,7 +122,7 @@ impl StagedLayout {
         height: u32,
         pitch: usize,
     ) -> Result<StagedLayout, CoreError> {
-        if width % 2 != 0 || height % 2 != 0 {
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(failed(
                 "an NV12/P010 texture has an even size",
                 json!({ "width": width, "height": height }),
