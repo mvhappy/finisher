@@ -310,6 +310,7 @@ mod unix {
             library_roots: vec![],
             session_dir: t.p("data/agents/s1"),
             cli_home: home.iter().map(|r| t.p(r)).collect(),
+            secret_files: vec![],
             toolchains: toolchains(),
             server_data: t.p("data"),
             home: t.p("home"),

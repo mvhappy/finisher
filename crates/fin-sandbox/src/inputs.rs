@@ -50,6 +50,10 @@ pub struct AgentInput {
     /// `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cli_home: Vec<PathBuf>,
+    /// Secret files the user's environment names, denied like the sensitive home paths (#189:
+    /// `SOPS_AGE_KEY_FILE` from the login shell, read when the session opens). Absolute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_files: Vec<PathBuf>,
     /// The base toolchain list plus the harness's own (files and directories, read-only).
     #[serde(default)]
     pub toolchains: Vec<PathBuf>,

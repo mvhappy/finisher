@@ -22,8 +22,7 @@ import type { LedgerStore } from "./ledger.ts";
 import { sweepSession } from "./provider-pid.ts";
 import { initialState, next, type SessionEffect, type SessionEvent, type SessionState } from "./session.ts";
 import type { Appended, ApprovalRow, NewApproval, NewNode, NewSession, NodeRow, OutboxEffect, OutboxItem, Recovery, RunRow, RunStart, SessionQuery, SessionRow } from "./store-rows.ts";
-import { type Applied, addUsage, approvalExpired, invalid, outboxOf, SYNTHETIC_RESULT, STORE_SQL, sessionNotFound, stateOf } from "./store-rows.ts";
-import { sessionInsertArgs, sessionListQuery, toApproval, toNode, toRun, toSession, ZERO_USAGE } from "./store-rows.ts";
+import { type Applied, addUsage, approvalExpired, invalid, outboxOf, SYNTHETIC_RESULT, STORE_SQL, sessionInsertArgs, sessionListQuery, sessionNotFound, stateOf, toApproval, toNode, toRun, toSession, ZERO_USAGE } from "./store-rows.ts";
 import { outboxItems, purgeTxRows, removeSessionRows } from "./store-ledger.ts";
 import { SessionNotes } from "./notes.ts";
 import { Placements } from "./workspace/placements.ts";
@@ -32,11 +31,11 @@ import { ReadCursors } from "./read-cursors.ts";
 import { SessionTxOutcomes } from "./store-outcomes.ts";
 import { SessionRollbacks } from "./store-rollback.ts";
 import { SessionProviderTurns } from "./store-provider-turns.ts";
-import { DbLedger, type SessionBranchState, SessionReviews, type SessionTx, SessionStates, SessionTree, SessionTxs, type TxOutcome } from "./store-tables.ts";
+import { DbLedger, type SessionBranchState, SessionReviews, SessionRoleRecords, type SessionTx, SessionStates, SessionTree, SessionTxs, type TxOutcome } from "./store-tables.ts";
 import { storedForm, ToolCallSource } from "./tool-call.ts";
 export type { Appended, Applied, NewApproval, NewNode, NewSession, OutboxEffect, OutboxItem, Recovery, RunStart, SessionQuery } from "./store-rows.ts";
 export type { SessionBranchState, SessionTx, SessionTryRow, TxOutcome } from "./store-tables.ts";
-registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 22, minReaderVersion: 15 });
+registerChain("agent", [...AGENT_MIGRATIONS], { formatVersion: 23, minReaderVersion: 22 });
 
 const DAY_MS = 86_400_000;
 /** `agents.retentionDays` default (Decision 4). */
@@ -61,6 +60,7 @@ export class AgentStore {
   readonly tree: SessionTree; // parents, children, live counts (7B Task 6)
   readonly rollbacks: SessionRollbacks; // rolled-back runs' nodes (7B Task 8)
   readonly providerTurns: SessionProviderTurns; // the run → provider turn map, for Codex's rollback (7E Task 13)
+  readonly roleRecords: SessionRoleRecords; // each session's role id, hash and critic flag (agent 0022, 8J Task 5)
   readonly reviews: SessionReviews; // the review items each session asked for (7B Task 11)
   readonly notes: SessionNotes; // `fin note`'s nodes (7G Task 7)
   readonly placements: Placements; // `asset.probe {place}`'s copies (7G Task 10)
@@ -80,7 +80,7 @@ export class AgentStore {
     this.#ledger = new DbLedger(control);
     this.outcomes = new SessionTxOutcomes(control);
     this.tree = new SessionTree(control);
-    [this.rollbacks, this.providerTurns] = [new SessionRollbacks(control), new SessionProviderTurns(control)];
+    [this.rollbacks, this.providerTurns, this.roleRecords] = [new SessionRollbacks(control), new SessionProviderTurns(control), new SessionRoleRecords(control)];
     this.reviews = new SessionReviews(control);
     this.notes = new SessionNotes(control);
     [this.placements, this.tombstones] = [new Placements(control), new Tombstones(control)];

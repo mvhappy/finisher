@@ -43,6 +43,15 @@ export const PluginCommandsSuccess = kept(G.PluginCommandListSchema);
 export const PluginCommandRunSuccess = Schema.Unknown;
 /** `plugin.plan` (`InstallPlan`): untyped, pinned (`plugin`, `source`, `diff`'s `from`/`to`/`removed`, `licence` clash with other outputs' keys, its warnings are no warning shape; #740 review B2). */
 export const PluginPlanSuccess = Schema.Unknown;
-/** `models.watch`'s element: fin-plugin-api's `ModelEvent`, without `verified` (the server's own). */
+/**
+ * `models.watch`'s element, tagged by `event` (#848): `"state"`, fin-plugin-api's `ModelEvent`
+ * without `verified` (the server's own), or `"choice"`, a `ModelChoiceEvent` (8C Task 29: a
+ * choice made or taken back, from any client). The tag is the wire's; the Rust types have none.
+ */
 const { verified: _verified, ...modelEvent } = G.ModelEventSchema.fields;
-export const ModelEventWire = kept(Schema.Struct(modelEvent));
+export const ModelEventWire = kept(
+  Schema.Union([
+    Schema.Struct({ event: Schema.Literal("state"), ...modelEvent }),
+    Schema.Struct({ event: Schema.Literal("choice"), ...G.ModelChoiceEventSchema.fields }),
+  ]),
+);

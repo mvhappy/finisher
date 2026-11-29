@@ -19,7 +19,7 @@
 //   P5, `portable-roots.ts`): the digest of the root's mapping it was given under; one bound to
 //   another mapping lifts nothing, and a trust adopting the line again replaces it (`adopt`).
 //   A record of an allow remembered from a call into a plugin that can send data out keeps
-//   `egressBinding` (agent 0022, 8J Task 4 review): the plugin and the egress it was approved for;
+//   `egressBinding` (agent 0023, 8J Task 4 review): the plugin and the egress it was approved for;
 //   it lifts that plugin's egress ask only while the plugin reaches no more (`rules.ts`).
 // - **Declined adoptions** (`agent_adoption_declined`, agent 0018): an adopted allow a person took
 //   back on this server only (`decline`); no trust adopts that id with that command again while
@@ -71,7 +71,7 @@ export interface RememberedRule {
   readonly adoptedBy?: string;
   /** A root allow's binding (agent 0020, #687 P5): the root's mapping it was given under. */
   readonly rootBinding?: string;
-  /** The plugin egress it was approved for (agent 0022, 8J Task 4 review; `rules.ts` `EgressBinding`). */
+  /** The plugin egress it was approved for (agent 0023, 8J Task 4 review; `rules.ts` `EgressBinding`). */
   readonly egressBinding?: EgressBinding;
   readonly command: string;
   readonly approvalId: string;

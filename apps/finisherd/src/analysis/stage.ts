@@ -1,14 +1,18 @@
 // The library stage per analyzer (plan 8C Task 18, Decision 21): an analyzer contribution with
 // `stage: {library: true, default?, dependsOn?}` is one 5D stage, registered only while the
-// analyzer's plugin is enabled and its models are `ready` (a missing model never marks a file
+// analyzer's plugin is enabled and the models of at least one of its languages are chosen and
+// `ready` (8C Task 29, `model-choice.ts` `stageSelection`; a missing model never marks a file
 // `skipped`, which `prioritize` reads as lost for good), and unregistered when the plugin goes
 // (disabled, revoked, crash-looped, removed) or a model turns `failed`. Its rows stay; registering
 // it again, at any version, resumes them.
 // - **Name** `analyze:<scope>.<name>:<analyzer>` (a plugin id `@scope/name` in 5D's stage-name
 //   grammar), else `analyze:` and 16 hex digits of BLAKE3 over `<plugin>:<analyzer>` when longer.
-// - **Version**: 16 hex digits of BLAKE3 over the canonical `{spec, feed, runtime}`: the recipe's
-//   spec with the resolved default params, the `pcm16m` feed's recipe and versions (not the
-//   decoder class: a file's own), and the runtime class; any change re-queues the stage.
+// - **Version**: 16 hex digits of BLAKE3 over the canonical `{spec, feed, runtime, language?}`:
+//   the recipe's spec with the resolved default params and the chosen subset's models, the
+//   `pcm16m` feed's recipe and versions (not the decoder class: a file's own), the runtime class
+//   and the language it forces when one alone is chosen; any change re-queues the stage.
+// - **The chosen subset** (Task 29): one language's models chosen and ready forces that language
+//   in every file's recipe; two or more detect on their union.
 // - **Jobs**: `plugin.analyze`, one file each, one in flight per library, `background`, deduped
 //   by artifact id. The pump submits them as `system`; `job` gives the plugin (`via`) and rights
 //   `system` ∩ the plugin's grants with that library's reach alone (`libraryOnlyRights`: no
@@ -20,15 +24,14 @@
 //   `inputsGone` names `pcm16m`, so the pump sets that row `stale` and the feed is made again,
 //   while the stage goes on with other files.
 // - **Done** when an artifact of the file's recipe exists (`isDone`): no job.
-// - **Models**: a stage whose analyzer lists a language (`appliesTo.languages` absent or
-//   non-empty) fetches its analyzer's models in the background (`need`; `autoFetch` off: nothing)
-//   when an attached library runs it (`runsStage`: a default one, or one the library names): at
-//   start, when a library is attached, when its plugin is enabled, and on the periodic sync (so
-//   `autoFetch` switched on is seen). Every model the
-//   analyzer names: the job needs them all, and no manifest field ties a model to a language
-//   (owner decision 2026-11-27, open: per-language subsets).
-// - **The model set**: the plugin's models are registered as every analyzer of it names them,
-//   staged or not (as `run-wiring.ts` does: registering replaces the plugin's set).
+// - **Models**: nothing is fetched until a person chooses it (Task 29, replacing Task 18's fetch
+//   of every model). A stage whose analyzer lists a language (`appliesTo.languages` absent or
+//   non-empty) asks for its **chosen** models that are not ready (one a fetch failed for, or
+//   removed) in the background (`need`; `autoFetch` off: nothing) when an attached library runs
+//   it (`runsStage`): at start, when a library is attached, when its plugin is enabled, on a
+//   choice, and on the periodic sync (so `autoFetch` switched on is seen).
+// - **The model set**: every enabled plugin's models are registered as all its analyzers name
+//   them, staged or not (registering replaces the plugin's set), so the picker lists them.
 // - **A stage refused** by `registerStage` (a cycle, too many dependencies) is logged once per
 //   version and left out; the others register.
 // - **The `transcripts` catalog extension** (`catalog-ext.ts`), registered here: a transcript
@@ -53,6 +56,7 @@ import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, transcriptSpans } from "./ca
 import { dropTranscripts, recoverTranscripts, writeTranscript } from "./catalog-write.ts";
 import { type AnalyzerRow, analyzersFor } from "./choose.ts";
 import type { OrtRuntime } from "./ort.ts";
+import { stageSelection } from "./model-choice.ts";
 import { resolveAnalyzerParams } from "./params.ts";
 import { analyzeRunOf, feedOf, recipeOf, runtimeClassOf } from "./recipe.ts";
 
@@ -72,6 +76,10 @@ export interface StageModels {
   need(plugin: string, ids: ReadonlyArray<string>): Effect.Effect<unknown, FinError>;
   onFailed(f: (sha256: string) => void): () => void;
   watch(f: (e: ModelWatchEvent) => void): () => void;
+  /** The choice (Task 29). */
+  isChosen(plugin: string, sha256: string): boolean;
+  isReady(sha256: string): boolean;
+  onChosen(f: (plugin: string, sha256: string, chosen: boolean) => void): () => void;
 }
 
 export interface AnalysisStageDeps {
@@ -121,15 +129,15 @@ function canonical(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** The stage version of `row` (module docs), or why it has none here (no runtime, bad defaults). */
-export function stageVersionOf(row: AnalyzerRow, ort: () => OrtRuntime | FinError): Effect.Effect<string, FinError> {
+/** The stage version of `row` (its chosen subset) forcing `language` (module docs), or why it has none here (no runtime, bad defaults). */
+export function stageVersionOf(row: AnalyzerRow, ort: () => OrtRuntime | FinError, language?: string): Effect.Effect<string, FinError> {
   return Effect.gen(function* () {
     const params = yield* resolveAnalyzerParams(row, undefined);
     const runtime = runtimeClassOf(row, ort);
     if (!("ort" in runtime)) return yield* Effect.fail(runtime);
     const { decoderClass: _perFile, ...feed } = feedOf("");
     const spec = { analyzer: row.id, analyzerVersion: row.contribution.version, models: row.models.map((m) => m.sha256).sort(), params };
-    return blake3Hex(Buffer.from(canonical({ spec, feed, runtime }))).slice(0, 16);
+    return blake3Hex(Buffer.from(canonical({ spec, feed, runtime, language }))).slice(0, 16);
   });
 }
 
@@ -170,7 +178,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
     await Effect.runPromise(d.libraries.unregisterStage(name));
   };
 
-  const specOf = (row: AnalyzerRow, name: string, version: string): Live => {
+  const specOf = (row: AnalyzerRow, name: string, version: string, language: string | undefined): Live => {
     const runOf = async (fp: string) => {
       const entry = pcm16mEntryFor(await d.entriesFor(fp));
       if (entry === undefined) return undefined;
@@ -179,7 +187,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
           const params = yield* resolveAnalyzerParams(row, undefined);
           const runtime = runtimeClassOf(row, d.ort);
           if (!("ort" in runtime)) return yield* Effect.fail(runtime);
-          const made = yield* recipeOf({ row, params, fingerprint: fp, feed: feedOf(entry.decoderClass), runtime });
+          const made = yield* recipeOf({ row, params, fingerprint: fp, language, feed: feedOf(entry.decoderClass), runtime });
           const frames = entry.files.reduce((n, f) => n + f.bytes, 0) / 4;
           return { artifact: made.artifact, params: analyzeRunOf(row, made, Math.ceil((frames * 1000) / 16_000)) };
         }),
@@ -223,12 +231,14 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
     return { spec, row, key: JSON.stringify([version, row.plugin.version, row.grants]), runOf };
   };
 
-  /** Asks for `row`'s models when an attached library runs its stage (module docs). */
+  /** Asks for `row`'s chosen models that are not ready when an attached library runs its stage (module docs). */
   const fetchFor = async (row: AnalyzerRow, name: string, m: StageModels): Promise<void> => {
     if (asked.has(name) || !listsLanguage(row)) return;
     const spec = { name, default: row.contribution.stage?.default === true };
     if (!d.libraries.list().some((l) => runsStage(l, spec))) return;
-    const got = await Effect.runPromise(Effect.result(m.need(row.plugin.id, row.models.map((x) => x.id))));
+    const ids = row.models.filter((x) => m.isChosen(row.plugin.id, x.sha256) && !m.isReady(x.sha256)).map((x) => x.id);
+    if (ids.length === 0) return;
+    const got = await Effect.runPromise(Effect.result(m.need(row.plugin.id, ids)));
     // `autoFetch` off (`MODEL_MISSING`): asked again on a later sync, so switching it on is seen.
     if (got._tag === "Success") asked.add(name);
   };
@@ -246,37 +256,58 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
     // A plugin gone (or never there) is a fetch trigger once it is back.
     for (const name of [...asked]) if (!wanted.has(name)) asked.delete(name);
     for (const name of [...refused.keys()]) if (!wanted.has(name)) refused.delete(name);
-    const m = rows.some((r) => r.models.length > 0) ? d.models() : undefined;
-    for (const [name, row] of wanted) {
-      if (row.models.length > 0) {
+    const m = all.some((r) => r.models.length > 0) ? d.models() : undefined;
+    // Every enabled plugin's models, as all its analyzers name them, staged or not (registering
+    // replaces its set): the picker lists them. A set the store refuses waits; the others go on.
+    const badSets = new Map<string, unknown>();
+    for (const plugin of new Set(all.filter((r) => r.models.length > 0).map((r) => r.plugin.id))) {
+      const of = all.filter((r) => r.plugin.id === plugin);
+      const refs = new Map(of.flatMap((r) => r.models.map((x) => [x.sha256, x] as const)));
+      try {
+        m?.register(plugin, of[0]!.plugin.source, [...refs.values()]);
+      } catch (e) {
+        badSets.set(plugin, [e, `models:${of[0]!.plugin.version}:${[...refs.keys()].sort().join(",")}`]);
+      }
+    }
+    for (const [name, full] of wanted) {
+      let row = full;
+      let language: string | undefined;
+      // No language passed the analyzer's gate yet (Decision 24): no stage, whatever is chosen (review B1).
+      if (!listsLanguage(full)) {
+        await unregister(name);
+        continue;
+      }
+      if (full.models.length > 0) {
         if (m === undefined) {
           await unregister(name);
           continue;
         }
-        // The plugin's models, as every analyzer of it names them, staged or not (registering replaces its set).
-        const refs = new Map(all.filter((r) => r.plugin.id === row.plugin.id).flatMap((r) => r.models.map((x) => [x.sha256, x] as const)));
-        try {
-          m.register(row.plugin.id, row.plugin.source, [...refs.values()]);
-        } catch (e) {
+        const bad = badSets.get(full.plugin.id) as [unknown, string] | undefined;
+        if (bad !== undefined) {
           // A model ref the store refuses (`ModelStore.specOf`): this stage waits, the others go on.
           await unregister(name);
-          refuse(name, `models:${row.plugin.version}:${[...refs.keys()].sort().join(",")}`, e);
+          refuse(name, bad[1], bad[0]);
           continue;
         }
-        const ready = new Set(m.list().filter((i) => i.state === "ready").map((i) => i.sha256));
-        if (!row.models.every((x) => ready.has(x.sha256))) {
+        // The chosen subset of a language chosen and ready (Task 29); none: no stage yet.
+        const picked = stageSelection(full, { chosen: (p, sha) => m.isChosen(p, sha), ready: (sha) => m.isReady(sha) });
+        if (picked === undefined) {
           await unregister(name);
-          await fetchFor(row, name, m);
+          await fetchFor(full, name, m);
           continue;
         }
+        row = picked.row;
+        language = picked.language;
+        // Another chosen language still downloading (or failed) is asked for too.
+        await fetchFor(full, name, m);
       }
-      const version = await Effect.runPromise(Effect.result(stageVersionOf(row, d.ort)));
+      const version = await Effect.runPromise(Effect.result(stageVersionOf(row, d.ort, language)));
       if (version._tag === "Failure") {
         log(`finisherd: analysis: stage ${name} is not registered: ${version.failure.code}`);
         await unregister(name);
         continue;
       }
-      const next = specOf(row, name, version.success);
+      const next = specOf(row, name, version.success, language);
       if (live.get(name)?.key === next.key || refused.get(name) === next.key) continue;
       await unregister(name);
       try {
@@ -378,10 +409,18 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
       // The model manager is watched once it is open (a server whose analyzers name none never opens it).
       const watchModels = () => {
         if (modelsWatched || closed) return;
-        const m = analyzers().some((r) => r.contribution.stage?.library === true && r.models.length > 0) ? d.models() : undefined;
+        const m = analyzers().some((r) => r.models.length > 0) ? d.models() : undefined;
         if (m === undefined) return;
         modelsWatched = true;
-        subs.push(m.watch((e) => void (e.state === "ready" && sync())), m.onFailed(() => void sync()));
+        subs.push(
+          m.watch((e) => void ("state" in e && e.state === "ready" && sync())),
+          m.onFailed(() => void sync()),
+          // A choice made or taken back: the stage's subset moves, a new chosen model is asked for.
+          m.onChosen(() => {
+            asked.clear();
+            void sync();
+          }),
+        );
       };
       watchModels();
       subs.push(d.plugins.onChange(watchModels));

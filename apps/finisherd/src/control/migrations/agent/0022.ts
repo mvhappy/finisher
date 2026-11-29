@@ -1,20 +1,25 @@
-// agent 0022 (8J Task 4 review, finding 5; plugins-first-class §6.3 M5). Frozen once merged: never
-// edit, add 0023.
-// `agent_remembered.egressBinding`: for a record of an allow remembered from a card of
-// `default.plugin-egress` (or any card of a call into a plugin that can send data out), the
-// plugin and the egress it was approved for, JSON `{plugin, tokens}` (`egress-authorization.ts`
-// `egressTokens`: `net:<origin>`, `secrets:<name>`). Such a record lifts a `where.pluginHolds` ask
-// only for that plugin while its grants reach no more than those tokens (`rules.ts`
-// `egressCovered`): an update that adds `net`, an origin or a secret asks again, as Task 2 resets
-// the "agents may call this plugin unasked" tick. Null for every other record, which lifts no
-// such ask. Additive and nullable, so `minReaderVersion` stays 15 on purpose (as 0020): an older
-// server has no egress rule to lift.
+// agent 0022 (8J Task 5; plugins-first-class §3.2, §4.1). Frozen once merged: never edit, add
+// 0023. The columns are additive, but `minReaderVersion` is 22 from this step (`store.ts`): an
+// older server (formatVersion 15–21) would start sessions without them, and recognise a critic
+// by its name, so it refuses a v22 database (`CONTROL_DB_TOO_NEW`) rather than fail open.
+//
+// - `sessions.roleId`: the role's qualified id (`@publisher/name:<local>`), `roleSha256`: the
+//   SHA-256 of its definition's RFC 8785 canonical JSON as the session started with it, and
+//   `roleCritic`: whether that definition declared `critic: true` (1 or 0). The `auto` merge
+//   gate compares the person's recorded `{id, sha256}` with these, never with the role as loaded
+//   now; `role` keeps the local name (branch names, the session author).
+// - A row from before this migration has all three NULL: such a session is never a critic (it
+//   has no hash a record could match), and no `autoMerge.roles` entry admits it.
 import type { DatabaseSync } from "node:sqlite";
 import type { Migration } from "../../migrations.ts";
 
 export const agent0022: Migration = {
   n: 22,
   up: (db: DatabaseSync) => {
-    db.exec("ALTER TABLE agent_remembered ADD COLUMN egressBinding TEXT;");
+    db.exec(`
+      ALTER TABLE sessions ADD COLUMN roleId TEXT;
+      ALTER TABLE sessions ADD COLUMN roleSha256 TEXT;
+      ALTER TABLE sessions ADD COLUMN roleCritic INTEGER;
+    `);
   },
 };

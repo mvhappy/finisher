@@ -43,6 +43,8 @@ const VALUED = new Set([
   "to",
   // `workspace gc` (7G Task 11).
   "older",
+  // `models choose` (8C Task 29).
+  "plugin",
   // Agent sessions (7A Task 12).
   "model", "role", "mode", "base", "title", "prompt", "prompt-file", "budget-usd", "budget-tokens", "provider", "harness", "status", "add",
   // Command rules (7B Task 2).

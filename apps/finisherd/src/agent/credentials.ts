@@ -34,7 +34,6 @@ import { finError, toFinError } from "../errors.ts";
 import type { HistoryPayload } from "../history.ts";
 import { removeSessionDir } from "./blobs.ts";
 import type { Ids } from "./clock.ts";
-import { CRITIC_ROLE } from "./outcomes.ts";
 import { sessionAuthor } from "./reach.ts";
 import type { BranchBinder, SessionBindings } from "./session-bindings.ts";
 import type { AgentStore, NewSession, OutboxItem } from "./store.ts";
@@ -470,8 +469,8 @@ export function openSession(
     const hash = reviewed !== undefined && reviewed.seq === base.head ? reviewed.hash : undefined;
     let root: string | undefined;
     if (req.mode !== "plan" && req.root !== undefined) {
-      // A critic works beside the reviewed branch, never on it (Decision 26; review N2).
-      if (req.role === CRITIC_ROLE && deps.ops.underReview?.(req.projectId, base.id) === true) {
+      // A critic (a role declaring `critic: true`, 8J Task 5) works beside the reviewed branch, never on it (Decision 26; review N2).
+      if (req.roleRecord?.critic === true && deps.ops.underReview?.(req.projectId, base.id) === true) {
         return yield* Effect.fail(finError("INVALID_REQUEST", "a critic cannot work on a branch under review itself", { field: "root", reason: "underReview", branch: base.id }, "Start the critic with that branch as its base: it works on a child branch of it."));
       }
       if (base.state === "archived") return yield* Effect.fail(branchArchived(base));

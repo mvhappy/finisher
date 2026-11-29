@@ -198,7 +198,7 @@ describe("the rule's names and patterns", () => {
 describe("a remembered allow lifts the ask for one plugin and one project", () => {
   const remembered = (command: string, projectId: string): { rule: Rule; lifts: Lifts } => {
     const rule: Rule = { id: `r-${command}`, effect: "allow", command, layer: "local", source: "approval:x", createdAt: 1 };
-    // As a remember of the egress card writes it: bound to the plugin's egress it showed (agent 0022).
+    // As a remember of the egress card writes it: bound to the plugin's egress it showed (agent 0023).
     const plugin = /^plugin:(@[^/]+\/[^/]+)\//.exec(command)?.[1];
     const egress = plugin === undefined ? {} : { egress: { plugin, tokens: ["net:", "secrets:"] } };
     return { rule, lifts: { remembered: new Map([[rule, { projectId, ...egress }]]), projectIds: [projectId] } };

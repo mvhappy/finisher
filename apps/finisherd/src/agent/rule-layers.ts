@@ -151,7 +151,7 @@ export class LayeredRules implements RuleSource {
     return { ...layered, rules: [unreadable("project", RULES_FILE), ...layered.rules], late: { what: "rulesFile" } };
   }
 
-  /** A per-plugin allow's approved egress (`RememberedScope.egress`, agent 0022); none for any other. */
+  /** A per-plugin allow's approved egress (`RememberedScope.egress`, agent 0023); none for any other. */
   #egressOf(layer: "local" | "project", projectId: string, r: Rule): { readonly egress?: EgressBinding } {
     if (!r.command.startsWith("plugin:")) return {};
     const egress = this.#d.store.egressOf(layer, projectId, r.id);

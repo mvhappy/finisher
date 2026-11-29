@@ -60,7 +60,7 @@
 //   cannot be resolved holds, a call that runs no plugin code does not; a `plugin:?/…` name is
 //   never lifted by a remembered allow; each per-plugin name reads its own plugin; an ask of it
 //   is lifted only by a remembered allow bound to that plugin's egress now, `egressCovered`,
-//   agent 0022, 8J Task 4 review). The strictest outcome over a call's names names the highest
+//   agent 0023, 8J Task 4 review). The strictest outcome over a call's names names the highest
 //   layer's ask (a project ask of `analysis.run` over the default ask of the plugin's name). **No source yet:** `costOver`
 //   (no per-call cost estimate, #185, `rules-unknown-where.ts`): refused on write, and a read
 //   rule's holds, failing closed as an unknown size: a `deny` or `ask` applies to every call its
