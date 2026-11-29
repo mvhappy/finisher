@@ -439,8 +439,10 @@ describe("disable and removal", () => {
       const caught = await eventually(() => jobsOf(rig, fb).find((j) => j.state === "running"));
       rig.setEnabled(false);
       await eventually(async () => (await rig.row(fb))?.state === "stale");
-      // Once the job caught running is over, the resumed one need not sleep.
-      await rig.live.t.wait(caught.id, WAIT);
+      // Once the job caught running is over (cancelled by the disable, not finished), the resumed
+      // one need not sleep.
+      const ended = await rig.live.t.wait(caught.id, WAIT);
+      expect(ended.state).toBe("cancelled");
       rig.release("released");
       version = "1.32.0";
       rig.setEnabled(true);
