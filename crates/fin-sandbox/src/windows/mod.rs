@@ -17,6 +17,10 @@
 //!   writer at a time in the logon session ([`dacl_lock`], #454).
 //! - [`token`]: what this process's token says (the self-sandbox check of workers).
 //! - [`wfp`]: the no-network filter for containers without `internetClient` (#441).
+//! - [`restricted`], [`secret`], [`harden`]: the agent CLI tree outside the container (owner
+//!   decision 2026-11-28, #189 option B): a restricted token with the logon SID deny-only, the
+//!   server's per-start keys granted through the logon SID alone, and the server's and `fin`'s
+//!   process objects closed to the user SID.
 
 pub mod capability;
 pub mod dacl;
@@ -35,9 +39,15 @@ pub mod dacl_lock;
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
+pub mod harden;
+#[cfg(windows)]
 pub mod job;
 #[cfg(windows)]
 pub mod launcher;
+#[cfg(windows)]
+pub mod restricted;
+#[cfg(windows)]
+pub mod secret;
 #[cfg(windows)]
 pub mod sid;
 #[cfg(windows)]

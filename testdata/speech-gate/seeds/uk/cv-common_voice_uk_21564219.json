@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_uk_21564219",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Первісний","startMs":1270,"endMs":2000},
+    {"text":"ареал","startMs":2040,"endMs":2620},
+    {"text":"розселення","startMs":2650,"endMs":3450},
+    {"text":"племен","startMs":3450,"endMs":3940},
+    {"text":"вікінгів","startMs":3940,"endMs":4600},
+    {"text":"Балтійське","startMs":5240,"endMs":5990},
+    {"text":"узбережжя","startMs":5990,"endMs":6740},
+    {"text":"Норвегії,","startMs":6740,"endMs":7530},
+    {"text":"Швеції","startMs":7670,"endMs":8440},
+    {"text":"та","startMs":8560,"endMs":8690},
+    {"text":"Данії.","startMs":8690,"endMs":9260}
+  ]
+}

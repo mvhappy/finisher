@@ -67,6 +67,12 @@ pub struct ModelRef {
     pub provenance: Option<String>,
     /// A message key in the `en` catalogue.
     pub purpose: String,
+    /// The content languages it serves (plan 8C Task 29): BCP 47 tags in fin-core's canonical
+    /// form, each once, at least one, within each naming analyzer's `appliesTo.languages` when
+    /// that list is non-empty. Absent: every language its analyzers cover. An analysis in a
+    /// language runs on the models that serve it (`field:models[].languages`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<Vec<String>>,
 }
 
 /// One file of a model's file set, stored at `name` in the model's directory.

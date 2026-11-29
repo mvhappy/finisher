@@ -121,8 +121,8 @@ export async function run() {
     server = await startServer(sd, {
       FIN_TEST_HOOKS: "1",
       FIN_NODE_BINARY_DIR: TEST_NATIVE_DIR,
-      // Linux has both rows in `READY` (#424, #551): nothing forced there.
-      ...(process.platform === "linux" ? {} : { FIN_TEST_SANDBOX_READY: "agent,worker" }),
+      // Linux has both rows in `READY` (#424, #551), macOS the agent row (#189).
+      ...(process.platform === "linux" ? {} : { FIN_TEST_SANDBOX_READY: process.platform === "darwin" ? "worker" : "agent,worker" }),
       FIN_TEST_FAKE_SCRIPTS: scripts,
     });
     const status = await consoleRpc(server, "server.status", {}, { confirm: false });

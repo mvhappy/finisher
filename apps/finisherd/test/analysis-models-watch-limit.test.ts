@@ -113,7 +113,7 @@ describe("failures give the slot back", () => {
     const manager = {
       watch: (f: (e: ModelWatchEvent) => void) => {
         const t = setTimeout(() => {
-          for (let i = 0; i <= WATCH_BUFFER + 1; i++) f({ sha256: "a".repeat(64), id: "vad", bytes: 1, state: "fetching", received: i });
+          for (let i = 0; i <= WATCH_BUFFER + 1; i++) f({ event: "state", sha256: "a".repeat(64), id: "vad", bytes: 1, state: "fetching", received: i });
         }, 0);
         return () => clearTimeout(t);
       },

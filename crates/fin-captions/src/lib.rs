@@ -46,6 +46,7 @@ mod compose;
 mod emoji;
 mod limits;
 mod paint;
+mod place;
 mod raster;
 mod stroke;
 
@@ -56,6 +57,7 @@ pub use animate::WordQuad;
 pub use boxes::check_plan;
 pub use cache::{CACHE_BYTES, RasterCache};
 pub use fin_text::{FontBytes, Shaped, ShapedText};
+pub use place::raster_scale;
 
 /// The largest output scale a raster is drawn at (output px per frame px).
 pub const MAX_SCALE: f64 = 16.0;
@@ -149,7 +151,23 @@ pub fn raster_with(
     scale: f64,
     scaled: Scaled,
 ) -> Result<CaptionRaster, CoreError> {
-    compose::draw(plan, shaped, fonts, scale, scaled)
+    raster_within(plan, shaped, fonts, (scale, scaled), MAX_RASTER_PIXELS)
+}
+
+/// [`raster_with`] under a lower pixel limit: the block and its quads together past
+/// `max_pixels` (at most [`MAX_RASTER_PIXELS`]), or masks past 4 × that many bytes, are
+/// `MEDIA_LIMIT {limit: captionRaster, maxPixels}`, refused before anything is drawn. Below the
+/// limit the raster is [`raster_with`]'s, bit for bit. For a heap that never shrinks (the
+/// browser's wasm32 memory): an accepted raster peaks at `20 B × max_pixels + 4 × max_pixels`
+/// plus the glyph scratch (`limits`).
+pub fn raster_within(
+    plan: &CaptionPlan,
+    shaped: &ShapedText,
+    fonts: &dyn FontBytes,
+    (scale, scaled): (f64, Scaled),
+    max_pixels: u64,
+) -> Result<CaptionRaster, CoreError> {
+    compose::draw(plan, shaped, fonts, (scale, scaled), max_pixels)
 }
 
 /// The glyphs of `fin-text::Measurer::shape`'s answer: `Unavailable` (font files the measurer

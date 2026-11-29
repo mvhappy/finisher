@@ -15,6 +15,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type { DrawnReport, Readback } from "../client-frame.ts";
+import { CANVAS_LONG, frameIdOf, lookLib, type Picture, pictureOf, uniform } from "../drawn.ts";
 import type {} from "../harness.ts";
 import type { PresenceRow } from "../client-presence.ts";
 import { expect, type Opened, openHarness, type RunningHarness, type Shell, test } from "../fixtures.ts";
@@ -30,29 +31,6 @@ const TRIMMED = "1/10";
 /** The trim: the clip's start edge, rippled, two frames (the source moves by as much). */
 const TRIM = { delta: "1/15", frames: 2 };
 /** The player canvas's long side; the short one keeps the timeline's aspect. */
-const CANVAS_LONG = 640;
-
-/** The frame-id reader the e2e look scenarios use (`scripts/e2e/look-lib.mjs`): untyped `.mjs`. */
-interface Picture {
-  width: number;
-  height: number;
-  rgba: Uint8Array;
-}
-interface LookLib {
-  readPng(path: string): Picture;
-  readFrameId(p: Picture, place: (cx: number, cy: number) => [number, number], scale: number): number | undefined;
-}
-const LOOK_LIB: string = "../../../../scripts/e2e/look-lib.mjs";
-const lookLib = (): Promise<LookLib> => import(new URL(LOOK_LIB, import.meta.url).href) as Promise<LookLib>;
-
-const pictureOf = (r: Readback): Picture => ({ width: r.width, height: r.height, rgba: new Uint8Array(Buffer.from(r.rgba, "base64")) });
-
-/** The clip's frame id in `p`: its coded 960×540 grid contained, centred, in the picture (the clip is 16:9). */
-function frameIdOf(lib: LookLib, p: Picture): number | undefined {
-  const scale = Math.min(p.width / 960, p.height / 540);
-  const [x0, y0] = [(p.width - 960 * scale) / 2, (p.height - 540 * scale) / 2];
-  return lib.readFrameId(p, (cx, cy) => [x0 + scale * cx, y0 + scale * cy], scale);
-}
 
 /** The clip's source frame at timeline time `t` after the trim (`t` a multiple of 1/30). */
 function sourceFrame(t: string): number {
@@ -60,11 +38,6 @@ function sourceFrame(t: string): number {
   return TRIM.frames + (30 * Number(n)) / Number(d);
 }
 
-/** Whether every pixel of `p` is one colour (a canvas left at its clear colour is). */
-function uniform(p: Picture): boolean {
-  for (let i = 4; i < p.rgba.length; i++) if (p.rgba[i] !== p.rgba[i % 4]) return false;
-  return true;
-}
 
 interface Ctx {
   readonly harness: RunningHarness;
@@ -212,6 +185,8 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
     await expect.poll(() => page.evaluate((t) => window.__harness.clientPath.pendingState(t), TRIMMED)).toMatchObject({ replies: 1, heldRecords: 1 });
     // The drawn half: the canvas shows the edit before its record is let through.
     const d = await page.evaluate((t) => window.__harness.clientPath.drawAt(t), TRIMMED);
+    // The compositor's: server frames would show the edit too, the server having committed it.
+    expect([d.mode, d.provider], "the provider that drew the pending edit").toEqual(["engine", "compositor"]);
     expect(d.drawnAfter).toBeGreaterThan(d.drawnBefore);
     const p = pictureOf(d.picture);
     expect(Buffer.from(p.rgba).equals(Buffer.from(ctx.drawnTrimmed!.rgba)), `the picture at ${TRIMMED} changed with the pending edit`).toBe(false);
@@ -297,14 +272,11 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
       expect([during.rev, during.stateHash, during.speculativeHash]).toEqual([start.rev, start.stateHash, start.speculativeHash]);
       const dragging = (await others()).find((o) => o.drag !== undefined);
       expect(dragging, JSON.stringify(await others())).toMatchObject({ sameBranch: true, stale: false, drag: "drawn", sender: { kind: "local" } });
-      // The drawn half: the compositor draws this page's plan, overlays included (6F Task 9); the
-      // server-frames provider draws the server's committed state, which no drag ever reaches.
+      // The drawn half: the compositor draws this page's plan, overlays included (6F Task 9). Server
+      // frames draw the committed state, which no drag reaches, so they are never the gate's (#317).
       const under = await drawn();
-      if (under.provider === "compositor") expect(under.id, `the frame id drawn at ${TRIMMED} under A's drag`).toBe(idBefore.id! + TRIM.frames);
-      else {
-        expect(under.id, `the server's frame at ${TRIMMED} is the committed one`).toBe(idBefore.id);
-        test.info().annotations.push({ type: "presence drawn half", description: `provider ${String(under.provider)}: the drag is in the plan hash only until the compositor draws (6F Task 9)` });
-      }
+      expect([idBefore.provider, under.provider], "the provider that drew before and under the drag").toEqual(["compositor", "compositor"]);
+      expect(under.id, `the frame id drawn at ${TRIMMED} under A's drag`).toBe(idBefore.id! + TRIM.frames);
       // A's playhead and selection reach this page (listed, not drawn); an id it does not know is kept.
       await a.evaluate((tl) => window.__harness.clientPath.presencePlayhead({ timeline: tl, time: "1/10", playing: true, rate: 1 }), timeline);
       const selection = [
@@ -321,7 +293,7 @@ const STEP: Record<string, (ctx: Ctx) => Promise<void>> = {
       // The drop: the overlay goes here at once, the picture with it.
       await a.evaluate(() => window.__harness.clientPath.presenceDrag(null));
       await expect.poll(async () => (await frame()).frameHash, { timeout: 30_000 }).toBe(start.frameHash);
-      expect((await drawn()).id, `the frame id drawn at ${TRIMMED} after the drop`).toBe(idBefore.id);
+      expect(await drawn(), `the frame drawn at ${TRIMMED} after the drop`).toEqual({ id: idBefore.id, provider: "compositor" });
       // An agent session of the scripted harness: the server shows it at work on its own branch.
       const file = join(ctx.dir!, AGENT_FILE);
       writeFileSync(file, JSON.stringify({ item }));
@@ -415,7 +387,7 @@ async function drawnHalf(ctx: Ctx): Promise<void> {
   for (const [i, t] of FRAME_TIMES.entries()) {
     const d = await page.evaluate((at) => window.__harness.clientPath.drawAt(at), t);
     expect(d.mode).toBe("engine");
-    expect(["compositor", "serverFrames"]).toContain(d.provider);
+    expect(d.provider, `the provider that drew ${t}: the client's compositor, not the server`).toBe("compositor");
     expect(d.drawnAfter, `the presented-frame counter at ${t}`).toBeGreaterThan(d.drawnBefore);
     expect(d.shown, `the frame shown at ${t}`).toMatchObject({ time: t });
     expect(d.shown?.stale ?? false).toBe(false);
@@ -428,6 +400,7 @@ async function drawnHalf(ctx: Ctx): Promise<void> {
   }
   // The edit reached the picture: before the trim the same time showed two frames earlier.
   const before = pictureOf(ctx.before!.picture);
+  expect(ctx.before!.provider, "the provider that drew the picture before the trim").toBe("compositor");
   expect(ctx.before!.drawnAfter).toBeGreaterThan(ctx.before!.drawnBefore);
   expect(frameIdOf(lib, before), `the frame id drawn at ${TRIMMED} before the trim`).toBe(lookIds[FRAME_TIMES.indexOf(TRIMMED)]! - TRIM.frames);
   expect(Buffer.from(before.rgba).equals(Buffer.from(drawn[TRIMMED]!.rgba)), `the picture at ${TRIMMED} changed with the trim`).toBe(false);

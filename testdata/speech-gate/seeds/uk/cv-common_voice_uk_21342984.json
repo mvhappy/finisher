@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_21342984",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Весь","startMs":800,"endMs":1120},
+    {"text":"час","startMs":1120,"endMs":1400},
+    {"text":"звучить","startMs":1400,"endMs":1930},
+    {"text":"це","startMs":1930,"endMs":2080},
+    {"text":"питання.","startMs":2080,"endMs":2750}
+  ]
+}

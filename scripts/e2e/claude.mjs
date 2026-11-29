@@ -67,7 +67,8 @@ function refused(r, status, code, what) {
 // launcher (the `agent` row is in `READY`; `FIN_REQUIRE_LANDLOCK=1` fails instead of skipping where
 // the profile cannot be enforced) (plan 7D Task 16, plan 7C Task 20).
 // Builds the fake Claude Code CLI it runs as `agents.claudeCode.path`; it runs twice (manual, then
-// auto), so it has twice the deadline.
+// auto), so it has twice the deadline. On macOS both runs are under the launcher too (Seatbelt; the
+// macOS `agent` row, #189; `FIN_REQUIRE_SANDBOX=1` fails instead of skipping).
 export const SCENARIO = { order: 180, builds: [["cargo", ["build", "--release", "-p", "fin-agent-fakes", "--bin", "fake-claude"]]], deadlineFactor: 2 };
 
 export async function run() {
@@ -76,8 +77,8 @@ export async function run() {
     return;
   }
   if (!existsSync(FAKE_CLAUDE)) throw new Error(`fake-claude is not built (${FAKE_CLAUDE}): cargo build --release -p fin-agent-fakes --bin fake-claude`);
-  // Linux confines CLI sessions by default (`READY`); elsewhere they run `direct`.
-  const mode = process.platform === "linux" ? "launcher" : "direct";
+  // Linux and macOS confine CLI sessions by default (`READY`); elsewhere they run `direct`.
+  const mode = process.platform === "linux" || process.platform === "darwin" ? "launcher" : "direct";
   await scenario(mode, {}, "manual");
   await scenario(mode, {}, "auto");
 }
@@ -119,7 +120,7 @@ async function scenario(mode, env, permission) {
       const agentWarnings = (status.warnings ?? []).filter((w) => w.details?.profile === "agent");
       const host = agentWarnings.filter((w) => w.code === "SANDBOX_UNAVAILABLE" || (w.code === "SANDBOX_DISABLED" && w.details?.reason === "landlockDisabled"));
       if (host.length > 0) {
-        if (process.env.FIN_REQUIRE_LANDLOCK === "1") throw new Error(`FIN_REQUIRE_LANDLOCK=1 but the agent profile is not enforced: ${JSON.stringify(host)}`);
+        if (process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1") throw new Error(`FIN_REQUIRE_LANDLOCK/SANDBOX=1 but the agent profile is not enforced: ${JSON.stringify(host)}`);
         log(`SKIP claude launcher run: this host cannot enforce the agent profile (${JSON.stringify(host)})`);
         return;
       }

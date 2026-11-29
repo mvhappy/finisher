@@ -132,6 +132,22 @@ pub struct LauncherProbe {
 ///   scenario asserting the launcher, on macOS 27 (Apple silicon), which the owner accepted in place
 ///   of the macOS 26 minimum (2026-11-22, #189); a blocking hook starts within #190's p95 of
 ///   100 ms under the launcher (53.0 ms once it stopped walking a million descriptors).
+/// - `agent` on macOS (2026-11-28, #189), once O11's macOS lists let a confined session run the
+///   user's toolchains (`data/macos/toolchain-{home,roots}.txt`): with it in `READY` on macOS 27
+///   (Apple M4, Seatbelt, `FIN_REQUIRE_SANDBOX=1`; last run on the re-check 3 head, host load
+///   33-51), `cargo test -p fin-sandbox --features test-hooks` (167 passed, escape_common 6,
+///   escape_macos 21) and the e2e claude (manual and auto, both under the launcher) and sandbox
+///   steps pass; finisherd's agent, hook, sandbox, Claude and Codex tests (183 files): 4,204
+///   passed, 154 skipped, 3 failed, none from the row: `agent-adopt-roots` (format 20 against
+///   21) and two detection timing bounds under that load (`agent-claude-detect`'s
+///   `garbled_version_is_protocol`, `agent-codex-detect`'s `failed_account_read_is_not_signed_in`).
+///   The Landlock half of re-check 4 ran on a Linux 7.0 host (worker2, `FIN_REQUIRE_LANDLOCK=1`):
+///   `cargo test -p fin-sandbox --features test-hooks` 213 passed, 0 failed, 2 ignored (the
+///   real-CLI seccomp runs), escape_agent_linux 13 (a secret in the CLI home carved out),
+///   secret_files 2, linux_landlock 12; the confined `agent-sandbox-toolchain.test.ts` 7/7.
+///   `pnpm sandbox:suite`: agent 55 denied / 0 uncontrolled / 11 allowed / 25 skipped
+///   (Linux-only) / 0 failed. Codex's own Seatbelt cannot nest in the profile, so its probe
+///   answers `unavailable` there (AM-8's fallback), keyed by the sandbox mode.
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
@@ -140,6 +156,7 @@ pub const READY: &[(Profile, Os)] = &[
     (Profile::Hook, Os::Linux),
     (Profile::Hook, Os::Macos),
     (Profile::Agent, Os::Linux),
+    (Profile::Agent, Os::Macos),
 ];
 
 /// The variable of the test hook (`test-hooks` builds only).

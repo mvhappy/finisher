@@ -351,7 +351,8 @@ export function protectedFiles(home: string, platform: NodeJS.Platform, parent: 
  * 2026-11-15, spec §8.6.4 trade-off 9): the `agent` profile's deny-read list (napi
  * `sandboxAgentDenyRead`: server data, the sensitive home paths, Claude Code's project files), each
  * as written and resolved (review 7D opus-r3 B1), less the session's own folders the profile lets it
- * use (`read`/`write`; review 7D opus-r3 S2: `tmp/` holds `CLAUDE_CODE_TMPDIR`), and the server-data
+ * use (`read`/`write`; review 7D opus-r3 S2: `tmp/` is `TMPDIR`; since #189 Claude Code's own temporary directory is
+ * outside server data, `cliTmp`), and the server-data
  * key folder listed for identities.
  */
 export interface UnconfinedGuard {
@@ -359,6 +360,18 @@ export interface UnconfinedGuard {
   readonly read: readonly string[];
   readonly write: readonly string[];
   readonly dirs: readonly ScanDir[];
+  /**
+   * The session's own entries its shell reads, each spelling (the profile's `SESSION_READ`,
+   * `credential.json` included for `fin`): the holes in Claude Code's `Read` denies for its own
+   * Bash sandbox (`claude/read-deny.ts`, #189). Never a hole for the file tools.
+   */
+  readonly shell: readonly string[];
+  /**
+   * Claude Code's CLI temporary directory outside server data (`cli-tmp.ts`, #189), each spelling:
+   * its parent `fin-cli-<hash>/` (in `roots`, and the Bash sandbox's `denyRead`; never a `Read` deny
+   * rule, so cross-session protection there rests on this guard) and the session's own folder.
+   */
+  readonly cliTmp?: { readonly parent: readonly string[]; readonly own: readonly string[] };
 }
 
 /** The `cliHome` rule's paths for one instance (spec §7.4), each as written and as resolved. */

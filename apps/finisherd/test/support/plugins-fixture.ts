@@ -48,6 +48,8 @@ export function plugins() {
     control: undefined as unknown as ControlStore,
     now: 0,
     built: 0,
+    /** The projects this server knows (`plugin.enable {projectId}`'s `projectKnown`). */
+    projects: new Set<string>(),
     registry(spec: object): Built {
       const dir = join(f.tmp, `registry-${++f.built}`);
       const keys = join(f.tmp, `keys-${f.built}`);
@@ -60,7 +62,7 @@ export function plugins() {
       const tables = new PluginTables(f.control);
       const audit = new Audit(f.control, () => f.now);
       const plugins = makePlugins(f.serverData, native, tables, () => f.now, { audit, ...options });
-      const h = pluginHandlers({ plugins, audit, guard: (_tag, self) => self });
+      const h = pluginHandlers({ plugins, audit, guard: (_tag, self) => self, projectKnown: (p) => f.projects.has(p) });
       const rows = () =>
         (f.control.db.prepare("SELECT kind, principalKind, outcome, code, details FROM audit WHERE kind LIKE 'plugin.%' OR kind LIKE 'registry.%' ORDER BY id").all() as Array<{ kind: string; principalKind: string; outcome: string; code: string | null; details: string }>).map((r) => ({
           ...r,
@@ -93,6 +95,7 @@ export function plugins() {
     mkdirSync(f.serverData, { recursive: true });
     f.control = openControlStore(f.serverData, { serverId: "sid-1", checkpoint: false });
     f.now = Date.now();
+    f.projects = new Set();
   });
   afterEach(async () => {
     await f.control.close();

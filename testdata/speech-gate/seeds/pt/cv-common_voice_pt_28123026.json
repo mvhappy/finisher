@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_pt_28123026",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Estou","startMs":820,"endMs":1290},
+    {"text":"estudando","startMs":1290,"endMs":1820},
+    {"text":"um","startMs":1820,"endMs":1880},
+    {"text":"pouco","startMs":2010,"endMs":2330},
+    {"text":"de","startMs":2330,"endMs":2510},
+    {"text":"esperanto","startMs":2510,"endMs":3370}
+  ]
+}

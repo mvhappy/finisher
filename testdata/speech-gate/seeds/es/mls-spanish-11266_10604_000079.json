@@ -1,0 +1,28 @@
+{
+  "clip": "mls-spanish-11266_10604_000079",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"y","startMs":640,"endMs":750},
+    {"text":"cuanto","startMs":750,"endMs":1120},
+    {"text":"más","startMs":1120,"endMs":1430},
+    {"text":"lo","startMs":1430,"endMs":1540},
+    {"text":"sea","startMs":1540,"endMs":2080},
+    {"text":"más","startMs":2500,"endMs":2740},
+    {"text":"lleva","startMs":2740,"endMs":3100},
+    {"text":"en","startMs":3100,"endMs":3250},
+    {"text":"sí","startMs":3250,"endMs":3620},
+    {"text":"sustancia","startMs":3620,"endMs":4500},
+    {"text":"de","startMs":4500,"endMs":4620},
+    {"text":"congoja","startMs":4620,"endMs":5420},
+    {"text":"puerta","startMs":6080,"endMs":6510},
+    {"text":"divina","startMs":6510,"endMs":7100},
+    {"text":"por","startMs":7100,"endMs":7330},
+    {"text":"donde","startMs":7330,"endMs":7610},
+    {"text":"se","startMs":7610,"endMs":7910},
+    {"text":"entra","startMs":7910,"endMs":8290},
+    {"text":"en","startMs":8290,"endMs":8410},
+    {"text":"la","startMs":8410,"endMs":8490},
+    {"text":"anhelada","startMs":8490,"endMs":9050},
+    {"text":"gloria","startMs":9050,"endMs":9700}
+  ]
+}

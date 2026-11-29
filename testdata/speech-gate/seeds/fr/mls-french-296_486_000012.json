@@ -1,0 +1,31 @@
+{
+  "clip": "mls-french-296_486_000012",
+  "source": "mfa-3.4.4/french_mfa-v3.0.0",
+  "words": [
+    {"text":"mister","startMs":770,"endMs":1100},
+    {"text":"fogg","startMs":1160,"endMs":1600},
+    {"text":"constata","startMs":1790,"endMs":2390},
+    {"text":"que","startMs":2390,"endMs":2550},
+    {"text":"sa","startMs":2550,"endMs":2750},
+    {"text":"montre","startMs":2750,"endMs":3240},
+    {"text":"avançait","startMs":3240,"endMs":3940},
+    {"text":"de","startMs":3940,"endMs":4060},
+    {"text":"deux","startMs":4060,"endMs":4410},
+    {"text":"minutes","startMs":4410,"endMs":5050},
+    {"text":"sur","startMs":5080,"endMs":5460},
+    {"text":"cette","startMs":5460,"endMs":5800},
+    {"text":"horloge","startMs":5830,"endMs":6610},
+    {"text":"deux","startMs":7600,"endMs":7870},
+    {"text":"heures","startMs":7870,"endMs":8330},
+    {"text":"en","startMs":9250,"endMs":9430},
+    {"text":"admettant","startMs":9430,"endMs":10120},
+    {"text":"qu'il","startMs":10240,"endMs":10440},
+    {"text":"montât","startMs":10440,"endMs":10930},
+    {"text":"en","startMs":10930,"endMs":11060},
+    {"text":"ce","startMs":11060,"endMs":11230},
+    {"text":"moment","startMs":11230,"endMs":11800},
+    {"text":"dans","startMs":12030,"endMs":12320},
+    {"text":"un","startMs":12320,"endMs":12440},
+    {"text":"express","startMs":12440,"endMs":13250}
+  ]
+}

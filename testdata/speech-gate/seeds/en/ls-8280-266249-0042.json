@@ -1,0 +1,32 @@
+{
+  "clip": "ls-8280-266249-0042",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"A","startMs":520,"endMs":620},
+    {"text":"MAN","startMs":620,"endMs":920},
+    {"text":"OF","startMs":920,"endMs":1040},
+    {"text":"GIANT","startMs":1040,"endMs":1480},
+    {"text":"SIZE","startMs":1480,"endMs":1960},
+    {"text":"AND","startMs":1990,"endMs":2120},
+    {"text":"HERCULEAN","startMs":2120,"endMs":2800},
+    {"text":"STRENGTH","startMs":2800,"endMs":3270},
+    {"text":"HAD","startMs":3270,"endMs":3430},
+    {"text":"LAID","startMs":3430,"endMs":3670},
+    {"text":"ASIDE","startMs":3670,"endMs":4000},
+    {"text":"HIS","startMs":4000,"endMs":4170},
+    {"text":"PIPE","startMs":4170,"endMs":4520},
+    {"text":"AND","startMs":5040,"endMs":5390},
+    {"text":"SLOWLY","startMs":5390,"endMs":5860},
+    {"text":"RISING","startMs":5860,"endMs":6330},
+    {"text":"TO","startMs":6360,"endMs":6420},
+    {"text":"HIS","startMs":6420,"endMs":6640},
+    {"text":"FEET","startMs":6640,"endMs":6920},
+    {"text":"SEIZED","startMs":7290,"endMs":7710},
+    {"text":"THE","startMs":7710,"endMs":7810},
+    {"text":"SCOUNDREL","startMs":7810,"endMs":8360},
+    {"text":"IN","startMs":8360,"endMs":8430},
+    {"text":"HIS","startMs":8430,"endMs":8610},
+    {"text":"POWERFUL","startMs":8610,"endMs":9110},
+    {"text":"GRASP","startMs":9110,"endMs":9580}
+  ]
+}

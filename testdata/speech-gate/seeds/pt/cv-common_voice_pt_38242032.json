@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_pt_38242032",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"proparacaína,","startMs":1130,"endMs":2410},
+    {"text":"lidocaína,","startMs":2670,"endMs":3690},
+    {"text":"tetracaína,","startMs":3990,"endMs":5020},
+    {"text":"fenilefrina,","startMs":5440,"endMs":6490},
+    {"text":"epinefrina","startMs":6930,"endMs":7900}
+  ]
+}

@@ -41,6 +41,7 @@
 // #363: after each engine load of a project, the orphan matte sweep (`matte-sweep.ts`; a project
 // opened before `start` is swept once it runs).
 import type { DatabaseSync } from "node:sqlite";
+import type { FinError } from "@finisher/contracts";
 import type { CommittedTx } from "@finisher/core-types";
 import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -90,8 +91,10 @@ import { type MatteSweep, makeMatteSweep } from "./matte-sweep.ts";
 import { UnconfinedSessions, VettedOriginals } from "./vetted.ts";
 import { AutoRefresh, changedOfJob } from "./refresh.ts";
 import { DeclinedFiles } from "./declined.ts";
+import { type AftermathRegistry, type Refreshed, RefreshAftermath } from "./refresh-after.ts";
+import { assetUpdates, reservedTxId } from "./refresh-revert.ts";
 import type { RefreshPolicy } from "./refresh-wiring.ts";
-import { libraryCanonicalRoot } from "@finisher/fin-node";
+import { type AnalysisCache, libraryCanonicalRoot } from "@finisher/fin-node";
 import type { VolumeIdentity } from "@finisher/core-types";
 import type { MediaHashKindDeps } from "../jobs/kinds/media.hash.ts";
 // `main.ts` registers the kind after the `library` family it runs on.
@@ -127,6 +130,8 @@ export interface MediaWiring {
   readonly templateJobs: LookTemplateJobs;
   /** The registry's `commitGate` (6D Decision 27). */
   readonly commitGate: CommitGate;
+  /** The registry's `reservedTxId`: a refresh revert's txId, which only the server writes (6E Task 29). */
+  readonly reservedTxId: (request: unknown) => FinError | undefined;
   /** For `registerMediaKinds`' `renderHooks` (bound to the hook engine by `startAgentReviews`). */
   readonly renderHooks: RenderHooks;
   /** For `registerMediaKinds`' `exportsSwept`: the start-up sweep of export commit temporaries. */
@@ -145,8 +150,8 @@ export interface MediaWiring {
   readonly start: (
     engine: JobEngine,
     library: Pick<LibraryService, "registerStage" | "registry">,
-    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked">,
-  ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs; readonly refresh: () => AutoRefresh | undefined; readonly bindRefresh: (policy: RefreshPolicy) => void; readonly declined?: DeclinedFiles };
+    projects: Pick<ProjectRegistryShape, "ensure" | "snapshot" | "resolveBranch" | "dirOf" | "rootsOf" | "rootsChanged" | "onBranch" | "commit" | "status" | "branches" | "locked"> & Partial<Pick<ProjectRegistryShape, "snapshotAt" | "assetLog" | "txGet">>,
+  ) => { readonly hashFill: HashFill; readonly legacyRelink: LegacyRelink; readonly capabilities: CapabilitiesCache; readonly proxies: ProxyService; readonly thumbs: ThumbsService; readonly frames: FramesService; readonly pcm: PcmService; readonly wave: WaveService; readonly mattes?: MatteStagings; readonly fontUrls?: FontUrls; readonly assetUrls?: AssetUrls; readonly previewFrames: PreviewFramesService; readonly vetted?: VettedOriginals; readonly folders?: LinkedFolders; readonly rootDirs: () => RootDirs; readonly refresh: () => AutoRefresh | undefined; readonly bindRefresh: (policy: RefreshPolicy) => void; readonly declined?: DeclinedFiles; readonly refreshed: (projectId: string) => Refreshed[]; readonly settled: (projectId: string) => Promise<void> };
 }
 
 /**
@@ -167,10 +172,10 @@ export function probeAtStart(libraries: number, env: Readonly<Record<string, str
  */
 export function commitGateOf(vetted: Pick<VettedOriginals, "claimFolders" | "checkFolders"> | undefined, templates: CommitGate): CommitGate {
   const gate: CommitGate = (projectId, roots, tx, reach) => Effect.andThen(vetted?.claimFolders(tx, reach?.principal) ?? Effect.void, templates(projectId, roots, tx, reach));
-  return vetted === undefined ? gate : Object.assign(gate, { dry: ((_p, _r, tx) => vetted.checkFolders(tx)) satisfies CommitCheck });
+  return Object.assign(gate, { dry: ((_p, _r, tx) => vetted?.checkFolders(tx) ?? Effect.void) satisfies CommitCheck });
 }
 
-export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">): MediaWiring {
+export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets, "onDrop">, log: (message: string) => void, serverData?: string, control?: DatabaseSync, previewHarness?: PreviewHarnessOptions, audit?: Pick<Audit, "append">, analysis?: () => AnalysisCache | undefined): MediaWiring {
   const capTokens = new CapTokens();
   // The limiter for originals (#218) logs a mount stuck and answering again, path and mount included.
   ORIGINAL_FS.setLog(log);
@@ -243,9 +248,13 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
   };
   // 6E Task 28: the files a person kept the old one over, for any asset (media migration 0004).
   const declined = control === undefined ? undefined : new DeclinedFiles(control);
+  // 6E Task 29: a refresh's notice, `fin status`'s list, its old caches pinned, an undo's decline.
+  // Bound by `start`: what a reconcile reads (the branch's log, its snapshots, a copy's origin).
+  let aftermathRegistry: AftermathRegistry | undefined;
+  const aftermath = new RefreshAftermath({ cache: () => mediaCache.cache, analysis, declined, vetted, registry: () => aftermathRegistry, log });
   const makeRefresh = (): void => {
     if (autoRefresh !== undefined || refreshPolicy === undefined || refreshRegistry === undefined || vetted === undefined || control === undefined) return;
-    autoRefresh = new AutoRefresh({ ...refreshPolicy, registry: refreshRegistry, mediaProbes, vetted, ...(declined === undefined ? {} : { declined }), unconfined: new UnconfinedSessions(control), log });
+    autoRefresh = new AutoRefresh({ ...refreshPolicy, registry: refreshRegistry, mediaProbes, vetted, ...(declined === undefined ? {} : { declined }), unconfined: new UnconfinedSessions(control), log, refreshed: (d) => aftermath.done(d), settled: (id) => aftermath.settle(id) });
     for (const id of unrefreshed) sweepAtOpen(id);
     unrefreshed.clear();
   };
@@ -297,6 +306,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       return (req, res, authorised) => (harness !== undefined && isHarnessRequest(req.url) ? harness(req, res, authorised) : media(req, res, authorised));
     },
     onOpened: (id) => {
+      aftermath.opened(id);
       if (proxies === undefined) early.add(id);
       else void proxies.used(id);
       if (pcm !== undefined) void pcm.used(id);
@@ -312,6 +322,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // 6E Task 25: an asset a record removed (an `asset.remove`, an undo of its add) loses its vetted row.
       vetted?.recorded(id, committed);
       declined?.recorded(id, committed);
+      aftermath.committed(id, committed);
       const items = itemsOf(committed);
       if (items.length > 0) {
         if (pcm === undefined) early.add(id);
@@ -319,6 +330,17 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       }
       const changed = committed.diff.changes.filter((c) => c.kind === "asset" && c.change !== "removed").map((c) => c.id);
       if (changed.length > 0) void hashFill?.used(id, committed.tx.branch, changed, true);
+      // 6E Task 29: an `asset.update` (a refresh, its undo, `fin asset update`) moves the asset to
+      // new content: its proxy and, on an audio track, its pcm48 are made in the background, as
+      // for a new asset (each keyed by fingerprint, so content asked for already is not again).
+      const updated = assetUpdates(committed).map((u) => u.asset);
+      if (updated.length > 0) {
+        if (proxies === undefined || pcm === undefined) early.add(id);
+        else {
+          void proxies.changed(id, updated, committed.tx.branch);
+          void pcm.changed(id, updated, committed.tx.branch);
+        }
+      }
       const added = committed.diff.changes.filter((c) => c.kind === "asset" && c.change === "added").map((c) => c.id);
       if (added.length === 0) return;
       if (proxies === undefined) early.add(id);
@@ -330,6 +352,7 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
     templateChecks,
     templateJobs,
     commitGate: commitGateOf(vetted, templateGate({ checks: templateChecks })),
+    reservedTxId,
     renderHooks: new RenderHooks(),
     exportsSwept,
     rootDirs,
@@ -432,9 +455,10 @@ export function mediaWiring(mediaCache: MediaCacheService, tickets: Pick<Tickets
       // capability job of its own (the cache keeps its answer for the run; the frames service keeps
       // the probe's).
       refreshRegistry = projects;
+      aftermathRegistry = projects;
       makeRefresh();
       frames = makeFramesService({ registry: projects, engine, capabilities, reprobe: capabilityReprobe(engine), cache: () => mediaCache.cache });
-      return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs, refresh: () => autoRefresh, bindRefresh, ...(declined === undefined ? {} : { declined }) };
+      return { hashFill, legacyRelink, capabilities, proxies, ...(fontUrls === undefined ? {} : { fontUrls }), ...(assetUrls === undefined ? {} : { assetUrls }), thumbs: makeThumbsService({ engine, capabilities, proxies, cache: () => mediaCache.cache }), pcm, wave, ...(mattes === undefined ? {} : { mattes }), previewFrames, frames, ...(vetted === undefined ? {} : { vetted }), ...(folders === undefined ? {} : { folders }), rootDirs, refresh: () => autoRefresh, bindRefresh, ...(declined === undefined ? {} : { declined }), refreshed: (projectId) => aftermath.list(projectId), settled: (projectId) => aftermath.settle(projectId) };
     },
   };
 }

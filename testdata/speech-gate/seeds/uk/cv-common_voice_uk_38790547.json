@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_38790547",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"А","startMs":830,"endMs":940},
+    {"text":"надворі","startMs":940,"endMs":1370},
+    {"text":"ж","startMs":1370,"endMs":1490},
+    {"text":"весна","startMs":1490,"endMs":1880},
+    {"text":"вже","startMs":1880,"endMs":2060},
+    {"text":"зеленіє,","startMs":2060,"endMs":2690},
+    {"text":"треба","startMs":3090,"endMs":3400},
+    {"text":"ж","startMs":3400,"endMs":3510},
+    {"text":"і","startMs":3510,"endMs":3550},
+    {"text":"сіяти,","startMs":3550,"endMs":4270},
+    {"text":"й","startMs":4520,"endMs":4650},
+    {"text":"орати.","startMs":4650,"endMs":5220}
+  ]
+}

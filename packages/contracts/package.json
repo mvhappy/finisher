@@ -15,6 +15,9 @@
     "./error-class": "./src/generated/error-class.ts",
     "./errors.json": "./errors.json"
   },
+  "engines": {
+    "node": ">=24.22"
+  },
   "scripts": {
     "test": "vitest run"
   },

@@ -149,6 +149,9 @@ pub enum Command {
     Probe,
     /// `--network <op>`: the Windows no-network WFP filter (#441; `windows::wfp`).
     Network(NetworkOp),
+    /// `--restricted -- <program> [args…]`: the Windows agent CLI tree outside the container
+    /// (#189 option B; `windows::restricted`). No request: the restriction is the token alone.
+    Restricted(Vec<OsString>),
 }
 
 /// What `--network` does (Windows only; every op but `status` needs an administrator).
@@ -194,7 +197,43 @@ pub fn parse_command(args: &[OsString]) -> Result<Command, String> {
             _ => Err("--network install | uninstall | status | hold <seconds>".into()),
         };
     }
+    if args.first().is_some_and(|a| a == "--restricted") {
+        return match args.get(1) {
+            Some(d) if d == "--" && args.len() > 2 => Ok(Command::Restricted(args[2..].to_vec())),
+            _ => Err("--restricted -- <program> [args…]".into()),
+        };
+    }
     parse_args(args).map(Command::Launch)
+}
+
+/// Runs `--restricted -- <argv>`: `argv` in the Windows agent CLI tree's restricted token
+/// (`windows::restricted`, #189), answering its exit code; why it cannot start, else.
+pub fn restricted(argv: &[OsString]) -> Result<i32, String> {
+    #[cfg(windows)]
+    return crate::windows::restricted::run(argv)
+        .map(|c| c as i32)
+        .map_err(|e| format!("the restricted CLI tree: {e}"));
+    #[cfg(not(windows))]
+    {
+        let _ = argv;
+        Err("--restricted is Windows only".into())
+    }
+}
+
+/// `fin-sandbox-exec --restricted`: exits with the program's code, or with
+/// [`EXIT_UNAVAILABLE`] and a `SANDBOX_UNAVAILABLE` line on stderr (there is no request
+/// channel in this mode).
+pub fn run_restricted(argv: &[OsString]) -> ! {
+    match restricted(argv) {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!(
+                "{}",
+                failure_line("SANDBOX_UNAVAILABLE", Some(Profile::Agent), &e)
+            );
+            std::process::exit(EXIT_UNAVAILABLE)
+        }
+    }
 }
 
 /// The parsed command line of a launch.
@@ -332,6 +371,17 @@ mod tests {
             assert!(parse_command(&s(bad)).is_err(), "{bad:?}");
         }
         assert!(parse_command(&s(&["--probe", "--", "sh"])).is_err());
+        assert_eq!(
+            parse_command(&s(&["--restricted", "--", "cmd.exe", "/c"])),
+            Ok(Command::Restricted(s(&["cmd.exe", "/c"])))
+        );
+        for bad in [
+            &["--restricted"][..],
+            &["--restricted", "--"],
+            &["--restricted", "cmd"],
+        ] {
+            assert!(parse_command(&s(bad)).is_err(), "{bad:?}");
+        }
     }
 
     #[cfg(unix)]

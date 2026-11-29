@@ -17,7 +17,7 @@ import { type HandlerCtx, handlersOf } from "./handler-ctx.ts";
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
-  const { registry, engine, agents, placing, admin, guard, withMeta, withCredential, vetted, projects } = ctx;
+  const { registry, engine, agents, placing, admin, guard, withMeta, withCredential, vetted, projects, mediaProxy } = ctx;
   return handlersOf({
     // Paths are absolute and normalised, or `INVALID_PATH` (5A Decision 35), counted in rpc.stats.
     "project.create": ({ dir, name, rate, idemKey }) =>
@@ -55,7 +55,8 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     "patches.subscribe": ({ projectId, branch, fromRev, generation }) => patchStream(registry.subscribe, projectId, branch, fromRev, generation).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     "project.events": ({ projectId }) =>
       registry.events(projectId).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
-    "project.status": ({ projectId }) => guard("project.status", registry.status(projectId)),
+    // 6E Task 29: with the automatic refreshes since the project opened here (`fin status`'s `autoRefreshed`).
+    "project.status": ({ projectId }) => guard("project.status", Effect.map(registry.status(projectId), (s) => ({ ...s, autoRefreshed: mediaProxy?.refreshed?.(projectId) ?? [] }))),
     "project.close": ({ projectId }) => guard("project.close", registry.close(projectId)),
     // `branch` names the lease taken over (U2 stage 3 Task 12): default `main`; the engine resolves a name.
     "project.takeover": ({ projectId, confirm, branch }) => guard("project.takeover", registry.takeover(projectId, confirm, branch ?? "main")),

@@ -13,6 +13,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { rootStripper, stripPluginPaths } from "../scrub.ts";
+import { diagnostics } from "../provenance.ts";
 
 export const LOG_MESSAGE_BYTES = 4096;
 export const LOG_PER_SECOND = 20;
@@ -23,8 +24,13 @@ const MAX_SOURCES = 1024;
 export type ServerLogLevel = "debug" | "info" | "warning" | "error";
 export type ServerLog = (level: ServerLogLevel, message: string) => void;
 
-/** C0, DEL, C1, line and paragraph separators and bidi controls. */
-const CONTROL = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "g");
+/**
+ * Every control (`\p{Cc}`: C0, DEL, C1) and format character (`\p{Cf}`: the zero-width ones
+ * U+200B, U+2060–2064, U+FEFF, the tag characters U+E0001–E007F), U+E0000, the line and
+ * paragraph separators and the bidi controls (listed too, though `Cf` holds them). ZWNJ (U+200C)
+ * and ZWJ (U+200D) stay: Persian and Indic words and joined emoji need them.
+ */
+export const CONTROL_CHARS = new RegExp("(?![\\u200c\\u200d])[\\p{Cc}\\p{Cf}\\u{E0000}-\\u{E007F}\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", "gu");
 
 /**
  * Folders resolved before, by folder: a folder is resolved once while it stays a root, so a hung
@@ -172,11 +178,11 @@ export function addLogRoots(dirs: readonly string[]): () => void {
 
 /** `text` scrubbed and cut to `max` UTF-8 bytes (an ellipsis marks a cut). */
 export function scrubLogText(text: string, max = LOG_MESSAGE_BYTES): string {
-  // Control characters (C0, DEL, C1, line and paragraph separators, bidi controls) become a space.
+  // Control and format characters (`CONTROL_CHARS`) become a space.
   // At most `max` UTF-16 units go through the scrub (a UTF-8 byte is at least one of them).
   const truncated = text.length > max * 2;
   refresh();
-  const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL, " "), stripLogRoots);
+  const flat = stripPluginPaths((truncated ? text.slice(0, max * 2) : text).replace(CONTROL_CHARS, " "), stripLogRoots);
   const size = Buffer.byteLength(flat);
   if (!truncated && size <= max) return flat;
   if (size <= max - 3) return `${flat}…`;
@@ -242,7 +248,7 @@ export function makePluginLog(d: PluginLogDeps) {
   const key = randomBytes(32);
   const name = (plugin: string): string => {
     const id = idOf(plugin);
-    return d.bundled?.(id) === true ? id : `plugin#${createHmac("sha256", key).update(id).digest("hex").slice(0, 16)}`;
+    return diagnostics.logsInClear(d, id) ? id : `plugin#${createHmac("sha256", key).update(id).digest("hex").slice(0, 16)}`;
   };
   const windows = new Map<string, Window>();
   const windowOf = (source: string, make: () => Window): Window => {

@@ -593,3 +593,6 @@ mod error_bound_tests;
 
 #[cfg(test)]
 mod idem_author_tests;
+
+#[cfg(test)]
+mod view_tests;

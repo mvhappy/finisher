@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_pt_26988422",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Terminologia","startMs":840,"endMs":1780},
+    {"text":"do","startMs":2120,"endMs":2240},
+    {"text":"comércio","startMs":2240,"endMs":2980},
+    {"text":"eletrônico.","startMs":3020,"endMs":3670}
+  ]
+}
