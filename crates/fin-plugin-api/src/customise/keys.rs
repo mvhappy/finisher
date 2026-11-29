@@ -11,7 +11,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::names::{
-    AliasKind, Capability, ValueProblem, check_alias_target, check_model_id, check_ref, is_short_name,
+    AliasKind, Capability, ValueProblem, check_alias_target, check_model_id, check_ref,
+    is_short_name,
 };
 
 /// The three kinds of precedence (§4.3). A kernel key is a value; named definitions and
