@@ -499,17 +499,21 @@ describe("signin", () => {
     expect(existsSync(join(data, "providers"))).toBe(false);
     expect(text).toContain("login");
     expect(text).toContain("--device-auth");
-    // The CLI's own sign-in into its own home (spec §8.6.1): no variable, store, umask or directory.
-    for (const gone of ["cli_auth_credentials_store", "CODEX_HOME=", "$env:CODEX_HOME", "providers", "umask", "mkdir", "chmod", "New-Item"]) expect(text, gone).not.toContain(gone);
+    // The CLI's own sign-in into its own home (spec §8.6.1): no store, umask or directory.
+    // A home variable only for the home the server chooses when it is not the default (review of
+    // e1c555581: the test run's own `CODEX_HOME`); nothing else is set up.
+    const env = process.env.CODEX_HOME;
+    for (const gone of ["cli_auth_credentials_store", ...(env === undefined ? ["CODEX_HOME=", "$env:CODEX_HOME"] : []), "providers", "umask", "mkdir", "chmod", "New-Item"]) expect(text, gone).not.toContain(gone);
     if (!WIN) {
       const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-      expect(text).toContain(`-u OPENAI_PROJECT_ID ${q(path)} login\n`);
-      expect(text).toContain(`-u OPENAI_PROJECT_ID ${q(path)} login --device-auth`);
+      const h = env === undefined ? "" : `CODEX_HOME=${q(env)} `;
+      expect(text).toContain(`-u OPENAI_PROJECT_ID ${h}${q(path)} login\n`);
+      expect(text).toContain(`-u OPENAI_PROJECT_ID ${h}${q(path)} login --device-auth`);
       for (const v of ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"]) expect(text, v).toContain(`-u ${v}`);
       lines.length = 0;
       expect(await runConsole(["provider", "signout", "codex", "--server-data", data], { output })).toBe(0);
       const out = lines.join("\n");
-      expect(out).toContain(`-u OPENAI_PROJECT_ID ${q(path)} logout`);
+      expect(out).toContain(`-u OPENAI_PROJECT_ID ${h}${q(path)} logout`);
       expect(out).not.toContain("--device-auth");
     }
     expect(existsSync(marker)).toBe(false);
@@ -521,7 +525,7 @@ describe("signin", () => {
     const data = join(tmp, "data2");
     mkdirSync(data, { mode: 0o700 });
     // No test override and nothing on PATH or in the fallback folders.
-    const e = await codexSigninLines(data, "login", { pin: pinDeps(undefined), settings: { enabled: true }, pathEnv: "", search: {} }).then(
+    const e = await codexSigninLines(data, "login", { pin: pinDeps(undefined), settings: { enabled: true }, pathEnv: "", search: {}, home: null }).then(
       () => undefined,
       (x: unknown) => x as FinError,
     );
@@ -588,12 +592,12 @@ describe("where the user's Codex is (#874)", () => {
     const native = "/g/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex";
     const realpath = (p: string) => (p === "/g/bin/codex" ? `${pkg}/bin/codex.js` : p);
     const found = await locateCodex({ ownPath: "/g/bin", platform: "linux", isFile: set("/g/bin/codex", native), realpath }, spec);
-    expect(found).toBe(native);
+    expect(found.path).toBe(native);
     // Nested under the package (an older npm) or its own `vendor/`.
     const nested = `${pkg}/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex`;
     expect(codexPackageNative(pkg, "linux", "x64", set(nested))).toBe(nested);
     // A launcher whose package holds no native build is passed over for a later native one.
-    expect(await locateCodex({ ownPath: "/g/bin:/n", platform: "linux", isFile: set("/g/bin/codex", "/n/codex"), realpath }, spec)).toBe("/n/codex");
+    expect((await locateCodex({ ownPath: "/g/bin:/n", platform: "linux", isFile: set("/g/bin/codex", "/n/codex"), realpath }, spec)).path).toBe("/n/codex");
     await expect(locateCodex({ ownPath: "/g/bin", platform: "linux", isFile: set("/g/bin/codex"), realpath }, spec)).rejects.toMatchObject({ details: { reason: "npmShim" } });
   });
 
@@ -603,21 +607,21 @@ describe("where the user's Codex is (#874)", () => {
     expect(shimPackage(shim, () => text)).toBe("/m/node_modules/.mise/@openai+codex@1.0.0/node_modules/@openai/codex");
     const native = "/m/node_modules/.mise/@openai+codex@1.0.0/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex";
     const spec = codexSpec("x64", (p) => (p === shim ? text : ""));
-    expect(await locateCodex({ ownPath: "/m/node_modules/.bin", platform: "linux", isFile: set(shim, native) }, spec)).toBe(native);
+    expect((await locateCodex({ ownPath: "/m/node_modules/.bin", platform: "linux", isFile: set(shim, native) }, spec)).path).toBe(native);
     // A script that starts no Codex package, or a binary: itself.
     expect(shimPackage(shim, () => "#!/bin/sh\nexec /opt/codex \"$@\"\n")).toBeUndefined();
     expect(shimPackage(shim, () => "\u007fELF")).toBeUndefined();
-    expect(await locateCodex({ ownPath: "/m/node_modules/.bin", platform: "linux", isFile: set(shim) }, spec)).toBe(shim);
+    expect((await locateCodex({ ownPath: "/m/node_modules/.bin", platform: "linux", isFile: set(shim) }, spec)).path).toBe(shim);
   });
 
   test("windows_npm_shim_maps_to_codex.exe_and_.exe_comes_first", async () => {
     const spec = codexSpec("x64");
     const npm = "C:\\Users\\u\\AppData\\Roaming\\npm";
     const exe = `${npm}\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
-    expect(await locateCodex({ ownPath: npm, platform: "win32", isFile: set(`${npm}\\codex.cmd`, `${npm}\\codex.ps1`, exe) }, spec)).toBe(exe);
-    expect(await locateCodex({ ownPath: "C:\\a", platform: "win32", isFile: set("C:\\a\\codex.com", "C:\\a\\codex.exe") }, spec)).toBe("C:\\a\\codex.exe");
+    expect((await locateCodex({ ownPath: npm, platform: "win32", isFile: set(`${npm}\\codex.cmd`, `${npm}\\codex.ps1`, exe) }, spec)).path).toBe(exe);
+    expect((await locateCodex({ ownPath: "C:\\a", platform: "win32", isFile: set("C:\\a\\codex.com", "C:\\a\\codex.exe") }, spec)).path).toBe("C:\\a\\codex.exe");
     // The fallback `%APPDATA%\npm` is searched the same way.
     const search = codexSearch("win32", { home: "C:\\Users\\u", env: { APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, registry: async () => undefined });
-    expect(await locateCodex({ ownPath: "", platform: "win32", isFile: set(`${npm}\\codex.cmd`, exe), search }, spec)).toBe(exe);
+    expect((await locateCodex({ ownPath: "", platform: "win32", isFile: set(`${npm}\\codex.cmd`, exe), search }, spec)).path).toBe(exe);
   });
 });
