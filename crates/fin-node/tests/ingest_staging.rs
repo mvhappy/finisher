@@ -72,7 +72,7 @@ fn write_in_order_advances() {
 fn streamed_pieces_equal_one_buffer() {
     let n = (2 << 20) + 77;
     let bytes = media(n);
-    for piece in [1usize, 4093, 1 << 20, n] {
+    for piece in [1usize, 4093, staging::MAX_PIECE] {
         // 1-byte pieces of a 2 MiB chunk are slow; the head and an odd tail keep the point.
         let len = if piece == 1 { 4096 } else { n };
         let tmp = tempfile::tempdir().unwrap();
@@ -237,7 +237,7 @@ fn partial_write_truncated_back() {
     let (tmp, s, bytes) = setup(3000);
     let mut w = s.write("s1", 0, 1000, &hash_of(&bytes[..1000])).unwrap();
     w.push(&bytes[..900]).unwrap();
-    w.abort();
+    w.abort().unwrap();
     assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 0);
     assert_eq!(chunk(&s, "s1", &bytes, 0, 1000, 1000), 1000);
 }
@@ -408,4 +408,271 @@ fn concurrent_write_busy() {
     );
     // A discard of what is not there is done already.
     s.discard(tmp.path(), "s1").unwrap();
+}
+
+// Review of Task 2 (Codex, FIX): the items below each failed before their fix.
+
+/// Item 1: a discard holds its session through the deletion, so a resume (or an open) racing it
+/// never leaves a live session over the removed file, whether or not the session was open here.
+#[test]
+fn discard_holds_the_session_through_deletion() {
+    for open_here in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let bytes = media(3000);
+        {
+            let s = Sessions::default();
+            s.open(&dir, "s1", 3000).unwrap();
+            chunk(&s, "s1", &bytes, 0, 1000, 1000);
+        }
+        let s = Sessions::default();
+        if open_here {
+            s.resume(&dir, "s1", 3000, 1000).unwrap();
+        }
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (d, got) = (dir.clone(), seen.clone());
+        s.before_remove_for_test(move |s| {
+            let mut got = got.lock().unwrap();
+            got.push(
+                s.resume(&d, "s1", 3000, 1000)
+                    .map(|_| ())
+                    .map_err(|e| e.code),
+            );
+            got.push(s.open(&d, "s1", 3000).map_err(|e| e.code));
+            got.push(
+                s.write("s1", 1000, 10, &hash_of(b"x"))
+                    .map(|_| ())
+                    .map_err(|e| e.code),
+            );
+        });
+        s.discard(&dir, "s1").unwrap();
+        let busy = Err("INGEST_BUSY".to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![busy.clone(), busy.clone(), busy],
+            "open here: {open_here}"
+        );
+        assert!(fs::symlink_metadata(dir.join("s1")).is_err());
+        assert_eq!(
+            s.write("s1", 1000, 10, &hash_of(b"x")).unwrap_err().code,
+            "INGEST_NOT_FOUND"
+        );
+        assert_eq!(
+            s.resume(&dir, "s1", 3000, 1000).unwrap_err().code,
+            "INGEST_NOT_FOUND"
+        );
+    }
+}
+
+/// Item 2: a live session belongs to the staging root it was opened under.
+#[test]
+fn session_bound_to_its_staging_root() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = Sessions::default();
+    let bytes = media(3000);
+    s.open(a.path(), "s1", 3000).unwrap();
+    chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    for e in [
+        s.resume(b.path(), "s1", 3000, 1000).unwrap_err(),
+        s.discard(b.path(), "s1").unwrap_err(),
+        s.open(b.path(), "s1", 3000).unwrap_err(),
+    ] {
+        assert!(
+            ["INVALID_REQUEST", "ALREADY_EXISTS"].contains(&e.code.as_str()),
+            "{e:?}"
+        );
+    }
+    let e = s.discard(b.path(), "s1").unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_REQUEST", &serde_json::json!("otherStagingRoot"))
+    );
+    // Nothing moved: the session goes on under its own root.
+    assert_eq!(fs::metadata(data(a.path(), "s1")).unwrap().len(), 1000);
+    assert_eq!(s.resume(a.path(), "s1", 3000, 1000).unwrap(), 1000);
+    assert_eq!(chunk(&s, "s1", &bytes, 1000, 2000, 1000), 3000);
+}
+
+/// Item 2: ids are the server's canonical lower-case ones, the same name in the table and on disk.
+#[test]
+fn session_ids_are_lowercase_canonical() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = Sessions::default();
+    for bad in ["S1", "sA", "ABC"] {
+        assert_eq!(
+            s.open(tmp.path(), bad, 10).unwrap_err().code,
+            "INVALID_REQUEST",
+            "{bad}"
+        );
+        assert_eq!(
+            s.resume(tmp.path(), bad, 10, 0).unwrap_err().code,
+            "INVALID_REQUEST",
+            "{bad}"
+        );
+        assert_eq!(
+            s.discard(tmp.path(), bad).unwrap_err().code,
+            "INVALID_REQUEST",
+            "{bad}"
+        );
+    }
+    s.open(tmp.path(), "a-z_09", 10).unwrap();
+}
+
+/// The coordinator's rule: an id open here is `ALREADY_EXISTS` while idle, `INGEST_BUSY` while a
+/// call has it.
+#[test]
+fn open_of_a_live_id() {
+    let (tmp, s, bytes) = setup(3000);
+    assert_eq!(
+        s.open(tmp.path(), "s1", 3000).unwrap_err().code,
+        "ALREADY_EXISTS"
+    );
+    let w = s.write("s1", 0, 1000, &hash_of(&bytes[..1000])).unwrap();
+    assert_eq!(
+        s.open(tmp.path(), "s1", 3000).unwrap_err().code,
+        "INGEST_BUSY"
+    );
+    drop(w);
+}
+
+/// Item 4: a resume reads and checks the staged prefix before it cuts anything.
+#[test]
+fn resume_reads_before_it_truncates() {
+    let bytes = media(3000);
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let s = Sessions::default();
+        s.open(tmp.path(), "s1", 3000).unwrap();
+        chunk(&s, "s1", &bytes, 0, 3000, 1000);
+    }
+    let s = Sessions::default();
+    s.fail_next_read_for_test();
+    assert_eq!(
+        s.resume(tmp.path(), "s1", 3000, 2000).unwrap_err().code,
+        "IO_ERROR"
+    );
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 3000);
+    assert_eq!(s.resume(tmp.path(), "s1", 3000, 2000).unwrap(), 2000);
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 2000);
+}
+
+/// Item 5: the chunk at offset 0 covers the sniff's head (512 bytes, or all of a smaller upload).
+#[test]
+fn first_chunk_must_cover_the_sniff_head() {
+    let (tmp, s, bytes) = setup(4096);
+    for len in [1u64, 511] {
+        let e = s
+            .write("s1", 0, len, &hash_of(&bytes[..len as usize]))
+            .unwrap_err();
+        assert_eq!(e.code, "INVALID_REQUEST", "{e:?}");
+        assert_eq!(e.details["reason"], "firstChunkShort");
+    }
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 0);
+    // A valid MP4 starts with 0x00: its 512 bytes sniff as media.
+    assert_eq!(bytes[0], 0);
+    assert_eq!(chunk(&s, "s1", &bytes, 0, 512, 100), 512);
+    // An upload smaller than the head is sniffed whole.
+    let s2 = Sessions::default();
+    s2.open(tmp.path(), "s2", 40).unwrap();
+    assert_eq!(
+        s2.write("s2", 0, 39, &hash_of(&bytes[..39]))
+            .unwrap_err()
+            .details["reason"],
+        "firstChunkShort"
+    );
+    assert_eq!(chunk(&s2, "s2", &bytes, 0, 40, 40), 40);
+}
+
+/// Item 6: a staging root that is itself a link is refused.
+#[cfg(unix)]
+#[test]
+fn linked_staging_root_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, tmp.path().join("ingest")).unwrap();
+    let s = Sessions::default();
+    let e = s.open(&tmp.path().join("ingest"), "s1", 10).unwrap_err();
+    assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
+    assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
+    assert_eq!(
+        s.resume(&tmp.path().join("ingest"), "s1", 10, 0)
+            .unwrap_err()
+            .code,
+        "SERVER_DATA_UNSAFE"
+    );
+}
+
+/// Items 3 and 6: a staging file with a second link is refused.
+#[cfg(unix)]
+#[test]
+fn hard_linked_staging_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let s = Sessions::default();
+        s.open(tmp.path(), "s1", 10).unwrap();
+    }
+    fs::hard_link(data(tmp.path(), "s1"), tmp.path().join("other")).unwrap();
+    let e = Sessions::default()
+        .resume(tmp.path(), "s1", 10, 0)
+        .unwrap_err();
+    assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
+    assert_eq!(e.details["problems"], serde_json::json!(["links 2"]));
+}
+
+/// Item 7: a cut back that fails is reported, and the session says so until it recovers.
+#[test]
+fn rollback_failure_is_reported() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    // A failing write whose cut back fails too.
+    s.fail_writes_after_for_test("s1", 1500);
+    s.fail_truncate_for_test("s1");
+    let mut w = s
+        .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
+        .unwrap();
+    let e = w.push(&bytes[1000..2000]).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["op"]),
+        ("IO_ERROR", &serde_json::json!("truncate")),
+        "{e:?}"
+    );
+    drop(w);
+    let e = s.digest("s1").unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("IO_ERROR", &serde_json::json!("dirty"))
+    );
+    // The next chunk cuts the tail first and goes on.
+    assert_eq!(chunk(&s, "s1", &bytes, 1000, 1000, 1000), 2000);
+    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..2000]));
+    // An explicit abort whose cut back fails says so.
+    let mut w = s.write("s1", 2000, 1000, &hash_of(&bytes[2000..])).unwrap();
+    w.push(&bytes[2000..2500]).unwrap();
+    w.fail_truncate_for_test();
+    let e = w.abort().unwrap_err();
+    assert_eq!(e.details["op"], "truncate");
+    assert_eq!(s.resume(tmp.path(), "s1", 3000, 2000).unwrap(), 2000);
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 2000);
+    assert_eq!(s.digest("s1").unwrap().offset, 2000);
+}
+
+/// Item 8: a piece is at most 1 MiB.
+#[test]
+fn piece_over_1mib_refused() {
+    let n = staging::MAX_PIECE + 1;
+    let bytes = media(n);
+    let (tmp, s, _) = setup(n);
+    let mut w = s.write("s1", 0, n as u64, &hash_of(&bytes)).unwrap();
+    let e = w.push(&bytes).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INVALID_REQUEST", &serde_json::json!("pieceTooLarge"))
+    );
+    // The napi wrapper refuses an uncopied piece with the same error, ending the chunk the same way.
+    assert_eq!(e.details, staging::piece_too_large().details);
+    assert_eq!(w.push(&bytes[..1]).unwrap_err().code, "INVALID_REQUEST");
+    drop(w);
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 0);
+    assert_eq!(chunk(&s, "s1", &bytes, 0, n, staging::MAX_PIECE), n as u64);
 }

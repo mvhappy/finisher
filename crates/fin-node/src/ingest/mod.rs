@@ -5,7 +5,8 @@
 
 mod staging;
 
-use std::sync::{Arc, LazyLock, Mutex, TryLockError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use fin_core::CoreError;
 use napi::bindgen_prelude::{AsyncTask, Buffer};
@@ -13,7 +14,7 @@ use napi::{Env, Result, Task};
 use napi_derive::napi;
 use serde_json::json;
 
-use self::staging::{Chunk, Sessions};
+use self::staging::{Chunk, MAX_PIECE, Sessions, piece_too_large};
 use super::{guarded, reject};
 
 static SESSIONS: LazyLock<Sessions> = LazyLock::new(Sessions::default);
@@ -96,7 +97,10 @@ pub fn ingest_write(
         let chunk = SESSIONS.write(&session_id, offset, len, &chunk_hash)?;
         Ok(IngestChunk {
             session: session_id,
-            chunk: Arc::new(Mutex::new(Some(chunk))),
+            held: Arc::new(Held {
+                busy: AtomicBool::new(false),
+                chunk: Mutex::new(Some(chunk)),
+            }),
         })
     })
 }
@@ -124,34 +128,51 @@ pub fn ingest_discard(dir: String, session_id: String) -> AsyncTask<IngestUnitTa
     unit_task(move || SESSIONS.discard(dir.as_ref(), &session_id))
 }
 
-/// One chunk being written ([`ingest_write`]); one call on it at a time.
+/// One chunk being written ([`ingest_write`]). One call on it at a time, reserved on the JS
+/// thread before anything is copied, so unawaited pushes never pile up copies (a second call is
+/// `INGEST_BUSY`); a piece is at most 1 MiB (`INVALID_REQUEST {reason: pieceTooLarge}`, refused
+/// uncopied, ending the chunk). An unended chunk the JS side drops is cut back off the JS thread.
 #[napi]
 pub struct IngestChunk {
     session: String,
-    chunk: Arc<Mutex<Option<Chunk>>>,
+    held: Arc<Held>,
 }
 
-type Held = Arc<Mutex<Option<Chunk>>>;
+/// The chunk and its one reservation.
+struct Held {
+    busy: AtomicBool,
+    chunk: Mutex<Option<Chunk>>,
+}
 
-/// Runs `f` on the chunk, `INGEST_BUSY` while another call on it runs.
-fn with_chunk<T>(
-    held: &Held,
-    session: &str,
-    f: impl FnOnce(&mut Option<Chunk>) -> std::result::Result<T, CoreError>,
-) -> std::result::Result<T, CoreError> {
-    match held.try_lock() {
-        Ok(mut chunk) => f(&mut chunk),
-        Err(TryLockError::WouldBlock) => Err(CoreError::new(
-            "INGEST_BUSY",
-            "another call on this chunk is running",
-        )
-        .with_details(json!({ "session": session }))),
-        // A call panicked mid-chunk: the chunk ends (truncated back by its drop).
-        Err(TryLockError::Poisoned(p)) => {
+/// A call's hold of the chunk, given back when its task ends or is dropped unrun.
+struct Reserved(Arc<Held>);
+
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+impl Reserved {
+    /// The chunk (`None` once it ended). A call that panicked mid-chunk ends it (cut back by its
+    /// drop).
+    fn chunk(&self) -> std::result::Result<MutexGuard<'_, Option<Chunk>>, CoreError> {
+        self.0.chunk.lock().map_err(|p| {
             p.into_inner().take();
-            Err(CoreError::new("INTERNAL", "the chunk failed")
-                .with_details(json!({ "session": session })))
+            CoreError::new("INTERNAL", "the chunk failed")
+        })
+    }
+}
+
+impl IngestChunk {
+    fn reserve(&self) -> std::result::Result<Reserved, CoreError> {
+        if self.held.busy.swap(true, Ordering::AcqRel) {
+            return Err(
+                CoreError::new("INGEST_BUSY", "another call on this chunk is running")
+                    .with_details(json!({ "session": self.session })),
+            );
         }
+        Ok(Reserved(self.held.clone()))
     }
 }
 
@@ -164,36 +185,61 @@ impl IngestChunk {
     /// Writes the next piece of the body.
     #[napi(catch_unwind)]
     pub fn push(&self, piece: Buffer) -> AsyncTask<IngestUnitTask> {
-        let (held, session, piece) = (self.chunk.clone(), self.session.clone(), piece.to_vec());
+        let reserved = self.reserve();
+        let too_large = piece.len() > MAX_PIECE;
+        let piece = if reserved.is_ok() && !too_large {
+            piece.to_vec()
+        } else {
+            Vec::new()
+        };
         unit_task(move || {
-            with_chunk(&held, &session, |c| {
-                c.as_mut().ok_or_else(ended)?.push(&piece)
-            })
+            let reserved = reserved?;
+            let mut chunk = reserved.chunk()?;
+            let chunk = chunk.as_mut().ok_or_else(ended)?;
+            if too_large {
+                return Err(chunk.refuse(piece_too_large()));
+            }
+            chunk.push(&piece)
         })
     }
 
     /// Ends the chunk; resolves to the new committed offset.
     #[napi(catch_unwind)]
     pub fn end(&self) -> AsyncTask<IngestOffsetTask> {
-        let (held, session) = (self.chunk.clone(), self.session.clone());
+        let reserved = self.reserve();
         offset_task(move || {
-            with_chunk(&held, &session, |c| {
-                c.take().ok_or_else(ended)?.end().map(|o| o as f64)
-            })
+            let reserved = reserved?;
+            let chunk = reserved.chunk()?.take().ok_or_else(ended)?;
+            chunk.end().map(|o| o as f64)
         })
     }
 
-    /// Ends the chunk without committing it (nothing when it ended already).
+    /// Ends the chunk without committing it (nothing when it ended already); rejects with
+    /// `IO_ERROR {op: truncate}` when the cut back fails.
     #[napi(catch_unwind)]
     pub fn abort(&self) -> AsyncTask<IngestUnitTask> {
-        let (held, session) = (self.chunk.clone(), self.session.clone());
+        let reserved = self.reserve();
         unit_task(move || {
-            with_chunk(&held, &session, |c| {
-                if let Some(chunk) = c.take() {
-                    chunk.abort();
-                }
-                Ok(())
-            })
+            let reserved = reserved?;
+            let chunk = reserved.chunk()?.take();
+            chunk.map_or(Ok(()), Chunk::abort)
         })
+    }
+}
+
+impl Drop for IngestChunk {
+    fn drop(&mut self) {
+        // The JS object was collected (a finalizer, on the JS thread): an unended chunk is cut
+        // back on a thread of its own. A call in flight holds the chunk; its task drops it.
+        let Ok(mut held) = self.held.chunk.try_lock() else {
+            return;
+        };
+        if let Some(chunk) = held.take() {
+            let spawned = std::thread::Builder::new()
+                .name("ingest-chunk-drop".into())
+                .spawn(move || drop(chunk));
+            // No thread to be had: the cut back happens here rather than not at all.
+            drop(spawned);
+        }
     }
 }

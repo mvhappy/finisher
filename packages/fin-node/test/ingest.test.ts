@@ -74,3 +74,22 @@ test("refusals cut the chunk back and one call runs at a time", async () => {
   await expect(ingestOpen(dir, `${id}x`, 1.5)).rejects.toMatchObject({ code: "INVALID_REQUEST" });
   await ingestDiscard(dir, id);
 });
+
+test("a push is reserved before its copy and a piece is at most 1 MiB", async () => {
+  const bytes = media(3 << 20);
+  await ingestOpen(dir, id, bytes.length);
+  const w = await ingestWrite(id, 0, 2 << 20, hashOf(bytes.subarray(0, 2 << 20)));
+  // Two pushes not awaited: the second is refused at once, uncopied.
+  const first = w.push(bytes.subarray(0, 1 << 20));
+  await expect(w.push(bytes.subarray(1 << 20, 2 << 20))).rejects.toMatchObject({ code: "INGEST_BUSY" });
+  await first;
+  await w.push(bytes.subarray(1 << 20, 2 << 20));
+  expect(await w.end()).toBe(2 << 20);
+  // A piece over 1 MiB ends its chunk, cut back.
+  const big = await ingestWrite(id, 2 << 20, 1 << 20, hashOf(bytes.subarray(2 << 20)));
+  await expect(big.push(Buffer.alloc((1 << 20) + 1))).rejects.toMatchObject({ code: "INVALID_REQUEST", details: { reason: "pieceTooLarge" } });
+  await expect(big.push(bytes.subarray(2 << 20, (2 << 20) + 1))).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+  expect(statSync(data()).size).toBe(2 << 20);
+  await expect(ingestWrite(id, 0, 1, hashOf(bytes.subarray(0, 1)))).rejects.toMatchObject({ code: "INGEST_OFFSET" });
+  await ingestDiscard(dir, id);
+});

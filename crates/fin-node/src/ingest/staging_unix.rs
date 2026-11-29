@@ -1,5 +1,6 @@
-//! The staging file's Unix side (`staging.rs`): every name opened or made relative to its
-//! folder's descriptor, never through a link.
+//! The staging file's Unix side (`staging.rs`): the root opened without following a link at it,
+//! every name below opened or made relative to its folder's descriptor, never through a link,
+//! with its mode set on the handle whatever the umask.
 
 use std::ffi::{CString, OsStr};
 use std::fs::File;
@@ -9,7 +10,15 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::Path;
 
-use super::{DATA, OpenErr};
+use super::DATA;
+use super::err::OpenErr;
+
+/// Test hook: the next session folder made fails before its `data` is created.
+#[cfg(test)]
+pub(super) static FAIL_DATA_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+const DIR: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
 
 fn c(name: &OsStr) -> io::Result<CString> {
     CString::new(name.as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
@@ -23,21 +32,10 @@ fn fd(ret: libc::c_int) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(ret) })
 }
 
-fn open_dir(dir: &Path) -> io::Result<File> {
-    let path = c(dir.as_os_str())?;
-    // SAFETY: `path` is a NUL-terminated string that outlives the call.
-    fd(unsafe {
-        libc::open(
-            path.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    })
-}
-
 fn open_at(dir: &File, name: &str, flags: libc::c_int, mode: libc::c_uint) -> io::Result<File> {
     let name = c(OsStr::new(name))?;
-    // SAFETY: `dir` is an open descriptor and `name` a NUL-terminated string, both alive
-    // across the call.
+    // SAFETY: `dir` is an open descriptor and `name` a NUL-terminated string, both alive across
+    // the call.
     fd(unsafe {
         libc::openat(
             dir.as_raw_fd(),
@@ -48,12 +46,9 @@ fn open_at(dir: &File, name: &str, flags: libc::c_int, mode: libc::c_uint) -> io
     })
 }
 
-/// What is at `name` in `dir` (not followed) when it is not a folder (`folder`) or regular
-/// file: `"symlink"`, `"notAFolder"`, `"notAFile"`, `"unreadable"`; `None` when it is.
-fn what_is(dir: &File, name: &str, folder: bool) -> Option<Vec<String>> {
-    let Ok(cname) = c(OsStr::new(name)) else {
-        return Some(vec!["name".into()]);
-    };
+/// The `stat` of `name` in `dir`, not followed.
+fn stat_at(dir: &File, name: &str) -> io::Result<libc::stat> {
+    let cname = c(OsStr::new(name))?;
     // SAFETY: an all-zero `stat` is a valid value for `fstatat` to fill.
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: `dir` is open, `cname` NUL-terminated and `st` a valid out-pointer.
@@ -65,17 +60,24 @@ fn what_is(dir: &File, name: &str, folder: bool) -> Option<Vec<String>> {
             libc::AT_SYMLINK_NOFOLLOW,
         )
     };
-    let kind = st.st_mode & libc::S_IFMT;
-    let problem = if r != 0 {
-        "unreadable"
-    } else if kind == libc::S_IFLNK {
-        "symlink"
-    } else if folder && kind != libc::S_IFDIR {
-        "notAFolder"
-    } else if !folder && kind != libc::S_IFREG {
-        "notAFile"
-    } else {
-        return None;
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(st)
+}
+
+/// What is at `name` in `dir` (not followed) when it is not a folder (`folder`) or regular
+/// file: `"symlink"`, `"notAFolder"`, `"notAFile"`, `"unreadable"`; `None` when it is.
+fn what_is(dir: &File, name: &str, folder: bool) -> Option<Vec<String>> {
+    let problem = match stat_at(dir, name) {
+        Err(_) => "unreadable",
+        Ok(st) => match st.st_mode & libc::S_IFMT {
+            libc::S_IFLNK => "symlink",
+            libc::S_IFDIR if folder => return None,
+            libc::S_IFREG if !folder => return None,
+            _ if folder => "notAFolder",
+            _ => "notAFile",
+        },
     };
     Some(vec![problem.into()])
 }
@@ -84,12 +86,12 @@ fn unsafe_at(dir: &File, name: &str, folder: bool) -> OpenErr {
     OpenErr::Unsafe(what_is(dir, name, folder).unwrap_or_else(|| vec!["changed".into()]))
 }
 
-/// What is wrong with the open session folder or staging file: another owner, a group or
-/// other bit, more than one link (a file), the wrong kind.
+/// What is wrong with an open session folder or staging file: the wrong kind, a second link (a
+/// file), another owner, a group or other bit.
 fn problems(f: &File, folder: bool) -> io::Result<Vec<String>> {
     let m = f.metadata()?;
     let mut out = Vec::new();
-    if folder != m.is_dir() || (!folder && !m.is_file()) {
+    if (folder && !m.is_dir()) || (!folder && !m.is_file()) {
         out.push(if folder { "notAFolder" } else { "notAFile" }.to_string());
     }
     if !folder && m.nlink() != 1 {
@@ -117,8 +119,7 @@ fn checked(f: File, folder: bool) -> Result<File, OpenErr> {
 
 /// `name` in `dir` as a folder, never through a link.
 fn folder_at(dir: &File, name: &str) -> Result<File, OpenErr> {
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
-    match open_at(dir, name, flags, 0) {
+    match open_at(dir, name, DIR, 0) {
         Ok(f) => checked(f, true),
         Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Err(OpenErr::Missing),
         Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
@@ -128,8 +129,60 @@ fn folder_at(dir: &File, name: &str) -> Result<File, OpenErr> {
     }
 }
 
-pub(super) fn create(dir: &Path, session: &str) -> Result<File, OpenErr> {
-    let root = open_dir(dir).map_err(|e| OpenErr::Io("open", e))?;
+/// The staging root `dir`, a folder opened without following a link at it.
+pub(super) fn open_root(dir: &Path) -> Result<File, OpenErr> {
+    let path = c(dir.as_os_str()).map_err(|e| OpenErr::Io("open", e))?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    match fd(unsafe { libc::open(path.as_ptr(), DIR | libc::O_CLOEXEC) }) {
+        Ok(f) => Ok(f),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Err(OpenErr::Missing),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
+            Err(OpenErr::Unsafe(vec!["symlink".into()]))
+        }
+        Err(e) => Err(OpenErr::Io("open", e)),
+    }
+}
+
+/// Opens the folder `session` just made in `root` and gives it mode 0700 on the handle. A umask
+/// that took the owner's own bits leaves it unopenable: then it is made 0700 by name, after
+/// `fstatat` showed a folder of this user there, and the handle opened after must be that folder.
+fn made_folder(root: &File, session: &str) -> Result<File, OpenErr> {
+    let folder = match open_at(root, session, DIR, 0) {
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
+            let before = stat_at(root, session).map_err(|e| OpenErr::Io("inspect", e))?;
+            // SAFETY: geteuid has no preconditions and cannot fail.
+            if before.st_mode & libc::S_IFMT != libc::S_IFDIR
+                || before.st_uid != unsafe { libc::geteuid() }
+            {
+                return Err(unsafe_at(root, session, true));
+            }
+            let name = c(OsStr::new(session)).map_err(|e| OpenErr::Io("create", e))?;
+            // SAFETY: `root` is open and `name` NUL-terminated.
+            if unsafe { libc::fchmodat(root.as_raw_fd(), name.as_ptr(), 0o700, 0) } != 0 {
+                return Err(OpenErr::Io("create", io::Error::last_os_error()));
+            }
+            let f = open_at(root, session, DIR, 0).map_err(|_| unsafe_at(root, session, true))?;
+            let m = f.metadata().map_err(|e| OpenErr::Io("inspect", e))?;
+            // `dev_t` and `ino_t` are not `u64` everywhere.
+            #[allow(clippy::unnecessary_cast)]
+            let was = (before.st_dev as u64, before.st_ino as u64);
+            if (m.dev(), m.ino()) != was {
+                return Err(OpenErr::Unsafe(vec!["changed".into()]));
+            }
+            f
+        }
+        Err(_) => return Err(unsafe_at(root, session, true)),
+        Ok(f) => f,
+    };
+    folder
+        .set_permissions(std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| OpenErr::Io("create", e))?;
+    checked(folder, true)
+}
+
+/// Makes `<root>/<session>/data` (module docs of `staging.rs`); a session folder whose `data`
+/// could not be made is removed again.
+pub(super) fn create(root: &File, session: &str) -> Result<File, OpenErr> {
     let name = c(OsStr::new(session)).map_err(|e| OpenErr::Io("create", e))?;
     // SAFETY: `root` is open and `name` NUL-terminated.
     if unsafe { libc::mkdirat(root.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
@@ -137,36 +190,36 @@ pub(super) fn create(dir: &Path, session: &str) -> Result<File, OpenErr> {
         if e.raw_os_error() != Some(libc::EEXIST) {
             return Err(OpenErr::Io("create", e));
         }
-        return Err(match what_is(&root, session, true) {
+        return Err(match what_is(root, session, true) {
             Some(problems) => OpenErr::Unsafe(problems),
             None => OpenErr::Exists,
         });
     }
-    let folder = open_at(
-        &root,
-        session,
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-        0,
-    )
-    .map_err(|_| unsafe_at(&root, session, true))?;
-    // The umask can only take bits away; set the modes exactly.
-    folder
-        .set_permissions(std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| OpenErr::Io("create", e))?;
-    let folder = checked(folder, true)?;
-    let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
-    let file = open_at(&folder, DATA, flags, 0o600).map_err(|e| match e.raw_os_error() {
-        Some(libc::EEXIST) => unsafe_at(&folder, DATA, false),
-        _ => OpenErr::Io("create", e),
-    })?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| OpenErr::Io("create", e))?;
-    checked(file, false)
+    let made = made_folder(root, session).and_then(|folder| {
+        #[cfg(test)]
+        if FAIL_DATA_FOR_TEST.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err(OpenErr::Io(
+                "create",
+                io::Error::other("injected create failure"),
+            ));
+        }
+        let flags = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW;
+        let file = open_at(&folder, DATA, flags, 0o600).map_err(|e| match e.raw_os_error() {
+            Some(libc::EEXIST) => unsafe_at(&folder, DATA, false),
+            _ => OpenErr::Io("create", e),
+        })?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| OpenErr::Io("create", e))?;
+        checked(file, false)
+    });
+    if made.is_err() {
+        let _ = remove(root, session);
+    }
+    made
 }
 
-pub(super) fn reopen(dir: &Path, session: &str) -> Result<File, OpenErr> {
-    let root = open_dir(dir).map_err(|e| OpenErr::Io("open", e))?;
-    let folder = folder_at(&root, session)?;
+pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
+    let folder = folder_at(root, session)?;
     // O_NONBLOCK: a FIFO planted at the name never holds the call.
     let flags = libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK;
     let file = match open_at(&folder, DATA, flags, 0) {
@@ -180,11 +233,9 @@ pub(super) fn reopen(dir: &Path, session: &str) -> Result<File, OpenErr> {
     checked(file, false)
 }
 
-pub(super) fn remove(dir: &Path, session: &str) -> io::Result<()> {
-    let root = match open_dir(dir) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        r => r?,
-    };
+/// Removes `data` and the session folder, each through its folder's descriptor; a link or file
+/// at the session's name is removed itself, never followed.
+pub(super) fn remove(root: &File, session: &str) -> io::Result<()> {
     let name = c(OsStr::new(session))?;
     let unlink = |at: &File, name: &CString, flags: libc::c_int| {
         // SAFETY: `at` is open and `name` NUL-terminated.
@@ -198,21 +249,18 @@ pub(super) fn remove(dir: &Path, session: &str) -> io::Result<()> {
             Err(e)
         }
     };
-    match open_at(
-        &root,
-        session,
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW,
-        0,
-    ) {
+    match open_at(root, session, DIR, 0) {
         Ok(folder) => {
             unlink(&folder, &c(OsStr::new(DATA))?, 0)?;
             drop(folder);
-            unlink(&root, &name, libc::AT_REMOVEDIR)
+            unlink(root, &name, libc::AT_REMOVEDIR)
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        // A folder made unopenable (mode 000) is empty when `data` could not be made in it.
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) => unlink(root, &name, libc::AT_REMOVEDIR),
         // A link or a file at the name: it goes, what a link leads to stays.
         Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
-            unlink(&root, &name, 0)
+            unlink(root, &name, 0)
         }
         Err(e) => Err(e),
     }

@@ -1,30 +1,29 @@
 //! The remote-ingest staging file and its resumable hash (plan 2026-11-28-remote-ingest Task 2,
 //! arch §20): the bytes a device uploads land in `<dir>/<sessionId>/data` (`dir`: the server's
 //! `<server-data>/ingest`, made private by `finisherd`), one verified chunk at a time. No napi
-//! here: `ingest/mod.rs` runs each call on the libuv pool; `tests/ingest_staging.rs` includes it.
+//! here: `ingest/mod.rs` runs each call on the libuv pool; `tests/ingest_staging*.rs` include it.
 //!
-//! - **Created private and confined:** the session folder is made exclusively (0700) and opened
-//!   relative to `dir`'s handle without following a link (`openat(O_DIRECTORY | O_NOFOLLOW)`),
-//!   and `data` is created exclusively (0600) in that open folder (`O_EXCL | O_NOFOLLOW`), both
-//!   checked on their handles (this user's, no group or other bit, one link). A link or file
-//!   already at either name is never followed or taken over (`SERVER_DATA_UNSAFE`,
-//!   `ALREADY_EXISTS`). On Windows both are created with fin-registry's protected owner-only
-//!   DACL in the call that makes them, and a reparse point at either name is refused.
-//! - **One chunk at a time:** [`Sessions::write`] hands out the session's one [`Chunk`] (a
-//!   second is `INGEST_BUSY` until it ends) for the bytes `[offset, offset + len)`, `offset` being
-//!   the committed one and `offset + len` at most the declared size. Its pieces are written at
-//!   their offsets as they come (no chunk is held whole), hashed by a chunk hasher and a clone of
-//!   the file's; [`Chunk::end`] needs `len` bytes and the chunk hash, `fsync`s, then adopts both. A
-//!   refusal, an I/O failure, [`Chunk::abort`] or a dropped chunk truncates the file back to the
-//!   committed offset and nothing advances, so the whole-file hash only ever covers verified
-//!   chunks (the clone costs no re-read and no buffered copy of the chunk).
-//! - **Sniffed first:** the head of the chunk at offset 0 (its first 512 bytes, the probe's own
-//!   head, or all of a shorter chunk) is gathered before anything is written and refused when
-//!   `fin_probe::place::kind_of` does not take it (`ASSET_TYPE_UNSUPPORTED`), so nothing of a file
-//!   the probe would refuse reaches the disk.
+//! - **Created private and confined:** `dir` is opened without following a link at it, the
+//!   session folder is made in it and `data` in that folder, each relative to its parent's open
+//!   handle (`mkdirat`/`openat` with `O_NOFOLLOW`; Windows `NtCreateFile` with `RootDirectory`
+//!   and an owner-only protected DACL in the call), with their modes set on the handles whatever
+//!   the umask, and each handle checked: this user's, no group or other bit (the DACL, read from
+//!   the handle, on Windows), one link, no link or reparse point. A link or file already at either
+//!   name is never followed or taken over (`SERVER_DATA_UNSAFE`, `ALREADY_EXISTS`); a session
+//!   folder whose `data` could not be made is removed again.
+//! - **Bound to its root:** a session open here belongs to the root it was opened under (its
+//!   folder identity): a resume, discard or open naming another is `INVALID_REQUEST {reason:
+//!   otherStagingRoot}`. Ids are the server's canonical `[a-z0-9_-]{1,64}`, one name in the
+//!   table and on a case-insensitive volume alike.
+//! - **One holder at a time:** a chunk ([`Sessions::write`]), an open, a resume or a discard holds
+//!   the session for its whole run (a discard through the deletion, also of a session not open
+//!   here); anything else meanwhile is `INGEST_BUSY`. The chunk's rules are in `staging_chunk.rs`.
 //! - **Resumable:** after a restart, [`Sessions::resume`] reopens the file (checked as above),
-//!   truncates anything past the offset the caller committed (a crash between the `fsync` and the
-//!   caller's record) and rebuilds the hasher from the staged prefix.
+//!   reads and hashes the committed prefix, and only then cuts anything past it (a crash between
+//!   the `fsync` and the caller's record), so a failing read changes nothing.
+//! - **Rollback reported:** a cut back that fails is the call's error (`IO_ERROR {op:
+//!   truncate}`) and leaves the session dirty: [`Sessions::digest`] refuses it until the next
+//!   chunk or resume cuts the tail.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -33,10 +32,31 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use fin_core::CoreError;
+use fin_probe::create::{FolderId, folder_id};
 use serde_json::json;
+
+#[path = "staging_chunk.rs"]
+mod chunk;
+#[path = "staging_err.rs"]
+mod err;
+
+pub use self::chunk::Chunk;
+#[allow(unused_imports)] // the napi wrapper's refusal of a piece it does not copy
+pub use self::chunk::piece_too_large;
+use self::err::*;
+
+#[cfg(unix)]
+#[path = "staging_unix.rs"]
+mod os;
+
+#[cfg(windows)]
+#[path = "staging_windows.rs"]
+mod os;
 
 pub type Error = CoreError;
 
+/// The largest piece one push takes: the napi wrapper refuses a larger one before copying it.
+pub const MAX_PIECE: usize = 1 << 20;
 /// The head the chunk at offset 0 is sniffed on: `fin_probe::place`'s own (its sniff's 16 bytes and
 /// enough text to find an SVG's `<`).
 const SNIFF_HEAD: u64 = 512;
@@ -50,22 +70,32 @@ const DATA: &str = "data";
 /// A staged upload between chunks.
 struct Staging {
     file: File,
+    /// The staging root it was opened under.
+    root: FolderId,
     /// The declared size.
     bytes: u64,
     /// The verified, synced length.
     committed: u64,
     /// The BLAKE3 of `[0, committed)`.
     hasher: blake3::Hasher,
-    /// A truncation back failed: the file may hold bytes past `committed`, cut before the next chunk.
+    /// A cut back failed: the file may hold bytes past `committed`, cut before the next chunk.
     dirty: bool,
-    /// Test hook: a write reaching past this offset fails there.
     #[cfg(test)]
+    hooks: StagingHooks,
+}
+
+/// Test hooks of one staging file: a write reaching past an offset fails there, the next cut
+/// back fails.
+#[cfg(test)]
+#[derive(Default)]
+struct StagingHooks {
     fail_after: Option<u64>,
+    fail_truncate: bool,
 }
 
 enum State {
     Idle(Box<Staging>),
-    /// A chunk, an open or a resume has it.
+    /// A chunk, an open, a resume or a discard has it.
     Busy,
 }
 
@@ -75,6 +105,17 @@ type Map = Arc<Mutex<HashMap<String, State>>>;
 #[derive(Default)]
 pub struct Sessions {
     map: Map,
+    #[cfg(test)]
+    hooks: SessionHooks,
+}
+
+/// Test hooks: the next prefix read fails; a call between a discard's hold and its deletion.
+#[cfg(test)]
+#[derive(Default)]
+struct SessionHooks {
+    fail_read: std::sync::atomic::AtomicBool,
+    #[allow(clippy::type_complexity)]
+    before_remove: Mutex<Option<Box<dyn FnOnce(&Sessions) + Send>>>,
 }
 
 /// A session's committed offset, declared size and the BLAKE3 of what is committed.
@@ -86,131 +127,62 @@ pub struct Digest {
     pub hash: blake3::Hash,
 }
 
-/// The one chunk being written to a session ([`Sessions::write`]).
-pub struct Chunk {
-    home: Map,
-    session: String,
-    /// `None` once the chunk ended (its staging went back to the session).
-    staging: Option<Box<Staging>>,
-    offset: u64,
-    len: u64,
-    /// Bytes pushed so far (the gathered head included).
-    received: u64,
-    expected: blake3::Hash,
-    chunk: blake3::Hasher,
-    /// The whole file's hasher with this chunk's pieces, adopted when the chunk holds.
-    whole: blake3::Hasher,
-    /// The head of the chunk at offset 0, gathered until it is sniffed.
-    head: Option<Vec<u8>>,
-}
-
 fn lock(map: &Map) -> MutexGuard<'_, HashMap<String, State>> {
-    // A panic never happens with the map held (no call under it can panic but an allocation).
+    // No call under the map can panic but an allocation.
     map.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn invalid(message: &str, details: serde_json::Value) -> Error {
-    CoreError::new("INVALID_REQUEST", message).with_details(details)
-}
-
-fn not_found(session: &str) -> Error {
-    CoreError::new("INGEST_NOT_FOUND", "no such upload session")
-        .with_details(json!({ "session": session }))
-        .with_fix("begin the upload again")
-}
-
-fn busy(session: &str) -> Error {
-    CoreError::new(
-        "INGEST_BUSY",
-        "another request for this upload session is running",
-    )
-    .with_details(json!({ "session": session }))
-    .with_fix("retry after the request in flight ends")
-}
-
-fn offset_error(expected: u64) -> Error {
-    CoreError::new("INGEST_OFFSET", "the chunk is not at the session's offset")
-        .with_details(json!({ "expected": expected }))
-        .with_fix("send the chunk at the expected offset")
-}
-
-fn io_error(op: &str, e: &io::Error) -> Error {
-    CoreError::new(
-        "IO_ERROR",
-        format!("cannot {op} the upload's staging file: {e}"),
-    )
-    .with_details(json!({ "op": op, "reason": e.kind().to_string() }))
-}
-
-fn unsafe_error(path: &Path, problems: Vec<String>) -> Error {
-    CoreError::new(
-        "SERVER_DATA_UNSAFE",
-        format!(
-            "the upload's staging at {} is not a private folder and file",
-            path.display()
-        ),
-    )
-    .with_details(json!({ "path": path.display().to_string(), "problems": problems }))
-}
-
-fn check_id(session: &str) -> Result<(), Error> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    if (1..=64).contains(&session.len()) && session.chars().all(plain) {
-        return Ok(());
-    }
-    Err(invalid(
-        "a session id is 1 to 64 of A-Z, a-z, 0-9, '_' and '-'",
-        json!({ "field": "session" }),
-    ))
-}
-
-fn check_bytes(bytes: u64) -> Result<(), Error> {
-    if (1..=MAX_BYTES).contains(&bytes) {
-        return Ok(());
-    }
-    Err(invalid(
-        "an upload's size is 1 to 2^53 bytes",
-        json!({ "field": "bytes", "bytes": bytes }),
-    ))
-}
-
-/// The 32 bytes of `blake3:<64 lower-case hex digits>`.
-fn parse_hash(text: &str) -> Result<blake3::Hash, Error> {
-    let bad = || {
-        invalid(
-            "a chunk hash is blake3: and 64 lower-case hex digits",
-            json!({ "field": "chunkHash" }),
-        )
+/// Ends a `Busy` hold of `session`: back to idle with `staging`, or gone without.
+fn settle(map: &Map, session: &str, staging: Option<Box<Staging>>) {
+    let mut map = lock(map);
+    match staging {
+        Some(st) => map.insert(session.to_string(), State::Idle(st)),
+        None => map.remove(session),
     };
-    let hex = text.strip_prefix("blake3:").ok_or_else(bad)?;
-    if hex.len() != 64 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return Err(bad());
+}
+
+/// The staging root `dir`, opened without following a link at it, and its identity.
+fn root_of(dir: &Path, session: &str) -> Result<(File, FolderId), Error> {
+    let root = os::open_root(dir).map_err(|e| open_error(e, dir, session, true))?;
+    let id = folder_id(&root).map_err(|e| io_error("inspect", &e))?;
+    Ok((root, id))
+}
+
+impl Staging {
+    fn new(file: File, root: FolderId, bytes: u64, committed: u64, hasher: blake3::Hasher) -> Self {
+        Staging {
+            file,
+            root,
+            bytes,
+            committed,
+            hasher,
+            dirty: false,
+            #[cfg(test)]
+            hooks: StagingHooks::default(),
+        }
     }
-    blake3::Hash::from_hex(hex).map_err(|_| bad())
-}
 
-/// Why an open of the staging was refused.
-enum OpenErr {
-    /// Nothing at the session folder or its `data`.
-    Missing,
-    /// A real session folder is already there.
-    Exists,
-    /// A link, a non-folder or non-file, another owner, an open mode.
-    Unsafe(Vec<String>),
-    Io(&'static str, io::Error),
-}
+    /// Cuts the file back to `committed`; a failure leaves it dirty.
+    fn truncate(&mut self) -> io::Result<()> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.hooks.fail_truncate) {
+            self.dirty = true;
+            return Err(io::Error::other("injected truncate failure"));
+        }
+        let cut = self.file.set_len(self.committed);
+        self.dirty = cut.is_err();
+        cut
+    }
 
-fn open_error(e: OpenErr, dir: &Path, session: &str) -> Error {
-    let path = dir.join(session);
-    match e {
-        OpenErr::Missing => not_found(session),
-        OpenErr::Exists => CoreError::new(
-            "ALREADY_EXISTS",
-            "the session's staging folder is already there",
-        )
-        .with_details(json!({ "path": path.display().to_string() })),
-        OpenErr::Unsafe(problems) => unsafe_error(&path, problems),
-        OpenErr::Io(op, e) => io_error(op, &e),
+    fn write_at(&mut self, buf: &[u8], at: u64) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(limit) = self.hooks.fail_after.filter(|&n| at + buf.len() as u64 > n) {
+            self.hooks.fail_after = None;
+            let keep = usize::try_from(limit.saturating_sub(at)).unwrap_or(usize::MAX);
+            os::write_all_at(&self.file, &buf[..keep.min(buf.len())], at)?;
+            return Err(io::Error::other("injected write failure"));
+        }
+        os::write_all_at(&self.file, buf, at)
     }
 }
 
@@ -219,30 +191,34 @@ impl Sessions {
     pub fn open(&self, dir: &Path, session: &str, bytes: u64) -> Result<(), Error> {
         check_id(session)?;
         check_bytes(bytes)?;
+        let (root, id) = root_of(dir, session)?;
         {
             let mut map = lock(&self.map);
-            if map.contains_key(session) {
-                return Err(open_error(OpenErr::Exists, dir, session));
-            }
-            map.insert(session.to_string(), State::Busy);
+            match map.get(session) {
+                Some(State::Busy) => return Err(busy(session)),
+                Some(State::Idle(st)) if st.root != id => return Err(other_root(dir)),
+                Some(State::Idle(_)) => return Err(exists(dir, session)),
+                None => map.insert(session.to_string(), State::Busy),
+            };
         }
-        match os::create(dir, session) {
+        match os::create(&root, session) {
             Ok(file) => {
-                let st = Staging::new(file, bytes, 0, blake3::Hasher::new());
+                let st = Staging::new(file, id, bytes, 0, blake3::Hasher::new());
                 settle(&self.map, session, Some(Box::new(st)));
                 Ok(())
             }
             Err(e) => {
                 settle(&self.map, session, None);
-                Err(open_error(e, dir, session))
+                Err(open_error(e, dir, session, false))
             }
         }
     }
 
     /// The session's one chunk `[offset, offset + len)` with the hash `chunk_hash`
     /// (`blake3:<hex>`): `INGEST_NOT_FOUND` for a session not open here, `INGEST_BUSY` while
-    /// another chunk or call has it, `INGEST_OFFSET {expected}` off the committed offset,
-    /// `INVALID_REQUEST` for an empty chunk or one past the declared size.
+    /// another call has it, `INGEST_OFFSET {expected}` off the committed offset, `INVALID_REQUEST`
+    /// for an empty chunk, one past the declared size or a first chunk shorter than the sniff's
+    /// head (`firstChunkShort`), `IO_ERROR {op: truncate}` when a dirty tail cannot be cut.
     pub fn write(
         &self,
         session: &str,
@@ -266,36 +242,37 @@ impl Sessions {
                     json!({ "offset": offset, "len": len, "bytes": st.bytes }),
                 ));
             }
+            if offset == 0 && len < SNIFF_HEAD.min(st.bytes) {
+                return Err(invalid(
+                    "the first chunk holds at least the first 512 bytes (or the whole upload)",
+                    json!({ "reason": "firstChunkShort", "len": len, "bytes": st.bytes }),
+                ));
+            }
             let State::Idle(st) = std::mem::replace(state, State::Busy) else {
                 unreachable!("matched above")
             };
             st
         };
-        if staging.dirty {
-            if let Err(e) = staging.file.set_len(staging.committed) {
-                settle(&self.map, session, Some(staging));
-                return Err(io_error("truncate", &e));
-            }
-            staging.dirty = false;
+        if staging.dirty
+            && let Err(e) = staging.truncate()
+        {
+            settle(&self.map, session, Some(staging));
+            return Err(truncate_error(&e, None));
         }
-        Ok(Chunk {
-            home: self.map.clone(),
-            session: session.to_string(),
-            whole: staging.hasher.clone(),
-            staging: Some(staging),
+        Ok(Chunk::new(
+            self.map.clone(),
+            session,
+            staging,
             offset,
             len,
-            received: 0,
             expected,
-            chunk: blake3::Hasher::new(),
-            head: (offset == 0).then(Vec::new),
-        })
+        ))
     }
 
     /// Reopens the staging file of `session` (after a restart, or open here and idle) at the
-    /// committed `offset`: anything past it is cut, and the hasher is rebuilt from `[0, offset)`.
-    /// `INGEST_OFFSET {expected}` when less than `offset` is staged (nothing changed),
-    /// `INGEST_NOT_FOUND` when nothing is.
+    /// committed `offset`: the hasher is rebuilt from `[0, offset)` and only then is anything past
+    /// it cut. `INGEST_OFFSET {expected}` when less than `offset` is staged, `INGEST_NOT_FOUND`
+    /// when nothing is; a refusal or failure before the cut changes nothing.
     pub fn resume(&self, dir: &Path, session: &str, bytes: u64, offset: u64) -> Result<u64, Error> {
         check_id(session)?;
         check_bytes(bytes)?;
@@ -305,71 +282,124 @@ impl Sessions {
                 json!({ "offset": offset, "bytes": bytes }),
             ));
         }
+        let (root, id) = root_of(dir, session)?;
         let held = {
             let mut map = lock(&self.map);
-            match map.insert(session.to_string(), State::Busy) {
+            match map.get(session) {
                 Some(State::Busy) => return Err(busy(session)),
+                Some(State::Idle(st)) if st.root != id => return Err(other_root(dir)),
+                _ => {}
+            }
+            match map.insert(session.to_string(), State::Busy) {
                 Some(State::Idle(st)) => Some(st),
-                None => None,
+                _ => None,
             }
         };
-        let (file, held) = match held {
-            Some(st) => (None, Some(st)),
-            None => match os::reopen(dir, session) {
-                Ok(f) => (Some(f), None),
+        let file = match &held {
+            Some(_) => None,
+            None => match os::reopen(&root, session) {
+                Ok(f) => Some(f),
                 Err(e) => {
                     settle(&self.map, session, None);
-                    return Err(open_error(e, dir, session));
+                    return Err(open_error(e, dir, session, false));
                 }
             },
         };
-        let result = match (&file, &held) {
-            (Some(f), _) => rebuild(f, offset),
-            (None, Some(st)) => rebuild(&st.file, offset),
-            (None, None) => unreachable!("one of the two is set"),
-        };
-        match result {
+        let f = file
+            .as_ref()
+            .or(held.as_ref().map(|st| &st.file))
+            .expect("one is set");
+        match self.rebuild(f, offset) {
             Ok(hasher) => {
-                let file = file
-                    .or(held.map(|st| st.file))
-                    .expect("one of the two is set");
-                let st = Staging::new(file, bytes, offset, hasher);
+                let file = file.or(held.map(|st| st.file)).expect("one is set");
+                let st = Staging::new(file, id, bytes, offset, hasher);
                 settle(&self.map, session, Some(Box::new(st)));
                 Ok(offset)
             }
-            // Less is staged than `offset`: nothing changed, a session open here stays as it was.
-            Err(e) if e.code == "INGEST_OFFSET" => {
+            // Nothing changed: a session open here stays as it was.
+            Err((e, false)) => {
                 settle(&self.map, session, held);
-                Err(e)
+                Err(*e)
             }
-            Err(e) => {
-                // The file may be cut already: the session is closed here, a later resume reopens it.
+            // The file was cut: the session closes here, a later resume reopens it.
+            Err((e, true)) => {
                 settle(&self.map, session, None);
-                Err(e)
+                Err(*e)
             }
         }
     }
 
-    /// Ends `session` here and removes its staging folder (a link there is removed, never
-    /// followed); done already when nothing is there. `INGEST_BUSY` while a chunk has it.
-    pub fn discard(&self, dir: &Path, session: &str) -> Result<(), Error> {
-        check_id(session)?;
-        let held = {
-            let mut map = lock(&self.map);
-            if matches!(map.get(session), Some(State::Busy)) {
-                return Err(busy(session));
+    /// The BLAKE3 of `[0, offset)` of `file`, read and hashed before anything past `offset` is
+    /// cut; the error says whether the file changed.
+    fn rebuild(&self, file: &File, offset: u64) -> Result<blake3::Hasher, (Box<Error>, bool)> {
+        let staged = file
+            .metadata()
+            .map_err(|e| (Box::new(io_error("inspect", &e)), false))?
+            .len();
+        if staged < offset {
+            return Err((Box::new(offset_error(staged)), false));
+        }
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; READ_PIECE];
+        let mut at = 0u64;
+        while at < offset {
+            let n = usize::try_from(offset - at).map_or(READ_PIECE, |left| left.min(READ_PIECE));
+            #[cfg(test)]
+            if self
+                .hooks
+                .fail_read
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                let e = io::Error::other("injected read failure");
+                return Err((Box::new(io_error("read", &e)), false));
             }
-            map.remove(session)
-        };
-        drop(held);
-        os::remove(dir, session).map_err(|e| io_error("remove", &e))
+            os::read_exact_at(file, &mut buf[..n], at)
+                .map_err(|e| (Box::new(io_error("read", &e)), false))?;
+            hasher.update(&buf[..n]);
+            at += n as u64;
+        }
+        if staged > offset {
+            file.set_len(offset)
+                .map_err(|e| (Box::new(truncate_error(&e, None)), true))?;
+            fin_store::fsio::sync_file(file).map_err(|e| (Box::new(io_error("sync", &e)), true))?;
+        }
+        Ok(hasher)
     }
 
-    /// The committed offset, declared size and BLAKE3 of what is committed of `session`.
+    /// Ends `session` here and removes its staging folder (a link there is removed, never
+    /// followed); done already when nothing is there. The session is held until the folder is
+    /// gone, so nothing reopens it meanwhile: `INGEST_BUSY` while another call has it.
+    pub fn discard(&self, dir: &Path, session: &str) -> Result<(), Error> {
+        check_id(session)?;
+        let (root, id) = match root_of(dir, session) {
+            Err(e) if e.code == "INGEST_NOT_FOUND" => return Ok(()),
+            r => r?,
+        };
+        let held = {
+            let mut map = lock(&self.map);
+            match map.get(session) {
+                Some(State::Busy) => return Err(busy(session)),
+                Some(State::Idle(st)) if st.root != id => return Err(other_root(dir)),
+                _ => {}
+            }
+            map.insert(session.to_string(), State::Busy)
+        };
+        drop(held);
+        #[cfg(test)]
+        if let Some(f) = self.hooks.before_remove.lock().unwrap().take() {
+            f(self);
+        }
+        let removed = os::remove(&root, session).map_err(|e| io_error("remove", &e));
+        settle(&self.map, session, None);
+        removed
+    }
+
+    /// The committed offset, declared size and BLAKE3 of what is committed of `session`;
+    /// `IO_ERROR {reason: dirty}` while a failed cut back left bytes past the offset.
     #[allow(dead_code)] // `ingestFinish` (plan Task 3) and the native tests call it.
     pub fn digest(&self, session: &str) -> Result<Digest, Error> {
-        let map = lock(&self.map);
-        match map.get(session) {
+        match lock(&self.map).get(session) {
+            Some(State::Idle(st)) if st.dirty => Err(dirty()),
             Some(State::Idle(st)) => Ok(Digest {
                 offset: st.committed,
                 bytes: st.bytes,
@@ -379,222 +409,41 @@ impl Sessions {
             None => Err(not_found(session)),
         }
     }
+}
 
-    /// Test hook: the next write of `session` reaching past `offset` fails there.
-    #[cfg(test)]
-    #[allow(dead_code)] // `tests/ingest_staging.rs` only.
+#[cfg(test)]
+#[allow(dead_code)] // the native tests' hooks
+impl Sessions {
+    /// The next write of `session` reaching past `offset` fails there.
     pub fn fail_writes_after_for_test(&self, session: &str, offset: u64) {
         if let Some(State::Idle(st)) = lock(&self.map).get_mut(session) {
-            st.fail_after = Some(offset);
+            st.hooks.fail_after = Some(offset);
         }
+    }
+
+    /// The next cut back of `session` fails.
+    pub fn fail_truncate_for_test(&self, session: &str) {
+        if let Some(State::Idle(st)) = lock(&self.map).get_mut(session) {
+            st.hooks.fail_truncate = true;
+        }
+    }
+
+    /// The next read of a staged prefix fails.
+    pub fn fail_next_read_for_test(&self) {
+        self.hooks
+            .fail_read
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// `f` runs in the next discard, between its hold of the session and the deletion.
+    pub fn before_remove_for_test(&self, f: impl FnOnce(&Sessions) + Send + 'static) {
+        *self.hooks.before_remove.lock().unwrap() = Some(Box::new(f));
     }
 }
 
-/// Ends a `Busy` hold of `session`: back to idle with `staging`, or gone without.
-fn settle(map: &Map, session: &str, staging: Option<Box<Staging>>) {
-    let mut map = lock(map);
-    match staging {
-        Some(st) => {
-            map.insert(session.to_string(), State::Idle(st));
-        }
-        None => {
-            map.remove(session);
-        }
-    }
+/// The next session folder made fails before its `data` (process-wide: `ingest_staging_serial`).
+#[cfg(all(test, unix))]
+#[allow(dead_code)]
+pub fn fail_next_data_create_for_test() {
+    os::FAIL_DATA_FOR_TEST.store(true, std::sync::atomic::Ordering::SeqCst);
 }
-
-impl Staging {
-    fn new(file: File, bytes: u64, committed: u64, hasher: blake3::Hasher) -> Staging {
-        Staging {
-            file,
-            bytes,
-            committed,
-            hasher,
-            dirty: false,
-            #[cfg(test)]
-            fail_after: None,
-        }
-    }
-
-    fn write_at(&mut self, buf: &[u8], at: u64) -> io::Result<()> {
-        #[cfg(test)]
-        if let Some(limit) = self.fail_after.filter(|&n| at + buf.len() as u64 > n) {
-            self.fail_after = None;
-            let keep = usize::try_from(limit.saturating_sub(at)).unwrap_or(usize::MAX);
-            os::write_all_at(&self.file, &buf[..keep.min(buf.len())], at)?;
-            return Err(io::Error::other("injected write failure"));
-        }
-        os::write_all_at(&self.file, buf, at)
-    }
-}
-
-/// The BLAKE3 of `[0, offset)` of `file`, cut to `offset` first.
-fn rebuild(file: &File, offset: u64) -> Result<blake3::Hasher, Error> {
-    let staged = file.metadata().map_err(|e| io_error("inspect", &e))?.len();
-    if staged < offset {
-        return Err(offset_error(staged));
-    }
-    if staged > offset {
-        file.set_len(offset).map_err(|e| io_error("truncate", &e))?;
-        fin_store::fsio::sync_file(file).map_err(|e| io_error("sync", &e))?;
-    }
-    let mut hasher = blake3::Hasher::new();
-    let mut buf = vec![0u8; READ_PIECE];
-    let mut at = 0u64;
-    while at < offset {
-        let n = usize::try_from(offset - at).map_or(READ_PIECE, |left| left.min(READ_PIECE));
-        os::read_exact_at(file, &mut buf[..n], at).map_err(|e| io_error("read", &e))?;
-        hasher.update(&buf[..n]);
-        at += n as u64;
-    }
-    Ok(hasher)
-}
-
-impl Chunk {
-    /// Writes the next piece of the body at its offset (module docs). A body longer than
-    /// declared is `INVALID_REQUEST`, a head the probe does not take `ASSET_TYPE_UNSUPPORTED`
-    /// (nothing written), a failed write `IO_ERROR`; each ends the chunk, truncated back.
-    pub fn push(&mut self, piece: &[u8]) -> Result<(), Error> {
-        if self.staging.is_none() {
-            return Err(ended());
-        }
-        if piece.len() as u64 > self.len - self.received {
-            return Err(self.fail(invalid(
-                "the chunk's body is longer than its declared length",
-                json!({ "offset": self.offset, "len": self.len }),
-            )));
-        }
-        let mut rest = piece;
-        if let Some(head) = self.head.as_mut() {
-            let need = usize::try_from(SNIFF_HEAD.min(self.len)).unwrap_or(usize::MAX);
-            let take = (need - head.len()).min(rest.len());
-            head.extend_from_slice(&rest[..take]);
-            rest = &rest[take..];
-            if head.len() == need {
-                let head = self.head.take().unwrap_or_default();
-                self.flush_head(&head)?;
-            }
-        }
-        if self.head.is_none() && !rest.is_empty() {
-            let at = self.offset + self.received + (piece.len() - rest.len()) as u64;
-            self.write(rest, at)?;
-        }
-        self.chunk.update(piece);
-        self.whole.update(piece);
-        self.received += piece.len() as u64;
-        Ok(())
-    }
-
-    /// Ends the chunk: exactly `len` bytes came and they hash to the declared chunk hash
-    /// (`INGEST_CHUNK_HASH {offset}`), the file is synced, and the new committed offset is
-    /// returned. A refusal truncates the file back and nothing advances.
-    pub fn end(mut self) -> Result<u64, Error> {
-        if self.staging.is_none() {
-            return Err(ended());
-        }
-        if self.received != self.len || self.head.is_some() {
-            return Err(self.fail(invalid(
-                "the chunk's body is shorter than its declared length",
-                json!({ "offset": self.offset, "len": self.len, "received": self.received }),
-            )));
-        }
-        if self.chunk.finalize() != self.expected {
-            let offset = self.offset;
-            return Err(self.fail(
-                CoreError::new(
-                    "INGEST_CHUNK_HASH",
-                    "the chunk does not hash to its declared hash",
-                )
-                .with_details(json!({ "offset": offset }))
-                .with_fix("send the chunk again"),
-            ));
-        }
-        let Some(mut staging) = self.staging.take() else {
-            return Err(ended());
-        };
-        if let Err(e) = fin_store::fsio::sync_file(&staging.file) {
-            self.staging = Some(staging);
-            return Err(self.fail(io_error("sync", &e)));
-        }
-        staging.committed = self.offset + self.len;
-        staging.hasher = self.whole.clone();
-        let committed = staging.committed;
-        settle(&self.home, &self.session, Some(staging));
-        Ok(committed)
-    }
-
-    /// Ends the chunk without committing it: the file is truncated back to the committed offset.
-    pub fn abort(mut self) {
-        self.release();
-    }
-
-    fn flush_head(&mut self, head: &[u8]) -> Result<(), Error> {
-        if let Err(detected) = fin_probe::place::kind_of(head) {
-            let mut details = json!({});
-            if let Some(d) = detected {
-                details["detected"] = json!(d);
-            }
-            return Err(self.fail(
-                CoreError::new(
-                    "ASSET_TYPE_UNSUPPORTED",
-                    "the upload is not a type Finisher adds as an asset",
-                )
-                .with_details(details),
-            ));
-        }
-        self.write(head, 0)
-    }
-
-    fn write(&mut self, buf: &[u8], at: u64) -> Result<(), Error> {
-        let Some(st) = self.staging.as_mut() else {
-            return Err(ended());
-        };
-        match st.write_at(buf, at) {
-            Ok(()) => Ok(()),
-            Err(e) => Err(self.fail(io_error("write", &e))),
-        }
-    }
-
-    /// Ends the chunk with `e`, truncated back.
-    fn fail(&mut self, e: Error) -> Error {
-        self.release();
-        e
-    }
-
-    /// Truncates the file back to the committed offset and gives the staging back to its session.
-    fn release(&mut self) {
-        let Some(mut st) = self.staging.take() else {
-            return;
-        };
-        st.dirty = st.file.set_len(st.committed).is_err();
-        settle(&self.home, &self.session, Some(st));
-    }
-}
-
-impl std::fmt::Debug for Chunk {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Chunk({} at {} of {})",
-            self.session, self.offset, self.len
-        )
-    }
-}
-
-impl Drop for Chunk {
-    fn drop(&mut self) {
-        self.release();
-    }
-}
-
-fn ended() -> Error {
-    invalid("the chunk already ended", json!({}))
-}
-
-#[cfg(unix)]
-#[path = "staging_unix.rs"]
-mod os;
-
-#[cfg(windows)]
-#[path = "staging_windows.rs"]
-mod os;
