@@ -11,7 +11,8 @@
 // own OS (a test's simulated OS keeps its input), and not on Windows, which has no login shell and
 // whose rows wait.
 import { realpathSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
+import { finError } from "../errors.ts";
 import type { AgentInput } from "@finisher/core-types";
 import { sandboxUserToolchains } from "@finisher/fin-node";
 import { join } from "node:path";
@@ -43,6 +44,18 @@ export async function withUserToolchains(
   const given = [...(deps.loginSecrets?.() ?? []), ...secretFilesOf(process.env)];
   const resolved = await Promise.all(given.map((f) => realpath(f).catch(() => undefined)));
   const namedSecrets = [...given, ...resolved].map((f) => (f === undefined ? undefined : secretFile(f))).filter((f): f is string => f !== undefined);
+  // Landlock grants inodes and Seatbelt the other path: a secret with a second hard link could be
+  // read through a granted name, so it refuses the sandbox (fail closed, re-check 4 of #189).
+  for (const f of new Set(namedSecrets)) {
+    const links = await stat(f).then((s) => s.nlink).catch(() => 1);
+    if (links > 1) {
+      throw finError("SANDBOX_UNAVAILABLE", `the secret file ${f} has ${links} hard links; Finisher cannot deny its other names`, {
+        profile: "agent",
+        os: platform === "darwin" ? "macos" : platform,
+        need: "a secret file with one link (copy it in place of the hard link, or remove the other names)",
+      });
+    }
+  }
   const secrets = [...new Set([...(input.secretFiles ?? []), ...namedSecrets])];
   if (secrets.length > 0) input = { ...input, secretFiles: secrets };
   const extra = (deps.userToolchains ?? sandboxUserToolchains)(input, (path ?? "").split(":"));
