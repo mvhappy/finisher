@@ -13,8 +13,8 @@ use fin_core::CoreError;
 
 use crate::d3d11va::dxva::BufferKind;
 use crate::d3d11va::{
-    AdapterInfo, ArrayPlan, DXVA_NO_ENCRYPT, DecoderConfigDesc, DeviceHost, Guid, Mapped,
-    VideoDevice, hr_error,
+    AdapterInfo, ArrayPlan, DXVA_NO_ENCRYPT, DecoderConfigDesc, DeviceHost, Frames, Guid, Mapped,
+    StagedLayout, Staging, VideoDevice, check_config_index, check_plan, hr_error,
 };
 use crate::stateless::SurfaceFormat;
 
@@ -256,8 +256,10 @@ pub struct FakeDevice {
     polls: u32,
     decoder: bool,
     pending: u32,
-    /// A frame is begun.
-    frame: bool,
+    /// The begun frame, by the real device's rule.
+    frames: Frames,
+    /// What the staging texture holds, by the real device's rule.
+    staging: Staging,
 }
 
 impl FakeDevice {
@@ -269,7 +271,8 @@ impl FakeDevice {
             array: None,
             polls: 0,
             decoder: false,
-            frame: false,
+            frames: Frames::default(),
+            staging: Staging::Empty,
         }
     }
 
@@ -365,6 +368,14 @@ impl VideoDevice for FakeDevice {
 
     fn create_array(&mut self, plan: &ArrayPlan) -> Result<(), CoreError> {
         self.log(Query::CreateArray(self.luid(), *plan));
+        // As the real device: the old array, its decoder and frame go first, also on a refusal.
+        self.decoder = false;
+        self.frames.reset();
+        self.staging = Staging::Empty;
+        if self.array.take().is_some() {
+            with(&self.state, |s| s.live -= 1);
+        }
+        check_plan(plan)?;
         with(&self.state, |s| {
             s.arrays.push(*plan);
             s.live += 1;
@@ -376,6 +387,8 @@ impl VideoDevice for FakeDevice {
     fn drop_array(&mut self) {
         self.log(Query::DropArray(self.luid()));
         self.decoder = false;
+        self.frames.reset();
+        self.staging = Staging::Empty;
         if self.array.take().is_some() {
             with(&self.state, |s| s.live -= 1);
         }
@@ -383,7 +396,12 @@ impl VideoDevice for FakeDevice {
 
     fn copy_out(&mut self, slice: u32) -> Result<(), CoreError> {
         self.log(Query::CopyOut(self.luid(), slice));
+        let count = self.array.map_or(0, |p| p.count);
+        if slice as usize >= count {
+            return Err(fake_error("CopySubresourceRegion past the array"));
+        }
         self.polls = 0;
+        self.staging.copying(slice);
         Ok(())
     }
 
@@ -391,28 +409,30 @@ impl VideoDevice for FakeDevice {
         if self.adapter.removed_on_copy {
             return Err(hr_error(0x887A_0005_u32 as i32, "GetData"));
         }
+        if self.staging.pending()? {
+            return Ok(true);
+        }
         self.polls += 1;
-        Ok(!self.adapter.copy_never_done && self.polls > 2)
+        let done = !self.adapter.copy_never_done && self.polls > 2;
+        if done {
+            self.staging.completed();
+        }
+        Ok(done)
     }
 
-    fn read_staging(&mut self, read: &mut dyn FnMut(&Mapped<'_>)) -> Result<(), CoreError> {
+    fn read_staging(
+        &mut self,
+        slice: u32,
+        read: &mut dyn FnMut(&Mapped<'_>),
+    ) -> Result<(), CoreError> {
         self.log(Query::Map(self.luid()));
         let plan = self
             .array
             .ok_or_else(|| CoreError::new("DECODE_FAILED", "no array"))?;
-        let slice = with(&self.state, |s| {
-            s.log.iter().rev().find_map(|q| match q {
-                Query::CopyOut(_, k) => Some(*k),
-                _ => None,
-            })
-        })
-        .unwrap_or(0);
+        self.staging.check_read(slice)?;
         let (bytes, pitch) = staging(&plan, slice);
-        read(&Mapped {
-            bytes: &bytes,
-            pitch,
-            height: plan.height,
-        });
+        let layout = StagedLayout::new(plan.format, plan.width, plan.height, pitch)?;
+        read(&Mapped::from_bytes(&bytes, &layout)?);
         Ok(())
     }
 
@@ -426,9 +446,21 @@ impl VideoDevice for FakeDevice {
         config: &DecoderConfigDesc,
     ) -> Result<(), CoreError> {
         self.log(Query::CreateDecoder(self.luid(), *plan, config.index));
+        self.decoder = false;
+        self.frames.reset();
         if self.array != Some(*plan) {
             return Err(fake_error("CreateVideoDecoder without its array"));
         }
+        // The configs the device lists for this decoder's description (as `configs`).
+        let (mw, mh) = self.adapter.max_size;
+        let fits = plan.visible.0 <= mw && plan.visible.1 <= mh;
+        let listed = fits && self.check_listed(plan.profile.guid(), plan.format);
+        let count = if listed {
+            self.adapter.configs.len()
+        } else {
+            0
+        };
+        check_config_index(config.index, count as u32)?;
         self.decoder = true;
         Ok(())
     }
@@ -436,9 +468,10 @@ impl VideoDevice for FakeDevice {
     fn begin_frame(&mut self, slice: u32) -> Result<bool, CoreError> {
         self.log(Query::BeginFrame(self.luid(), slice));
         let count = self.array.map_or(0, |p| p.count);
-        if !self.decoder || self.frame || slice as usize >= count {
+        if !self.decoder || slice as usize >= count {
             return Err(fake_error("DecoderBeginFrame out of order"));
         }
+        self.frames.check_begin()?;
         if self.pending > 0 {
             self.pending = self
                 .pending
@@ -446,14 +479,12 @@ impl VideoDevice for FakeDevice {
             return Ok(false);
         }
         self.pending = self.adapter.pending_begins;
-        self.frame = true;
+        self.frames.begun();
         Ok(true)
     }
 
     fn submit_buffers(&mut self, buffers: &[(BufferKind, &[u8])]) -> Result<(), CoreError> {
-        if !self.frame {
-            return Err(fake_error("SubmitDecoderBuffers outside a frame"));
-        }
+        self.frames.check_submit()?;
         if self.adapter.removed_on_submit {
             return Err(hr_error(0x887A_0005_u32 as i32, "SubmitDecoderBuffers"));
         }
@@ -473,9 +504,7 @@ impl VideoDevice for FakeDevice {
 
     fn end_frame(&mut self) -> Result<(), CoreError> {
         self.log(Query::EndFrame(self.luid()));
-        if !std::mem::take(&mut self.frame) {
-            return Err(fake_error("DecoderEndFrame without a frame"));
-        }
+        self.frames.end()?;
         if self.adapter.removed_on_end {
             return Err(hr_error(0x887A_0005_u32 as i32, "DecoderEndFrame"));
         }

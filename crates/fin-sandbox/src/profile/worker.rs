@@ -72,6 +72,36 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
 
     let mut read: Vec<PathBuf> = i.caches.clone();
     let mut write = vec![i.tmp.clone()];
+    // macOS: the user's Metal shader caches, read and written (owner option (b), #189;
+    // `macos::gpu_cache`): only those three folders, under one parent; never elsewhere.
+    paths("gpuCaches", &i.gpu_caches)?;
+    if !i.gpu_caches.is_empty() {
+        if os != Os::Macos {
+            return Err(PolicyError::input(
+                "gpuCaches",
+                "Metal's caches exist on macOS only",
+            ));
+        }
+        let parent = i.gpu_caches[0].parent();
+        for c in &i.gpu_caches {
+            let named = c
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| crate::macos::gpu_cache::METAL_CACHE_DIRS.contains(&n));
+            if !named || c.parent() != parent {
+                return Err(PolicyError::input(
+                    "gpuCaches",
+                    format!("{} is not one of Metal's cache folders", c.display()),
+                ));
+            }
+        }
+        not_under(
+            "gpuCaches",
+            &i.gpu_caches,
+            std::slice::from_ref(&i.server_data),
+        )?;
+        write.extend(i.gpu_caches.iter().cloned());
+    }
     let mut files = Vec::new();
     match &i.scope {
         WorkerScope::Cold { job_dir, sources } => {
@@ -101,13 +131,6 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             read: files_read,
             write: files_write,
         } => {
-            // Seatbelt grants a path as a subpath, where Landlock grants the file itself.
-            if os == Os::Macos {
-                return Err(PolicyError::input(
-                    "scope",
-                    "a helper is not mapped on macOS",
-                ));
-            }
             path("scope.jobDir", job_dir)?;
             path("scope.helperDir", helper_dir)?;
             paths("scope.read", files_read)?;
@@ -151,7 +174,8 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
             }
             read.extend(files_read.iter().cloned());
             write.extend(files_write.iter().cloned());
-            // One regular file per rule, never a directory beneath (Landlock).
+            // One regular file per rule, never a directory beneath (Landlock's file rule,
+            // Seatbelt's `literal`).
             files.extend(files_read.iter().chain(files_write).cloned());
         }
     }
@@ -192,6 +216,7 @@ mod tests {
             tmp: format!("{job}/helpers/h1/tmp").into(),
             caches: vec![],
             devices: vec![],
+            gpu_caches: vec![],
             server_data: "/srv/fin".into(),
             scope: WorkerScope::Helper {
                 job_dir: job.into(),
@@ -203,14 +228,33 @@ mod tests {
     }
 
     #[test]
-    fn seatbelts_rule_builder_refuses_a_policy_with_file_roots() {
-        // Every Seatbelt path is a subpath, wider than one file: the shared rule builder (used
-        // by `profile`, `render_for` and `restrict_self` alike) refuses file roots (#424 review).
-        let p = worker_on(Os::Linux, &helper(&["in/a"], &["out/b"])).unwrap();
+    fn seatbelt_grants_a_helpers_files_as_single_paths() {
+        // A file root is a `literal`, never a `subpath` that a directory there would widen
+        // (#424 review; the macOS `worker` row, #189); its `tmp/` stays a subpath.
+        let p = worker_on(Os::Macos, &helper(&["in/a"], &["out/b"])).unwrap();
         assert!(!p.files.is_empty());
         let resolve = |p: &std::path::Path, _| Ok(p.to_path_buf());
-        let e = crate::macos::sbpl::render_for(&p, &resolve, None).unwrap_err();
-        assert!(e.to_string().contains("not mapped on macOS"), "{e}");
+        let sb = crate::macos::sbpl::render_for(&p, &resolve, None).unwrap();
+        let key = |f: &str| {
+            let path = format!("{JOB}/{f}");
+            let (k, _) = sb.params.iter().find(|(_, v)| *v == path).expect(f);
+            format!("(param \"{k}\")")
+        };
+        for f in ["in/a", "out/b"] {
+            let k = key(f);
+            assert!(
+                sb.text.contains(&format!("(literal {k})")),
+                "{f}: {}",
+                sb.text
+            );
+            assert!(
+                !sb.text.contains(&format!("(subpath {k})")),
+                "{f}: {}",
+                sb.text
+            );
+        }
+        let tmp = key("helpers/h1/tmp");
+        assert!(sb.text.contains(&format!("(subpath {tmp})")), "{}", sb.text);
     }
 
     #[test]
@@ -223,9 +267,11 @@ mod tests {
         assert_eq!(p.files, [j("in/a"), j("out/b"), j("out/c/d")]);
         assert_eq!(p.deny_read, [PathBuf::from("/srv/fin")]);
         assert_eq!((p.net, p.limits.processes), (Net::None, Some(1)));
-        // Seatbelt would grant a subpath where Landlock grants the file: not mapped on macOS.
-        let e = worker_on(Os::Macos, &helper(&["in/a"], &[])).unwrap_err();
-        assert!(e.to_string().contains("not mapped on macOS"), "{e}");
+        // The same policy on macOS (Seatbelt grants each file as a `literal`).
+        assert_eq!(
+            worker_on(Os::Macos, &helper(&["in/a"], &[])).unwrap().files,
+            [j("in/a")]
+        );
     }
 
     #[test]
@@ -312,6 +358,7 @@ mod tests {
             tmp: "/srv/fin/jobs/j1/tmp".into(),
             caches: vec![],
             devices: vec![],
+            gpu_caches: vec![],
             server_data: "/srv/fin".into(),
             scope: WorkerScope::Cold {
                 job_dir: "/srv/fin/jobs/j1".into(),

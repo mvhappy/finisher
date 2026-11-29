@@ -53,9 +53,9 @@ test.describe("budgets", () => {
       { name: "rafMedianMs", unit: "ms", value: round(raf.medianMs) },
       { name: "schedulerLateFrames", unit: "frames", value: r.report.scheduler?.lateFrames ?? null },
       { name: "framesLate", unit: "frames", value: r.report.frames.late },
-      // Server frames show every 4th frame by design (`AHEAD_TIMES`): content frames are
-      // recorded, not gated, until the compositor provider draws every frame.
-      { name: "contentFramesShownFraction", unit: "", value: round(shown / contentFrames, 3), ...(r.report.provider === "serverFrames" ? { note: "provider serverFrames: every 4th frame by design" } : {}) },
+      // Server frames ask every frame ahead since 6F Task 24 but skip what a slow server has not
+      // answered: content frames are recorded, not gated, until the compositor provider draws them.
+      { name: "contentFramesShownFraction", unit: "", value: round(shown / contentFrames, 3), ...(r.report.provider === "serverFrames" ? { note: "provider serverFrames: frames the server has not answered in time are skipped" } : {}) },
       compositeGpuRow(r.report.provider),
     ];
     const v = record(info, "drops", rows, { provider: r.report.provider, audioPath: r.report.audioPath, frames: r.report.frames, scheduler: r.report.scheduler, rafs: raf.rafs, played: r.played });
