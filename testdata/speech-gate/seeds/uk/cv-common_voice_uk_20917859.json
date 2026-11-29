@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_20917859",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Будь-який","startMs":1000,"endMs":1610},
+    {"text":"життєвий","startMs":1610,"endMs":2210},
+    {"text":"урок,","startMs":2210,"endMs":2630},
+    {"text":"засвоєний","startMs":2760,"endMs":3490},
+    {"text":"емпірично,","startMs":3490,"endMs":4190},
+    {"text":"запам'ятовується","startMs":4710,"endMs":5620},
+    {"text":"назавжди","startMs":5620,"endMs":6340}
+  ]
+}

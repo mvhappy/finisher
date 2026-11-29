@@ -1,8 +1,9 @@
 // The server's key files (plan 5A Decision 5, spec §4.1):
 //
 //   <server-data>/auth/   (0700; protected owner-only DACL on Windows)
-//     local.key            `fin`'s key        — new at every start
-//     console.key          the console's key  — new at every start
+//     local.key            `fin`'s key        — new at every start (Windows: granted through
+//                          the logon SID alone, #189 option B)
+//     console.key          the console's key  — new at every start (as `local.key`)
 //     credential.master    derives agent/MCP credential keys — created once, kept until
 //                          `finisherd auth rotate-master` (which ends every credential)
 //     approval.key         keys agent approvals' `argsHash` (sub-project 7B, `agent/approvals.ts`)
@@ -26,6 +27,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { sandboxProtectSecret } from "@finisher/fin-node";
 import { Context } from "effect";
 import { ensurePrivateDir, ServerStartError } from "../config.ts";
 import { b64u, KEY_BYTES } from "./crypto.ts";
@@ -76,6 +78,8 @@ export interface KeyFs {
   renameSync: typeof fs.renameSync;
   rmSync: typeof fs.rmSync;
   chmodSync: typeof fs.chmodSync;
+  /** Windows: the per-start secret DACL (default `sandboxProtectSecret`). */
+  protectSecret?: (path: string) => void;
 }
 
 const REAL_FS: KeyFs = fs;
@@ -87,8 +91,8 @@ const REAL_FS: KeyFs = fs;
  * temp file's write descriptor; Node cannot open a directory for flushing there, and NTFS
  * journals the rename itself.
  */
-export function writeKeyFile(path: string, key: Buffer, platform: NodeJS.Platform = process.platform, io: KeyFs = REAL_FS): void {
-  writePrivateFile(path, `${b64u.encode(key)}\n`, platform, io);
+export function writeKeyFile(path: string, key: Buffer, platform: NodeJS.Platform = process.platform, io: KeyFs = REAL_FS, secret = false): void {
+  writePrivateFile(path, `${b64u.encode(key)}\n`, platform, io, secret);
 }
 
 /**
@@ -97,11 +101,14 @@ export function writeKeyFile(path: string, key: Buffer, platform: NodeJS.Platfor
  * one that writes nothing fails), fsynced, renamed over `path` (retried on Windows), the
  * directory fsynced.
  */
-export function writePrivateFile(path: string, text: string, platform: NodeJS.Platform = process.platform, io: KeyFs = REAL_FS): void {
+export function writePrivateFile(path: string, text: string, platform: NodeJS.Platform = process.platform, io: KeyFs = REAL_FS, secret = false): void {
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   io.rmSync(tmp, { force: true });
   const fd = io.openSync(tmp, "wx", 0o600);
   try {
+    // A per-start secret on Windows (#189 option B): the empty file is granted through this
+    // process's logon SID alone before the key is written through `fd`, opened before.
+    if (secret && platform === "win32") (io.protectSecret ?? sandboxProtectSecret)(tmp);
     const bytes = Buffer.from(text, "utf8");
     for (let done = 0; done < bytes.byteLength; ) {
       const n = io.writeSync(fd, bytes.subarray(done));
@@ -149,8 +156,11 @@ export function rotateKeys(serverData: string, io: KeyFs = REAL_FS): Keys {
   ensurePrivateDir(runDir(serverData));
   const local = randomBytes(KEY_BYTES);
   const console = randomBytes(KEY_BYTES);
-  writeKeyFile(join(auth, KEY_FILES.local), local, process.platform, io);
-  writeKeyFile(join(auth, KEY_FILES.console), console, process.platform, io);
+  // Granted through the server's logon SID alone on Windows (#189 option B): the restricted agent
+  // CLI tree runs as the same user and cannot open them. `credential.master` persists across
+  // logon sessions, so it keeps `auth/`'s owner-only DACL (spec 7 §25.4).
+  writeKeyFile(join(auth, KEY_FILES.local), local, process.platform, io, true);
+  writeKeyFile(join(auth, KEY_FILES.console), console, process.platform, io, true);
   const masterPath = join(auth, KEY_FILES.credentialMaster);
   let credentialMaster: Buffer;
   try {

@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_23553789",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Виборцям","startMs":1420,"endMs":2090},
+    {"text":"гарантується","startMs":2090,"endMs":2820},
+    {"text":"вільне","startMs":2820,"endMs":3190},
+    {"text":"волевиявлення","startMs":3190,"endMs":4090}
+  ]
+}

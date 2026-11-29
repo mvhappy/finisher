@@ -42,7 +42,7 @@ import { asLocation, assetFile } from "./roots.ts";
 export const REFRESH_REFUSALS: ReadonlySet<string> = new Set(["tooShort", "frameRateChanged", "layoutChanged", "streamsMissing", "kindChanged", "fontPinned", "slotsMissing"]);
 
 /** The probe fields an `asset.update` carries; one the probe lacks is cleared, as the file has none. */
-const PROBE_FIELDS = ["duration", "video", "audio", "image", "lottie", "font", "lut"] as const;
+export const PROBE_FIELDS = ["duration", "video", "audio", "image", "lottie", "font", "lut"] as const;
 
 /** How many times a commit is tried again on a head that moved under it. */
 const HEAD_TRIES = 3;

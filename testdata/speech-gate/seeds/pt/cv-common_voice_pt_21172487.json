@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_pt_21172487",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Uma","startMs":640,"endMs":840},
+    {"text":"rua","startMs":840,"endMs":1160},
+    {"text":"escura","startMs":1160,"endMs":1760},
+    {"text":"da","startMs":1760,"endMs":1900},
+    {"text":"cidade","startMs":1900,"endMs":2520},
+    {"text":"contendo","startMs":2520,"endMs":3070},
+    {"text":"uma","startMs":3070,"endMs":3210},
+    {"text":"mulher","startMs":3210,"endMs":3640},
+    {"text":"andando","startMs":3640,"endMs":4190},
+    {"text":"e","startMs":4190,"endMs":4250},
+    {"text":"muitos","startMs":4250,"endMs":4740},
+    {"text":"carros","startMs":4740,"endMs":5230},
+    {"text":"estacionados.","startMs":5230,"endMs":6170}
+  ]
+}

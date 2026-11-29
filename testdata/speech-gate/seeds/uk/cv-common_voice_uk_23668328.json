@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_23668328",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Харя","startMs":740,"endMs":1140},
+    {"text":"зібгав","startMs":1140,"endMs":1580},
+    {"text":"білий","startMs":1580,"endMs":1960},
+    {"text":"міх","startMs":1960,"endMs":2240},
+    {"text":"волохатої","startMs":2240,"endMs":2850},
+    {"text":"гайди,","startMs":2850,"endMs":3360},
+    {"text":"витер","startMs":3550,"endMs":3840},
+    {"text":"піт","startMs":3840,"endMs":4110},
+    {"text":"з","startMs":4110,"endMs":4250},
+    {"text":"чола.","startMs":4250,"endMs":4680}
+  ]
+}

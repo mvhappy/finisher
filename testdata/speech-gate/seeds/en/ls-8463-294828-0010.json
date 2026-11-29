@@ -1,0 +1,30 @@
+{
+  "clip": "ls-8463-294828-0010",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"NEVER","startMs":250,"endMs":530},
+    {"text":"DID","startMs":530,"endMs":670},
+    {"text":"HE","startMs":670,"endMs":840},
+    {"text":"OBJECT","startMs":840,"endMs":1450},
+    {"text":"TO","startMs":1450,"endMs":1490},
+    {"text":"BUCKLING","startMs":1490,"endMs":1970},
+    {"text":"UP","startMs":1970,"endMs":2150},
+    {"text":"HIS","startMs":2150,"endMs":2290},
+    {"text":"SUITCASE","startMs":2290,"endMs":2890},
+    {"text":"FOR","startMs":2890,"endMs":3070},
+    {"text":"ANY","startMs":3100,"endMs":3320},
+    {"text":"COUNTRY","startMs":3320,"endMs":3700},
+    {"text":"WHATEVER","startMs":3700,"endMs":4290},
+    {"text":"CHINA","startMs":4690,"endMs":5190},
+    {"text":"OR","startMs":5230,"endMs":5360},
+    {"text":"THE","startMs":5360,"endMs":5430},
+    {"text":"CONGO","startMs":5430,"endMs":6100},
+    {"text":"NO","startMs":6390,"endMs":6490},
+    {"text":"MATTER","startMs":6490,"endMs":6740},
+    {"text":"HOW","startMs":6740,"endMs":7000},
+    {"text":"FAR","startMs":7000,"endMs":7150},
+    {"text":"OFF","startMs":7150,"endMs":7560},
+    {"text":"IT","startMs":7560,"endMs":7640},
+    {"text":"WAS","startMs":7640,"endMs":8210}
+  ]
+}

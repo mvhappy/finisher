@@ -3,8 +3,9 @@
 // process. The fake server records its pid and waits forever; the start timeout is short.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { evalAccountKey } from "./account-key.ts";
 import { main } from "./cli.ts";
 import { FORMAT, makeRoot } from "./drive.fixtures.ts";
 import { startServer } from "./server.ts";
@@ -74,6 +75,29 @@ describe("a server that never becomes ready", () => {
     pids.push(Number(readFileSync(join(dataDir, "fake.pid"), "utf8")));
     expect(JSON.parse(readFileSync(join(dataDir, "seen.json"), "utf8"))).toEqual([sha]);
     expect(readFileSync(join(dataDir, "fonts", sha), "utf8")).toBe("font bytes");
+  }, 30_000);
+
+  it("the server's PATH leads with fin's directory, and its data folder holds the ledger's account key, as it starts (#831)", async () => {
+    const root = realpathSync(mkdtempSync(join(realpathSync(existsSync("/tmp") ? "/tmp" : tmpdir()), "fe-start-")));
+    roots.push(root);
+    const dataDir = join(root, "server");
+    const finPath = join(root, "target", "release", "fin");
+    const key = evalAccountKey(join(root, "ledger"));
+    // The fake server writes the PATH keys it got and its account key as it starts, then never becomes ready.
+    const fake = `const fs = require("node:fs"), p = require("node:path"); fs.writeFileSync(p.join(process.argv[1], "fake.pid"), String(process.pid)); fs.writeFileSync(p.join(process.argv[1], "seen.json"), JSON.stringify({ path: Object.entries(process.env).filter(([k]) => k.toUpperCase() === "PATH"), key: fs.readFileSync(p.join(process.argv[1], "auth", "account.key"), "utf8") })); setInterval(() => {}, 1e6);`;
+    const prev = process.env.E2E_SERVER_CMD;
+    process.env.E2E_SERVER_CMD = JSON.stringify([process.execPath, "-e", fake, "{serverData}"]);
+    try {
+      await expect(startServer({ dataDir, settings: { finPath }, accountKey: key })).rejects.toThrow(/finisherd\.json/);
+    } finally {
+      if (prev === undefined) delete process.env.E2E_SERVER_CMD;
+      else process.env.E2E_SERVER_CMD = prev;
+    }
+    pids.push(Number(readFileSync(join(dataDir, "fake.pid"), "utf8")));
+    const seen = JSON.parse(readFileSync(join(dataDir, "seen.json"), "utf8")) as { path: Array<[string, string]>; key: string };
+    expect(seen.path).toHaveLength(1);
+    expect(seen.path[0]![1].split(delimiter)[0]).toBe(dirname(finPath));
+    expect(seen.key).toBe(key);
   }, 30_000);
 
   it("a preflight whose server never starts leaves no server data, also outside archive/ (a checkout too deep for a socket)", async () => {

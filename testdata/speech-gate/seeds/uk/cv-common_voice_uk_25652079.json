@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_25652079",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Воістину","startMs":840,"endMs":1510},
+    {"text":"народ","startMs":1750,"endMs":2050},
+    {"text":"був","startMs":2050,"endMs":2150},
+    {"text":"геніальний,","startMs":2150,"endMs":2760},
+    {"text":"сказавши:","startMs":2760,"endMs":3550},
+    {"text":"яблуко","startMs":3980,"endMs":4440},
+    {"text":"від","startMs":4440,"endMs":4610},
+    {"text":"яблуні","startMs":4610,"endMs":5130},
+    {"text":"недалеко","startMs":5350,"endMs":5930},
+    {"text":"падає","startMs":5930,"endMs":6430}
+  ]
+}

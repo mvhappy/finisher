@@ -1,0 +1,15 @@
+{
+  "clip": "cv-common_voice_uk_43025796",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Чи","startMs":730,"endMs":900},
+    {"text":"до","startMs":900,"endMs":1030},
+    {"text":"діла","startMs":1030,"endMs":1340},
+    {"text":"воно,","startMs":1340,"endMs":1710},
+    {"text":"чи","startMs":1710,"endMs":1960},
+    {"text":"ні","startMs":1960,"endMs":2290},
+    {"text":"бог","startMs":2380,"endMs":2640},
+    {"text":"його","startMs":2640,"endMs":2920},
+    {"text":"зна.","startMs":2920,"endMs":3250}
+  ]
+}

@@ -183,9 +183,10 @@ export interface TemplateCheckDeps {
   readonly log?: (message: string) => void;
   /** Tests shorten the store's bound (`TEMPLATE_VERDICTS_KEPT`). */
   readonly keep?: number;
-  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`, also the backstop's: #569). */
+  /** Tests shorten the wait (`TEMPLATE_CHECK_WAIT_MS`) and the looks' back-off (`TEMPLATE_LOOK_BACKOFF_MS`, also the backstop's: #569, unless `backstopMs` sets that). */
   readonly waitMs?: number;
   readonly backoffMs?: number;
+  readonly backstopMs?: number;
   /** Tests watch a look's reads of an original: its in-place hash (`stagedBlake3`) and its staging probe (`probe`). */
   readonly hash?: (path: string) => Promise<string>;
   readonly stage?: (path: string, stage: string) => Promise<string>;
@@ -437,7 +438,7 @@ export function makeTemplateChecks(deps: TemplateCheckDeps): TemplateChecks {
   const lookWait = (stage: string): LookWait => ({
     queue: looks,
     sliceMs: deps.waitMs ?? TEMPLATE_CHECK_WAIT_MS,
-    backoffMs: deps.backoffMs ?? TEMPLATE_LOOK_BACKOFF_MS,
+    backoffMs: deps.backstopMs ?? deps.backoffMs ?? TEMPLATE_LOOK_BACKOFF_MS,
     cleanup: () => rm(stage, { force: true }).catch(() => undefined),
     detached: false,
   });

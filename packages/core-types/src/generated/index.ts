@@ -8667,6 +8667,12 @@ export interface EncoderQualityResult {
  */
 export interface ProjectStatusView {
   /**
+   * `project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a
+   * changed original committed since the project opened on this server, oldest first (the
+   * `system:refresh` records, 6E Task 29).
+   */
+  autoRefreshed?: Refreshed[];
+  /**
    * This server's beat in the project: its age and the last fencing check's trouble.
    */
   beat: BeatState;
@@ -8740,6 +8746,22 @@ export interface ProjectStatusView {
    */
   waiting: string[];
   warnings: StatusWarning[];
+}
+/**
+ * One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it
+ * was committed here, its record's txId and the branch id it was written on.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Refreshed".
+ */
+export interface Refreshed {
+  asset: string;
+  branch: string;
+  /**
+   * A timestamp (the output conventions, #571): `format: unix-ms`.
+   */
+  refreshedAt: number;
+  txId: string;
 }
 /**
  * A project's font summary (fin-node, 4C Decision 34): the pinned files missing on this
@@ -9204,7 +9226,7 @@ export interface ExportReport {
   verify: ReportVerify;
   video: ReportVideo;
   /**
-   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,
    * `SOURCE_OUT_OF_RANGE`, …
    */
   warnings: CoreError[];
@@ -9422,7 +9444,9 @@ export interface ReportVideo {
   encoder: string;
   hw: boolean;
   /**
-   * H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+   * H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest
+   * its measured stream fits and at least the template's derived one (6E Task 35;
+   * `LEVEL_RAISED` among the warnings when above it).
    */
   level?: number;
   profile: Profile;

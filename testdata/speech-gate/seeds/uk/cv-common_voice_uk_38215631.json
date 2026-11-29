@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_38215631",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"За","startMs":430,"endMs":550},
+    {"text":"тиждень","startMs":550,"endMs":990},
+    {"text":"знов","startMs":990,"endMs":1320},
+    {"text":"будеш.","startMs":1320,"endMs":1730}
+  ]
+}

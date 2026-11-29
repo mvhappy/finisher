@@ -53,6 +53,11 @@ impl Descriptor {
         Ok(Descriptor(sd))
     }
 
+    /// The descriptor itself; valid while `self` lives.
+    pub fn as_ptr(&self) -> PSECURITY_DESCRIPTOR {
+        self.0
+    }
+
     /// `SECURITY_ATTRIBUTES` for `CreateProcess*`'s process and thread arguments; valid while
     /// `self` lives.
     pub fn attributes(&self) -> SECURITY_ATTRIBUTES {

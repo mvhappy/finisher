@@ -1,5 +1,7 @@
 use super::*;
+use crate::fit::level_fit;
 use crate::fit::sps::tests::sps;
+use fin_media::jobs::Profile;
 
 /// The fake encoder's minimal progressive SPSs (`testing/fake.rs`).
 const HIGH_SPS: [u8; 7] = [0x67, 100, 0, 40, 0xac, 0xb4, 0xf2];
@@ -37,7 +39,9 @@ fn limit(e: &CoreError) -> (&Value, &Value, &Value, &Value) {
 
 /// Review finding 2 of c172d230a: the measure takes the level and the profile from the stream's
 /// own `avcC` record (`profile_idc` at byte 1, `level_idc` at byte 3), so a Main 4.0 record is
-/// held to Main's limits; its error names the limit broken and where.
+/// held to Main's limits. 6E Task 35: a stream past its record's level is not refused but
+/// measured on: Main's 4.0 decoder (20 Mb/s through 25 Mbit) underflows on 23 Mb/s, so the
+/// level it fits is 4.1, raised by `hrd`.
 #[test]
 fn the_measure_reads_the_record() {
     assert_eq!(h264_profile(66), Profile::Baseline);
@@ -49,45 +53,113 @@ fn the_measure_reads_the_record() {
     let run = |profile_idc, sps: &[u8]| {
         let mut m = Measure::from_avcc("mf-ms", &avcc(profile_idc, 40, sps), 99, 30).unwrap();
         let au = sample(&[23_000_000 / 30 / 8]);
-        (0..450).try_for_each(|i| m.sample(i, &au))
+        (0..450).try_for_each(|i| m.sample(i, &au)).unwrap();
+        m
     };
-    run(100, &HIGH_SPS).unwrap();
-    let e = run(77, &MAIN_SPS).unwrap_err();
-    assert_eq!(e.code, "ENCODE_FAILED");
-    assert_eq!(
-        (
-            &e.details["reason"],
-            &e.details["level"],
-            &e.details["fits"],
-            &e.details["limit"]
-        ),
-        (&json!("level"), &json!("4.0"), &json!("4.1"), &json!("hrd"))
-    );
-    assert!(e.fix.unwrap().contains("av1-web"));
+    let high = run(100, &HIGH_SPS);
+    assert_eq!((high.level(), high.raised_by()), (L40, None));
+    let main = run(77, &MAIN_SPS);
+    assert_eq!((main.signalled(), main.level()), (L40, L41));
+    assert_eq!(main.raised_by(), Some("hrd"));
 }
 
-/// Review of e9887ebe5, finding 2: the measure fails at the sample that breaks the level, not
-/// at the end. Access unit 0 of 7 Mbit is past High 4.0's MinCR limit for the social frame
-/// (6,266,880 bits), so the first sample fails, with 4.1 as the level that fits so far; a stream
-/// that outruns the reference decoder fails at the access unit that underflows it.
+const L40: H264Level = H264Level { idc: 40 };
+const L41: H264Level = H264Level { idc: 41 };
+
+/// 6E Task 35 (owner decision 2026-11-28): the measure keeps the smallest level every access
+/// unit so far fits. Access unit 0 of 7 Mbit is past High 4.0's MinCR limit for the social frame
+/// (6,266,880 bits) and within 4.1's (MinCR 2), so 4.1 from the first sample on; a stream of 2
+/// Mbit a frame (60 Mb/s) underflows 4.0's decoder (25 Mb/s through 31.25 Mbit) and fits 4.1's
+/// (62.5 Mb/s through 78.125 Mbit). The level never goes back down.
 #[test]
-fn the_measure_fails_at_the_breaking_access_unit() {
+fn the_measure_keeps_the_smallest_level_that_fits() {
     let mut m = social();
-    let e = m.sample(0, &sample(&[875_000])).unwrap_err();
+    m.sample(0, &sample(&[875_000])).unwrap();
+    assert_eq!((m.level(), m.raised_by()), (L41, Some("minCr")));
+    for i in 1..60 {
+        m.sample(i, &sample(&[100])).unwrap();
+    }
+    assert_eq!(m.level(), L41, "a level once broken stays broken");
+    let mut m = social();
+    let au = sample(&[250_000]);
+    for i in 0..30 {
+        m.sample(i, &au).unwrap();
+    }
+    assert_eq!((m.level(), m.raised_by()), (L41, Some("hrd")));
+    let mut m = social();
+    m.sample(0, &sample(&[100])).unwrap();
+    assert_eq!((m.signalled(), m.level(), m.raised_by()), (L40, L40, None));
+    assert_eq!(m.length(), 4);
+}
+
+/// 6E Task 35: the measure fails only once no level up to 5.1 fits (`fits: null`, the limit
+/// 5.1 broke and where). Access unit 0 of the social frame may hold 384 × 8,160 ÷ 2 = 1,566,720
+/// bytes at 5.1 (983,040 ÷ 172 macroblocks a second is less than the frame): one more byte
+/// fails, though 5.2 would admit it. A stream of 11 Mbit a frame (330 Mb/s) underflows 5.1's
+/// decoder (300 Mb/s through 300 Mbit) after about ten seconds: `limit: hrd`.
+#[test]
+fn the_measure_fails_past_5_1() {
+    social().sample(0, &sample(&[1_566_720])).unwrap();
+    let e = social().sample(0, &sample(&[1_566_721])).unwrap_err();
     assert_eq!(
         limit(&e),
         (&json!("level"), &json!("4.0"), &json!("minCr"), &json!(0))
     );
-    assert_eq!(e.details["fits"], json!("4.1"));
-    assert_eq!(e.details["backend"], json!("mf-ms"));
-    // 2 Mbit a frame against 25 Mb/s through 31.25 Mbit: underflows within the first second.
+    assert_eq!(e.code, "ENCODE_FAILED");
+    assert_eq!(
+        (
+            &e.details["fits"],
+            &e.details["ceiling"],
+            &e.details["measuredAccessUnits"]
+        ),
+        (&Value::Null, &json!("5.1"), &json!(1))
+    );
+    // The ceiling is the highest level measured; the level that broke last is its own detail
+    // (MinCR does not rise with the level, so the two can differ; review of 6E Task 35).
+    assert_eq!(e.details["broke"], json!("5.1"));
+    assert!(e.message.contains("5.1"), "{}", e.message);
+    assert!(e.fix.as_deref().unwrap_or("").contains("av1-web"), "{e:?}");
     let mut m = social();
-    let au = sample(&[250_000]);
-    let at = (0..30)
-        .find(|&i| m.sample(i, &au).is_err())
-        .expect("an underflow");
-    assert!((10..30).contains(&at), "{at}");
-    assert!(social().sample(0, &sample(&[100])).is_ok());
+    let au = sample(&[11_000_000 / 8]);
+    let e = (0..400)
+        .find_map(|i| m.sample(i, &au).err())
+        .expect("an underflow at 5.1");
+    let at = e.details["accessUnit"].as_u64().unwrap();
+    assert!((250..330).contains(&at), "{e:?}");
+    assert_eq!(
+        (&e.details["limit"], &e.details["measuredAccessUnits"]),
+        (&json!("hrd"), &json!(at + 1))
+    );
+    assert!(
+        e.details["worstSecondBits"].as_u64().unwrap() >= 330_000_000,
+        "{e:?}"
+    );
+    assert!(
+        e.message
+            .contains(&format!("(measured up to access unit {at})")),
+        "{}",
+        e.message
+    );
+}
+
+/// A record whose level is already above 5.1 is held to its own level: nothing lower, and it
+/// fails past it.
+#[test]
+fn a_record_above_5_1_is_its_own_ceiling() {
+    let l52 = H264Level { idc: 52 };
+    let mut m = Measure::from_avcc("videotoolbox", &avcc(100, 52, &HIGH_SPS), 8_160, 30).unwrap();
+    m.sample(0, &sample(&[1_566_721])).unwrap();
+    assert_eq!((m.level(), m.raised_by()), (l52, None));
+    let e = m.sample(1, &sample(&[2_000_000_000 / 8])).unwrap_err();
+    assert_eq!(
+        (
+            &e.details["fits"],
+            &e.details["ceiling"],
+            &e.details["level"]
+        ),
+        (&Value::Null, &json!("5.2"), &json!("5.2"))
+    );
+    assert_eq!(e.details["broke"], json!("5.2"));
 }
 
 /// Review finding 3: a stream whose SPS may code fields (`frame_mbs_only_flag` 0) is refused
@@ -135,9 +207,12 @@ fn the_count_is_num_bytes_in_nal_units() {
     let at_limit = sample(&[40, 783_320]);
     assert_eq!(at_limit.len(), 783_368);
     assert_eq!(nal_bytes(&at_limit, 4), 783_360);
-    social().sample(0, &at_limit).unwrap();
-    let e = social().sample(0, &sample(&[41, 783_320])).unwrap_err();
-    assert_eq!(limit(&e).2, &json!("minCr"));
+    let mut m = social();
+    m.sample(0, &at_limit).unwrap();
+    assert_eq!(m.level(), L40);
+    let mut m = social();
+    m.sample(0, &sample(&[41, 783_320])).unwrap();
+    assert_eq!((m.level(), m.raised_by()), (L41, Some("minCr")));
     let o = level_fit(
         &[AccessUnit {
             dts: 0,
@@ -178,28 +253,26 @@ fn the_prefix_length_is_the_records() {
     let (at_limit, past) = (two(62_475), two(62_476));
     assert_eq!(at_limit.len(), 783_360 + 2 * 12);
     let measure = || Measure::from_avcc("mf-ms", &record, 8_160, 30).unwrap();
-    measure().sample(0, &at_limit).unwrap();
-    let e = measure().sample(0, &past).unwrap_err();
-    assert_eq!(limit(&e).2, &json!("minCr"));
+    let mut m = measure();
+    m.sample(0, &at_limit).unwrap();
+    assert_eq!(m.level(), L40);
+    let mut m = measure();
+    m.sample(0, &past).unwrap();
+    assert_eq!((m.level(), m.raised_by()), (L41, Some("minCr")));
 }
 
-/// Re-check of 7a44c1154, finding 2: a failure's `fits` covers the stream only up to where it
-/// stopped, and says so: `measuredAccessUnits` and the message's "measured up to access unit".
+/// Re-check of 7a44c1154, finding 2: a failure covers the stream only up to where it stopped,
+/// and says so: `measuredAccessUnits` and the message's "measured up to access unit".
 #[test]
 fn a_failure_names_how_much_was_measured() {
     let mut m = social();
-    let au = sample(&[250_000]);
-    let e = (0..30)
-        .find_map(|i| m.sample(i, &au).err())
-        .expect("an underflow");
-    let at = e.details["accessUnit"].as_u64().unwrap();
-    assert_eq!(e.details["measuredAccessUnits"], json!(at + 1));
+    m.sample(0, &sample(&[100])).unwrap();
+    let e = m.sample(1, &sample(&[7_000_000])).unwrap_err();
+    assert_eq!(e.details["accessUnit"], json!(1));
+    assert_eq!(e.details["measuredAccessUnits"], json!(2));
     assert!(
-        e.message
-            .contains(&format!("(measured up to access unit {at})")),
+        e.message.contains("(measured up to access unit 1)"),
         "{}",
         e.message
     );
-    let e = social().sample(0, &sample(&[875_000])).unwrap_err();
-    assert_eq!(e.details["measuredAccessUnits"], json!(1));
 }
