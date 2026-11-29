@@ -58,12 +58,14 @@ describe("the reviews chain", () => {
   test("reviews_chain_migrates_once", async () => {
     const s = control();
     const n = () => s.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number };
-    expect(n().n).toBe(4);
+    expect(n().n).toBe(5);
     const meta = (k: string) => (s.db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string }).value;
     // 0002 (7B Task 12) adds `review_verdicts.session`, which an older reader ignores; 0003
     // (#307) adds `reviews.author`, which a format-2 reader would read as a whole-branch item;
-    // 0004 (#367) adds the internal `reviews.sourceArchived`, which a format-3 reader ignores.
-    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["4", "3"]);
+    // 0004 (#367) adds the internal `reviews.sourceArchived`, which a format-3 reader ignores;
+    // 0005 (8J Task 5) qualifies `autoMerge.roles` and brings `critics`, which a format-4 reader
+    // ignores, so from it an older reader refuses the database.
+    expect([meta("formatVersion.reviews"), meta("minReaderVersion.reviews")]).toEqual(["5", "5"]);
     const columns = (t: string) => (s.db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all() as Array<{ name: string }>).map((c) => c.name);
     expect(columns("review_verdicts")).toContain("session");
     expect(columns("reviews")).toContain("author");
@@ -74,7 +76,7 @@ describe("the reviews chain", () => {
     await s.close();
     stores.pop();
     const again = control();
-    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(4);
+    expect((again.db.prepare("SELECT COUNT(*) AS n FROM migrations WHERE chain = 'reviews'").get() as { n: number }).n).toBe(5);
     expect(new ReviewStore(again).list(P)).toHaveLength(1);
   });
 
@@ -150,7 +152,11 @@ describe("the reviews chain", () => {
     row.run("01oldconflict0000000000000", P, "mergeConflict", "superseded", null, JSON.stringify(by));
     await old.close();
     stores.pop();
-    const s = control();
+    // Up to 0004 only: from 0005 a format-3 reader refuses the database (reviews-policy-critics).
+    const format4 = new ChainRegistry();
+    format4.register("core", core.migrations, core);
+    format4.register("reviews", reviews.migrations.slice(0, 4), { formatVersion: 4, minReaderVersion: 3 });
+    const s = control(format4);
     const store = new ReviewStore(s);
     expect(["01oldmerged000000000000000", "01oldopen0000000000000000a", "01olddismissed000000000000", "01oldconflict0000000000000"].map((id) => store.sourceArchived(id))).toEqual([true, false, false, false]);
     // Internal: not on the item.
@@ -163,7 +169,7 @@ describe("the reviews chain", () => {
     expect(store.sourceArchived(later.id)).toBe(true);
     await s.close();
     stores.pop();
-    // A format-3 server reads and writes it: it ignores the column (minReaderVersion stays 3).
+    // A format-3 server reads and writes it: it ignores the column (0004 keeps minReaderVersion 3).
     const reader = control(format3);
     const opened = new ReviewStore(reader).open(branchReview({ source: "br3" }));
     expect(opened.state).toBe("open");

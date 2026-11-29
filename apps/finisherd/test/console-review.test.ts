@@ -3,8 +3,10 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { runConsole } from "../src/console/main.ts";
+import { controlDbPath } from "../src/control/db.ts";
 import type { Prompt } from "../src/console/prompt.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { person } from "./support/person.ts";
@@ -52,8 +54,25 @@ describe("finisherd review policy", () => {
     expect(text.out).toContain("protected branches: main");
     expect(text.out).toContain("require review: off");
     expect(text.out).toContain("auto merge: off");
+    expect(text.out).toContain("critics: none");
     const json = await run(["review", "policy", "show", "--project", id, "--json"]);
     expect(JSON.parse(json.out)).toEqual({ policy: { protected: ["main"], requireReview: false, autoMerge: { enabled: false } } });
+  });
+
+  test("show names each recorded critic by its id and short hash", async () => {
+    const id = await project();
+    const a = "a1b2c3d4e5f6".padEnd(64, "0");
+    const b = "0f".repeat(32);
+    const critics = [{ id: "@finisher/agents:critic", sha256: a }, { id: "@someone/pack:judge", sha256: b }];
+    const db = new DatabaseSync(controlDbPath(server.serverData));
+    try {
+      db.prepare("INSERT INTO branch_policy (projectId, protected, requireReview, autoMerge) VALUES (?, '[\"main\"]', 0, ?) ON CONFLICT (projectId) DO UPDATE SET autoMerge = excluded.autoMerge").run(id, JSON.stringify({ enabled: false, critics }));
+    } finally {
+      db.close();
+    }
+    const text = await run(["review", "policy", "show", "--project", id]);
+    expect(text.code, text.err).toBe(0);
+    expect(text.out).toContain("critics: @finisher/agents:critic@a1b2c3d4e5f6, @someone/pack:judge@0f0f0f0f0f0f\n");
   });
 
   test("set needs a terminal, asks y/N, and changes only what was named", async () => {

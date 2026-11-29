@@ -9,7 +9,7 @@ import type { CataloguedFile } from "./library/reach.ts";
 import type { Deadline } from "./media/deadline.ts";
 import { forClient, ORIGINAL_FS } from "./media/original-fs.ts";
 import { inProcessLimit, type MediaProbeWorker } from "./media/probe-worker.ts";
-import { LIMITS } from "@finisher/contracts/limits";
+import { LIMITS, type LimitUse, maxBytes } from "@finisher/contracts/limits";
 
 const TAG = "asset.probe";
 
@@ -112,23 +112,25 @@ function probeFile(
 }
 
 /**
- * The limits of `path` for `principal` (plan 7G Decision 10), opened as `probeFor` opens it,
- * from its size and first bytes only, **before anything probes it**: `ASSET_TOO_LARGE {path, size,
- * max, kind}` (2 GiB a media file or image, 16 MiB an SVG or Lottie template) or
- * `ASSET_TYPE_UNSUPPORTED {path, detected?}` (a type outside fin-probe's allow-list). A catalogued
- * library file is opened only by its catalogue's opener (5D Decision 20), which may hydrate it, so
- * its catalogue row's size is checked first (#668: `ASSET_TOO_LARGE {path, size, max, reason:
- * "catalogued"}`, nothing opened) against the largest limit, or, for an `.svg`, `.svgz`, `.lottie` or
- * `.json` name, the 16 MiB limit of that kind (#732, `kind` added); any other kind's own limit is
- * checked from the probe's answer (`probeLimit`, before any check worker runs).
+ * The limits of the linked file `path` for `principal` (plan 7G Decision 10, split by #869),
+ * opened as `probeFor` opens it, from its size and first bytes only, **before anything probes
+ * it**: a linked file is never copied, so a media file or image has no size limit
+ * (`linkedMaxBytes`); an SVG or Lottie template, read whole, is `ASSET_TOO_LARGE {path, size, max,
+ * kind}` over 16 MiB; a type outside fin-probe's allow-list is `ASSET_TYPE_UNSUPPORTED {path,
+ * detected?}`. A catalogued library file is opened only by its catalogue's opener (5D Decision
+ * 20), which may hydrate it, so its catalogue row's size is checked first (#668, nothing opened)
+ * against the largest linked limit when every kind has one, or, for an `.svg`, `.svgz`,
+ * `.lottie` or `.json` name, the 16 MiB limit of that kind (#732: `ASSET_TOO_LARGE {path, size,
+ * max, kind, reason: "catalogued"}`); any other kind's own limit is checked from the probe's
+ * answer (`probeLimit`, before any check worker runs).
  */
 export function assetLimits(principal: Principal | undefined, deps: ChainProjects, projectId: string | undefined, path: string): Effect.Effect<void, FinError> {
   return Effect.flatMap(routeOf(principal, deps, projectId, path), (route) => {
     if (route.via === "library") {
       const size = route.row.expect.size;
       const byName = catalogueKind(path);
-      const max = byName === undefined ? LARGEST : (LIMITS.assetMaxBytes as Record<string, number>)[byName] ?? LARGEST;
-      if (size <= max) return Effect.void;
+      const max = byName === undefined ? LARGEST_LINKED : (maxBytes("linked", byName) ?? LARGEST_LINKED);
+      if (max === undefined || size <= max) return Effect.void;
       const details = byName === undefined ? { path, size, max, reason: "catalogued" } : { path, size, max, kind: byName, reason: "catalogued" };
       return Effect.fail(finError("ASSET_TOO_LARGE", `the file is ${size} bytes; an asset is at most ${max} bytes`, details, `use a smaller file: an asset is at most ${Math.floor(max / 2 ** 20)} MiB`));
     }
@@ -148,13 +150,13 @@ function catalogueKind(path: string): "svg" | "lottieTemplate" | undefined {
   return ext === "lottie" || ext === "json" ? "lottieTemplate" : undefined;
 }
 
-/** The largest of the asset limits: a catalogued file over it is no asset of any kind. */
-const LARGEST = Math.max(...Object.values(LIMITS.assetMaxBytes as Record<string, number>));
+/** The largest of the linked limits, `undefined` when a kind has none: a catalogued file over it is no asset of any kind. */
+const LARGEST_LINKED = ((all: ReadonlyArray<number | null>) => (all.includes(null) ? undefined : Math.max(...(all as number[]))))(Object.values(LIMITS.linkedMaxBytes));
 
-/** `ASSET_TOO_LARGE` for a probe answer over its kind's limit (`@finisher/contracts/limits`), as fin-probe words it. */
-export function probeLimit(probed: Pick<Probe, "kind" | "size">, path: string): FinError | undefined {
+/** `ASSET_TOO_LARGE` for a probe answer over its kind's limit for `use` (`@finisher/contracts/limits`), as fin-probe words it. */
+export function probeLimit(probed: Pick<Probe, "kind" | "size">, path: string, use: LimitUse): FinError | undefined {
   const kind = probed.kind === "matte" ? "media" : probed.kind;
-  const max = (LIMITS.assetMaxBytes as Record<string, number>)[kind];
+  const max = maxBytes(use, kind);
   if (max === undefined || probed.size <= max) return undefined;
   return finError("ASSET_TOO_LARGE", `the file is ${probed.size} bytes; a ${kind} asset is at most ${max} bytes`, { path, size: probed.size, max, kind }, `use a smaller file: a ${kind} asset is at most ${Math.floor(max / 2 ** 20)} MiB`);
 }

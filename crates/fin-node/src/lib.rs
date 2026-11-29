@@ -51,6 +51,7 @@ mod asset_place;
 mod auto;
 mod binding;
 mod bundled;
+mod canonical;
 mod cert;
 mod client_tx;
 mod commit_log;

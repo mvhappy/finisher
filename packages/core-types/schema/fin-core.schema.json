@@ -358,6 +358,13 @@
         "projectDir": {
           "type": "string"
         },
+        "secretFiles": {
+          "description": "Secret files the user's environment names, denied like the sensitive home paths (#189:\n`SOPS_AGE_KEY_FILE` from the login shell, read when the session opens). Absolute.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "serverData": {
           "type": "string"
         },
