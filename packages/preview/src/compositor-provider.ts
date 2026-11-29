@@ -53,7 +53,7 @@ import { FontFiles, pinsOf } from "./font-files.ts";
 import { GpuTimes } from "./gpu-time.ts";
 import { type Ingest, importFrame, measureIngest } from "./ingest.ts";
 import { LottieHost, type TemplateVerdict } from "./lottie/host.ts";
-import { adapterOf, freeQuietly } from "./compositor-util.ts";
+import { adapterOf, CLOSED, finError, freeQuietly, openOn, parseQ } from "./compositor-util.ts";
 import { lottieScale } from "./lottie/scale.ts";
 import { lottieUpload, writeLottieFrame } from "./lottie/upload.ts";
 import type { FrameReply } from "./lottie/worker.ts";
@@ -83,11 +83,6 @@ export { lottieScale };
 /** The ingest this worker measured (once per render worker: the browser and OS do not change). */
 let measured: Ingest | undefined;
 
-const parseQ = (s: string): { num: number; den: number } => {
-  const [n, d = "1"] = s.split("/");
-  return { num: Number(n), den: Number(d) };
-};
-
 /** Every layer with its path in the plan (`parent/child`: unique, and stable from frame to frame). */
 function flatten(layers: readonly PlanLayerLike[], at = "", out: Array<{ l: Layer; path: string }> = []): Array<{ l: Layer; path: string }> {
   for (const l of layers) {
@@ -97,8 +92,6 @@ function flatten(layers: readonly PlanLayerLike[], at = "", out: Array<{ l: Laye
   }
   return out;
 }
-
-const finError = (e: unknown): FinErrorLike | undefined => (typeof e === "object" && e !== null && typeof (e as FinErrorLike).code === "string" ? (e as FinErrorLike) : undefined);
 
 /** How often a template whose sized check is still running (`checking`) is asked about again. */
 const CHECKING_REASK_MS = 250;
@@ -566,22 +559,6 @@ export class CompositorProvider implements FrameProvider {
       if (this.#c !== undefined) freeQuietly(this.#c);
       this.#c = undefined;
     });
-  }
-}
-
-const CLOSED = { code: "INTERNAL", message: "draw on a closed provider", details: { where: "compositorProvider" } } as const;
-
-/** A compositor on `o.canvas`, warmed; `taken` is told once the canvas is its (review B1). A compositor that fails is freed. */
-async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Promise<WasmCompositor> {
-  const c = await o.glue.Compositor.open(o.canvasFormat);
-  try {
-    c.attachCanvas(o.canvas);
-    taken?.();
-    await c.warm();
-    return c;
-  } catch (e) {
-    freeQuietly(c);
-    throw e;
   }
 }
 

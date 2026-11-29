@@ -371,20 +371,24 @@ class Core implements Player {
       const p = this.#provider;
       if (p === undefined || this.#closed) return;
       let d: Drawn;
+      const seq = ++this.#seq;
       try {
         // The plan's caption requests, for the compositor that draws captions itself (#860).
         if (p.name === "compositor") captionsJson ??= this.#captionRequests(planJson);
-        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
+        d = await p.draw({ seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
       } catch (e) {
+        // A draw is sent again on the new provider (a device loss) only while no newer one was
+        // asked for since: a newer draw shows its own frame, which an older one must not cover.
         if (isFinError(e) && e.code === "GPU_DEVICE_LOST") {
           await this.#lost(p, e);
+          if (this.#seq !== seq) return;
           continue;
         }
-        // Closed, or the provider replaced (a device loss) during the draw: its error is not news;
-        // the draw goes to the new provider.
+        // Closed, or the provider replaced during the draw: its error is not news.
         if (this.#closed) return;
         if (this.#provider !== p) {
           await this.#losing;
+          if (this.#seq !== seq) return;
           continue;
         }
         return this.#notice(e);

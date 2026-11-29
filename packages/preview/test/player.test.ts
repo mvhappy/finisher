@@ -535,7 +535,10 @@ describe("a draw the provider's close ends", () => {
   /** A provider whose draw of time "1", asked before any other, hangs until it is closed, then fails as a closed one's. */
   class ClosesHanging extends FakeProvider {
     #onClose: Array<() => void> = [];
+    /** Every draw asked of it, the hanging one too. */
+    asked = 0;
     override async draw(r: DrawRequest): Promise<Drawn> {
+      this.asked++;
       if (r.time === "1" && this.draws.length === 0 && !this.closed) {
         await new Promise<void>((ok) => this.#onClose.push(ok));
         throw finErr("INTERNAL", { where: "compositorProvider" });
@@ -549,26 +552,34 @@ describe("a draw the provider's close ends", () => {
   }
 
   it("a_close_is_no_notice", async () => {
-    const { p } = await core({ engine: [async () => new ClosesHanging("compositor")], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const made: ClosesHanging[] = [];
+    const { p } = await core({ engine: [async () => (made.push(new ClosesHanging("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
     const seek = p.seek("1");
     await new Promise((r) => setTimeout(r, 0));
     await p.close();
     await seek;
     expect(p.report().notices.filter((n) => n.code === "INTERNAL")).toEqual([]);
+    // Not sent again, to it or to another.
+    expect(made.map((m) => m.asked)).toEqual([1]);
   });
 
-  it("a_device_loss_sends_the_draw_to_the_new_provider", async () => {
+  it("a_draw_held_across_a_device_loss_never_covers_a_newer_frame", async () => {
     const made: ClosesHanging[] = [];
     const { p } = await core({ engine: [async () => (made.push(new ClosesHanging("compositor")), made.at(-1)!)], serverFrames: factory("serverFrames").make, audio: fakeAudio() });
+    const shown: string[] = [];
+    p.on("frame", (e) => shown.push((e as { time: string }).time));
     const held = p.seek("1");
     await new Promise((r) => setTimeout(r, 0));
     // Another draw finds the device lost: the provider is closed and made again.
     made[0]!.lose = true;
     await p.seek("3/2");
     await held;
+    await new Promise((r) => setTimeout(r, 0));
     expect(made).toHaveLength(2);
-    // The held draw is drawn again on the new provider, not logged.
-    expect(made[1]!.draws.map((d) => d.time).sort()).toEqual(["1", "3/2"]);
+    // The held draw is older than the seek drawn on the new provider: it is not sent again (it
+    // would cover 3/2 with 1), and its error is not logged.
+    expect(made[1]!.draws.map((d) => d.time)).toEqual(["3/2"]);
+    expect(shown.at(-1)).toBe("3/2");
     expect(p.report().notices.filter((n) => n.code === "INTERNAL")).toEqual([]);
     await p.close();
   });
