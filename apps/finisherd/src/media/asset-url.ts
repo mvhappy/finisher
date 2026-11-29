@@ -262,7 +262,7 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
 
   /** A token on the staged `name` (under the lock). The file is the staged name: no path, no name the project chose. */
   const mint = (principal: Principal, fingerprint: string, name: string): Minted => {
-    const { token, expiresAt } = deps.tokens.mintFor(principal, { kind: "asset", fingerprint, file: name });
+    const { token, expiresAt } = deps.tokens.urlFor(principal, { kind: "asset", fingerprint, file: name });
     return { url: `/media/cap/${token}/${name}`, expiresAt };
   };
 

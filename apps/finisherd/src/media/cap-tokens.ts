@@ -2,12 +2,16 @@
 // {key, file}` is the one way to a URL: it needs `project.read` (the chain's) and reach over one
 // of the projects the entry serves (`MediaCache.projectsOf`), and a key the caller cannot reach
 // is `NOT_FOUND`, the answer for a key that is not there. The token is 32 random bytes in
-// base64url, held in memory only (as its SHA-256, like a ticket), bound to `{key, file,
-// principal}` and live for `CAP_TTL_MS`; a principal holds `MAX_CAP_TOKENS_PER_PRINCIPAL` at
-// once (a newer one drops its oldest) and loses them all when it is revoked (`Tickets.onDrop`,
-// the one revoke path): its streams in flight are cut then too, as a revoked connection's are.
-// A principal reads at most `MAX_MEDIA_STREAMS_PER_PRINCIPAL` streams at once. The URL is origin-relative: the client resolves it against the HTTP
-// origin it reached the server on (the loopback listener, or the remote one over TLS).
+// base64url, held in memory only (looked up by its SHA-256, like a ticket; the token itself is
+// kept beside it so `media.url` can answer a live one again), bound to `{key, file, principal}`
+// and live for `CAP_TTL_MS`; `media.url` is idempotent per target and principal (`urlFor`). A
+// principal holds `MAX_CAP_TOKENS_PER_PRINCIPAL` at once (a newer one drops its oldest), and a
+// preview frame's single-use token is in a budget of its own (`MAX_FRAME_TOKENS_PER_PRINCIPAL`).
+// A principal loses them all when it is revoked (`Tickets.onDrop`, the one revoke path): its
+// streams in flight are cut then too, as a revoked connection's are. A principal reads at most
+// `MAX_MEDIA_STREAMS_PER_PRINCIPAL` streams at once. The URL is origin-relative: the client
+// resolves it against the HTTP origin it reached the server on (the loopback listener, or the
+// remote one over TLS).
 // 6F: a token names one target of a kind (`CapTarget`), each kind served by its own source in
 // `http.ts`: `entry` (a cache entry's file, above) and `asset` (Decision 17: a graphic asset's
 // staged bytes, `asset-url.ts`; `media.url {projectId, asset, branch?}`) and `font` (Task 5,
@@ -25,6 +29,20 @@ import type { MediaCacheService } from "./cache.ts";
 export const CAP_TTL_MS = 10 * 60_000;
 /** Live tokens one principal holds: a newer one drops its oldest. */
 export const MAX_CAP_TOKENS_PER_PRINCIPAL = 64;
+/**
+ * Server-rendered preview frames (6F Task 24, #810; spec 6 §7.3): the client mints a URL for each
+ * frame it shows, up to 30 or 60 a second, which would turn the 64 over in a second or two and
+ * break the URLs handed to elements (an `<img>` has no re-mint). A frame's token (an entry of the
+ * `preview` recipe, a `.webp` file) is in a budget of its own: 120 a principal, two seconds of
+ * frames at 60 fps (the client mints one only as it shows a frame, holding at most 16 ahead).
+ */
+export const MAX_FRAME_TOKENS_PER_PRINCIPAL = 120;
+/**
+ * A frame token lives 10 s and serves one `GET` (a `HEAD` does not spend it): the client reads a
+ * frame once, right after minting it, so 10 s covers a read queued behind the client's streams on
+ * a loaded host, and a URL that leaks is spent or dead within seconds.
+ */
+export const FRAME_TOKEN_TTL_MS = 10_000;
 /** A token is 32 random bytes in base64url. */
 export const CAP_TOKEN_BYTES = 32;
 /** Streams one principal reads at once, every listener together (a further one is refused 503). */
@@ -40,14 +58,30 @@ export type CapTarget =
 export type CapGrant = CapTarget & {
   readonly principal: Principal;
   readonly expiresAt: number;
+  /** A frame token (`MAX_FRAME_TOKENS_PER_PRINCIPAL`): spent by its first `GET`. */
+  readonly single?: true;
 };
+
+/** Which budget a token is minted in. */
+export interface MintOptions {
+  /** A preview frame's token: its own budget and life, single-use. */
+  readonly frame?: boolean;
+}
 
 /** The file name a target's URL ends in (`/media/cap/<token>/<file>`). */
 export function capFileOf(t: CapTarget): string {
   return t.kind === "font" ? t.sha256 : t.file;
 }
 
-type Held = CapGrant & { readonly owner: string };
+type Held = CapGrant & {
+  readonly owner: string;
+  /** The token itself, kept beside its digest (in memory only) so `urlFor` can answer it again. */
+  readonly token: string;
+  readonly ttl: number;
+};
+
+const sameTarget = (a: CapTarget, b: CapTarget): boolean =>
+  a.kind === b.kind && (a.kind === "entry" ? a.key === (b as typeof a).key && a.file === (b as typeof a).file : a.kind === "asset" ? a.fingerprint === (b as typeof a).fingerprint && a.file === (b as typeof a).file : a.sha256 === (b as typeof a).sha256 && a.from === (b as typeof a).from);
 
 const digest = (token: string): string => createHash("sha256").update(token, "utf8").digest("base64url");
 
@@ -56,6 +90,8 @@ export interface CapTokensOptions {
   readonly ttlMs?: number;
   readonly max?: number;
   readonly maxStreams?: number;
+  readonly maxFrames?: number;
+  readonly frameTtlMs?: number;
 }
 
 interface Stream {
@@ -69,6 +105,8 @@ export class CapTokens {
   readonly #ttl: number;
   readonly #max: number;
   readonly #maxStreams: number;
+  readonly #maxFrames: number;
+  readonly #frameTtl: number;
   /** Streams being served, by principal key. */
   readonly #streams = new Map<string, Set<Stream>>();
 
@@ -77,6 +115,8 @@ export class CapTokens {
     this.#ttl = Math.min(options.ttlMs ?? CAP_TTL_MS, CAP_TTL_MS);
     this.#max = options.max ?? MAX_CAP_TOKENS_PER_PRINCIPAL;
     this.#maxStreams = options.maxStreams ?? MAX_MEDIA_STREAMS_PER_PRINCIPAL;
+    this.#maxFrames = options.maxFrames ?? MAX_FRAME_TOKENS_PER_PRINCIPAL;
+    this.#frameTtl = options.frameTtlMs ?? FRAME_TOKEN_TTL_MS;
   }
 
   /** A token for `file` of the entry `key`, for `principal`. Reach is the caller's to have checked. */
@@ -84,18 +124,49 @@ export class CapTokens {
     return this.mintFor(principal, { kind: "entry", key, file });
   }
 
-  /** A token for `target`, for `principal`. Reach is the caller's to have checked. */
-  mintFor(principal: Principal, target: CapTarget): { token: string; expiresAt: number } {
+  /**
+   * A new token for `target`, for `principal`, in its budget (`o.frame`: the frames'). Reach is
+   * the caller's to have checked.
+   */
+  mintFor(principal: Principal, target: CapTarget, o: MintOptions = {}): { token: string; expiresAt: number } {
     const now = this.#now();
     this.#sweep(now);
     const owner = principalKeyOf(principal);
-    // The principal's own oldest first (the map keeps insertion order).
-    const own = [...this.#live].filter(([, g]) => g.owner === owner);
-    for (const [d] of own.slice(0, Math.max(0, own.length - this.#max + 1))) this.#live.delete(d);
+    const frame = o.frame === true;
+    const max = frame ? this.#maxFrames : this.#max;
+    // The principal's own oldest of the same budget first (the map keeps insertion order).
+    const own = [...this.#live].filter(([, g]) => g.owner === owner && (g.single === true) === frame);
+    for (const [d] of own.slice(0, Math.max(0, own.length - max + 1))) this.#live.delete(d);
     const token = randomBytes(CAP_TOKEN_BYTES).toString("base64url");
-    const expiresAt = now + this.#ttl;
-    this.#live.set(digest(token), { ...target, principal, expiresAt, owner });
+    const ttl = frame ? Math.min(this.#frameTtl, this.#ttl) : this.#ttl;
+    const expiresAt = now + ttl;
+    this.#live.set(digest(token), { ...target, principal, expiresAt, owner, token, ttl, ...(frame ? { single: true as const } : {}) });
     return { token, expiresAt };
+  }
+
+  /**
+   * `media.url`'s token for `target` and `principal`: the live one of the same budget again while
+   * more than half its life is left (a frame token only while unspent; a spent one is gone), else a
+   * new one. A token past half its life is not handed out again, so a client that renews before
+   * the end (`CapUrls`, a minute before) gets a fresh one; the old one serves until it expires.
+   */
+  urlFor(principal: Principal, target: CapTarget, o: MintOptions = {}): { token: string; expiresAt: number } {
+    const now = this.#now();
+    this.#sweep(now);
+    const owner = principalKeyOf(principal);
+    const frame = o.frame === true;
+    for (const g of this.#live.values()) {
+      if (g.owner !== owner || (g.single === true) !== frame || !sameTarget(g, target)) continue;
+      if (g.expiresAt - now > g.ttl / 2) return { token: g.token, expiresAt: g.expiresAt };
+    }
+    return this.mintFor(principal, target, o);
+  }
+
+  /** Spends a single-use token (its first `GET` is being served); any other is untouched. */
+  spend(token: string): void {
+    if (!TOKEN_SHAPE.test(token)) return;
+    const d = digest(token);
+    if (this.#live.get(d)?.single === true) this.#live.delete(d);
   }
 
   /** The grant of a live token; `undefined` for an unknown, malformed, expired or dropped one. */
@@ -108,7 +179,8 @@ export class CapTokens {
       this.#live.delete(d);
       return undefined;
     }
-    return held;
+    const { token: _token, ...grant } = held;
+    return grant;
   }
 
   /**
@@ -209,7 +281,9 @@ export function mediaUrl(deps: MediaUrlDeps, principal: Principal, req: MediaUrl
     if (meta === null || !meta.files.some((f) => f.name === req.file)) return yield* Effect.fail(notFound());
     const projects = yield* attempt(() => cache.projectsOf(req.key));
     if (!reaches(principal, projects)) return yield* Effect.fail(notFound());
-    const { token, expiresAt } = deps.tokens.mint(principal, req.key, req.file);
+    // A preview frame (the `preview` recipe's WebP, read once by script) gets a frame token.
+    const frame = meta.recipe === "preview" && req.file.endsWith(".webp");
+    const { token, expiresAt } = deps.tokens.urlFor(principal, { kind: "entry", key: req.key, file: req.file }, { frame });
     return { url: `/media/cap/${token}/${encodeURIComponent(req.file)}`, expiresAt };
   });
 }

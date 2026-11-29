@@ -21,7 +21,7 @@ import { revokeCredential } from "../src/auth/revoke.ts";
 import { Tickets } from "../src/auth/tickets.ts";
 import { ConnectionRegistry } from "../src/connections.ts";
 import { loopbackPolicy } from "../src/http/policy.ts";
-import { CAP_TTL_MS, CapTokens, MAX_CAP_TOKENS_PER_PRINCIPAL, MAX_MEDIA_STREAMS_PER_PRINCIPAL, mediaUrl } from "../src/media/cap-tokens.ts";
+import { CAP_TTL_MS, CapTokens, FRAME_TOKEN_TTL_MS, MAX_CAP_TOKENS_PER_PRINCIPAL, MAX_FRAME_TOKENS_PER_PRINCIPAL, MAX_MEDIA_STREAMS_PER_PRINCIPAL, mediaUrl } from "../src/media/cap-tokens.ts";
 import { makeMediaCache, type MediaCacheService } from "../src/media/cache.ts";
 import { contentTypeOf, makeMediaHttp, parseRange } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -63,9 +63,9 @@ afterEach(async () => {
 
 let jobs = 0;
 /** Commits an entry of `files` serving `projects`; its key. */
-async function commitEntry(cache: MediaCache, fingerprint: string, projects: string[], files: Record<string, Buffer | string> = FILES): Promise<string> {
+async function commitEntry(cache: MediaCache, fingerprint: string, projects: string[], files: Record<string, Buffer | string> = FILES, recipe?: string): Promise<string> {
   const out = join(tmp, "jobs", `j${++jobs}`, "out");
-  const key = writeEntry(out, fingerprint, files);
+  const key = writeEntry(out, fingerprint, files, recipe);
   await cache.commit(out, key, projects);
   return key;
 }
@@ -111,15 +111,17 @@ interface RigOptions {
   maxStreamsPerPrincipal?: number;
   tls?: { key: string; cert: string };
   files?: Record<string, Buffer | string>;
+  /** The rig entry's recipe (default a proxy's). */
+  recipe?: string;
 }
 
 async function rig(options: RigOptions = {}): Promise<Rig> {
-  const { files, stallMs, maxStreams, maxStreamsPerPrincipal, ...listener } = options;
+  const { files, stallMs, maxStreams, maxStreamsPerPrincipal, recipe, ...listener } = options;
   const scope = Effect.runSync(Scope.make());
   scopes.push(scope);
   const svc = await Effect.runPromise(Scope.provide(scope)(makeMediaCache(serverData, { everyMs: 3_600_000 })));
   const cache = svc.cache!;
-  const key = await commitEntry(cache, "fp-rig", [A], files);
+  const key = await commitEntry(cache, "fp-rig", [A], files, recipe);
   const live = { cache: svc.cache };
   const clock = { now: 1_800_000_000_000 };
   const tokens = new CapTokens({ now: () => clock.now, ...(maxStreamsPerPrincipal === undefined ? {} : { maxStreams: maxStreamsPerPrincipal }) });
@@ -255,6 +257,84 @@ describe("tokens", () => {
     clock.now = CAP_TTL_MS;
     tokens.mint(ONLY_A, "k".repeat(64), "f");
     expect(tokens.size).toBe(1);
+  });
+});
+
+describe("frame tokens and an idempotent media.url (6F Task 24, #810)", () => {
+  const FRAME = { "0-640x360-0a1b2c3d.webp": "webp bytes", "1_30-640x360-0a1b2c3d.webp": "webp bytes 2" };
+
+  test("a preview frame's token has its own budget, a short life, and leaves the 64 alone", async () => {
+    const r = await rig({ files: { ...FRAME, "plan.json": "{}" }, recipe: "preview" });
+    const proxyKey = await commitEntry(r.cache, "fp-proxy", [A]);
+    const deps = { cache: r.svc, tokens: r.tokens };
+    const url = (key: string, file: string) => Effect.runPromise(mediaUrl(deps, ONLY_A, { key, file }));
+    const element = await url(proxyKey, "thumb.png");
+    const frame = await url(r.key, "0-640x360-0a1b2c3d.webp");
+    expect(frame.expiresAt).toBe(r.clock.now + FRAME_TOKEN_TTL_MS);
+    expect(element.expiresAt).toBe(r.clock.now + CAP_TTL_MS);
+    expect(r.tokens.resolve(frame.url.split("/")[3]!)).toMatchObject({ single: true });
+    // A preview entry's other files are not frames: an ordinary token.
+    expect((await url(r.key, "plan.json")).expiresAt).toBe(r.clock.now + CAP_TTL_MS);
+    // Many more frames than the 64: the element's URL lives on; the frames' own oldest go.
+    expect(MAX_FRAME_TOKENS_PER_PRINCIPAL).toBe(120);
+    const minted = [];
+    for (let i = 0; i < MAX_FRAME_TOKENS_PER_PRINCIPAL + 5; i++) minted.push(r.tokens.mintFor(ONLY_A, { kind: "entry", key: r.key, file: "0-640x360-0a1b2c3d.webp" }, { frame: true }).token);
+    expect(r.tokens.resolve(element.url.split("/")[3]!)).toBeDefined();
+    // 126 frame tokens against 120: the first frame's and the next five go.
+    expect(r.tokens.resolve(frame.url.split("/")[3]!)).toBeUndefined();
+    expect(minted.slice(0, 5).every((t) => r.tokens.resolve(t) === undefined)).toBe(true);
+    expect(minted.slice(5).every((t) => r.tokens.resolve(t) !== undefined)).toBe(true);
+  });
+
+  test("a frame token serves one GET; a HEAD does not spend it", async () => {
+    const r = await rig({ files: FRAME, recipe: "preview" });
+    const deps = { cache: r.svc, tokens: r.tokens };
+    const { url } = await Effect.runPromise(mediaUrl(deps, LOCAL, { key: r.key, file: "0-640x360-0a1b2c3d.webp" }));
+    expect((await r.call("HEAD", url)).status).toBe(200);
+    const got = await r.call("GET", url);
+    expect(got.status).toBe(200);
+    expect(got.body.toString()).toBe("webp bytes");
+    expect((await r.call("GET", url)).status).toBe(404);
+    // Asked again, a spent token is never handed back: a fresh one.
+    const again = await Effect.runPromise(mediaUrl(deps, LOCAL, { key: r.key, file: "0-640x360-0a1b2c3d.webp" }));
+    expect(again.url).not.toBe(url);
+    expect((await r.call("GET", again.url)).status).toBe(200);
+  });
+
+  test("an ordinary token serves any number of reads and ranges", async () => {
+    const r = await rig();
+    const deps = { cache: r.svc, tokens: r.tokens };
+    const { url } = await Effect.runPromise(mediaUrl(deps, LOCAL, { key: r.key, file: "proxy.mp4" }));
+    for (let i = 0; i < 3; i++) expect((await r.call("GET", url, { range: `bytes=${i}-${i + 9}` })).status).toBe(206);
+    expect((await r.call("GET", url)).status).toBe(200);
+  });
+
+  test("media.url answers the same live token for the same target and principal", async () => {
+    const r = await rig({ files: { ...FRAME, "thumb.png": "png" }, recipe: "preview" });
+    const deps = { cache: r.svc, tokens: r.tokens };
+    const url = (p: Principal, file: string) => Effect.runPromise(mediaUrl(deps, p, { key: r.key, file }));
+    const LOCAL_A = agentOf("01agentaaaaaaaaaaaaaaaaaaaa", "*");
+    const a = await url(LOCAL_A, "thumb.png");
+    expect(await url(LOCAL_A, "thumb.png")).toEqual(a);
+    const size = r.tokens.size;
+    // Another target, another principal: tokens of their own.
+    expect((await url(LOCAL_A, "0-640x360-0a1b2c3d.webp")).url).not.toBe(a.url);
+    expect((await url(LOCAL, "thumb.png")).url).not.toBe(a.url);
+    expect(r.tokens.size).toBe(size + 2);
+    // With half its life or less left it is not handed out again: a fresh one (CapUrls renews a
+    // minute before the end), and the old one still serves until it expires.
+    r.clock.now += CAP_TTL_MS / 2;
+    const renewed = await url(LOCAL_A, "thumb.png");
+    expect(renewed.url).not.toBe(a.url);
+    expect(r.tokens.resolve(a.url.split("/")[3]!)).toBeDefined();
+    // An expired one is never handed out.
+    r.clock.now += CAP_TTL_MS;
+    expect((await url(LOCAL_A, "thumb.png")).url).not.toBe(renewed.url);
+    // The same for a frame: the same unspent token while it is fresh, a new one once it is old.
+    const f = await url(LOCAL_A, "1_30-640x360-0a1b2c3d.webp");
+    expect(await url(LOCAL_A, "1_30-640x360-0a1b2c3d.webp")).toEqual(f);
+    r.clock.now += FRAME_TOKEN_TTL_MS / 2;
+    expect((await url(LOCAL_A, "1_30-640x360-0a1b2c3d.webp")).url).not.toBe(f.url);
   });
 });
 

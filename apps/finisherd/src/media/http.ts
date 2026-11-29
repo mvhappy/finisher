@@ -170,6 +170,8 @@ export function makeMediaHttp(deps: MediaHttpDeps, policy: ListenerPolicy): Medi
     const release = deps.tokens.stream(grant, () => res.destroy());
     if (release === undefined) return busy(res);
     streams++;
+    // A frame token serves one GET (a HEAD reads no bytes and leaves it).
+    if (method === "GET" && grant.single === true) deps.tokens.spend(asked.token);
     // A token that checks out is a client the server has reason to serve: its socket no longer
     // counts against the pre-upgrade pool or its header timeout (a stream outlives both), but
     // still against its address's share.
