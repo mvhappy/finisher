@@ -102,9 +102,24 @@ pub struct PluginCommandRunResult {
     /// revision the plugin saw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rev: Option<u64>,
-    /// A data command's value as the plugin returned it.
+    /// A data command's value: as the plugin returned it to a person; path-scrubbed for an agent
+    /// caller (`agent`, `mcp`, or any caller from an agent's process; spec fc §6.3 M2), and absent
+    /// when it was larger than the inline limit (16 KiB of scrubbed JSON), `spilled` or
+    /// `truncated` then standing for it (M3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Value>,
+    /// An agent caller's scrubbed `data` over the inline limit, written to its session's
+    /// workspace (M3): the file, relative to the workspace, and its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spilled: Option<SpilledData>,
+    /// An agent caller's scrubbed `data` over the inline limit with no session workspace to
+    /// spill it to (an MCP client, a credential with no session) or a full one: always `true`,
+    /// `bytes` its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
+    /// The size in bytes of the `truncated` data's scrubbed JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
     /// The proposed ops (dry run, conflict, a transaction with no ops: `[]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ops: Option<Vec<fin_core::Op>>,
@@ -120,6 +135,16 @@ pub struct PluginCommandRunResult {
     /// `fin`'s own answers say it): the spelling used and the current name. Never the plugin's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deprecated: Option<CommandDeprecated>,
+}
+
+/// `data` spilled to the caller's session workspace (spec fc §6.3 M3, 8J Task 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpilledData {
+    /// The file, relative to the session's workspace (`plugin-data/<command>-<job>.json`).
+    pub file: String,
+    /// Its size in bytes.
+    pub bytes: u64,
 }
 
 /// A live alias's notice (`deprecated: {command, use}`, `fin`'s shape): `command` the full

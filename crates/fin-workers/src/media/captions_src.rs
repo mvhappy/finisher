@@ -10,11 +10,13 @@
 //! its crop cuts the frame. Its word quads ([`quad`]) are the raster's `WordQuad`s, each placed
 //! at its word's scale ([`fin_captions::WordQuad::placed`]); a layer the compositor may draw
 //! quads for ([`caption_quads`]) gets them, any other has its scaled words drawn into the block.
-//! A block that draws nothing (every word faded out or in a quad) is one transparent texel.
+//! A block that draws nothing (every word faded out or in a quad) is one transparent texel
+//! (`fin_captions::CaptionRaster::shown`).
 //!
-//! **Scale.** The raster is drawn at `out / frame` output px per frame px (the larger axis),
-//! times the layer's own scale when it enlarges (the largest axis, rounded up to the raster
-//! ladder's `1.1ⁿ` step, so a zoom reuses a few rasters), at most `fin_captions::MAX_SCALE`.
+//! **Scale** (`fin_captions::raster_scale`, the browser compositor's too): the raster is drawn
+//! at `out / frame` output px per frame px (the larger axis), times the layer's own scale when
+//! it enlarges (the largest axis, rounded up to the raster ladder's `1.1ⁿ` step, so a zoom
+//! reuses a few rasters), at most `fin_captions::MAX_SCALE`.
 //!
 //! **Issues.** An unmeasured caption (no layout in the plan, or fonts this worker cannot shape
 //! with) is the layer's skip `CAPTIONS_UNMEASURED {reason, keys, items}` (fix: `fin fonts
@@ -25,7 +27,7 @@
 
 use std::sync::Arc;
 
-use fin_captions::{CACHE_BYTES, CaptionRaster, MAX_SCALE, RasterCache, Scaled, Shaped};
+use fin_captions::{CACHE_BYTES, CaptionRaster, RasterCache, Scaled, Shaped};
 use fin_compositor::{
     LayerIssue, PartPicture, Picture, RectF64, RgbaColour, RgbaPicture, caption_quads,
 };
@@ -35,9 +37,6 @@ use fin_media::Size;
 use serde_json::{Value, json};
 
 use super::pictures::Ctx;
-
-/// One transparent texel: the picture of a block that draws nothing.
-static CLEAR: [u8; 4] = [0; 4];
 
 /// The caption layer drawn last: its quads are asked after its picture.
 struct Last {
@@ -112,20 +111,14 @@ fn pin_keys(project: &Project, missing: &[String]) -> Vec<String> {
     }
 }
 
-/// The output px per frame px a caption layer's raster is drawn at (see the module docs).
+/// The output px per frame px a caption layer's raster is drawn at (see the module docs;
+/// `fin_captions::raster_scale`, the browser compositor's too).
 fn raster_scale(ctx: &Ctx<'_>, l: &Layer) -> f64 {
-    let (fw, fh) = (
-        f64::from(ctx.frame.width.max(1)),
-        f64::from(ctx.frame.height.max(1)),
-    );
-    let base = (f64::from(ctx.out.width) / fw).max(f64::from(ctx.out.height) / fh);
-    let own = l.transform.scale[0].abs().max(l.transform.scale[1].abs());
-    let mut step = 1.0;
-    // The ladder's steps by repeated products (exact and the same everywhere), bounded.
-    while step < own && base * step < MAX_SCALE {
-        step *= 1.1;
-    }
-    (base * step).min(MAX_SCALE)
+    let out = fin_captions::Size {
+        width: ctx.out.width,
+        height: ctx.out.height,
+    };
+    fin_captions::raster_scale(ctx.frame, out, l.transform.scale)
 }
 
 /// The item's caption block and duration, from the job's snapshot.
@@ -250,20 +243,8 @@ pub(super) fn picture<'a>(
         scales: caption.words.iter().map(|w| w.scale).collect(),
         frame,
     });
-    let r = &last.raster;
-    let [ox, oy] = r.origin;
-    if r.size.width == 0 || r.size.height == 0 {
-        let one = 1.0 / scale;
-        return Ok(part(Size::new(1, 1), &CLEAR, frame, [ox, oy, one, one]));
-    }
-    let size = Size::new(r.size.width, r.size.height);
-    let rect = [
-        ox,
-        oy,
-        f64::from(r.size.width) / scale,
-        f64::from(r.size.height) / scale,
-    ];
-    Ok(part(size, &r.rgba8, frame, rect))
+    let (size, data, rect) = last.raster.shown(scale);
+    Ok(part(Size::new(size.width, size.height), data, frame, rect))
 }
 
 /// The `index`-th word quad of caption layer `l`, whose picture was asked last.

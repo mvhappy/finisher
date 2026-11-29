@@ -15,7 +15,7 @@ fn rev_unavailable(branch: &str, rev: u64, head: u64, reason: &str) -> StoreErro
         format!("branch {branch:?} cannot be read at rev {rev} (its head is rev {head})"),
     )
     .with_details(json!({ "branch": branch, "rev": rev, "head": head, "reason": reason }))
-    .with_fix("run `fin render` again: it checks and renders the branch's current head")
+    .with_fix("read the branch at its current head, or at a rev it still holds (a render: run `fin render` again)")
     .into()
 }
 

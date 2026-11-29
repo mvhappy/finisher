@@ -277,12 +277,17 @@ impl Details for PluginRuntimeUnavailable {
     const CODE: &'static str = "PLUGIN_RUNTIME_UNAVAILABLE";
 }
 
-/// `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5): `plugin` crashed three times in ten minutes and is
-/// stopped until its owner enables it.
+/// `PLUGIN_CRASH_LOOP` (sp8b Tasks 4, 5; 8J Task 1): `plugin` crashed three times in ten
+/// minutes and is stopped until a person enables it: on the whole server, or, when the error
+/// names one, in the project `projectId` or for the library `libraryId` alone.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PluginCrashLoop {
     pub plugin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
 }
 
 impl Details for PluginCrashLoop {

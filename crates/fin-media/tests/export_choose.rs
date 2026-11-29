@@ -1196,11 +1196,12 @@ fn aspect_fit_warning_shape() {
     assert!(fit::aspect_fit_warning(timeline, &same, "x").is_none());
 }
 
-/// 6E Task 33, until the owner rules on re-signalling the level (spec 6 §6.1): an export (and
-/// the QA render that follows it) never takes Microsoft's AVC DX12 encoder, qualified or not;
-/// a vendor MFT that passed its check still comes first.
+/// 6E Task 35 (owner decision 2026-11-28: an export's mux writes the smallest H.264 level its
+/// stream fits): nothing is held back, so Microsoft's AVC DX12 encoder, once qualified, is an
+/// export (and QA render) encoder again, in the answer's order beside a qualified vendor MFT.
 #[test]
-fn an_export_never_takes_the_held_back_dx12_encoder() {
+fn dx12_is_an_export_encoder_again() {
+    assert!(choose::EXPORT_HELD_BACK.is_empty());
     let social = t("social-9x16-1080p");
     let rows = || {
         v2(
@@ -1215,11 +1216,20 @@ fn an_export_never_takes_the_held_back_dx12_encoder() {
     let dx12 = checked(rows(), "mf-dx12", true);
     for purpose in [EncodePurpose::Export, EncodePurpose::QaRender] {
         let e = choose::encoders_for(social, &CapsView::V2(&dx12), Os::Windows, purpose).unwrap();
-        assert_eq!(backends(&e).0, vec!["mf-ms"], "{purpose:?}");
-        assert!(e.video.qualified().is_empty(), "{purpose:?}");
+        assert_eq!(backends(&e).0, vec!["mf-dx12", "mf-ms"], "{purpose:?}");
+        let q: Vec<_> = e.video.qualified().into_iter().map(|q| q.backend).collect();
+        assert_eq!(q, vec!["mf-dx12"], "{purpose:?}");
     }
     let both = checked(checked(rows(), "mf-dx12", true), "mf-hw", true);
     let e = choose::encoders(social, &CapsView::V2(&both), Os::Windows).unwrap();
-    assert_eq!(backends(&e).0, vec!["mf-hw", "mf-ms"]);
-    assert_eq!(choose::EXPORT_HELD_BACK, ["mf-dx12"]);
+    assert_eq!(backends(&e).0, vec!["mf-dx12", "mf-hw", "mf-ms"]);
+    // The switch still works for whatever it names (6E Task 33's mechanism).
+    let held = |caps: &MediaCapabilities| {
+        let v = CapsView::V2(caps);
+        choose::encoders_for_holding(social, &v, Os::Windows, EncodePurpose::Export, &["mf-dx12"])
+            .unwrap()
+    };
+    assert_eq!(backends(&held(&dx12)).0, vec!["mf-ms"]);
+    assert!(held(&dx12).video.qualified().is_empty());
+    assert_eq!(backends(&held(&both)).0, vec!["mf-hw", "mf-ms"]);
 }

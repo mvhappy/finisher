@@ -32,7 +32,7 @@ import { proxyOpusTrack, type ProxyDemuxLike, sourcesFor } from "./audio/sources
 import { type CompositorGlue, type CompositorOptions, CompositorProvider } from "./compositor-provider.ts";
 import { proxyCodecHere } from "./probe.ts";
 import { ServerFrames } from "./fallback/server-frames.ts";
-import { compileMain } from "./raster-host.ts";
+import { compileMain, type RasterWorkerLike } from "./raster-host.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext, ProviderFactory, ProviderName, ProviderReport, Surface } from "./provider.ts";
 import { portRpc, servePort } from "./rpc/port.ts";
 import { CapUrls } from "./session/cap-urls.ts";
@@ -59,17 +59,24 @@ async function compositor(ctx: ProviderContext): Promise<FrameProvider> {
   return CompositorProvider.open(ctx, await compositorOptions(ctx, ctx.canvas, gpu.getPreferredCanvasFormat(), g));
 }
 
-/** The compositor provider's options: the canvas, the project's assets and fonts, the Lottie worker, and the probed proxy codec (Decision 8). */
+/**
+ * The compositor provider's options: the canvas, the project's assets and fonts, the Lottie and
+ * raster workers (one compile of the main build for both), and the probed proxy codec (Decision 8).
+ */
 export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "fontPins">, canvas: OffscreenCanvas, canvasFormat: string, glue: CompositorGlue): Promise<CompositorOptions> {
   const main = new URL("./wasm/fin_wasm_bg.wasm", import.meta.url);
+  let compiled: Promise<WebAssembly.Module> | undefined;
+  const module = (): Promise<WebAssembly.Module> => (compiled ??= compileMain(main).catch((e: unknown) => ((compiled = undefined), Promise.reject(e))));
   return {
     glue,
     canvas,
     canvasFormat,
     ...(ctx.assets === undefined ? {} : { assets: ctx.assets }),
     ...(ctx.fontPins === undefined ? {} : { fontPins: ctx.fontPins }),
-    lottieModule: () => compileMain(main),
+    lottieModule: module,
     lottieWorker: () => new Worker(new URL("./lottie/worker.js", import.meta.url), { type: "module" }),
+    rasterModule: module,
+    rasterWorker: () => new Worker(new URL("./raster-worker.js", import.meta.url), { type: "module" }) as unknown as RasterWorkerLike,
     codec: await proxyCodecHere(),
   };
 }

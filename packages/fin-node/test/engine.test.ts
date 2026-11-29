@@ -2,8 +2,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SCHEMA_VERSION } from "@finisher/core-types";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Engine, type FinNodeError, probe, testHooks } from "../index.js";
+// @ts-expect-error: the loader module is internal and untyped; the test spies on its native class.
+import { native } from "../native.js";
 import { minted, Tag } from "./tagged.ts";
 
 let tmp: string;
@@ -83,6 +85,43 @@ describe("Engine", () => {
     engine = await Engine.open(serverData, projectDir);
     expect(engine.projectId).toBe(id);
     expect(JSON.parse(await engine.snapshot("main"))).toEqual(snap);
+  });
+
+  test("logOfAsset reads only the records naming the asset, a page below before", async () => {
+    engine = await Engine.create(serverData, projectDir, "Demo", "30");
+    const a = JSON.parse(await engine.commit(tx("tx-a", 0, [addAsset]))).bindings.$a;
+    const b = JSON.parse(await engine.commit(tx("tx-b", 1, [{ ...addAsset, location: { root: { kind: "project" }, path: "media/b.mov" } }]))).bindings.$a;
+    await engine.commit(tx("tx-3", 2, [insert(b, 0)]));
+    await engine.commit(tx("tx-4", 3, [insert(a, 2)]));
+    await engine.commit(tx("tx-5", 4, [insert(b, 4)]));
+    const ids = (log: string) => (JSON.parse(log) as { records: Array<{ rev: number; tx: { txId: string } }> }).records.map((r) => [r.tx.txId, r.rev]);
+    expect(ids(await engine.logOfAsset("main", a, undefined, 256))).toEqual([["tx-a", 1], ["tx-4", 4]]);
+    expect(ids(await engine.logOfAsset("main", b, undefined, 2))).toEqual([["tx-3", 3], ["tx-5", 5]]);
+    expect(ids(await engine.logOfAsset("main", b, 3, 2))).toEqual([["tx-b", 2]]);
+    expect(JSON.parse(await engine.logOfAsset("main", a, undefined, 1)).head).toBe(5);
+    // An absent `before` reaches the native call as `null`, as `log`'s does.
+    const spy = vi.spyOn((native as { Engine: { prototype: { logOfAsset: (...a: unknown[]) => unknown } } }).Engine.prototype, "logOfAsset");
+    try {
+      await engine.logOfAsset("main", a, undefined, 1);
+      expect(spy.mock.calls.at(-1)).toEqual(["main", a, null, 1]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("snapshotAt reads the project after an earlier rev, and refuses one past the head", async () => {
+    engine = await Engine.create(serverData, projectDir, "Demo", "30");
+    const asset = JSON.parse(await engine.commit(tx("tx-1", 0, [addAsset]))).bindings.$a;
+    await engine.commit(tx("tx-2", 1, [insert(asset, 0, 5)]));
+    const at1 = JSON.parse(await engine.snapshotAt("main", 1));
+    expect(at1.rev).toBe(1);
+    expect(at1.project.assets[asset].fingerprint).toBe(addAsset.fingerprint);
+    expect(at1.project.timelines[0].tracks[0].items).toEqual([]);
+    expect(JSON.parse(await engine.snapshotAt("main", 2))).toEqual(JSON.parse(await engine.snapshot("main")));
+    const past = await rejection(engine.snapshotAt("main", 3));
+    expect([past.code, past.details.reason]).toEqual(["REV_UNAVAILABLE", "afterHead"]);
+    // Any caller reads it (not only a render's prepare): the fix names no one command.
+    expect(past.fix).toBe("read the branch at its current head, or at a rev it still holds (a render: run `fin render` again)");
   });
 
   test("a conflicting stale commit rejects with CONFLICT and details.againstTx", async () => {

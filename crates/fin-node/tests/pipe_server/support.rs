@@ -242,7 +242,9 @@ fn sid_form(trustee: &str) -> String {
     s
 }
 
-/// Runs `f` while this thread impersonates this user with the user SID deny-only.
+/// Runs `f` while this thread impersonates another user, as far as a DACL can tell: this
+/// user's token with the user SID and the logon SID deny-only (the pipe admits the server's logon
+/// SID, which another user's token lacks, #189).
 pub fn with_restricted_token<T>(f: impl FnOnce() -> T) -> T {
     use windows_sys::Win32::Security::{GetTokenInformation, TokenUser};
     let mut token: HANDLE = null_mut();
@@ -261,12 +263,29 @@ pub fn with_restricted_token<T>(f: impl FnOnce() -> T) -> T {
             GetTokenInformation(token, TokenUser, user.as_mut_ptr().cast(), len, &mut len),
             0
         );
-        let disable = SID_AND_ATTRIBUTES {
-            Sid: *user.as_ptr().cast::<PSID>(),
-            Attributes: 0,
-        };
+        let logon = fin_sandbox::windows::sid::logon_sid().expect("the logon SID");
+        let disable = [
+            SID_AND_ATTRIBUTES {
+                Sid: *user.as_ptr().cast::<PSID>(),
+                Attributes: 0,
+            },
+            SID_AND_ATTRIBUTES {
+                Sid: logon.as_psid(),
+                Attributes: 0,
+            },
+        ];
         assert_ne!(
-            CreateRestrictedToken(token, 0, 1, &disable, 0, null(), 0, null(), &mut restricted),
+            CreateRestrictedToken(
+                token,
+                0,
+                2,
+                disable.as_ptr(),
+                0,
+                null(),
+                0,
+                null(),
+                &mut restricted
+            ),
             0,
             "CreateRestrictedToken: {}",
             io::Error::last_os_error()
@@ -452,4 +471,48 @@ impl Drop for AppContainer {
         }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// Runs `f` while this thread impersonates the restricted agent CLI tree's token
+/// (`fin_sandbox::windows::restricted::token`, #189).
+pub fn with_tree_token<T>(f: impl FnOnce() -> T) -> T {
+    let tree = fin_sandbox::windows::restricted::token().expect("the tree's token");
+    // SAFETY: a primary token we own; reverted below before it is closed.
+    unsafe {
+        assert_ne!(
+            ImpersonateLoggedOnUser(tree.as_raw_handle() as HANDLE),
+            0,
+            "ImpersonateLoggedOnUser: {}",
+            io::Error::last_os_error()
+        );
+        let out = f();
+        RevertToSelf();
+        out
+    }
+}
+
+/// Creates one more instance of the pipe `name` (as a server would): its OS error, if refused.
+pub fn create_instance(name: &str) -> Option<i32> {
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_TYPE_BYTE};
+    let w = wide(name);
+    // SAFETY: `w` is NUL-terminated; the handle is closed at once.
+    let h = unsafe {
+        CreateNamedPipeW(
+            w.as_ptr(),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE,
+            255,
+            4096,
+            4096,
+            0,
+            null(),
+        )
+    };
+    if h == INVALID_HANDLE_VALUE {
+        return io::Error::last_os_error().raw_os_error();
+    }
+    // SAFETY: the handle just made.
+    unsafe { CloseHandle(h) };
+    None
 }
