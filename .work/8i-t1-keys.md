@@ -10,7 +10,7 @@ as the schema's `x-customise`, mirrored by `scripts/registries/customise-keys.mj
   Should-fix: drop invented model-id cap. Fixes committed UNBUILT (build hit 30 min limit under load).
 
 ## Next step
-- Build and run `cargo test -p fin-plugin-api --test customise_keys` (tests updated first), clippy, fmt.
+- Mac child (thread mcp:launch:2be2795c…) building, regen, pushing. Then: build and run `cargo test -p fin-plugin-api --test customise_keys` (tests updated first), clippy, fmt.
 - `pnpm regen` (TS mirror and docs still say `[a-z]{2,3}`), node customise-keys test.
 - Re-review the fix commit, then `land submit --lane l3 --task 891`.
 
