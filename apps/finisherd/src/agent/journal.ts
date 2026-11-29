@@ -52,7 +52,7 @@ import { journalOf } from "./tool-call.ts";
 
 /** What the journal uses of a fin-node `Journal` (the diagnostics journal or the trace store). */
 export type JournalSink = Pick<Journal, "enabled" | "training" | "record" | "recordsProject" | "attachBlob">;
-export type JournalStore = Pick<AgentStore, "get" | "txsOfCall" | "txsOfSession" | "approvals" | "nodes">;
+export type JournalStore = Pick<AgentStore, "get" | "txsOfCall" | "txsOfSession" | "approvals" | "nodes"> & { readonly roleRecords?: Pick<AgentStore["roleRecords"], "of"> };
 
 export interface AgentJournalDeps {
   readonly diagnostics: JournalSink;
@@ -217,7 +217,8 @@ export class AgentJournal implements RuntimeJournal {
         sessionId: s.id,
         phase,
         ...this.#provenance(s),
-        role: s.role,
+        // The qualified id when recorded (agent 0022): fin-core names a bundled role, any other is `other`.
+        role: this.#d.store.roleRecords?.of(s.id)?.id ?? s.role,
         mode: s.mode,
         ...(s.parent === undefined ? {} : { parent: s.parent }),
         trigger: s.parent !== undefined ? "subagent" : (s.trigger ?? "user"),

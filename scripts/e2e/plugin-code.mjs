@@ -220,7 +220,11 @@ export async function run() {
     assertEqual(personFiles.length, 2, "the person's temp and pluginData markers");
     const peek = asAgent(session.id, [probe.id, "run", "--op", "peek", ...personFiles.flatMap((f) => ["--read", f])]);
     need(peek.status === 0, `the agent's peek: ${peek.text} ${peek.stderr}`);
-    for (const f of personFiles) need(/ERR_ACCESS_DENIED|EACCES|EPERM/.test(peek.json.data[f] ?? ""), `the agent read the person's ${f}: ${JSON.stringify(peek.json.data)}`);
+    // The answer is keyed by the paths read, which an agent caller's data never names (8J Task 3,
+    // spec fc §6.3 M2): each key is `<path>`, in the order read (`<path> (2)` …), each a denial.
+    const seen = Object.entries(peek.json.data);
+    assertEqual(seen.map(([k]) => k), personFiles.map((_f, i) => (i === 0 ? "<path>" : `<path> (${i + 1})`)), "the agent's peek names no host path");
+    for (const [i, [, v]] of seen.entries()) need(/ERR_ACCESS_DENIED|EACCES|EPERM/.test(String(v)), `the agent read the person's ${personFiles[i]}: ${JSON.stringify(peek.json.data)}`);
     const generation = (cls) => {
       const db = new DatabaseSync(join(sd, "control.db"), { readOnly: true });
       try {

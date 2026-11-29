@@ -46,6 +46,7 @@ fn session(harness: Harness, mode: AgentMode) -> AgentInput {
         library_roots: vec![abs("media/lib")],
         session_dir: abs("data/agents/s1"),
         cli_home: vec![],
+        secret_files: vec![],
         toolchains: vec![abs("usr/bin"), abs("usr/lib")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -175,6 +176,7 @@ fn agent_claude_denies_claude_md() {
     if cfg!(not(windows)) {
         let cli = agent(&AgentInput {
             cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
+            secret_files: vec![],
             ..i
         })
         .unwrap();
@@ -819,6 +821,7 @@ fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
         library_roots: vec![],
         session_dir: abs(&format!("data/agents/{id}")),
         cli_home: cli_home.iter().map(|r| abs(r)).collect(),
+        secret_files: vec![],
         toolchains: vec![abs("usr/bin")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -833,6 +836,7 @@ const CODEX_DIR: &str = "home/u/.codex";
 fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
     AgentInput {
         cli_home: roots.iter().map(|r| abs(r)).collect(),
+        secret_files: vec![],
         ..session(harness, mode)
     }
 }

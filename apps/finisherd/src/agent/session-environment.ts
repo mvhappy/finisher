@@ -11,6 +11,7 @@ import { childEnv } from "../env.ts";
 import { finError } from "../errors.ts";
 import { builtinEnvironment } from "./builtin/environment.ts";
 import { rolePromptOf, type Topic } from "./guide.ts";
+import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
 import type { Role } from "./roles.ts";
 import type { OpenEnvironment, SessionEnvironment } from "./runtime-deps.ts";
 
@@ -23,7 +24,7 @@ export interface SessionEnvironmentDeps {
 }
 
 export function sessionEnvironment(d: SessionEnvironmentDeps): SessionEnvironment {
-  const rolePrompt = (role: string) => rolePromptOf((d.roles.get(role) ?? d.roles.get("editor"))!, d.topics);
+  const rolePrompt = (role: string) => rolePromptOf((d.roles.get(role) ?? d.roles.get(BUNDLED_DEFAULT_ROLE))!, d.topics);
   const builtin = builtinEnvironment({ finPath: d.finPath, server: d.server, projectDirOf: d.projectDirOf, rolePrompt });
   return {
     async prepare(s: Session): Promise<OpenEnvironment> {

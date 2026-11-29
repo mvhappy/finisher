@@ -13,6 +13,7 @@
 //! `wasm32-unknown-unknown`.
 
 pub mod approval;
+pub mod canonical;
 pub mod command_history;
 pub mod content_ref;
 pub mod contribution;
@@ -32,6 +33,7 @@ pub use fin_schema_subset as schema_subset;
 pub mod validate;
 
 pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval};
+pub use canonical::{CanonicalError, canonical_json, canonical_sha256};
 pub use contribution::{ContributionKind, HOST_API, consumable, host_api};
 pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;

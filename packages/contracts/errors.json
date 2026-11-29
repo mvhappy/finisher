@@ -13879,7 +13879,7 @@
     },
     "PathNotAllowed": {
       "additionalProperties": false,
-      "description": "`PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin\ncaller, `plugins/scrub.ts`), the folder it had to be in (`root`, `null` when none), the RPC\n`tag`, and `reason` (`linkOutside`, `symlink`, `notAFolder`, `projectReplaced`,\n`workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot` …; the ACL\nbroker's `aclProtected` with `why`).",
+      "description": "`PATH_NOT_ALLOWED`: the `path` as sent (never where a link leads; dropped for a plugin\ncaller, `plugins/scrub.ts`), the folder it had to be in (`root`, `null` when none), the RPC\n`tag`, and `reason` (`linkOutside`, `symlink`, `notAFolder`, `projectReplaced`,\n`workspaceLink`, `noFreeName` with the names `tried`, `stream`, `trailingDot`, the session\nworkspace's host-written `plugin-data/` folder's `hostWritten` …; the ACL broker's\n`aclProtected` with `why`).",
       "properties": {
         "asset": {
           "type": [
