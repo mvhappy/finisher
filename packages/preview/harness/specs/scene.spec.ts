@@ -14,7 +14,7 @@
 // fin-codecs --features testing --example make_fixture`). Skips without WebGPU unless
 // `FIN_REQUIRE_BROWSER_GPU=1`.
 import type {} from "../harness.ts";
-import { quantile, rafDrops, record, round, type Row } from "../budgets.ts";
+import { judge, quantile, rafDrops, record, round, type Row } from "../budgets.ts";
 import type { GpuTimeReport } from "../gpu-time.ts";
 import { expect, test } from "../fixtures.ts";
 import { SCENE_SECONDS, scene } from "../scene.ts";
@@ -54,7 +54,7 @@ test.describe("budgets", () => {
       { name: "framesStale", unit: "frames", value: r.report.frames.stale },
       { name: "schedulerLateFrames", unit: "frames", value: r.report.scheduler?.lateFrames ?? null },
       { name: "contentFramesShownFraction", unit: "", value: round(shown / Math.max(1, contentFrames), 3) },
-      ...compositeGpuRows(gpuTime),
+      ...compositeGpuRows(gpuTime, gpu.features.includes("timestamp-query"), r.report.frames.drawn),
     ];
     const notices = r.report.notices.map((n) => ({ code: n.code, item: (n.details as { item?: unknown }).item, reason: (n.details as { reason?: unknown }).reason }));
     const v = record(info, "scene", rows, { provider: r.report.provider, lottieDraws: r.report.lottieDraws, adapter: r.report.adapter, timestampQuery: gpu.features.includes("timestamp-query"), gpuTime, audioPath: r.report.audioPath, frames: r.report.frames, scheduler: r.report.scheduler, rafs: raf.rafs, played: r.played, scene: s.items, notices });
@@ -69,20 +69,39 @@ test.describe("budgets", () => {
     expect(r.report.lottieDraws?.sizeRefusedAfterPass).toBe(0);
     expect(r.report.provider).toBe("compositor");
     expect(r.played).toBeGreaterThan((SCENE_SECONDS - 1) * 0.8);
-    // Where the adapter offers timestamps, the composite was timed.
-    if (gpu.features.includes("timestamp-query")) expect(gpuTime).toMatchObject({ available: true });
+    // Where the adapter offers timestamps, the composite was timed, nearly every frame drawn: only
+    // the frames whose readback had not landed when the report was read (at most the 8 slots in
+    // flight) and frames drawn while all 8 were in flight may lack a time.
+    if (gpu.features.includes("timestamp-query")) {
+      expect(gpuTime).toMatchObject({ available: true });
+      const timed = gpuTime?.available === true ? gpuTime.frames : 0;
+      expect(timed).toBeGreaterThan(0);
+      expect(timed).toBeGreaterThanOrEqual(Math.floor(TIMED_FRACTION * r.report.frames.drawn));
+    }
     expect(v.failures).toEqual([]);
   });
 });
 
-/** §14 "Preview composite (GPU time per frame, same scene)": ≤ 12 ms p95 on the D31 minimum, ≤ 4 ms on an iGPU (reference). */
-export function compositeGpuRows(t: GpuTimeReport | undefined): Row[] {
+/**
+ * The least fraction of the frames drawn that must have a GPU time where timestamps are offered:
+ * 10 % slack covers the 8 readbacks in flight when the report is read (3 % of a 270-frame run)
+ * and frames drawn while all 8 were in flight on a loaded host; a timer that never lands fails.
+ */
+const TIMED_FRACTION = 0.9;
+
+/**
+ * §14 "Preview composite (GPU time per frame, same scene)": ≤ 12 ms p95 on the D31 minimum, ≤ 4 ms
+ * on an iGPU (reference). Where the adapter offers `timestamp-query` (`offered`), no time is a
+ * failure (`required`), not "not measured".
+ */
+export function compositeGpuRows(t: GpuTimeReport | undefined, offered = false, drawn?: number): Row[] {
   if (t === undefined || !t.available || t.frames === 0) {
     const note = `not available (${t === undefined ? "not measured" : t.available ? "no frame timed" : t.reason})`;
-    return [{ name: "compositeGpuP95Ms", unit: "ms", value: null, strict: 12, reference: 4, note }];
+    return [{ name: "compositeGpuP95Ms", unit: "ms", value: null, strict: 12, reference: 4, note, ...(offered ? { required: true } : {}) }];
   }
   return [
     { name: "compositeGpuFrames", unit: "frames", value: t.frames },
+    ...(drawn === undefined ? [] : [{ name: "compositeGpuTimedFraction", unit: "", value: round(t.frames / Math.max(1, drawn), 3) }]),
     { name: "compositeGpuP50Ms", unit: "ms", value: t.p50Ms ?? null },
     { name: "compositeGpuP95Ms", unit: "ms", value: t.p95Ms ?? null, ci: 250, strict: 12, reference: 4 },
     { name: "compositeGpuMaxMs", unit: "ms", value: t.maxMs ?? null },
@@ -93,6 +112,11 @@ test("composite_gpu_rows_say_why_when_not_available", () => {
   expect(compositeGpuRows(undefined)).toMatchObject([{ value: null, note: "not available (not measured)" }]);
   expect(compositeGpuRows({ available: false, reason: "noTimestampQuery" })).toMatchObject([{ value: null, note: "not available (noTimestampQuery)" }]);
   expect(compositeGpuRows({ available: true, frames: 0 })).toMatchObject([{ value: null, note: "not available (no frame timed)" }]);
+  // Where timestamps are offered, no time fails, strict or not.
+  const none = compositeGpuRows({ available: true, frames: 0 }, true);
+  expect(judge(none, false).failures).toEqual(["compositeGpuP95Ms: no value, though this host can measure it (not available (no frame timed))"]);
+  expect(judge(none, true).rows[0]).toMatchObject({ strictStatus: "fail" });
+  expect(judge(compositeGpuRows({ available: false, reason: "noTimestampQuery" }), true).failures).toEqual([]);
   expect(compositeGpuRows({ available: true, frames: 3, p50Ms: 1, p95Ms: 2, maxMs: 2 }).map((r) => [r.name, r.value])).toEqual([["compositeGpuFrames", 3], ["compositeGpuP50Ms", 1], ["compositeGpuP95Ms", 2], ["compositeGpuMaxMs", 2]]);
   expect(quantile([1, 2, 3], 0.95)).toBe(3);
 });
