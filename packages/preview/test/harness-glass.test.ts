@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyseGlass, type AudioBuf, clockMapping, lightOnsets, parseCapture, soundOnsets, type VideoSample } from "../harness/glass.ts";
 import { judge } from "../harness/budgets.ts";
-import { analyseRunDir, buildKey, clockAgreement, glassRows, type PageRecord, staleBuild } from "../harness/glass-run.ts";
+import { analyseRunDir, buildKey, clockAgreement, glassRows, type PageRecord, runFolder, staleBuild } from "../harness/glass-run.ts";
 import { beepPlane, flashBeep } from "../harness/flash-beep.ts";
 
 const MS = 1e6; // ns per ms
@@ -316,5 +316,15 @@ describe("the glass run's builds", () => {
     expect(staleBuild({ present: true, stamp: undefined, key: "k" })).toBe(true);
     expect(staleBuild({ present: true, stamp: "old", key: "k" })).toBe(true);
     expect(staleBuild({ present: true, stamp: "k", key: "k" })).toBe(false);
+  });
+});
+
+describe("the run folder", () => {
+  it("each_run_gets_a_folder_of_its_own_under_the_parent", () => {
+    const at = new Date("2026-11-29T21:49:26.538Z");
+    expect(runFolder({ target: "/t", shell: "chromium", at })).toBe(join("/t", "glass-runs", "2026-11-29T21-49-26-538Z-chromium"));
+    // FIN_GLASS_OUT names the parent, not the run: back-to-back runs never overwrite each other.
+    expect(runFolder({ parent: "/keep", target: "/t", shell: "electron", at })).toBe(join("/keep", "2026-11-29T21-49-26-538Z-electron"));
+    expect(runFolder({ parent: "/keep", target: "/t", shell: "electron", at: new Date(at.getTime() + 1) })).not.toBe(runFolder({ parent: "/keep", target: "/t", shell: "electron", at }));
   });
 });

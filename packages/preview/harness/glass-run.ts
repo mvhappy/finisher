@@ -147,6 +147,14 @@ export async function startCapture(tool: string, args: readonly string[], timeou
   };
 }
 
+/**
+ * A run's own folder: `<time>-<shell>` under `parent` (`FIN_GLASS_OUT`), else under the cache
+ * root's `glass-runs/`. Never the parent itself, so back-to-back runs keep their data apart.
+ */
+export function runFolder(o: { parent?: string | undefined; target: string; shell: string; at: Date }): string {
+  return join(o.parent ?? join(o.target, "glass-runs"), `${o.at.toISOString().replace(/[:.]/g, "-")}-${o.shell}`);
+}
+
 /** What the page side of a run kept (`page.json` beside the capture's files). */
 export interface PageRecord {
   shell: string;
