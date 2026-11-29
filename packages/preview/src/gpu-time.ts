@@ -36,6 +36,12 @@ export class GpuTimes {
     this.#summary = undefined;
   }
 
+  /** Times can be measured again (a device opened again offers timestamps); the earlier times are kept. */
+  available(): void {
+    this.#reason = undefined;
+    this.#summary = undefined;
+  }
+
   /** Frame times (ms) as they landed. */
   add(ms: ArrayLike<number>): void {
     if (ms.length === 0 || this.#reason !== undefined) return;

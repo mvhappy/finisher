@@ -180,6 +180,8 @@ class Core implements Player {
   #tick = 0;
   /** Bumped on every new session state (`DrawRequest.state`). */
   #stateN = 0;
+  /** The last caption requests asked of the session: by its handle, state and plan (a paused or held frame asks once). */
+  #captions: { handle: object; state: number; plan: string; json: string | undefined } | undefined;
   #inFlight = false;
   #shown: number | null = null;
   #frames = { drawn: 0, stale: 0, late: 0 };
@@ -367,7 +369,7 @@ class Core implements Player {
       let d: Drawn;
       try {
         // The plan's caption requests, for the compositor that draws captions itself (#860).
-        if (p.name === "compositor") captionsJson ??= this.#o.session.current().captionRequestsJson?.(planJson);
+        if (p.name === "compositor") captionsJson ??= this.#captionRequests(planJson);
         d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
       } catch (e) {
         if (isFinError(e) && e.code === "GPU_DEVICE_LOST") {
@@ -379,6 +381,16 @@ class Core implements Player {
       this.#drawn(d, dueMs);
       return;
     }
+  }
+
+  /** `captionRequestsJson(planJson)` of the current handle, asked again only for another handle, state or plan. */
+  #captionRequests(planJson: string): string | undefined {
+    const handle = this.#o.session.current();
+    const c = this.#captions;
+    if (c !== undefined && c.handle === handle && c.state === this.#stateN && c.plan === planJson) return c.json;
+    const json = handle.captionRequestsJson?.(planJson);
+    this.#captions = { handle, state: this.#stateN, plan: planJson, json };
+    return json;
   }
 
   #drawn(d: Drawn, dueMs: number | undefined): void {

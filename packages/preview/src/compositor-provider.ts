@@ -238,12 +238,14 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
-    await this.#captions.before(this.#gpu(), r.captionsJson);
+    const refused = await this.#captions.before(this.#gpu(), r.captionsJson);
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
     if (this.#gpuTimes !== undefined) this.#gpuTimes.add(this.#gpu().takeGpuTimes?.() ?? []);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
     for (const s of drawn.skipped) {
       if (s.drawn !== true && skips.some((x) => x.item === s.item && x.drawn !== true)) continue;
+      // Requests the compositor refused were the notice: their captions' `notYet` is not another.
+      if (refused && s.kind === "caption" && s.code === "LAYER_UNAVAILABLE" && s.details.reason === "notYet") continue;
       skips.push({ at: plan.t, item: s.item, kind: s.kind, code: s.code, details: s.details, ...(s.drawn === true ? { drawn: true } : {}) });
     }
     this.#last = { seq: r.seq, time: r.time, frame: r.frame };
@@ -300,6 +302,7 @@ export class CompositorProvider implements FrameProvider {
     if (this.#gpuTimes === undefined) return;
     const reason = c.setGpuTiming === undefined ? "noTimingApi" : c.setGpuTiming(true);
     if (typeof reason === "string") this.#gpuTimes.unavailable(reason);
+    else this.#gpuTimes.available();
   }
 
   /** The compositor, or `GPU_DEVICE_LOST` when a reopen after a lost device failed. */

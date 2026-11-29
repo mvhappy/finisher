@@ -10,19 +10,31 @@
  *   of the main build, which is set on the compositor (`setCaptionFonts`, a copy) whenever a
  *   file went in, and on a compositor opened again after a lost device. A file that cannot be
  *   had is left out: the compositor's own `CAPTIONS_UNMEASURED {reason: fontMissing, keys}`
- *   (SHA-256s) is the layer's one skip.
- * - **Refused requests** (`setCaptions` throws `INVALID_FORMAT`): a notice, and the frame is
- *   drawn with none (its measured captions `LAYER_UNAVAILABLE {reason: notYet}`).
+ *   (SHA-256s) is the layer's one skip. A fetch is waited for at most [`FONT_WAIT_MS`] (once
+ *   per file: a later draw does not wait on it again), so a hanging fetch never holds up
+ *   playback; the frame draws without the face (its `fontMissing` skip) and the file is set on
+ *   the next draw after it arrives.
+ * - **Requests** are set only when they differ from the last set on that compositor (most
+ *   frames of a caption carry the same).
+ * - **Refused requests** (`setCaptions` throws `INVALID_FORMAT`): one notice, and the frame is
+ *   drawn with none; `before` answers true, and the provider drops its measured captions'
+ *   `LAYER_UNAVAILABLE {reason: notYet}` skips, so the problem is reported once. The same
+ *   requests are not offered again.
  */
 import type { CaptionCompositorLike, CaptionFontsLike } from "./captions.ts";
 import type { FontFiles } from "./font-files.ts";
 import type { FinErrorLike } from "./session/rpc.ts";
+
+/** The longest a draw waits on a font file's first fetch. */
+export const FONT_WAIT_MS = 250;
 
 export interface CaptionFeedOptions {
   readonly files: Pick<FontFiles, "get">;
   /** A new `FetchedFonts` of the main build (made on the first face). */
   readonly fonts: () => CaptionFontsLike;
   readonly onNotice: (n: FinErrorLike) => void;
+  /** Default [`FONT_WAIT_MS`] (tests). */
+  readonly waitMs?: number;
 }
 
 /** The SHA-256 of every face the requests (`captionRequestsJson`'s answer) name; none for anything else. */
@@ -54,32 +66,53 @@ export class CaptionFeed {
   #added = false;
   /** The last requests' faces (most frames carry the same requests). */
   #last: { json: string; shas: string[] } = { json: "{}", shas: [] };
+  /** The requests last offered to a compositor, and whether it refused them. */
+  #set: { c: object | undefined; json: string; refused: boolean } = { c: undefined, json: "", refused: false };
+  /** The font fetches not landed yet. */
+  readonly #fetching = new Map<string, Promise<void>>();
 
   constructor(o: CaptionFeedOptions) {
     this.#o = o;
   }
 
-  /** Before compositor `c` draws a plan: the files of the requests' faces set, then the requests. */
-  async before(c: CaptionCompositorLike, requestsJson: string | undefined): Promise<void> {
+  /** Before compositor `c` draws a plan: the files of the requests' faces set, then the requests; true when `c` refused them. */
+  async before(c: CaptionCompositorLike, requestsJson: string | undefined): Promise<boolean> {
     const json = requestsJson ?? "{}";
     if (json !== this.#last.json) this.#last = { json, shas: faceShas(json) };
-    for (const sha of this.#last.shas) await this.#want(sha);
+    await Promise.all(this.#last.shas.map((sha) => this.#want(sha)));
     if (this.#fonts !== undefined && this.#fonts.size > 0 && (this.#added || this.#on !== c)) {
       c.setCaptionFonts(this.#fonts);
       this.#on = c;
       this.#added = false;
     }
+    if (this.#set.c === c && this.#set.json === json) return this.#set.refused;
     try {
       c.setCaptions(json);
+      this.#set = { c, json, refused: false };
     } catch (e) {
       this.#o.onNotice(errorOf(e));
       if (json !== "{}") c.setCaptions("{}");
+      this.#set = { c, json, refused: true };
     }
+    return this.#set.refused;
   }
 
+  /** File `sha` fetched into the fonts: its first fetch waited for at most `waitMs`, a later one not at all. */
   async #want(sha: string): Promise<void> {
     if (this.#fonts?.has(sha) === true) return;
-    const bytes = await this.#o.files.get(sha);
+    if (this.#fetching.has(sha)) return;
+    const run = this.#o.files.get(sha).then(
+      (bytes) => void this.#insert(sha, bytes),
+      () => undefined,
+    );
+    const done = run.finally(() => this.#fetching.delete(sha));
+    this.#fetching.set(sha, done);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([done, new Promise<void>((r) => (timer = setTimeout(r, this.#o.waitMs ?? FONT_WAIT_MS)))]);
+    clearTimeout(timer);
+  }
+
+  #insert(sha: string, bytes: Uint8Array | undefined): void {
     if (bytes === undefined) return;
     this.#fonts ??= this.#o.fonts();
     if (this.#fonts.has(sha)) return;

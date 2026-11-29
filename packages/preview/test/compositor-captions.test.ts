@@ -6,6 +6,7 @@
 // with why where it is not available.
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { CaptionFeed } from "../src/compositor-captions.ts";
 import { type CompositorGlue, CompositorProvider, type CompositorOptions, resetMeasuredIngest, type WasmCompositor } from "../src/compositor-provider.ts";
 import type { DrawRequest, ProviderContext } from "../src/provider.ts";
 
@@ -104,10 +105,10 @@ describe("compositor provider: captions", () => {
     // The request's face fetched and checked, set, then the requests, then the render.
     expect(s.fontsAsked).toEqual([SHA_A]);
     expect(s.calls).toEqual([["fonts", [SHA_A]], ["captions", requests(SHA_A)], ["render"]]);
-    // Next frame, same faces: nothing fetched or set again but the requests.
+    // Next frame, same requests: nothing fetched or set again.
     s.calls.length = 0;
     await p.draw(req(2, plan(caption("cap1", layout)), requests(SHA_A)));
-    expect(s.calls).toEqual([["captions", requests(SHA_A)], ["render"]]);
+    expect(s.calls).toEqual([["render"]]);
     // A request with another face: that file fetched and the fonts set again, both held.
     s.calls.length = 0;
     await p.draw(req(3, plan(caption("cap1", layout)), requests(SHA_A, SHA_B)));
@@ -150,21 +151,53 @@ describe("compositor provider: captions", () => {
     p.close();
   });
 
-  it("requests_the_compositor_refuses_are_a_notice_and_the_frame_still_draws", async () => {
+  it("requests_the_compositor_refuses_are_one_notice_and_the_frame_still_draws", async () => {
     const notices: unknown[] = [];
+    const notYet = { item: "cap1", kind: "caption", code: "LAYER_UNAVAILABLE", details: { reason: "notYet", why: "noCaptionRequest" } };
     const s = setup({
       setCaptions: (json) => {
         if (json !== "{}") throw { code: "INVALID_FORMAT", message: "bad", details: { what: "captionRequests" } };
       },
+      render: async () => ({ skipped: [notYet] }),
       onNotice: (n) => void notices.push(n),
     });
     const p = await s.open();
     const d = await p.draw(req(1, plan(caption("cap1", { lines: [] })), "not json"));
     expect(d.stale).toBe(false);
     expect(notices).toMatchObject([{ code: "INVALID_FORMAT", details: { what: "captionRequests" } }]);
+    // The refusal is the report: the caption's `notYet` is not a second one.
+    expect(d.skipped).toEqual([]);
     // The last requests are not kept: the frame drew with none.
     expect(s.calls.filter(([k]) => k === "captions").map(([, j]) => j)).toEqual(["not json", "{}"]);
+    // The same requests next frame: not offered again, still no second report.
+    const again = await p.draw(req(2, plan(caption("cap1", { lines: [] })), "not json"));
+    expect(again.skipped).toEqual([]);
+    expect(notices).toHaveLength(1);
+    expect(s.calls.filter(([k]) => k === "captions")).toHaveLength(2);
+    // Requests it takes: a `notYet` is the compositor's own skip again.
+    const ok = await p.draw(req(3, plan(caption("cap1", { lines: [] })), "{}"));
+    expect(ok.skipped.map((x) => x.code)).toEqual(["LAYER_UNAVAILABLE"]);
     p.close();
+  });
+
+  it("a_hanging_font_fetch_holds_a_draw_up_once_and_its_file_is_set_when_it_lands", async () => {
+    let land!: (b: Uint8Array) => void;
+    const fonts = new FakeFonts();
+    const set: string[][] = [];
+    const c = { setCaptionFonts: (f: FakeFonts) => void set.push([...f.files.keys()]), setCaptions: () => undefined };
+    const feed = new CaptionFeed({ files: { get: () => new Promise<Uint8Array | undefined>((r) => (land = r)) }, fonts: () => fonts, onNotice: () => undefined, waitMs: 20 });
+    const t0 = Date.now();
+    await feed.before(c as never, requests(SHA_A));
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(15);
+    expect(set).toEqual([]);
+    // The next draw does not wait on the same fetch again.
+    const t1 = Date.now();
+    await feed.before(c as never, requests(SHA_A));
+    expect(Date.now() - t1).toBeLessThan(15);
+    land(FONT_A);
+    await new Promise((r) => setTimeout(r, 0));
+    await feed.before(c as never, requests(SHA_A));
+    expect(set).toEqual([[SHA_A]]);
   });
 });
 

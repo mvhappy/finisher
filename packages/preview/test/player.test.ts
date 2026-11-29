@@ -218,6 +218,24 @@ describe("remount and fallback", () => {
     expect(asked).toHaveLength(1);
   });
 
+  it("caption_requests_are_asked_once_per_handle_state_and_plan", async () => {
+    const asked: string[] = [];
+    const s = fakeSession();
+    const handle = { ...s.current(), captionRequestsJson: (planJson: string) => (asked.push(JSON.parse(planJson).t), "{}") };
+    let emit!: (e: SessionEvent) => void;
+    const session = { ...s, current: () => handle, on: (f: (e: SessionEvent) => void) => ((emit = f), () => undefined) };
+    const gpu = factory("compositor");
+    const { p } = await core({ engine: [gpu.make], serverFrames: factory("serverFrames").make, audio: fakeAudio(), session });
+    await p.seek("1");
+    await p.seek("1");
+    await p.seek("3/2");
+    // A new state asks again for the same plan.
+    emit({ type: "applied", epoch: 1, rev: 4 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toEqual(["1", "3/2", "3/2"]);
+    expect(gpu.made[0]!.draws.every((d) => d.captionsJson === "{}")).toBe(true);
+  });
+
   it("draws_carry_the_session_state", async () => {
     // Every new state the session announces bumps the number each later draw carries; errors do not.
     let emit!: (e: SessionEvent) => void;

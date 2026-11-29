@@ -27,5 +27,9 @@ describe("gpu times", () => {
     t.unavailable("noTimestampQuery");
     t.add([1]);
     expect(t.summary()).toEqual({ available: false, reason: "noTimestampQuery" });
+    // A device opened again that offers timestamps: measured again.
+    t.available();
+    t.add([2]);
+    expect(t.summary()).toEqual({ available: true, frames: 1, p50Ms: 2, p95Ms: 2, maxMs: 2 });
   });
 });
