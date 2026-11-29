@@ -131,7 +131,7 @@ test("--skip-check skips before the docs and platform tests", { skip: SKIP }, ()
 
 // A submodule: from the submitting checkout's clone (--reference) when it is a full one; a shallow
 // clone cannot be a reference (git refuses it), so the submodule is fetched without one.
-function withSubmodule(shallow) {
+function withSubmodule(shallow, { allowInRun = true } = {}) {
   const s = setup();
   const allow = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always" };
   const g = (cwd, ...a) => {
@@ -150,7 +150,7 @@ function withSubmodule(shallow) {
   g(src, "init", "-q");
   g(src, "clone", "-q", ...(shallow ? ["--depth", "1"] : []), `file://${up}`, "sub");
   const head = g(s.root, "rev-parse", "HEAD");
-  const r = run(s, { ...allow, LAND_SOURCE_TREE: src, LAND_BASE: head, LAND_HEAD: head });
+  const r = run(s, { ...(allowInRun ? allow : {}), LAND_SOURCE_TREE: src, LAND_BASE: head, LAND_HEAD: head });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(readFileSync(join(s.root, "sub", "a.txt"), "utf8"), "2");
   return existsSync(join(modules, "sub", "objects", "info", "alternates"));
@@ -162,4 +162,10 @@ test("a submodule borrows the submitting checkout's full clone", { skip: SKIP },
 
 test("a shallow clone of the submodule is not used as a reference", { skip: SKIP }, () => {
   assert.equal(withSubmodule(true), false);
+});
+
+// A host whose git config points the submodules at local mirrors (file:// URLs): git refuses that
+// transport for submodules by default, and the presubmit must not (it is the submitter's own config).
+test("a submodule at a file:// URL is fetched without the caller allowing file transport", { skip: SKIP }, () => {
+  withSubmodule(false, { allowInRun: false });
 });
