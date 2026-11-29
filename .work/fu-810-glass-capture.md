@@ -9,15 +9,16 @@ Status:
   spec 6 §30.7; display-constants.ts macOS row is -0.54 ms.
 - The fail was the server-frames provider's every-4th-frame prefetch; fixed in server-frames.ts
   (consecutive frames, a batch kept ahead, a 10 ms bounded wait, one ask per batch).
+- Frame capability tokens: own budget (120, 10 s, single-use); media.url idempotent (§7.3).
 - The one-refresh baseline (uncompensated median -17.59 ms) is unexplained; owed in §30.7.
 
 Next step:
-- Owner: a glass rerun to confirm the fix (pnpm --filter @finisher/preview glass), then Electron.
-- Owner: preview-frame capability tokens churn the server's 64 per principal (§30.7): decide
-  on a budget of their own (changes §7.3).
+- Owner: a glass rerun after both fixes (pnpm --filter @finisher/preview glass), then Electron.
+- Owed (spec 6 §7.3): server-rendered frames as a stream on the connection, a design for later.
 - Coordinator: the headless Linux run of player/budgets/av-sync/clock on this tip.
 
 Blockers/questions:
 - None in the branch.
 
-Last verification: tsc both preview configs; vitest over packages/preview tests; gates.mjs.
+Last verification: tsc (preview both, finisherd); the touched finisherd test files from the
+root; vitest over packages/preview tests; gates.mjs on the tip.
