@@ -144,8 +144,9 @@ export const InstalledRowSchema = Schema.Struct({
   /** Code plugins in `plugin.list`: whether its processes start under 7C's `plugin` profile (false until it is enforced). */
   confined: Schema.optional(Schema.Boolean),
   /**
-   * "Agents may call this plugin unasked" (8J Task 2): `true` unasked, `false` ask; absent when
-   * the plugin holds neither `net` nor `secrets`, so the question does not arise.
+   * "Agents may call this plugin unasked" (8J Task 2): `true` unasked, `false` ask; absent is not
+   * unasked. The grants decide whether the question arises (`net` or `secrets`), not this field:
+   * a row installed before the record existed has none yet.
    */
   agentsUnasked: Schema.optional(Schema.Boolean),
   /**

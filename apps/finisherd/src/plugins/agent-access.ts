@@ -19,6 +19,8 @@ export interface AgentsChange {
   readonly unasked: boolean;
   /** A widening update set a person's unasked to ask. */
   readonly reset?: true;
+  /** An update dropping `net` and `secrets` cleared a person's unasked: the question is gone. */
+  readonly dropped?: true;
 }
 
 /** Whether `permissions` hold `net` or `secrets`, the grants that can send data out. */
@@ -39,7 +41,11 @@ export interface AgentsPrior {
  * answered a question the plan does not ask.
  */
 export function agentsRecord(plan: InstallPlan, answer: boolean | undefined, prior: AgentsPrior, bundled: boolean): { value: boolean | null; change?: AgentsChange } | FinError {
-  if (plan.agentAccess?.offered !== true) return answer === undefined ? { value: null } : notOffered("accept.agentsUnasked", plan.plugin.id);
+  if (plan.agentAccess?.offered !== true) {
+    if (answer !== undefined) return notOffered("accept.agentsUnasked", plan.plugin.id);
+    // A cleared unasked is audited (8J Task 2 review): agents stop calling it unasked, as on a reset.
+    return prior.exists && prior.unasked === true ? { value: null, change: { unasked: false, dropped: true } } : { value: null };
+  }
   const reset = plan.agentAccess.reset === true;
   const value = answer ?? (!prior.exists ? bundled : prior.unasked === true && !reset);
   const was = prior.exists ? prior.unasked === true : false;

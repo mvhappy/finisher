@@ -649,6 +649,7 @@ describe("plugin agents", () => {
     const kept = person(ID);
     expect((await run(["plugin", "update", ID], kept)).code).toBe(0);
     expect(kept.shown.join("\n")).toContain("Agents may call it without asking you now; this update keeps that (--agents ask to change).");
+    expect(kept.shown.join("\n")).toContain("and agents keep calling it without asking you.");
     expect((await infoRow(ID))?.agentsUnasked).toBe(true);
     // Another origin: the record goes back to ask, and the plan says so.
     publish(reg, { packages: [code("1.2.0", [{ perm: "project:read" }, { perm: "net", origins: ["https://api.example.org", "https://b.example.org"] }])] });

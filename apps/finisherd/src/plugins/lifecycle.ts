@@ -359,6 +359,9 @@ export function makeLifecycle(deps: LifecycleDeps) {
     Effect.gen(function* () {
       const row = tables.installedOne(id);
       if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      // A developer plugin stays ask (8J Task 2 review): its tree changes under the record with no
+      // plan to reset it, so no one may set it unasked.
+      if (row.source === "dev") return yield* Effect.fail(finError("INVALID_REQUEST", `${id} is a developer plugin, so agents are always asked before calling it`, { field: "id", reason: "devPlugin" }, "Install it from a registry to choose."));
       const refused = agentsSettable(row, tables.grants(id));
       if (refused !== undefined) return yield* Effect.fail(refused);
       tables.setAgentsUnasked(id, unasked, clock());

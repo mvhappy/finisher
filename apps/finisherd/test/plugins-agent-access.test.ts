@@ -123,6 +123,7 @@ describe("updates", () => {
     ["update_adding_net_resets_to_ask", [secrets(["api-key"])], [secrets(["api-key"]), NET]],
     ["update_adding_origin_resets", [NET], [net(...NET.origins, ORIGIN_B)]],
     ["update_adding_secret_name_resets", [NET, secrets(["api-key"])], [NET, secrets(["api-key", "other-key"])]],
+    ["update_secret_to_raw_resets", [secrets(["api-key"])], [{ ...secrets(["api-key"]), mode: "raw" }]],
   ];
   for (const [name, from, to] of widening) {
     test(name, async () => {
@@ -172,6 +173,8 @@ describe("updates", () => {
     f.publish(s.reg, { packages: [code(ID, "1.4.0", [{ perm: "project:read" }])] });
     expect((await approve(s, ID, {}, true)).agentAccess).toBeUndefined();
     expect(column(ID)).toBeNull();
+    // Clearing a person's unasked is audited, as a reset is.
+    expect(agentRows(s).at(-1)?.details).toEqual({ pluginId: ID, version: "1.4.0", unasked: false, dropped: true });
   });
 });
 
@@ -262,11 +265,15 @@ describe("bundled and developer plugins", () => {
     expect(column(PROBE)).toBe(0);
   });
 
-  test("dev_net_plugin_asked", () => {
+  test("dev_net_plugin_asked", async () => {
     const s = f.service();
     const manifest = (id: string, permissions: object[]) =>
       ({ manifestVersion: 1, id, version: "0.1.0", kind: "code", hostApi: "^1.0", license: "MIT", publisher: { name: "Dev" }, runtime: { type: "node", main: "dist/plugin.mjs" }, permissions }) as unknown as Manifest;
     installDevPlugin(s.tables, { dir: f.tmp, manifest: manifest("@dev/net", [NET]) }, 5);
+    expect(column("@dev/net")).toBe(0);
+    // Not set by a person either: a developer's tree changes under the record (8J Task 2 review).
+    const e = await failure(s.h["plugin.agents.set"]({ id: "@dev/net", unasked: true }, as(CONSOLE)));
+    expect([e?.code, e?.details]).toEqual(["INVALID_REQUEST", { field: "id", reason: "devPlugin" }]);
     expect(column("@dev/net")).toBe(0);
     installDevPlugin(s.tables, { dir: f.tmp, manifest: manifest("@dev/plain", [{ perm: "project:read" }]) }, 5);
     expect(column("@dev/plain")).toBeNull();

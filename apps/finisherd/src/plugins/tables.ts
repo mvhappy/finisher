@@ -158,6 +158,7 @@ function toInstalled(r: PluginDbRow): InstalledRow {
     installedBy: r.installedBy,
     installedAt: r.installedAt,
     ...(r.problem === null ? {} : { problem: r.problem }),
+    // NULL is absent, not unasked: the grants decide whether the question arises (`agentsSettable`).
     ...(r.agentsUnasked === null ? {} : { agentsUnasked: r.agentsUnasked === 1 }),
   };
 }

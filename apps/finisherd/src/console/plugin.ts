@@ -171,7 +171,9 @@ async function install(ctx: CommandContext, rest: ReadonlyArray<string>, update:
       if (agentsFlag !== undefined && !offered) ctx.prompt.show(`--agents does not apply: ${safe(p.plugin.id)} holds neither net nor secrets, so agents call it as any other plugin.`);
       const agentsUnasked = offered && agentsFlag !== undefined ? agentsFlag === "allow" : undefined;
       const accepting = shown.thirdPartyCode ? ", and accepts the risk of its third-party code above" : "";
-      const ticking = agentsUnasked === undefined ? "" : agentsUnasked ? ", and lets agents call it without asking you" : ", and has agents ask you before calling it";
+      // Untouched, a kept unasked is named too: the person approves it again with this update.
+      const kept = offered && p.agentAccess?.current === true && p.agentAccess.reset !== true;
+      const ticking = agentsUnasked === undefined ? (kept ? ", and agents keep calling it without asking you" : "") : agentsUnasked ? ", and lets agents call it without asking you" : ", and has agents ask you before calling it";
       await ask(ctx.prompt, `This ${p.action}s ${safe(p.plugin.id)} ${safe(p.plugin.version)}, exactly as the plan above${accepting}${ticking}.`, shown.thirdPartyCode ? typeName("plugin's id", p.plugin.id) : proceed, "plugin.install");
       const body = {
         planId: p.planId,
