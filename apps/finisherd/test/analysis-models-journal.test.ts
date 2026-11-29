@@ -24,7 +24,17 @@ beforeAll(async () => {
   server = createServer({ key: id.pem, cert: ca }, (req, res) => {
     const body = bodies.get(req.url ?? "");
     if (body === undefined) return void res.writeHead(404, { "content-length": 0 }).end();
-    res.writeHead(200, { "content-length": body.length }).end(body);
+    res.writeHead(200, { "content-length": body.length });
+    // `slow-*` bodies trickle (16 KiB every 10 ms), so a fetch can be cancelled mid-body.
+    if (!(req.url ?? "").startsWith("/slow-")) return void res.end(body);
+    let at = 0;
+    const next = () => {
+      if (at >= body.length) return void res.end();
+      res.write(body.subarray(at, at + 16384));
+      at += 16384;
+      setTimeout(next, 10);
+    };
+    next();
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   port = (server.address() as AddressInfo).port;
@@ -82,6 +92,23 @@ test("model_fetches_are_recorded_without_urls", async () => {
   expect(all[3]).toMatchObject({ model: { name: "whisper-large-v3-turbo" }, outcome: "failed", code: "MODEL_DOWNLOAD_FAILED" });
   const text = JSON.stringify(all);
   for (const leak of ["models.test", "https", ".onnx", "acme"]) expect(text).not.toContain(leak);
+});
+
+test("a cancelled fetch is recorded cancelled, not failed (8C Task 29 re-check O3)", async () => {
+  dir = mkdtempSync(join(tmpdir(), "fin-model-journal-"));
+  journal = Journal.open(dir, JSON.stringify({ diagnostics: "on" }), hostname());
+  const store = ModelStore.open(join(dir, "plugins", "models"), { serverData: dir, testHooks: { resolve: [[HOST, "127.0.0.1"]], caPem: ca, backoffMs: [1, 1, 1] } });
+  const spec = ModelStore.specOf(model("slow-vad", 2_000_000), "@finisher/speech", "bundled");
+  let received = 0;
+  store.onEvent((e) => void (received = Math.max(received, e.received)));
+  const done = store.fetch(spec);
+  const end = Date.now() + 20_000;
+  while (received < 100_000 && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+  expect(store.cancel(spec.sha256)).toBe(true);
+  expect((await done).state).toBe("failed");
+  const all = await fetches(journal);
+  expect(all).toHaveLength(1);
+  expect(all[0]).toMatchObject({ outcome: "cancelled" });
 });
 
 test("nothing_is_recorded_while_off", async () => {

@@ -61,6 +61,7 @@ use super::mix_sources::{Mode, Opener};
 use super::pictures::Checks;
 use super::render_audio::{self, AudioCtl, AudioOut, AudioPhase, ExportAudio, export_audio};
 use super::render_encode::{self, ExportMux, export_config};
+use super::render_level;
 use super::render_pipeline::{self, JobCtl, Rendered, VideoOut};
 use super::render_verify::{self, Expected, Verified, VerifyCtl, VerifyUnit};
 use super::render_video::RenderFrames;
@@ -346,7 +347,7 @@ fn render(
         RateControl::Vbr { bps } => bps,
         _ => fit::bitrate(&p.template, frames.viewport.frame, frames.range.rate),
     };
-    let level = (p.template.video.codec == VideoCodec::H264)
+    let derived = (p.template.video.codec == VideoCodec::H264)
         .then(|| {
             fit::h264_level(
                 frames.viewport.frame,
@@ -357,10 +358,13 @@ fn render(
             .ok()
         })
         .flatten();
+    let e = &video.encoded;
+    // The level the mux wrote (6E Task 35), with `LEVEL_RAISED` above the derived one.
+    let (level, raised) = render_level::report_level(derived, e.level.as_ref());
     let mut warnings = frames.warnings();
     warnings.extend(audio_warnings);
     warnings.extend(verify_warnings);
-    let e = &video.encoded;
+    warnings.extend(raised);
     let facts = diagnostics.then(|| {
         let decode = frames.stats.first_decode;
         RenderFacts {

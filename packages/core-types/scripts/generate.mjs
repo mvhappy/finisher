@@ -75,6 +75,7 @@ const ROOTS = [
   "Listing",
   "MatteEncodeResult",
   "ModelEvent",
+  "ModelChoiceEvent",
   "PcmResult",
   "PluginCommandList",
   "PluginInfo",

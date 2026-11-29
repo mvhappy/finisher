@@ -48,7 +48,7 @@ const PROMPT = "You are Finisher's editor. ROLE-PROMPT-MARKER \"quoted\" and\nmu
 const MODEL = "gpt-6.1-sol";
 
 const session = { id: SID, harness: "codex" } as Session;
-const PROBE: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", codexSandbox: "ok", models: [{ id: MODEL, displayName: "GPT-6.1 Sol", isDefault: true }] };
+const PROBE: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", sandbox: "direct", codexSandbox: "ok", models: [{ id: MODEL, displayName: "GPT-6.1 Sol", isDefault: true }] };
 const COMMITTED = readFileSync(new URL("../../../vendor/codex/0.167.0/features.txt", import.meta.url), "utf8");
 
 const dirs = (os: Os) => sessionDirs(ROOT[os], SID, os);

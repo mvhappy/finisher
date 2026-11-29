@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_23564565",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Вплив","startMs":900,"endMs":1380},
+    {"text":"на","startMs":1380,"endMs":1510},
+    {"text":"суддю","startMs":1510,"endMs":2020},
+    {"text":"Конституційного","startMs":2110,"endMs":3120},
+    {"text":"Суду","startMs":3120,"endMs":3410},
+    {"text":"України","startMs":3410,"endMs":3940},
+    {"text":"у","startMs":3940,"endMs":4040},
+    {"text":"будь-який","startMs":4040,"endMs":4560},
+    {"text":"спосіб","startMs":4560,"endMs":5260},
+    {"text":"забороняється","startMs":5440,"endMs":6640}
+  ]
+}

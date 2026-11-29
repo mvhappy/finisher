@@ -110,7 +110,7 @@ export interface FrameBytes {
 }
 
 export interface ProviderContext {
-  readonly rpc: Pick<PreviewRpc, "mediaPreviewFrames" | "mediaUrl" | "mediaProxy" | "jobsWatch">;
+  readonly rpc: Pick<PreviewRpc, "mediaPreviewFrames" | "mediaUrl" | "mediaProxy" | "jobsWatch" | "mediaSvgVerdict">;
   readonly bytes: FrameBytes;
   readonly projectId: string;
   readonly branch: string;
@@ -136,9 +136,9 @@ export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
 /**
  * Whether the player tries the compositor provider without being asked (`PlayerOptions.providers`):
  * false until it draws every kind of layer the server's frames do. Today it leaves out measured
- * captions (no caption raster in the client yet) and checked SVGs (the raster worker is not wired
- * to it), which server frames draw (6F Task 9). Lottie layers it draws through the Lottie worker
- * while `LOTTIE_CLIENT` is on (Task 18's passing pair).
+ * captions (no caption raster in the client yet), which server frames draw (6F Task 9). Checked
+ * SVGs it draws through the raster worker (#860), Lottie layers through the Lottie worker while
+ * `LOTTIE_CLIENT` is on (Task 18's passing pair).
  */
 export const COMPOSITOR_BY_DEFAULT = false;
 
@@ -198,7 +198,7 @@ interface LayerOf extends PlanLayerLike {
  * items}` (`captions_src.rs`); an SVG without a passing check of its bytes is `LAYER_UNAVAILABLE
  * {reason: svgUnchecked, asset, why: noVerdict, retryable: true}` (`svgs.rs`: no passing check is
  * listed for its bytes, a failed one included; look's one non-retryable case, `otherBytes`, is a
- * file that changed after its check, which the client never reads); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
+ * file that changed after its check, which the raster worker answers and `svg-layers.ts` forwards); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
  * lottieUnmeasured, asset}` (Decision 20 (4)). A clip whose proxy is not ready is the reused
  * `PROXY_UNAVAILABLE {asset, tier}`: look falls back to the original there, which the browser is
  * never served (Decision 17). A nested item's children are walked.

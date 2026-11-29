@@ -24,8 +24,8 @@ export const RASTER_LOAD_DEADLINE_MS = 30_000;
 export interface SvgVerdict {
   readonly state: "pass" | "fail" | "checking";
   readonly blake3: string;
-  readonly raster?: { readonly width: number; readonly height: number };
-  readonly code?: string;
+  readonly raster?: { readonly width: number; readonly height: number } | undefined;
+  readonly code?: string | undefined;
 }
 
 /** One SVG layer to rasterise: its bytes (from the asset's capability URL), its verdict and scale. */

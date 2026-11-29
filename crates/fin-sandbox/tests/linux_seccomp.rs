@@ -308,6 +308,8 @@ impl Tree {
             library_roots: vec![],
             session_dir: self.p("data/agents/s1"),
             cli_home: vec![],
+            secret_files: vec![],
+            cli_tmp: None,
             toolchains,
             server_data: self.p("data"),
             home: self.p("home"),

@@ -111,6 +111,9 @@ struct PlanReq {
     command_sets: Vec<fin_registry::plan::NameSet>,
     #[serde(default)]
     registry_changed: bool,
+    /// The agent-access record of the row the plan replaces (`PlanRequest::agents`, 8J Task 2).
+    #[serde(default)]
+    agents: Option<fin_registry::plan::AgentsBase>,
     /// Mark the plan agent-facing (`PlanRequest::test_agent_facing`).
     #[cfg(feature = "test-hooks")]
     #[serde(default)]
@@ -232,6 +235,7 @@ impl Registry {
                     known_ids: req.known_ids,
                     command_sets: req.command_sets,
                     registry_changed: req.registry_changed,
+                    agents: req.agents,
                     // What the job host's spawner reports for `plugin` (plan 7C Task 7).
                     plugin_confined: fin_sandbox::spawner::plugin_confined(),
                     #[cfg(feature = "test-hooks")]

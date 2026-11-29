@@ -42,6 +42,22 @@ pub const MAX_CONTAINER_NAME: usize = 64;
 /// The longest capability name accepted here (names are derived, never typed).
 pub const MAX_CAPABILITY_NAME: usize = 128;
 
+/// The name the restricted agent CLI tree's marker SID is derived from (#189): fixed, so a DACL
+/// written by one start holds for every later one.
+pub const MARKER: &str = "finisher-agent-tree";
+
+/// The tree's marker SID (pure, every OS; `windows::secret`, `windows::restricted`): a
+/// domain-style SID (`S-1-5-21-a-b-c-4097`) whose three sub-authorities are the first three hash
+/// words of [`MARKER`]'s capability SID. Not the capability SID itself: `CreateRestrictedToken`
+/// refuses a capability SID as a restricting SID (`ERROR_INVALID_PARAMETER`, measured on
+/// Windows 11, #189). No account or group has it.
+pub fn marker_sid() -> String {
+    let cap = capability_sid(MARKER);
+    // `S-1-15-3-1024-h1-…-h8`: the words after the `1024` prefix.
+    let words: Vec<&str> = cap.split('-').skip(5).take(3).collect();
+    format!("S-1-5-21-{}-{}-{}-4097", words[0], words[1], words[2])
+}
+
 /// The capability SID of `name` (`DeriveCapabilitySidsFromName`'s capability, not its group).
 pub fn capability_sid(name: &str) -> String {
     let utf16: Vec<u8> = name
@@ -182,6 +198,14 @@ pub fn call(call_id: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_marker_is_three_hash_words_of_its_name() {
+        assert_eq!(
+            marker_sid(),
+            "S-1-5-21-2005499516-1610991578-2633830820-4097"
+        );
+    }
 
     #[test]
     fn capability_sids_match_windows() {

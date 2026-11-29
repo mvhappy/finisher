@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_38326942",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Обдирав","startMs":840,"endMs":1410},
+    {"text":"людей","startMs":1410,"endMs":1890},
+    {"text":"на","startMs":2000,"endMs":2180},
+    {"text":"панську","startMs":2180,"endMs":2810},
+    {"text":"і","startMs":2990,"endMs":3070},
+    {"text":"свою","startMs":3070,"endMs":3510},
+    {"text":"користь.","startMs":3510,"endMs":4210}
+  ]
+}

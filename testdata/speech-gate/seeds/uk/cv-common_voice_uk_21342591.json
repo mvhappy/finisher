@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_21342591",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Вони","startMs":780,"endMs":1150},
+    {"text":"не","startMs":1150,"endMs":1290},
+    {"text":"були","startMs":1290,"endMs":1590},
+    {"text":"проведені.","startMs":1590,"endMs":2360}
+  ]
+}

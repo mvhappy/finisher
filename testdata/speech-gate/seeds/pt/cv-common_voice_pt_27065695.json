@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_pt_27065695",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Em","startMs":1480,"endMs":1690},
+    {"text":"qualquer","startMs":1690,"endMs":2180},
+    {"text":"caso,","startMs":2180,"endMs":2770},
+    {"text":"a","startMs":3030,"endMs":3150},
+    {"text":"Junta","startMs":3150,"endMs":3600},
+    {"text":"na","startMs":3600,"endMs":3700},
+    {"text":"Assembléia,","startMs":3700,"endMs":4550},
+    {"text":"por","startMs":4760,"endMs":4970},
+    {"text":"unanimidade,","startMs":4970,"endMs":6010},
+    {"text":"pode","startMs":6250,"endMs":6560},
+    {"text":"determinar","startMs":6560,"endMs":7320},
+    {"text":"outro","startMs":7360,"endMs":7800},
+    {"text":"critério.","startMs":7850,"endMs":8500}
+  ]
+}

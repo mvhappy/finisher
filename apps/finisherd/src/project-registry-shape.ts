@@ -32,6 +32,8 @@ export interface ProjectRegistryShape {
     projectId: string,
     branch: string,
   ) => Effect.Effect<{ rev: number; project: unknown; generation: Generation }, FinError>;
+  /** As `snapshot`, for the project after `rev` (the engine's `snapshotAt`: `REV_UNAVAILABLE {reason: afterHead | folded}`). */
+  readonly snapshotAt: (projectId: string, branch: string, rev: number) => Effect.Effect<{ rev: number; project: unknown; generation: Generation }, FinError>;
   /** Every branch (`all`: archived ones too). */
   readonly branches: (projectId: string, all: boolean) => Effect.Effect<{ branches: BranchView[] }, FinError>;
   /**
@@ -77,6 +79,8 @@ export interface ProjectRegistryShape {
   readonly txGet: (projectId: string, txId: string) => Effect.Effect<TxGetResult, FinError>;
   /** `history.log`: the head and the last `limit` records of `branch` below `before`, oldest first. */
   readonly historyLog: (projectId: string, branch: string, before: number | undefined, limit: number) => Effect.Effect<HistoryLogResult, FinError>;
+  /** As `historyLog`, with only the records naming `asset` (fin-store's `log_of_asset`: an asset's refreshes and what undoes them, 6E Task 29). */
+  readonly assetLog: (projectId: string, branch: string, asset: string, before: number | undefined, limit: number) => Effect.Effect<HistoryLogResult, FinError>;
   /** `meta`'s guard names the caller's credential: refused once it is revoked (review of 5A Tasks 8–9, L1). */
   readonly acknowledgeRewind: (projectId: string, branch: string, generation: number, meta?: CallMeta) => Effect.Effect<boolean, FinError>;
   readonly acknowledgeSalvage: (projectId: string, copy: string, meta?: CallMeta) => Effect.Effect<boolean, FinError>;
@@ -169,6 +173,12 @@ export interface RegistryOptions {
   readonly onCommitted?: (projectId: string, committed: CommittedTx) => void;
   /** Asked before `commit` takes the commit lock; a failure commits nothing (6D Decision 27: `media/template-gate.ts`). */
   readonly commitGate?: CommitGate;
+  /**
+   * A txId the server keeps for itself (6E Task 29: a refresh's revert, `media/refresh-revert.ts`):
+   * asked first of every `commit` (dry too) and `history` request, whoever sends it; its error
+   * refuses the request, nothing written.
+   */
+  readonly reservedTxId?: (request: unknown) => FinError | undefined;
   /** The libraries' and linked folders' dirs (arch D40), read on each use; absent: none mapped. */
   readonly rootDirs?: () => RootDirs;
   readonly onRootsChanged?: () => void; // #697: a project opened or closed here, or `rootsChanged` was told (the plugin log scrub's roots)

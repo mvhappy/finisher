@@ -1,7 +1,9 @@
 //! The security pieces of the Windows pipe listener ([`crate::pipe_win`], sub-project 5A
 //! Task 11, Decision 38): the pipe's security descriptor, SIDs as strings, and who a client is.
 //!
-//! - **The descriptor** is `D:P(A;;GA;;;<user SID>)(A;;GA;;;SY)` plus one
+//! - **The descriptor** is `D:P(A;;GA;;;<logon SID>)(A;;GA;;;SY)(A;;0x12008b;;;<user SID>)`
+//!   (#189: the server's logon session creates instances; every client of the user, the
+//!   restricted agent CLI tree's included, only connects) plus one
 //!   `(A;;0x12008b;;;<sid>)` per allowed SID (sub-project 7: AppContainer SIDs). The allowed
 //!   SIDs get `FILE_GENERIC_READ | FILE_WRITE_DATA`, not the plan's `GRGW`: on a pipe
 //!   `FILE_APPEND_DATA` (part of `GENERIC_WRITE`) is `FILE_CREATE_PIPE_INSTANCE`, which would
@@ -194,9 +196,24 @@ pub(crate) fn peer_allowed(ours: &str, allow: &[String], peer: &Identity) -> boo
     user_ok && sandbox_ok
 }
 
-/// The pipe's SDDL (module docs).
+/// The pipe's SDDL (module docs), for this process's logon session.
 pub(crate) fn sddl(user: &str, allow: &[String]) -> String {
-    let mut s = format!("D:P(A;;GA;;;{user})(A;;GA;;;SY)");
+    let logon = fin_sandbox::windows::sid::logon_sid()
+        .ok()
+        .map(|s| s.string());
+    sddl_for(user, logon.as_deref(), allow)
+}
+
+/// The pipe's SDDL with the server's logon SID `logon` (module docs): that SID gets full
+/// access, the user SID the client rights alone, so the restricted agent CLI tree, which runs
+/// as the user with the logon SID deny-only (#189), cannot create an instance of the pipe and
+/// receive a person's `fin`; `fin` in another logon session of the user (SSH) still connects.
+/// Without a logon SID (none in the token) the user keeps full access, as before.
+pub(crate) fn sddl_for(user: &str, logon: Option<&str>, allow: &[String]) -> String {
+    let mut s = match logon {
+        Some(l) => format!("D:P(A;;GA;;;{l})(A;;GA;;;SY)(A;;{CLIENT_RIGHTS:#x};;;{user})"),
+        None => format!("D:P(A;;GA;;;{user})(A;;GA;;;SY)"),
+    };
     for sid in allow {
         s.push_str(&format!("(A;;{CLIENT_RIGHTS:#x};;;{sid})"));
     }

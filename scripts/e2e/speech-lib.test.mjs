@@ -1,11 +1,11 @@
-// The "speech" e2e scenario's helpers (8C Task 22): the A1 comparison of two transcripts and the
-// fork of the bundled package under another id.
+// The "speech" e2e scenario's helpers (8C Task 22): the A1 comparison of two transcripts, the
+// fork's manifest edit and the model store's seeding and lock.
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { A1_MS, STORE_LOCK, compareTranscripts, forkTree, lockStore, needlesOf, seedModels, speechReadiness, testLanguages, wordRecall } from "./speech-lib.mjs";
+import { A1_MS, STORE_LOCK, compareTranscripts, lockStore, needlesOf, seedModels, speechReadiness, testLanguages, widenLanguages, wordRecall } from "./speech-lib.mjs";
 
 const word = (text, startMs, endMs, extra = {}) => ({ text, startMs, endMs, conf: 0.9, timing: "aligned", filler: false, ...extra });
 const transcript = (words, extra = {}) => ({
@@ -58,70 +58,31 @@ test("compare_transcripts_within_a1", () => {
   assert.deepEqual(compareTranscripts(base(), silTime), [], "a silence 10 ms off is within A1");
 });
 
-/** A package tree like the bundled one: manifest, messages, lock, cards and an executable. */
-function packageTree(dir) {
-  mkdirSync(join(dir, "cards"), { recursive: true });
-  mkdirSync(join(dir, "i18n"), { recursive: true });
-  mkdirSync(join(dir, "bin", "linux-x64"), { recursive: true });
-  const manifest = {
-    id: "@finisher/speech",
-    version: "0.1.0",
-    kind: "code",
-    publisher: { name: "Finisher" },
-    contributes: { analyzers: [{ id: "speech", appliesTo: { languages: [], media: ["audio", "video"] }, models: ["silero-vad"], stage: { library: true, default: true } }] },
-    models: [{ id: "silero-vad", sha256: "a".repeat(64) }],
-  };
-  writeFileSync(join(dir, "finisher-plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(dir, "i18n", "en.json"), '{"name": "Speech"}\n');
-  writeFileSync(join(dir, "models.lock.json"), '{"models": [{"id": "silero-vad", "sha256": "aaaa"}]}\n');
-  writeFileSync(join(dir, "cards", "silero-vad.md"), "- **What:** `@finisher/speech` cuts audio into regions; finisher/speech names it.\n");
-  const exec = join(dir, "bin", "linux-x64", "fin-analyze");
-  writeFileSync(exec, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00, 0xff, 0x40, 0x66]));
-  chmodSync(exec, 0o755);
-  return manifest;
-}
-
-const filesOf = (dir, at = "") =>
-  readdirSync(join(dir, at), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesOf(dir, join(at, e.name)) : [join(at, e.name)])).sort();
-
-test("fork_rewrites_id_everywhere", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "speech-lib-"));
-  try {
-    const src = join(tmp, "src");
-    const original = packageTree(src);
-    const dest = join(tmp, "fork");
-    const out = forkTree(src, dest, { from: "@finisher/speech", to: "@e2e/speech" });
-    assert.deepEqual(filesOf(dest), filesOf(src), "the same files");
-    for (const f of filesOf(dest)) {
-      const text = readFileSync(join(dest, f), "latin1");
-      assert.ok(!text.includes("@finisher/speech") && !text.includes("finisher/speech"), `${f} still names the bundled id`);
-    }
-    const m = JSON.parse(readFileSync(join(dest, "finisher-plugin.json"), "utf8"));
-    assert.equal(m.id, "@e2e/speech");
-    // Without languages the manifest differs only in its id.
-    assert.deepEqual({ ...m, id: original.id }, original, "nothing but the id changed");
-    assert.deepEqual(out.changed, ["cards/silero-vad.md", "finisher-plugin.json"]);
-    assert.match(readFileSync(join(dest, "cards", "silero-vad.md"), "utf8"), /`@e2e\/speech` cuts audio into regions; e2e\/speech names it/);
-    // The lock, the messages and the executable are byte for byte the original's.
-    for (const f of ["models.lock.json", "i18n/en.json", "bin/linux-x64/fin-analyze"]) assert.deepEqual(readFileSync(join(dest, f)), readFileSync(join(src, f)), f);
-    assert.equal(statSync(join(dest, "bin", "linux-x64", "fin-analyze")).mode & 0o111, 0o111, "still executable");
-
-    // With the test hook's languages, the analyzers' languages are the one other change.
-    const withLangs = join(tmp, "fork-en");
-    forkTree(src, withLangs, { from: "@finisher/speech", to: "@e2e/speech", languages: ["en"] });
-    const ml = JSON.parse(readFileSync(join(withLangs, "finisher-plugin.json"), "utf8"));
-    assert.deepEqual(ml.contributes.analyzers[0].appliesTo, { languages: ["en"], media: ["audio", "video"] });
-    ml.contributes.analyzers[0].appliesTo.languages = [];
-    assert.deepEqual({ ...ml, id: original.id }, original, "the id and the languages only");
-
-    assert.throws(() => forkTree(src, dest, { from: "@finisher/speech", to: "@e2e/speech" }), /not empty/);
-    // A file that is not text yet names the id cannot be rewritten: the fork is refused.
-    writeFileSync(join(src, "bin", "linux-x64", "fin-analyze"), Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]), Buffer.from("@finisher/speech")]));
-    assert.throws(() => forkTree(src, join(tmp, "fork-bin"), { from: "@finisher/speech", to: "@e2e/speech" }), /bin\/linux-x64\/fin-analyze names @finisher\/speech and is not text/);
-    assert.throws(() => forkTree(src, join(tmp, "x"), { from: "@finisher/speech", to: "e2e" }), /plugin id/);
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
+test("widen_languages_edits_every_analyzer", () => {
+  assert.equal(widenLanguages(undefined), undefined, "no hook, no edit");
+  const m = { id: "@e2e/speech", contributes: { analyzers: [{ id: "speech", appliesTo: { languages: [], media: ["audio"] } }, { id: "other" }] } };
+  widenLanguages(["en", "de"])(m);
+  assert.deepEqual(m.contributes.analyzers[0].appliesTo, { languages: ["en", "de"], media: ["audio"] });
+  assert.deepEqual(m.contributes.analyzers[1].appliesTo, { languages: ["en", "de"] });
+  widenLanguages(["en"])({ id: "@e2e/none" });
+  // A model serving none of them is dropped (8C Task 29: a model's languages lie within its
+  // analyzer's): whisper serves uk, de, es, fr and pt, so an en-only fork names it nowhere; one
+  // serving some keeps those (an `en-US` model under `en`).
+  const all = ["silero-vad", "parakeet-tdt-0.6b-v2", "whisper-large-v3-turbo", "wav2vec2-base-960h"];
+  const speech = () => ({
+    id: "@e2e/speech",
+    contributes: { analyzers: [{ id: "speech", appliesTo: { languages: [] }, models: [...all] }] },
+    models: [{ id: "silero-vad" }, { id: "parakeet-tdt-0.6b-v2", languages: ["en-US"] }, { id: "whisper-large-v3-turbo", languages: ["uk", "de", "es", "fr", "pt"] }, { id: "wav2vec2-base-960h" }],
+  });
+  const en = speech();
+  widenLanguages(["en"])(en);
+  assert.deepEqual(en.models.map((x) => x.id), ["silero-vad", "parakeet-tdt-0.6b-v2", "wav2vec2-base-960h"]);
+  assert.deepEqual(en.contributes.analyzers[0].models, ["silero-vad", "parakeet-tdt-0.6b-v2", "wav2vec2-base-960h"]);
+  assert.deepEqual(en.models[1].languages, ["en-US"]);
+  const de = speech();
+  widenLanguages(["de", "en"])(de);
+  assert.deepEqual(de.contributes.analyzers[0].models, all, "every model serves one of them");
+  assert.deepEqual(de.models[2].languages, ["de"], "whisper keeps only de");
 });
 
 test("seed_models_links_each_model_read_only", () => {

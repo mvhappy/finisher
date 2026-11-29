@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "engines": {
+    "node": ">=24.22"
+  },
   "scripts": {
     "generate": "node scripts/generate.mjs",
     "generate:errors": "node scripts/generate-errors.mjs"

@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_uk_23579353",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Сама","startMs":1410,"endMs":1810},
+    {"text":"природа","startMs":1810,"endMs":2370},
+    {"text":"дбає","startMs":2370,"endMs":2840},
+    {"text":"за","startMs":2840,"endMs":2950},
+    {"text":"то,","startMs":3060,"endMs":3290},
+    {"text":"аби","startMs":3730,"endMs":3990},
+    {"text":"між","startMs":3990,"endMs":4250},
+    {"text":"людьми","startMs":4250,"endMs":4660},
+    {"text":"не","startMs":4830,"endMs":4980},
+    {"text":"було","startMs":4980,"endMs":5250},
+    {"text":"рівності.","startMs":5250,"endMs":5920}
+  ]
+}

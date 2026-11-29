@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_32660055",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Хрести","startMs":610,"endMs":1240},
+    {"text":"ж","startMs":1240,"endMs":1380},
+    {"text":"були","startMs":1380,"endMs":1790},
+    {"text":"основою","startMs":1840,"endMs":2480},
+    {"text":"добробуту.","startMs":2480,"endMs":3260}
+  ]
+}

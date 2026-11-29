@@ -25,7 +25,8 @@ import { Effect } from "effect";
 import { qualifiedAnalyzer } from "../../analysis/choose.ts";
 import { finError } from "../../errors.ts";
 import type { SubmitSpec } from "../../jobs/api.ts";
-import { ANALYZE_KIND } from "../../jobs/kinds/analyze.ts";
+import { gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
+import { ANALYZE_KIND, type InstalledAnalyzer } from "../../jobs/kinds/analyze.ts";
 import { splitVia } from "./program.ts";
 import { type HashedRights, rightsHash } from "./rights.ts";
 
@@ -35,9 +36,11 @@ export const MAX_JOB_SUBMITS = 16;
 export interface JobSubmitDeps {
   readonly submit: (owner: JobOwner, spec: SubmitSpec) => Effect.Effect<JobView, FinError>;
   /** The analyzers (id, artifact kind) the installed manifest of `via` (`<id>@<version>`) declares; none when it is gone. */
-  readonly analyzersOf: (via: string) => ReadonlyArray<{ readonly id: string; readonly artifact: string }>;
+  readonly analyzersOf: (via: string) => ReadonlyArray<InstalledAnalyzer>;
   /** The class's authority generation now. */
   readonly generation: (cls: string) => number;
+  /** Whether a person chose model `sha256` for `plugin` (8C Task 29; absent: the kind's `prepare` alone checks it). */
+  readonly chosen?: (plugin: string, sha256: string) => boolean;
 }
 
 const RANK: Readonly<Record<Priority, number>> = { background: 0, normal: 1, interactive: 2 };
@@ -96,6 +99,23 @@ export function makeJobSubmits() {
         if (recipe.spec?.analyzer !== qualifiedAnalyzer(splitVia(via).id, own.id)) return yield* Effect.fail(paramsInvalid("recipe", "names another plugin's analyzer"));
         if (recipe.input?.fingerprint !== fingerprint) return yield* Effect.fail(paramsInvalid("recipe", "is of another input than the run reads"));
         if ((recipe.input?.language ?? null) !== (run.input?.language ?? null)) return yield* Effect.fail(paramsInvalid("recipe", "forces another language than the run is given"));
+        // The models a run in its language uses, each chosen (8C Task 29), before a dedupe could join a live job.
+        const models = (run as { models?: unknown }).models;
+        const language = typeof recipe.input?.language === "string" ? recipe.input.language : undefined;
+        if (own.row !== undefined && Array.isArray(models) && models.every((m) => typeof (m as { sha256?: unknown })?.sha256 === "string")) {
+          const plugin = splitVia(via).id;
+          const chosen = (sha: string) => deps.chosen?.(plugin, sha) ?? true;
+          const listed = models as ReadonlyArray<{ readonly id: string; readonly sha256: string }>;
+          const refusal = subsetRefusal(own.row, language, listed, chosen);
+          if (refusal === "unsupported") {
+            return yield* Effect.fail(unsupported(language, gated(own.row) ? [] : offeredLanguages(own.row)));
+          }
+          if (refusal === "models") return yield* Effect.fail(paramsInvalid("models", "is not the models a run in its language uses"));
+          if (refusal === "notChosen") {
+            const ids = listed.filter((m) => !chosen(m.sha256)).map((m) => m.id);
+            return yield* Effect.fail(finError("MODEL_MISSING", `models ${ids.join(", ")} are not chosen on this server`, { models: ids }, PICKER_FIX));
+          }
+        }
       }
       if (typeof fingerprint === "string" && !(yield* reached(fingerprint))) {
         return yield* Effect.fail(finError("ARTIFACT_NOT_FOUND", "nothing in this job's reach answers that", { fingerprint }, "analyze an input of the job's own project, or of a library it may read"));

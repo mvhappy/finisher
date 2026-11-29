@@ -206,6 +206,30 @@ export type TurnPurpose = "compaction";
  */
 export type StopReason = "endTurn" | "toolUse" | "maxTokens" | "stopSequence" | "refusal" | "other";
 /**
+ * The kinds of named definitions an alias may point at (`names.<kind>.<short>`, §4.3). Each
+ * carries the flags of its kind: aliases of kinds that steer an agent, cost money or authorise
+ * (roles, prompts, skills, rubrics, QA profiles, keymaps, providers, profiles) are guarded and
+ * never project-settable; the presentation kinds are project-settable.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AliasKind".
+ */
+export type AliasKind =
+  | "captionStyle"
+  | "formatTemplate"
+  | "exportPreset"
+  | "editPreset"
+  | "theme"
+  | "layout"
+  | "role"
+  | "prompt"
+  | "skill"
+  | "rubric"
+  | "qaProfile"
+  | "keymap"
+  | "provider"
+  | "profile";
+/**
  * Horizontal alignment of each line inside the layout box.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1122,6 +1146,14 @@ export type ArgsOmitted = "tooLarge";
 export type PluginCommandOutcome =
   ("conflict" | "timeout" | "failed") | "accepted" | "rebased" | "refused" | "invalid" | "data";
 /**
+ * How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking
+ * its choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelFetchOutcome".
+ */
+export type ModelFetchOutcome = "ok" | "failed" | "cached" | "cancelled";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SrcLoc".
  */
@@ -1885,6 +1917,53 @@ export type ContributionKind =
  */
 export type ProjectId = string;
 /**
+ * The three kinds of precedence (§4.3). A kernel key is a value; named definitions and
+ * authority are not keys, but the class is part of every customisable thing's schema.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PrecedenceClass".
+ */
+export type PrecedenceClass = "V" | "N" | "A";
+/**
+ * A key's default in the `kernel` layer.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KeyDefault".
+ */
+export type KeyDefault = null | string | string[];
+/**
+ * A parameter of a key name: the row stands for one key per value of it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KeyParam".
+ */
+export type KeyParam = "capability";
+/**
+ * What a key's value is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KeyValueType".
+ */
+export type KeyValueType =
+  | {
+      of: AliasKind;
+      shape: "ref";
+    }
+  | {
+      of: AliasKind;
+      shape: "refList";
+    }
+  | {
+      shape: "provider";
+    };
+/**
+ * A generation modality (sub-project 8 spec §9.1's `providers[].modalities`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Modality".
+ */
+export type Modality = "image" | "video" | "voice" | "music" | "sfx" | "dubbing";
+/**
  * A spec's default, as its value would be written (`null`: none, the value is per entity or
  * the parameter is optional).
  *
@@ -2172,7 +2251,7 @@ export type EventPayload =
     }
   | {
       kind: "model.fetch";
-      kv: 1;
+      kv: 2;
       payload: ModelFetch;
     }
   | {
@@ -3729,6 +3808,29 @@ export interface AdapterIds {
   vendorId: number;
 }
 /**
+ * The plan's agent-access question, present only when it is offered.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AgentAccess".
+ */
+export interface AgentAccess {
+  /**
+   * The installed version's record: `true` unasked, `false` ask; absent for a first install
+   * or when the installed version held neither permission.
+   */
+  current?: boolean;
+  /**
+   * The new version holds `net` or `secrets`: the person may tick "agents may call this
+   * plugin unasked" (`accept.agentsUnasked`).
+   */
+  offered: boolean;
+  /**
+   * The update widens what agents could reach unasked, so the record becomes ask unless the
+   * person ticks again. Set whatever `current` is: the record may change before the approval.
+   */
+  reset?: boolean;
+}
+/**
  * `agent.approval`: an approval was answered or expired.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3786,6 +3888,12 @@ export interface AgentInput {
    * `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
    */
   cliHome?: string[];
+  /**
+   * Claude Code's CLI temporary directory (`CLAUDE_CODE_TMPDIR`, #189, judge decision
+   * 2026-11-29): `<OS temp>/fin-cli-<hash of server data>/<sessionId>`, outside server data, read
+   * and written by the session; nothing else of its parent. Absolute, never in a denied path.
+   */
+  cliTmp?: string;
   fin?: FinEndpoint;
   /**
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
@@ -3798,6 +3906,11 @@ export interface AgentInput {
   libraryRoots?: string[];
   mode: AgentMode;
   projectDir: string;
+  /**
+   * Secret files the user's environment names, denied like the sensitive home paths (#189:
+   * `SOPS_AGE_KEY_FILE` from the login shell, read when the session opens). Absolute.
+   */
+  secretFiles?: string[];
   serverData: string;
   /**
    * `<serverData>/agents/<sessionId>`.
@@ -3936,6 +4049,18 @@ export interface AgentTurn {
   upstream?: Name;
   upstreamHash?: Hashed;
   weights: StoredName;
+}
+/**
+ * One alias kind as the TypeScript mirror and the reference page list it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AliasKindRow".
+ */
+export interface AliasKindRow {
+  agentVisible: boolean;
+  guarded: boolean;
+  kind: AliasKind;
+  projectSettable: boolean;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -6064,7 +6189,7 @@ export interface ModelFetch {
   code?: Code;
   micros: number;
   model: AnalysisModelRef;
-  outcome: FetchOutcome;
+  outcome: ModelFetchOutcome;
   /**
    * A file continued from an earlier attempt's `part.json`.
    */
@@ -7453,6 +7578,17 @@ export interface CallLimits {
  */
 export interface CapabilitiesParams {}
 /**
+ * One entry of the closed capability list: its spec spelling and the pattern [`Capability::parse`]
+ * accepts, for the TypeScript mirror.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CapabilityPattern".
+ */
+export interface CapabilityPattern {
+  pattern: string;
+  regex: string;
+}
+/**
  * What a caption is painted with: the text colour, the optional stroke, background box and
  * highlight (the spoken word's colour), and the layout's top-left in frame px.
  *
@@ -8201,6 +8337,53 @@ export interface Ctx {
   txId?: IdRef;
 }
 /**
+ * Everything the TypeScript mirror and the reference page are generated from.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CustomiseExport".
+ */
+export interface CustomiseExport {
+  aliasKinds: AliasKindRow[];
+  capabilities: CapabilityPattern[];
+  keyNamePattern: string;
+  keys: KernelKey[];
+  modalities: Modality[];
+  version: number;
+}
+/**
+ * One kernel key.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KernelKey".
+ */
+export interface KernelKey {
+  /**
+   * Whether a non-human caller of `customise.get` sees it (§4.8).
+   */
+  agentVisible: boolean;
+  class: PrecedenceClass;
+  /**
+   * The batch that reads it.
+   */
+  consumer: string;
+  default: KeyDefault;
+  /**
+   * Whether it is guarded (§4.3): never project-settable, watched for edits outside
+   * `customise.set` (§4.2) and pinned where §4.7 says.
+   */
+  guarded: boolean;
+  /**
+   * Its name; a parameterised row ends with its parameter's placeholder (`.<capability>`).
+   */
+  name: string;
+  param?: KeyParam;
+  /**
+   * Whether a trusted project file may set it (§4.3).
+   */
+  projectSettable: boolean;
+  type: KeyValueType;
+}
+/**
  * The backend that decoded the original, and its class.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8644,6 +8827,12 @@ export interface EncoderQualityResult {
  */
 export interface ProjectStatusView {
   /**
+   * `project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a
+   * changed original committed since the project opened on this server, oldest first (the
+   * `system:refresh` records, 6E Task 29).
+   */
+  autoRefreshed?: Refreshed[];
+  /**
    * This server's beat in the project: its age and the last fencing check's trouble.
    */
   beat: BeatState;
@@ -8717,6 +8906,22 @@ export interface ProjectStatusView {
    */
   waiting: string[];
   warnings: StatusWarning[];
+}
+/**
+ * One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it
+ * was committed here, its record's txId and the branch id it was written on.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Refreshed".
+ */
+export interface Refreshed {
+  asset: string;
+  branch: string;
+  /**
+   * A timestamp (the output conventions, #571): `format: unix-ms`.
+   */
+  refreshedAt: number;
+  txId: string;
 }
 /**
  * A project's font summary (fin-node, 4C Decision 34): the pinned files missing on this
@@ -9181,7 +9386,7 @@ export interface ExportReport {
   verify: ReportVerify;
   video: ReportVideo;
   /**
-   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`,
+   * `EXPORT_ASPECT_FIT`, `LOUDNESS_TARGET_UNREACHABLE`, `EXPORT_QUALITY_LOW`, `LEVEL_RAISED`,
    * `SOURCE_OUT_OF_RANGE`, …
    */
   warnings: CoreError[];
@@ -9399,7 +9604,9 @@ export interface ReportVideo {
   encoder: string;
   hw: boolean;
   /**
-   * H.264 only: `level_idc` (10 × the level: 42 is 4.2).
+   * H.264 only: the `level_idc` the file signals (10 × the level: 42 is 4.2), the smallest
+   * its measured stream fits and at least the template's derived one (6E Task 35;
+   * `LEVEL_RAISED` among the warnings when above it).
    */
   level?: number;
   profile: Profile;
@@ -10620,6 +10827,11 @@ export interface InputIdentity {
  */
 export interface InstallPlan {
   action: PlanAction;
+  /**
+   * "Agents may call this plugin unasked" (8J Task 2): present when the new version holds
+   * `net` or `secrets`. Not part of the digest.
+   */
+  agentAccess?: AgentAccess;
   /**
    * The package contributes agent-facing content (spec §4.2): an update of it never
    * installs without a person's approval (§5.3).
@@ -12039,6 +12251,13 @@ export interface ModelRef {
    */
   files?: ModelFile[];
   id: string;
+  /**
+   * The content languages it serves (plan 8C Task 29): BCP 47 tags in fin-core's canonical
+   * form, each once, at least one, within each naming analyzer's `appliesTo.languages` when
+   * that list is non-empty. Absent: every language its analyzers cover. An analysis in a
+   * language runs on the models that serve it (`field:models[].languages`).
+   */
+  languages?: string[];
   license: string;
   provenance?: string;
   /**
@@ -12440,6 +12659,19 @@ export interface MergeReport {
   sourceState: BranchState;
 }
 /**
+ * A `models.watch` event for a choice made or taken back (`models.choose`, plan 8C Task 29),
+ * from any client: the model, the plugin it was chosen for, and whether it is chosen now.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ModelChoiceEvent".
+ */
+export interface ModelChoiceEvent {
+  chosen: boolean;
+  id: string;
+  plugin: string;
+  sha256: string;
+}
+/**
  * One `models.watch` event (and fin-node's `ModelStore` status): a model's state and progress.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -12471,8 +12703,22 @@ export interface ModelEvent {
 export interface ModelInfo {
   attribution?: string;
   bytes: number;
+  /**
+   * A person chose it on this server for one of its plugins (`models.choose`, Task 29): only
+   * chosen models are fetched and analyses run on them alone.
+   */
+  chosen?: boolean;
+  /**
+   * The plugins it is chosen for (a choice is per plugin and model), sorted.
+   */
+  chosenBy?: string[];
   error?: CoreError;
   id: string;
+  /**
+   * The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:
+   * every language its analyzers cover.
+   */
+  languages?: string[];
   /**
    * When a job last used it (Unix ms).
    */
@@ -12481,6 +12727,11 @@ export interface ModelInfo {
    * The model's SPDX licence id.
    */
   licence: string;
+  /**
+   * The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when
+   * none. `models.rm` deletes them.
+   */
+  partialBytes?: number;
   /**
    * The enabled plugins whose manifests name it.
    */
@@ -12952,7 +13203,14 @@ export interface SeenGeneration {
  */
 export interface PluginCommandRunResult {
   /**
-   * A data command's value as the plugin returned it.
+   * The size in bytes of the `truncated` data's scrubbed JSON.
+   */
+  bytes?: number;
+  /**
+   * A data command's value: as the plugin returned it to a person; path-scrubbed for an agent
+   * caller (`agent`, `mcp`, or any caller from an agent's process; spec fc §6.3 M2), and absent
+   * when it was larger than the inline limit (16 KiB of scrubbed JSON), `spilled` or
+   * `truncated` then standing for it (M3).
    */
   data?: unknown;
   /**
@@ -12981,9 +13239,36 @@ export interface PluginCommandRunResult {
    */
   rev?: number;
   /**
+   * An agent caller's scrubbed `data` over the inline limit, written to its session's
+   * workspace (M3): the file, relative to the workspace, and its size.
+   */
+  spilled?: SpilledData;
+  /**
+   * An agent caller's scrubbed `data` over the inline limit with no session workspace to
+   * spill it to (an MCP client, a credential with no session) or a full one: always `true`,
+   * `bytes` its size.
+   */
+  truncated?: boolean;
+  /**
    * The committed transaction's id (accepted, rebased).
    */
   txId?: string;
+}
+/**
+ * `data` spilled to the caller's session workspace (spec fc §6.3 M3, 8J Task 3).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SpilledData".
+ */
+export interface SpilledData {
+  /**
+   * Its size in bytes.
+   */
+  bytes: number;
+  /**
+   * The file, relative to the session's workspace (`plugin-data/<command>-<job>.json`).
+   */
+  file: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema

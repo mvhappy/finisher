@@ -14,6 +14,7 @@ import { finError } from "../src/errors.ts";
 import { makeKindRegistry } from "../src/jobs/kinds.ts";
 import { ANALYZE_KIND, analyzeKind, analyzeSubmit } from "../src/jobs/kinds/analyze.ts";
 import { registerPluginFamily } from "../src/plugins/host/family.ts";
+import { setAnalyzerSource } from "../src/analysis/choose.ts";
 import { ANALYZER, closeColdRigs, coldRig, GRANTS, ID, MODEL, PERSON, SHA_A, SYSTEM, TRANSCRIPT, VERSION, writes } from "./support/plugin-cold-rig.ts";
 import { pluginConfined } from "./support/plugin-tmp.ts";
 
@@ -25,7 +26,7 @@ const errorOf = (j: { error?: { code: string; details?: unknown } | undefined })
 describe("plugin.analyze v1", () => {
   test("analyze_never_rpc_submittable", async () => {
     const rig = await coldRig();
-    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "none", {}), modelDirs: () => Effect.succeed([]) });
+    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "none", {}), modelDirs: () => Effect.succeed([]), chosen: () => true });
     expect(kind.kind).toBe(ANALYZE_KIND);
     expect(kind.rpc).toBeUndefined();
     // A plugin family's kind can never opt in (the registry refuses it): `jobs.submit` answers
@@ -203,6 +204,73 @@ describe("plugin.analyze v1", () => {
     expect(errorOf(c)?.code).toBe("JOB_PARAMS_INVALID");
   });
 
+  test("prepare_refuses_model_outside_subset (8C Task 29)", async () => {
+    // Three models: one for every language, one for en, one for de (the speech package's shape).
+    const ref = (id: string, c: string, languages?: string[]) => ({ ...MODEL, id, url: `https://models.example.org/${id}.onnx`, sha256: c.repeat(64), ...(languages === undefined ? {} : { languages }) });
+    const vad = ref("vad", "a");
+    const en = ref("asr-en", "b", ["en"]);
+    const de = ref("asr-de", "c", ["de"]);
+    const manifest = { models: [vad, en, de], contributes: { analyzers: [{ ...ANALYZER, appliesTo: { ...ANALYZER.appliesTo, languages: ["en", "de"] }, models: ["vad", "asr-en", "asr-de"] }] } };
+    const chosen = new Set([vad.sha256, en.sha256, de.sha256]);
+    const rig = await coldRig({ manifest, analyze: { chosen: (_p, sha) => chosen.has(sha) } });
+    for (const m of [vad, en, de]) mkdirSync(rig.modelDir(m.sha256), { recursive: true });
+    const path = (m: { id: string; sha256: string }) => ({ id: m.id, sha256: m.sha256, files: [`${m.id}.onnx`] });
+    const ended = async (models: ReturnType<typeof path>[], language?: string) =>
+      rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(), { models, ...(language === undefined ? {} : { language }) }), { priority: "normal" })).id);
+    // en's subset runs; every model for en, or de's recogniser in an en run, is refused.
+    expect((await ended([vad, en].map(path), "en")).state).toBe("succeeded");
+    for (const models of [[vad, en, de], [vad, de], [vad]]) {
+      const j = await ended(models.map(path), "en");
+      expect(errorOf(j)).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "models" } });
+      expect(j.attempts).toBe(1);
+    }
+    // A detecting run: the union of two languages' models, never one language's alone.
+    expect((await ended([vad, en, de].map(path))).state).toBe("succeeded");
+    expect(errorOf(await ended([vad, en].map(path)))).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "models" } });
+    // Unchosen since the submit: not used, the picker named.
+    chosen.delete(en.sha256);
+    const j = await ended([vad, en].map(path), "en");
+    expect(errorOf(j)).toMatchObject({ code: "MODEL_MISSING", details: { models: ["asr-en"] } });
+  });
+
+  test("a detected language whose models the job lacks is ANALYSIS_LANGUAGE_NOT_CHOSEN (8C Task 29)", async () => {
+    const ref = (id: string, c: string, languages?: string[]) => ({ ...MODEL, id, url: `https://models.example.org/${id}.onnx`, sha256: c.repeat(64), ...(languages === undefined ? {} : { languages }) });
+    const vad = ref("vad", "a");
+    const en = ref("asr-en", "b", ["en"]);
+    const asr = ref("asr", "c", ["de", "uk"]);
+    const manifest = { models: [vad, en, asr], contributes: { analyzers: [{ ...ANALYZER, appliesTo: { ...ANALYZER.appliesTo, languages: ["en", "de", "uk"] }, models: ["vad", "asr-en", "asr"] }] } };
+    const rig = await coldRig({ manifest });
+    for (const m of [vad, asr]) mkdirSync(rig.modelDir(m.sha256), { recursive: true });
+    const models = [vad, asr].map((m) => ({ id: m.id, sha256: m.sha256, files: [`${m.id}.onnx`] }));
+    // The analyzer heard en and asks for the en recogniser the job was not given.
+    const fail = { code: "ANALYSIS_FAILED", message: "the job names no model asr-en", details: { stage: "model", reason: "missing", model: "asr-en" } };
+    const j = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run({ ...writes(), fail }, { models }), { priority: "normal" })).id);
+    expect(errorOf(j)).toMatchObject({ code: "ANALYSIS_LANGUAGE_NOT_CHOSEN", details: { detected: ["en"], available: ["de", "uk"], model: "asr-en" } });
+    expect(j.attempts).toBe(1);
+    // Any other analyzer failure stays the plugin's (`PLUGIN_COMMAND_FAILED`, sp8b).
+    const other = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run({ ...writes(), fail: { ...fail, details: { stage: "asr" } } }, { models, n: 2 }), { priority: "normal" })).id);
+    expect(errorOf(other)?.code).toBe("PLUGIN_COMMAND_FAILED");
+  });
+
+  test("prepare reads the analyzer's languages as the run does: none offered refuses, the analyzer source's widening runs (8C Task 29 review B1)", async () => {
+    const vad = { ...MODEL, purpose: "m" };
+    const gated = { ...ANALYZER, appliesTo: { ...ANALYZER.appliesTo, languages: [] }, models: ["vad"] };
+    const rig = await coldRig({ manifest: { models: [vad], contributes: { analyzers: [gated] } } });
+    mkdirSync(rig.modelDir(SHA_A), { recursive: true });
+    const models = [{ id: "vad", sha256: SHA_A, files: ["vad.onnx"] }];
+    const refused = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(), { models, language: "en" }), { priority: "normal" })).id);
+    expect(errorOf(refused)).toMatchObject({ code: "ANALYSIS_LANGUAGE_UNSUPPORTED", details: { language: "en", supported: [] }, fix: "no language passes this analyzer's quality gate yet" });
+    // The analyzer source offering en (as a test-hooks build's FIN_TEST_SPEECH_LANGUAGES does): it runs.
+    const row = { id: `${ID}:transcribe`, plugin: { id: ID, version: VERSION, source: "registry", bundled: true }, grants: GRANTS, contribution: { ...gated, appliesTo: { ...gated.appliesTo, languages: ["en"] } } as never, models: [vad as never] };
+    const undo = setAnalyzerSource(() => [row]);
+    try {
+      const ran = await rig.wait((await rig.submit(ANALYZE_KIND, rig.run(writes(), { models, language: "en", n: 2 }), { priority: "normal" })).id);
+      expect(ran.state, JSON.stringify(ran.error)).toBe("succeeded");
+    } finally {
+      undo();
+    }
+  });
+
   test("dedupe_by_artifact_id", async () => {
     const rig = await coldRig();
     const run = rig.run(writes(TRANSCRIPT, { sleepMs: 500 }));
@@ -215,7 +283,7 @@ describe("plugin.analyze v1", () => {
 
   test("the job's memory is its analyzer's declared memoryMiB", async () => {
     const rig = await coldRig();
-    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "none", {}), modelDirs: () => Effect.succeed([]) });
+    const kind = analyzeKind({ serverData: rig.serverData, host: rig.host, tables: rig.tables, analyses: () => undefined, ort: () => finError("PLUGIN_RUNTIME_UNAVAILABLE", "none", {}), modelDirs: () => Effect.succeed([]), chosen: () => true });
     const job = { via: { plugin: `${ID}@${VERSION}` } } as never;
     const memory = kind.memory as (p: unknown, j: unknown) => unknown;
     expect(memory(rig.run({}), job)).toEqual({ fixedMiB: 3072 });

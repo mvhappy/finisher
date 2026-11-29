@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_pt_39308519",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Code","startMs":450,"endMs":870},
+    {"text":"Refactoring","startMs":870,"endMs":1790},
+    {"text":"melhora","startMs":2060,"endMs":2650},
+    {"text":"a","startMs":2690,"endMs":2750},
+    {"text":"manutenibilidade","startMs":2750,"endMs":4820},
+    {"text":"do","startMs":4820,"endMs":4910},
+    {"text":"software.","startMs":4910,"endMs":5300}
+  ]
+}

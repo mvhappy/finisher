@@ -86,7 +86,9 @@ async function hook(job) {
  * A cold job (8C Task 15). `observe`: writes `observed-<job>.json` into the key's temp (the `tmp`
  * handle's root, read back by the test) with the argv, the handles the context lists, every
  * `FIN_PLUGIN_ROOT_*` variable's name and value, the raw `start` line and, for each of `read` and
- * `write` (`{handle, path}` or an absolute host path), what one attempt did. `sleepMs`: waits.
+ * `write` (`{handle, path}` or an absolute host path), what one attempt did. `sleepMs`: waits,
+ * ending early once `release` (a file name beside the probe, written by the test) exists: a job
+ * held to be caught running, whose next run need not wait.
  * `crash`: exits 3. `calls` (`[{method, params}]`, 8C Task 17-run): each host call is made in
  * turn; a refused one is the job's error (its code, message and details). Otherwise writes
  * `text` to `out/<writeAs ?? file>`, answers `AnalyzeResult {artifacts}` declaring `file`,
@@ -107,7 +109,9 @@ async function cold(job, v) {
     const seen = { pid: process.pid, argv: process.argv, handles: job.extra?.handles ?? null, runtimes: job.extra?.runtimes ?? null, roots, reads, writes, startLine };
     fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
   }
-  if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
+  if (v.sleepMs) await held(v.sleepMs, v.release);
+  // An analyzer's own failure, as it answers it (8C Task 29: a model it was not given).
+  if (v.fail) return { [FAIL]: v.fail };
   for (const c of v.calls ?? []) {
     const r = await call(c.method, c.params ?? {});
     if (r.error !== undefined) return { [FAIL]: r.error };
@@ -121,6 +125,14 @@ async function cold(job, v) {
   const file = v.file ?? "artifact.json";
   fs.writeFileSync(join(out, v.writeAs ?? file), v.text);
   return { [AFTER]: v.rewrite === undefined ? undefined : () => fs.writeFileSync(join(out, v.writeAs ?? file), v.rewrite), value: { artifacts: [{ kind: v.kind ?? "transcript", file, bytes: v.bytes ?? Buffer.byteLength(v.text), contentBlake3: v.blake3 }, ...(v.extra ?? [])] } };
+}
+
+/** Waits `ms`, or until the file `release` beside the probe exists (checked every 50 ms). */
+async function held(ms, release) {
+  if (release === undefined) return new Promise((r) => setTimeout(r, ms));
+  const file = new URL(`./${release}`, import.meta.url);
+  const end = Date.now() + ms;
+  while (Date.now() < end && !existsSync(file)) await new Promise((r) => setTimeout(r, Math.min(50, end - Date.now())));
 }
 
 /** Marks a cold answer: `value`, then `[AFTER]()` once it is sent. */
@@ -155,8 +167,8 @@ async function run(job) {
       return { kind: "data", value };
     }
     case "connect": {
-      // A TCP connection to `port` on loopback (sp8b Task 16): Node's permission model has no
-      // network control, so only the OS sandbox refuses it.
+      // A TCP connection to `port` on loopback (sp8b Task 16): Node 26's permission model refuses
+      // sockets (`ERR_ACCESS_DENIED`), and so does the OS sandbox; under Node 24 it did not.
       const net = await import("node:net");
       return await new Promise((resolve) => {
         const s = net.connect(v.port, "127.0.0.1");
@@ -205,6 +217,8 @@ async function run(job) {
       if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
       // `fail`: a `JobError` as JSON, sent as the job's error (the SDKs' wire form: `fix` in `details`).
       if (v.fail) return { [FAIL]: JSON.parse(v.fail) };
+      // `big`: data whose one string is that many `y`s (8J Task 3: the spill and the 1 MiB limit).
+      if (v.big) return { kind: "data", value: { rows: "y".repeat(v.big) } };
       return JSON.parse((v.out ?? '{"kind":"data","value":null}').replaceAll("$REV", String(rev)));
     }
     case "startLine":

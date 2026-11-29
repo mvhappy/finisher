@@ -159,13 +159,15 @@ fn qualified_hardware_may_encode_unless_the_template_says_software() {
     }
 }
 
-/// Re-check of 7a44c1154, finding 3: the worker holds back what the export choice holds back
-/// (`fin_media::export::choose::EXPORT_HELD_BACK`, the one switch), so a plan whose `qualified`
-/// list names Microsoft's AVC DX12 encoder still opens Microsoft's software MFT for an export or
-/// a QA render; its row is not even checked against this machine.
+/// 6E Task 35 (re-check of 7a44c1154, finding 3, as the switch now reads): the worker holds
+/// back what the export choice holds back (`fin_media::export::choose::EXPORT_HELD_BACK`, the
+/// one switch), which is nothing since the mux writes the level a stream fits, so a plan that
+/// qualifies Microsoft's AVC DX12 encoder opens it for an export and a QA render; one qualified
+/// under another machine is refused as any other is. The switch itself still holds back what it
+/// names (`render_encoders::qualified_holding`): such an encoder is never kept nor its row checked.
 #[test]
-fn a_plan_naming_the_held_back_dx12_encoder_never_opens_it() {
-    assert!(fin_media::export::choose::EXPORT_HELD_BACK.contains(&"mf-dx12"));
+fn dx12_is_an_export_encoder_again() {
+    assert!(fin_media::export::choose::EXPORT_HELD_BACK.is_empty());
     let Some(env) = here() else {
         eprintln!("notice: no envId for an unbound encoder here (#392); skipped");
         return;
@@ -183,11 +185,36 @@ fn a_plan_naming_the_held_back_dx12_encoder_never_opens_it() {
     let mut stale = row.clone();
     stale[0]["envId"] = json!("another machine");
     for purpose in ["export", "qaRender"] {
-        for rows in [&row, &stale] {
-            let extra = json!({ "qualified": rows, "software": ["mf-ms"] });
-            let s = open(&start(purpose, false, Some(extra)), &h);
-            assert_eq!(name(s), "mf-ms", "{purpose}");
-        }
+        let extra = json!({ "qualified": &row, "software": ["mf-ms"] });
+        assert_eq!(
+            name(open(&start(purpose, false, Some(extra)), &h)),
+            "mf-dx12"
+        );
+        let extra = json!({ "qualified": &stale, "software": ["mf-ms"] });
+        let e = open(&start(purpose, false, Some(extra)), &h).err().unwrap();
+        assert_eq!(e.code, "PLAN_MISMATCH", "{purpose}: {e:?}");
     }
-    assert_eq!(dx12.opened.load(Ordering::SeqCst), 0, "never opened");
+    assert_eq!(dx12.opened.load(Ordering::SeqCst), 2);
+    // The switch, naming it: never kept, its stale row never checked.
+    let software = ["mf-ms".to_string()];
+    for rows in [&row, &stale] {
+        let q: Vec<fin_media::jobs::QualifiedEncoder> =
+            serde_json::from_value(rows.clone()).unwrap();
+        let plan = crate::media::render_encoders::Plan {
+            qualified: &q,
+            software: Some(&software),
+            software_only: false,
+        };
+        let env = &fin_codecs::quality_env;
+        let kept = crate::media::render_encoders::qualified_holding(
+            &h.caps,
+            VideoCodec::H264,
+            &plan,
+            env,
+            &["mf-dx12"],
+        )
+        .unwrap();
+        let names: Vec<_> = kept.encoders().iter().map(|e| e.entry().name).collect();
+        assert_eq!(names, vec!["mf-ms"]);
+    }
 }

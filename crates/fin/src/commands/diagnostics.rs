@@ -356,7 +356,7 @@ fn looks_like_id(s: &str) -> bool {
 /// The project `--project` names: an id (a valid ULID that is no folder here), else the
 /// folder's project as the server knows it; without the flag, the nearest project when
 /// `required`.
-fn project_arg(
+pub(crate) fn project_arg(
     backend: &dyn Backend,
     g: &Globals,
     required: bool,
