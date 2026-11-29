@@ -9,13 +9,15 @@ Status:
   spec 6 §30.7; display-constants.ts macOS row is -0.54 ms.
 - The fail was the server-frames provider's every-4th-frame prefetch; fixed in server-frames.ts
   (consecutive frames, a batch kept ahead, a 10 ms bounded wait, one ask per batch).
-- Frame capability tokens: own budget (120, 10 s, single-use); media.url idempotent (§7.3).
+- Frame capability tokens: own budget (120, 10 s, single-use, always new); media.url
+  idempotent for ordinary tokens (§7.3).
+- Slow servers: batches lead the playhead by the measured answer time (Linux av-sync regression).
 - The one-refresh baseline (uncompensated median -17.59 ms) is unexplained; owed in §30.7.
 
 Next step:
 - Owner: a glass rerun after both fixes (pnpm --filter @finisher/preview glass), then Electron.
 - Owed (spec 6 §7.3): server-rendered frames as a stream on the connection, a design for later.
-- Coordinator: the headless Linux run of player/budgets/av-sync/clock on this tip.
+- Coordinator: rerun the headless Linux harness (av-sync) on this tip.
 
 Blockers/questions:
 - None in the branch.
