@@ -98,6 +98,7 @@ impl Setup {
             session_dir: self.t.p("data/agents").join(session),
             cli_home: vec![],
             secret_files: vec![],
+            cli_tmp: None,
             toolchains: vec![self.t.p("tools")],
             server_data: self.t.p("data"),
             home: self.t.p("home"),

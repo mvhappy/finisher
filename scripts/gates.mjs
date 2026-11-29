@@ -71,6 +71,7 @@ export const steps = [
   ro("scripts/check-module-escapes.mjs"),
   // Who a principal is is asked through principal-is.ts' predicates, not by reading its kind (arch D53, #309).
   ro("scripts/check-principal-kind.mjs"),
+  ro("scripts/check-private-door.mjs"),
   // One function decides which encoder a purpose may use; encoders open only through
   // fin_codecs::open_encoder (6B-1 plan Decision 2).
   ro("scripts/check-encoder-call-sites.mjs"),

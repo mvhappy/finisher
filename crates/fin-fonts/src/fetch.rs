@@ -356,6 +356,7 @@ impl Inner {
                 url: &src.url,
                 sha256: &file.sha256,
                 size: file.size,
+                cancel: None,
             };
             let _slot = self.slot(&file.sha256, file.size);
             let part = download(&self.http, &target, self.cache.dir(), &mut progress)?;
@@ -373,6 +374,7 @@ impl Inner {
             url: &src.url,
             sha256: asha,
             size: asize,
+            cancel: None,
         };
         let zip = download(&self.http, &target, self.cache.dir(), &mut progress)?;
         let result = archive::extract(&self.cache, &zip, &m.member, &file.sha256, file.size);

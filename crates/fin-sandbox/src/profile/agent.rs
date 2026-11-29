@@ -92,6 +92,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     }
     paths("toolchains", &i.toolchains)?;
     paths("secretFiles", &i.secret_files)?;
+    paths("cliTmp", &i.cli_tmp)?;
     paths("libraryRoots", &i.library_roots)?;
 
     let workspaces = under(&i.project_dir, "workspace");
@@ -126,6 +127,26 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     let own = harness_reads(os, i.harness);
     not_under("harness toolchains", &own, &deny)?;
     not_under("libraryRoots", &i.library_roots, &deny)?;
+    // The CLI temporary directory lies outside every denied path (#189): never a hole in one. Its
+    // shape is `<base>/fin-cli-<hash>/<sessionId>`, and it holds no denied path nor the home.
+    not_under("cliTmp", &i.cli_tmp, &deny)?;
+    if let Some(t) = &i.cli_tmp {
+        let named = t.file_name().is_some_and(|n| n == i.session_id.as_str());
+        let parent = t
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("fin-cli-"));
+        if !named || !parent {
+            return Err(PolicyError::input(
+                "cliTmp",
+                "not `<base>/fin-cli-<hash>/<sessionId>`",
+            ));
+        }
+        let mut over = deny.clone();
+        over.push(i.home.clone());
+        not_over("cliTmp", [t], &over)?;
+    }
 
     let mut read: Vec<PathBuf> = i.toolchains.clone();
     read.extend(own);
@@ -133,6 +154,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     read.extend(i.library_roots.iter().cloned());
     read.extend(SESSION_READ.iter().map(|f| under(&i.session_dir, f)));
     read.extend(i.cli_home.iter().cloned());
+    read.extend(i.cli_tmp.iter().cloned());
 
     let mut write = vec![
         i.workspace_dir.clone(),
@@ -143,6 +165,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         write.extend(i.shared_dir.iter().cloned());
     }
     write.extend(i.cli_home.iter().cloned());
+    write.extend(i.cli_tmp.iter().cloned());
 
     let mut protect: Vec<PathBuf> = PROJECT_STATE
         .iter()
@@ -277,6 +300,7 @@ mod tests {
             session_dir: data.join("agents").join("s1"),
             cli_home: vec![],
             secret_files: vec![],
+            cli_tmp: None,
             toolchains: vec![],
             server_data: data,
             home: root.join("home"),
