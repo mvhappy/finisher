@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_uk_21370412",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Хочу","startMs":720,"endMs":1090},
+    {"text":"також,","startMs":1090,"endMs":1560},
+    {"text":"щоб","startMs":1790,"endMs":2110},
+    {"text":"кожен","startMs":2170,"endMs":2490},
+    {"text":"з","startMs":2490,"endMs":2570},
+    {"text":"нас,","startMs":2570,"endMs":2860},
+    {"text":"присутніх,","startMs":3090,"endMs":3800},
+    {"text":"розумів,","startMs":3920,"endMs":4470},
+    {"text":"як","startMs":4630,"endMs":4840},
+    {"text":"дивляться","startMs":4840,"endMs":5250},
+    {"text":"на","startMs":5250,"endMs":5340},
+    {"text":"нас","startMs":5340,"endMs":5620},
+    {"text":"люди.","startMs":5740,"endMs":6030}
+  ]
+}

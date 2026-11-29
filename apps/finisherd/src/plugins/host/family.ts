@@ -20,7 +20,7 @@ import { rightsHash } from "./rights.ts";
 import { scrubLogText } from "./log.ts";
 import { pluginAnswerError } from "./plugin-errors.ts";
 import { nodeRuntimeEnv } from "./node-runtime.ts";
-import { type InstalledOf, jobRow, resolveRuntime } from "./program.ts";
+import { type InstalledOf, jobRow, type LoopedOf, resolveRuntime } from "./program.ts";
 import { coldRootEnv, coldSpawnOf } from "./cold.ts";
 import { join } from "node:path";
 
@@ -47,6 +47,10 @@ export interface PluginFamilyDeps {
   /** Server data with links resolved (the grants are canonical, plan 7C Task 7). */
   readonly serverData: string;
   readonly installed: InstalledOf;
+  /** A project's or a library's crash loops (8J Task 1): its jobs there are refused. */
+  readonly looped?: LoopedOf;
+  /** Told each job's warm key as the pool computes it: the stop of a scope's loop goes by it. */
+  readonly onJobKey?: (key: string, job: Parameters<typeof pluginWarmKey>[0]) => void;
   readonly rootSessionOf?: RootSessionOf;
   /** The classes' policy generations (`storedGenerations` in the server; all 0 when omitted). */
   readonly generations?: AuthorityGenerations;
@@ -115,7 +119,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
   const cold = warmKey === undefined ? coldSpawnOf(job) : undefined;
   const jobDir = join(deps.serverData, "jobs", job.id);
   const coldFs = cold === undefined ? undefined : { read: [join(jobDir, "in"), ...Object.values(cold.roots)], write: [join(jobDir, "out")] };
-  const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data, coldFs);
+  const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.looped === undefined ? {} : { looped: deps.looped }), ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data, coldFs);
   keyTmpReady(tmp);
   deps.onKey?.(key, warmKey === undefined ? { job: job.id, plugin: job.via?.plugin ?? "" } : undefined);
   const env: Record<string, string> = {
@@ -172,7 +176,11 @@ export function pluginFamily(deps: PluginFamilyDeps): FamilySpec {
     family: PLUGIN_FAMILY,
     profile: "plugin",
     program: (job, key) => pluginProgram({ ...deps, generations: gens }, job, key),
-    warmKey: (job) => pluginWarmKey(job, deps.rootSessionOf, gens),
+    warmKey: (job) => {
+      const key = pluginWarmKey(job, deps.rootSessionOf, gens);
+      deps.onJobKey?.(key, job);
+      return key;
+    },
     checkRights: (owner, rights) => {
       const cls = principalClass(owner, deps.rootSessionOf);
       if (rights.class !== cls) return finError("INVALID_REQUEST", "a plugin job's rights are for its owner's principal class", { field: "rights", class: rights.class });
@@ -183,7 +191,7 @@ export function pluginFamily(deps: PluginFamilyDeps): FamilySpec {
       return undefined;
     },
     usable: (job) => {
-      const found = jobRow(deps.installed, job);
+      const found = jobRow(deps.installed, job, deps.looped);
       return "error" in found ? found.error : undefined;
     },
     warm: PLUGIN_WARM,

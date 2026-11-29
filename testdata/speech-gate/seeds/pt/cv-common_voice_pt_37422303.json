@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_pt_37422303",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Ele","startMs":600,"endMs":840},
+    {"text":"anda","startMs":840,"endMs":1020},
+    {"text":"esquisito,","startMs":1020,"endMs":1720},
+    {"text":"se","startMs":1860,"endMs":2050},
+    {"text":"converteu","startMs":2050,"endMs":2510},
+    {"text":"ao","startMs":2510,"endMs":2630},
+    {"text":"islamismo","startMs":2630,"endMs":3440},
+    {"text":"e","startMs":3470,"endMs":3600},
+    {"text":"virou","startMs":3600,"endMs":3840},
+    {"text":"muçulmano","startMs":3840,"endMs":4470}
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "clip": "cv-common_voice_pt_25181181",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Não","startMs":900,"endMs":1110},
+    {"text":"pare","startMs":1110,"endMs":1440},
+    {"text":"de","startMs":1440,"endMs":1590},
+    {"text":"sonhar","startMs":1590,"endMs":2180},
+    {"text":"até","startMs":2280,"endMs":2560},
+    {"text":"que","startMs":2560,"endMs":2690},
+    {"text":"o","startMs":2690,"endMs":2730},
+    {"text":"seu","startMs":2730,"endMs":2950},
+    {"text":"sonho","startMs":2950,"endMs":3340},
+    {"text":"se","startMs":3340,"endMs":3470},
+    {"text":"realize.","startMs":3470,"endMs":4040}
+  ]
+}

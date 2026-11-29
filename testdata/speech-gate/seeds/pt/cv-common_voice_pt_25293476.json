@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_pt_25293476",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Em","startMs":830,"endMs":1020},
+    {"text":"julho,","startMs":1020,"endMs":1200},
+    {"text":"há","startMs":1590,"endMs":1690},
+    {"text":"sol","startMs":1690,"endMs":2050},
+    {"text":"bom","startMs":2050,"endMs":2280},
+    {"text":"na","startMs":2280,"endMs":2640},
+    {"text":"época.","startMs":2640,"endMs":2950}
+  ]
+}

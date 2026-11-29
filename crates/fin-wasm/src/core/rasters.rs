@@ -14,8 +14,9 @@
 //!   yet, as there), at the raster ladder size of the layer's effective scale, never larger on
 //!   either axis than the raster the check drew. SVG rasters are per architecture (tiny-skia's
 //!   SIMD paths, 6D Decision 25).
-//! - **Captions** rasterise here once 6D Task 20 gives `fin-captions` its raster; until then
-//!   preview captions are `CAPTIONS_UNMEASURED`-skipped and reported.
+//! - **Captions** are drawn by the compositor itself, from the render worker's fonts and each
+//!   caption's request ([`crate::core::captions`], `fin-captions`' raster and cache, #860); a
+//!   caption without a layout is `CAPTIONS_UNMEASURED`-skipped and reported.
 
 use std::sync::Arc;
 

@@ -56,6 +56,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "bps",
         "branch",
         "branches",
+        "broke",
         "budget",
         "buffer",
         "bufferBytes",
@@ -130,6 +131,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "defect",
         "delta",
         "depth",
+        "derived",
         "detail",
         "detected",
         "devices",
@@ -588,5 +590,6 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "words",
         "workerCheckVersion",
         "wrapped",
+        "written",
     ],
 );

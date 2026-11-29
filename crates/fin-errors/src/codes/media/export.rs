@@ -14,19 +14,22 @@
 //! verification raise it with keys of their own that disagree in type (`cause` a code string in
 //! `proxy_audio.rs`, an error's details object in `render.rs` and `render_verify.rs`; `video` and
 //! `audio` booleans for `tracks`, strings or null for `editList`; `got`/`want` any JSON).
-//! Its `reason: level` (6E Task 33, the judge's ruling of 2026-11-28: an export never signals a
-//! level its stream violates) is raised by VideoToolbox's session for a level it cannot signal
-//! (`level`: the level, or null) and by the export's mux for any H.264 export whose measured
-//! stream breaks the level its record signals (`fin_codecs::fit::Measure`, at the access unit
-//! that breaks it: the export stops there): `level` the level signalled, `fits` the smallest
-//! level that admits the stream up to there (null past 6.2), `limit` `hrd` (its reference
-//! decoder) or `minCr` (an access unit past its compression ratio), `accessUnit` where,
-//! `worstSecondBits` its worst second up to there, `measuredAccessUnits` how many access units
-//! were measured (the message says "measured up to access unit N"); the fix offers `av1-web`. A record the check cannot hold
-//! the stream to fails before a sample with no `fits`: `limit` `fields` (its SPS may code
-//! fields) or `record` (too short, no SPS it can read, or a level Table A-1 lacks; `level` null
-//! when the record names none). Failing is the interim until the owner decides whether such a
-//! stream is re-signalled at `fits` instead.
+//! Its `reason: level` (6E Tasks 33 and 35; owner decision 2026-11-28: an export signals the
+//! smallest H.264 level its stream fits) is raised by VideoToolbox's session for a level it
+//! cannot signal (`level`: the level, or null) and by the export's mux for any H.264 export
+//! whose measured stream (`fin_codecs::fit::Measure`) fits no level up to 5.1 (or up to its
+//! record's own level, when that is higher), at the access unit where the last one broke: the
+//! export stops there and writes no file. `level` is the level its record signalled, `fits`
+//! null, `ceiling` the highest level tried, `limit` `hrd` (that level's reference decoder) or
+//! `minCr` (an access unit past its compression ratio), `accessUnit` where, `worstSecondBits`
+//! its worst second up to there, `measuredAccessUnits` how many access units were measured (the
+//! message says "measured up to access unit N"); the fix offers `av1-web`. A record the check
+//! cannot hold the stream to fails before a sample with no `fits`: `limit` `fields` (its SPS may
+//! code fields) or `record` (too short, no SPS it can read, or a level Table A-1 lacks; `level`
+//! null when the record names none); a stream whose level cannot be written fails at the end
+//! with `limit: record` and `unpatchable` (`lengths`, `sps`, `level`, `record`). A stream above
+//! its template's level is written at the level it fits with the warning `LEVEL_RAISED`
+//! (`export_warnings.rs`).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -500,82 +503,4 @@ pub struct ExportTemplateUnsupported {
 
 impl Details for ExportTemplateUnsupported {
     const CODE: &'static str = "EXPORT_TEMPLATE_UNSUPPORTED";
-}
-
-/// Where the timeline's picture sits inside the template's frame (pixels).
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExportViewport {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// `EXPORT_ASPECT_FIT` (a warning, `fit::aspect_fit_warning`): the `timeline` (`[w, h]`) is
-/// fitted into the `template`'s `frame` at `viewport`, on black bars.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExportAspectFit {
-    pub timeline: [u32; 2],
-    pub frame: [u32; 2],
-    pub template: String,
-    pub viewport: ExportViewport,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub job: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asset: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fix: Option<String>,
-}
-
-impl Details for ExportAspectFit {
-    const CODE: &'static str = "EXPORT_ASPECT_FIT";
-}
-
-/// `EXPORT_QUALITY_LOW` (a warning, `render_verify.rs`): `what: video`, a sampled `frame`
-/// decoding below T5 (`psnr` in dB, absent or `null` for identical planes; `ssim`), or `what:
-/// loudness`, the exported audio `lu` LU from the mix.
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ExportQualityLow {
-    pub what: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frame: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub psnr: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssim: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lu: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub job: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asset: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fix: Option<String>,
-}
-
-impl Details for ExportQualityLow {
-    const CODE: &'static str = "EXPORT_QUALITY_LOW";
-}
-
-/// `LOUDNESS_TARGET_UNREACHABLE` (a warning, fin-audio `normalise`): the `target` LUFS cannot
-/// be reached from the `measured` loudness (`null`: silent).
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct LoudnessTargetUnreachable {
-    #[serde(default)]
-    pub measured: Option<f64>,
-    pub target: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub job: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asset: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fix: Option<String>,
-}
-
-impl Details for LoudnessTargetUnreachable {
-    const CODE: &'static str = "LOUDNESS_TARGET_UNREACHABLE";
 }
