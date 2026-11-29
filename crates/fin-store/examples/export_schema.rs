@@ -34,6 +34,8 @@
 //! `DirDone`, `ScanBatch`, `KnownDir`, `VolumeIdentity`, `RootState`, `Placeholder`, the
 //! `library` family's params, results and calls; sub-project 5D), and fin-core's analysis
 //! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C), and the pending queue's wire shapes of `fin-wasm` (`PendingEvent`, `PendingRow`, `PendingSendForm`, `PendingProposed`; arch D50, #321).
+//! The root also carries the kernel key table of `fin-plugin-api`'s `customise` as `x-customise`
+//! (8I Task 1), which the `customise-keys` mirror emitter reads.
 //! `@finisher/core-types` is generated from it (`packages/core-types/scripts/generate.mjs`).
 //! Here, not in `fin-core`, because `fin-core` cannot depend on the crates above it.
 
@@ -157,6 +159,11 @@ fn main() {
         fin_registry::schema::register_schemas(g);
         fin_sandbox::register_schemas(g);
     });
+    let mut schema = schema;
+    // 8I Task 1: the kernel key table and the alias kinds as data, beside `x-schemaVersion`;
+    // `scripts/registries/customise-keys.mjs` mirrors it into the contracts and the docs.
+    schema["x-customise"] =
+        serde_json::to_value(fin_plugin_api::customise::export()).expect("the table serializes");
     println!(
         "{}",
         serde_json::to_string_pretty(&schema).expect("schema serializes")

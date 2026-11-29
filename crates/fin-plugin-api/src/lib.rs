@@ -3,7 +3,8 @@
 //! diffs, licence classes, the contribution kinds this host consumes, the Rust validation of a
 //! manifest against the files of its package, the plugin protocol's types ([`protocol`]) and
 //! the command argument schema subset ([`schema_subset`], from the leaf crate
-//! `fin-schema-subset`).
+//! `fin-schema-subset`), and the customisation model's kernel key table and alias kinds
+//! ([`customise`], 8I plan Task 1).
 //!
 //! No I/O, clock, environment or randomness: package files come in through
 //! [`validate::PackageFiles`], and the checks of contributed content (font catalogs, caption
@@ -17,6 +18,7 @@ pub mod canonical;
 pub mod command_history;
 pub mod content_ref;
 pub mod contribution;
+pub mod customise;
 pub mod effect_kinds;
 pub mod features;
 pub mod handbook;
@@ -36,6 +38,7 @@ pub mod validate;
 pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval};
 pub use canonical::{CanonicalError, canonical_json, canonical_sha256};
 pub use contribution::{ContributionKind, HOST_API, consumable, host_api};
+pub use customise::{AliasKind, KERNEL_KEYS, KernelKey};
 pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;
 pub use licence::{LicenceClass, classify};

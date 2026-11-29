@@ -206,6 +206,30 @@ export type TurnPurpose = "compaction";
  */
 export type StopReason = "endTurn" | "toolUse" | "maxTokens" | "stopSequence" | "refusal" | "other";
 /**
+ * The kinds of named definitions an alias may point at (`names.<kind>.<short>`, §4.3). Each
+ * carries the flags of its kind: aliases of kinds that steer an agent, cost money or authorise
+ * (roles, prompts, skills, rubrics, QA profiles, keymaps, providers, profiles) are guarded and
+ * never project-settable; the presentation kinds are project-settable.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AliasKind".
+ */
+export type AliasKind =
+  | "captionStyle"
+  | "formatTemplate"
+  | "exportPreset"
+  | "editPreset"
+  | "theme"
+  | "layout"
+  | "role"
+  | "prompt"
+  | "skill"
+  | "rubric"
+  | "qaProfile"
+  | "keymap"
+  | "provider"
+  | "profile";
+/**
  * Horizontal alignment of each line inside the layout box.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1892,6 +1916,53 @@ export type ContributionKind =
  * via the `definition` "ProjectId".
  */
 export type ProjectId = string;
+/**
+ * The three kinds of precedence (§4.3). A kernel key is a value; named definitions and
+ * authority are not keys, but the class is part of every customisable thing's schema.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PrecedenceClass".
+ */
+export type PrecedenceClass = "V" | "N" | "A";
+/**
+ * A key's default in the `kernel` layer.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KeyDefault".
+ */
+export type KeyDefault = null | string | string[];
+/**
+ * A parameter of a key name: the row stands for one key per value of it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KeyParam".
+ */
+export type KeyParam = "capability";
+/**
+ * What a key's value is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KeyValueType".
+ */
+export type KeyValueType =
+  | {
+      of: AliasKind;
+      shape: "ref";
+    }
+  | {
+      of: AliasKind;
+      shape: "refList";
+    }
+  | {
+      shape: "provider";
+    };
+/**
+ * A generation modality (sub-project 8 spec §9.1's `providers[].modalities`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Modality".
+ */
+export type Modality = "image" | "video" | "voice" | "music" | "sfx" | "dubbing";
 /**
  * A spec's default, as its value would be written (`null`: none, the value is per entity or
  * the parameter is optional).
@@ -3978,6 +4049,18 @@ export interface AgentTurn {
   upstream?: Name;
   upstreamHash?: Hashed;
   weights: StoredName;
+}
+/**
+ * One alias kind as the TypeScript mirror and the reference page list it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "AliasKindRow".
+ */
+export interface AliasKindRow {
+  agentVisible: boolean;
+  guarded: boolean;
+  kind: AliasKind;
+  projectSettable: boolean;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -7497,6 +7580,17 @@ export interface CallLimits {
  */
 export interface CapabilitiesParams {}
 /**
+ * One entry of the closed capability list: its spec spelling and the pattern [`Capability::parse`]
+ * accepts, for the TypeScript mirror.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CapabilityPattern".
+ */
+export interface CapabilityPattern {
+  pattern: string;
+  regex: string;
+}
+/**
  * What a caption is painted with: the text colour, the optional stroke, background box and
  * highlight (the spoken word's colour), and the layout's top-left in frame px.
  *
@@ -8249,6 +8343,53 @@ export interface Ctx {
   branch?: BranchId;
   project?: ProjectId;
   txId?: IdRef;
+}
+/**
+ * Everything the TypeScript mirror and the reference page are generated from.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CustomiseExport".
+ */
+export interface CustomiseExport {
+  aliasKinds: AliasKindRow[];
+  capabilities: CapabilityPattern[];
+  keyNamePattern: string;
+  keys: KernelKey[];
+  modalities: Modality[];
+  version: number;
+}
+/**
+ * One kernel key.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "KernelKey".
+ */
+export interface KernelKey {
+  /**
+   * Whether a non-human caller of `customise.get` sees it (§4.8).
+   */
+  agentVisible: boolean;
+  class: PrecedenceClass;
+  /**
+   * The batch that reads it.
+   */
+  consumer: string;
+  default: KeyDefault;
+  /**
+   * Whether it is guarded (§4.3): never project-settable, watched for edits outside
+   * `customise.set` (§4.2) and pinned where §4.7 says.
+   */
+  guarded: boolean;
+  /**
+   * Its name; a parameterised row ends with its parameter's placeholder (`.<capability>`).
+   */
+  name: string;
+  param?: KeyParam;
+  /**
+   * Whether a trusted project file may set it (§4.3).
+   */
+  projectSettable: boolean;
+  type: KeyValueType;
 }
 /**
  * The backend that decoded the original, and its class.
