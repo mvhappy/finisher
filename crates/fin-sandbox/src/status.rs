@@ -148,11 +148,21 @@ pub struct LauncherProbe {
 ///   `pnpm sandbox:suite`: agent 55 denied / 0 uncontrolled / 11 allowed / 25 skipped
 ///   (Linux-only) / 0 failed. Codex's own Seatbelt cannot nest in the profile, so its probe
 ///   answers `unavailable` there (AM-8's fallback), keyed by the sandbox mode.
+/// - `worker` on macOS (2026-11-29, #189; owner option (b), #833 c13867), once VideoToolbox's and
+///   AudioToolbox's services, a helper's files, per-job grants for warm workers and Metal's
+///   shader caches (`com.apple.bsd.dirhelper`, read-write on the user's `com.apple.metal`,
+///   `com.apple.metalfe` and `com.apple.gpuarchiver`, media workers only) were in: on macOS 27
+///   (Apple M4, `FIN_REQUIRE_SANDBOX=1`, load ~4-5) finisherd's job, media, warm, helper and
+///   sandbox tests (90 files, 1,241 passed) and the e2e look, proxy, render, preview, listen,
+///   layers, reel and sandbox scenarios pass with it; a confined cold two-frame `media.look` is
+///   p50/p95 103/149 ms against 88/169 ms unconfined. Residual (spec 7 §25.4): a confined media
+///   worker can write the user's shared Metal shader caches.
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),
     (Profile::Plugin, Os::Windows),
     (Profile::Worker, Os::Linux),
+    (Profile::Worker, Os::Macos),
     (Profile::Hook, Os::Linux),
     (Profile::Hook, Os::Macos),
     (Profile::Agent, Os::Linux),
