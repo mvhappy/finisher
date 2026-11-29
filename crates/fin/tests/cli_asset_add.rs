@@ -126,9 +126,12 @@ fn limits_before_probe() {
         );
         assert_error(&online, 3, "ASSET_TOO_LARGE");
         let details = &online.json["error"]["details"];
+        // fin reports the resolved path: on Windows a temp dir under an 8.3 name
+        // (`C:\Users\RUNNER~1`) comes back long (#228).
+        let resolved = dunce::canonicalize(file).unwrap().display().to_string();
         assert_eq!(
             *details,
-            json!({ "path": file.display().to_string(), "size": max + 1, "max": max, "kind": kind })
+            json!({ "path": resolved, "size": max + 1, "max": max, "kind": kind })
         );
         // Offline (no server to ask): the same answer from fin's own pre-check.
         let off = offline(
