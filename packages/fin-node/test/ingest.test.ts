@@ -64,8 +64,9 @@ test("refusals cut the chunk back and one call runs at a time", async () => {
   await w.push(bytes.subarray(0, 1000));
   await w.abort();
   expect(statSync(data()).size).toBe(0);
-  const elf = Buffer.alloc(4096, 0x41);
-  elf.write("7f454c46", "hex");
+  // A real ELF head: its magic and class bytes, then NULs (all text would sniff as a LUT).
+  const elf = Buffer.alloc(4096, 0);
+  elf.write("7f454c46020101", "hex");
   const e = await ingestWrite(id, 0, 4096, hashOf(elf));
   await expect(e.push(elf)).rejects.toMatchObject({ code: "ASSET_TYPE_UNSUPPORTED" });
   expect(statSync(data()).size).toBe(0);
