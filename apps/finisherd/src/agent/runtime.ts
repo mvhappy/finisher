@@ -52,6 +52,7 @@ import { conversationOps, type RollbackResult, type Rollbacks } from "./rollback
 import { sweepDone, sweepScopeMarkers } from "./scope-marker.ts";
 import { sessionWarnings } from "./warnings.ts";
 import { SessionBindings } from "./session-bindings.ts";
+import { openRequest } from "./session-start-plan.ts";
 
 export type { RuntimeDeps } from "./runtime-engine.ts";
 export type { BudgetRaise } from "./runtime-util.ts";
@@ -249,8 +250,6 @@ export class Runtime extends RuntimeEngine {
       const pre = parent === undefined && req.prompt !== undefined ? await this.deps.hooks?.startPrompt(req.projectId, by, req.prompt) : undefined;
       // A critic on a branch under review works on a child branch of it (7B Decision 26, `review-link.ts`).
       const under = child === undefined && plan.role === CRITIC_ROLE && req.base !== undefined ? await exitOf(this.core.reviewLink.criticUnder(req.projectId, req.base)) : undefined;
-      // An eval session's child is an eval session, of its tag when it has one (Decision 12; spec 7 §14 as built).
-      const tag = req.eval ?? parent?.eval;
       const link = this.core.reviewLink;
       const ops = registryBranchOps(this.deps.registry, meta, {
         archived: (p, b) => link.archived(p, b, principalRef(by)),
@@ -259,29 +258,7 @@ export class Runtime extends RuntimeEngine {
         reviewedHead: (p, b) => link.reviewedHead(p, b),
       });
       const opened = await exitOf(
-        openSession(
-          { creds: this.core.credentials, store: this.store, ops, ids: this.ids, bindings: this.bindings },
-          {
-            projectId: req.projectId,
-            harness: plan.harness,
-            provider: plan.provider,
-            model: plan.model,
-            weights: plan.weights,
-            role: plan.role,
-            mode: plan.mode,
-            budget: carved?.budget ?? plan.budget,
-            ...(carved === undefined ? {} : { carve: carved.carve }),
-            createdBy: { principal: { kind: by.kind, id: by.id } },
-            ...(child === undefined ? {} : child),
-            ...(req.base === undefined || child !== undefined ? {} : { base: req.base }),
-            ...(under === undefined ? {} : { under }),
-            ...(req.title === undefined ? {} : { title: req.title }),
-            ...(trigger === undefined ? {} : { trigger }),
-            ...(tag === undefined && parent?.trigger !== "eval" ? {} : { trigger: "eval" as const, ...(tag === undefined ? {} : { eval: { runId: tag.runId, taskId: tag.taskId, variant: tag.variant } }) }),
-            ...(plan.tools === undefined ? {} : { tools: plan.tools }),
-          },
-          by,
-        ),
+        openSession({ creds: this.core.credentials, store: this.store, ops, ids: this.ids, bindings: this.bindings }, openRequest({ req, plan, by, parent, child, carved, under, trigger }), by),
       ).catch(async (e: unknown) => {
         // A failed open ended what it recorded: its journal phases are owed all the same.
         await this.drain();
