@@ -16,21 +16,23 @@ use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
 
-/// A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's
-/// catalog by entry id (8A Decision 22).
+/// A font catalog: a JSON file (`fin_fonts::FontCatalog`) in the package whose entries join the
+/// server's font catalog by entry id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FontCatalogContribution {
+    /// The package path of the catalog file.
     pub file: String,
 }
 
-/// A caption style (`fin_core::CaptionStyle` JSON) that `fin style add --from
-/// @pub/pack:<name>` copies into a project.
+/// A caption style: a JSON file (`fin_core::CaptionStyle`) in the package that
+/// `fin style add --from @pub/pack:<name>` copies into a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CaptionStyleContribution {
     /// `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
     pub name: String,
+    /// The package path of the style file.
     pub file: String,
     /// A message key in the `en` catalogue for the style's display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,8 +62,8 @@ pub struct CommandAlias {
     pub state: CommandAliasState,
 }
 
-/// A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a
-/// `plugin.command` job.
+/// A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
+/// arguments checked against its `args` schema, and may return a transaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommandContribution {
@@ -83,8 +85,8 @@ pub struct CommandContribution {
     pub aliases: Vec<CommandAlias>,
 }
 
-/// A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
-/// hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
+/// A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its
+/// `event` fires. `onTimeout` needs the host feature `field:hooks[].onTimeout`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookContribution {
@@ -102,6 +104,14 @@ pub struct HookContribution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_timeout: Option<HookOnTimeout>,
 }
+
+/// A format template: the package path of a JSON template file, exactly as the host's own
+/// templates are (`fin_media::export::template`), named by its own `name`.
+// `Contributes` keeps the entries as plain strings; this type exists so the entry has a doc
+// comment for the handbook (`crate::handbook`), and its schema is the string's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct FormatTemplateContribution(pub String);
 
 /// The typed contributions, plus the names of keys this crate does not type.
 #[derive(Debug, Clone, Default, PartialEq)]

@@ -16,7 +16,7 @@ pub use analyzers::{
 };
 pub use contributes::{
     CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
-    FontCatalogContribution, HookContribution, MAX_COMMAND_ALIASES,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES,
 };
 pub use id::{DEV_PUBLISHER, IdError, PluginId, RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS};
 pub use runtime::{Platform, Runtime};

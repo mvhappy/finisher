@@ -106,6 +106,15 @@ export const ROWS = [
     outputs: [{ path: "crates/fin-errors/tests/data/classes.txt", ledger: true }],
   },
   {
+    // P0 Task 6 (fc §2.4 gate 4): the handbook page's rows, read from `HOST_FEATURES`; the drift
+    // gate is `scripts/check-handbook.mjs`.
+    stage: 2,
+    name: "plugin handbook",
+    input: "crates/fin-plugin-api/examples/export_handbook.rs",
+    run: ["cargo", "run", "--locked", "-q", "-p", "fin-plugin-api", "--example", "export_handbook"],
+    outputs: ["docs/plugins/host-features.md"],
+  },
+  {
     // D54 (2026-11-23-arch-fin-commands.md): `fin schema --registry` and its sibling exports.
     stage: 2,
     name: "command registry",

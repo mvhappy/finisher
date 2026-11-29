@@ -4276,7 +4276,9 @@ export interface ModelPath {
   sha256: string;
 }
 /**
- * One analyzer.
+ * An analyzer: code a plugin runs in a cold `analyze` job over a media or project input to make
+ * one artifact (a built-in kind such as a transcript, or a kind the pack defines), with its
+ * parameters, resources and the models it needs declared up front.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AnalyzerContribution".
@@ -7637,13 +7639,16 @@ export interface WordPlan {
   text: string;
 }
 /**
- * A caption style (`fin_core::CaptionStyle` JSON) that `fin style add --from
- * @pub/pack:<name>` copies into a project.
+ * A caption style: a JSON file (`fin_core::CaptionStyle`) in the package that
+ * `fin style add --from @pub/pack:<name>` copies into a project.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CaptionStyleContribution".
  */
 export interface CaptionStyleContribution {
+  /**
+   * The package path of the style file.
+   */
   file: string;
   /**
    * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
@@ -7862,8 +7867,8 @@ export interface CommandAlias {
   state: CommandAliasState;
 }
 /**
- * A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a
- * `plugin.command` job.
+ * A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
+ * arguments checked against its `args` schema, and may return a transaction.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CommandContribution".
@@ -8126,18 +8131,21 @@ export interface Contributes {
   hooks?: HookContribution[];
 }
 /**
- * A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's
- * catalog by entry id (8A Decision 22).
+ * A font catalog: a JSON file (`fin_fonts::FontCatalog`) in the package whose entries join the
+ * server's font catalog by entry id.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "FontCatalogContribution".
  */
 export interface FontCatalogContribution {
+  /**
+   * The package path of the catalog file.
+   */
   file: string;
 }
 /**
- * A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
- * hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
+ * A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its
+ * `event` fires. `onTimeout` needs the host feature `field:hooks[].onTimeout`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "HookContribution".
