@@ -51,7 +51,10 @@ export function zip(entries) {
   let offset = 0;
   for (const e of entries) {
     const data = Buffer.from(e.data ?? "");
-    const comp = deflateRawSync(data);
+    // `comp`: the entry's compressed bytes as given (e.g. corrupt ones), instead of `data` deflated.
+    const comp = e.comp ?? deflateRawSync(data);
+    // `size`: the uncompressed size the headers declare (a lie, for a deflate bomb), else the data's.
+    const size = e.size ?? data.length;
     const name = Buffer.from(e.name);
     const crc = crc32(data);
     const l = Buffer.alloc(30);
@@ -60,7 +63,7 @@ export function zip(entries) {
     l.writeUInt16LE(8, 8);
     l.writeUInt32LE(crc, 14);
     l.writeUInt32LE(comp.length, 18);
-    l.writeUInt32LE(data.length, 22);
+    l.writeUInt32LE(size, 22);
     l.writeUInt16LE(name.length, 26);
     locals.push(l, name, comp);
     const c = Buffer.alloc(46);
@@ -70,7 +73,7 @@ export function zip(entries) {
     c.writeUInt16LE(8, 10);
     c.writeUInt32LE(crc, 16);
     c.writeUInt32LE(comp.length, 20);
-    c.writeUInt32LE(data.length, 24);
+    c.writeUInt32LE(size, 24);
     c.writeUInt16LE(name.length, 28);
     c.writeUInt32LE(offset, 42);
     central.push(c, name);

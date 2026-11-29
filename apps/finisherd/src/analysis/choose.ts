@@ -23,6 +23,7 @@ import { analysisLanguage } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { fallback, shortName } from "../plugins/provenance.ts";
+import { rangeMatches } from "./model-choice.ts";
 
 /** An enabled analyzer as the host chooses and runs it. */
 export interface AnalyzerRow {
@@ -32,8 +33,10 @@ export interface AnalyzerRow {
   /** The permissions its plugin's owner approved for this version. */
   readonly grants: ReadonlyArray<Permission>;
   readonly contribution: AnalyzerContribution;
-  /** The manifest's models this analyzer names, in its order. */
+  /** The manifest's models this analyzer names, in its order; a run's, the subset it uses (`model-choice.ts`). */
   readonly models: ReadonlyArray<ModelRef>;
+  /** Every model the analyzer names, when `models` is a run's subset (8C Task 29). */
+  readonly allModels?: ReadonlyArray<ModelRef>;
 }
 
 /** The analyzers enabled for a project (`undefined`: a library file's, no project). */
@@ -62,7 +65,8 @@ export const qualifiedAnalyzer = (plugin: string, analyzer: string): string => `
 export function covers(row: AnalyzerRow, language: string | undefined): boolean {
   const listed = row.contribution.appliesTo.languages;
   if (listed === undefined) return true;
-  return language === undefined ? listed.length > 0 : listed.includes(language);
+  // Each listed tag a language range (RFC 4647 basic filtering, 8C Task 29 review): `pt` takes `pt-BR`.
+  return language === undefined ? listed.length > 0 : listed.some((r) => rangeMatches(r, language));
 }
 
 const byId = (a: AnalyzerRow, b: AnalyzerRow): number => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

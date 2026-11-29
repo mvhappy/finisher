@@ -18,11 +18,22 @@
 // (`<forge>/api/packages/<owner>/generic`): the `FIN_ORT_BACKUP` variable, else derived from
 // `GITEA_INSTANCE_URL` and the owner of this checkout's remote on that forge. No host is named
 // in the repository.
+//
+// Last (#228), with no forge needed (GitHub CI cannot reach it): the pin's `nuget` package,
+// NuGet's official `Microsoft.ML.OnnxRuntime`, a zip with the library at
+// `runtimes/<rid>/native/` under an unversioned name. Its own bytes are not pinned (nuget.org
+// may re-sign a package), so it is read only up to `maxBytes`, only from `https://api.nuget.org`
+// (a redirect elsewhere is refused), and refused whole if any entry names a path outside it.
+// Only the platform's library (the same `libSha256` and `libBytes` as the archive's) and the
+// notices (each pinned by SHA-256 and bytes) are inflated, none past its pinned size, and placed
+// under the archive's names, so the folder is the same. A platform the pin lists in
+// `nuget.refused` never uses it: NuGet's osx-arm64 dylib is the archive's size with another
+// SHA-256 (likely its code signature, #791), so darwin-arm64 keeps the archive or the backup.
 import { execFileSync } from "node:child_process";
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractTarGz, extractZip, fetchPinned, verifyFile } from "./archive.mjs";
+import { extractTarGz, extractZip, fetchBounded, fetchPinned, verifyFile } from "./archive.mjs";
 
 /** The four shipped platforms (plan Task 1: macOS arm64, Windows x64, Linux x64, Linux arm64). */
 export const PLATFORMS = ["darwin-arm64", "linux-arm64", "linux-x64", "win32-x64"];
@@ -107,11 +118,13 @@ export function sources(pin, e, backup) {
 }
 
 /** Places one platform's library and notices under `outDir/<platform>/`. Returns
- * `{dir, lib, sha256}`; any failure leaves no file of that platform behind. A source that
- * failed before a later one served the archive is reported through `warn`. */
+ * `{dir, lib, sha256}`; any failure leaves no file of that platform behind. Sources, in order:
+ * the cached archive, GitHub's, each backup, then NuGet's package; a source that failed before a
+ * later one served is reported through `warn`. */
 export async function place(pin, platform, { cacheDir, outDir, fetchFn = fetch, backup, warn = console.error }) {
   const e = pin.platforms?.[platform];
   if (!e) throw new Error(`third_party/onnxruntime.json has no ${platform} entry`);
+  const dir = join(outDir, platform);
   const archive = join(cacheDir, e.archive);
   if (existsSync(archive)) await verifyFile(archive, e.sha256, e.archive);
   else {
@@ -127,12 +140,18 @@ export async function place(pin, platform, { cacheDir, outDir, fetchFn = fetch, 
       }
     }
     if (!ok) {
-      if (!backup && pin.backups?.length) failed.push("no backup: set FIN_ORT_BACKUP (or GITEA_INSTANCE_URL with a remote on that forge)");
-      throw new Error(`${e.archive}: ${failed.join("; ")}`);
+      try {
+        await fromNuget(pin, platform, e, { cacheDir, dir, fetchFn });
+      } catch (err) {
+        if (!backup && pin.backups?.length) failed.push("no backup: set FIN_ORT_BACKUP (or GITEA_INSTANCE_URL with a remote on that forge)");
+        failed.push(err.message);
+        throw new Error(`${e.archive}: ${failed.join("; ")}`);
+      }
+      for (const f of failed) warn(`fetch-onnxruntime: ${e.archive}: ${f}; served by NuGet's package, same libSha256`);
+      return describe(pin, platform, e, dir);
     }
     for (const f of failed) warn(`fetch-onnxruntime: ${e.archive}: ${f}; served by a later source, same pin`);
   }
-  const dir = join(outDir, platform);
   rmSync(dir, { recursive: true, force: true });
   const want = new Map([[e.lib, { dest: join(dir, basename(e.lib)), sha256: e.libSha256 }]]);
   for (const [member, sha256] of Object.entries(e.notices ?? {})) want.set(member, { dest: join(dir, basename(member)), sha256 });
@@ -143,6 +162,42 @@ export async function place(pin, platform, { cacheDir, outDir, fetchFn = fetch, 
     rmSync(dir, { recursive: true, force: true });
     throw new Error(`${e.archive}: ${err.message}`);
   }
+  return describe(pin, platform, e, dir);
+}
+
+/** The hosts NuGet's package may be served from: nuget.org's flat container answers itself (no
+ * redirect, checked 2026-11-29), so a redirect anywhere else is refused. */
+const NUGET_HOSTS = ["api.nuget.org"];
+
+/** The library and notices from NuGet's package (#228) into `dir`, under the archive's names;
+ * anything that does not verify removes `dir` and the cached package. */
+async function fromNuget(pin, platform, e, { cacheDir, dir, fetchFn }) {
+  const n = pin.nuget;
+  if (!n) throw new Error("NuGet: the pin names no package");
+  if (n.refused?.[platform]) throw new Error(`NuGet: ${platform} is refused: ${n.refused[platform]}`);
+  const member = n.libs?.[platform];
+  if (!member) throw new Error(`NuGet: the pin names no ${platform} library`);
+  if (!(e.libBytes > 0)) throw new Error(`NuGet: ${platform} has no pinned libBytes`);
+  const pkg = join(cacheDir, basename(n.file));
+  rmSync(dir, { recursive: true, force: true });
+  try {
+    await fetchBounded(n.url, pkg, { fetchFn, label: shown(n.url), maxBytes: n.maxBytes, hosts: NUGET_HOSTS });
+    // Every member is inflated no further than its pinned bytes, then checked by its SHA-256.
+    const want = new Map([[member, { dest: join(dir, basename(e.lib)), sha256: e.libSha256, bytes: e.libBytes }]]);
+    for (const [name, pinned] of Object.entries(n.notices ?? {})) {
+      if (!(pinned?.bytes > 0)) throw new Error(`${name}: no pinned bytes`);
+      want.set(name, { dest: join(dir, basename(name)), sha256: pinned.sha256, bytes: pinned.bytes });
+    }
+    extractZip(pkg, want, { refuseUnsafe: true });
+  } catch (err) {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(pkg, { force: true });
+    throw new Error(`NuGet ${n.file}: ${err.message.replaceAll(pkg, n.file)}`);
+  }
+}
+
+/** Writes `onnxruntime.json` into `dir` and returns what `place` returns. */
+function describe(pin, platform, e, dir) {
   const meta = { version: pin.version, apiVersion: pin.apiVersion, platform, lib: basename(e.lib), sha256: e.libSha256 };
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "onnxruntime.json"), JSON.stringify(meta, null, 2) + "\n");

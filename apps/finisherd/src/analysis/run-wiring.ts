@@ -92,6 +92,9 @@ export function analysisRunsOf(s: RunSources): RunHandlers {
         if (rows[0] !== undefined) m.register(plugin, rows[0].plugin.source, [...refs.values()]);
         return m.need(plugin, ids, opts);
       }),
+    // The choice (8C Task 29): a person's, in control.db; nothing is chosen without a store.
+    chosen: (plugin: string, sha256: string) => s.models()?.isChosen(plugin, sha256) === true,
+    ready: (sha256: string) => s.models()?.isReady(sha256) === true,
   };
   // The session's mode as this server records it (owner, 2026-11-27: a plan session never downloads a model).
   const planSession = (p: Principal) => isAgentSession(p) && s.sessionOf(p)?.mode === "plan";

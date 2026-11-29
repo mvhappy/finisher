@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
-import { extractTarGz, extractZip, fetchPinned, scanTarGz } from "./archive.mjs";
+import { extractTarGz, extractZip, fetchBounded, fetchPinned, scanTarGz } from "./archive.mjs";
 import { sha, tarGz, zip } from "./archive-fixture.mjs";
 import { fixtureRoot, NO_LINKS } from "./gate-helpers.mjs";
 
@@ -124,4 +124,50 @@ test("an oversized member is refused while it unpacks: tar.gz stops reading past
   writeFileSync(zfile, zip([{ name: "w/exact.bin", data: exact }]));
   extractZip(zfile, { "w/exact.bin": { dest: join(dir, "exact.bin"), bytes: 4096, sha256: sha(exact) } });
   assert.deepEqual(readFileSync(join(dir, "exact.bin")), exact);
+});
+
+test("fetchBounded lands a body up to its cap and refuses a longer one at the cap, leaving no .part", async () => {
+  const dest = join(fixtureRoot({}), "a.bin");
+  let pulled = 0;
+  const endless = async () => new Response(new ReadableStream({ pull(c) { pulled++; c.enqueue(body); if (pulled > 50) c.close(); } }));
+  await assert.rejects(fetchBounded("https://x/a", dest, { fetchFn: endless, maxBytes: 2500 }), /more than the allowed 2500 bytes/);
+  assert.ok(pulled < 50, `stopped reading at the cap (${pulled} chunks)`);
+  assert.equal(existsSync(`${dest}.part`), false);
+  assert.equal(existsSync(dest), false);
+  await fetchBounded("https://x/a", dest, { fetchFn: respond([body, body]), maxBytes: 2500 });
+  assert.equal(readFileSync(dest).length, 2000);
+  await assert.rejects(fetchBounded("https://x/a", join(fixtureRoot({}), "b.bin"), { fetchFn: respond([body]) }), /no size cap/);
+});
+
+test("extractZip with refuseUnsafe refuses an archive naming any path outside it, listed or not; unlisted entries are never inflated", () => {
+  const dir = fixtureRoot({});
+  const zfile = join(dir, "a.zip");
+  const want = () => ({ "r/lib.so": { dest: join(dir, "out", "lib.so"), sha256: sha("lib") } });
+  for (const bad of ["../evil", "r/../../evil", "/etc/evil", "C:/evil", "r\\..\\..\\evil"]) {
+    writeFileSync(zfile, zip([{ name: "r/lib.so", data: "lib" }, { name: bad, data: "evil" }]));
+    assert.throws(() => extractZip(zfile, want(), { refuseUnsafe: true }), /unsafe entry name/, bad);
+    assert.equal(existsSync(join(dir, "out", "lib.so")), false, bad);
+  }
+  // Without the option an unlisted traversal name is skipped, as before.
+  extractZip(zfile, want());
+  // An unlisted entry with corrupt compressed data is never read.
+  writeFileSync(zfile, zip([{ name: "r/other.so", comp: Buffer.from("not deflate data") }, { name: "r/lib.so", data: "lib" }]));
+  const written = extractZip(zfile, want(), { refuseUnsafe: true });
+  assert.deepEqual(written.map((w) => w.member), ["r/lib.so"]);
+});
+
+test("a download redirected from https to http, or to a host off the allowed list, is refused with no .part", async () => {
+  const dest = join(fixtureRoot({}), "a.bin");
+  const ending = (url) => async () => {
+    const res = new Response(body);
+    Object.defineProperty(res, "url", { value: url });
+    return res;
+  };
+  await assert.rejects(fetchPinned("https://x/a", dest, sha(body), { fetchFn: ending("http://x/a"), bytes: body.length }), /redirected to http:\/\/x\/a/);
+  await assert.rejects(fetchBounded("https://x/a", dest, { fetchFn: ending("https://y/a"), maxBytes: 2000, hosts: ["x"] }), /redirected to https:\/\/y\/a/);
+  assert.equal(existsSync(`${dest}.part`), false);
+  assert.equal(existsSync(dest), false);
+  // Ending where it was asked, or on an allowed host, lands.
+  await fetchBounded("https://x/a", dest, { fetchFn: ending("https://x/b"), maxBytes: 2000, hosts: ["x"] });
+  assert.deepEqual(readFileSync(dest), body);
 });

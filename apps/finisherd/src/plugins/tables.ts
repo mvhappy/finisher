@@ -16,13 +16,15 @@ import { plugins0007 } from "../control/migrations/plugins/0007.ts";
 import { plugins0008 } from "../control/migrations/plugins/0008.ts";
 import { plugins0009 } from "../control/migrations/plugins/0009.ts";
 import { plugins0010 } from "../control/migrations/plugins/0010.ts";
+import { plugins0011 } from "../control/migrations/plugins/0011.ts";
 
 // `minReaderVersion: 10`: a server before 0009 (8J Task 1) would run a project's or a library's
 // crash-looped plugin again (it never reads `plugin_crash_loops`); one before 0010 (8J Task 2)
 // would update a plugin without reading or resetting `agentsUnasked`, so an update that widens
 // `net` or `secrets` would keep "agents may call this plugin unasked". Either refuses this
-// database (`CONTROL_DB_TOO_NEW`): fail closed.
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010], { formatVersion: 10, minReaderVersion: 10 });
+// database (`CONTROL_DB_TOO_NEW`): fail closed. 0011 (8C Task 29, `model_choices`) only adds a
+// table, which an older reader that passed that bar would leave alone.
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011], { formatVersion: 11, minReaderVersion: 10 });
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;

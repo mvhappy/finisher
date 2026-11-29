@@ -27675,7 +27675,7 @@
               "$ref": "#/$defs/AnalysisModelRef"
             },
             "outcome": {
-              "$ref": "#/$defs/FetchOutcome"
+              "$ref": "#/$defs/ModelFetchOutcome"
             },
             "resumed": {
               "description": "A file continued from an earlier attempt's `part.json`.",
@@ -27690,6 +27690,16 @@
             "micros"
           ],
           "type": "object"
+        },
+        "ModelFetchOutcome": {
+          "description": "How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking\nits choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).",
+          "enum": [
+            "ok",
+            "failed",
+            "cached",
+            "cancelled"
+          ],
+          "type": "string"
         },
         "Name": {
           "description": "A name from code or a static table (fin-core events::names); \"other\" for a value not in the table.",
@@ -58548,6 +58558,19 @@
               "minimum": 0,
               "type": "integer"
             },
+            "chosen": {
+              "default": false,
+              "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
+              "type": "boolean"
+            },
+            "chosenBy": {
+              "default": [],
+              "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "anyOf": [
                 {
@@ -58561,6 +58584,16 @@
             "id": {
               "type": "string"
             },
+            "languages": {
+              "description": "The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:\nevery language its analyzers cover.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "lastUsedAt": {
               "description": "When a job last used it (Unix ms).",
               "format": "int64",
@@ -58572,6 +58605,15 @@
             "licence": {
               "description": "The model's SPDX licence id.",
               "type": "string"
+            },
+            "partialBytes": {
+              "description": "The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when\nnone. `models.rm` deletes them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "plugins": {
               "description": "The enabled plugins whose manifests name it.",
@@ -58713,6 +58755,19 @@
               "minimum": 0,
               "type": "integer"
             },
+            "chosen": {
+              "default": false,
+              "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
+              "type": "boolean"
+            },
+            "chosenBy": {
+              "default": [],
+              "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "anyOf": [
                 {
@@ -58726,6 +58781,16 @@
             "id": {
               "type": "string"
             },
+            "languages": {
+              "description": "The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:\nevery language its analyzers cover.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "lastUsedAt": {
               "description": "When a job last used it (Unix ms).",
               "format": "int64",
@@ -58737,6 +58802,15 @@
             "licence": {
               "description": "The model's SPDX licence id.",
               "type": "string"
+            },
+            "partialBytes": {
+              "description": "The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when\nnone. `models.rm` deletes them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "plugins": {
               "description": "The enabled plugins whose manifests name it.",

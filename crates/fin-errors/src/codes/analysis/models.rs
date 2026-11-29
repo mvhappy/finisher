@@ -33,7 +33,9 @@ impl Details for ModelHashMismatch {
 
 /// `MODEL_DOWNLOAD_FAILED` (8C Decision 10): `model`'s download failed; `reason` is
 /// `fin-fetch`'s (`http404`, `network`, `privateAddress`, `origin`, `redirect`, `badRange`,
-/// `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …) or `io` (the model's directory).
+/// `tooLarge`, `proxy`, `proxyAuth`, `proxyConfig`, …), `io` (the model's directory) or
+/// `cancelled` (8C Task 29: its choice was taken back while it downloaded; what arrived is kept,
+/// so choosing it again resumes).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ModelDownloadFailed {
@@ -52,11 +54,19 @@ impl Details for ModelDownloadFailed {
 }
 
 /// `MODEL_MISSING` (8C Decision 11): the `models` an analysis needs that are not on this server
-/// while `analysis.models.autoFetch` is off, or a placed model whose directory is gone.
+/// while `analysis.models.autoFetch` is off, or a placed model whose directory is gone; or that no
+/// person chose on this server (8C Task 29, `models.choose`: the fix names the models picker).
+/// The analyze kind's `prepare` raises it too, so a job's relays may add `job`, `asset`, `fix`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ModelMissing {
     pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for ModelMissing {
@@ -107,4 +117,27 @@ pub struct ModelInUse {
 
 impl Details for ModelInUse {
     const CODE: &'static str = "MODEL_IN_USE";
+}
+
+/// `ANALYSIS_LANGUAGE_NOT_CHOSEN` (8C Task 29): an analysis that detected its language heard
+/// one whose models are not chosen on this server. The host tells it from the analyzer's
+/// answer (the model it lacked, `model`): `detected` is the languages that model serves outside
+/// the `available` ones (the languages whose models are all chosen and ready), so the speech is
+/// in one of them. Choose that language's models, or analyze in an available language.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AnalysisLanguageNotChosen {
+    pub detected: Vec<String>,
+    pub available: Vec<String>,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Details for AnalysisLanguageNotChosen {
+    const CODE: &'static str = "ANALYSIS_LANGUAGE_NOT_CHOSEN";
 }

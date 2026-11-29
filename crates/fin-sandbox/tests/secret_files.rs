@@ -28,6 +28,7 @@ fn input(harness: Harness) -> AgentInput {
         session_dir: p("/r/data/agents/s1"),
         cli_home: vec![],
         secret_files: vec![],
+        cli_tmp: None,
         toolchains: vec![p("/private/etc"), p("/h/.nvm")],
         server_data: p("/r/data"),
         home: p("/h"),
