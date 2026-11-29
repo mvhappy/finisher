@@ -1,0 +1,181 @@
+//! The job-directory anchor of a confined Windows worker (#870): inside an AppContainer, which
+//! may open no folder above its job directory, `JobDir::resolve` opens the job directory itself
+//! and every walk below it starts there, with the same refusals below it. The container is
+//! pretended (`hooks::pretend_contained`); the real one is `fin-workers`'
+//! `media_sandbox_windows`. `#[cfg(windows)]`: needs a Windows run.
+#![cfg(windows)]
+
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use fin_core::CoreError;
+use fin_shm::hooks::{last_walk_start, pretend_contained};
+use fin_shm::{JobDir, checked_open, create_output};
+
+const CAP: u64 = 1 << 20;
+
+fn tmp() -> (tempfile::TempDir, PathBuf) {
+    let t = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(t.path()).unwrap();
+    (t, root)
+}
+
+fn reason(e: &CoreError) -> &str {
+    assert_eq!(e.code, "SHM_REFUSED", "{e:?}");
+    e.details["reason"].as_str().unwrap()
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    File::create_new(path).unwrap().write_all(bytes).unwrap();
+}
+
+fn junction(at: &Path, to: &Path) {
+    let ok = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(at)
+        .arg(to)
+        .status()
+        .is_ok_and(|s| s.success());
+    assert!(ok, "mklink /J {} {}", at.display(), to.display());
+}
+
+/// `<root>/jobs/j1/{in/f, out/}`; answers the job directory.
+fn job(root: &Path) -> PathBuf {
+    let j = root.join("jobs").join("j1");
+    std::fs::create_dir_all(j.join("in")).unwrap();
+    std::fs::create_dir_all(j.join("out")).unwrap();
+    write(&j.join("in").join("f"), b"abc");
+    j
+}
+
+fn lower(p: &Path) -> String {
+    p.to_string_lossy().to_lowercase()
+}
+
+/// Resolves `dir` as a confined worker would.
+fn contained(dir: &Path) -> Result<JobDir, CoreError> {
+    pretend_contained(true);
+    let r = JobDir::resolve(dir);
+    pretend_contained(false);
+    r
+}
+
+#[test]
+fn a_contained_walk_starts_at_the_job_directory() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let dir = contained(&j).unwrap();
+    // The job directory's own final path: what `canonicalize` of its parent gives.
+    assert_eq!(lower(&dir.root), lower(&std::fs::canonicalize(&j).unwrap()));
+    let f = checked_open(&dir.input().join("f"), CAP).unwrap();
+    assert_eq!(f.metadata().unwrap().len(), 3);
+    assert_eq!(last_walk_start(), Some(lower(&dir.root)));
+    drop(create_output(&dir.output().join("o")).unwrap());
+    assert_eq!(last_walk_start(), Some(lower(&dir.root)));
+}
+
+#[test]
+fn an_unconfined_walk_still_starts_at_the_volume_root() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let dir = JobDir::resolve(&j).unwrap();
+    checked_open(&dir.input().join("f"), CAP).unwrap();
+    let start = last_walk_start().unwrap();
+    assert!(start.ends_with(":\\"), "{start}");
+}
+
+#[test]
+fn a_junction_as_the_job_directory_is_refused_before_anything_is_anchored() {
+    let (_t, root) = tmp();
+    let real = job(&root);
+    let j = root.join("jobs").join("j2");
+    junction(&j, &real);
+    assert_eq!(reason(&contained(&j).unwrap_err()), "link");
+}
+
+#[test]
+fn a_relative_or_dotted_job_directory_is_refused() {
+    let (_t, root) = tmp();
+    job(&root);
+    assert_eq!(
+        reason(&contained(Path::new(r"jobs\j1")).unwrap_err()),
+        "notAbsolute"
+    );
+    let mut dotted = root.as_os_str().to_owned();
+    dotted.push(r"\jobs\x\..\j1");
+    assert_eq!(
+        reason(&contained(Path::new(&dotted)).unwrap_err()),
+        "notAbsolute"
+    );
+}
+
+#[test]
+fn below_the_anchor_a_junction_and_a_hard_link_are_refused() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let dir = contained(&j).unwrap();
+    // A junction at a segment below the anchor.
+    let elsewhere = root.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    write(&elsewhere.join("g"), b"x");
+    junction(&dir.root.join("link"), &elsewhere);
+    let through = dir.root.join("link").join("g");
+    assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
+    assert_eq!(
+        reason(&create_output(&dir.root.join("link").join("new")).unwrap_err()),
+        "link"
+    );
+    assert!(!elsewhere.join("new").exists());
+    // A hard link to the input.
+    std::fs::hard_link(dir.input().join("f"), dir.output().join("f2")).unwrap();
+    assert_eq!(
+        reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
+        "hardLinked"
+    );
+}
+
+#[test]
+fn another_folder_put_in_the_anchors_place_is_refused() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let dir = contained(&j).unwrap();
+    // The same path, a new folder with the same contents: not the job's directory.
+    std::fs::rename(&j, root.join("jobs").join("old")).unwrap();
+    job(&root);
+    assert_eq!(
+        reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
+        "changed"
+    );
+}
+
+#[test]
+fn a_junction_put_in_the_anchors_place_is_refused() {
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let dir = contained(&j).unwrap();
+    let moved = root.join("jobs").join("moved");
+    std::fs::rename(&j, &moved).unwrap();
+    junction(&j, &moved);
+    assert_eq!(
+        reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
+        "link"
+    );
+}
+
+#[test]
+fn a_junction_put_above_the_anchor_is_refused() {
+    // The anchor reached through a link above it is the same folder (its id matches), at
+    // another final path: refused, never followed.
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let dir = contained(&j).unwrap();
+    let moved = root.join("jobs-moved");
+    std::fs::rename(root.join("jobs"), &moved).unwrap();
+    junction(&root.join("jobs"), &moved);
+    assert_eq!(
+        reason(&checked_open(&dir.input().join("f"), CAP).unwrap_err()),
+        "link"
+    );
+}

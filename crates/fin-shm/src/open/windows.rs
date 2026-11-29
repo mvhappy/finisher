@@ -10,8 +10,12 @@
 //! the file relative to the held folder's handle, verifies every handle it opens by its final
 //! path, never replaces, and checks the moved file's final path as a backstop.
 //!
+//! Inside an AppContainer the walk starts at the job directory instead of the volume root
+//! (`anchor.rs`, #870): the container may open none of server data's ancestors. Below the anchor
+//! every segment is checked as here, and the file's final path is still the whole walked one.
+//!
 //! The refusal tests for junctions and reparse points are `#[cfg(windows)]` and need a Windows
-//! run (`tests/refusals.rs`).
+//! run (`tests/refusals.rs`, `tests/anchor_windows.rs`).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -36,6 +40,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
 
+pub(crate) mod anchor;
 mod confined;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
 
@@ -170,10 +175,11 @@ fn join(base: &[u16], seg: &[u16]) -> Vec<u16> {
     v
 }
 
-/// Opens the volume root and every directory segment without following a reparse point and
-/// without `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The
-/// handles have attribute access only, which is not share-checked: they do not stop a rename;
-/// the caller's final-path check (`check_final_path`) catches a redirected open.
+/// Opens the volume root (or the deepest recorded job-directory anchor on the path, `anchor.rs`)
+/// and every directory segment below it without following a reparse point and without
+/// `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The handles
+/// have attribute access only, which is not share-checked: they do not stop a rename; the
+/// caller's final-path check (`check_final_path`) catches a redirected open.
 fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
     let (root, mut segments) = split(path)?;
     let name = segments
@@ -186,7 +192,15 @@ fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
         cur = join(&cur, s);
         dirs.push(cur.clone());
     }
-    for d in &dirs {
+    let mut below = &dirs[..];
+    if let Some((at, id)) = anchor::start(&dirs) {
+        crate::hooks::walk_started(&dirs[at]);
+        held.push(anchor::open(&dirs[at], id)?);
+        below = &dirs[at + 1..];
+    } else {
+        crate::hooks::walk_started(&dirs[0]);
+    }
+    for d in below {
         let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
         let h = create_file(
             d,
