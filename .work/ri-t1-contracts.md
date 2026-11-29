@@ -13,7 +13,7 @@ schemas and RULES, protocol constants, fin-errors `ingest` codes, scope `project
 - [ ] T5-T8 Batch B (#956-#959); T9-T11 Batch C (#960-#962); T12 Batch D (#963)
 
 ## Status
-- Task 1 implemented and committed; targeted checks green (see below). Awaiting review and `--task 952` land.
+- Task 1 implemented; full gates 60/60. Codex review running on worker2 (thread mcp:launch:90d059c8…).
 
 ## Next step
 - Coordinator: review; decide the open points in the report (device-only rule, stub handlers vs capabilities); land with `--task 952`.
@@ -22,4 +22,4 @@ schemas and RULES, protocol constants, fin-errors `ingest` codes, scope `project
 - None.
 
 ## Last verification
-- cargo test -p fin-errors 24 pass, clippy -D warnings clean; vitest contracts + finisherd ingest/device-roots/remote-listener green; finisherd tsc clean; lite node gates (see report).
+- cargo test -p fin-errors 24 pass, clippy -D warnings clean; vitest contracts + finisherd ingest/device-roots/remote-listener green; finisherd tsc clean; lite node gates; then `node scripts/gates.mjs` 60/60 (cargo-deny yanked check offline only).
