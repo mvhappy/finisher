@@ -59,7 +59,7 @@ export interface RunLibraryDeps extends Pick<RunDeps, "reach" | "rightsOf" | "or
 }
 
 const outOfReach = (fingerprint: string): FinError =>
-  finError("ARTIFACT_NOT_FOUND", "no file of that fingerprint is in the library", { fingerprint }, "name a fingerprint the library's catalogue holds (fin library lookup)");
+  finError("ARTIFACT_NOT_FOUND", "no file of that fingerprint is in the library", { fingerprint }, "name a fingerprint the library's catalogue holds (fin library files lists each file's fp)");
 
 export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<AnalysisRun, "submit">) {
   const waitMs = deps.waitMs ?? RUN_WAIT_MS;
@@ -84,7 +84,7 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
         const row = (yield* deps.libraries.stageStates(fingerprint)).find((s) => s.library === library && s.stage === ANALYSIS_FEED);
         if (row !== undefined && (row.state === "failed" || row.state === "skipped")) {
           // The stage row's code is the reason (its own details stay the stage's: review B2).
-          return yield* Effect.fail(finError("ANALYSIS_FAILED", `the library could not make the file's ${ANALYSIS_FEED} feed (${row.state})`, { stage: "feed", reason: row.code ?? row.state }, "check the file with fin library lookup"));
+          return yield* Effect.fail(finError("ANALYSIS_FAILED", `the library could not make the file's ${ANALYSIS_FEED} feed (${row.state})`, { stage: "feed", reason: row.code ?? row.state }, "check the file with fin library show"));
         }
         if (Date.now() >= until) return yield* Effect.fail(finError("WAIT_TIMEOUT", "the file's analysis feed is still being made", { timeoutMs: waitMs }, "ask again in a while"));
         yield* Effect.sleep(pollMs);

@@ -8,7 +8,8 @@
 //   off (Decision 12; also `FIN_DIAGNOSTICS=off` and `FIN_TRAINING=off` in its environment), the
 //   `fin` the agent runs, font fetching off (`fonts.autoFetch: false`, `FIN_FONTS_OFFLINE=1`: a
 //   run never leaves the machine for a font, and a caption's layout never depends on what a
-//   fetch brought; until a task pins its fonts in a cache, its captions are unmeasured), and no
+//   fetch brought; a task's `fonts` are copied into its font cache before it starts, `fonts.ts`,
+//   and captions in other fonts are unmeasured), and no
 //   provider key: no key is ever stored (OpenRouter is not a variant, Decision 17).
 // - **No child sessions** (Decision 17, #464): `managed-settings.json` holds one rule,
 //   `deny rpc:agent.session.start` (`EVAL_NO_CHILDREN`). Rules bind only `agent` principals, so it
@@ -56,6 +57,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, op
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { seedFonts, type TaskFont } from "./fonts.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -273,6 +275,8 @@ export interface StartOptions {
   readonly env?: Readonly<Record<string, string>>;
   /** The real CLIs this server may run (`checkCliSwitches`): `run.ts`'s permit, after the run's preflight. */
   readonly realClis?: readonly AgentCli[];
+  /** The run's task fonts (`fonts.ts`), copied into the server's font cache before it starts. */
+  readonly fonts?: readonly TaskFont[];
 }
 
 const alive = (pid: number): boolean => {
@@ -451,6 +455,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
   checkCliSwitches(settings, o.realClis, env);
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
+  seedFonts(serverData, o.fonts ?? []);
   writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
   armNoChildren(o.dataDir);
   rmSync(join(o.dataDir, "finisherd.json"), { force: true });

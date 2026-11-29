@@ -20,11 +20,14 @@
 //! tests give synthetic posteriors). The SDK's analyzer entry (Task 26) adapts its `Host` to
 //! [`JobIo`] (`crate::host_io`), which `main.rs` serves.
 //!
-//! **The start corrector** is [`START_CORRECTOR`]: [`StartCorrector::Identity`] (raw CTC
-//! starts, `models.corrector: "none"`) until Task 24 ships `data/boundary-start-v1.bin` and
-//! turns it into [`StartCorrector::File`] (and bumps the analyzer version), after which the file
-//! is required. **The end rule** is the params' `endRules[<language>]`, default `raw`; a
-//! corrector rule needs Task 24's end model, which no package ships yet.
+//! **The start corrector** is [`START_CORRECTOR`]: Task 24's start model,
+//! `data/boundary-start-v1.bin` in the package, read under the job's `pkg` handle before any
+//! work; the transcript names it ([`CORRECTOR_NAME`]) in `models.corrector`. The file is
+//! required: a missing, unreadable or invalid one (not a `FINGBT1` start model of this build's
+//! feature set) is `ANALYSIS_FAILED {stage: boundary, reason: corrector}`.
+//! [`StartCorrector::Identity`] (raw CTC starts, `models.corrector: "none"`) remains for tests.
+//! **The end rule** is the params' `endRules[<language>]`, default `raw`; a corrector rule is
+//! refused: the end model is a Task 25 candidate the analyzer does not use.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -51,6 +54,10 @@ use crate::progress::{self, Phase, Sink, Ticker};
 
 /// The analyzer's id in the manifest.
 pub const ANALYZER: &str = "speech";
+/// The analyzer's version before `+s<SPEECH_VERSION>` (the manifest's, `tests/manifest.rs`):
+/// bumped with any change to the transcript this binary writes for the same input (0.2.0:
+/// Task 24's start corrector).
+pub const ANALYZER_VERSION: &str = "0.2.0";
 /// The output's plain name in `out/`.
 pub const OUTPUT: &str = "artifact.json";
 /// The models' ids (the speech package's `models.lock.json`).
@@ -108,8 +115,8 @@ pub enum StartCorrector {
     File(&'static str),
 }
 
-/// The shipped choice: identity until Task 24 (`File("data/boundary-start-v1.bin")`).
-pub const START_CORRECTOR: StartCorrector = StartCorrector::Identity;
+/// The shipped choice: Task 24's start model in the package.
+pub const START_CORRECTOR: StartCorrector = StartCorrector::File("data/boundary-start-v1.bin");
 /// The largest boundary model file read.
 const CORRECTOR_CAP: u64 = 16 << 20;
 
@@ -221,7 +228,8 @@ fn check_params(params: &Params) -> Result<(), PluginError> {
     Ok(())
 }
 
-/// The end rule for `lang`: a corrector rule is refused (no end model ships before Task 24).
+/// The end rule for `lang`: a corrector rule is refused (the end model is a Task 25 candidate
+/// the analyzer does not use).
 fn end_rule(params: &Params, lang: Lang) -> Result<EndRule, PluginError> {
     let rule = params
         .end_rules
@@ -230,7 +238,7 @@ fn end_rule(params: &Params, lang: Lang) -> Result<EndRule, PluginError> {
         .unwrap_or(EndRule::RawCtc);
     if rule.needs_corrector() {
         return Err(boundary_failed(format!(
-            "end rule {rule} needs the end corrector, which this package does not ship"
+            "end rule {rule} needs the end corrector, which this analyzer does not use"
         )));
     }
     Ok(rule)

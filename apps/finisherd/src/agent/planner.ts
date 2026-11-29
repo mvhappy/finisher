@@ -170,7 +170,9 @@ async function claudeModel(deps: PlannerDeps, model: string | undefined): Promis
  * its weights are closed. A ChatGPT plan needs no price; an API key needs one (OpenRouter's
  * `openai/<model>` or the owner's `agents.models` entry): `PRICING_UNKNOWN` otherwise. Any other
  * account type is refused (detection refuses it too). Nothing discovered yet accepts a named id
- * (the app-server's own error is the answer then, as for Claude Code).
+ * (the app-server's own error is the answer then, as for Claude Code); with no model named, the
+ * capability probe runs first and seeds the list (#834: a fresh server's first session). Its
+ * failure is the answer: the session's open would meet the same probe.
  */
 async function codexModel(deps: PlannerDeps, named: string | undefined): Promise<{ model: string; weights: Weights }> {
   const access = await deps.codex?.();
@@ -184,9 +186,10 @@ async function codexModel(deps: PlannerDeps, named: string | undefined): Promise
   if ("signedOut" in access) {
     throw finError("PROVIDER_AUTH", "Codex is not signed in (or its account could not be read), so no session can start", { harness: "codex", reason: "signedOut" }, "sign in with the commands `finisherd provider signin codex` prints");
   }
-  const { models, authMethod } = access;
+  const { authMethod } = access;
   if (authMethod === undefined) throw finError("PROVIDER_AUTH", "Codex's account type is unknown", { harness: "codex", reason: "signedOut" }, "sign in with the commands `finisherd provider signin codex` prints");
   if (authMethod !== "chatgpt" && authMethod !== "apiKey") throw unsupportedAccount(authMethod);
+  const models = named === undefined && access.seed !== undefined ? await access.seed() : access.models;
   const asked = named ?? codexListDefault(models);
   // The `model` turn/start takes: an entry's `id` plans as its `model`.
   const model = asked === undefined ? undefined : (models.find((m) => m.id === asked || m.alias === asked)?.id ?? asked);

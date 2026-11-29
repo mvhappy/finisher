@@ -1,8 +1,10 @@
 //! What the model rows share: the pinned runtime, the model store and the fixture clips.
 //!
 //! - The runtime: `$FIN_ONNXRUNTIME_DIR`, else where `scripts/fetch-onnxruntime.mjs` puts it.
-//! - The models: `$FIN_MODELS_DIR/<sha256>/` per row of the speech plugin's `models.lock.json`
-//!   (the layout `scripts/models/convert/convert.py --store` writes).
+//! - The models: `$FIN_MODELS_DIR/<sha256>/` per fetched row of the speech plugin's
+//!   `models.lock.json` (the layout `scripts/models/convert/convert.py --store` writes); the
+//!   `trained` rows ship in the package's `data/` and are not looked up there.
+//! - The package folder: `resources/plugins/bundled/speech`, granted as `pkg` (the start model).
 //! - The clips: `$FIN_SPEECH_FIXTURES` (else the git-ignored `.cache/speech-fixtures/`), as
 //!   `scripts/speech-fixtures.mjs` extracts them.
 //!
@@ -56,11 +58,13 @@ pub struct Env {
     pub roots: Roots,
     pub handles: BTreeMap<String, HandleInfo>,
     pub models: BTreeMap<String, ModelPath>,
-    /// Each handle's root (`runtime:onnxruntime`, `model:<id>`), as a spawned process gets it.
+    /// Each handle's root (`runtime:onnxruntime`, `pkg`, `model:<id>`), as a spawned process gets it.
     pub root_dirs: Vec<(String, PathBuf)>,
     /// The pinned ONNX Runtime version (`PluginContext.runtimes.onnxruntime.version`).
     pub version: String,
     dirs: BTreeMap<String, PathBuf>,
+    /// The package folder served as `pkg`.
+    pub pkg: PathBuf,
 }
 
 impl Env {
@@ -100,8 +104,17 @@ fn build() -> Option<Env> {
     let lock = read_json(&repo().join("resources/plugins/bundled/speech/models.lock.json"));
     let mut models = BTreeMap::new();
     let mut dirs = BTreeMap::new();
-    let mut env_roots = vec![(onnx::RUNTIME_HANDLE.to_owned(), ort.clone())];
+    // The package folder as the host grants it (`pkg`, read only): the start model's file.
+    let pkg = repo().join("resources/plugins/bundled/speech");
+    let mut env_roots = vec![
+        (onnx::RUNTIME_HANDLE.to_owned(), ort.clone()),
+        ("pkg".to_owned(), pkg.clone()),
+    ];
     for m in lock["models"].as_array().unwrap() {
+        // Our own trained boundary models ship in the package's `data/`, never in the store.
+        if m["source"] == "trained" {
+            continue;
+        }
         let id = m["id"].as_str().unwrap().to_owned();
         let sha = m["sha256"].as_str().unwrap().to_owned();
         let files: Vec<String> = m["files"]
@@ -152,6 +165,7 @@ fn build() -> Option<Env> {
         root_dirs: env_roots,
         version,
         dirs,
+        pkg,
     })
 }
 
@@ -290,6 +304,13 @@ impl fin_analyze::speech::JobIo for StoreIo<'_> {
     fn read(&mut self, handle: &str, path: &str, _cap: u64) -> Result<Vec<u8>, PluginError> {
         if handle == "in" {
             return Ok(self.files.remove(path).unwrap());
+        }
+        if handle == "pkg" {
+            let file = path.split('/').fold(self.env.pkg.clone(), |p, s| p.join(s));
+            return std::fs::read(&file).map_err(|e| {
+                PluginError::new("PLUGIN_COMMAND_FAILED", format!("pkg:{path}: {e}"))
+                    .with("reason", "io")
+            });
         }
         let id = handle.strip_prefix("model:").unwrap();
         Ok(self.env.read(id, path))

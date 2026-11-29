@@ -17,6 +17,10 @@ use fin_store::{MAIN, OpenOptions, Store, TickReport};
 use tempfile::TempDir;
 
 pub mod diverge;
+mod move_folder;
+
+#[allow(unused_imports)] // Only the targets that move a project folder use it.
+pub use move_folder::move_folder;
 
 pub struct Env {
     _tmp: TempDir,

@@ -259,7 +259,7 @@ fn folder_vanishes_then_returns() {
     let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let away = e.root.join("away");
-    fs::rename(&e.dir, &away).unwrap();
+    move_folder(&e.dir, &away).unwrap();
     e.advance(1);
     poll_try(&e, &mut a);
     assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::LeaseLost));
@@ -274,7 +274,7 @@ fn folder_vanishes_then_returns() {
     assert!(!e.dir.exists(), "nothing recreates the folder");
     assert_eq!(a.head(MAIN), 1, "the database is untouched");
 
-    fs::rename(&away, &e.dir).unwrap();
+    move_folder(&away, &e.dir).unwrap();
     e.advance(2);
     poll_try(&e, &mut a);
     assert_eq!(held_epoch(&a), Some(2), "re-acquired at a new epoch");
@@ -565,7 +565,7 @@ fn a_store_whose_folder_was_moved_away_releases_the_folder_it_acquired() {
     let e = env();
     let a = e.create("a");
     let away = e.dir.with_file_name("away");
-    fs::rename(&e.dir, &away).unwrap();
+    move_folder(&e.dir, &away).unwrap();
     let report = a.close().unwrap();
     assert_eq!(report.error, None);
     assert!(released(&main_record(&away)));
@@ -582,7 +582,7 @@ fn a_store_whose_folder_moved_away_takes_no_lease_in_another_project_at_its_path
     let e = env();
     let mut a = e.create("a");
     let away = e.dir.with_file_name("away");
-    fs::rename(&e.dir, &away).unwrap();
+    move_folder(&e.dir, &away).unwrap();
     // The newcomer's create, between its commit point and its lease: made elsewhere, its
     // project file put at the old path beside an empty `.finisher/`.
     let other = e.root.join("other");
@@ -628,7 +628,7 @@ fn a_store_whose_folder_moved_away_exports_nothing_into_another_project_at_its_p
     let mut a = e.create("a");
     commit(&mut a, "t1", vec![asset("/m/a.mov")]);
     let away = e.dir.with_file_name("away");
-    fs::rename(&e.dir, &away).unwrap();
+    move_folder(&e.dir, &away).unwrap();
     let b = fin_store::Store::create_with(
         &e.data("a"),
         &e.dir,
@@ -660,7 +660,7 @@ fn a_store_whose_folder_moved_away_exports_nothing_into_another_project_at_its_p
 /// A project folder renamed away from `e.dir` while `a` holds it, and another project of the
 /// same server created at the path: at our epoch (1) (#401).
 fn newcomer_at_the_old_path(e: &Env) -> fin_store::Store {
-    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    move_folder(&e.dir, e.dir.with_file_name("away")).unwrap();
     let b = fin_store::Store::create_with(
         &e.data("a"),
         &e.dir,
@@ -737,7 +737,7 @@ fn a_moved_store_takes_no_lease_in_a_folder_at_its_path_with_no_project_file() {
     // `.finisher/` before `finisher.project.json`). Our own folder always has its file.
     let e = env();
     let mut a = e.create("a");
-    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    move_folder(&e.dir, e.dir.with_file_name("away")).unwrap();
     fs::create_dir_all(e.dir.join(".finisher")).unwrap();
     for _ in 0..3 {
         e.advance(2);
@@ -751,7 +751,7 @@ fn a_moved_store_takes_no_lease_in_a_folder_at_its_path_with_no_project_file() {
 fn a_moved_store_takes_no_lease_over_in_another_project_at_its_path() {
     let e = env();
     let mut a = e.create("a");
-    fs::rename(&e.dir, e.dir.with_file_name("away")).unwrap();
+    move_folder(&e.dir, e.dir.with_file_name("away")).unwrap();
     let other = e.root.join("other");
     let b = fin_store::Store::create_with(
         &e.data("a"),
