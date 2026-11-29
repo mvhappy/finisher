@@ -21,3 +21,5 @@ on the chosen subset for the run's language, stages per chosen language, `fin mo
 - clippy fin-core fin-node fin-plugin-api -D warnings: pass; finisherd tsc: pass
 - vitest analysis-*, plugins-calls-analysis, contracts model-picker, plugins job-submit: 234 pass
 - gates: all 59 pass
+- After merging integration: output-conventions OUTPUT_UNION_TAG on models.watch fixed by a wire tag
+  (event: state|choice, 52206dad7): contracts 241 pass, finisherd analysis 44, tsc clean, gates 60.
