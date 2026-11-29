@@ -11,10 +11,18 @@
  * - **The last good frame stays up** (spec §12): a refused call, a file that cannot be fetched or
  *   decoded, leaves the canvas as it is; the draw answers `stale` with the time shown, and the
  *   error is a notice (once per code, through the player's log).
- * - **Playback** (`playing`): a call asks 8 times from the frame on, `ceil(fps / 8)` frames apart
- *   (about a second ahead), never past the timeline's end. A frame held is shown at once; one not
- *   held shows the latest held frame before it (`stale`) and asks the next batch in the background,
- *   so the audio clock is never waited for (frames are skipped instead).
+ * - **Playback** (`playing`): a call asks 8 consecutive frames, never past the timeline's end,
+ *   and the provider keeps a batch ahead: a draw that leaves fewer than 8 frames held from where
+ *   the playhead will be when a batch lands asks the next 8 in the background (one call in flight
+ *   at a time, as ever). That point is the next frame while the server answers within a frame;
+ *   past that, the latest answers' longest time in frames plus one (`#lead`), so a slow server's
+ *   frames land fresh and the frames before them are skipped. A frame held is shown at once. A
+ *   frame not held whose batch is in flight (or asked now, with none in flight) is waited for, at
+ *   most `WAIT_MS`; past that, or with another batch in flight, the latest held frame before it is
+ *   shown (`stale`), so the audio clock is never waited for longer than that. With nothing of the
+ *   draw's state held to stand in (an edit), the draw waits for its own frame.
+ * - Until 6F Task 24 a batch was every `ceil(fps / 8)`th frame and a frame between was always a
+ *   stand-in: the glass run of spec 6 §30.7 saw two flashes a run a refresh late from it.
  * - **Skips** are the server's (`LookSkipped`, the look's own codes) of the time drawn.
  * - **A new state asks again.** A frame is held with the state its call was asked in
  *   (`DrawRequest.state`) and, for the time the call was for, its plan (`planJson`). A held frame
@@ -44,11 +52,17 @@ export interface ServerFramesOptions {
   /** WebP bytes → something `surface.show` draws (default `createImageBitmap`). */
   readonly decode?: (bytes: Uint8Array) => Promise<unknown>;
   readonly maxSide?: number;
+  /** A playing draw's longest wait for its batch in flight, ms (default `WAIT_MS`). */
+  readonly waitMs?: number;
   readonly onNotice?: (n: FinErrorLike) => void;
 }
 
-/** Times one call asks while playing (the server's most). */
+/** Times one call asks while playing (the server's most), and the frames kept held ahead of a playing draw. */
 export const AHEAD_TIMES = 8;
+/** The longest a playing draw waits for its frame's batch in flight before it shows a stand-in, ms (under a 60 Hz refresh). */
+export const WAIT_MS = 10;
+/** Playing batches whose answer times set the lead. */
+const ANSWERS_TIMED = 4;
 /** Decoded frames kept. */
 const KEPT_IMAGES = 12;
 /** Answered frames remembered (their keys and files). */
@@ -101,6 +115,14 @@ interface Waiting {
   readonly r: DrawRequest;
   /** Undefined for a background batch (nothing to draw when it lands). */
   readonly done: ((d: Drawn) => void) | undefined;
+  /** A refill ahead of the playhead: no time of it is a draw's own, so none holds a plan. */
+  readonly ahead?: boolean;
+}
+
+/** A call in flight: its times, and when it has landed (answered or failed). */
+interface Flying {
+  readonly times: ReadonlySet<string>;
+  readonly landed: Promise<void>;
 }
 
 interface Answer {
@@ -126,6 +148,13 @@ export class ServerFrames implements FrameProvider {
   #shown: { seq: number; time: string; frame: number | null } | undefined;
   #pending: Waiting | undefined;
   #pumping = false;
+  /** The call in flight: its times, and when it has landed (answered or failed). */
+  #flying: Flying | undefined;
+  /** The latest playing batches' answer times, ms (`#lead`). */
+  readonly #answerMs: number[] = [];
+  /** Settles on `close`, so no wait outlives the provider. */
+  #close!: () => void;
+  readonly #closing = new Promise<void>((done) => (this.#close = done));
   #closed = false;
 
   constructor(o: ServerFramesOptions) {
@@ -142,18 +171,48 @@ export class ServerFrames implements FrameProvider {
     const hit = this.#answers.get(r.time);
     if (hit !== undefined && this.#fits(hit, r)) {
       hit.plan = r.planJson;
+      this.#refill(r);
       return this.#show(r, hit, false);
     }
     // Another state's answer (an edit since): asked again; its image stays for a re-answer naming the same file.
     if (hit !== undefined) this.#forget(hit, true);
     if (r.playing) {
+      // Its batch in flight (or asked now, none being): waited for, briefly.
+      this.#askAhead(r);
+      const flying = this.#flying;
+      const ours = flying?.times.has(r.time) === true;
+      if (ours) {
+        const got = await this.#landed(r, flying!, this.#o.waitMs ?? WAIT_MS);
+        if (got !== undefined) return got;
+      }
       const near = this.#nearest(r.frame, r);
       if (near !== undefined) {
-        if (!this.#pumping && this.#pending === undefined) this.#enqueue({ r, done: undefined });
+        this.#askAhead(r);
         return this.#show(r, near, true);
       }
+      // Nothing of its state to stand in: its own batch, already in flight, is waited for (asking
+      // it again would only double the wait).
+      if (ours) return (await this.#landed(r, flying!, undefined)) ?? this.#stale(r);
     }
     return new Promise<Drawn>((done) => this.#enqueue({ r, done }));
+  }
+
+  /**
+   * Waits for `flying` to land (at most `ms`, unbounded when undefined, never past a close) and
+   * shows `r`'s frame if it is held then; undefined when it is not (a stale answer once closed).
+   */
+  async #landed(r: DrawRequest, flying: Flying, ms: number | undefined): Promise<Drawn | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waits: Promise<void>[] = [flying.landed, this.#closing];
+    if (ms !== undefined) waits.push(new Promise<void>((t) => (timer = setTimeout(t, ms))));
+    await Promise.race(waits);
+    clearTimeout(timer);
+    if (this.#closed) return this.#stale(r);
+    const landed = this.#answers.get(r.time);
+    if (landed === undefined || !this.#fits(landed, r)) return undefined;
+    landed.plan = r.planJson;
+    this.#refill(r);
+    return this.#show(r, landed, false);
   }
 
   report(): ProviderReport {
@@ -162,6 +221,7 @@ export class ServerFrames implements FrameProvider {
 
   close(): void {
     this.#closed = true;
+    this.#close();
     this.#pending?.done?.(this.#stale(this.#pending.r));
     this.#pending = undefined;
     for (const img of this.#images.values()) this.#retire(img);
@@ -181,11 +241,26 @@ export class ServerFrames implements FrameProvider {
       while (this.#pending !== undefined && !this.#closed) {
         const w = this.#pending;
         this.#pending = undefined;
+        const times = this.#times(w.r);
+        let landed!: () => void;
+        this.#flying = { times: new Set(times), landed: new Promise<void>((done) => (landed = done)) };
         let failed: unknown;
+        const asked = Date.now();
+        let answered = false;
         try {
-          await this.#ask(w.r);
+          await this.#ask(w, times);
+          answered = true;
         } catch (e) {
           failed = e;
+        } finally {
+          this.#flying = undefined;
+          landed();
+        }
+        // A playing batch's answer time sets the lead (`#lead`): the last few, the longest counts.
+        // Only answered calls: a slow refusal or a timeout says nothing of how long frames take.
+        if (w.r.playing && answered) {
+          this.#answerMs.push(Date.now() - asked);
+          if (this.#answerMs.length > ANSWERS_TIMED) this.#answerMs.shift();
         }
         if (w.done === undefined) {
           if (failed !== undefined) this.#notice(failed);
@@ -204,22 +279,64 @@ export class ServerFrames implements FrameProvider {
     }
   }
 
-  /** The times one call asks for `r`: it alone, or (playing, on a frame) the frames ahead. */
+  /** The times one call asks for `r`: it alone, or (playing, on a frame) it and the frames after it. */
   #times(r: DrawRequest): string[] {
     if (!r.playing || frameTime(r.frame, this.#o.fps) !== r.time) return [r.time];
-    const step = Math.ceil(Number(parseQ(this.#o.fps).n) / Number(parseQ(this.#o.fps).d) / AHEAD_TIMES);
-    const last = this.#o.end === undefined ? Number.POSITIVE_INFINITY : lastFrame(this.#o.end, this.#o.fps);
+    const last = this.#last();
     const out: string[] = [];
     for (let i = 0; i < AHEAD_TIMES; i++) {
-      const k = r.frame + i * step;
+      const k = r.frame + i;
       if (k > last && out.length > 0) break;
       out.push(frameTime(k, this.#o.fps));
     }
     return out;
   }
 
-  async #ask(r: DrawRequest): Promise<void> {
-    const times = this.#times(r);
+  #last(): number {
+    return this.#o.end === undefined ? Number.POSITIVE_INFINITY : lastFrame(this.#o.end, this.#o.fps);
+  }
+
+  /**
+   * Playing: keeps a batch ahead. With fewer than `AHEAD_TIMES` frames of `r`'s state held from
+   * where the playhead will be when a batch lands (the next frame, or `r.frame` plus the lead) and
+   * no call in flight or waiting, asks the next ones, from the first not held, in the background.
+   */
+  #refill(r: DrawRequest): void {
+    if (!r.playing || this.#pumping || this.#pending !== undefined || this.#closed) return;
+    const lead = this.#lead();
+    const last = this.#last();
+    // The first frame not held from where the playhead will be when a batch lands.
+    const from = r.frame + Math.max(1, lead);
+    let k = from;
+    for (let e = this.#byFrame.get(k); e !== undefined && e.state === r.state && k <= last; e = this.#byFrame.get(k)) k++;
+    if (k > last || k - from >= AHEAD_TIMES) return;
+    this.#enqueue({ r: { ...r, frame: k, time: frameTime(k, this.#o.fps) }, done: undefined, ahead: true });
+  }
+
+  /** A background batch for a playing draw of a frame not held: from it, or past it by the lead. */
+  #askAhead(r: DrawRequest): void {
+    if (this.#pumping || this.#pending !== undefined) return;
+    const lead = this.#lead();
+    const k = Math.min(r.frame + lead, this.#last());
+    if (k === r.frame) return this.#enqueue({ r, done: undefined });
+    this.#enqueue({ r: { ...r, frame: k, time: frameTime(k, this.#o.fps) }, done: undefined, ahead: true });
+  }
+
+  /**
+   * Frames the playhead passes while a batch is answered: none while the server answers within a
+   * frame; else the latest answers' longest time in frames, plus one for the read and decode. A
+   * slow server's batches start there, so what they bring lands ahead of the playhead and is drawn
+   * fresh (frames before it are skipped).
+   */
+  #lead(): number {
+    const ms = Math.max(0, ...this.#answerMs);
+    const q = parseQ(this.#o.fps);
+    const frameMs = (1000 * Number(q.d)) / Number(q.n);
+    return ms < frameMs ? 0 : Math.floor(ms / frameMs) + 1;
+  }
+
+  async #ask(w: Waiting, times: string[]): Promise<void> {
+    const r = w.r;
     const o = this.#o;
     const a = (await o.rpc.mediaPreviewFrames({ projectId: o.projectId, timeline: o.timeline, branch: o.branch, at: times, maxSide: this.maxSide })) as Answer;
     const frames = a.frames ?? [];
@@ -227,14 +344,14 @@ export class ServerFrames implements FrameProvider {
     times.forEach((time, i) => {
       const f = frames.length === times.length ? frames[i] : frames.find((x) => x.at === time);
       if (f === undefined || typeof f.key !== "string" || typeof f.file !== "string") return;
-      const frame = i === 0 ? r.frame : r.frame + i * Math.ceil(Number(parseQ(o.fps).n) / Number(parseQ(o.fps).d) / AHEAD_TIMES);
+      const frame = times.length === 1 ? r.frame : r.frame + i;
       const own = skipped.filter((s) => s.at === time || s.at === f.at);
       const entry: Entry = {
         time,
         frame: frameTime(frame, o.fps) === time ? frame : null,
         target: { key: f.key, file: f.file },
         skipped: own.map((s) => ({ at: time, item: s.item as string, kind: String(s.kind), code: s.code as string, details: (s.details ?? {}) as Record<string, unknown>, ...(s.drawn === true ? { drawn: true } : {}) })),
-        plan: i === 0 ? r.planJson : undefined,
+        plan: i === 0 && w.ahead !== true ? r.planJson : undefined,
         state: r.state,
       };
       this.#remember(entry);

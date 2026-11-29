@@ -22,6 +22,7 @@ import { type AudioClockSource, Scheduler, type SchedulerReport } from "./clock/
 import type { DisplayConstant } from "./clock/display-constants.ts";
 import { frameTime } from "./fallback/server-frames.ts";
 import { absentLayers, type FramePlanLike, type Notice, NoticeLog } from "./notices.ts";
+import type { GpuTimeReport } from "./gpu-time.ts";
 import type { ProxyCodec } from "./probe.ts";
 import { type Adapter, type Drawn, type FrameProvider, NO_ADAPTER, type ProviderName } from "./provider.ts";
 import { type FinErrorLike, isFinError, type PreviewRpc } from "./session/rpc.ts";
@@ -33,8 +34,10 @@ export interface PlayerOptions {
   projectId: string;
   branch: string;
   timeline: string;
-  /** The providers to try, in order (default `provider.ts` `engineOrder`: server frames until the compositor draws every kind of layer). */
+  /** The providers to try, in order (default `provider.ts` `engineOrder`: server frames until the compositor is the default). */
   providers?: readonly ProviderName[];
+  /** Time each composite on the GPU (the harness's budget rows, #860): `PlayerReport.gpuTime`. */
+  gpuTiming?: boolean;
 }
 
 export type PlayerEvent = "notice" | "stall" | "frame";
@@ -58,6 +61,8 @@ export interface PlayerReport {
   lottie: "client" | "server";
   /** The provider's Lottie draws (the compositor's, client Lottie on): `ProviderReport.lottieDraws`. */
   lottieDraws?: { drawn: number; pastSizeGate: number; sizeRefusedAfterPass: number };
+  /** The composite GPU time per frame, while `PlayerOptions.gpuTiming` (`ProviderReport.gpuTime`). */
+  gpuTime?: GpuTimeReport;
   notices: Notice[];
   mode: "engine" | "fallback";
   provider: ProviderName;
@@ -95,7 +100,7 @@ export interface VideoPlaybackLike {
 /** What the player reads of the session's current handle (`fin-wasm`'s `Session`). */
 export interface SessionLike {
   readonly ready: Promise<void>;
-  current(): { frameJson(tl: string, t: string): string; audioJson(tl: string, from: string, to: string): string; timelineJson(tl: string): string };
+  current(): { frameJson(tl: string, t: string): string; audioJson(tl: string, from: string, to: string): string; timelineJson(tl: string): string; captionRequestsJson?(planJson: string): string };
   on(f: (e: SessionEvent) => void): () => void;
   close(): Promise<void>;
 }
@@ -139,6 +144,8 @@ export interface CoreOptions {
   readonly probe?: (sink: ProbeSink) => ProbeHost;
   /** Gives the caller the player's notice sink (notices raised in the render worker, the `<video>`). */
   readonly connect?: (add: (n: FinErrorLike) => void) => void;
+  /** Gives the caller the player's redraw of a paused picture (a provider whose picture changed: `ProviderContext.onChanged`). */
+  readonly invalidate?: (redraw: () => void) => void;
   readonly onClose?: () => void;
 }
 
@@ -175,6 +182,8 @@ class Core implements Player {
   #tick = 0;
   /** Bumped on every new session state (`DrawRequest.state`). */
   #stateN = 0;
+  /** The last caption requests asked of the session: by its handle, state and plan (a paused or held frame asks once). */
+  #captions: { handle: object; state: number; plan: string; json: string | undefined } | undefined;
   #inFlight = false;
   #shown: number | null = null;
   #frames = { drawn: 0, stale: 0, late: 0 };
@@ -193,6 +202,7 @@ class Core implements Player {
     for (const n of o.notices ?? []) this.#log.add(n);
     this.#log.on((n) => this.#emit("notice", n));
     o.connect?.((n) => this.#log.add(n));
+    o.invalidate?.(() => this.#redrawPaused());
     if (o.audio !== undefined) this.#unsub.push(o.audio.onStall((n) => this.#stall(n)));
     this.#unsub.push(o.session.on((e) => this.#session(e)));
     this.#probe = o.probe?.({ presented: (id, t) => this.#scheduler.presented(id, t), unusable: (id) => this.#scheduler.probeUnusable(id) });
@@ -287,7 +297,7 @@ class Core implements Player {
       void this.#startPlayback();
       if (this.#mode === "fallback") return;
     }
-    await this.#draw(t, this.#frameOf(t), opts.dragging === true, false);
+    await this.#draw(t, this.#frameOf(t), opts.dragging === true, this.#state === "playing");
   }
 
   #frameOf(t: string): number {
@@ -335,7 +345,8 @@ class Core implements Player {
     if (frame === this.#shown || this.#inFlight) return;
     const time = frame === k.frame ? k.time : frameTime(frame, this.#info.rate);
     this.#inFlight = true;
-    void this.#draw(time, frame, false, k.state === "playing", k.displayAtMs).finally(() => (this.#inFlight = false));
+    // The player's state, not the tick's: a `waiting` or `stalled` tick is still playback (never a paused draw's long wait).
+    void this.#draw(time, frame, false, true, k.displayAtMs).finally(() => (this.#inFlight = false));
   }
 
   #end(at: string): void {
@@ -355,15 +366,37 @@ class Core implements Player {
     } catch (e) {
       return this.#notice(e);
     }
-    for (let attempt = 0; attempt < 3; attempt++) {
+    let captionsJson: string | undefined;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (this.#closed) return;
+      // Every draw asked takes a seq first, one asked while a loss is being handled too: an
+      // older draw waiting to be sent again then sees it and stands down.
+      const seq = ++this.#seq;
       const p = this.#provider;
-      if (p === undefined || this.#closed) return;
+      if (p === undefined) {
+        if (this.#losing === undefined) return;
+        await this.#losing;
+        if (this.#seq !== seq) return;
+        continue;
+      }
       let d: Drawn;
       try {
-        d = await p.draw({ seq: ++this.#seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN });
+        // The plan's caption requests, for the compositor that draws captions itself (#860).
+        if (p.name === "compositor") captionsJson ??= this.#captionRequests(planJson);
+        d = await p.draw({ seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
       } catch (e) {
+        // A draw is sent again on the new provider (a device loss) only while no newer one was
+        // asked for since: a newer draw shows its own frame, which an older one must not cover.
         if (isFinError(e) && e.code === "GPU_DEVICE_LOST") {
           await this.#lost(p, e);
+          if (this.#seq !== seq) return;
+          continue;
+        }
+        // Closed, or the provider replaced during the draw: its error is not news.
+        if (this.#closed) return;
+        if (this.#provider !== p) {
+          await this.#losing;
+          if (this.#seq !== seq) return;
           continue;
         }
         return this.#notice(e);
@@ -371,6 +404,16 @@ class Core implements Player {
       this.#drawn(d, dueMs);
       return;
     }
+  }
+
+  /** `captionRequestsJson(planJson)` of the current handle, asked again only for another handle, state or plan. */
+  #captionRequests(planJson: string): string | undefined {
+    const handle = this.#o.session.current();
+    const c = this.#captions;
+    if (c !== undefined && c.handle === handle && c.state === this.#stateN && c.plan === planJson) return c.json;
+    const json = handle.captionRequestsJson?.(planJson);
+    this.#captions = { handle, state: this.#stateN, plan: planJson, json };
+    return json;
   }
 
   #drawn(d: Drawn, dueMs: number | undefined): void {
@@ -444,10 +487,14 @@ class Core implements Player {
     if (e.type === "error") return void this.#log.add(e.error);
     this.#stateN++;
     // A new state: a paused picture is drawn again from it.
-    if (this.#state === "paused") {
-      const at = this.#scheduler.position();
-      void this.#draw(at, this.#frameOf(at), false, false);
-    }
+    this.#redrawPaused();
+  }
+
+  /** A paused picture drawn again (a playing one is drawn next frame anyway). */
+  #redrawPaused(): void {
+    if (this.#closed || this.#state !== "paused") return;
+    const at = this.#scheduler.position();
+    void this.#draw(at, this.#frameOf(at), false, false);
   }
 
   #notice(e: unknown): void {

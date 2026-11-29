@@ -22,8 +22,8 @@ export function canonical(v: unknown): string {
  * Writes `<jobOut>/<key>/` holding `files` and a `meta.json` for a `proxy-1080` of `fingerprint`
  * and answers the key (the key input's `renderVersion` is whatever `meta.json` says).
  */
-export function writeEntry(jobOut: string, fingerprint: string, files: Record<string, Buffer | string>): string {
-  const input = { fingerprint, recipe: "proxy-1080", recipeVersion: 1, params: { tier: "t1080" }, renderVersion: 1, decoderClass: "software" };
+export function writeEntry(jobOut: string, fingerprint: string, files: Record<string, Buffer | string>, recipe = "proxy-1080"): string {
+  const input = { fingerprint, recipe, recipeVersion: 1, params: { tier: "t1080" }, renderVersion: 1, decoderClass: "software" };
   const key = blake3Hex(Buffer.from(canonical(input)));
   const dir = join(jobOut, key);
   mkdirSync(dir, { recursive: true });

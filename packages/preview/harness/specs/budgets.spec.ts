@@ -1,8 +1,8 @@
 // 6F Task 22: latency and budget instrumentation (Decisions 15, 26; spec §14's preview rows). CI
 // measures what it can and records every row as JSON test output (`budgets.ts` `record`): drops
 // at the headless rAF, scrub latency, the worklet's quantum cost, and the composite GPU time,
-// which has nothing to measure until 6F Task 9's compositor provider exists (frames come from
-// the `serverFrames` provider). Each row's CI bound is loose and always gates; the §14 bound
+// which has nothing to measure here (frames come from the `serverFrames` provider); §14's scene
+// and its composite GPU time play through the compositor in `scene.spec.ts` (#860). Each row's CI bound is loose and always gates; the §14 bound
 // gates only on hosts that set `FIN_STRICT_TIMING=1`.
 //
 // The project is the generated flash/beep timeline (`flash-beep.ts`): white frames and 1 kHz
@@ -53,9 +53,9 @@ test.describe("budgets", () => {
       { name: "rafMedianMs", unit: "ms", value: round(raf.medianMs) },
       { name: "schedulerLateFrames", unit: "frames", value: r.report.scheduler?.lateFrames ?? null },
       { name: "framesLate", unit: "frames", value: r.report.frames.late },
-      // Server frames show every 4th frame by design (`AHEAD_TIMES`): content frames are
-      // recorded, not gated, until the compositor provider draws every frame.
-      { name: "contentFramesShownFraction", unit: "", value: round(shown / contentFrames, 3), ...(r.report.provider === "serverFrames" ? { note: "provider serverFrames: every 4th frame by design" } : {}) },
+      // Server frames ask every frame ahead since 6F Task 24 but skip what a slow server has not
+      // answered: content frames are recorded, not gated, until the compositor provider draws them.
+      { name: "contentFramesShownFraction", unit: "", value: round(shown / contentFrames, 3), ...(r.report.provider === "serverFrames" ? { note: "provider serverFrames: frames the server has not answered in time are skipped" } : {}) },
       compositeGpuRow(r.report.provider),
     ];
     const v = record(info, "drops", rows, { provider: r.report.provider, audioPath: r.report.audioPath, frames: r.report.frames, scheduler: r.report.scheduler, rafs: raf.rafs, played: r.played });
@@ -132,8 +132,8 @@ test.describe("budgets", () => {
 });
 
 /**
- * §14 "Preview composite (GPU time per frame)": timestamp queries on the compositor provider's
- * passes (6F Task 9). Frames come from the server today, so there is nothing to time in the page.
+ * §14 "Preview composite (GPU time per frame)": timed on the compositor provider in
+ * `scene.spec.ts` (#860). These rows' frames come from the server: nothing to time in the page.
  */
 function compositeGpuRow(provider: string): Row {
   return { name: "compositeGpuP95Ms", unit: "ms", value: null, strict: 12, reference: 4, note: `not available (provider ${provider})` };

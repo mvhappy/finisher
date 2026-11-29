@@ -7640,6 +7640,179 @@
       ],
       "type": "object"
     },
+    "IngestBusy": {
+      "additionalProperties": false,
+      "description": "`INGEST_BUSY`: another request for the session is still running (one at a time per session).",
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "IngestChunkHash": {
+      "additionalProperties": false,
+      "description": "`INGEST_CHUNK_HASH`: the chunk at `offset` did not hash to its `Ingest-Chunk-Hash`; nothing advanced.",
+      "properties": {
+        "offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset"
+      ],
+      "type": "object"
+    },
+    "IngestExpired": {
+      "additionalProperties": false,
+      "description": "`INGEST_EXPIRED`: the session the caller named, ended by its idle or absolute expiry.",
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "IngestHashMismatch": {
+      "additionalProperties": false,
+      "description": "`INGEST_HASH_MISMATCH`: the declared `blake3:` hash and the one the staged bytes have; the\nsession fails and its staging is deleted.",
+      "properties": {
+        "actual": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expected",
+        "actual"
+      ],
+      "type": "object"
+    },
+    "IngestNotFound": {
+      "additionalProperties": false,
+      "description": "`INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).",
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "IngestOffset": {
+      "additionalProperties": false,
+      "description": "`INGEST_OFFSET`: the offset the session is at (`expected`); the client resumes from it.",
+      "properties": {
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expected"
+      ],
+      "type": "object"
+    },
+    "IngestPaused": {
+      "additionalProperties": false,
+      "description": "`INGEST_PAUSED`: the session's project is closed here; reopen it and the upload goes on.",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "IngestPlaceReason": {
+      "description": "Why `INGEST_PLACE_REFUSED`: `symlink` (`sources` or an ancestor is a link, junction or\nreparse point), `notAFolder` (`sources` is a file), `outsideRoot` (the project folder is\noutside the device's roots), `rootMoved` (its identity changed since begin), `name` (the\nname sanitises to nothing, or both content names are held by other bytes).",
+      "enum": [
+        "symlink",
+        "notAFolder",
+        "outsideRoot",
+        "rootMoved",
+        "name"
+      ],
+      "type": "string"
+    },
+    "IngestPlaceRefused": {
+      "additionalProperties": false,
+      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/IngestPlaceReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "IngestQuota": {
+      "additionalProperties": false,
+      "description": "`INGEST_QUOTA`: the `limit` (bytes) and what the session `needed`.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "needed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/IngestQuotaReason"
+        }
+      },
+      "required": [
+        "reason",
+        "limit",
+        "needed"
+      ],
+      "type": "object"
+    },
+    "IngestQuotaReason": {
+      "description": "Which limit `INGEST_QUOTA` hit: `file`, `device` and `server` are byte caps (none are set by\ndefault, owner decision 3: headroom only); `disk` is the free-space headroom of the staging\nor the destination volume.",
+      "enum": [
+        "file",
+        "device",
+        "server",
+        "disk"
+      ],
+      "type": "string"
+    },
+    "IngestTooMany": {
+      "additionalProperties": false,
+      "description": "`INGEST_TOO_MANY`: open sessions at the `limit` (per device or per server).",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
     "InsertInsideClip": {
       "additionalProperties": false,
       "description": "`INSERT_INSIDE_CLIP` (`ops::util::ripple`): a ripple insert at a time inside an item\n(`clip` and `item` both name it), with its edges and the nearer one; a clip's audio names\nthe audio `track` (`compose::audio`).",
@@ -11345,7 +11518,7 @@
     },
     "MediaLimit": {
       "additionalProperties": false,
-      "description": "`MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s\n`maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,\n`captionRaster`, `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,\n`memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under\nthe in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's\n`fingerprint` and `size`); a worker probe or export check that ran out of memory names its\n`job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and\n`allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).\nThe mask list's (arch D47): `masks` (a layer's list past 16 entries, its `count`) and\n`matteTracks` (a frame past 4 track matte composites; the preflight's peak `count`), the\npreflight's grouped as a layer verdict (the first's `item`, every entry as `items`, the\nreport as an export's first refusal); a matte track's layer reported on the layer it masks\nnames that layer's `mask`, the `track`, the `source` layer and `via`.",
+      "description": "`MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s\n`maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,\n`captionRaster`, `captionInput` (the render worker's caption input caps: `what`, `value`, `max`,\none caption's `item`), `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,\n`memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under\nthe in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's\n`fingerprint` and `size`); a worker probe or export check that ran out of memory names its\n`job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and\n`allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).\nThe mask list's (arch D47): `masks` (a layer's list past 16 entries, its `count`) and\n`matteTracks` (a frame past 4 track matte composites; the preflight's peak `count`), the\npreflight's grouped as a layer verdict (the first's `item`, every entry as `items`, the\nreport as an export's first refusal); a matte track's layer reported on the layer it masks\nnames that layer's `mask`, the `track`, the `source` layer and `via`.",
       "properties": {
         "allowed": {
           "format": "double",
@@ -23863,6 +24036,86 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_BUSY",
+      "details": {
+        "$ref": "#/$defs/IngestBusy"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "validation",
+      "code": "INGEST_CHUNK_HASH",
+      "details": {
+        "$ref": "#/$defs/IngestChunkHash"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "validation",
+      "code": "INGEST_EXPIRED",
+      "details": {
+        "$ref": "#/$defs/IngestExpired"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "conflict",
+      "code": "INGEST_HASH_MISMATCH",
+      "details": {
+        "$ref": "#/$defs/IngestHashMismatch"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "validation",
+      "code": "INGEST_NOT_FOUND",
+      "details": {
+        "$ref": "#/$defs/IngestNotFound"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "conflict",
+      "code": "INGEST_OFFSET",
+      "details": {
+        "$ref": "#/$defs/IngestOffset"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_PAUSED",
+      "details": {
+        "$ref": "#/$defs/IngestPaused"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "denied",
+      "code": "INGEST_PLACE_REFUSED",
+      "details": {
+        "$ref": "#/$defs/IngestPlaceRefused"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_QUOTA",
+      "details": {
+        "$ref": "#/$defs/IngestQuota"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_TOO_MANY",
+      "details": {
+        "$ref": "#/$defs/IngestTooMany"
+      },
+      "feature": "ingest"
     },
     {
       "class": "validation",

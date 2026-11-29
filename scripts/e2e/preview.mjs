@@ -142,9 +142,19 @@ async function buildReel(server, tmp, footage, project) {
   return { projectId, timeline: snap.project.timelines[0].id, a1: id("a1"), a4: id("a4"), overlay: id("img1") };
 }
 
-/** `fin library show` of one file until its `proxy540` stage is done. */
-async function proxy540Done(sd, cwd, lib, rel) {
+/**
+ * `fin library show` of one file until its `proxy540` stage is done; a timeout names the
+ * dispatcher's state too (`jobs.workers`: pools, warm workers, processes, stuck; #189).
+ */
+async function proxy540Done(sd, cwd, lib, rel, server) {
   let last;
+  try {
+    await stageWait();
+  } catch (e) {
+    const workers = server === undefined ? null : await socketCall(server, "jobs.workers", {}).catch((x) => String(x));
+    throw new Error(`${e.message}; jobs.workers: ${JSON.stringify(workers).slice(0, 4000)}`);
+  }
+  async function stageWait() {
   await poll(
     `the proxy540 stage of ${rel}`,
     () => {
@@ -155,6 +165,7 @@ async function proxy540Done(sd, cwd, lib, rel) {
     120_000,
     () => `: ${JSON.stringify((last?.stages ?? []).find((s) => s.stage === "proxy540") ?? null)}`,
   );
+  }
 }
 
 /** One browser: its context records every response (the page's, its workers' and its worklets'). */
@@ -300,7 +311,7 @@ export async function run() {
     await writeShot(join(footage, "shot.mp4"));
     const added = await consoleLibraryAdd(server, footage, { name: "Footage" });
     if (added.jobView) fin(sd, tmp, ["wait", added.jobView.id, "--timeout", "120"]);
-    await proxy540Done(sd, tmp, "Footage", "shot.mp4");
+    await proxy540Done(sd, tmp, "Footage", "shot.mp4", server);
     const reel = await buildReel(server, tmp, footage, project);
     const f = (args) => fin(sd, project, args);
     const p540 = f(["media", "proxy", reel.a1, "--tier", "540"]);
