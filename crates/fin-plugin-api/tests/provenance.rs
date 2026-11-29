@@ -12,11 +12,11 @@ fn id(s: &str) -> PluginId {
 
 #[test]
 fn reserved_scopes_are_a_bundled_plugins_and_dev_is_developer_modes() {
-    let reserved = ALL.map(|c| provenance::scope_refusal(&id("@finisher/x"), c));
+    let reserved = ALL.map(|c| provenance::scope_refusal(&id("@finisher/pack"), c));
     assert_eq!(reserved, [None, Some(ScopeRefusal::Reserved), Some(ScopeRefusal::Reserved)]);
-    let dev = ALL.map(|c| provenance::scope_refusal(&id("@dev/x"), c));
+    let dev = ALL.map(|c| provenance::scope_refusal(&id("@dev/pack"), c));
     assert_eq!(dev, [Some(ScopeRefusal::Dev), Some(ScopeRefusal::Dev), None]);
-    let other = ALL.map(|c| provenance::scope_refusal(&id("@acme/x"), c));
+    let other = ALL.map(|c| provenance::scope_refusal(&id("@acme/pack"), c));
     assert_eq!(other, [None, None, None]);
 }
 
@@ -24,7 +24,7 @@ fn reserved_scopes_are_a_bundled_plugins_and_dev_is_developer_modes() {
 fn the_publishing_tools_validate_a_package_any_registry_may_carry() {
     assert_eq!(provenance::publishable(), SourceClass::Registry);
     assert_eq!(
-        provenance::scope_refusal(&id("@finisher/x"), provenance::publishable()),
+        provenance::scope_refusal(&id("@finisher/pack"), provenance::publishable()),
         Some(ScopeRefusal::Reserved)
     );
 }

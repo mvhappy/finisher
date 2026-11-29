@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fin_core::CoreError;
-use fin_plugin_api::{MANIFEST_FILE, PluginId, SourceClass, validate};
+use fin_plugin_api::{MANIFEST_FILE, PluginId, validate};
 use fin_registry::plan::{
     Accept, InstalledPlugin, PlanInput, PlanRequest, SourceKind, ValidationReport, make_plan,
 };
