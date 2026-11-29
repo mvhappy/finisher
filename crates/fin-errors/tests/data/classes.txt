@@ -153,6 +153,16 @@ HUMAN_ONLY	denied
 IDEM_KEY_REUSED	validation
 IDENTITY_MISMATCH	validation
 INCOMPLETE_FILES	internal
+INGEST_BUSY	unavailable
+INGEST_CHUNK_HASH	validation
+INGEST_EXPIRED	validation
+INGEST_HASH_MISMATCH	conflict
+INGEST_NOT_FOUND	validation
+INGEST_OFFSET	conflict
+INGEST_PAUSED	unavailable
+INGEST_PLACE_REFUSED	denied
+INGEST_QUOTA	unavailable
+INGEST_TOO_MANY	unavailable
 INSERT_INSIDE_CLIP	validation
 INTERNAL	internal
 INVALID_ARGS	internal

@@ -13,13 +13,13 @@ schemas and RULES, protocol constants, fin-errors `ingest` codes, scope `project
 - [ ] T5-T8 Batch B (#956-#959); T9-T11 Batch C (#960-#962); T12 Batch D (#963)
 
 ## Status
-- Branch cut from integration ec9391422.
+- Task 1 implemented and committed; targeted checks green (see below). Awaiting review and `--task 952` land.
 
 ## Next step
-- Implement Task 1 test-first; review; land with `--task 952`.
+- Coordinator: review; decide the open points in the report (device-only rule, stub handlers vs capabilities); land with `--task 952`.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- None yet.
+- cargo test -p fin-errors 24 pass, clippy -D warnings clean; vitest contracts + finisherd ingest/device-roots/remote-listener green; finisherd tsc clean; lite node gates (see report).

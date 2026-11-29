@@ -42,6 +42,25 @@ export type Rational = string;
  */
 export type FontUnpinnedItem = string | SkipOfFrame;
 /**
+ * Why `INGEST_PLACE_REFUSED`: `symlink` (`sources` or an ancestor is a link, junction or
+ * reparse point), `notAFolder` (`sources` is a file), `outsideRoot` (the project folder is
+ * outside the device's roots), `rootMoved` (its identity changed since begin), `name` (the
+ * name sanitises to nothing, or both content names are held by other bytes).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestPlaceReason".
+ */
+export type IngestPlaceReason = "symlink" | "notAFolder" | "outsideRoot" | "rootMoved" | "name";
+/**
+ * Which limit `INGEST_QUOTA` hit: `file`, `device` and `server` are byte caps (none are set by
+ * default, owner decision 3: headroom only); `disk` is the free-space headroom of the staging
+ * or the destination volume.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestQuotaReason".
+ */
+export type IngestQuotaReason = "file" | "device" | "server" | "disk";
+/**
  * The kinds of entity a patch upserts or removes, in the order a patch lists them.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -293,6 +312,16 @@ export interface ErrorDetails {
   INCOMPLETE_FILES: {
     [k: string]: unknown;
   };
+  INGEST_BUSY: IngestBusy;
+  INGEST_CHUNK_HASH: IngestChunkHash;
+  INGEST_EXPIRED: IngestExpired;
+  INGEST_HASH_MISMATCH: IngestHashMismatch;
+  INGEST_NOT_FOUND: IngestNotFound;
+  INGEST_OFFSET: IngestOffset;
+  INGEST_PAUSED: IngestPaused;
+  INGEST_PLACE_REFUSED: IngestPlaceRefused;
+  INGEST_QUOTA: IngestQuota;
+  INGEST_TOO_MANY: IngestTooMany;
   INSERT_INSIDE_CLIP: InsertInsideClip;
   INTERNAL: {
     [k: string]: unknown;
@@ -3380,6 +3409,100 @@ export interface IdemKeyReused {
  */
 export interface IdentityMismatch {
   reason: string;
+}
+/**
+ * `INGEST_BUSY`: another request for the session is still running (one at a time per session).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestBusy".
+ */
+export interface IngestBusy {
+  session: string;
+}
+/**
+ * `INGEST_CHUNK_HASH`: the chunk at `offset` did not hash to its `Ingest-Chunk-Hash`; nothing advanced.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestChunkHash".
+ */
+export interface IngestChunkHash {
+  offset: number;
+}
+/**
+ * `INGEST_EXPIRED`: the session the caller named, ended by its idle or absolute expiry.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestExpired".
+ */
+export interface IngestExpired {
+  session: string;
+}
+/**
+ * `INGEST_HASH_MISMATCH`: the declared `blake3:` hash and the one the staged bytes have; the
+ * session fails and its staging is deleted.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestHashMismatch".
+ */
+export interface IngestHashMismatch {
+  actual: string;
+  expected: string;
+}
+/**
+ * `INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestNotFound".
+ */
+export interface IngestNotFound {
+  session: string;
+}
+/**
+ * `INGEST_OFFSET`: the offset the session is at (`expected`); the client resumes from it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestOffset".
+ */
+export interface IngestOffset {
+  expected: number;
+}
+/**
+ * `INGEST_PAUSED`: the session's project is closed here; reopen it and the upload goes on.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestPaused".
+ */
+export interface IngestPaused {
+  projectId: string;
+}
+/**
+ * `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestPlaceRefused".
+ */
+export interface IngestPlaceRefused {
+  reason: IngestPlaceReason;
+}
+/**
+ * `INGEST_QUOTA`: the `limit` (bytes) and what the session `needed`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestQuota".
+ */
+export interface IngestQuota {
+  limit: number;
+  needed: number;
+  reason: IngestQuotaReason;
+}
+/**
+ * `INGEST_TOO_MANY`: open sessions at the `limit` (per device or per server).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestTooMany".
+ */
+export interface IngestTooMany {
+  limit: number;
 }
 /**
  * `INSERT_INSIDE_CLIP` (`ops::util::ripple`): a ripple insert at a time inside an item
@@ -10007,6 +10130,53 @@ export const IdentityMismatchSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const identityMismatchMatches: Same<typeof IdentityMismatchSchema.Type, IdentityMismatch> = true;
+export const IngestBusySchema = Schema.Struct({
+  session: Schema.String,
+});
+export const ingestBusyMatches: Same<typeof IngestBusySchema.Type, IngestBusy> = true;
+export const IngestChunkHashSchema = Schema.Struct({
+  offset: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const ingestChunkHashMatches: Same<typeof IngestChunkHashSchema.Type, IngestChunkHash> = true;
+export const IngestExpiredSchema = Schema.Struct({
+  session: Schema.String,
+});
+export const ingestExpiredMatches: Same<typeof IngestExpiredSchema.Type, IngestExpired> = true;
+export const IngestHashMismatchSchema = Schema.Struct({
+  actual: Schema.String,
+  expected: Schema.String,
+});
+export const ingestHashMismatchMatches: Same<typeof IngestHashMismatchSchema.Type, IngestHashMismatch> = true;
+export const IngestNotFoundSchema = Schema.Struct({
+  session: Schema.String,
+});
+export const ingestNotFoundMatches: Same<typeof IngestNotFoundSchema.Type, IngestNotFound> = true;
+export const IngestOffsetSchema = Schema.Struct({
+  expected: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const ingestOffsetMatches: Same<typeof IngestOffsetSchema.Type, IngestOffset> = true;
+export const IngestPausedSchema = Schema.Struct({
+  projectId: Schema.String,
+});
+export const ingestPausedMatches: Same<typeof IngestPausedSchema.Type, IngestPaused> = true;
+export const IngestPlaceReasonSchema = Schema.Literals(["symlink", "notAFolder", "outsideRoot", "rootMoved", "name"]);
+export const ingestPlaceReasonMatches: Same<typeof IngestPlaceReasonSchema.Type, IngestPlaceReason> = true;
+export const IngestPlaceRefusedSchema = Schema.Struct({
+  reason: IngestPlaceReasonSchema,
+});
+export const ingestPlaceRefusedMatches: Same<typeof IngestPlaceRefusedSchema.Type, IngestPlaceRefused> = true;
+export const IngestQuotaReasonSchema = Schema.Literals(["file", "device", "server", "disk"]);
+export const ingestQuotaReasonMatches: Same<typeof IngestQuotaReasonSchema.Type, IngestQuotaReason> = true;
+export const IngestQuotaSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  needed: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  reason: IngestQuotaReasonSchema,
+});
+export const ingestQuotaMatches: Same<typeof IngestQuotaSchema.Type, IngestQuota> = true;
+export const IngestTooManySchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const ingestTooManyMatches: Same<typeof IngestTooManySchema.Type, IngestTooMany> = true;
 export const InsertInsideClipSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: RationalSchema,
@@ -12957,6 +13127,16 @@ export const ERROR_DETAILS_SCHEMA = {
   HUMAN_ONLY: HumanOnlySchema,
   IDEM_KEY_REUSED: IdemKeyReusedSchema,
   IDENTITY_MISMATCH: IdentityMismatchSchema,
+  INGEST_BUSY: IngestBusySchema,
+  INGEST_CHUNK_HASH: IngestChunkHashSchema,
+  INGEST_EXPIRED: IngestExpiredSchema,
+  INGEST_HASH_MISMATCH: IngestHashMismatchSchema,
+  INGEST_NOT_FOUND: IngestNotFoundSchema,
+  INGEST_OFFSET: IngestOffsetSchema,
+  INGEST_PAUSED: IngestPausedSchema,
+  INGEST_PLACE_REFUSED: IngestPlaceRefusedSchema,
+  INGEST_QUOTA: IngestQuotaSchema,
+  INGEST_TOO_MANY: IngestTooManySchema,
   INSERT_INSIDE_CLIP: InsertInsideClipSchema,
   INVALID_ARGS: InvalidArgsSchema,
   INVALID_ARGUMENT: InvalidArgumentSchema,
