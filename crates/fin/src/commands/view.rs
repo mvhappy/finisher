@@ -28,7 +28,7 @@ pub struct StatusArgs {}
 /// as it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as
 /// a table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own
 /// `branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another
-/// device's branch, or its lease's reason).
+/// device's branch, or its lease's reason). `warnings` leads with the server's sandbox warnings.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
@@ -315,10 +315,31 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         "assets": p.assets.keys().collect::<Vec<_>>(),
         "fonts": { "missing": list("missing"), "fetching": list("fetching"),
                    "failed": list("failed"), "unmeasured": unmeasured_list(&marks) },
-        "warnings": st["warnings"].as_array().cloned().unwrap_or_default(),
+        "warnings": warnings(backend, &st["warnings"]),
     });
     summarise(&mut doc);
     Ok(crate::seen::saw(backend, &reference, &snap, doc))
+}
+
+/// The server's sandbox warnings (`server.status`), then the project's: on a host where media
+/// workers, hooks, agents or plugins run unconfined, `fin status` says so persistently too (spec 6
+/// §3.5.1, F2; sp7 §8.9; sp8 §3.1; #864). They come first, so the summary's cap never cuts them.
+/// A `server.status` that does not answer (no `server.read`) adds none, never failing the status.
+fn warnings(backend: &dyn Backend, project: &Value) -> Vec<Value> {
+    let unconfined =
+        |w: &&Value| w["code"] == "SANDBOX_DISABLED" || w["code"] == "PLUGINS_UNCONFINED";
+    let mut all: Vec<Value> = match backend.server_call("server.status", json!({})) {
+        Ok(server) => server["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(unconfined)
+            .cloned()
+            .collect(),
+        Err(_) => vec![],
+    };
+    all.extend(project.as_array().cloned().unwrap_or_default());
+    all
 }
 
 /// A branch's own `readOnly` (`{reason, scope}`) with its reason's `fix`, as the project's

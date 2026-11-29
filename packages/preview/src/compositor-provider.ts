@@ -111,10 +111,10 @@ export interface CompositorOptions {
   readonly lottie?: boolean;
   /** The Lottie host to use (tests); default one on `lottieModule` and `lottieWorker`. */
   readonly lottieHost?: Pick<LottieHost, "draw" | "close">;
-  /** The proxy codec the default pool asks for (`probe.ts` `proxyCodecHere`, Decision 8); default AV1. */
+  /** Whether the default pool accepts the server's H.264 (`h264`) or asks for AV1 (`probe.ts` `proxyCodecHere`, Decision 8); default AV1. */
   readonly codec?: ProxyCodec;
   /** The decoder pool to read clips from (tests); default one on the context. */
-  readonly pool?: Pick<DecoderPool, "seek" | "close">;
+  readonly pool?: Pick<DecoderPool, "seek" | "close"> & Partial<Pick<DecoderPool, "report">>;
   /** Reads a capability URL's bytes (default `fetch` against the worker's origin). */
   readonly fetchBytes?: (url: string) => Promise<Uint8Array>;
   /** The clock the back-offs are measured on (ms; default `Date.now`). */
@@ -178,7 +178,7 @@ export class CompositorProvider implements FrameProvider {
   /** `undefined` once a reopen after a lost device failed: every draw is then `GPU_DEVICE_LOST`. */
   #c: WasmCompositor | undefined;
   #adapter: Adapter;
-  readonly #pool: Pick<DecoderPool, "seek" | "close">;
+  readonly #pool: Pick<DecoderPool, "seek" | "close"> & Partial<Pick<DecoderPool, "report">>;
   readonly #images = new Map<string, Raster | FinErrorLike>();
   readonly #lottie: Pick<LottieHost, "draw" | "close"> | undefined;
   /** Each template's last verdict, when it was asked, and when a size-refused pass may be asked again. */
@@ -550,7 +550,7 @@ export class CompositorProvider implements FrameProvider {
   }
 
   report(): ProviderReport {
-    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
+    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#pool.report?.().codec ?? this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
   }
 
   close(): void {

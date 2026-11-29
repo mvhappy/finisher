@@ -38,6 +38,11 @@ export interface FileId {
   readonly dev: string;
   readonly nlink: number;
   readonly isFile: boolean;
+  /**
+   * A folder. Absent (an injected `PathEnv`) means "not a file is a folder", the old reading. The
+   * host's sets it, so a socket, FIFO or device (e.g. a Codex daemon's `*.sock` link) is neither.
+   */
+  readonly isDir?: boolean;
   /** Identity, link count and mtime: what changes when the file or folder does. */
   readonly stamp: string;
 }
@@ -89,6 +94,9 @@ export function idOf(env: PathEnv, p: string): FileId | null | "error" {
   }
 }
 
+/** Neither a regular file nor a folder (a socket, FIFO or device): no credential, nothing to list. */
+const isOther = (id: FileId): boolean => !id.isFile && id.isDir === false;
+
 /** `p` resolved through every link on the way (`realpath`), or undefined where it cannot be. */
 function resolved(env: PathEnv, p: string): string | undefined {
   try {
@@ -134,6 +142,17 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   // `realpath` that records a source's real place (Windows PC run at db5d6921: win32 used to rely
   // on `realpath` alone). Per-process paths exist only off Windows.
   // `link`: a listing showed `p` as a link, so its walk reads the link text without an `lstat` first.
+  /**
+   * A link to a socket, FIFO or device at a stable place (a Codex daemon's `*.sock` links into
+   * /tmp): no credential and nothing to list, so the walk passes it by. A walk that passes a
+   * per-process path (`/proc`, `/dev/fd`, `/dev/std*`) or can't be walked is never passed by: it
+   * resolves in the CLI's process, not here (review 7D codexo-12).
+   */
+  const passBy = (child: string, id: FileId | null): boolean => {
+    if (id === null || !isOther(id)) return false;
+    const walk = traversal(child, env, true);
+    return walk !== null && !walk.some((x) => perProcess(x, env));
+  };
   const checked = (p: string, whole: boolean, link = false): boolean => {
     const walk = traversal(p, env, link);
     sources.push({ path: p, passes: walk ?? [p], whole });
@@ -221,6 +240,8 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
               incomplete.push(`${child}: it cannot be read`);
               continue;
             }
+            // Not walked as a folder that can't be listed (`passBy`).
+            if (passBy(child, id)) continue;
             isDir = id !== null && !id.isFile;
             linkId = id;
           }
@@ -269,7 +290,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const isFolder = (p: string) => {
     const id = idOf(env, p);
     if (id === "error") incomplete.push(`${p}: its identity cannot be read`);
-    return id !== null && id !== "error" && !id.isFile;
+    return id !== null && id !== "error" && !id.isFile && !isOther(id);
   };
   /** Every git `config` and `config.worktree` under `g`, `objects/` never entered; bounded, fail-closed. */
   const GIT_CONFIGS = new Set(["config", "config.worktree"]);
@@ -309,6 +330,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
               incomplete.push(`${child}: it cannot be read`);
               continue;
             }
+            if (passBy(child, id)) continue;
             isDir = id !== null && !id.isFile;
           }
           if (isDir) {

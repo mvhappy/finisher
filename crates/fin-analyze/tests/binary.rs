@@ -1,8 +1,8 @@
 //! The real `fin-analyze` binary (cargo's build of this package) as a cold plugin process
 //! against the SDK's test fake host (plan 8C Task 26): `hello` names `plugin.analyze` v1, the
 //! SDK's error contract for an analyzer it lacks and for a job without the runtime, and, on the
-//! real models (`FIN_REQUIRE_MODELS`), a fixture clip transcribed through `media.pcm` and `out/`
-//! to the same bytes as the pipeline run in process.
+//! real models (`FIN_REQUIRE_MODELS`), a fixture clip transcribed through `media.pcm`, the start
+//! model read under `pkg` and `out/` to the same bytes as the pipeline run in process.
 // The host's side writes the job's in/ and reads its out/ (crates/fin-analyze/clippy-allow.json).
 #![allow(clippy::disallowed_methods)]
 
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use fin_analyze::engines::OnnxEngines;
-use fin_analyze::speech::{self, OUTPUT, Options};
+use fin_analyze::speech::{self, CORRECTOR_NAME, OUTPUT, Options};
 use fin_jobs::{JobError, KindVersion, WorkerMsg};
 use fin_plugin_api::protocol::handles::{Handle, root_env_name};
 use fin_plugin_api::protocol::{AnalyzeResult, ModelPath};
@@ -199,6 +199,10 @@ fn binary_transcribes_a_fixture_clip_through_the_fake_host() {
         String::from_utf8_lossy(&in_process),
         "the binary's transcript is the in-process pipeline's"
     );
+    // The binary read the start model through the SDK's `pkg` handle (the package folder the
+    // host grants), as a job does.
+    let t: fin_core::analysis::Transcript = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(t.models.corrector, CORRECTOR_NAME);
     let phases: std::collections::BTreeSet<_> = progress
         .iter()
         .filter_map(|(_, p)| p.phase.clone())

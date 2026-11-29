@@ -341,19 +341,28 @@ describe("the orphan matte sweep at project open (#363)", () => {
     const { projectId, dir } = await project(h.r);
     await run(h.r.close(projectId));
     h.arm(projectId);
-    await run(h.r.open(dir));
-    // What the engine accepted: `setRoots` calls that resolved, in order (on the worker, after the sweep).
+    // The open may itself land in the sweep under load (#782), so the roots change once the sweep
+    // has the engine, not once the open has answered.
+    const opened = run(h.r.open(dir));
+    await h.started();
+    // What the engine accepted: `setRoots` calls that resolved, in order, and when (on the worker, after the sweep).
     const engine = h.r.engineOf(projectId)!;
     const set = engine.setRoots.bind(engine);
-    const accepted: string[] = [];
-    engine.setRoots = (roots: string) => set(roots).then((out) => (accepted.push(roots), out));
-    await new Promise((res) => setTimeout(res, 300));
+    const accepted: Array<{ roots: string; at: number }> = [];
+    let reached: () => void = () => {};
+    const pushed = new Promise<void>((res) => (reached = res));
+    engine.setRoots = (roots: string) => set(roots).then((out) => (accepted.push({ roots, at: performance.now() }), reached(), out));
+    // Still the turn the sweep's engine call began in: its settling, a later turn, has not run yet.
     expect(h.sweptAt()).toBe(Number.POSITIVE_INFINITY);
     dirs = { libraries: { lib: join(tmp, "lib") }, folders: {} };
     h.r.rootsChanged?.();
+    await pushed;
+    await opened;
     await h.swept();
+    // Time for a second, unwanted push to land.
     await new Promise((res) => setTimeout(res, 300));
-    expect(accepted.map((j) => (JSON.parse(j) as { libraries: unknown }).libraries)).toEqual([{ lib: join(tmp, "lib") }]);
+    expect(accepted.map(({ roots }) => (JSON.parse(roots) as { libraries: unknown }).libraries)).toEqual([{ lib: join(tmp, "lib") }]);
+    expect(accepted[0]!.at).toBeGreaterThanOrEqual(h.sweptAt());
   });
 
   test("a call while the sweep at open has the engine waits for it: never its ENGINE_BUSY", async () => {

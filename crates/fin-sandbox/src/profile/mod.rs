@@ -13,7 +13,7 @@ pub use agent::{PROJECT_STATE, agent, agent_deny_read};
 pub use hook::hook;
 pub use plugin::{dev_package_check, plugin};
 pub use toolchain::{user_toolchains, user_toolchains_in, user_toolchains_with};
-pub use worker::worker;
+pub use worker::{TEST_WORKER_WRITE_ENV, worker};
 
 /// The builders for a named OS, so the macOS goldens (plan 7C Task 8) are checked on every OS.
 #[doc(hidden)]

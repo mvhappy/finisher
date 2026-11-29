@@ -322,11 +322,26 @@ pub(crate) fn command(binary_dir: &Path, req: &SpawnRequest) -> Result<PlatformC
 mod tests {
     use super::*;
 
+    /// Every refused name exists as a file, so the name check is what refuses it.
     #[test]
     fn bundled_names_are_limited() {
-        let dir = std::env::temp_dir();
-        assert!(resolve(&dir, &Program::Bundled("sh".into())).is_err());
-        assert!(resolve(&dir, &Program::Bundled("../fin-workers".into())).is_err());
-        assert!(resolve(&dir, &Program::Path("relative/bin".into())).is_err());
+        let root = std::env::temp_dir().join(format!("fin-spawner-names-{}", std::process::id()));
+        let dir = root.join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        for name in ["sh", "fin-workers2", "fin-workers"] {
+            std::fs::write(dir.join(exe(name)), b"").unwrap();
+        }
+        std::fs::write(root.join(exe("fin-workers")), b"").unwrap();
+        let bundled = |name: &str| resolve(&dir, &Program::Bundled(name.into()));
+        let known = bundled("fin-workers");
+        let refused = ["sh", "fin-workers2", "../fin-workers"].map(|n| (n, bundled(n).is_err()));
+        let relative = resolve(&dir, &Program::Path("relative/bin".into())).is_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(known, Ok(dir.join(exe("fin-workers"))));
+        for (name, err) in refused {
+            assert!(err, "{name} resolved");
+        }
+        assert!(relative);
     }
 }

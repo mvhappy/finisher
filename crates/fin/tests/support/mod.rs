@@ -286,12 +286,13 @@ impl Server {
             .arg(&self.sd)
             .args(&self.args)
             .env_remove("FIN_SERVER")
-            // Tests never touch the OS keychain (5B Decision 4); a test's own env may override it.
-            .env("FIN_SECRETS", "file")
             // Writers are strict in tests (arch D51, #323): the server checks every error it sends
             // against the error catalogue; a refused one answers `INTERNAL` naming code and path.
             .env("FIN_STRICT_ERRORS", "1")
             .envs(self.env.iter().map(|(k, v)| (k, v)))
+            // Tests never touch the OS keychain (5B Decision 4; 6F Task 25): set after the test's
+            // own env, so nothing overrides it (`scripts/check-test-secrets.mjs`).
+            .env("FIN_SECRETS", "file")
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)

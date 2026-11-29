@@ -86,6 +86,17 @@ export function finBinary(repo: string, env: Env = process.env, platform = proce
   return join(resolve(repo, env.CARGO_TARGET_DIR || "target"), "release", platform === "win32" ? "fin.exe" : "fin");
 }
 
+/**
+ * A harness finisherd's environment: the caller's, the run's `extra`, the fin-node build it loads
+ * (`FIN_NODE_BINARY_DIR`), and always `FIN_SECRETS=file`. In `auto` a server stores its data key in
+ * the OS keychain (Windows' Credential Manager, the macOS Keychain) and nothing removes it when the
+ * run's folders go; on Windows hundreds of runs filled the store until no entry could be added
+ * (6F Task 25). The file store lives in the server data, which the run removes.
+ */
+export function serverEnv(env: Env, extra: Readonly<Record<string, string>> = {}, binaryDir?: string): Env {
+  return { ...env, ...extra, ...(binaryDir === undefined ? {} : { FIN_NODE_BINARY_DIR: binaryDir }), FIN_SECRETS: "file" };
+}
+
 /** Variables `fin` reads that must not leak in from the caller (as `crates/fin/tests/support/mod.rs` `fin_cmd` clears them). */
 const SCRUBBED = [
   "FIN_SERVER",
@@ -110,4 +121,35 @@ export function finEnv(serverData: string, env: Env = process.env): Env {
   const out: Env = { ...env, FIN_SERVER_DATA: serverData, FIN_SECRETS: "file", FIN_TEST_CHECK_OUTPUT: "1" };
   for (const name of SCRUBBED) delete out[name];
   return out;
+}
+
+/**
+ * The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings.
+ * A WebGPU canvas also needs Vulkan and ANGLE on SwiftShader there (6F Task 9, measured on the
+ * pinned headless shell): without both, `getCurrentTexture()` on a WebGPU `OffscreenCanvas` throws
+ * "A valid external Instance reference no longer exists" (and the device is lost); without
+ * `--use-vulkan=swiftshader` the page never shows it (a screenshot or `drawImage` reads nothing).
+ */
+export function gpuArgs(platform: string = process.platform, env: Env = process.env): string[] {
+  const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
+  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
+  // macOS and Windows: the headless shell keeps its GPU off unless it is enabled (WebGPU falls
+  // back to SwiftShader on macOS and has no adapter on Windows); with `--enable-gpu` the adapter is
+  // the machine's own (Metal, 6F Task 24; D3D12, Task 25).
+  else if (platform === "darwin") args.push("--enable-gpu");
+  // Windows: the headless shell ships no dxcompiler.dll (Chrome and Electron do), so Dawn's D3D12
+  // device fails to open (`DynamicLib.Open: dxcompiler.dll`) unless it compiles with the OS's FXC
+  // (`D3DCompiler_47.dll`). Task 25.
+  else if (platform === "win32") args.push("--enable-gpu", "--disable-dawn-features=use_dxc");
+  return args;
+}
+
+/** What a harness finisherd is spawned as: the checkout's `main.ts` on the run's server data, serving `dist`, with `serverEnv`'s environment. */
+export function serverLaunch(
+  repo: string,
+  o: { serverData: string; dist: string; binaryDir?: string | undefined; extra?: Readonly<Record<string, string>> | undefined },
+  env: Env = process.env,
+  node: string = process.execPath,
+): { command: string; args: string[]; env: Env } {
+  return { command: node, args: [join(repo, "apps/finisherd/src/main.ts"), "--server-data", o.serverData, "--preview-harness", o.dist], env: serverEnv(env, o.extra ?? {}, o.binaryDir) };
 }

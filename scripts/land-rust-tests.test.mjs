@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseArtifacts, runnerOf, testEnv } from "./land-rust-tests.mjs";
 
+// The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
+// setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
+const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_")));
+
 const art = (o) => JSON.stringify({ reason: "compiler-artifact", manifest_path: "/w/crates/fin-a/Cargo.toml", profile: { test: true }, ...o });
 
 test("parseArtifacts keeps the test executables (unit and integration), with their crate, and the native lib dirs", () => {
@@ -50,7 +54,7 @@ test("a failed build removes the previous landing's list, so `run` cannot run ol
     writeFileSync(cargo, `#!/bin/sh\nif [ "$1" = metadata ]; then echo '{"packages":[],"target_directory":"${dir}"}'; exit 0; fi\nexit 101\n`);
     chmodSync(cargo, 0o755);
     const script = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
-    const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CARGO_TARGET_DIR: dir };
+    const env = { ...baseEnv, PATH: `${dir}:${process.env.PATH}`, CARGO_TARGET_DIR: dir };
     const b = spawnSync(process.execPath, [script, "build"], { encoding: "utf8", env });
     assert.equal(b.status, 1, b.stderr);
     assert.equal(existsSync(join(dir, "land-tests.json")), false);
