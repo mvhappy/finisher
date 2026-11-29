@@ -9,7 +9,7 @@
 //! - the anchor is opened with `FILE_FLAG_OPEN_REPARSE_POINT` and must be a directory (a reparse
 //!   point is `Link`), the one recorded (its volume and file id: another folder put in its place
 //!   is `Changed`), at the path recorded (its final path, case-insensitively: a link swapped in
-//!   above it is `Link`);
+//!   above it is `Link`; one to the same folder in another case reaches the folder the id pins);
 //! - below it every segment keeps its per-segment checks, and the file its final-path check, so
 //!   the walked path is the file's from the volume root down.
 //!
@@ -35,7 +35,8 @@ use super::{create_file, final_path, info, join, split};
 use crate::checks::{Fail, Kind, Reason};
 
 /// At most this many anchors are kept (a warm worker records one per visiting job); the oldest
-/// goes first. A walk through a forgotten anchor fails closed (the volume-root walk).
+/// goes first. A walk through a forgotten anchor fails closed (the volume-root walk; a read then
+/// opens by its full path, [`by_full_path`]).
 const MAX_ANCHORS: usize = 64;
 
 struct Anchor {
@@ -79,19 +80,21 @@ pub(crate) fn contained() -> bool {
     })
 }
 
-/// Whether a read whose walk failed with `fail` opens its file by its full path instead: the
-/// walk was refused (`ERROR_ACCESS_DENIED`) in an AppContainer (or a test pretends one). The
+/// Whether a read whose walk of `dirs` failed with `fail` opens its file by its full path
+/// instead: no anchor is on the path and the walk was refused (`ERROR_ACCESS_DENIED`) in an
+/// AppContainer (or a test pretends one). A path through an anchor never does: a refused
+/// anchor, or a folder below it, is not stepped around (the anchor's id check stands). The
 /// token holds `SeChangeNotifyPrivilege` (every AppContainer token keeps it: no folder on the
 /// way is access-checked), so the file's own ACL decides: the container opens only what it was
 /// granted. The open is the walk's leaf open, with `FILE_FLAG_OPEN_REPARSE_POINT` (a reparse
 /// point is `Link`), and its final path must still be the whole requested one (a junction or
 /// symlink anywhere above is `Link`).
-pub(super) fn by_full_path(fail: &Fail) -> bool {
+pub(super) fn by_full_path(fail: &Fail, dirs: &[Vec<u16>]) -> bool {
     let denied = fail
         .cause
         .as_ref()
         .is_some_and(|e| e.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32));
-    denied && (crate::hooks::pretends_contained() || contained())
+    denied && (crate::hooks::pretends_contained() || contained()) && start(dirs).is_none()
 }
 
 /// Opens the directory `full` names without following a reparse point: a directory, else

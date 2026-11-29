@@ -111,3 +111,54 @@ fn only_a_read_opens_by_its_full_path() {
     assert!(made.is_err());
     assert!(!root.join("new").exists());
 }
+
+/// Makes `dir` (new, empty) case-sensitive; `false` where this Windows cannot.
+fn case_sensitive(dir: &Path) -> bool {
+    std::fs::create_dir(dir).unwrap();
+    Command::new("fsutil.exe")
+        .args(["file", "setCaseSensitiveInfo"])
+        .arg(dir)
+        .arg("enable")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn a_junction_to_a_sibling_of_another_case_is_refused() {
+    let (_t, root) = tmp();
+    let cs = root.join("cs");
+    if !case_sensitive(&cs) {
+        eprintln!("SKIP a case-sensitive folder: fsutil setCaseSensitiveInfo is not available");
+        return;
+    }
+    std::fs::create_dir(cs.join("a")).unwrap();
+    write(&cs.join("a").join("f"), b"lower");
+    junction(&cs.join("A"), &cs.join("a"));
+    let through = cs.join("A").join("f");
+    // The final path matches without case; the name the file was opened by is the junction's
+    // target's. Unconfined, the walk refuses the segment itself.
+    assert_eq!(reason(&contained(&through).unwrap_err()), "link");
+    assert_eq!(reason(&checked_open(&through, CAP).unwrap_err()), "link");
+    assert!(contained(&cs.join("a").join("f")).is_ok());
+}
+
+#[test]
+fn a_path_spelled_in_another_case_opens() {
+    let (_t, root) = tmp();
+    std::fs::create_dir(root.join("Sub")).unwrap();
+    write(&root.join("Sub").join("F"), b"x");
+    let other = root.join("sub").join("f");
+    assert!(contained(&other).is_ok());
+    assert!(checked_open(&other, CAP).is_ok());
+    let s = root.join("Sub").join("F").to_string_lossy().into_owned();
+    // `\\?\C:\…`: the drive letter lower-cased.
+    let at = s.find(':').unwrap() - 1;
+    let lower = PathBuf::from(format!(
+        "{}{}{}",
+        &s[..at],
+        s[at..=at].to_lowercase(),
+        &s[at + 1..]
+    ));
+    assert!(contained(&lower).is_ok());
+    assert!(checked_open(&lower, CAP).is_ok());
+}

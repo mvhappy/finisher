@@ -179,3 +179,43 @@ fn a_junction_put_above_the_anchor_is_refused() {
         "link"
     );
 }
+
+/// Everyone denied `SYNCHRONIZE` and attribute reads on a folder (every `CreateFileW` asks
+/// `SYNCHRONIZE`) until dropped.
+struct Denied(PathBuf);
+
+impl Denied {
+    fn on(dir: &Path) -> Option<Denied> {
+        let ok = Command::new("icacls")
+            .arg(dir)
+            .args(["/deny", "*S-1-1-0:(S,RA)"])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        ok.then(|| Denied(dir.to_path_buf()))
+    }
+}
+
+impl Drop for Denied {
+    fn drop(&mut self) {
+        let _ = Command::new("icacls")
+            .arg(&self.0)
+            .args(["/remove:d", "*S-1-1-0"])
+            .output();
+    }
+}
+
+#[test]
+fn a_refused_folder_below_the_anchor_is_not_opened_around() {
+    // The full-path read is for a path with no anchor: below one, a refusal stands.
+    let (_t, root) = tmp();
+    let j = job(&root);
+    let dir = contained(&j).unwrap();
+    let Some(_denied) = Denied::on(&dir.input()) else {
+        eprintln!("SKIP a denied folder: icacls failed");
+        return;
+    };
+    pretend_contained(true);
+    let got = checked_open(&dir.input().join("f"), CAP);
+    pretend_contained(false);
+    assert!(got.is_err(), "the read went around the refused folder");
+}
