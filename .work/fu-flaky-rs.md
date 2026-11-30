@@ -4,19 +4,16 @@
 Deterministic host_common deadlines (#1015); #999, #1000, #1001 fixed here.
 
 ## Status
-- Review fixes in progress: regen for optional `TestQosParams.waitMs`, #999 overall alive
-  deadline, #1000 clock read before stamps, hang backstops, hung scale test on the clock.
+- Review fixes built and verified; 10-run loaded proofs green on the macOS host.
 
 ## Next step
-Build, clippy `-D warnings` (fin-jobs, fin-library, fin-jobhost, fin-workers), one run of the
-touched test binaries, `node scripts/check-generated-types.mjs`; then 10 loaded runs of the
-whole `host_common` binary on the macOS host.
+Land with --task 999 1000 1001 1015.
 
 ## Blockers/questions
-The build host's disk: no build while under 25 GB free.
+None.
 
 ## Last verification
-- Linux at the regen commit (the build host): check-generated-types ok; clippy -D warnings and fmt
-  clean on fin-jobs, fin-jobhost, fin-workers (test-hooks), fin-library; tests: fin-jobs
-  worker_runtime, fin-library walk_fds and lib, fin-jobhost, fin-workers host_common 36/0,
-  host_unix, family_test all green. 10-run loaded proofs: on the macOS host next.
+- Linux: check-generated-types ok; clippy -D warnings and fmt clean on fin-jobs, fin-jobhost,
+  fin-workers (test-hooks), fin-library; touched test binaries green.
+- macOS at 1f5a37b36, 8 looping test binaries beside, ~0% idle CPU: worker_runtime 10/10,
+  walk_fds 10/10, host_common 10/10.
