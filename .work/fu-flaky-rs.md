@@ -16,4 +16,7 @@ whole `host_common` binary on the macOS host.
 The build host's disk: no build while under 25 GB free.
 
 ## Last verification
-eac1f6ba0: macOS host 10/10 for the #999, #1000, #1001 tests; host_common binary 9/10 (#1015).
+- Linux at the regen commit (the build host): check-generated-types ok; clippy -D warnings and fmt
+  clean on fin-jobs, fin-jobhost, fin-workers (test-hooks), fin-library; tests: fin-jobs
+  worker_runtime, fin-library walk_fds and lib, fin-jobhost, fin-workers host_common 36/0,
+  host_unix, family_test all green. 10-run loaded proofs: on the macOS host next.
