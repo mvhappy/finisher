@@ -42,6 +42,14 @@ impl Windows {
         self.start.is_some_and(|s| s < ts)
     }
 
+    /// Drops the open window unwritten; a late sample still joins a window after the last one
+    /// closed.
+    pub fn drop_open(&mut self) {
+        self.start = None;
+        self.keys.clear();
+        self.per_metric = [0, 0];
+    }
+
     pub fn add(&mut self, s: &Sample, window_ms: u64) {
         let at = s.ts.max(self.closed_until);
         let start = *self.start.get_or_insert(at - at % window_ms.max(1));

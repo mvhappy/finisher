@@ -530,7 +530,7 @@ fn diagnostics_export_filters_limit_and_as_upload() {
     let cli = lines(sd, root, &["--kind", "cli.command"]);
     let two = lines(sd, root, &["--kind", "cli.command", "--limit", "2"]);
     assert_eq!(two.len(), 2);
-    // Each export records itself, so the lists grow between calls: compare order, not identity.
+    // The limit keeps the first entries in order.
     assert!(cli.len() >= 3);
     assert!(two[0]["ts"].as_u64() <= two[1]["ts"].as_u64());
     assert!(lines(sd, root, &["--since", "2999-01-01"]).is_empty());
@@ -619,8 +619,12 @@ fn diagnostics_purge_selectors() {
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let before = purge(&mut console, json!({ "before": 32_503_680_000_000_u64 }));
     assert!(before["removedTotal"].as_u64().unwrap() >= 1, "{before}");
-    let left = lines(sd, root, &[]);
-    assert!(left.is_empty(), "{left:?}");
+    // Read on the console's connection: a new `fin` run's handshake (`server.hello`,
+    // `auth.prove`) is timed, and its `rpc.stats` window could close and be written before its
+    // export reads (#995).
+    let left = console.call("diagnostics.export", json!({}));
+    assert_eq!(left["_tag"], "Success", "{left}");
+    assert_eq!(left["value"]["lines"], json!([]), "{left}");
     marker_edit(&dir, sd, "c");
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let all = purge(&mut console, json!("all"));
