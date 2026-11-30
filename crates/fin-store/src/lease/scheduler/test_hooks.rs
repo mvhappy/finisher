@@ -65,6 +65,27 @@ impl Handle {
         assert!(s.steps >= until || s.exited, "step 5 did not run");
     }
 
+    /// Test hook: [`Handle::wait_idle_steps`] that also ends once the table holds no lease
+    /// (step 5 no longer runs then: an idle release that emptied it, say). A test that moves a
+    /// fake clock a second at a time and waits for this after each move has every table judge
+    /// every second, the idle window's start and end among them, however late its thread runs.
+    #[doc(hidden)]
+    pub fn wait_idle_steps_while_held(&self, n: u64) {
+        let s = lock(&self.shared.state);
+        let until = s.steps + n;
+        let (s, _) = self
+            .shared
+            .wake
+            .wait_timeout_while(s, HANG_GUARD, |s| {
+                s.steps < until && !s.exited && !s.leases.is_empty()
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            s.steps >= until || s.exited || s.leases.is_empty(),
+            "step 5 did not run"
+        );
+    }
+
     /// Test hook: waits until the poll that made beat attempt `n` (passed plus failed) has run
     /// its step 5 too, or the table is fenced (its thread ends before step 5) or ended. Unlike
     /// [`Handle::wait_idle_steps`] after [`Handle::wait_attempts`], it holds however late the

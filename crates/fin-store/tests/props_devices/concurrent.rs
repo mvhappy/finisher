@@ -33,6 +33,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use fin_core::{CoreError, SCHEMA_VERSION, Tx};
 use fin_store::lease::names::{self, LeaseFile};
@@ -55,7 +56,8 @@ enum Step {
     Export { s: usize },
     /// Server `s` polls.
     Poll { s: usize },
-    /// The clock runs past the idle window (30 s) with nothing bound; then everyone polls.
+    /// The clock runs past the idle window (30 s) with nothing bound, every server's table
+    /// judging each second ([`Run::advance_stepped`]); then everyone polls.
     Idle,
     /// Another holder takes branch `b`'s record over at the next epoch, in place.
     Lose { b: usize },
@@ -279,7 +281,7 @@ impl Run<'_> {
                 self.e.poll(&mut self.stores[s]);
             }
             Step::Idle => {
-                self.e.advance(35);
+                self.advance_stepped(35);
                 self.poll_all();
             }
             Step::Lose { b } => {
@@ -362,6 +364,36 @@ impl Run<'_> {
             }
         }
         self.observe()
+    }
+
+    /// Every server's lease tables, each once.
+    fn tables(&self) -> Vec<Arc<Handle>> {
+        let mut out: Vec<Arc<Handle>> = vec![];
+        for s in &self.stores {
+            for b in &self.branches {
+                if let Some(l) = s.lease_of(b)
+                    && !out.iter().any(|t| Arc::ptr_eq(t, l.scheduler()))
+                {
+                    out.push(l.scheduler().clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The fake clock runs `secs` s a second at a time, and after each second every server's
+    /// table runs step 5 twice (the second poll reads the clock after the move) before the next:
+    /// its beats, and the idle window it starts on the activity a poll saw and ends at a poll
+    /// past it, follow the fake clock, not when its thread gets the CPU. With [`is::Env::advance`]
+    /// a thread starved on a loaded host first saw an export's activity late in the 35 s, or
+    /// never polled past the window, and kept the lease (#990).
+    fn advance_stepped(&self, secs: u64) {
+        for _ in 0..secs {
+            self.e.clock.advance(Duration::from_secs(1));
+            for t in self.tables() {
+                t.wait_idle_steps_while_held(2);
+            }
+        }
     }
 
     fn n_servers(&self) -> usize {
