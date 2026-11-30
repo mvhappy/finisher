@@ -74,7 +74,7 @@ export type CodexAccess =
       readonly authMethod?: string;
       readonly planType?: string;
       readonly chargePlanMoney?: boolean;
-      /** With nothing discovered yet: runs the capability probe, which seeds the list, and reads it again (#834). */
+      /** With nothing discovered yet: runs (or shares, `sharedSeed`) the capability probe, which seeds the list, and reads it again (#834). */
       readonly seed?: () => Promise<readonly CliModel[]>;
     }
   | { readonly refused: { readonly code: string; readonly message: string; readonly fix?: string } }

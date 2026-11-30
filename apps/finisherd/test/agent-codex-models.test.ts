@@ -153,17 +153,29 @@ describe("models from the app-server", () => {
     expect(probes).toBe(1);
   });
 
-  test("unnamed_model_seeds_from_probe (#1025): a seed taken before a probe that has since succeeded runs none", async () => {
+  test("unnamed_model_seeds_from_probe (#1025): seeds at once join one probe; one taken before a probe that has since succeeded runs none", async () => {
     const i = { harness: "codex", detected: true, enabled: true, signedIn: true, version: "9.9.9", accountHash: "aaaaaaaa", authMethod: "chatgpt", capabilities: {} } as unknown as ProviderInfo;
     let probes = 0;
+    let release: () => void = () => {};
+    let started: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const running = new Promise<void>((r) => (started = r));
     const w = codexWiring(async () => i, dir, () => false, async () => {
       probes += 1;
+      started();
+      await held;
       seedProbe("9.9.9", [{ id: "synth-a", displayName: "A", isDefault: true }]);
     });
-    // Both planners read the empty cache; the second calls its seed only after the first's probe settled.
-    const [a, b] = (await Promise.all([w.planning(), w.planning()])) as Array<{ seed?: () => Promise<readonly CliModel[]> }>;
-    expect((await a!.seed!()).map((m) => m.id)).toEqual(["synth-a"]);
-    expect((await b!.seed!()).map((m) => m.id)).toEqual(["synth-a"]);
+    // Three planners read the empty cache.
+    const [a, b, c] = (await Promise.all([w.planning(), w.planning(), w.planning()])) as Array<{ seed?: () => Promise<readonly CliModel[]> }>;
+    const ids = async (s: Promise<readonly CliModel[]>) => (await s).map((m) => m.id);
+    // a's and b's seeds run while the probe is held: b joins a's.
+    const both = Promise.all([ids(a!.seed!()), ids(b!.seed!())]);
+    await running;
+    release();
+    expect(await both).toEqual([["synth-a"], ["synth-a"]]);
+    // c calls its seed only after that probe settled: it reads the probe's list and runs none.
+    expect(await ids(c!.seed!())).toEqual(["synth-a"]);
     expect(probes).toBe(1);
   });
 
