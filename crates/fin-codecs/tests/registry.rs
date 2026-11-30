@@ -526,3 +526,21 @@ fn mapping_encoders_replaces_and_drops() {
     assert_eq!(got, [("videotoolbox", false), ("mf-ms", false)]);
     assert_eq!(caps.encoders().len(), 3, "the original is unchanged");
 }
+
+/// #982: a fixture encoder is not under test, so a call that runs past the proxy deadline (a
+/// loaded host) still builds the fixture; the product purposes keep their deadlines.
+#[test]
+fn a_slow_fixture_encoder_is_not_hung() {
+    let c = cfg(H264, EncodePurpose::TestFixture);
+    let proxy = cfg(H264, EncodePurpose::Proxy).hang_deadline();
+    assert_eq!(proxy, Duration::from_secs(4), "120 frames at 30 fps");
+    // One call that takes longer than a proxy encoder may.
+    let slow_ms = u32::try_from(proxy.as_millis()).unwrap() + 500;
+    let only = FakeEncoderBackend::new("mf-ms", false, &[H264])
+        .behaving(EncodeBehaviour::Slow(slow_ms))
+        .arc();
+    let mut s = open_encoder(&c, &probe(vec![], vec![only])).unwrap();
+    assert_eq!(run(&mut s, 1).unwrap(), [0]);
+    assert!(s.fell_back().is_empty());
+    assert_eq!(c.hang_deadline(), fin_codecs::FIXTURE_HANG_DEADLINE);
+}
