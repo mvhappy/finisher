@@ -24,7 +24,7 @@ fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
         Some(ScopeRefusal::Reserved) if m.id.is_local() => out.push(Invalid::manifest(
             "/id",
             "reservedPublisher",
-            format!("publisher @local is reserved for a person's own packs, user and server"),
+            "publisher @local is reserved for a person's own packs, user and server",
         )),
         Some(ScopeRefusal::Reserved) => out.push(Invalid::manifest(
             "/id",
