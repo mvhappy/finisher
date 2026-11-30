@@ -10,18 +10,25 @@
 mod staging;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use staging::Sessions;
 
-/// A staging root: a temp folder made owner-only, as the root must be.
-fn root() -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+/// A staging root: an owner-only folder (fin-registry's private folder, owner-only from creation
+/// on every OS) in a fresh temp folder, whatever the temp folder's own permissions.
+struct Root(#[allow(dead_code)] tempfile::TempDir, PathBuf);
+
+impl Root {
+    fn path(&self) -> &Path {
+        &self.1
     }
-    tmp
+}
+
+fn root() -> Root {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("root");
+    fin_registry::private::create_dir(&dir).unwrap();
+    Root(tmp, dir)
 }
 
 /// The umask and the hooks are process-wide: one test at a time.

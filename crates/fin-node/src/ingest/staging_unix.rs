@@ -274,7 +274,8 @@ pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
     let file = match open_at(&folder, DATA, flags, 0) {
         Ok(f) => f,
         Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Err(OpenErr::Missing),
-        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+        // A link (ELOOP) or a folder (EISDIR) at `data`: unsafe, not an I/O failure.
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::EISDIR)) => {
             return Err(unsafe_at(&folder, DATA, false));
         }
         Err(e) => return Err(OpenErr::Io("open", e)),

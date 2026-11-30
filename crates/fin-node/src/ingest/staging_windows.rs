@@ -290,14 +290,8 @@ pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
         Err(e) => return Err(OpenErr::Io("open", e)),
     };
     validate(&folder, true, Path::new(session))?;
-    let file = match nt_at(
-        &folder,
-        DATA,
-        DATA_ACCESS,
-        FILE_OPEN,
-        FILE_NON_DIRECTORY_FILE,
-        None,
-    ) {
+    // No FILE_NON_DIRECTORY_FILE: a folder at `data` opens, and `validate` refuses it (unsafe).
+    let file = match nt_at(&folder, DATA, DATA_ACCESS, FILE_OPEN, 0, None) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(OpenErr::Missing),
         Err(e) => return Err(OpenErr::Io("open", e)),

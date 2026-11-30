@@ -17,7 +17,7 @@
 //!   made, relative to the handle.
 //! - **Bound to its root:** a session open here belongs to the root it was opened under (its
 //!   folder identity): a resume, discard or open naming another is `INVALID_REQUEST {reason:
-//!   otherStagingRoot}`. Ids are the server's canonical `[a-z0-9_-]{1,64}`, one name in the
+//!   otherStagingRoot}`, and so is a discard naming a missing root by another path. Ids are the server's canonical `[a-z0-9_-]{1,64}`, one name in the
 //!   table and on a case-insensitive volume alike.
 //! - **One holder at a time:** a chunk ([`Sessions::write`]), an open, a resume or a discard holds
 //!   the session for its whole run (a discard through the deletion, also of a session not open
@@ -33,25 +33,27 @@
 //!   already counts as done); a failure leaves the session discard-pending and a retry repeats
 //!   both until the folder is gone.
 
-use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(test)]
+use std::sync::Mutex;
 
 use fin_core::CoreError;
-use fin_probe::create::{FolderId, folder_id};
 use serde_json::json;
 
 #[path = "staging_chunk.rs"]
 mod chunk;
 #[path = "staging_err.rs"]
 mod err;
+#[path = "staging_state.rs"]
+mod state;
 
 pub use self::chunk::Chunk;
 #[allow(unused_imports)] // the napi wrapper's refusal of a piece it does not copy
 pub use self::chunk::piece_too_large;
 use self::err::*;
+use self::state::*;
 
 #[cfg(unix)]
 #[path = "staging_unix.rs"]
@@ -80,7 +82,7 @@ const DATA: &str = "data";
 struct Staging {
     file: File,
     /// The staging root it was opened under.
-    root: FolderId,
+    root: Root,
     /// The declared size.
     bytes: u64,
     /// The verified, synced length.
@@ -102,35 +104,6 @@ struct StagingHooks {
     fail_after: Option<u64>,
     fail_truncate: bool,
 }
-
-enum State {
-    Idle(Box<Staging>),
-    /// A discard failed with no record to keep (none here, or its handle closed for the delete
-    /// on Windows): poisoned, discard-pending, under this root.
-    Pending(FolderId),
-    /// A chunk, an open, a resume or a discard has it.
-    Busy,
-}
-
-impl State {
-    fn root(&self) -> Option<FolderId> {
-        match self {
-            State::Idle(st) => Some(st.root),
-            State::Pending(root) => Some(*root),
-            State::Busy => None,
-        }
-    }
-
-    fn poisoned(&self) -> bool {
-        match self {
-            State::Idle(st) => st.poisoned,
-            State::Pending(_) => true,
-            State::Busy => false,
-        }
-    }
-}
-
-type Map = Arc<Mutex<HashMap<String, State>>>;
 
 /// The staging files open in this process, by session id.
 #[derive(Default)]
@@ -168,50 +141,8 @@ fn injected(hook: &std::sync::atomic::AtomicBool) -> bool {
     hook.swap(false, std::sync::atomic::Ordering::SeqCst)
 }
 
-fn lock(map: &Map) -> MutexGuard<'_, HashMap<String, State>> {
-    // No call under the map can panic but an allocation.
-    map.lock().unwrap_or_else(|p| p.into_inner())
-}
-
-/// Ends a `Busy` hold of `session`: back to idle with `staging`, or gone without.
-fn settle(map: &Map, session: &str, staging: Option<Box<Staging>>) {
-    put(map, session, staging.map(State::Idle));
-}
-
-/// Leaves `session` in `state`, or gone without.
-fn put(map: &Map, session: &str, state: Option<State>) {
-    let mut map = lock(map);
-    match state {
-        Some(s) => map.insert(session.to_string(), s),
-        None => map.remove(session),
-    };
-}
-
-/// The staging root `dir` (opened without following a link at it, checked owner-only) and its
-/// identity.
-fn root_of(dir: &Path, session: &str) -> Result<(File, FolderId), Error> {
-    let root = os::open_root(dir).map_err(|e| open_error(e, dir, session, true))?;
-    let id = folder_id(&root).map_err(|e| io_error("inspect", &e))?;
-    Ok((root, id))
-}
-
-/// Takes `session` for a call (`Busy`) after `check` passed on what is there; returns what was.
-fn hold(
-    map: &Map,
-    session: &str,
-    check: impl FnOnce(Option<&State>) -> Result<(), Error>,
-) -> Result<Option<State>, Error> {
-    let mut map = lock(map);
-    let state = map.get(session);
-    if matches!(state, Some(State::Busy)) {
-        return Err(busy(session));
-    }
-    check(state)?;
-    Ok(map.insert(session.to_string(), State::Busy))
-}
-
 impl Staging {
-    fn new(file: File, root: FolderId, bytes: u64, committed: u64, hasher: blake3::Hasher) -> Self {
+    fn new(file: File, root: Root, bytes: u64, committed: u64, hasher: blake3::Hasher) -> Self {
         Staging {
             file,
             root,
@@ -256,7 +187,7 @@ impl Sessions {
         let (root, id) = root_of(dir, session)?;
         hold(&self.map, session, |state| {
             match state.and_then(State::root) {
-                Some(r) if r != id => Err(other_root(dir)),
+                Some(r) if *r != id => Err(other_root(dir)),
                 Some(_) => Err(exists(dir, session)),
                 None => Ok(()),
             }
@@ -343,7 +274,7 @@ impl Sessions {
         }
         let (root, id) = root_of(dir, session)?;
         let held = hold(&self.map, session, |state| match state {
-            Some(s) if s.root() != Some(id) => Err(other_root(dir)),
+            Some(s) if s.root() != Some(&id) => Err(other_root(dir)),
             Some(s) if s.poisoned() => Err(poisoned(session)),
             _ => Ok(()),
         })?;
@@ -351,7 +282,13 @@ impl Sessions {
             Some(State::Idle(st)) => (st, true),
             _ => match self.reopen(&root, session) {
                 Ok(file) => (
-                    Box::new(Staging::new(file, id, bytes, 0, blake3::Hasher::new())),
+                    Box::new(Staging::new(
+                        file,
+                        id.clone(),
+                        bytes,
+                        0,
+                        blake3::Hasher::new(),
+                    )),
                     false,
                 ),
                 Err(e) => {
@@ -442,8 +379,13 @@ impl Sessions {
         let mut held = hold(&self.map, session, |_| Ok(()))?;
         let (root, id) = match self.discard_root(dir, session) {
             Err(e) if e.code == "INGEST_NOT_FOUND" => {
-                settle(&self.map, session, None);
-                return Ok(());
+                // Gone: the session ends, unless its record names another root.
+                let other = held
+                    .as_ref()
+                    .and_then(State::root)
+                    .is_some_and(|r| r.dir != dir);
+                put(&self.map, session, held.filter(|_| other));
+                return if other { Err(other_root(dir)) } else { Ok(()) };
             }
             Err(e) => {
                 if let Some(State::Idle(st)) = &mut held {
@@ -454,7 +396,11 @@ impl Sessions {
             }
             Ok(r) => r,
         };
-        if held.as_ref().and_then(State::root).is_some_and(|r| r != id) {
+        if held
+            .as_ref()
+            .and_then(State::root)
+            .is_some_and(|r| *r != id)
+        {
             put(&self.map, session, held);
             return Err(other_root(dir));
         }
@@ -492,7 +438,7 @@ impl Sessions {
     }
 
     /// A discard's open of the staging root (with its test hook).
-    fn discard_root(&self, dir: &Path, session: &str) -> Result<(File, FolderId), Error> {
+    fn discard_root(&self, dir: &Path, session: &str) -> Result<(File, Root), Error> {
         #[cfg(test)]
         if injected(&self.hooks.fail_root) {
             return Err(io_error("open", &io::Error::other("injected open failure")));

@@ -9,7 +9,7 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
 - Codex review FIX (8 items) fixed; re-review FIX (7 items) fixed test-first: 9aeaeeccb
   (Windows items 1, 4), fe2b451e1 (items 2, 3, 5, 6, 7); re-review 3 (6 items): 590402573;
   re-review 4 (ruling: same-uid races out of scope; poisoning): 090a106b4; re-review 5
-  (items 1-3) and the Windows root test (item 4): this commit.
+  (items 1-3) + Windows root test: aedeac1fa; re-review 6 (3 items): this commit.
 - Accepted departures: dir+bytes on resume/discard, cloned hasher, gathered sniff head, codes,
   per-OS split, hand-written `.d.ts`. Ids are `[a-z0-9_-]{1,64}` (contracts tightened too).
 
@@ -20,13 +20,14 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
 - None.
 
 ## Owed (Windows, lane p3b)
-- Rerun at this commit or later: `cargo test -p fin-node --features test-hooks --test
+- Rerun at this commit or later (supersedes the aedeac1fa run): `cargo test -p fin-node --features test-hooks --test
   ingest_staging --test ingest_staging_serial`; new rows `windows_root::*` (owner-only root
   taken, Users/Everyone read refused, junction/symlink root refused) and
-  `discard_removes_a_link_at_data_not_its_target` (junction at `data`; Windows fix untested).
+  `discard_removes_a_link_at_data_not_its_target` (junction at `data`),
+  `resume_with_a_folder_at_data_is_unsafe` (reopen no longer passes FILE_NON_DIRECTORY_FILE).
   The msvc target is not compiled here (ring/blake3 need an MSVC C compiler).
 
 ## Last verification
-- This commit: cargo test -p fin-node all ok (ingest_staging 33, serial 3, cleanup 2); clippy
+- This commit: cargo test -p fin-node all ok (ingest_staging 34, serial 3, cleanup 2); clippy
   -p fin-node --all-targets -D warnings clean (with and without test-hooks); fmt clean; gates
   --fast 32 passed. No TS or `.d.ts` change, so regen/vitest not rerun.

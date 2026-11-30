@@ -29,15 +29,21 @@ fn media(n: usize) -> Vec<u8> {
     v
 }
 
-/// A staging root: a temp folder made owner-only, as the root must be.
-fn root() -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+/// A staging root: an owner-only folder (fin-registry's private folder, owner-only from creation
+/// on every OS) in a fresh temp folder, whatever the temp folder's own permissions.
+struct Root(#[allow(dead_code)] tempfile::TempDir, PathBuf);
+
+impl Root {
+    fn path(&self) -> &Path {
+        &self.1
     }
-    tmp
+}
+
+fn root() -> Root {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("root");
+    fin_registry::private::create_dir(&dir).unwrap();
+    Root(tmp, dir)
 }
 
 fn hash_of(b: &[u8]) -> String {
@@ -60,7 +66,7 @@ fn chunk(s: &Sessions, id: &str, bytes: &[u8], offset: usize, len: usize, piece:
     w.end().unwrap()
 }
 
-fn setup(bytes: usize) -> (tempfile::TempDir, Sessions, Vec<u8>) {
+fn setup(bytes: usize) -> (Root, Sessions, Vec<u8>) {
     let tmp = root();
     let s = Sessions::default();
     s.open(tmp.path(), "s1", bytes as u64).unwrap();
@@ -816,12 +822,7 @@ fn failed_resume_after_truncate_poisons() {
 
 /// An owner-only folder at `p` (a staging root of its own).
 fn private_dir(p: &Path) {
-    fs::create_dir(p).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    fin_registry::private::create_dir(p).unwrap();
 }
 
 /// Re-review 5, item 1: a discard holds the session before it opens the root: a root that
@@ -881,8 +882,33 @@ fn failed_reopen_poisons() {
     let e = s.resume(tmp.path(), "s1", 3000, 0).unwrap_err();
     assert_eq!(e.code, "IO_ERROR", "{e:?}");
     assert_poisoned(&s, tmp.path(), 0);
+    // Re-review 6, item 1: a discard naming another root that does not exist is refused and
+    // keeps the record bound to this one.
+    let missing = tmp.path().join("missing");
+    let e = s.discard(&missing, "s1").unwrap_err();
+    assert_eq!(e.details["reason"], "otherStagingRoot", "{e:?}");
+    assert_poisoned(&s, tmp.path(), 0);
+    assert!(data(tmp.path(), "s1").is_file());
     s.discard(tmp.path(), "s1").unwrap();
     assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
+}
+
+/// Re-review 6, item 2: a folder planted at `data` is an unsafe file to a resume after a
+/// restart, which leaves no record (not an I/O failure that would leave a discard-only one).
+#[test]
+fn resume_with_a_folder_at_data_is_unsafe() {
+    let tmp = root();
+    {
+        let s = Sessions::default();
+        s.open(tmp.path(), "s1", 3000).unwrap();
+    }
+    let at = data(tmp.path(), "s1");
+    fs::remove_file(&at).unwrap();
+    fs::create_dir(&at).unwrap();
+    let s = Sessions::default();
+    let e = s.resume(tmp.path(), "s1", 3000, 0).unwrap_err();
+    assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
+    assert_eq!(s.digest("s1").unwrap_err().code, "INGEST_NOT_FOUND");
 }
 
 /// Re-review 5, item 3: a link planted at `data` (a symlink; a junction on Windows) is removed
