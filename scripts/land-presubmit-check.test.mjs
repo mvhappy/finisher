@@ -55,11 +55,22 @@ echo "heavy $* held=\${HEAVY_HELD:-}" >> "$FAKE_HEAVY_LOG"
 export HEAVY_HELD=fake-$$
 exec "$@"
 `;
-function run(s, env = {}, { heavy = true } = {}) {
-  return spawnSync("bash", ["scripts/land-presubmit-check.sh"], {
+// LAND_TEST_BASH: the bash to run it with, e.g. macOS's /bin/bash 3.2.
+const BASH = process.env.LAND_TEST_BASH || "bash";
+// The check runs on Linux only; a `uname` on PATH that answers `os` lets these tests run its Linux path
+// on any host (macOS included), and its other path too.
+function unameDir(os) {
+  const dir = fixtureRoot({ uname: `#!/bin/sh\necho ${os}\n` });
+  chmodSync(join(dir, "uname"), 0o755);
+  return dir;
+}
+const LINUX = unameDir("Linux");
+
+function run(s, env = {}, { heavy = true, os = LINUX } = {}) {
+  return spawnSync(BASH, ["scripts/land-presubmit-check.sh"], {
     cwd: s.root, encoding: "utf8",
     env: {
-      ...baseEnv, PATH: heavy ? `${s.bin}${delimiter}${hostPath}` : hostPath, HOME: s.home, LAND_BASE: s.head, LAND_HEAD: s.head, LAND_BRANCH: BRANCH,
+      ...baseEnv, PATH: [os, ...(heavy ? [s.bin] : []), hostPath].join(delimiter), HOME: s.home, LAND_BASE: s.head, LAND_HEAD: s.head, LAND_BRANCH: BRANCH,
       LAND_SUBMITTER: "l4", LAND_PRESUBMIT_RESULT: s.result, FAKE_LOG: s.log, FAKE_HEAVY_LOG: s.heavyLog, FAKE_CLASS: "code", ...env,
     },
   });
@@ -189,6 +200,15 @@ test("a green check of a merge names the merge, the branch commit and the target
   const r = run(s, { LAND_BASE: base, LAND_HEAD: merged });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(result(s), `Check: land-check green at ${merged} (branch ${branch} on ${base})\n`);
+});
+
+test("a code range off Linux runs no land-check and records nothing", { skip: SKIP }, () => {
+  const s = setup();
+  const r = run(s, {}, { os: unameDir("Darwin") });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /land-check runs on Linux only/);
+  assert.ok(!existsSync(s.log), "land-check did not run");
+  assert.equal(result(s), "");
 });
 
 test("--skip-check skips before the docs and platform tests", { skip: SKIP }, () => {

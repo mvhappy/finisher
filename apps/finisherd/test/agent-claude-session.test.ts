@@ -31,6 +31,7 @@ import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { located } from "./support/located.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");
@@ -38,7 +39,6 @@ const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolv
 const REQUIRE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(WIN || (!existsSync(FAKE) && !REQUIRE));
 const VERSION = "2.1.321";
-
 const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
 beforeAll(() => {
   process.env.FIN_TEST_HOOKS = "1";
@@ -661,7 +661,7 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
     ...(opts.toolRules === undefined ? {} : { toolRules: () => opts.toolRules! }),
     ...(opts.os === undefined ? {} : { os: opts.os }),
     ...(opts.initializeTimeoutMs === undefined ? {} : { initializeTimeoutMs: opts.initializeTimeoutMs }),
-    detect: () => Effect.succeed({ path: binary, version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
+    detect: () => Effect.succeed({ ...located(binary), version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
   });
   const ref = opts.resume === true ? { kind: "claudeCode", id: sessionUuid(s.id) } : null;
   const spec: SessionSpec = { sessionId: s.id, projectId: s.projectId, model: "default", role: "editor", mode: "draft", system: "You edit.", cwd: box.workspace, env: box.env, providerRef: ref, tools: opts.tools ?? ["Read", "Bash"], sandbox: watched, ...(opts.gate === undefined ? {} : { gate: opts.gate }) };

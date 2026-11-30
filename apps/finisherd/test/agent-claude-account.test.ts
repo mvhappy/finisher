@@ -260,8 +260,9 @@ describe("the account hash", () => {
     const server = new AgentServer(serverData);
     await server.start();
     try {
-      const local = await server.local();
-      const line = async (payload: object) => ok<{ providers: WireProvider[] }>(await local.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
+      // A present person's (the console's key): `fin`'s `local` key is not one (review of e1c555581).
+      const person = await server.console();
+      const line = async (payload: object) => ok<{ providers: WireProvider[] }>(await person.call("agent.providers", payload)).providers.find((p) => p.harness === "claudeCode")!;
       expect(await line({})).toMatchObject({ signedIn: true, authMethod: "claude.ai" });
       // The person signs the same account in with a Console key in their own terminal: nothing in this process hears it.
       writeFileSync(join(dir, "script.json"), JSON.stringify({ auth: { authMethod: "console" } }));
@@ -275,7 +276,7 @@ describe("the account hash", () => {
     }
   });
 
-  withFake("providers_fresh_is_a_persons (#474 review): an agent's or an MCP client's {fresh: true} reads the cache; it cannot make the server run the CLIs at will", async () => {
+  withFake("providers_fresh_is_a_persons (#474 review, review of e1c555581): an agent's, an MCP client's or a local non-human key's {fresh: true} reads the cache and gets no binary path", async () => {
     const { dir, bin } = installFake("cli", { account: LABEL_A });
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
@@ -295,9 +296,13 @@ describe("the account hash", () => {
       const mcp = await server.proveAs(minted);
       ok(mcp.exit);
       expect((await line(mcp.client, { fresh: true })).authMethod).toBe("claude.ai");
-      expect((await line(local, {})).authMethod).toBe("claude.ai");
-      // A person's still asks again.
-      expect((await line(local, { fresh: true })).authMethod).toBe("console");
+      // `fin`'s `local` key is the owner's but no person (`human: false`): the cache too.
+      expect((await line(local, { fresh: true })).authMethod).toBe("claude.ai");
+      // The binary's path is a present person's alone.
+      for (const c of [agent, mcp.client, local]) expect((await line(c, {})).path).toBeUndefined();
+      // A person's still asks again, and is told the binary.
+      const person = await server.console();
+      expect(await line(person, { fresh: true })).toMatchObject({ authMethod: "console", path: realpathSync(bin) });
     } finally {
       await server.stop();
     }

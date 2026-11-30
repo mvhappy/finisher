@@ -195,6 +195,24 @@ describe("grantTable", () => {
     const off = aclBroker(data, { platform: "linux" });
     await grantTable(off, table, { owner: "session:s1", containerSid: () => null });
   });
+
+  test("an_entry_that_says_inherit_false_is_granted_on_its_path_alone", async () => {
+    // A cold job directory's traverse entry (#870): the only non-inherited one.
+    const b = fakeBroker();
+    const job = join(data, "jobs", "j1");
+    for (const d of ["in", "out"]) mkdirSync(join(job, d), { recursive: true });
+    const table: AclGrant[] = [
+      { path: join(job, "in"), trustee: { kind: "sid", value: SID }, mask: READ, scope: "owner" },
+      { path: job, trustee: { kind: "sid", value: SID }, mask: 0x1000a0, scope: "owner", inherit: false },
+      { path: join(job, "out"), trustee: { kind: "sid", value: SID }, mask: MODIFY, scope: "owner", inherit: true },
+    ];
+    await grantTable(b, table, { owner: "job:j1" });
+    expect(b.grants.map((g) => [g.path, g.inherit])).toEqual([
+      [join(job, "in"), true],
+      [job, false],
+      [join(job, "out"), true],
+    ]);
+  });
 });
 
 describe("the session sandbox on Windows", () => {

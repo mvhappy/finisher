@@ -2,7 +2,8 @@
 //! path of [`crate::commit_output`], run a callback between its checks and its rename (to swap
 //! the file under it) or between a confined commit's walk and its move (to swap a folder), force the `link` + `unlink` fallback of a no-replace commit, watch a
 //! copy's cancel checks, throttle copies or fail their writes, and fail the full sync of a file
-//! (`F_FULLFSYNC`, Apple) and count the plain `fsync` that replaces it. Per thread, except the
+//! (`F_FULLFSYNC`, Apple) and count the plain `fsync` that replaces it, and act as in an
+//! AppContainer (Windows: the job-directory anchor, #870). Per thread, except the
 //! throttle and the write fault (process-wide: a napi commit runs on a libuv pool thread its test
 //! cannot reach). Without the feature every hook is inert.
 
@@ -23,6 +24,8 @@ mod imp {
         on_chunk: Option<Box<dyn FnMut(u64)>>,
         full_sync_fault: i32,
         plain_syncs: u64,
+        contained: bool,
+        walk_start: Option<String>,
     }
 
     thread_local! { static STATE: RefCell<State> = RefCell::default(); }
@@ -50,6 +53,31 @@ mod imp {
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn no_links() -> bool {
         NO_LINKS.load(Ordering::Relaxed) || STATE.with(|s| s.borrow().no_links)
+    }
+
+    /// From now on, on this thread, `JobDir::resolve` acts as in an AppContainer that may not
+    /// open the job directory's parent (Windows, #870): it opens the job directory itself and
+    /// anchors later walks below it there; and a walk on this thread with no anchor on its path
+    /// is refused as the container's is (a read then opens the file by its full path).
+    pub fn pretend_contained(on: bool) {
+        STATE.with(|s| s.borrow_mut().contained = on);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn pretends_contained() -> bool {
+        STATE.with(|s| s.borrow().contained)
+    }
+
+    /// The first folder the last walk on this thread opened, lower-cased (Windows: the volume
+    /// root, or the job-directory anchor, #870).
+    pub fn last_walk_start() -> Option<String> {
+        STATE.with(|s| s.borrow().walk_start.clone())
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn walk_started(at: &[u16]) {
+        let at = String::from_utf16_lossy(at).to_lowercase();
+        STATE.with(|s| s.borrow_mut().walk_start = Some(at));
     }
 
     /// The `mmap` calls this thread made so far (writers' and sealed readers').
@@ -179,6 +207,14 @@ mod imp {
 #[cfg(not(feature = "test-hooks"))]
 mod imp {
     pub(crate) fn count_map() {}
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn pretends_contained() -> bool {
+        false
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn walk_started(_at: &[u16]) {}
 
     #[cfg_attr(not(target_vendor = "apple"), allow(dead_code))]
     pub(crate) fn full_sync_fault() -> Option<std::io::Error> {

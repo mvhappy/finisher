@@ -77,7 +77,7 @@ function chain(status?: SessionSandboxDeps["status"]) {
   const sandbox = { serverData: dir, ...(status === undefined ? {} : { status }) } as SessionSandboxDeps;
   const claude = marker("claude");
   const codex = marker("codex");
-  const pin = { env: { FIN_CODEX_BIN: join(codex.bin, "codex") }, testHooks: true, devCheckout: false, platform: process.platform, arch: process.arch, resourcesDir: join(dir, "none"), cacheRoot: join(dir, "none"), version: "0.0.0", exists: () => true };
+  const pin = { env: { FIN_CODEX_BIN: join(codex.bin, "codex") }, testHooks: true, version: "0.0.0", exists: () => true };
   const info = {
     claudeCode: () => Effect.runPromise(claudeProviderInfo({ sandbox, pathEnv: claude.bin })),
     codex: () => Effect.runPromise(codexProviderInfo({ sandbox, pin })),

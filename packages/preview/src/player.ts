@@ -90,6 +90,8 @@ export interface AudioOut {
   playhead?(t: number): void;
   path(): AudioPath;
   onStall(f: (n: FinErrorLike) => void): () => void;
+  /** `f` runs when the clock's timestamp pairs went stale (a resume, an output-device change, #810). */
+  onReanchor?(f: () => void): () => void;
   close(): void;
 }
 
@@ -219,6 +221,7 @@ class Core implements Player {
     o.connect?.((n) => this.#log.add(n));
     o.invalidate?.(() => this.#redrawPaused());
     if (o.audio !== undefined) this.#unsub.push(o.audio.onStall((n) => this.#stall(n)));
+    if (o.audio?.onReanchor !== undefined) this.#unsub.push(o.audio.onReanchor(() => this.#scheduler.reanchor()));
     this.#unsub.push(o.session.on((e) => this.#session(e)));
     this.#probe = o.probe?.({ presented: (id, t) => this.#scheduler.presented(id, t), unusable: (id) => this.#scheduler.probeUnusable(id) });
   }
