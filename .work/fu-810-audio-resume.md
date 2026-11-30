@@ -11,8 +11,7 @@
   and `--suspend` on the glass run.
 
 ## Next step
-- On the Mac: `pnpm --filter @finisher/preview glass -- --power-check` (the hidden variant now
-  emulates the hide in the page); record its hidden-page line in spec 6 §30.7.
+- None open: submit (the merge deletes this file).
 
 ## Blockers/questions
 - None.

@@ -20,7 +20,7 @@
  *   adding up over resumes. The context is suspended only after `SUSPEND_AFTER_MS` held (a
  *   context given running is held from the start, so its timer starts then), or at once when
  *   the page is hidden while held (a playing page that is hidden plays on, as before; a start
- *   under way counts as playing). A start resumes a context that is not running.
+ *   past its plan counts as playing). A start resumes a context that is not running.
  * - **Re-anchor**: after a resume and on an output-device change (`devicechange` when the list of
  *   outputs changed, or when it cannot be read; the context's `sinkchange` where there is one)
  *   the `onReanchor` listeners run; the player makes the scheduler drop its averaged timestamp
@@ -42,7 +42,11 @@ const PLAYHEAD_MS = 50;
  * Under Chromium's own 30 s: after more than 30 s of zero output its `SilentSinkSuspender`
  * pauses the real sink for a fake one (an interactive context with no automatic pull nodes),
  * and back on the next sound, a sink restart this side cannot see or re-anchor. A suspend
- * (`OnPaused`) resets that count, so a pause always takes this path instead.
+ * (`OnPaused`) resets that count, so a pause that starts the silence takes this path instead.
+ * Not covered (inferred, unmeasured, like the fake-sink return's step itself): Chromium counts
+ * from the last non-zero sample, not from `stop`, so a timeline silent for more than 5 s before
+ * the pause, or playing through more than 30 s of silence, can reach the switch first and come
+ * back without a re-anchor.
  */
 export const SUSPEND_AFTER_MS = 25_000;
 
@@ -105,7 +109,7 @@ export class WorkletAudio {
   #suspending: Promise<void> | undefined;
   /** The `#gen` of a start past its plan (resuming, or about to run the worklet): page hide leaves it be. */
   #starting = -1;
-  /** The outputs last listed (`kind:deviceId:groupId`), `undefined` before the first listing. */
+  /** The outputs last listed (`deviceId:groupId`, sorted), `undefined` before the first listing. */
   #outputs: string | undefined;
   readonly #onVisibility = (): void => {
     if (this.#held && this.#starting !== this.#gen && this.#hidden()) this.#suspend();

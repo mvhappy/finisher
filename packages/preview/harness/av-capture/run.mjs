@@ -47,7 +47,7 @@ if (!/^[1-9]\d*$/.test(values.runs)) throw new Error(`--runs ${values.runs}: a p
 if (!/^\d+$/.test(values["pause-ms"])) throw new Error(`--pause-ms ${values["pause-ms"]}: milliseconds between runs`);
 if (!/^\d+$/.test(values.warmup)) throw new Error(`--warmup ${values.warmup}: a count`);
 const power = values["power-check"];
-if (power && values.shell !== "chromium") throw new Error("--power-check runs in Chromium only (it minimises the window through the DevTools protocol)");
+if (power && values.shell !== "chromium") throw new Error("--power-check runs in Chromium only (it hides the page by emulating it in the page; the other shells are not set up for it)");
 if (!/^\d+$/.test(values.resumes)) throw new Error(`--resumes ${values.resumes}: a count`);
 if (!["30", "60"].includes(values.fps)) throw new Error(`--fps ${values.fps}: 30 or 60 (the timeline's frame rate)`);
 
