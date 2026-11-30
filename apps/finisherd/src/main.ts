@@ -569,6 +569,9 @@ function main(argv: ReadonlyArray<string>): void {
     return;
   }
   // Developer mode: the person approves the plugin's permissions here before anything starts.
+  // The given server-data spelling is enough (#870): approval only checks that the plugin folder
+  // lies outside server data (`loadDevPlugin` resolves both) and builds no worker path; serve()
+  // takes the canonical spelling for those.
   void approveDevPlugin(args.pluginDir, args.serverData).then(
     (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
     (e: unknown) => void (process.exitCode = devRefused(e)),
