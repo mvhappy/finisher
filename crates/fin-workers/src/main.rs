@@ -53,6 +53,11 @@ fn hang_scale() -> u32 {
 /// deadlines (`ENCODER_HUNG`, `DECODER_HUNG`), so a test's worker on a loaded host is not cut by
 /// the product's wall-clock watchdog (Decision 20).
 /// Read only in a `test-hooks` build: a release worker keeps the product's deadline.
+/// The largest test scale: with the QoS scale (20 at most) it keeps every deadline an `Instant`
+/// can be moved by.
+#[cfg(feature = "test-hooks")]
+const MAX_TEST_HANG_SCALE: u32 = 1000;
+
 #[cfg(feature = "test-hooks")]
 fn test_hang_scale() -> u32 {
     static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -61,8 +66,10 @@ fn test_hang_scale() -> u32 {
         Ok(v) => v
             .parse::<u32>()
             .ok()
-            .filter(|n| *n >= 1)
-            .unwrap_or_else(|| panic!("FIN_TEST_HANG_SCALE={v:?}: a whole number, at least 1")),
+            .filter(|n| (1..=MAX_TEST_HANG_SCALE).contains(n))
+            .unwrap_or_else(|| {
+                panic!("FIN_TEST_HANG_SCALE={v:?}: a whole number, 1 to {MAX_TEST_HANG_SCALE}")
+            }),
     })
 }
 

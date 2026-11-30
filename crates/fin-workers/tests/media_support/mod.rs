@@ -145,8 +145,9 @@ pub fn worker_env() -> Vec<(&'static str, String)> {
 pub const TEST_HANG_SCALE: u32 = 150;
 
 /// [`worker_env`] without [`TEST_HANG_SCALE`]: for a test that waits out a session's hang
-/// deadline (a fake decoder that hangs, `FIN_TEST_FAKE_DECODER=…:hang`), which runs at the
-/// product's own deadline.
+/// deadline (a fake decoder that hangs, `FIN_TEST_FAKE_DECODER=…:hang`, until it falls back),
+/// which runs at the product's own deadline. A test that only cancels a hanging session keeps
+/// the scale, so the deadline never fires before its cancel on a loaded host.
 pub fn unscaled_worker_env() -> Vec<(&'static str, String)> {
     let env: Vec<_> = (worker_env().into_iter())
         .filter(|(k, _)| *k != "FIN_TEST_HANG_SCALE")
