@@ -4,14 +4,14 @@
 // lives in the host project folder outside server data (`proofSocketPath`, the Bash proof's rule,
 // Gitea #845); a path that fits nowhere is `SOCKET_PATH_TOO_LONG`, never `INTERNAL`.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { proofSocketPath, runProof } from "../src/agent/codex/probe-proof.ts";
+import { listenFailure, proofSocketPath, runProof } from "../src/agent/codex/probe-proof.ts";
 import { probeCodex } from "../src/agent/codex/probe.ts";
 import type { CodexRpc } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
@@ -86,24 +86,31 @@ function playing(seen: string[]): Pick<CodexRpc, "request"> {
 }
 
 describe("proofSocketPath", () => {
-  test("a socket that fits stays in the host directory's `fin/`", () => {
+  test("a socket that fits stays at the host directory's `fin/p.sock`", () => {
     const host = join("/srv/fin", "agents", HOST);
-    expect(proofSocketPath(host, "/tmp/fin-host-0123456789abcdef/workspace/" + HOST, "darwin", NAME)).toBe(join(host, "fin", NAME));
+    expect(proofSocketPath(host, "/tmp/fin-host-0123456789abcdef/workspace/" + HOST, "darwin", NAME)).toBe(join(host, "fin", "p.sock"));
   });
 
-  test("deep server data: the host project folder takes it, within the platform's limit", () => {
+  test("deep server data: the host project folder takes it, under a random name, within the platform's limit", () => {
     const host = join("/Users/a-long-user-name/Library/Application Support/Finisher", "agents", HOST);
     const project = "/private/var/folders/xy/abcdefghijklmnopqrstuvwx0000gn/T/fin-host-0123456789abcdef";
-    expect(bytes(join(host, "fin", NAME))).toBeGreaterThan(103);
+    expect(bytes(join(host, "fin", "p.sock"))).toBeGreaterThan(103);
     const p = proofSocketPath(host, join(project, "workspace", HOST), "darwin", NAME);
     expect(p).toBe(join(project, NAME));
     expect(bytes(p)).toBeLessThanOrEqual(103);
+    // The default name is random: two probes of one server never share the socket.
+    const [x, y] = [proofSocketPath(host, join(project, "workspace", HOST), "darwin"), proofSocketPath(host, join(project, "workspace", HOST), "darwin")];
+    expect(x).toMatch(/\/p-[0-9a-f]{8}\.sock$/);
+    expect(x).not.toBe(y);
   });
 
-  test("Linux's limit is 107 bytes, macOS's 103", () => {
-    const at = (n: number) => `/${"h".repeat(n - 1 - "/fin/".length - NAME.length)}`;
+  test("Linux's limit is 107 bytes, macOS's 103, measured on `fin/p.sock`", () => {
+    // A host directory whose `fin/p.sock` is `n` bytes.
+    const at = (n: number) => `/${"h".repeat(n - 1 - "/fin/p.sock".length)}`;
+    const project = (n: number) => join(at(n), "..", "fin-host-0123456789abcdef");
     for (const [os, max] of [["linux", 107], ["darwin", 103]] as const) {
-      expect(proofSocketPath(at(max), "/w/ws", os, NAME), os).toBe(join(at(max), "fin", NAME));
+      expect(proofSocketPath(at(max), "/w/ws", os, NAME), os).toBe(join(at(max), "fin", "p.sock"));
+      expect(proofSocketPath(at(max), join(project(max), "workspace", HOST), os, NAME), os).toBe(join(at(max), "fin", "p.sock"));
       const e = (() => {
         try {
           proofSocketPath(at(max + 1), "/w/ws", os, NAME);
@@ -112,9 +119,12 @@ describe("proofSocketPath", () => {
         }
         throw new Error("expected SOCKET_PATH_TOO_LONG");
       })();
-      expect(e, os).toMatchObject({ code: "SOCKET_PATH_TOO_LONG", details: { path: join(at(max + 1), "fin", NAME), bytes: max + 1, max } });
-      expect(e.fix, os).toBeTruthy();
+      expect(e, os).toMatchObject({ code: "SOCKET_PATH_TOO_LONG", details: { path: join(at(max + 1), "fin", "p.sock"), bytes: max + 1, max } });
+      expect(e.fix, os).toMatch(/TMPDIR/);
     }
+    // The layout the eval harness hit on macOS: 106 bytes, 3 past the limit, so the project folder.
+    const project106 = "/private/var/folders/xy/T/fin-host-0123456789abcdef";
+    expect(proofSocketPath(at(106), join(project106, "workspace", HOST), "darwin", NAME)).toBe(join(project106, NAME));
   });
 
   test("a host project folder that is too deep as well is SOCKET_PATH_TOO_LONG", () => {
@@ -124,13 +134,41 @@ describe("proofSocketPath", () => {
   });
 });
 
+describe("listenFailure", () => {
+  const err = (code: string) => Object.assign(new Error(`listen ${code}`), { code });
+  test("EINVAL or ENAMETOOLONG past the OS's limit is SOCKET_PATH_TOO_LONG (the backstop)", () => {
+    for (const [os, max] of [["darwin", 103], ["linux", 107]] as const) {
+      const long = `/${"s".repeat(max)}`;
+      for (const code of ["EINVAL", "ENAMETOOLONG"]) {
+        expect(listenFailure(err(code), long, os), `${os} ${code}`).toMatchObject({ code: "SOCKET_PATH_TOO_LONG", details: { path: long, bytes: max + 1, max } });
+      }
+    }
+  });
+
+  test("an EINVAL on a path that fits, or any other errno, is INTERNAL with its cause", () => {
+    const short = "/srv/fin/p.sock";
+    expect(listenFailure(err("EINVAL"), short, "darwin")).toMatchObject({ code: "INTERNAL", details: { path: short, cause: "EINVAL" } });
+    expect(listenFailure(err("EADDRINUSE"), short, "linux")).toMatchObject({ code: "INTERNAL", details: { path: short, cause: "EADDRINUSE" } });
+  });
+
+  test.skipIf(!POSIX)("what this OS answers a listen past the limit maps to SOCKET_PATH_TOO_LONG", async () => {
+    const long = join(tmp, "s".repeat(200 - tmp.length), "p.sock");
+    mkdirSync(dirname(long), { recursive: true });
+    const server = createServer();
+    const e = await new Promise<unknown>((resolve) => server.once("error", resolve).listen(long, () => resolve(undefined)));
+    server.close();
+    expect(e, "the listen succeeded").toBeDefined();
+    expect(listenFailure(e, long, process.platform)).toMatchObject({ code: "SOCKET_PATH_TOO_LONG", details: { path: long } });
+  });
+});
+
 describe.skipIf(!POSIX)("runProof under deep server data", () => {
   test("the listener fits, is reached, lives outside server data and is removed", async () => {
     const data = deepData();
     const seen: string[] = [];
     const r = await inBox(deps(data), async (box) => {
       const hostDir = dirname(box.env.TMPDIR!);
-      expect(bytes(join(hostDir, "fin", NAME))).toBeGreaterThan(107);
+      expect(bytes(join(hostDir, "fin", "p.sock"))).toBeGreaterThan(107);
       const out = await runProof({ rpc: playing(seen), mode: "auto", kind: "socket", workspace: box.workspace, hostDir, node: process.execPath }, run);
       expect(readdirSync(dirname(seen[0]!)).filter((n) => n.endsWith(".sock"))).toEqual([]);
       return out;
@@ -150,15 +188,14 @@ describe.skipIf(!POSIX)("runProof under deep server data", () => {
     expect(seen).toEqual([]);
   });
 
-  test("a listen that fails is a typed error, not a bare INTERNAL", async () => {
-    // A file planted where the folder would be: the listener's folder cannot be made.
+  test("a host directory whose `fin` is a file fails the proof with that errno, before any command", async () => {
+    const seen: string[] = [];
     const hostDir = join(tmp, "agents", HOST);
     mkdirSync(hostDir, { recursive: true });
     writeFileSync(join(hostDir, "fin"), "");
-    const e = await failure(runProof({ rpc: playing([]), mode: "auto", kind: "socket", workspace: join(tmp, "ws"), hostDir, node: process.execPath }, run));
-    expect(e.code).toBe("INTERNAL");
-    expect(e.message).toMatch(/sandbox proof/);
-    expect(e.details).toMatchObject({ path: expect.stringContaining(join(hostDir, "fin")), cause: "EEXIST" });
+    const e = await failure(runProof({ rpc: playing(seen), mode: "auto", kind: "socket", workspace: join(tmp, "ws"), hostDir, node: process.execPath }, run));
+    expect((e as unknown as NodeJS.ErrnoException).code).toBe("EEXIST");
+    expect(seen).toEqual([]);
   });
 
   test("the Linux launcher's TCP endpoint is unchanged", async () => {

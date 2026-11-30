@@ -139,13 +139,16 @@ interface ProofListener {
   close(): Promise<void>;
 }
 
+const TOO_LONG_FIX = "use a server data folder and a temporary folder (TMPDIR) with shorter paths";
+
 /**
- * Where the proof's socket listens (module docs), under `name` (random: probes of one server share
- * the host project folder). Tried in order, the first whose path fits the platform's socket
- * address (`maxSocketPathBytes`: 103 bytes on macOS, 107 on Linux):
- * 1. `<host dir>/fin/` — the proof's folder since Task 9S, in server data;
- * 2. the host project folder `fin-host-<hash>`, outside server data under the temporary directory
- *    (`ensureHostProject`; Gitea #845), when `workspace` is a host sandbox's in it.
+ * Where the proof's socket listens (module docs). Tried in order, the first whose path fits the
+ * platform's socket address (`maxSocketPathBytes`: 103 bytes on macOS, 107 on Linux):
+ * 1. `<host dir>/fin/p.sock` — the proof's place since Task 9S, in server data (the host
+ *    directory is the probe's own, so the name needs nothing random);
+ * 2. `<host project folder>/<name>` — `fin-host-<hash>`, outside server data under the temporary
+ *    directory (`ensureHostProject`; Gitea #845), when `workspace` is a host sandbox's in it;
+ *    `name` is random there, as probes of one server share the folder.
  *
  * Both keep the proof's meaning: the endpoint is a Unix socket, as the session's `fin.sock`; the
  * command may read (and connect to) it there but not write it: the mode's policy (`proofPolicy`)
@@ -154,24 +157,39 @@ interface ProofListener {
  * beside both). A project folder under `/tmp` (a host root named there) is writable in auto mode,
  * as server data under `/tmp` was for 1.: a command that replaced the listener there gets its own
  * connection, unseen by the probe's listener, so (c) fails (`blocksFin`, AM-8's fallback), never
- * a false `ok`. A path that fits neither is `SOCKET_PATH_TOO_LONG`, its fix a shorter folder.
+ * a false `ok`.
+ *
+ * Inferred, not verified (Codex 0.167.0's Seatbelt and bubblewrap source is not in this
+ * repository): the above assumes Codex's sandbox decides a Unix socket connect the same wherever
+ * the socket lies. Were connects allowed only inside writable roots or the temporary folders, 2.
+ * under `/tmp` could read `ok` while a session's `fin.sock` in server data is unreachable (a
+ * session that fails to reach `fin`, not an exposure); were `/tmp` a private mount under
+ * bubblewrap, 2. on Linux would read `blocksFin` (the fallback, safe).
+ *
+ * A path that fits neither is `SOCKET_PATH_TOO_LONG`, its fix shorter folders.
  */
 export function proofSocketPath(hostDir: string, workspace: string, os: NodeJS.Platform, name = `p-${randomBytes(4).toString("hex")}.sock`): string {
   const max = maxSocketPathBytes(os);
   const project = hostProjectOf(workspace);
-  const tried = [join(hostDir, "fin", name), ...(project === undefined ? [] : [join(project, name)])];
+  const tried = [join(hostDir, "fin", "p.sock"), ...(project === undefined ? [] : [join(project, name)])];
   const fits = tried.find((p) => Buffer.byteLength(p) <= max);
   if (fits !== undefined) return fits;
   const long = tried.at(-1)!;
-  throw finError("SOCKET_PATH_TOO_LONG", `the Codex sandbox proof's socket path ${long} is ${Buffer.byteLength(long)} bytes; this OS allows ${max}`, { path: long, bytes: Buffer.byteLength(long), max }, "use a server data folder and a temporary folder with shorter paths");
+  throw finError("SOCKET_PATH_TOO_LONG", `the Codex sandbox proof's socket path ${long} is ${Buffer.byteLength(long)} bytes; this OS allows ${max}`, { path: long, bytes: Buffer.byteLength(long), max }, TOO_LONG_FIX);
 }
 
-/** A listen error as the proof's failure: an address too long for the OS (`EINVAL` on macOS) is typed. */
-function listenFailure(e: unknown, path: string, os: NodeJS.Platform): FinError {
+/**
+ * A failed `listen` on `path` as the proof's failure. `EINVAL`/`ENAMETOOLONG` for a path past the
+ * OS's limit (what macOS and Linux answer) is `SOCKET_PATH_TOO_LONG`: a backstop, as
+ * `proofSocketPath` measured the path first. Anything else, an `EINVAL` on a path that fits
+ * among it, is `INTERNAL` with its errno.
+ */
+export function listenFailure(e: unknown, path: string, os: NodeJS.Platform): FinError {
   const code = (e as NodeJS.ErrnoException).code;
+  const bytes = Buffer.byteLength(path);
   const max = maxSocketPathBytes(os);
-  if (code === "EINVAL" || code === "ENAMETOOLONG") {
-    return finError("SOCKET_PATH_TOO_LONG", `the Codex sandbox proof could not listen on ${path} (${code})`, { path, bytes: Buffer.byteLength(path), max }, "use a server data folder and a temporary folder with shorter paths");
+  if ((code === "EINVAL" || code === "ENAMETOOLONG") && bytes > max) {
+    return finError("SOCKET_PATH_TOO_LONG", `the Codex sandbox proof could not listen on ${path} (${code}): ${bytes} bytes; this OS allows ${max}`, { path, bytes, max }, TOO_LONG_FIX);
   }
   return finError("INTERNAL", `the Codex sandbox proof could not listen on ${path}: ${(e as Error).message}`, { path, ...(code === undefined ? {} : { cause: code }) });
 }
@@ -184,11 +202,11 @@ async function listen(kind: Exclude<FinServerKind, "pipe">, hostDir: string, wor
   });
   let endpoint: string;
   if (kind === "socket") {
-    endpoint = proofSocketPath(hostDir, workspace, os);
-    const at = endpoint;
+    const at = proofSocketPath(hostDir, workspace, os);
+    endpoint = at;
+    if (dirname(at) === join(hostDir, "fin")) await mkdir(dirname(at), { recursive: true, mode: 0o700 });
+    await rm(at, { force: true });
     try {
-      if (dirname(at) === join(hostDir, "fin")) await mkdir(dirname(at), { recursive: true, mode: 0o700 });
-      await rm(at, { force: true });
       await new Promise<void>((resolve, reject) => server.once("error", reject).listen(at, resolve));
     } catch (e) {
       throw listenFailure(e, at, os);
