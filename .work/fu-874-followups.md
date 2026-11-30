@@ -8,4 +8,4 @@ Next step: lane c: land-check on a Linux host (lavapipe); not submitted to the l
 
 Blockers/questions: land-check is not run on this Mac (no software GPU adapter: FIN_GPU=software fails the media tests here).
 
-Last verification: targeted vitest 248 passed/2 skipped plus 1 timing miss under load that passes alone; check-codex-protocol 11/11, codex-pin 16/16; fin-node clippy -D warnings clean; finisherd typecheck clean; gates 62/62.
+Last verification: targeted vitest 323 passed/2 skipped plus 1 load miss (agent-codex-session prompt_to_nodes, detect's real 10 s --version timeout at load 31; passes 2/2 alone); deadline tests 20/20 beside 6 burners; scripts 29/29; typecheck clean; gates 62/62.
