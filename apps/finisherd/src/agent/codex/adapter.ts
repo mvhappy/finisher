@@ -29,7 +29,10 @@
 // The adapter is always registered; planning (live: detected and `agents.codex.enabled`) decides
 // whether a session may start on it, and each open checks the setting again. Nothing runs Codex
 // at boot.
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { checkProbed, type CliSearch } from "../cli/locate.ts";
+import { codexInstallRead } from "./install.ts";
+import { CODEX_SPEC } from "./locate.ts";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { KeyFs } from "../../auth/keys.ts";
@@ -37,6 +40,7 @@ import { finError, toFinError } from "../../errors.ts";
 import type { Detection, ProviderAdapter, ProviderRef, ProviderSession, SessionSpec } from "../adapter.ts";
 import { turnProjection } from "../claude/usage.ts";
 import { resolveCliHome } from "../cli-home.ts";
+import { cliHomeParent } from "../cli-home-choice.ts";
 import { accountProblem } from "../cli/account.ts";
 import type { ShellAttribution } from "../cli/attribution.ts";
 import { CliSession, type EventSink, IDLE_CLOSE_MS } from "../cli/instances.ts";
@@ -53,7 +57,7 @@ import { handshake } from "./handshake.ts";
 import { type CodexLaunch, type CodexMode, type CodexTools, codexLaunch, threadResumeParams } from "./launch.ts";
 import { SIGNIN_FIX } from "./map.ts";
 import { type CodexModelCache, codexUsageCost } from "./models.ts";
-import { codexInstanceNotices } from "./notices.ts";
+import { codexInstanceNotices, codexUntestedNotices } from "./notices.ts";
 import { type CodexItems, codexPermissions, type CodexRequestPort } from "./permissions.ts";
 import { type CodexProbeResult, checkInstance, codexProbeFlagsHash, completeProbe, type InstanceFacts, probeCodex } from "./probe.ts";
 import { type AgentPlaces, codexHomeSpellings, instancePaths, isPlaces, type Placer } from "./probe-check.ts";
@@ -97,7 +101,9 @@ export interface CodexDeps {
   /** Detection (default `detectCodex` over `sandbox`; tests). */
   readonly detect?: () => Effect.Effect<CodexDetection, FinError>;
   /** The capability probe of `binary` for `mode` (default `probeCodex`; tests). */
-  readonly probe?: (binary: string, mode: CodexMode) => Effect.Effect<CodexProbeResult, FinError>;
+  /** Where the user's Codex is looked for (`codexSearch`; default this process's `PATH` alone). */
+  readonly search?: CliSearch;
+  readonly probe?: (binary: string, mode: CodexMode, version?: string) => Effect.Effect<CodexProbeResult, FinError>;
   /** `agents.codex.enabled`, read at each open (default: `settings.json`); off refuses the open. */
   readonly enabled?: () => boolean;
   /** `agents.codex.guardian`, read at each process start (default: `settings.json`, on): auto mode, else manual (AM-1). */
@@ -134,7 +140,7 @@ export interface CodexDeps {
   readonly log?: (message: string, details: Record<string, unknown>) => void;
 }
 
-const asDetection = (d: CodexDetection): Detection => ({ installed: true, version: d.version, supported: `= ${d.pinned}`, signedIn: d.signedIn === true, capabilities: CODEX_CAPABILITIES });
+const asDetection = (d: CodexDetection): Detection => ({ installed: true, version: d.version, supported: `>= ${d.pinned}`, signedIn: d.signedIn === true, capabilities: CODEX_CAPABILITIES });
 const attempt = <A>(f: () => A | Promise<A>) => Effect.tryPromise({ try: async () => f(), catch: toFinError });
 /** Without the turn map (`providerTurns`) there is nothing to revert by. */
 const noRollback = () => Effect.fail(finError("PROVIDER_UNAVAILABLE", "this Codex session cannot roll its thread back", { harness: "codex", reason: "noRevert" }));
@@ -154,8 +160,10 @@ export function detectionRefusal(d: CodexDetection, serverData: string, newSessi
 export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
   const os = deps.os ?? deps.sandbox.platform ?? process.platform;
   const ids = deps.ids ?? systemIds();
-  const detect = deps.detect ?? (() => detectCodex({ sandbox: deps.sandbox }));
-  const probe = deps.probe ?? ((binary: string, mode: CodexMode) => probeCodex({ sandbox: deps.sandbox, binary, os, mode }));
+  const detect = deps.detect ?? (() => detectCodex({ sandbox: deps.sandbox, ...(deps.search === undefined ? {} : { search: deps.search }) }));
+  const probe = deps.probe ?? ((binary: string, mode: CodexMode, version?: string) => probeCodex({ sandbox: deps.sandbox, binary, os, mode, ...(version === undefined ? {} : { version }) }));
+  // One `untestedVersion` notice per version per server (#874; as Claude Code's, spec §4.5).
+  const untested = codexUntestedNotices();
   const log = deps.log ?? (() => {});
   const idleCloseMs = () => deps.idleCloseMs ?? (codexSettings(deps.sandbox.serverData).idleCloseS ?? IDLE_CLOSE_MS / 1000) * 1000;
   const sessionDir = (id: string) => join(deps.sandbox.serverData, "agents", id);
@@ -214,7 +222,9 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The mode (AM-1), read per process start: the probe is the mode's and the session's
       // `FIN_SERVER` kind's (`codexLaunch` refuses another's, review S4).
       const mode: CodexMode = (deps.guardian ?? (() => codexGuardian(codexSettings(deps.sandbox.serverData))))() ? "auto" : "manual";
-      const found = yield* probe(d.path, mode);
+      // The file detection checked and probed, still the same one (reviews of 014e68664, e1c555581).
+      const binary = yield* attempt(() => checkProbed(CODEX_SPEC, d.real, d.identity));
+      const found = yield* probe(binary, mode, d.version);
       const dir = sessionDir(s.id);
       // Decision 17: never a second process beside one still alive on this thread.
       if (aliveProcesses(dir, deps.processStart).length > 0) {
@@ -239,10 +249,10 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       });
       // `agents.frames` (#365), read per process start: withheld, `view_image` off and the note.
       const frames = (deps.frames ?? ((p: string) => framesPolicy(deps.sandbox.serverData, p)))(spec.projectId);
-      const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { mode, binary: d.path, ...(frames.send ? {} : { framesWithheld: true }) }));
+      const plan = yield* attempt(() => codexLaunch(s, spec, found, os, { mode, binary, version: d.version, ...(frames.send ? {} : { framesWithheld: true }) }));
       const resume = thread === null ? undefined : yield* attempt(() => threadResumeParams(plan, thread));
       // The user's own Codex home (9R), which `initialize` must name: as written or resolved.
-      const home = yield* attempt(() => resolveCliHome("codex", os, deps.sandbox.parent ?? process.env));
+      const home = yield* attempt(async () => resolveCliHome("codex", os, await cliHomeParent("codex", deps.sandbox.serverData, os, deps.sandbox.parent ?? process.env)));
       if (home === undefined) return yield* Effect.fail(finError("INTERNAL", "Codex has no home on this server", { harness: "codex" }));
       const codexHome = codexHomeSpellings(home);
       // #290: the user's exec-policy allows run commands unasked; manual mode refuses them.
@@ -255,11 +265,14 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The bundled directory holds exactly the pin's kept files (`codex`, `rg`: Task 2's gate), and
       // Codex looks for `rg` beside itself: the directory is read, nothing else of the install.
       // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [dirname(plan.argv[0]!)], cliHome: true });
+      // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
+      yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true });
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [
         ...codexInstanceNotices({ mode, codexSandbox: plan.codexSandbox }),
+        ...(d.untested === true ? untested(d.version, d.pinned) : []),
         ...(frames.send ? [] : [{ type: "notice", name: "framesWithheld", details: { harness: "codex", reason: frames.reason } } satisfies ProviderEvent]),
         ...(toolRules > 0 ? [{ type: "notice", name: "rulesAdvisory", details: { harness: "codex", count: toolRules, message: "in auto mode, tool rules apply only to calls Codex escalates" } } satisfies ProviderEvent] : []),
         ...(advise ? [execPolicyAdvisory(allows)] : []),

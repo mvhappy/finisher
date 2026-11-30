@@ -9,7 +9,7 @@
 //! - [`messages`]: catalogues and message keys in the `en` catalogue;
 //! - [`content`]: contributions: unconsumable kinds refused, consumable ones checked through
 //!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas, format
-//!   templates' size and unique names;
+//!   templates' size and unique names, and file commands ([`file_commands`]) where consumed;
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
@@ -27,6 +27,7 @@
 mod analyzers;
 pub mod compat;
 mod content;
+mod file_commands;
 mod files;
 pub(crate) mod host_api;
 mod kind;

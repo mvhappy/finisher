@@ -305,7 +305,8 @@ test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exit
 
 /** A throwaway repository holding only land-check.sh (it needs no planner with LAND_CHECK_STEPS). */
 function shellRepo() {
-  const root = fixtureRoot({ "scripts/land-check.sh": readFileSync(new URL("./land-check.sh", import.meta.url), "utf8"), "tracked.txt": "x\n" });
+  const src = (f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
+  const root = fixtureRoot({ "scripts/land-check.sh": src("land-check.sh"), "scripts/land-target-root.sh": src("land-target-root.sh"), "tracked.txt": "x\n" });
   const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" });
   git("init", "-q");
   git("add", "-A");

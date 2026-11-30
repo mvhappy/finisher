@@ -222,8 +222,14 @@ fn the_host_announces_the_built_rows() {
 #[test]
 fn the_analysis_methods_are_hosted_not_pending() {
     // 8C Task 16 serves the methods `fin-plugin-api` types for analysis: they moved out of
-    // `PENDING_FEATURES` into the host's table, announced and validated against.
-    assert!(PENDING_FEATURES.is_empty());
+    // `PENDING_FEATURES` into the host's table, announced and validated against; no method is
+    // pending (a pending kind, 8L's `fileCommands` until its Task 7, is not a call).
+    assert!(
+        PENDING_FEATURES
+            .iter()
+            .all(|(f, _)| !matches!(f, Feature::Call(_))),
+        "{PENDING_FEATURES:?}"
+    );
     for m in [
         "call:media.pcm",
         "call:analysis.get",
