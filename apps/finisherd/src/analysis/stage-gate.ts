@@ -1,19 +1,24 @@
-// The chain's gate of an agent's library stages (8J Task 4 review, round 2; plugins-first-class
-// §6.3 M5). A library's analyzer stages run as the server's: `library/pump.ts` submits their jobs
-// as `system`, long after the call that activated them, so no ask can be bound to the code that
-// runs. An `agent` or `mcp` principal's `library.set` naming `stages` is therefore refused
-// (`HUMAN_ONLY`, before its handler kicks the pump) when it would activate:
-// - **an egress stage**: an analyzer stage whose plugin holds `net` or `secrets` and is not ticked
-//   "agents may call this plugin unasked", or whose record cannot be read (fails closed);
-// - **an unknown stage**: a name that is neither an enabled analyzer's library stage nor a stage
-//   the server registered that runs no plugin code (a built-in stage), so fails closed.
+// The chain's gate of an agent's library stages (8J Task 4 review, rounds 2–4; plugins-first-class
+// §6.3 M5, "Decided (judge, 2026-11-30)"). A library's analyzer stages run as the server's:
+// `library/pump.ts` submits their jobs as `system`, long after the call that activated them, so no
+// ask can be bound to the code that runs. A stage is standing automation, not one call, so an
+// `agent` or `mcp` principal's `library.set` is refused (`HUMAN_ONLY {reason: stageEgress |
+// stageUnknown}`, before its handler kicks the pump) when it would:
+// - **turn on an egress stage**: an analyzer stage of a non-bundled plugin that holds `net` or
+//   `secrets`, ticked "agents may call this plugin unasked" or not, or whose record cannot be read
+//   (fails closed);
+// - **turn on an unknown stage**: a name that is neither an enabled analyzer's library stage nor a
+//   stage the server registered that runs no plugin code (a built-in stage), so fails closed;
+// - **edit a library running an egress stage** (item i): while the library's stages (its list, or
+//   the defaults an empty list runs) include an egress stage, any change of its stages (a removal,
+//   a replacement, re-pointing one to another plugin) or of what they run on (`include`,
+//   `exclude`, `kinds`, `paused`, `hydrate`).
 // An empty list runs the default stages (`library/stages.ts` `runsStage`): each default analyzer
-// stage is checked the same way. A call that sets no `stages` runs the stages a person set, and a
-// person's change is never refused here (the handler checks the names as before). A stage a
-// person enabled runs as before: nothing of this is carried to the pump.
-// The check runs twice: in the chain, before the handler, and again at the write
-// (`library/admin.ts` `setLibrary`, `stageRefusal` inside the registry's transaction), for the
-// principal the chain carried, so a tick cleared between the two never lets the list be written.
+// stage is checked the same way. A person's change is never refused here (the handler checks the
+// names as before), and a stage a person enabled runs as before, while its enabler still reaches
+// the library (`library/stage-enablers.ts`). The check runs twice: in the chain, before the
+// handler, and again at the write (`library/admin.ts` `setLibrary`, inside the registry's
+// transaction), for the principal the chain carried.
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { PolicyRule } from "../chain/policy.ts";
@@ -22,6 +27,9 @@ import type { PluginRecord, PluginRecords } from "../agent/rules-plugin-holds.ts
 import { type AnalyzerRow, analyzersFor } from "./choose.ts";
 import { stageNameOf } from "./stage-name.ts";
 
+/** What `library.set` may change that a library's stages run on (item i; the stages list itself too). */
+export const STAGE_SCOPE_FIELDS = ["stages", "include", "exclude", "kinds", "paused", "hydrate"] as const;
+
 export interface StageGateDeps {
   /** The plugins' grants and agent-access records (`plugins/agent-access.ts` `pluginRecordsFor`). */
   readonly records: PluginRecords;
@@ -29,33 +37,38 @@ export interface StageGateDeps {
   readonly registered: (name: string) => { readonly plugin: boolean } | undefined;
   /** The analyzers (default: `analyzersFor(undefined)`, a library file's). */
   readonly analyzers?: () => ReadonlyArray<AnalyzerRow>;
+  /** The library a call names, by id or name (the chain's gate; the write passes its row): its stages now. */
+  readonly library?: (ref: string) => { readonly stages: ReadonlyArray<string> } | undefined;
 }
 
 const field = (payload: unknown, key: string): unknown => (payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined);
 
-/** Whether agents may activate a stage of the plugin `record` is of: it reaches no egress, or a person ticked it. */
-function unasked(records: PluginRecords, plugin: string): boolean {
+/** Whether agents may activate a stage of `plugin` (finding 4): a bundled plugin's, or one whose record reaches no egress. */
+function agentsMay(records: PluginRecords, plugin: string, bundled: boolean): boolean {
+  if (bundled) return true;
   let record: PluginRecord | undefined;
   try {
     record = records.of(plugin);
   } catch {
     return false;
   }
-  return record !== undefined && (record.unasked || !record.perms.some((p) => p === "net" || p === "secrets"));
+  return record !== undefined && !record.perms.some((p) => p === "net" || p === "secrets");
 }
 
 /** `HUMAN_ONLY {reason: stageEgress | stageUnknown}`: what an agent may not activate, and what a person does instead. */
-function refused(reason: "stageEgress" | "stageUnknown", stages: readonly string[], plugins: readonly string[], principal: Principal): FinError {
+function refused(reason: "stageEgress" | "stageUnknown", stages: readonly string[], plugins: readonly string[], principal: Principal, edit = false): FinError {
   const egress = reason === "stageEgress";
   return finError(
     "HUMAN_ONLY",
     egress
-      ? `library.set needs a person: ${principal.kind} principals cannot turn on library stages of ${plugins.join(", ")}, which can send data out (${stages.join(", ")})`
+      ? edit
+        ? `library.set needs a person: ${principal.kind} principals cannot change a library whose stages of ${plugins.join(", ")} can send data out (${stages.join(", ")})`
+        : `library.set needs a person: ${principal.kind} principals cannot turn on library stages of ${plugins.join(", ")}, which can send data out (${stages.join(", ")})`
       : `library.set needs a person: ${principal.kind} principals cannot turn on library stages the server does not know (${stages.join(", ")})`,
     // The stages and plugins are named in the message: `HUMAN_ONLY`'s details have no field for them.
     { tag: "library.set", reason, principal: principal.kind, where: "console" },
     egress
-      ? `Only you, the owner of this Finisher server, can turn these stages on: use the Finisher app or \`finisherd library set\`, or tick "agents may call this plugin unasked" for ${plugins.join(", ")} first. If an agent asked for this, check that you want it before you do it yourself.`
+      ? `A library stage keeps running on its own, so agents never turn on or change one that can send data out, even for a plugin ticked "agents may call this plugin unasked". Agent: ask the person to do it. Person: use the Finisher app or \`finisherd library set\`, after checking that you want it.`
       : "Check the stage names: only the library stages of enabled analyzers and the server's own stages can be turned on. A person can set the list from the Finisher app or `finisherd library set`.",
   );
 }
@@ -65,30 +78,52 @@ export function libraryStageGate(d: StageGateDeps): PolicyRule {
   return (input) =>
     Effect.sync(() => {
       if (input.tag !== "library.set") return undefined;
-      const deny = stageRefusal(d, input.principal, field(input.payload, "stages"));
+      const ref = field(input.payload, "id");
+      const current = typeof ref === "string" ? d.library?.(ref) : undefined;
+      const deny = libraryRefusal(d, input.principal, input.payload, current);
       return deny === undefined ? undefined : { deny };
     });
+}
+
+/** The library stages a list runs, by name, with their plugin: the named ones, or the defaults an empty list runs. */
+function stagesOf(d: StageGateDeps, stages: readonly unknown[]): { readonly activated: Array<{ readonly name: string; readonly plugin: string; readonly bundled: boolean }>; readonly unknown: string[] } {
+  const rows = (d.analyzers ?? (() => analyzersFor(undefined)))().filter((r) => r.contribution.stage?.library === true);
+  const byName = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
+  const activated: Array<{ readonly name: string; readonly plugin: string; readonly bundled: boolean }> = [];
+  const unknown: string[] = [];
+  if (stages.length === 0) {
+    for (const [name, r] of byName) if (r.contribution.stage?.default === true) activated.push({ name, plugin: r.plugin.id, bundled: r.plugin.bundled });
+  } else {
+    for (const s of stages) {
+      const name = typeof s === "string" ? s : String(s);
+      const r = typeof s === "string" ? byName.get(s) : undefined;
+      if (r !== undefined) activated.push({ name, plugin: r.plugin.id, bundled: r.plugin.bundled });
+      else if (typeof s !== "string" || d.registered(s)?.plugin !== false) unknown.push(name);
+    }
+  }
+  return { activated, unknown };
 }
 
 /** Why `principal` may not set `stages` (module docs), else undefined: the gate's check, also run at the write. */
 export function stageRefusal(d: StageGateDeps, principal: Principal, stages: unknown): FinError | undefined {
   if (!actsForAgent(principal) || !Array.isArray(stages)) return undefined;
-  const rows = (d.analyzers ?? (() => analyzersFor(undefined)))().filter((r) => r.contribution.stage?.library === true);
-  const byName = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
-  const activated: Array<{ readonly name: string; readonly plugin: string }> = [];
-  const unknown: string[] = [];
-  if (stages.length === 0) {
-    for (const [name, r] of byName) if (r.contribution.stage?.default === true) activated.push({ name, plugin: r.plugin.id });
-  } else {
-    for (const s of stages) {
-      const name = typeof s === "string" ? s : String(s);
-      const r = typeof s === "string" ? byName.get(s) : undefined;
-      if (r !== undefined) activated.push({ name, plugin: r.plugin.id });
-      else if (typeof s !== "string" || d.registered(s)?.plugin !== false) unknown.push(name);
-    }
-  }
+  const { activated, unknown } = stagesOf(d, stages);
   if (unknown.length > 0) return refused("stageUnknown", unknown, [], principal);
-  const egress = activated.filter((a) => !unasked(d.records, a.plugin));
+  const egress = activated.filter((a) => !agentsMay(d.records, a.plugin, a.bundled));
   if (egress.length === 0) return undefined;
   return refused("stageEgress", egress.map((a) => a.name), [...new Set(egress.map((a) => a.plugin))], principal);
+}
+
+/**
+ * Why `principal` may not apply `patch` to a library whose stages are `current` (module docs: an
+ * egress stage turned on, or a library running one edited), else undefined.
+ */
+export function libraryRefusal(d: StageGateDeps, principal: Principal, patch: unknown, current: { readonly stages: ReadonlyArray<string> } | undefined): FinError | undefined {
+  if (!actsForAgent(principal)) return undefined;
+  const touched = STAGE_SCOPE_FIELDS.filter((f) => field(patch, f) !== undefined);
+  if (touched.length > 0 && current !== undefined) {
+    const running = stagesOf(d, current.stages).activated.filter((a) => !agentsMay(d.records, a.plugin, a.bundled));
+    if (running.length > 0) return refused("stageEgress", running.map((a) => a.name), [...new Set(running.map((a) => a.plugin))], principal, true);
+  }
+  return stageRefusal(d, principal, field(patch, "stages"));
 }

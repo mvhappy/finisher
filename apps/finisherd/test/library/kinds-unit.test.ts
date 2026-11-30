@@ -25,7 +25,7 @@ const volume: VolumeIdentity = { key: KEY, kind: "apfs", devId: "1", mountRoot: 
 function lib(over: Partial<LibraryRow> = {}): LibraryRow {
   return {
     id: "L1", name: "Lib", root: "/media/lib", rootKey: "/media/lib", aliases: [], volume, storage: "local", storageDetected: "local",
-    state: "online", exclude: ["*.tmp"], kinds: ["image", "lut"], scan: { poll: "demand", full: "weekly" }, hydrate: false, stages: [],
+    state: "online", exclude: ["*.tmp"], kinds: ["image", "lut"], scan: { poll: "demand", full: "weekly" }, hydrate: false, stages: [], stageEnablers: {},
     gen: 1, createdBy: "local:test", createdAt: 1, ...over,
   };
 }

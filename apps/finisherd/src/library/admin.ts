@@ -8,7 +8,7 @@ import { FinError, type JobView, type Principal, type Priority } from "@finisher
 import type { LibraryView } from "./api.ts";
 import { libraryDir } from "./catalog/open.ts";
 import { submitProbe } from "./pump.ts";
-import type { Actor, LibraryPatch, NewLibrary } from "./registry.ts";
+import type { Actor, LibraryPatch, LibraryRow, NewLibrary } from "./registry.ts";
 import { type LibraryService, RECHECK_PROBE_MS, exec } from "./service.ts";
 import type { StagesMissingDependencies } from "./stages.ts";
 import { finError } from "../errors.ts";
@@ -87,12 +87,12 @@ export async function setLibrary(svc: LibraryService, id: string, patch: Library
   const before = svc.registry.get(id);
   if (before === undefined) throw notFound(id);
   if (patch.stages !== undefined) refuseMissingDependencies(svc, patch.stages);
-  // The chain's stage gate again, in the write's own transaction (8J Task 4 review, round 3): a
-  // tick cleared since the chain looked refuses the list, and nothing is written.
-  const stages = patch.stages;
+  // The chain's stage gate again, in the write's own transaction (8J Task 4 review, rounds 3–4),
+  // against the library's row there: a plugin that gained egress since the chain looked refuses
+  // the change, and nothing is written.
   const gate = svc.stageGate;
-  const check = stages === undefined || principal === undefined || gate === undefined ? undefined : () => {
-    const refused = gate(principal, stages);
+  const check = principal === undefined || gate === undefined ? undefined : (current: LibraryRow) => {
+    const refused = gate(principal, patch, current);
     if (refused !== undefined) throw refused;
   };
   const row = await exec(svc.registry.set(id, patch, actor, check));

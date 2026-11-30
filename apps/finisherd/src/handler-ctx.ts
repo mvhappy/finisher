@@ -44,7 +44,8 @@ import { mediaCapabilities } from "./media/caps.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { refreshPolicy } from "./media/refresh-wiring.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
-import { libraryStageGate, stageRefusal } from "./analysis/stage-gate.ts";
+import { libraryStageGate, libraryRefusal } from "./analysis/stage-gate.ts";
+import { enablerReach } from "./library/stage-enablers.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import type { AnalysesService } from "./analysis/api.ts";
 import { locateOrt } from "./analysis/ort.ts";
@@ -204,10 +205,15 @@ export const makeHandlerCtx = Effect.gen(function* () {
   // Then protected branches (5E Task 6), for every principal without `branch.protected`.
   // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.
   // An agent's `library.set` that would turn on a stage able to send data out is refused (8J Task 4 review).
-  const stageDeps = { records: agentRuntime.pluginRecords, registered: (name: string) => library.stages.registered(name) };
+  const stageDeps = { records: agentRuntime.pluginRecords, registered: (name: string) => library.stages.registered(name), library: (ref: string) => library.registry.resolve(ref) };
   const stageGate = libraryStageGate(stageDeps);
   // And again at the write, with the principal the chain carried (`library/admin.ts`).
-  library.stageGate = (principal, stages) => stageRefusal(stageDeps, principal, stages);
+  library.stageGate = (principal, patch, current) => libraryRefusal(stageDeps, principal, patch, current);
+  // A stage runs only while its enabler reaches its library (8J Task 4 review, item iii).
+  library.stages.enablerReaches = enablerReach({
+    credential: (kind, id) => credentials.lookup({ kind: kind as never, id })?.principal,
+    device: (id) => deviceAccess.devices.get(id) !== undefined,
+  });
   const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, stageGate, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, lifts: agentRuntime.lifts, minutes: renderMinutes(registry), naming: agentRuntime.naming, plugins: agentRuntime.pluginRecords }), ...agentRuntime.hookWiring.policies];
   // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
   const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);

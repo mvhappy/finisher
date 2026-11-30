@@ -193,6 +193,25 @@ describe("pumping", () => {
   });
 });
 
+describe("stage enablers (8J Task 4 review, round 4, item iii)", () => {
+  test("stage_runs_only_while_its_enabler_reaches_the_library", { timeout: 120_000 }, async () => {
+    const s = await setup({ names: ["a.png"], stages: [testStage("t.enabled")] });
+    const fp = (await probed(s, ["a.png"]))["a.png"]!.fp!;
+    // An agent credential enables the stage, then loses its reach (its credential ended): nothing launches.
+    let live = false;
+    s.rig.svc.stages.enablerReaches = (enabler) => enabler !== "agent:01S" || live;
+    await setLibrary(s.rig.svc, s.lib, { stages: ["t.enabled"] }, { kind: "agent", id: "01S" });
+    expect(s.rig.svc.registry.get(s.lib)?.stageEnablers).toEqual({ "t.enabled": "agent:01S" });
+    s.rig.svc.stages.kick(s.lib);
+    await sleep(1500);
+    expect(stageJobs(s.rig)).toEqual([]);
+    // It reaches the library again: the stage runs.
+    live = true;
+    s.rig.svc.stages.kick(s.lib);
+    expect((await settled(s, "t.enabled", [fp], ["done"]))[0]).toMatchObject({ state: "done" });
+  });
+});
+
 describe("failures", () => {
   test("offline_and_stuck_failures_cost_no_attempt", { timeout: 120_000 }, async () => {
     const calls = { stuck: 0, off: 0 };

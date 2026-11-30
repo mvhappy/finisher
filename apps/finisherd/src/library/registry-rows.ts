@@ -3,6 +3,7 @@
 // beside the owner's override) and the `LibraryRow` the registry hands out.
 import type { VolumeIdentity } from "@finisher/core-types";
 import type { LibraryRow, LibraryScan, LibraryState, LibraryStorage } from "./registry.ts";
+import { parseEnablers } from "./stage-enablers.ts";
 
 export interface DbRow {
   id: string;
@@ -23,6 +24,7 @@ export interface DbRow {
   hydrate: number;
   bandwidthMiBs: number | null;
   stages: string;
+  stageEnablers: string;
   gen: number;
   createdBy: string;
   createdAt: number;
@@ -60,6 +62,7 @@ export function parseRow(r: DbRow): LibraryRow {
     hydrate: r.hydrate !== 0,
     ...(r.bandwidthMiBs === null ? {} : { bandwidthMiBs: r.bandwidthMiBs }),
     stages: JSON.parse(r.stages) as string[],
+    stageEnablers: parseEnablers(r.stageEnablers),
     gen: r.gen,
     createdBy: r.createdBy,
     createdAt: r.createdAt,
@@ -70,4 +73,4 @@ export function parseRow(r: DbRow): LibraryRow {
 
 export const COLUMNS =
   "id, name, nameKey, root, rootKey, aliases, volume, storage, storageOverride, state, offlineReason, include, exclude, kinds, scan, " +
-  "hydrate, bandwidthMiBs, stages, gen, createdBy, createdAt, lastPollAt, lastFullAt";
+  "hydrate, bandwidthMiBs, stages, stageEnablers, gen, createdBy, createdAt, lastPollAt, lastFullAt";

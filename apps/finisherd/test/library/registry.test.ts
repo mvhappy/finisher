@@ -66,9 +66,9 @@ const add = (input: NewLibrary): Promise<LibraryRow> => run(registry.add(input, 
 
 describe("registry", () => {
   test("libraries_chain_registers", () => {
-    expect(CONTROL_CHAINS.get("libraries")?.formatVersion).toBe(1);
+    expect(CONTROL_CHAINS.get("libraries")?.formatVersion).toBe(2);
     const row = store.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.libraries'").get() as { value: string } | undefined;
-    expect(row?.value).toBe("1");
+    expect(row?.value).toBe("2");
   });
 
   test("add_validates_root", async () => {

@@ -199,6 +199,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
       name,
       version,
       default: decl.default === true,
+      bundled: row.plugin.bundled,
       appliesTo: (f: StageFile) => f.kind === "media",
       dependsOn: decl.dependsOn ?? [],
       jobKind: ANALYZE_KIND,

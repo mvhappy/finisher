@@ -41,6 +41,7 @@ import type { LibraryRow, Registry } from "./registry.ts";
 import { itemFates, rescanItems, rowOf } from "./stage-outcome.ts";
 import { DEFAULT_MAX_IN_FLIGHT, MAX_ATTEMPTS, PROBE_STAGE, RETRY_AFTER_MS, type StageRegistry, stageFile } from "./stages.ts";
 import { SYSTEM_OWNER, type ServiceTimers, exec, toFin } from "./states.ts";
+import { type EnablerReach, enablerOf } from "./stage-enablers.ts";
 
 export { submitHash, submitProbe } from "./pump-submit.ts";
 
@@ -76,6 +77,8 @@ const notFound = (fp: string): FinError => new FinError({ code: "FILE_NOT_FOUND"
 
 export class StagePump {
   readonly inflight = new InFlight();
+  /** Whether a stage's enabler reaches its library now (`stage-enablers.ts`; set by `handler-ctx.ts`): a stage whose enabler does not launches nothing. */
+  enablerReaches: EnablerReach | undefined;
   readonly #d: PumpDeps;
   /** `stage\0fp` the caller prioritized, waiting for a dependency. */
   readonly #wanted = new Map<string, { fp: string; stage: string }>();
@@ -182,6 +185,8 @@ export class StagePump {
     for (let round = 0; round < ROUNDS; round++) {
       const row = this.#usable(id);
       if (row === undefined || (only === undefined && this.inflight.count(id, spec.name) >= max)) return submitted;
+      // Run by its enabler's rights now (8J Task 4 review, item iii): one that no longer reaches the library launches nothing.
+      if (this.enablerReaches?.(enablerOf(row, spec), id) === false) return submitted;
       const now = this.#d.clock();
       const skip = only === undefined ? this.#gone.passedOver(spec.name, now) : [];
       const { files } = await exec(
