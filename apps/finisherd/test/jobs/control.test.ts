@@ -76,6 +76,16 @@ describe("cancel", () => {
   });
 });
 
+/**
+ * A resumable job that, run from the start, holds before step 3 until it is paused (#1004, #1005):
+ * a pause always finds it running, whatever the machine's speed, and the resumed run is 3 short
+ * steps, never seconds of real work racing the wait.
+ */
+const CHECKPOINTED = { steps: 6, stepMs: 20, holdAt: 3 } as const;
+
+/** Waits for the job's run to reach its hold (`holdAt` steps done). */
+const held = (t: TestEngine, id: string) => until(() => (t.engine.list({}).jobs.find((j) => j.id === id)?.progress?.done ?? 0) >= CHECKPOINTED.holdAt);
+
 describe("pause and resume", () => {
   test("pause_queued_keeps_place", async () => {
     const t = await testEngine({ cores: 2 });
@@ -96,15 +106,15 @@ describe("pause and resume", () => {
 
   test("pause_running_resumable_checkpoints", async () => {
     const t = await testEngine();
-    const v = await t.submit("test.checkpoint", { steps: 400, stepMs: 20 });
-    await until(() => (t.engine.list({}).jobs[0]?.progress?.done ?? 0) >= 3);
+    const v = await t.submit("test.checkpoint", CHECKPOINTED);
+    await held(t, v.id);
     await run(t.engine.pause({ job: v.id }));
     const row = t.jobs.row(v.id)!;
     expect(row).toMatchObject({ state: "paused", pausedFrom: "running", attempts: 0 });
     const step = (row.checkpoint as { step: number }).step;
-    expect(step).toBeGreaterThanOrEqual(3);
+    expect(step).toBe(CHECKPOINTED.holdAt);
     await run(t.engine.resume({ job: v.id }));
-    const done = await t.wait(v.id, 30_000);
+    const done = await t.wait(v.id);
     expect(done).toMatchObject({ state: "succeeded", attempts: 1 });
     expect((done.result as { resumedFrom: number }).resumedFrom).toBe(step);
   }, 30_000);
@@ -118,9 +128,10 @@ describe("pause and resume", () => {
 
   test("pause_all_stops_dispatch", async () => {
     const t = await testEngine({ cores: 3 });
-    const resumable = await t.submit("test.checkpoint", { steps: 400, stepMs: 20 });
+    const resumable = await t.submit("test.checkpoint", CHECKPOINTED);
     const plain = await t.submit("test.sleep", { ms: 300 });
     expect([resumable.state, plain.state]).toEqual(["running", "running"]);
+    await held(t, resumable.id);
     await run(t.engine.pause({ all: true }));
     expect(t.jobs.get(resumable.id)?.state).toBe("paused");
     // A running job that is not resumable finishes.
@@ -132,7 +143,7 @@ describe("pause and resume", () => {
     expect(t.jobs.get(queued.id)?.state).toBe("queued");
     await run(t.engine.resume({ all: true }));
     expect((await t.wait(queued.id)).state).toBe("succeeded");
-    expect((await t.wait(resumable.id, 30_000)).state).toBe("succeeded");
+    expect(await t.wait(resumable.id)).toMatchObject({ state: "succeeded", result: { resumedFrom: CHECKPOINTED.holdAt } });
   }, 40_000);
 
   test("resume_requeues", async () => {

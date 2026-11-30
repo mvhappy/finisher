@@ -385,6 +385,8 @@ fn checkpoint(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
         .and_then(|c| c["step"].as_u64())
         .unwrap_or(0) as u32;
     let token = ctx.cancel_token();
+    // Only a run from the start holds: the one resumed at `holdAt` goes on.
+    let hold = p.hold_at.filter(|_| job.checkpoint.is_none());
     for step in from..p.steps {
         if let Some(reason) = ctx.cancelled() {
             if reason == fin_jobs::CancelReason::Pause {
@@ -395,7 +397,12 @@ fn checkpoint(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
         if p.crash_at == Some(step) && job.attempt == 1 {
             std::process::abort();
         }
-        if sleep_or_cancel(&token, p.step_ms.unwrap_or(10)).is_err() {
+        let ms = if hold == Some(step) {
+            u64::MAX
+        } else {
+            p.step_ms.unwrap_or(10)
+        };
+        if sleep_or_cancel(&token, ms).is_err() {
             if ctx.cancelled() == Some(fin_jobs::CancelReason::Pause) {
                 ctx.checkpoint(json!({ "step": step }))?;
             }
