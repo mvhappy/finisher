@@ -759,7 +759,7 @@ describe("sandbox status", () => {
   // #1021: `exited` settles at the process's exit, not when its pipe is read; under load the
   // status line comes after it. The probe reads stdout to its end, with no fixed wait.
   test("status_line_after_the_exit_is_read (#1021): the line still in the pipe is the answer", async () => {
-    // Later than any fixed wait the old code made (20 ms): the order, not the delay, is the point.
+    // wall-clock: later than the old code's fixed 20 ms post-exit wait; the order, not the delay, is the point.
     const fake = lateChild(() => {}, (f) => setTimeout(f, 100));
     const box = { workspace: tmp, spawn: () => Effect.succeed(fake.child) } as unknown as SessionSandbox;
     const plan = { argv: ["/cli/claude", "--settings", join(tmp, "s.json")], env: {} } as unknown as Parameters<typeof askSandboxStatus>[1];

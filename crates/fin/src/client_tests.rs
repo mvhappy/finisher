@@ -233,11 +233,11 @@ fn a_full_socket_buffer_costs_at_most_the_budget() {
     let path = dir.path().join("never-reads.sock");
     let name = path.as_path().to_fs_name::<GenericFilePath>().unwrap();
     let listener = ListenerOptions::new().name(name).create_sync().unwrap();
-    let (returned, call_done) = std::sync::mpsc::channel::<()>();
+    let (call_returned_tx, call_returned) = std::sync::mpsc::channel::<()>();
     let held = std::thread::spawn(move || {
         let conn = listener.accept().unwrap();
         // A hang guard, not a budget: the call returns long before it on any host.
-        let _ = call_done.recv_timeout(Duration::from_secs(60));
+        let _ = call_returned.recv_timeout(Duration::from_secs(60));
         drop(conn);
     });
     let mut client = Client::open(&Endpoint::Socket(path), Duration::from_secs(5), None).unwrap();
@@ -246,7 +246,7 @@ fn a_full_socket_buffer_costs_at_most_the_budget() {
     let err = client
         .send_only("diagnostics.record", &big, Duration::from_millis(50))
         .unwrap_err();
-    let _ = returned.send(()); // The guard may already have dropped it.
+    let _ = call_returned_tx.send(()); // The guard may already have dropped it.
     assert_eq!(err.code, "SERVER_TIMEOUT", "{err:?}");
     drop(client);
     held.join().unwrap();
