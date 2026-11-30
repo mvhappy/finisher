@@ -30,3 +30,4 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
   test-hooks); fmt clean; `pnpm regen` x2 no change; vitest packages/fin-node + contracts
   ingest: 31 files, 263 passed, 1 skipped; gates --fast 32 passed. Windows and macOS OS files
   clippy-clean in a scratch crate (msvc, darwin).
+- land-check (heavy) on 182b7f2ba (fe2b451e1 merged with sp4c-edit-breadth): all 20 steps ok.
