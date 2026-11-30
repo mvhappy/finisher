@@ -11,11 +11,25 @@
 # Inputs, from land: LAND_BASE (the target), LAND_HEAD (the merged commit), LAND_BRANCH,
 # LAND_SOURCE_TREE (the submitting checkout), LAND_SUBMITTER, and the host's presubmit.env
 # (CARGO_BUILD_JOBS, the nice level, any land-check.sh setting, LAND_PRESUBMIT_TARGET_ROOT).
-# Builds: in $LAND_PRESUBMIT_TARGET_ROOT/presubmit-<branch>-<hash> (root ~/.cache/fin-targets), the
-# branch's own: kept while its check is red (the fix's resubmit reuses its dependencies), removed
-# once green; one untouched for 7 days goes. Never the submitter's CARGO_TARGET_DIR: cargo judges
-# freshness by mtime, so the merged tree's build there would pass for the checkout's own (AGENTS.md:
-# one target dir per worktree). The node_modules land linked from the submitting checkout resolve
+# Builds: in one warm target dir per host, $LAND_PRESUBMIT_TARGET_ROOT/presubmit-warm (root
+# ~/.cache/fin-targets), reused by every presubmit, red or green, so a check builds only what the
+# fresh temp tree makes cargo see as changed (its workspace crates; the dependencies stay built),
+# as land-runner's one target dir does. It is capped by land-check.sh's own rule at
+# LAND_PRESUBMIT_TARGET_MAX_GB (default 40): above it the incremental caches go, then the whole dir.
+# It is never shared by two checks at once: the check re-runs itself under the host's heavy lock
+# (dotfiles' `heavy`, which runs it at once when an ancestor holds the lock and takes it when a
+# HEAVY_HELD is stale), and refuses to build without `heavy`. So heavy's limits apply: the
+# presubmit.env HEAVY_CPU_QUOTA and HEAVY_MEMORY_MAX (300%, 8G by default; a caller's own
+# systemd-run scope, e.g. LAND_PRESUBMIT_WRAP, stands instead), at the higher of HEAVY_NICE (15) and
+# LAND_PRESUBMIT_NICE.
+# The lock is the script's, not the caller's, because the warm dir is: a hand run, an older land or a
+# host without LAND_PRESUBMIT_WRAP cannot share it unlocked. The wait counts against
+# LAND_CHECK_TIMEOUT. The per-branch presubmit-<branch>-<hash> dirs of before go once idle for 6 hours.
+# Cargo judges freshness by mtime, and land makes the next temp tree before its check gets the lock,
+# so the check before may build after this tree's checkout: with the lock held, the tree's files are
+# touched, newer than anything in the warm dir. For the same reason never the submitter's
+# CARGO_TARGET_DIR: the merged tree's build there would pass for the checkout's own (AGENTS.md: one
+# target dir per worktree). The node_modules land linked from the submitting checkout resolve
 # workspace packages to that checkout's copies: they are replaced by a real install (land-check's
 # own pnpm install, hard links from the store). The submodules come from the submitting checkout's
 # clones when it has them in full (--reference). Linux only, as CI's Linux job whose GPU settings it uses.
@@ -41,6 +55,17 @@ fi
 if [ "$(uname -s)" != Linux ]; then
   echo "land-presubmit-check: land-check runs on Linux only (lavapipe, as CI's Linux job): not run here"; exit 0
 fi
+max_gb=${LAND_PRESUBMIT_TARGET_MAX_GB:-40}
+[[ $max_gb =~ ^[0-9]+$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_TARGET_MAX_GB=$max_gb: use a whole number of GB" >&2; exit 2; }
+# The warm target dir is the host's one: only under the heavy lock (see above). Always through heavy,
+# which checks an inherited HEAVY_HELD; LAND_PRESUBMIT_LOCKED marks the re-run.
+if [ "${LAND_PRESUBMIT_LOCKED:-}" != "$$" ]; then
+  if ! command -v heavy >/dev/null 2>&1; then
+    echo "land-presubmit-check: no heavy on PATH: the host's warm target dir is used only under its heavy lock (install dotfiles' heavy)" >&2; exit 2
+  fi
+  echo "land-presubmit-check: taking the host's heavy lock (heavy waits while another heavy build holds it)"
+  LAND_PRESUBMIT_LOCKED=$$ exec heavy bash scripts/land-presubmit-check.sh
+fi
 
 src=${LAND_SOURCE_TREE:-}
 src_git=$( [ -n "$src" ] && git -C "$src" rev-parse --absolute-git-dir 2>/dev/null || true)
@@ -51,32 +76,41 @@ while read -r _ path; do
       [ "$(git -C "$src/$path" rev-parse --is-shallow-repository 2>/dev/null)" = false ]; then
     ref=(--reference "$gd")
   fi
-  git submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path"
+  # protocol.file.allow: a host may point the submodules at local mirrors (file:// URLs in its git
+  # config), which git refuses for submodules by default. The URLs are the submitter's own config and
+  # this tree, so local transport is allowed here (land-check's own submodule step then finds them done).
+  # A failure here is not final: land-submodules.sh fetches a pin update could not and fails, named,
+  # on what it cannot repair.
+  git -c protocol.file.allow=always submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path" </dev/null ||
+    echo "land-presubmit-check: git submodule update of $path failed: checking it"
 done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' || true)
+# Each submodule at its pin with a clean index and work tree, repaired where it is not (a temp tree).
+bash scripts/land-submodules.sh --verify --repair
 # The linked node_modules go (only the links): land-check's install makes this tree's own.
 while IFS= read -r f; do
   d=$(dirname "$f")
   if [ -L "$d/node_modules" ]; then rm "$d/node_modules"; fi
 done < <(git ls-files -- package.json '*/package.json')
 
-raw=${LAND_BRANCH:-$(git rev-parse --short HEAD)}
-branch=$(printf '%s' "$raw" | tr -c 'A-Za-z0-9._-' '-' | tr -s '.-' | sed -e 's/^[.-]*//' -e 's/[.-]*$//' | cut -c1-48)
-# The hash keeps two names that sanitize alike (a/b, a-b) apart.
-root=${LAND_PRESUBMIT_TARGET_ROOT:-$HOME/.cache/fin-targets}
-target_dir=$root/presubmit-${branch:-branch}-$(printf '%s' "$raw" | git hash-object --stdin | cut -c1-8)
+# shellcheck source=scripts/land-target-root.sh
+. scripts/land-target-root.sh
+root=$(land_target_root)
+target_dir=$root/presubmit-warm
 mkdir -p "$target_dir"; touch "$target_dir"
-find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*' -mtime +7 ! -path "$target_dir" -exec rm -rf {} +
+# The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).
+find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} +
+# Newer than the warm dir's last build (see above), the submodules' files too; not node_modules.
+find . -mindepth 1 \( -name .git -o -name node_modules \) -prune -o -type f -exec touch -c -- {} +
 failures=$(mktemp "${TMPDIR:-/tmp}/land-presubmit-failures.XXXXXX")
 trap 'rm -f "$failures"' EXIT
-echo "land-presubmit-check: land-check.sh on $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$head"), CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-all}, nice $(ps -o nice= -p $$ | tr -d ' '), target dir $target_dir"
+echo "land-presubmit-check: land-check.sh on $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$head"), CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-all}, nice $(ps -o nice= -p $$ | tr -d ' '), target dir $target_dir (cap ${max_gb} GB)"
 rc=0
-LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_FAILURES_OUT=$failures \
+LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_TARGET_MAX_GB=$max_gb LAND_FAILURES_OUT=$failures \
   bash -e -o pipefail scripts/land-check.sh || rc=$?
 if [ "$rc" = 0 ]; then
   # The merged commit is local to the submitter's temp tree: name the branch commit and the target too.
   branch_commit=$(git rev-parse -q --verify "$head^2" >/dev/null && git rev-parse "$head^1" || echo "$head")
   record "land-check green at $head (branch $branch_commit on $(git rev-parse "$LAND_BASE"))"
-  rm -rf "$target_dir"
   exit 0
 fi
 # What failed, last (land prints the end of this output).

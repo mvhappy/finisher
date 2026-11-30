@@ -27,6 +27,10 @@ export interface FrameSeen {
   late?: boolean;
   /** A playing draw's due time on the glass (the scheduler's `displayAtMs`, performance ms). */
   due?: number;
+  /** A playing draw's rAF timestamp (performance ms). */
+  raf?: number;
+  /** A playing draw's hold (`Tick.holdUntilMs`, performance ms), on a platform whose canvas lags (spec 6 §30.7). */
+  holdUntil?: number;
   provider?: string;
   shown?: string | null;
   /** `performance.now()` when the event came. */

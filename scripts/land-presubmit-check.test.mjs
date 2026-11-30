@@ -1,14 +1,19 @@
 // land-presubmit-check.sh, land submit's slow phase: docs vs code, the Check: line it records, the
-// skip, the target dir, with a fake planner and a fake land-check.sh.
+// skip, the host's warm target dir and its heavy lock, with a fake planner, land-check.sh and heavy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
-// land's and the host's settings must not reach these tests.
-const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_") && k !== "CARGO_TARGET_DIR"));
+// land's and the host's settings must not reach these tests, nor the host's own heavy (a fake stands in).
+// This node's own dir first: a dir dropped for its heavy may be where node is.
+const hostPath = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter).filter((d) => d && !existsSync(join(d, "heavy")))].join(delimiter);
+const baseEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_") && !k.startsWith("HEAVY_") && k !== "CARGO_TARGET_DIR" && k !== "XDG_CONFIG_HOME")),
+  PATH: hostPath,
+};
 const SKIP = process.platform === "win32" && "bash runner";
 const here = (f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
 
@@ -16,7 +21,7 @@ const PLAN = `if (process.env.FAKE_PLAN_FAIL) process.exit(2);
 if (!process.argv.includes("--class")) process.exit(9);
 console.log(process.env.FAKE_CLASS);
 `;
-const CHECK = `printf 'base=%s head=%s target=%s linked=%s\\n' "$LAND_BASE" "$LAND_HEAD" "$LAND_CARGO_TARGET_DIR" "$(test -L node_modules && echo yes || echo no)" > "$FAKE_LOG"
+const CHECK = `printf 'base=%s head=%s target=%s linked=%s max=%s held=%s\\n' "$LAND_BASE" "$LAND_HEAD" "$LAND_CARGO_TARGET_DIR" "$(test -L node_modules && echo yes || echo no)" "$LAND_TARGET_MAX_GB" "\${HEAVY_HELD:-}" > "$FAKE_LOG"
 if [ -n "\${FAKE_FAIL:-}" ]; then
   printf '{"steps":["rust tests"],"rustCrates":["fin-a"],"vitestFiles":["apps/x/a.test.ts"],"other":false}' > "$LAND_FAILURES_OUT"
   echo "land-check: FAILED"; exit 1
@@ -29,6 +34,8 @@ function setup() {
     "scripts/land-presubmit-check.sh": here("land-presubmit-check.sh"),
     "scripts/land-plan.mjs": PLAN,
     "scripts/land-check.sh": CHECK,
+    "scripts/land-submodules.sh": here("land-submodules.sh"),
+    "scripts/land-target-root.sh": here("land-target-root.sh"),
     "package.json": "{}",
   });
   const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" });
@@ -36,19 +43,41 @@ function setup() {
   git("add", "-A");
   git("commit", "-q", "-m", "x");
   const head = git("rev-parse", "HEAD").stdout.trim();
-  const out = fixtureRoot({ "nm/marker": "x" });
+  const out = fixtureRoot({ "nm/marker": "x", "bin/heavy": HEAVY });
+  chmodSync(join(out, "bin", "heavy"), 0o755);
   symlinkSync(join(out, "nm"), join(root, "node_modules"));
-  return { root, head, log: join(out, "check.log"), result: join(out, "result"), home: join(out, "home") };
+  return { root, head, log: join(out, "check.log"), result: join(out, "result"), home: join(out, "home"), bin: join(out, "bin"), heavyLog: join(out, "heavy.log") };
 }
 
-function run(s, env = {}) {
-  return spawnSync("bash", ["scripts/land-presubmit-check.sh"], {
+// The host's heavy, as far as the script can tell: it takes the lock (HEAVY_HELD) and runs the command.
+const HEAVY = `#!/bin/bash
+echo "heavy $* held=\${HEAVY_HELD:-}" >> "$FAKE_HEAVY_LOG"
+export HEAVY_HELD=fake-$$
+exec "$@"
+`;
+// LAND_TEST_BASH: the bash to run it with, e.g. macOS's /bin/bash 3.2.
+const BASH = process.env.LAND_TEST_BASH || "bash";
+// The check runs on Linux only; a `uname` on PATH that answers `os` lets these tests run its Linux path
+// on any host (macOS included), and its other path too.
+function unameDir(os) {
+  const dir = fixtureRoot({ uname: `#!/bin/sh\necho ${os}\n` });
+  chmodSync(join(dir, "uname"), 0o755);
+  return dir;
+}
+const LINUX = unameDir("Linux");
+
+function run(s, env = {}, { heavy = true, os = LINUX } = {}) {
+  return spawnSync(BASH, ["scripts/land-presubmit-check.sh"], {
     cwd: s.root, encoding: "utf8",
-    env: { ...baseEnv, HOME: s.home, LAND_BASE: s.head, LAND_HEAD: s.head, LAND_BRANCH: BRANCH, LAND_SUBMITTER: "l4", LAND_PRESUBMIT_RESULT: s.result, FAKE_LOG: s.log, FAKE_CLASS: "code", ...env },
+    env: {
+      ...baseEnv, PATH: [os, ...(heavy ? [s.bin] : []), hostPath].join(delimiter), HOME: s.home, LAND_BASE: s.head, LAND_HEAD: s.head, LAND_BRANCH: BRANCH,
+      LAND_SUBMITTER: "l4", LAND_PRESUBMIT_RESULT: s.result, FAKE_LOG: s.log, FAKE_HEAVY_LOG: s.heavyLog, FAKE_CLASS: "code", ...env,
+    },
   });
 }
 const BRANCH = "l4/some branch";
-const DIR = (root) => `${root}/presubmit-l4-some-branch-${spawnSync("git", ["hash-object", "--stdin"], { input: BRANCH, encoding: "utf8" }).stdout.slice(0, 8)}`;
+const DIR = (root) => `${root}/presubmit-warm`;
+const heavyCalls = (s) => (existsSync(s.heavyLog) ? readFileSync(s.heavyLog, "utf8") : "");
 const result = (s) => (existsSync(s.result) ? readFileSync(s.result, "utf8") : "");
 
 test("a docs-only range runs no land-check and records that", { skip: SKIP }, () => {
@@ -60,27 +89,78 @@ test("a docs-only range runs no land-check and records that", { skip: SKIP }, ()
   assert.equal(result(s), "Check: not needed: a docs-only range\n");
 });
 
-test("a code range runs land-check in the branch's own target dir, with a real install, and records the green check", { skip: SKIP }, () => {
+test("a code range runs land-check under heavy in the host's warm target dir, capped, with a real install, and records the green check", { skip: SKIP }, () => {
   const s = setup();
   const r = run(s, { CARGO_TARGET_DIR: "/lane/target" });
   assert.equal(r.status, 0, r.stderr);
   const dir = DIR(`${s.home}/.cache/fin-targets`);
-  assert.equal(readFileSync(s.log, "utf8"), `base=${s.head} head=${s.head} target=${dir} linked=no\n`);
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`^base=${s.head} head=${s.head} target=${dir} linked=no max=40 held=fake-\\d+\n$`));
+  assert.equal(heavyCalls(s), "heavy bash scripts/land-presubmit-check.sh held=\n");
+  assert.match(r.stdout, /taking the host's heavy lock/);
   assert.equal(result(s), `Check: land-check green at ${s.head} (branch ${s.head} on ${s.head})\n`);
-  assert.equal(existsSync(dir), false, "a green check removes its target dir");
+  assert.ok(existsSync(dir), "a green check keeps the warm dir");
+  // The next branch's check, red, reuses it, and keeps it too.
+  assert.equal(run(s, { FAKE_FAIL: "1", LAND_BRANCH: "l2/other" }).status, 1);
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${dir} `));
+  assert.ok(existsSync(dir));
 });
 
-test("a red check keeps the branch's target dir; one untouched for a week goes", { skip: SKIP }, () => {
+test("an inherited HEAVY_HELD still goes through heavy (it checks it); without heavy on PATH it refuses to build", { skip: SKIP }, () => {
+  const s = setup();
+  const r = run(s, { HEAVY_HELD: "123", LAND_PRESUBMIT_LOCKED: "1" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(heavyCalls(s), "heavy bash scripts/land-presubmit-check.sh held=123\n", "heavy judges the inherited HEAVY_HELD, once");
+  rmSync(s.log);
+  const n = run(s, {}, { heavy: false });
+  assert.equal(n.status, 2);
+  assert.match(n.stderr, /no heavy on PATH: the host's warm target dir is used only under its heavy lock/);
+  assert.equal(existsSync(s.log), false, "nothing ran");
+  assert.equal(result(s), "Check: land-check green at " + s.head + ` (branch ${s.head} on ${s.head})\n`, "the refusal records nothing");
+  // A docs-only range builds nothing: it needs no lock.
+  assert.equal(run(s, { FAKE_CLASS: "docs" }, { heavy: false }).status, 0);
+});
+
+test("LAND_PRESUBMIT_TARGET_MAX_GB is the warm dir's cap; a bad one is refused", { skip: SKIP }, () => {
+  const s = setup();
+  assert.equal(run(s, { LAND_PRESUBMIT_TARGET_MAX_GB: "12", LAND_TARGET_MAX_GB: "99" }).status, 0);
+  assert.match(readFileSync(s.log, "utf8"), / max=12 /);
+  rmSync(s.log);
+  const r = run(s, { LAND_PRESUBMIT_TARGET_MAX_GB: "lots" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /LAND_PRESUBMIT_TARGET_MAX_GB=lots: use a whole number of GB/);
+  assert.equal(existsSync(s.log), false);
+});
+
+test("the per-branch dirs of before go once idle for 6 hours; the warm dir and other dirs stay", { skip: SKIP }, () => {
   const s = setup();
   const root = fixtureRoot({});
+  const idle = new Date(Date.now() - 7 * 3600e3);
   const old = join(root, "presubmit-gone-12345678");
-  mkdirSync(old);
-  utimesSync(old, new Date(Date.now() - 8 * 86400e3), new Date(Date.now() - 8 * 86400e3));
+  mkdirSync(old); utimesSync(old, idle, idle);
   mkdirSync(join(root, "presubmit-recent-12345678"));
+  mkdirSync(join(root, "lane-l4")); utimesSync(join(root, "lane-l4"), idle, idle);
+  mkdirSync(join(root, "presubmit-notes")); utimesSync(join(root, "presubmit-notes"), idle, idle);
+  mkdirSync(DIR(root)); utimesSync(DIR(root), idle, idle);
   assert.equal(run(s, { FAKE_FAIL: "1", LAND_PRESUBMIT_TARGET_ROOT: root }).status, 1);
-  assert.ok(existsSync(DIR(root)));
   assert.equal(existsSync(old), false);
-  assert.ok(existsSync(join(root, "presubmit-recent-12345678")));
+  assert.ok(existsSync(join(root, "presubmit-recent-12345678")), "an older script's check may still build in it");
+  assert.ok(existsSync(join(root, "lane-l4")));
+  assert.ok(existsSync(join(root, "presubmit-notes")), "not a per-branch dir (no hash)");
+  assert.ok(Date.now() - statSync(DIR(root)).mtimeMs < 3600e3, "the warm dir is touched");
+});
+
+// land makes the next temp tree before its check gets the lock: the check before may build after its
+// checkout, and cargo would take those newer artifacts as fresh. With the lock held the tree is touched.
+test("the tree's files are touched once the lock is held, the linked node_modules not", { skip: SKIP }, () => {
+  const s = setup();
+  const past = new Date(Date.now() - 86400e3);
+  utimesSync(join(s.root, "package.json"), past, past);
+  const marker = join(readlinkSync(join(s.root, "node_modules")), "marker");   // the link itself goes
+  utimesSync(marker, past, past);
+  const t0 = Date.now() - 5e3;
+  assert.equal(run(s).status, 0);
+  assert.ok(statSync(join(s.root, "package.json")).mtimeMs > t0);
+  assert.ok(statSync(marker).mtimeMs < t0, "the submitting checkout's node_modules are not touched");
 });
 
 test("a plan that fails counts as code, as in land-runner", { skip: SKIP }, () => {
@@ -122,6 +202,15 @@ test("a green check of a merge names the merge, the branch commit and the target
   assert.equal(result(s), `Check: land-check green at ${merged} (branch ${branch} on ${base})\n`);
 });
 
+test("a code range off Linux runs no land-check and records nothing", { skip: SKIP }, () => {
+  const s = setup();
+  const r = run(s, {}, { os: unameDir("Darwin") });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /land-check runs on Linux only/);
+  assert.ok(!existsSync(s.log), "land-check did not run");
+  assert.equal(result(s), "");
+});
+
 test("--skip-check skips before the docs and platform tests", { skip: SKIP }, () => {
   const s = setup();
   const r = run(s, { LAND_PRESUBMIT_SKIP_CHECK: "1", FAKE_CLASS: "docs" });
@@ -131,7 +220,7 @@ test("--skip-check skips before the docs and platform tests", { skip: SKIP }, ()
 
 // A submodule: from the submitting checkout's clone (--reference) when it is a full one; a shallow
 // clone cannot be a reference (git refuses it), so the submodule is fetched without one.
-function withSubmodule(shallow) {
+function withSubmodule(shallow, { allowInRun = true } = {}) {
   const s = setup();
   const allow = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always" };
   const g = (cwd, ...a) => {
@@ -150,7 +239,7 @@ function withSubmodule(shallow) {
   g(src, "init", "-q");
   g(src, "clone", "-q", ...(shallow ? ["--depth", "1"] : []), `file://${up}`, "sub");
   const head = g(s.root, "rev-parse", "HEAD");
-  const r = run(s, { ...allow, LAND_SOURCE_TREE: src, LAND_BASE: head, LAND_HEAD: head });
+  const r = run(s, { ...(allowInRun ? allow : {}), LAND_SOURCE_TREE: src, LAND_BASE: head, LAND_HEAD: head });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(readFileSync(join(s.root, "sub", "a.txt"), "utf8"), "2");
   return existsSync(join(modules, "sub", "objects", "info", "alternates"));
@@ -162,4 +251,32 @@ test("a submodule borrows the submitting checkout's full clone", { skip: SKIP },
 
 test("a shallow clone of the submodule is not used as a reference", { skip: SKIP }, () => {
   assert.equal(withSubmodule(true), false);
+});
+
+// A host whose git config points the submodules at local mirrors (file:// URLs): git refuses that
+// transport for submodules by default, and the presubmit must not (it is the submitter's own config).
+test("a submodule at a file:// URL is fetched without the caller allowing file transport", { skip: SKIP }, () => {
+  withSubmodule(false, { allowInRun: false });
+});
+
+// update --init can leave a submodule at its pin with its files staged as deleted, which it then
+// reports as done: the presubmit resets it before land-check (scripts/land-submodules.test.mjs has the rest).
+test("a submodule left with its files staged as deleted is reset before land-check", { skip: SKIP }, () => {
+  const s = setup();
+  const allow = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always" };
+  const g = (cwd, ...a) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", env: { ...baseEnv, ...allow } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const up = fixtureRoot({ "a.txt": "1" });
+  g(up, "init", "-q"); g(up, "add", "-A"); g(up, "commit", "-q", "-m", "one");
+  g(s.root, "submodule", "add", "-q", `file://${up}`, "sub"); g(s.root, "commit", "-q", "-m", "sub");
+  g(join(s.root, "sub"), "rm", "-r", "-q", "--cached", ".");
+  const head = g(s.root, "rev-parse", "HEAD");
+  const r = run(s, { LAND_BASE: head, LAND_HEAD: head });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^land-submodules: sub: repaired: reset to the pin /m);
+  assert.equal(g(join(s.root, "sub"), "status", "--porcelain"), "");
+  assert.ok(existsSync(s.log), "land-check ran after the repair");
 });

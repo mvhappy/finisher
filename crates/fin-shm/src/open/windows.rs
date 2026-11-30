@@ -10,8 +10,22 @@
 //! the file relative to the held folder's handle, verifies every handle it opens by its final
 //! path, never replaces, and checks the moved file's final path as a backstop.
 //!
+//! Inside an AppContainer the walk starts at the job directory instead of the volume root
+//! (`anchor.rs`, #870): the container may open none of server data's ancestors. Below the anchor
+//! every segment is checked as here, and the file's final path is still the whole walked one.
+//!
+//! A **read** whose path has no anchor (a cache entry, a plugin call's `in/`) and whose walk the
+//! container is refused opens the file by its full path instead (`anchor::by_full_path`): the
+//! same leaf open and the same final-path check, so a link anywhere on the way is still `Link`.
+//! A path through an anchor never does: a refusal there (of the anchor or below it) stands.
+//!
+//! The final path must be the requested one exactly, but for the volume part's case
+//! (`spelling.rs`): a junction to a sibling that differs only in case, in a case-sensitive
+//! folder, is `Link`, and so is a path spelled otherwise than on disk. The host hands out
+//! canonical paths (server data through the native real path, job directories resolved).
+//!
 //! The refusal tests for junctions and reparse points are `#[cfg(windows)]` and need a Windows
-//! run (`tests/refusals.rs`).
+//! run (`tests/refusals.rs`, `tests/anchor_windows.rs`).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -27,20 +41,26 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE,
     FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK, FileDispositionInfo, FileRenameInfo,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_DISK,
     GetFileInformationByHandle, GetFileType, GetFinalPathNameByHandleW, MOVEFILE_WRITE_THROUGH,
-    MoveFileExW, OPEN_EXISTING, SetFileInformationByHandle,
+    MoveFileExW, OPEN_EXISTING,
 };
 
 use super::{Mode, Opened, Plan, copy_exact, temp_name};
 
+pub(crate) mod anchor;
 mod confined;
+mod rename;
+mod spelling;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
+use rename::{delete_on_close, rename_handle, rename_relative};
 
 /// Nothing: a Windows move works on the checked handle itself.
 pub(crate) struct Anchor;
+
+/// A walk's held folders and the file's full verbatim path.
+type Walked = Result<(Vec<OwnedHandle>, Vec<u16>), Fail>;
 
 fn wide(s: &[u16]) -> Vec<u16> {
     let mut v = s.to_vec();
@@ -170,23 +190,59 @@ fn join(base: &[u16], seg: &[u16]) -> Vec<u16> {
     v
 }
 
-/// Opens the volume root and every directory segment without following a reparse point and
-/// without `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The
-/// handles have attribute access only, which is not share-checked: they do not stop a rename;
-/// the caller's final-path check (`check_final_path`) catches a redirected open.
-fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
+/// `path` as one verbatim path (`\\?\C:\…`), checked as [`split`] checks it.
+fn full_path(path: &Path) -> Result<Vec<u16>, Fail> {
+    let (root, segments) = split(path)?;
+    if segments.is_empty() {
+        return Err(Fail::new(Reason::NotRegular, "the path is a root"));
+    }
+    Ok(segments.iter().fold(root, |acc, s| join(&acc, s)))
+}
+
+/// The folders a walk of `path` opens (the volume root first, each a full verbatim path) and the
+/// file's name.
+fn folders(path: &Path) -> Result<(Vec<Vec<u16>>, Vec<u16>), Fail> {
     let (root, mut segments) = split(path)?;
     let name = segments
         .pop()
         .ok_or_else(|| Fail::new(Reason::NotRegular, "the path is a root"))?;
-    let mut held = Vec::with_capacity(segments.len() + 1);
-    let mut cur = root;
-    let mut dirs = vec![cur.clone()];
+    let mut dirs = vec![root];
     for s in &segments {
-        cur = join(&cur, s);
-        dirs.push(cur.clone());
+        dirs.push(join(&dirs[dirs.len() - 1], s));
     }
-    for d in &dirs {
+    Ok((dirs, name))
+}
+
+/// Opens the volume root (or the deepest recorded job-directory anchor on the path, `anchor.rs`)
+/// and every directory segment below it without following a reparse point and without
+/// `FILE_SHARE_DELETE`; answers the held handles and the file's full verbatim path. The handles
+/// have attribute access only, which is not share-checked: they do not stop a rename; the
+/// caller's final-path check (`check_final_path`) catches a redirected open. Also answers whether
+/// it started at an anchor, looked up once: `open`'s full-path read is decided by it, so an
+/// anchor evicted meanwhile cannot change it.
+fn walk_anchored(path: &Path) -> (bool, Walked) {
+    let start = folders(path).map(|(dirs, name)| (anchor::start(&dirs), dirs, name));
+    match start {
+        Ok((start, dirs, name)) => (start.is_some(), walk_from(&dirs, &name, start)),
+        Err(f) => (false, Err(f)),
+    }
+}
+
+fn walk_from(dirs: &[Vec<u16>], name: &[u16], start: Option<(usize, (u64, u64))>) -> Walked {
+    let mut held = Vec::with_capacity(dirs.len());
+    let cur = &dirs[dirs.len() - 1];
+    let mut below = dirs;
+    if let Some((at, id)) = start {
+        crate::hooks::walk_started(&dirs[at]);
+        held.push(anchor::open(&dirs[at], id)?);
+        below = &dirs[at + 1..];
+    } else if crate::hooks::pretends_contained() {
+        // The container's view: no folder above server data opens (`anchor::by_full_path`).
+        return Err(Fail::io(io::Error::from_raw_os_error(5)));
+    } else {
+        crate::hooks::walk_started(&dirs[0]);
+    }
+    for d in below {
         let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
         let h = create_file(
             d,
@@ -213,21 +269,24 @@ fn walk(path: &Path) -> Result<(Vec<OwnedHandle>, Vec<u16>), Fail> {
         }
         held.push(h);
     }
-    Ok((held, join(&cur, &name)))
+    Ok((held, join(cur, name)))
 }
 
-/// The handle's final path must be the walked one (case-insensitively): nothing redirected
-/// the open.
+/// The handle's final path must be the walked one, exactly but for the volume part's case
+/// (`spelling.rs`): nothing redirected the open.
 fn check_final_path(h: &OwnedHandle, walked: &[u16]) -> Result<(), Fail> {
-    let buf = final_path(h)?;
-    let lower = |w: &[u16]| OsString::from_wide(w).to_string_lossy().to_lowercase();
-    if lower(&buf) != lower(walked) {
-        return Err(Fail::new(
+    use spelling::{Place, compare};
+    match compare(walked, &final_path(h)?) {
+        Place::Same => Ok(()),
+        Place::CaseOnly => Err(Fail::new(
+            Reason::Link,
+            "the path is spelled otherwise than on disk, or reached through a link to a sibling of that spelling",
+        )),
+        Place::Other => Err(Fail::new(
             Reason::Link,
             "the open was redirected away from the walked path",
-        ));
+        )),
     }
-    Ok(())
 }
 
 /// The handle's final path (`GetFinalPathNameByHandleW`, normalised, with the DOS volume name).
@@ -270,7 +329,16 @@ fn finish(h: OwnedHandle, walked: &[u16], held: Vec<OwnedHandle>) -> Result<Open
 }
 
 pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
-    let (held, full) = walk(path)?;
+    let (anchored, walked) = walk_anchored(path);
+    let (held, full) = match walked {
+        Ok(w) => w,
+        // A read the container's walk is refused with no anchor on the path: the file by its
+        // full path, checked as below (`anchor::by_full_path`).
+        Err(f) if mode == Mode::Read && !anchored && anchor::by_full_path(&f) => {
+            (Vec::new(), full_path(path)?)
+        }
+        Err(f) => return Err(f),
+    };
     let (access, share) = match mode {
         Mode::Read => (
             GENERIC_READ,
@@ -293,7 +361,7 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
 }
 
 pub(crate) fn create(path: &Path) -> Result<Opened, Fail> {
-    let (held, full) = walk(path)?;
+    let (held, full) = walk_anchored(path).1?;
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     let flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
     let h = create_file(
@@ -309,7 +377,7 @@ pub(crate) fn create(path: &Path) -> Result<Opened, Fail> {
 /// Makes the directory `path` names below the checked walk; one already there is kept when it
 /// is a real directory (a retried attempt's), refused when it is a reparse point or a file.
 pub(crate) fn create_dir(path: &Path) -> Result<(), Fail> {
-    let (held, full) = walk(path)?;
+    let (held, full) = walk_anchored(path).1?;
     let p = wide(&full);
     // SAFETY: a NUL-terminated wide string; default security attributes.
     if unsafe { CreateDirectoryW(p.as_ptr(), std::ptr::null()) } == 0 {
@@ -345,104 +413,6 @@ pub(crate) fn rename_within(from: &Path, to_name: &std::ffi::OsStr) -> Result<()
 
 pub(crate) fn facts(file: &File) -> Result<Facts, Fail> {
     info(file)
-}
-
-/// Renames the file behind `h` to `to` (replacing it when `replace`, else refused with
-/// `ERROR_ALREADY_EXISTS`): the move is of the checked handle, so nothing can be swapped in
-/// between.
-fn rename_handle(h: &File, to: &Path, replace: bool) -> io::Result<()> {
-    let (root, segments) =
-        split(to).map_err(|f| io::Error::new(io::ErrorKind::InvalidInput, f.message))?;
-    let mut name = root;
-    for s in &segments {
-        name = join(&name, s);
-    }
-    rename_relative(h, std::ptr::null_mut(), &name, replace)
-}
-
-/// Renames the file behind `h` to `name` relative to the directory handle `dir`
-/// (`FILE_RENAME_INFORMATION.RootDirectory`; null: `name` is a full path).
-///
-/// A relative rename goes to `NtSetInformationFile` itself: kernel32's
-/// `SetFileInformationByHandle(FileRenameInfo)` refuses a `RootDirectory` with
-/// `ERROR_INVALID_PARAMETER` (87) on Windows 11 build 26300, where the NT call with the same
-/// structure moves the file (#489). A full path keeps the kernel32 call, which turns a Win32
-/// path into the NT one.
-fn rename_relative(h: &File, dir: HANDLE, name: &[u16], replace: bool) -> io::Result<()> {
-    use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_RENAME_INFORMATION, FileRenameInformation, NtSetInformationFile,
-    };
-    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
-    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
-    // Both structures share one layout: flags (padded), the root handle, the name's length in
-    // bytes, then the name.
-    const _: () = assert!(
-        std::mem::offset_of!(FILE_RENAME_INFO, FileName)
-            == std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName)
-    );
-    let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
-    let bytes = (offset + (name.len() + 1) * 2).max(std::mem::size_of::<FILE_RENAME_INFO>());
-    // u64s: aligned for the struct's handle field.
-    let mut buf = vec![0u64; bytes.div_ceil(8)];
-    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-    // SAFETY: `buf` is zeroed, aligned and large enough for the header and the name + NUL.
-    unsafe {
-        (*info).Anonymous.ReplaceIfExists = replace;
-        (*info).RootDirectory = dir;
-        (*info).FileNameLength = (name.len() * 2) as u32;
-        let dst = buf.as_mut_ptr().cast::<u8>().add(offset).cast::<u16>();
-        std::ptr::copy_nonoverlapping(name.as_ptr(), dst, name.len());
-    }
-    if !dir.is_null() {
-        let mut io_status = IO_STATUS_BLOCK::default();
-        // SAFETY: a valid handle, a writable status block and `bytes` bytes holding a
-        // FILE_RENAME_INFORMATION (same layout, asserted above) whose root is a live handle.
-        let status = unsafe {
-            NtSetInformationFile(
-                h.as_raw_handle() as HANDLE,
-                &mut io_status,
-                buf.as_ptr().cast(),
-                bytes as u32,
-                FileRenameInformation,
-            )
-        };
-        return if status >= 0 {
-            Ok(())
-        } else {
-            // SAFETY: a plain conversion of a status code.
-            Err(io::Error::from_raw_os_error(
-                unsafe { RtlNtStatusToDosError(status) } as i32,
-            ))
-        };
-    }
-    // SAFETY: a valid handle and a buffer of `bytes` bytes holding a FILE_RENAME_INFO.
-    let ok = unsafe {
-        SetFileInformationByHandle(
-            h.as_raw_handle() as HANDLE,
-            FileRenameInfo,
-            buf.as_ptr().cast(),
-            bytes as u32,
-        )
-    };
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-/// Deletes the file behind `h` (opened with `DELETE`) when the handle closes.
-fn delete_on_close(h: &File) {
-    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-    // SAFETY: a valid handle and a FILE_DISPOSITION_INFO. Best effort.
-    unsafe {
-        SetFileInformationByHandle(
-            h.as_raw_handle() as HANDLE,
-            FileDispositionInfo,
-            (&raw const info).cast(),
-            size_of::<FILE_DISPOSITION_INFO>() as u32,
-        )
-    };
 }
 
 /// Windows takes no mode: the destination gets its directory's inherited ACL.

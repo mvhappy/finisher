@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 
 use semver::{Op, VersionReq};
 
-use super::{Invalid, SourceClass, ValidateCtx};
+use super::{Invalid, ValidateCtx};
 use crate::manifest::{Manifest, PluginKind, Runtime};
+use crate::provenance::{self, ScopeRefusal};
 
 pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     identity(m, ctx, out);
@@ -19,22 +20,21 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
 }
 
 fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
-    if m.id.is_reserved() && ctx.source != SourceClass::Bundled {
-        out.push(Invalid::manifest(
+    match provenance::scope_refusal(&m.id, ctx.source) {
+        Some(ScopeRefusal::Reserved) => out.push(Invalid::manifest(
             "/id",
             "reservedPublisher",
             format!(
                 "publisher @{} is reserved for bundled plugins",
                 m.id.publisher()
             ),
-        ));
-    }
-    if m.id.is_dev() && ctx.source != SourceClass::Dev {
-        out.push(Invalid::manifest(
+        )),
+        Some(ScopeRefusal::Dev) => out.push(Invalid::manifest(
             "/id",
             "devPublisher",
             "@dev plugins load only in developer mode (--plugin-dir)",
-        ));
+        )),
+        None => {}
     }
     if !m.version.build.is_empty() {
         out.push(Invalid::manifest(

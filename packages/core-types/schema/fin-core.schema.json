@@ -16,8 +16,12 @@
       "type": "object"
     },
     "AclGrant": {
-      "description": "One allow ACE, inherited by the subtree.",
+      "description": "One allow ACE, inherited by the subtree unless `inherit` is false (the path alone).",
       "properties": {
+        "inherit": {
+          "description": "Whether the subtree inherits the ACE (absent: true). False only for a job directory's\n[`TRAVERSE`] entry (#870), so nothing below it gains access from it.",
+          "type": "boolean"
+        },
         "mask": {
           "format": "uint32",
           "minimum": 0,
@@ -1268,7 +1272,7 @@
     },
     "AnalyzerContribution": {
       "additionalProperties": false,
-      "description": "One analyzer.",
+      "description": "An analyzer: code a plugin runs in a cold `analyze` job over a media or project input to make\none artifact (a built-in kind such as a transcript, or a kind the pack defines), with its\nparameters, resources and the models it needs declared up front.",
       "properties": {
         "appliesTo": {
           "$ref": "#/$defs/AppliesTo"
@@ -3634,9 +3638,10 @@
     },
     "CaptionStyleContribution": {
       "additionalProperties": false,
-      "description": "A caption style (`fin_core::CaptionStyle` JSON) that `fin style add --from\n@pub/pack:<name>` copies into a project.",
+      "description": "A caption style: a JSON file (`fin_core::CaptionStyle`) in the package that\n`fin style add --from @pub/pack:<name>` copies into a project.",
       "properties": {
         "file": {
+          "description": "The package path of the style file.",
           "type": "string"
         },
         "name": {
@@ -4224,7 +4229,7 @@
     },
     "CommandContribution": {
       "additionalProperties": false,
-      "description": "A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a\n`plugin.command` job.",
+      "description": "A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes\narguments checked against its `args` schema, and may return a transaction.",
       "properties": {
         "aliases": {
           "description": "Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.",
@@ -4831,6 +4836,14 @@
           "default": [],
           "items": {
             "$ref": "#/$defs/CommandContribution"
+          },
+          "type": "array"
+        },
+        "fileCommands": {
+          "default": [],
+          "description": "File commands, once the host announces `kind:fileCommands`.",
+          "items": {
+            "$ref": "#/$defs/FileCommandContribution"
           },
           "type": "array"
         },
@@ -7933,6 +7946,74 @@
       ],
       "type": "string"
     },
+    "FileCommandContribution": {
+      "additionalProperties": false,
+      "description": "One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.",
+      "properties": {
+        "accepts": {
+          "description": "The input's media types (`import`, `publish`: at least one, at most 16, each once, from the\nhost's table); refused for `export`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "args": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin among file commands and the names and\naliases of its `commands`.",
+          "type": "string"
+        },
+        "produces": {
+          "description": "The outputs' media types (`export`: at least one, at most 16, each once, from the host's\ntable); refused for `import` and `publish`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeoutS": {
+          "description": "Seconds, 1 to 3,600; 600 when absent.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "direction",
+        "args"
+      ],
+      "type": "object"
+    },
+    "FileDirection": {
+      "description": "Which way the file goes.",
+      "oneOf": [
+        {
+          "const": "import",
+          "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:read` and `project:write`; lists `accepts`.",
+          "type": "string"
+        },
+        {
+          "const": "export",
+          "description": "The plugin reads a snapshot and writes files to `out/`, placed under the shared exports\nfolder. Needs `project:read`; lists `produces`.",
+          "type": "string"
+        },
+        {
+          "const": "publish",
+          "description": "A finished export is placed in `in/` and the plugin sends it through brokered egress;\nfor an agent it always asks. Needs `net`; lists `accepts`.",
+          "type": "string"
+        }
+      ]
+    },
     "FileGrant": {
       "description": "One mapped file (or directory, `name` ending in `/`) of the job directory.",
       "properties": {
@@ -8229,9 +8310,10 @@
     },
     "FontCatalogContribution": {
       "additionalProperties": false,
-      "description": "A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's\ncatalog by entry id (8A Decision 22).",
+      "description": "A font catalog: a JSON file (`fin_fonts::FontCatalog`) in the package whose entries join the\nserver's font catalog by entry id.",
       "properties": {
         "file": {
+          "description": "The package path of the catalog file.",
           "type": "string"
         }
       },
@@ -10042,7 +10124,7 @@
     },
     "HookContribution": {
       "additionalProperties": false,
-      "description": "A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the\nhook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.",
+      "description": "A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its\n`event` fires. `onTimeout` needs the host feature `field:hooks[].onTimeout`.",
       "properties": {
         "event": {
           "allOf": [

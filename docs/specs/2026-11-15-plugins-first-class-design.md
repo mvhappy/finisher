@@ -187,7 +187,7 @@ Each row is something a bundled feature can do and no third-party plugin can. No
 | `analyzers[].artifactSchema`, a pack kind's format (#451) | `field:analyzers[].artifactSchema` | — (after the freeze: required in `requires`) |
 | `commands[].aliases`, a command's old names (#550, pl §3.8 item 6) | `field:commands[].aliases` | — (after the freeze: required in `requires`) |
 | host methods `project.snapshot`, `project.view`, `net.fetch`, `net.read`, `log` (pl §3.6) | `call:<method>` | 1.1 |
-| host methods `media.pcm`, `analysis.get`, `analysis.find`, `job.submit` (served since 8C Task 16; `features::PENDING_FEATURES` is empty) | `call:<method>` | 1.4 |
+| host methods `media.pcm`, `analysis.get`, `analysis.find`, `job.submit` (served since 8C Task 16; `features::PENDING_FEATURES` holds no method; it holds the typed, not yet served kind `kind:fileCommands` until 8L Task 7) | `call:<method>` | 1.4 |
 | reserved `media.frames`, `media.file`, `secret.grant` | `—` (`call:<method>` when served) | — |
 | every other row of §3.2–§3.13 | `—` | — |
 
