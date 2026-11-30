@@ -133,6 +133,14 @@ impl Rig {
         self.from.recv_timeout(WAIT).expect("a message within 10 s")
     }
 
+    /// The next message, `alive` included, before `until`.
+    pub fn recv_any_by(&mut self, until: std::time::Instant) -> WorkerMsg {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        self.from
+            .recv_timeout(left)
+            .expect("a message before the deadline")
+    }
+
     /// The next message other than `alive`.
     pub fn recv(&mut self) -> WorkerMsg {
         loop {

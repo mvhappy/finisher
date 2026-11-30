@@ -119,8 +119,8 @@ fn warm_family_retiring_after_its_job_exits_0_without_ready() {
 #[test]
 fn alive_every_interval_from_its_own_thread() {
     // The job holds the run loop until the test has seen six `alive`s, so only the runtime's
-    // own thread can have sent them. At the 5 s default the six would take 30 s, past the
-    // rig's 10 s wait for a message: the start's 40 ms interval is the one in force.
+    // own thread can have sent them. All six must come within 10 s, 40 times the 240 ms they
+    // take at the start's 40 ms interval: at the 5 s default they would take 30 s.
     let (go, wait) = std::sync::mpsc::channel::<()>();
     let mut rig = Rig::worker(toy(move |_, _| {
         wait.recv().expect("the test lets the job end");
@@ -128,8 +128,9 @@ fn alive_every_interval_from_its_own_thread() {
     }));
     rig.recv();
     rig.send(&start_with("j", json!({}), |s| s.limits.alive_ms = 40));
+    let until = Instant::now() + Duration::from_secs(10);
     for n in 1..=6 {
-        assert_eq!(rig.recv_any(), WorkerMsg::Alive {}, "message {n}");
+        assert_eq!(rig.recv_any_by(until), WorkerMsg::Alive {}, "message {n}");
     }
     go.send(()).unwrap();
     loop {
