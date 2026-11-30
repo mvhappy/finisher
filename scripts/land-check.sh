@@ -304,7 +304,8 @@ disk() {
 }
 if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   step "disk" disk
-  step "submodules" "git submodule update --init --recommend-shallow --jobs 4"
+  # Each submodule at its pin with a clean tree, repaired where it is not (scripts/land-submodules.sh).
+  step "submodules" "bash scripts/land-submodules.sh"
   step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
 fi
 # A list of failed binaries an earlier landing left (or a `run` that died before writing its own)

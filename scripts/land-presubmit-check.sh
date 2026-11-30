@@ -54,8 +54,13 @@ while read -r _ path; do
   # protocol.file.allow: a host may point the submodules at local mirrors (file:// URLs in its git
   # config), which git refuses for submodules by default. The URLs are the submitter's own config and
   # this tree, so local transport is allowed here (land-check's own submodule step then finds them done).
-  git -c protocol.file.allow=always submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path"
+  # A failure here is not final: land-submodules.sh fetches a pin update could not and fails, named,
+  # on what it cannot repair.
+  git -c protocol.file.allow=always submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path" </dev/null ||
+    echo "land-presubmit-check: git submodule update of $path failed: checking it"
 done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' || true)
+# Each submodule at its pin with a clean index and work tree, repaired where it is not.
+bash scripts/land-submodules.sh --verify
 # The linked node_modules go (only the links): land-check's install makes this tree's own.
 while IFS= read -r f; do
   d=$(dirname "$f")
