@@ -20,6 +20,8 @@ mod session;
 mod sys;
 mod transfer;
 
+use std::sync::OnceLock;
+
 use fin_core::CoreError;
 use fin_media::backend::BackendEntry;
 use fin_media::jobs::Profile;
@@ -34,9 +36,35 @@ pub use encode::VideoToolboxEncoderBackend;
 /// VideoToolbox as a registry decoder: hardware first, class `os`.
 pub struct VideoToolboxBackend;
 
-/// Whether this machine decodes AV1 with VideoToolbox (Apple M3 and later).
+/// Whether this machine decodes AV1 with VideoToolbox (Apple M3 and later), asked once per
+/// process.
+///
+/// `VTIsHardwareDecodeSupported` alone is not enough: a macOS VM on an M3 or later (GitHub's
+/// `macos-15` runners) answers yes to it but has no AV1 decoder to make a session with
+/// (`kVTCouldNotFindVideoDecoderErr`), so the registry would pick VideoToolbox, the worker would
+/// fall back to dav1d and every cache key planned for VideoToolbox would mismatch. So a yes is
+/// confirmed by making a real decompression session, through the decoder's own path
+/// (`format::describe`'s description, `Session::open`), for a small 8-bit 4:2:0 Main stream.
 pub fn av1_decode_available() -> bool {
-    sys::hardware_decode(u32::from_be_bytes(*b"av01"))
+    *AV1_AVAILABLE
+        .get_or_init(|| sys::hardware_decode(u32::from_be_bytes(*b"av01")) && av1_session_opens())
+}
+
+static AV1_AVAILABLE: OnceLock<bool> = OnceLock::new();
+
+/// An `av1C` record: version 1, Main profile, level 4.0, 8-bit 4:2:0, no config OBUs.
+const PROBE_AV1C: [u8; 4] = [0x81, 0x08, 0x0c, 0x00];
+
+/// Whether VideoToolbox makes an AV1 decompression session (one that is dropped at once).
+fn av1_session_opens() -> bool {
+    #[cfg(feature = "testing")]
+    if testing::AV1_SESSION_FAILS.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    let av01 = u32::from_be_bytes(*b"av01");
+    sys::FormatDesc::video(av01, 64, 64, &[("av1C", &PROBE_AV1C)])
+        .and_then(|desc| session::Session::open(desc, format::NV12_VIDEO))
+        .is_ok()
 }
 
 /// Whether VideoToolbox decodes VP9 here (the supplemental decoder, registered on first ask).
@@ -47,12 +75,13 @@ pub fn vp9_decode_available() -> bool {
 
 /// Whether VideoToolbox decodes `codec` (at `profile`) in hardware on this machine
 /// (`VTIsHardwareDecodeSupported`; VP9 after its registration): the capability probe's answer
-/// for a row it has no fixture to decode (plan 6B-1 Task 8).
+/// for a row it has no fixture to decode (plan 6B-1 Task 8). AV1's is [`av1_decode_available`]'s
+/// (confirmed by a session), so the probe's row and the registry's pick agree.
 pub fn hardware_decode(codec: VideoCodec, profile: Option<Profile>) -> bool {
     let fourcc = match (codec, profile) {
         (VideoCodec::H264, _) => b"avc1",
         (VideoCodec::Hevc, _) => b"hvc1",
-        (VideoCodec::Av1, _) => b"av01",
+        (VideoCodec::Av1, _) => return av1_decode_available(),
         (VideoCodec::Vp9, _) => {
             sys::register_vp9();
             b"vp09"
@@ -105,7 +134,19 @@ impl DecoderBackend for VideoToolboxBackend {
 /// whose sessions can be counted.
 #[cfg(feature = "testing")]
 pub mod testing {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
+
+    pub(super) static AV1_SESSION_FAILS: AtomicBool = AtomicBool::new(false);
+
+    /// Makes [`av1_decode_available`]'s session check fail, as in a VM with no AV1 decoder.
+    /// The answer is kept once asked, so this works only before the first ask in the process:
+    /// `false` when it came too late.
+    pub fn fail_av1_session_probe() -> bool {
+        AV1_SESSION_FAILS.store(true, Ordering::SeqCst);
+        AV1_AVAILABLE.get().is_none()
+    }
 
     pub struct Invalidatable(super::decode::VtDecoder);
 
