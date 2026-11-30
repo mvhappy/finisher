@@ -21,6 +21,7 @@ import { ConnectionPeer, type Connections, ConnectionsTag } from "./connections.
 import { HandlersLive } from "./handlers.ts";
 import { makePipeSocketServer, type PipeServerOptions } from "./pipe.ts";
 import { makeFinProtocol } from "./protocol.ts";
+import { maxSocketPathBytes } from "./socket-path.ts";
 
 /** One server per server-data: a live finisherd already owns the socket. */
 function serverRunning(socket: string): ServerStartError {
@@ -42,8 +43,7 @@ export function isLive(path: string, timeoutMs = 1000): Promise<boolean> {
   });
 }
 
-/** The longest Unix socket path, in bytes: `sun_path` less its NUL (108 on Linux, 104 on macOS and the BSDs). */
-export const maxSocketPathBytes = (platform: NodeJS.Platform): number => (platform === "linux" ? 107 : 103);
+export { maxSocketPathBytes };
 
 /**
  * Makes `path` available for listening: fails if a live server answers on it, otherwise
@@ -177,8 +177,20 @@ export const makeLocalServer = (
   platform: NodeJS.Platform = process.platform,
 ) => (platform === "win32" ? makePipeSocketServer(path, options) : makeLocalSocketServer(path, platform));
 
-/** Error codes of a peer that went away while the server was reading or writing (Unix, Windows pipes). */
-const PEER_GONE = new Set(["ECONNRESET", "EPIPE", "ERR_STREAM_PREMATURE_CLOSE", "ERROR_NO_DATA", "ERROR_BROKEN_PIPE"]);
+/**
+ * Error codes of a peer that went away while the server was reading or writing (Unix, Windows pipes).
+ * `ENOTCONN`: macOS fails a write that races the peer's close with it rather than `EPIPE` (#1009:
+ * `write ENOTCONN` on a reply to a `fin` that had already left). fin-node's pipe listener reports
+ * every Windows peer-gone error (109, 232, 233) as `ERROR_BROKEN_PIPE`.
+ */
+const PEER_GONE = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ENOTCONN",
+  "ERR_STREAM_PREMATURE_CLOSE",
+  "ERROR_NO_DATA",
+  "ERROR_BROKEN_PIPE",
+]);
 
 /**
  * True when every reason of `cause` is an interrupt or a read/write error of a peer that closed its end:

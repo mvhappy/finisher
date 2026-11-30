@@ -44,6 +44,7 @@ use fin_media::Size;
 use fin_text::FontBytes;
 use serde_json::{Value, json};
 
+use crate::core::caption_limits as limits;
 use crate::core::fonts::FetchedFonts;
 
 /// The render worker's caption bitmaps: 32 MiB, half the look worker's (`fin_captions::
@@ -116,14 +117,17 @@ fn instance(
 /// `requests` as `Session.captionRequestsJson` answers them, read back: a JSON object of
 /// `TextRequest`s by item (`INVALID_FORMAT {what: captionRequests, reason}` otherwise).
 pub fn parse_requests(json: &str) -> Result<BTreeMap<String, TextRequest>, CoreError> {
-    serde_json::from_str(json).map_err(|e| {
+    limits::check_bytes("requestsJson", json.len(), limits::MAX_REQUESTS_JSON_BYTES)?;
+    let requests: BTreeMap<String, TextRequest> = serde_json::from_str(json).map_err(|e| {
         CoreError::new(
             "INVALID_FORMAT",
             format!("the caption requests do not decode: {e}"),
         )
         .with_details(json!({ "what": "captionRequests", "reason": e.to_string() }))
         .with_fix("pass Session.captionRequestsJson's answer for the plan drawn")
-    })
+    })?;
+    limits::check_requests(requests.iter())?;
+    Ok(requests)
 }
 
 /// The output px per frame px caption layer `l` is drawn at in a frame of `frame` at `out`:
@@ -155,6 +159,8 @@ pub fn raster(
     scale: f64,
     scaled: Scaled,
 ) -> Result<CaptionRaster, CoreError> {
+    limits::check_caption("caption", plan)?;
+    limits::check_request("caption", request)?;
     let m = fin_text::Measurer::new(Arc::new(fonts.clone()));
     let shaped = fin_captions::shaped_text(m.shape(request)?)?;
     fin_captions::raster_within(plan, &shaped, fonts, (scale, scaled), MAX_RASTER_PIXELS)
@@ -287,6 +293,7 @@ impl Captions {
                 });
             return Err(unmeasured(l, &reason, &keys));
         }
+        limits::check_caption(&l.item, caption).map_err(|e| issue(&e.code, e.details))?;
         let Some(req) = self.requests.get(&l.item) else {
             return Err(issue(
                 "LAYER_UNAVAILABLE",

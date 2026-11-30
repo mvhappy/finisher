@@ -43,6 +43,9 @@ export default defineConfig({
       // checked against the error catalogue as it is encoded (`apps/finisherd/src/protocol.ts`
       // `strictFrame`); a refused one fails its request as `INTERNAL`, naming code, path, reason.
       FIN_STRICT_ERRORS: "1",
+      // Test servers find no CLI of the machine's (#874, `apps/finisherd/src/agent/cli/hermetic.ts`):
+      // only `agents.<cli>.path` (a test's fake), never a real `claude` or `codex` on its PATH.
+      FIN_TEST_HERMETIC_CLIS: "1",
     },
   },
 });

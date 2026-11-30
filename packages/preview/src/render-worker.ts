@@ -22,7 +22,7 @@
  * Messages (`{rw: …}`, beside the RPC bridge's `{rpc: …}`): main → worker `hello`, `canvas`,
  * `open {name, ctx}`, `draw {pid, req}`, `close {pid}`, `audioPlan {json, assets}`,
  * `audioPlayhead {t}`, `audioAhead {module, sample}`, `audioClose`; worker → main `reply {id,
- * value | error}`, `notice`, `worklet {msg, transfer?}` (a message for the `AudioWorkletNode`'s
+ * value | error}`, `notice`, `changed` (a provider's `onChanged`), `worklet {msg, transfer?}` (a message for the `AudioWorkletNode`'s
  * port: the main thread forwards it).
  */
 import { AudioFeeder, type AudioPlanLike } from "./audio/feeder.ts";
@@ -49,6 +49,8 @@ export interface OpenContext {
   readonly assets?: ProviderContext["assets"];
   /** `project.fonts` as JSON (the Lottie text slots' pins). */
   readonly fontPins?: string;
+  /** Time each composite on the GPU (`ProviderContext.gpuTiming`). */
+  readonly gpuTiming?: boolean;
 }
 
 /** The compositor provider on the transferred canvas (`compositor-provider.ts`). */
@@ -63,7 +65,7 @@ async function compositor(ctx: ProviderContext): Promise<FrameProvider> {
  * The compositor provider's options: the canvas, the project's assets and fonts, the Lottie and
  * raster workers (one compile of the main build for both), and the probed proxy codec (Decision 8).
  */
-export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "fontPins">, canvas: OffscreenCanvas, canvasFormat: string, glue: CompositorGlue): Promise<CompositorOptions> {
+export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "fontPins" | "gpuTiming">, canvas: OffscreenCanvas, canvasFormat: string, glue: CompositorGlue): Promise<CompositorOptions> {
   const main = new URL("./wasm/fin_wasm_bg.wasm", import.meta.url);
   let compiled: Promise<WebAssembly.Module> | undefined;
   const module = (): Promise<WebAssembly.Module> => (compiled ??= compileMain(main).catch((e: unknown) => ((compiled = undefined), Promise.reject(e))));
@@ -73,6 +75,7 @@ export async function compositorOptions(ctx: Pick<ProviderContext, "assets" | "f
     canvasFormat,
     ...(ctx.assets === undefined ? {} : { assets: ctx.assets }),
     ...(ctx.fontPins === undefined ? {} : { fontPins: ctx.fontPins }),
+    ...(ctx.gpuTiming === true ? { gpuTiming: true } : {}),
     lottieModule: module,
     lottieWorker: () => new Worker(new URL("./lottie/worker.js", import.meta.url), { type: "module" }),
     rasterModule: module,
@@ -281,7 +284,7 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
           const s = surface();
           let p: FrameProvider;
           try {
-            p = await make({ ...ctx, rpc, bytes: caps, surface: s, onNotice: notice, onCanvasTaken: () => surfaces.taken(), ...(canvas === undefined ? {} : { canvas }) } as ProviderContext);
+            p = await make({ ...ctx, rpc, bytes: caps, surface: s, onNotice: notice, onCanvasTaken: () => surfaces.taken(), onChanged: () => port.postMessage({ rw: "changed" }), ...(canvas === undefined ? {} : { canvas }) } as ProviderContext);
           } catch (err) {
             s.close?.();
             throw err;
@@ -294,8 +297,12 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
         case "draw": {
           const p = open.get(m.pid as number);
           if (p === undefined) throw { code: "INTERNAL", message: "draw on a closed provider", details: { pid: m.pid } };
+          // Timed here, both providers alike: the canvas commits with the task that posts the
+          // reply (or later), so the send to the commit takes at least this (the canvas hold).
+          const t0 = performance.now();
           const d = await p.draw(m.req as DrawRequest);
-          return reply(m.id, { drawn: d, report: p.report() });
+          const report = p.report();
+          return reply(m.id, { drawn: { ...d, workMs: performance.now() - t0 }, report });
         }
         case "close":
           open.get(m.pid as number)?.close();
@@ -480,6 +487,8 @@ export class RenderWorkerClient {
   #next = 1;
   onNotice: (n: FinErrorLike) => void = () => undefined;
   onWorklet: (msg: unknown) => void = () => undefined;
+  /** A provider would draw the current frame differently now (`ProviderContext.onChanged`). */
+  onChanged: () => void = () => undefined;
   readonly #listener: (e: MessageEvent) => void;
 
   constructor(port: PortLike, rpc: Partial<PreviewRpc>) {
@@ -489,6 +498,7 @@ export class RenderWorkerClient {
       const m = e.data as Rw;
       if (m === null || typeof m !== "object") return;
       if (m.rw === "notice") return this.onNotice(m.notice as FinErrorLike);
+      if (m.rw === "changed") return this.onChanged();
       if (m.rw === "worklet") return this.onWorklet(m.msg);
       if (m.rw !== "reply") return;
       const w = this.#waiting.get(m.id!);

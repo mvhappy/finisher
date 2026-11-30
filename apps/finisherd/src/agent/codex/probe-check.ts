@@ -60,6 +60,7 @@ import { within } from "../cli-paths.ts";
 import { type CodexLaunch, codexPinFacts, EXCLUDE_SLASH_TMP, EXCLUDE_TMPDIR, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
 import { UnknownMember } from "./generated/protocol.ts";
 import type { CodexRpc, ResultOf } from "./rpc.ts";
+import { compareCodexVersions, SEMVER } from "./version.ts";
 
 /** What one instance answered: the checked facts. `config` and `requirements` are as sent. */
 export interface InstanceFacts {
@@ -110,14 +111,15 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
 
 // ---- initialize ----
 
-/** `<originator>/<x.y.z…> (…)`: the Codex version `userAgent` names. */
-const USER_AGENT = /^[^/\s]+\/(\d+\.\d+\.\d+[^\s]*)\s/;
+/** `<originator>/<version> (…)`: the Codex version `userAgent` names (a semver, `version.ts`). */
+const USER_AGENT = new RegExp(String.raw`^[^/\s]+\/(${SEMVER})\s`);
 
 /** The version and `CODEX_HOME` an `initialize` answer names (`codexHome`: the home's spellings). */
 export function checkInitialize(r: ResultOf<"initialize">, pinned: string, codexHome: string | readonly string[]): FinError | null {
   const m = USER_AGENT.exec(r.userAgent);
   if (m === null) return versionError("userAgent", "Codex's initialize names no version", { userAgent: label(r.userAgent) });
-  if (m[1] !== pinned) return finError("PROVIDER_VERSION", `Codex ${m[1]} is not the pinned ${pinned}`, { harness: "codex", version: m[1] ?? "", pinned }, "reinstall Finisher");
+  // `pinned` is the version detection read (the pin's unless newer, #874); semver's equality, build ignored.
+  if (compareCodexVersions(m[1]!, pinned) !== 0) return finError("PROVIDER_VERSION", `Codex ${m[1]} is not the detected ${pinned}`, { harness: "codex", version: m[1] ?? "", pinned }, "try again: Finisher detects the new version first");
   const homes: readonly string[] = typeof codexHome === "string" ? [codexHome] : codexHome;
   if (!homes.includes(r.codexHome)) return isolation("codexHome", "it runs on another CODEX_HOME than its own");
   return null;

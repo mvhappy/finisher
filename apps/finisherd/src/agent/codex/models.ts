@@ -79,7 +79,7 @@ export type CodexAccess =
     }
   | { readonly refused: { readonly code: string; readonly message: string; readonly fix?: string } }
   | { readonly signedOut: { readonly signedIn: boolean | null } }
-  | { readonly versionMismatch: { readonly version?: string } }
+  | { readonly versionMismatch: { readonly version?: string; readonly message?: string; readonly fix?: string } }
   | { readonly accountChanged: { readonly accountHash?: string } }
   | undefined;
 
@@ -100,7 +100,11 @@ export async function codexAccess(
   probe?: () => Promise<void>,
 ): Promise<CodexAccess> {
   if (!codexHarnessAvailable(info)) return undefined;
-  if (info.problem?.code === "PROVIDER_VERSION") return { versionMismatch: info.version === undefined ? {} : { version: info.version } };
+  // Detection's own words (#874: an older Codex, or a newer one whose handshake failed), never a bundled build's.
+  if (info.problem?.code === "PROVIDER_VERSION") {
+    const { message, fix } = info.problem;
+    return { versionMismatch: { ...(info.version === undefined ? {} : { version: info.version }), message, ...(fix === undefined ? {} : { fix }) } };
+  }
   if (info.problem?.code === "PROVIDER_ACCOUNT_CHANGED") return { accountChanged: info.accountHash === undefined ? {} : { accountHash: info.accountHash } };
   // Any other detection problem (noAccountLabel, unsupportedAccount, a protocol error) refuses.
   if (info.problem !== undefined) return { refused: info.problem };

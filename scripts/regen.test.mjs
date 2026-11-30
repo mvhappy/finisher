@@ -321,9 +321,11 @@ test("the default rows: stage order, the exporters, gen-registries per stage", a
       "node packages/eval/scripts/generate.mjs",
       "node packages/core-types/scripts/generate-errors.mjs",
       "cargo run",
+      "cargo run",
       "node scripts/check-registry.mjs",
     ],
   );
+  assert.deepEqual(ROWS.find((r) => r.name === "plugin handbook").outputs, ["docs/plugins/host-features.md"]);
   assert.deepEqual(ROWS.find((r) => r.stage === 1).run, ["node", "scripts/gen-registries.mjs", "--stage", "index", "--write"]);
   assert.deepEqual(ROWS.find((r) => r.stage === 3).run, ["node", "scripts/gen-registries.mjs", "--stage", "mirror", "--write"]);
   assert.ok(ROWS.find((r) => r.name === "command registry").outputs.includes("packages/contracts/registry.json"));

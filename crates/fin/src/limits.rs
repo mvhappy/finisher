@@ -192,9 +192,11 @@ mod tests {
                 std::io::Write::write_all(&mut &f, head).unwrap();
                 let Some(max) = fin_probe::place::max_bytes(use_, kind) else {
                     // No limit: past 4 GiB is still within it, here and at the server.
-                    f.set_len(5 << 30).unwrap();
+                    f.set_len((4 << 30) + 1).unwrap();
                     assert!(precheck(&path, Some(&project)).is_ok(), "{i} {use_:?}");
                     assert!(fin_probe::place::check(None, &path).is_ok(), "{i} {use_:?}");
+                    drop(f);
+                    std::fs::remove_file(&path).unwrap();
                     continue;
                 };
                 f.set_len(max + 1).unwrap();
@@ -217,6 +219,10 @@ mod tests {
                 );
                 f.set_len(max).unwrap();
                 assert!(precheck(&path, Some(&project)).is_ok(), "{i} {use_:?}");
+                // NTFS reserves the length set (no sparse file): one large file at a time, or
+                // two dozen of them fill a CI runner's disk (#228).
+                drop(f);
+                std::fs::remove_file(&path).unwrap();
             }
         }
         // Without a project fin cannot tell a workspace file: the linked (lenient) limits.
