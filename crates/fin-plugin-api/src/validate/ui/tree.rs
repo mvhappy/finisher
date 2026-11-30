@@ -166,7 +166,9 @@ fn origins(m: &Manifest) -> Vec<&str> {
     m.permissions
         .iter()
         .flat_map(|p| match p {
-            Permission::Net { origins } => origins.iter().map(|o| o.0.as_str()).collect(),
+            Permission::Net { origins } => {
+                origins.iter().map(|o| o.0.as_str()).collect::<Vec<&str>>()
+            }
             _ => Vec::new(),
         })
         .collect()

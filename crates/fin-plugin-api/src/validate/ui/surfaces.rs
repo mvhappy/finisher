@@ -117,31 +117,33 @@ fn ids(m: &Manifest, out: &mut Vec<Invalid>) {
     let Some(ui) = &m.contributes.ui else { return };
     let mut all: Vec<(String, &str)> = Vec::new();
     if let Some(s) = &ui.surfaces {
-        let mut add = |key: &str, ids: Vec<&'_ str>| {
+        let groups: [(&str, Vec<&str>); 4] = [
+            (
+                "statusItems",
+                s.status_items
+                    .iter()
+                    .flatten()
+                    .map(|x| x.id.as_str())
+                    .collect(),
+            ),
+            (
+                "badges",
+                s.badges.iter().flatten().map(|x| x.id.as_str()).collect(),
+            ),
+            (
+                "toasts",
+                s.toasts.iter().flatten().map(|x| x.id.as_str()).collect(),
+            ),
+            (
+                "panes",
+                s.panes.iter().flatten().map(|x| x.id.as_str()).collect(),
+            ),
+        ];
+        for (key, ids) in groups {
             for (i, id) in ids.into_iter().enumerate() {
                 all.push((format!("{UI}/surfaces/{key}/{i}/id"), id));
             }
-        };
-        add(
-            "statusItems",
-            s.status_items
-                .iter()
-                .flatten()
-                .map(|x| x.id.as_str())
-                .collect(),
-        );
-        add(
-            "badges",
-            s.badges.iter().flatten().map(|x| x.id.as_str()).collect(),
-        );
-        add(
-            "toasts",
-            s.toasts.iter().flatten().map(|x| x.id.as_str()).collect(),
-        );
-        add(
-            "panes",
-            s.panes.iter().flatten().map(|x| x.id.as_str()).collect(),
-        );
+        }
     }
     for (i, x) in ui.inspectors.iter().flatten().enumerate() {
         all.push((format!("{UI}/inspectors/{i}/id"), x.id.as_str()));
