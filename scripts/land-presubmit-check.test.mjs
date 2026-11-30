@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
@@ -42,10 +42,21 @@ function setup() {
   return { root, head, log: join(out, "check.log"), result: join(out, "result"), home: join(out, "home") };
 }
 
-function run(s, env = {}) {
-  return spawnSync("bash", ["scripts/land-presubmit-check.sh"], {
+// LAND_TEST_BASH: the bash to run it with, e.g. macOS's /bin/bash 3.2.
+const BASH = process.env.LAND_TEST_BASH || "bash";
+// The check runs on Linux only; a `uname` on PATH that answers `os` lets these tests run its Linux path
+// on any host (macOS included), and its other path too.
+function unameDir(os) {
+  const dir = fixtureRoot({ uname: `#!/bin/sh\necho ${os}\n` });
+  chmodSync(join(dir, "uname"), 0o755);
+  return dir;
+}
+const LINUX = unameDir("Linux");
+
+function run(s, env = {}, { os = LINUX } = {}) {
+  return spawnSync(BASH, ["scripts/land-presubmit-check.sh"], {
     cwd: s.root, encoding: "utf8",
-    env: { ...baseEnv, HOME: s.home, LAND_BASE: s.head, LAND_HEAD: s.head, LAND_BRANCH: BRANCH, LAND_SUBMITTER: "l4", LAND_PRESUBMIT_RESULT: s.result, FAKE_LOG: s.log, FAKE_CLASS: "code", ...env },
+    env: { ...baseEnv, PATH: `${os}:${process.env.PATH}`, HOME: s.home, LAND_BASE: s.head, LAND_HEAD: s.head, LAND_BRANCH: BRANCH, LAND_SUBMITTER: "l4", LAND_PRESUBMIT_RESULT: s.result, FAKE_LOG: s.log, FAKE_CLASS: "code", ...env },
   });
 }
 const BRANCH = "l4/some branch";
@@ -121,6 +132,15 @@ test("a green check of a merge names the merge, the branch commit and the target
   const r = run(s, { LAND_BASE: base, LAND_HEAD: merged });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(result(s), `Check: land-check green at ${merged} (branch ${branch} on ${base})\n`);
+});
+
+test("a code range off Linux runs no land-check and records nothing", { skip: SKIP }, () => {
+  const s = setup();
+  const r = run(s, {}, { os: unameDir("Darwin") });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /land-check runs on Linux only/);
+  assert.ok(!existsSync(s.log), "land-check did not run");
+  assert.equal(result(s), "");
 });
 
 test("--skip-check skips before the docs and platform tests", { skip: SKIP }, () => {
