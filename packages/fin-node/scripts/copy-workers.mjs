@@ -38,10 +38,9 @@ if (test) {
 const target = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--no-deps"])).target_directory;
 const out = test ? join(pkg, "test", "native") : pkg;
 mkdirSync(out, { recursive: true });
-const names = ["fin-workers", "fin-sandbox-exec"];
-sweepTemps(out, names);
-for (const name of names) {
-  const exe = process.platform === "win32" ? `${name}.exe` : name;
+const exes = ["fin-workers", "fin-sandbox-exec"].map((name) => (process.platform === "win32" ? `${name}.exe` : name));
+sweepTemps(out, exes);
+for (const exe of exes) {
   // Copy then rename, through a temp name unique to this process: a running test never sees a
   // half-written binary, and two builds at once never write the same temp file.
   const tmp = tempPath(join(out, exe));

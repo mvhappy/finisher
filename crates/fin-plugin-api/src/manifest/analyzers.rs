@@ -16,7 +16,9 @@ pub const MAX_ANALYZER_MEMORY_MIB: u32 = 16 * 1024;
 /// The most threads an analyzer may declare.
 pub const MAX_ANALYZER_THREADS: u32 = 64;
 
-/// One analyzer.
+/// An analyzer: code a plugin runs in a cold `analyze` job over a media or project input to make
+/// one artifact (a built-in kind such as a transcript, or a kind the pack defines), with its
+/// parameters, resources and the models it needs declared up front.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnalyzerContribution {

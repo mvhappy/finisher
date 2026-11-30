@@ -34,6 +34,7 @@ import { sandboxMode } from "../sandbox-input.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
+import { codexInstallRead } from "./install.ts";
 import { finServerKind, type ProofResult, runProof } from "./probe-proof.ts";
 import { type AgentPlaces, checkAgentRoots, checkConfig, checkInitialize, checkInstance, checkRequirements, checkThread, configPaths, type InstanceFacts, instancePaths, isPlaces, listPaths, type Placer, threadStartRefused, versionError } from "./probe-check.ts";
 import { placerFor } from "./agent-places.ts";
@@ -56,8 +57,10 @@ export interface CodexProbeDeps {
   readonly finServer?: FinServerKind;
   /** The Node the proof's command runs (default `process.execPath`). */
   readonly node?: string;
-  /** The pinned binary (default `codexBinary()`, through `codexLaunch`). */
+  /** The user's Codex as detection resolved it (`codexLaunch` refuses none). */
   readonly binary?: string;
+  /** Its version as detection read it (default the pin's): the probe's key, and what `initialize` must name (#874). */
+  readonly version?: string;
   readonly os?: NodeJS.Platform;
   /** How long the whole exchange may take (default 30 s). */
   readonly timeoutMs?: number;
@@ -171,11 +174,11 @@ const SEED: Omit<CodexProbe, "mode"> = { version: "", finServer: "socket", sandb
  * decides the thread's sandbox (AM-8's fallback where it is `unavailable` or `blocksFin`). The
  * argv does not depend on it, so the probe starts before the proof runs.
  */
-export function probeLaunch(box: Pick<SessionSandbox, "env" | "workspace">, os: NodeJS.Platform, mode: CodexMode, binary?: string, proof: Pick<CodexProbe, "codexSandbox"> = SEED): CodexLaunch {
+export function probeLaunch(box: Pick<SessionSandbox, "env" | "workspace">, os: NodeJS.Platform, mode: CodexMode, binary?: string, proof: Pick<CodexProbe, "codexSandbox"> = SEED, version: string = codexPinFacts().version): CodexLaunch {
   const id = box.workspace.split(/[\\/]/).at(-1)!;
   const session = { id, harness: "codex" } as Session;
   const spec: SessionSpec = { sessionId: id, projectId: "probe", model: "", role: "probe", mode: "plan", system: PROBE_PROMPT, cwd: box.workspace, env: box.env, providerRef: null, tools: [...PROBE_TOOLS] };
-  return codexLaunch(session, spec, { ...SEED, mode, codexSandbox: proof.codexSandbox, version: codexPinFacts().version }, os, { host: true, mode, ...(binary === undefined ? {} : { binary }) });
+  return codexLaunch(session, spec, { ...SEED, mode, codexSandbox: proof.codexSandbox, version }, os, { host: true, mode, version, ...(binary === undefined ? {} : { binary }) });
 }
 
 /** The flags hash of this build's probe launch for `os` and `mode` (paths and the host id fixed). */
@@ -230,10 +233,9 @@ const NO_PROOF = (launch: CodexLaunch): ProbeSteps => ({ proof: async () => ({ c
  * after the lists and gives the launch the thread is checked against. Sends no `turn/start` and
  * no login.
  */
-export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHome: string, steps: ProbeSteps = NO_PROOF(launch)): Promise<ProbeOutcome> {
-  const pinned = codexPinFacts().version;
+export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHome: string, steps: ProbeSteps = NO_PROOF(launch), version: string = codexPinFacts().version): Promise<ProbeOutcome> {
   const initialize = await run(rpc.request("initialize", { clientInfo: CLIENT, capabilities: { experimentalApi: true } }));
-  ok(checkInitialize(initialize, pinned, codexHome));
+  ok(checkInitialize(initialize, version, codexHome));
   await run(rpc.notify("initialized"));
   const config = (await run(rpc.requestRaw("config/read", { includeLayers: true }))).raw;
   const place = steps.place ?? placerFor(launch);
@@ -284,12 +286,12 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   const home = box.env.HOME;
   if (home === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no HOME", { name: "HOME" });
   const codexHome = (os === "win32" ? win32 : posix).join(home, ".codex");
-  const launch = probeLaunch(box, os, deps.mode, deps.binary);
+  const launch = probeLaunch(box, os, deps.mode, deps.binary, SEED, key.version);
   if (flagsHashOf(launch) !== key.flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash: key.flagsHash });
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
-  // The bundled directory is read, as for a session (`adapter.ts`): it holds only the pin's kept files.
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [dirname(binary), node] }));
+  // The user's Codex install is read, as for a session (`adapter.ts`, `install.ts`).
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), node] }));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).
@@ -297,11 +299,11 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   const steps: ProbeSteps = {
     // Q-W: no proof on Windows; `runProof` records `notProbed` for the pipe.
     proof: (r) => runProof({ rpc: r, mode: deps.mode, kind: os === "win32" ? "pipe" : key.finServer, workspace: box.workspace, hostDir, node }, run),
-    planFor: (proof) => probeLaunch(box, os, deps.mode, deps.binary, proof),
+    planFor: (proof) => probeLaunch(box, os, deps.mode, deps.binary, proof, key.version),
   };
   try {
-    const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome, steps));
-    const base = { version: codexPinFacts().version, mode: deps.mode, finServer: key.finServer, sandbox: key.sandbox, ...out.proof };
+    const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome, steps, key.version));
+    const base = { version: key.version, mode: deps.mode, finServer: key.finServer, sandbox: key.sandbox, ...out.proof };
     return out.kind === "deferred" ? { ...base, models: [], initPending: true } : { ...base, models: out.models };
   } finally {
     rpc.end();
@@ -325,7 +327,7 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
     const { mode, key: sandbox } = probeSandbox(deps.sandbox);
     const kind = deps.finServer ?? finServerKind(typeof mode === "string" ? mode : "direct", os);
     // The key is this build's probe launch's hash; `runInstance` checks the launch it runs has it.
-    const key: ProbeKey = { version: codexPinFacts().version, flagsHash: codexProbeFlagsHash(os, deps.mode), os, finServer: kind, sandbox };
+    const key: ProbeKey = { version: deps.version ?? codexPinFacts().version, flagsHash: codexProbeFlagsHash(os, deps.mode), os, finServer: kind, sandbox };
     const cached = (yield* attempt(() => readCodexProbeCache(serverData))).find((e) => sameKey(e, key));
     if (cached !== undefined) return cached.result as CodexProbeResult;
     const result = yield* Effect.scoped(
@@ -339,7 +341,7 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
   });
 }
 /** A probe of `binary` in `mode` (`probeCodex` with the server's sandbox). */
-export type CodexProbeRun = (binary: string, mode: CodexMode) => Effect.Effect<CodexProbeResult, FinError>;
+export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string) => Effect.Effect<CodexProbeResult, FinError>;
 
 /**
  * `probe` with one run at a time per `(binary, mode)`: callers at once (planning's seed, #834, and
@@ -351,12 +353,12 @@ export type CodexProbeRun = (binary: string, mode: CodexMode) => Effect.Effect<C
  */
 export function sharedCodexProbe(probe: CodexProbeRun): CodexProbeRun {
   const flights = new Map<string, Promise<Exit.Exit<CodexProbeResult, FinError>>>();
-  return (binary, mode) =>
+  return (binary, mode, version) =>
     Effect.gen(function* () {
-      const key = `${binary}\0${mode}`;
+      const key = `${binary}\0${mode}\0${version ?? ""}`;
       let flight = flights.get(key);
       if (flight === undefined) {
-        const started = Effect.runPromiseExit(probe(binary, mode));
+        const started = Effect.runPromiseExit(probe(binary, mode, version));
         flight = started;
         flights.set(key, started);
         void started.finally(() => {

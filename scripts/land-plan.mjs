@@ -1,7 +1,7 @@
 // The land check's plan (scripts/land-check.sh): which crates and packages a range touches, and
 // the commands that test them the way .github/workflows/ci.yml does.
 //
-//   node scripts/land-plan.mjs [--root <dir>] [--base <rev>] [--head <rev>] [--changed <file>] [--json | --steps]
+//   node scripts/land-plan.mjs [--root <dir>] [--base <rev>] [--head <rev>] [--changed <file>] [--json | --steps | --class]
 //
 // Changed files: `--changed` (or LAND_CHANGED_FILES) together with `git diff --name-only --no-renames
 // base head` (base: `--base` or LAND_BASE; head: `--head`, LAND_HEAD, else HEAD), so a rename names
@@ -9,7 +9,7 @@
 // selected `crates`, `packages`, their `packageDirs` and the `vitestDirs` the vitest step runs, "."
 // for the whole suite; land-runner computes each entry's own plan with it); `--steps` one
 // `<name>\t<group or ->\t<bash command>\t<rerun command or ->` line per step (land-check.sh runs a run of steps that
-// share a group at the same time).
+// share a group at the same time); `--class` `docs` or `code` (isDocs below).
 //
 // Selection (pure functions below, tested in land-plan.test.mjs), computed to a fixpoint:
 // - Rust: a file in a workspace member (the longest manifest-dir prefix) selects it and its
@@ -362,6 +362,18 @@ export function plan(input) {
   return { ...sel, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input) };
 }
 
+/**
+ * Whether a plan is docs only: it selects nothing and only the quick steps. land-runner's filter
+ * (CLASSIFY_JS in land-runner) applies this rule to `--json`; land-presubmit-check.sh to `--class`.
+ * Keep the two the same: a field missing from the plan makes it code.
+ */
+export function isDocs(p) {
+  const quick = new Set(["golden-schema", "gates"]);
+  const none = (x) => Array.isArray(x) && x.length === 0;
+  return none(p.crates) && none(p.packages) && Array.isArray(p.steps) && p.steps.every((s) => quick.has(s.name)) &&
+    p.wasm === false && p.plugins === false && p.gateTests === false && p.rustChanged === false;
+}
+
 // ------------------------------------------------------------------------------------- I/O ---
 
 /** pnpm packages from pnpm-workspace.yaml's `packages:` globs (`dir/*` or a plain dir). */
@@ -454,6 +466,7 @@ function main(argv = process.argv) {
     changedFile: arg(argv, "--changed") ?? process.env.LAND_CHANGED_FILES,
   });
   if (argv.includes("--json")) console.log(JSON.stringify(p, null, 2));
+  else if (argv.includes("--class")) console.log(isDocs(p) ? "docs" : "code");
   else if (argv.includes("--steps")) for (const s of p.steps) console.log(`${s.name}\t${s.group || "-"}\t${s.run}\t${s.rerun || "-"}`);
   else console.log(describe(p, input.changed.length));
 }

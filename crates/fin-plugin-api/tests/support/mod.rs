@@ -142,3 +142,17 @@ pub fn remove(mut v: Value, pointer: &str) -> Value {
     p.as_object_mut().unwrap().remove(key);
     v
 }
+
+/// The `contributes.ui` value that contributes exactly the UI kind `key` (`ui.<surface>`, one
+/// empty entry list): a sub-kind inside its parent's key (`ui.overlays.clip` is
+/// `{overlays: {clip: []}}`), its parent through another target (`ui.overlays` is
+/// `{overlays: {timeline: []}}`, `ui.surfaces` `{surfaces: {panes: []}}`).
+pub fn ui_contributes(key: &str) -> Value {
+    match key.strip_prefix("ui.").expect("a UI kind") {
+        "overlays" => json!({ "overlays": { "timeline": [] } }),
+        "overlays.clip" => json!({ "overlays": { "clip": [] } }),
+        "surfaces" => json!({ "surfaces": { "panes": [] } }),
+        "surfaces.cards" => json!({ "surfaces": { "cards": [] } }),
+        surface => json!({ surface: [] }),
+    }
+}

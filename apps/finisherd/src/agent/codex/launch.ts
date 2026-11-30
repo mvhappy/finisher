@@ -45,7 +45,7 @@ import type { SessionSpec } from "../adapter.ts";
 import { withFramesNote } from "../cli/frames.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra } from "../sandbox-env.ts";
 import type { Closed, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
-import { codexBinary } from "./pin.ts";
+import { devCodexBinary } from "./pin.ts";
 import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
 
 export type { CodexMode, CodexProbe };
@@ -97,8 +97,10 @@ export interface CodexPinFacts {
 export interface CodexLaunchOptions {
   /** The mode (AM-1: `agents.codex.guardian`, read by the caller per instance). */
   readonly mode: CodexMode;
-  /** The bundled binary (default `codexBinary()`). */
+  /** The user's Codex as detection resolved it (default only a test-hooks build's `FIN_CODEX_BIN`). */
   readonly binary?: string;
+  /** Its version as detection read it (default the pin's): the probe must be of it (#874). */
+  readonly version?: string;
   /** The pin's `features list` output (default the committed `vendor/codex/<pin>/features.txt`). */
   readonly features?: string;
   /**
@@ -439,15 +441,17 @@ function workspaceCwd(s: Session, cwd: string, env: Readonly<Record<string, stri
 /**
  * One instance's launch: the argv (Decision 4's order), `NO_COLOR` on top of the session
  * environment, and `thread/start`'s parameters. Throws a `FinError`: `PROVIDER_VERSION` for a
- * probe of another version than the pin or a sandbox under which patches would not ask,
+ * probe of another version than the one detected (`o.version`, default the pin) or a sandbox under which patches would not ask,
  * `SANDBOX_ENV` for a session environment that is not the session's own (`HOME`, `CODEX_HOME`,
  * a secret…), `INTERNAL` for a cwd outside `workspace/<sessionId>/` or an unreadable feature list,
- * `PROVIDER_UNAVAILABLE` when no binary is bundled.
+ * `INTERNAL` when no binary is given (outside a test-hooks build's `FIN_CODEX_BIN`).
  */
 export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os: NodeJS.Platform, o: CodexLaunchOptions): CodexLaunch {
+  // The pin's feature list decides the `--disable`s (the drift reference, #874); the probe must be the running version's.
   const pinned = codexPinFacts().version;
-  if (probe.version !== pinned) {
-    throw finError("PROVIDER_VERSION", `Codex ${probe.version} is not the pinned ${pinned}`, { harness: "codex", version: probe.version, pinned }, "reinstall Finisher");
+  const running = o.version ?? pinned;
+  if (probe.version !== running) {
+    throw finError("PROVIDER_VERSION", `the Codex probe is of ${probe.version}, not the running ${running}`, { harness: "codex", version: probe.version, pinned }, "try again: Finisher probes the new version first");
   }
   const cwd = workspaceCwd(s, spec.cwd, spec.env, os, o.host === true);
   checkProbeFor(probe, o.mode, spec.env, os, o.host === true);
@@ -476,8 +480,9 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     ...enabled.map((f) => `features.${f}=true`),
     ...(o.host === true ? [] : tmpExclusions(thread.sandbox, spec.env, os)),
   ];
-  // TODO(owner O6): the pinned Codex on a home the user's own (maybe newer) Codex also uses.
-  const argv = [o.binary ?? codexBinary(), ...appServerArgs(config, disabled, o.host === true)];
+  const binary = o.binary ?? devCodexBinary();
+  if (binary === undefined) throw finError("INTERNAL", "a Codex launch plan needs the detected binary", { harness: "codex" });
+  const argv = [binary, ...appServerArgs(config, disabled, o.host === true)];
   const startParams: Closed<ThreadStartParams> = {
     cwd,
     model: spec.model,

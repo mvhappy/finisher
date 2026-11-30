@@ -11,7 +11,9 @@ use fin_plugin_api::{
 };
 use semver::Version;
 use serde_json::{Value, json};
-use support::{MemFiles, check, check_with, ctx, ctx_with, fixture, reasons, remove, set};
+use support::{
+    MemFiles, check, check_with, ctx, ctx_with, fixture, reasons, remove, set, ui_contributes,
+};
 
 #[test]
 fn content_pack_with_permissions_is_invalid() {
@@ -207,12 +209,12 @@ fn unconsumable_kind_refused() {
             continue;
         }
         refused += 1;
-        // A UI kind is a key of `contributes.ui`.
+        // A UI kind is a key of `contributes.ui`, a sub-kind inside its parent's.
         let v = match kind.key().strip_prefix("ui.") {
-            Some(surface) => set(
+            Some(_) => set(
                 fixture("content-pack"),
                 "/contributes/ui",
-                json!({ surface: [] }),
+                ui_contributes(kind.key()),
             ),
             None => set(
                 fixture("content-pack"),
@@ -616,11 +618,12 @@ fn format_template_files_are_package_paths_unique_and_small() {
 #[test]
 fn ui_contributions_are_keyed_by_surface() {
     // Audit PLUG-6: `contributes.ui` is an object of surfaces (first-class spec §3.13, §5.3),
-    // each its own kind named `ui.<surface>`; none is consumed yet.
+    // each its own kind named `ui.<surface>`; none is consumed yet. An unknown surface is a
+    // schema error (plan 8K Decision 1, `tests/ui_manifest.rs`).
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
-        json!({ "panels": [], "themes": [], "nonsense": [] }),
+        json!({ "panels": [], "themes": [] }),
     );
     let errs = check(&v).unwrap_err();
     assert!(
@@ -629,14 +632,7 @@ fn ui_contributions_are_keyed_by_surface() {
         "{errs:?}"
     );
     let kinds: Vec<&Value> = errs.iter().map(|e| &e.details["kind"]).collect();
-    assert_eq!(
-        kinds,
-        [
-            &json!("ui.nonsense"),
-            &json!("ui.panels"),
-            &json!("ui.themes")
-        ]
-    );
+    assert_eq!(kinds, [&json!("ui.themes"), &json!("ui.panels")]);
     // An empty `ui` names no surface, so it contributes nothing and asks for no kind: the
     // pack is valid, as an empty `fontCatalogs` is.
     let v = set(fixture("content-pack"), "/contributes/ui", json!({}));
@@ -679,7 +675,12 @@ fn ui_contributions_are_keyed_by_surface() {
             "ui.keymaps",
             "ui.themes",
             "ui.layouts",
-            "ui.panels"
+            "ui.panels",
+            "ui.handles",
+            "ui.tools",
+            "ui.overlays.clip",
+            "ui.editors",
+            "ui.surfaces.cards"
         ]
     );
     assert_eq!(
@@ -723,10 +724,7 @@ fn local_admits_only_the_two_packs() {
     let v = fixture("content-pack");
     assert_eq!(check_from(&v, SourceClass::Local), ["localPackId"]);
     let v = with_id(fixture("content-pack"), "@finisher/pack");
-    assert_eq!(
-        check_from(&v, SourceClass::Local),
-        ["reservedPublisher", "localPackId"]
-    );
+    assert_eq!(check_from(&v, SourceClass::Local), ["localPackId"]);
 }
 
 #[test]

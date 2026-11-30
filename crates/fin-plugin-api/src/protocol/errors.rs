@@ -64,6 +64,9 @@ pub mod codes {
     /// library's failure: `{reason?}`, never a path), or a plugin job failed with a code the
     /// host does not know (the plugin's own). Exit 4.
     pub const PLUGIN_COMMAND_FAILED: &str = "PLUGIN_COMMAND_FAILED";
+    /// An export's output the host refuses (`{file, reason}`, 8L Decision 6; fin-errors'
+    /// `plugins::files` row).
+    pub const FILE_OUTPUT_INVALID: &str = "FILE_OUTPUT_INVALID";
     pub const PLUGIN_PERMISSION_DENIED: &str = "PLUGIN_PERMISSION_DENIED";
     /// The process serves an authority whose policy generation moved on (`{retryable: true}`):
     /// the caller runs the command again under the current authority.

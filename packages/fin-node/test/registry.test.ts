@@ -180,7 +180,7 @@ describe("Registry", () => {
     const bundledLocal = JSON.parse(await validateManifest(local, "bundled")) as ValidationReport;
     expect(bundledLocal.errors?.map((e) => e.details.reason)).toEqual(["localReserved"]);
     const notLocal = JSON.parse(await validateManifest(reserved, "local")) as ValidationReport;
-    expect(notLocal.errors?.map((e) => e.details.reason)).toEqual(["reservedPublisher", "localPackId"]);
+    expect(notLocal.errors?.map((e) => e.details.reason)).toEqual(["localPackId"]);
   });
 
   test("long_calls_do_not_block_event_loop", async () => {

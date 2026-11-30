@@ -5,7 +5,7 @@
 // always gates; its **§14 bound** gates only on hosts that ask (`FIN_STRICT_TIMING=1`), against
 // spec §14's D31-minimum column (every supported machine meets it; the reference column is
 // recorded beside it as the target). A row with nothing to measure yet records why, and never
-// fails. Test tooling, never shipped.
+// fails, unless the host can measure it (`required`): then no value fails every run. Test tooling, never shipped.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TestInfo } from "@playwright/test";
@@ -24,6 +24,8 @@ export interface Row {
   /** Spec §14's reference-machine bound, recorded as the target. */
   reference?: number;
   note?: string;
+  /** The host can measure it: no value (`null`) is a failure on every run, not "not measured". */
+  required?: boolean;
 }
 
 /** What the §14 bound says of a row: `not measured` when it has one but no value (never a failure). */
@@ -47,8 +49,9 @@ export function judge(rows: readonly Row[], strict: boolean): Verdict {
     const ciPass = r.value === null || r.ci === undefined ? null : r.value <= r.ci;
     const strictPass = r.value === null || r.strict === undefined ? null : r.value <= r.strict;
     if (ciPass === false) failures.push(`${r.name}: ${r.value} ${r.unit} > CI bound ${r.ci} ${r.unit}`);
+    if (r.value === null && r.required === true) failures.push(`${r.name}: no value, though this host can measure it (${r.note ?? "no note"})`);
     if (strict && strictPass === false) failures.push(`${r.name}: ${r.value} ${r.unit} > §14 bound ${r.strict} ${r.unit} (FIN_STRICT_TIMING=1)`);
-    const strictStatus: StrictStatus = r.strict === undefined ? "no bound" : r.value === null ? "not measured" : strictPass ? "pass" : "fail";
+    const strictStatus: StrictStatus = r.strict === undefined ? "no bound" : r.value === null ? (r.required === true ? "fail" : "not measured") : strictPass ? "pass" : "fail";
     return { ...r, ciPass, strictPass, strictStatus };
   });
   return { strict, failures, rows: out };

@@ -214,6 +214,158 @@
       "sites": 1,
       "row": "shortName",
       "why": "the same migration's use of its pack constant"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 5,
+      "row": "publisherScopes",
+      "why": "reserved scopes are a bundled plugin's (but @local), @local the local source's two packs and nothing else, @dev developer mode's; the tools validate as a publishable package"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 1,
+      "row": "licence",
+      "why": "bundled licences (and their models') are held to the strict rules"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 1,
+      "row": "thirdPartyCode",
+      "why": "only code from a registry warns"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 1,
+      "row": "installedBy",
+      "why": "only a registry update opens the command names' re-pointing window"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 2,
+      "row": "modelOrigins",
+      "why": "a bundled plugin's models come only from its listed origins"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P2",
+      "sites": 9,
+      "row": "whatItIs",
+      "why": "the source names on the wire and their parse; a local source is content only"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/id.rs",
+      "rule": "P4",
+      "sites": 4,
+      "row": "publisherScopes",
+      "why": "the reserved and @dev scopes' definition, read by PluginId::is_reserved and is_dev"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/id.rs",
+      "rule": "P5",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "the local source's two pack ids, @local/user and @local/server"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/id.rs",
+      "rule": "taint",
+      "sites": 1,
+      "row": "publisherScopes",
+      "why": "PluginId::is_local_pack reads those two ids"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/mod.rs",
+      "rule": "P4",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "the scope constants re-exported with the id type"
+    },
+    {
+      "path": "crates/fin-registry/src/provenance.rs",
+      "rule": "P2",
+      "sites": 3,
+      "row": "conversion",
+      "why": "SourceKind to SourceClass, then fin-plugin-api::provenance"
+    },
+    {
+      "path": "crates/fin-registry/src/plan/mod.rs",
+      "rule": "P2",
+      "sites": 6,
+      "row": "whatItIs",
+      "why": "PlanInput's defining file: a registry target is staged and recorded from its registry, a bundled tree from the app's folder"
+    },
+    {
+      "path": "crates/fin-node/src/registry/provenance.rs",
+      "rule": "P2",
+      "sites": 9,
+      "row": "conversion",
+      "why": "SourceReq, wire names and SourceKind to SourceClass and the diagnostics names"
+    },
+    {
+      "path": "crates/fin-node/src/registry/mod.rs",
+      "rule": "P2",
+      "sites": 7,
+      "row": "whatItIs",
+      "why": "SourceReq's defining file: a bundled plan installs the compiled-in version from the app's folder, a registry one fetches; a lifecycle record with no plan is journaled as registry"
+    },
+    {
+      "path": "crates/fin-node/src/bundled.rs",
+      "rule": "P6",
+      "sites": 1,
+      "row": "verifiedBy",
+      "why": "the compiled-in tree hashes bundled plugins are checked against"
+    },
+    {
+      "path": "crates/fin-node/src/bundled_gen.rs",
+      "rule": "P6",
+      "sites": 1,
+      "row": "verifiedBy",
+      "why": "build.rs's generator of that compiled-in list"
+    },
+    {
+      "path": "apps/finisherd/src/agent/roles.ts",
+      "rule": "content",
+      "sites": 1,
+      "row": "debt",
+      "closes": "P0 Task 11",
+      "why": "the host's own role files, until @finisher/agents carries them"
+    },
+    {
+      "path": "apps/finisherd/src/agent/saved-prompts.ts",
+      "rule": "content",
+      "sites": 1,
+      "row": "debt",
+      "closes": "P0 Task 11",
+      "why": "the host's own saved prompt, until @finisher/agents carries it"
+    },
+    {
+      "path": "apps/finisherd/src/agent/saved-prompts.ts",
+      "rule": "taint",
+      "sites": 1,
+      "row": "debt",
+      "closes": "P0 Task 11",
+      "why": "loadBundled's default folder is that one"
+    },
+    {
+      "path": "apps/finisherd/src/agent/guide.ts",
+      "rule": "content",
+      "sites": 1,
+      "row": "debt",
+      "closes": "P0 Task 11",
+      "why": "the host's own fin guide skills, until @finisher/agents carries them"
+    },
+    {
+      "path": "crates/fin-media/src/export/template.rs",
+      "rule": "content",
+      "sites": 4,
+      "row": "debt",
+      "closes": "P0 Task 9",
+      "why": "the four first-party format templates compiled in, until @finisher/formats carries them"
     }
   ]
 }

@@ -218,7 +218,8 @@ fn build(
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;
 
-    let third_party_code = manifest.kind == PluginKind::Code && source.kind == SourceKind::Registry;
+    let third_party_code =
+        manifest.kind == PluginKind::Code && crate::provenance::third_party_code(source.kind);
     let mut risk = overall(&manifest.permissions, manifest.agent_facing());
     if third_party_code {
         risk = Risk::High;
@@ -240,6 +241,7 @@ fn build(
     }
     warnings.append(&mut registry_warnings);
     warnings.extend(checks::licence_warning(&licence));
+    warnings.extend(checks::preview_warning(&manifest));
     // The model licence gate's plan half (plan 8C Decision 9): validation already refused a
     // bundled manifest with such a model.
     warnings.extend(

@@ -31,6 +31,20 @@ pub use commit::{
 pub(crate) use commit::{Plan, copy_exact, temp_name};
 pub use input::{read_checked, write_input_from};
 
+/// Whether this process runs in an AppContainer (Windows, #870).
+#[cfg(windows)]
+pub(crate) fn contained() -> bool {
+    windows::anchor::contained()
+}
+
+/// The job directory `root` opened itself and recorded as where walks below it start (Windows
+/// inside an AppContainer, #870): its final path, or the refusal.
+#[cfg(windows)]
+pub(crate) fn anchor_job_dir(root: &Path) -> Result<std::path::PathBuf, CoreError> {
+    check_path(root).map_err(|f| to_error(root, f))?;
+    windows::anchor::record(root).map_err(|f| to_error(root, f))
+}
+
 /// How a file is opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {

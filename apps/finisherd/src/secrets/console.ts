@@ -15,7 +15,7 @@ import { type CliHarness, HARNESS_NAMES } from "../agent/cli/account.ts";
 import { signinLines } from "../agent/claude/detect.ts";
 import { codexSigninLines } from "../agent/codex/detect.ts";
 import { projectArg } from "../agent/console.ts";
-import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
+import { type ConsoleConnection, ConsoleError, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
 import { confirmed, proceed, requireTty, typeName } from "../console/confirm.ts";
 import { has, one, onlyFlags, usage } from "../console/format.ts";
@@ -47,7 +47,9 @@ export async function provider(ctx: CommandContext): Promise<number> {
 }
 
 /** An `agent.providers` line as sent (#571: the problem is `error` on the wire). */
-type ProviderLine = { harness: string; accountHash?: string; error?: { code: string; message: string; fix?: string } };
+type Failure = { code: string; message: string; fix?: string };
+/** On the wire a line's failure is `error`; `problem` (the contract's field) is read too (review of e1c555581). */
+type ProviderLine = { harness: string; accountHash?: string; error?: Failure; problem?: Failure };
 
 /** The CLI harnesses with an account record, as the console names them. */
 const ACCOUNT_HARNESSES: readonly CliHarness[] = ["claudeCode", "codex"];
@@ -63,9 +65,10 @@ async function accountConfirm(ctx: CommandContext, rest: ReadonlyArray<string>):
   const r = await withConnection(ctx, async (c) => {
     const { providers } = await call<{ providers: ProviderLine[] }>(c, "agent.providers", {});
     const line = providers.find((p) => p.harness === harness);
-    if (line?.error?.code !== "PROVIDER_ACCOUNT_CHANGED") return undefined;
+    const failure = line?.error ?? line?.problem;
+    if (line === undefined || failure?.code !== "PROVIDER_ACCOUNT_CHANGED") return undefined;
     // No account to show (none named, or the record unreadable): nothing a confirmation can take.
-    if (line.accountHash === undefined) throw consoleError(line.error.code, line.error.message, { harness }, line.error.fix);
+    if (line.accountHash === undefined) throw consoleError(failure.code, failure.message, { harness }, failure.fix);
     // The server takes this account only if it is still the one waiting (else ACCOUNT_CONFIRM_STALE).
     return confirmed<{ confirmed: boolean; accountHash?: string; previous?: string }>(
       c,
@@ -81,12 +84,36 @@ async function accountConfirm(ctx: CommandContext, rest: ReadonlyArray<string>):
   return 0;
 }
 
-/** Each CLI's sign-in commands. */
-const SIGNIN_PRINTERS: Partial<Record<CliHarness, (serverData: string, verb: "login" | "logout") => string[] | Promise<string[]>>> = { claudeCode: signinLines, codex: (serverData, verb) => codexSigninLines(serverData, verb) };
+type Where = { path: string } | { local: true };
+/** Each CLI's sign-in commands, for the binary the server named or this console's own lookup. */
+const SIGNIN_PRINTERS: Partial<Record<CliHarness, (serverData: string, verb: "login" | "logout", where: Where) => Promise<string[]>>> = {
+  claudeCode: (serverData, verb, where) => signinLines(serverData, verb, where),
+  codex: (serverData, verb, where) => codexSigninLines(serverData, verb, where),
+};
 
 /**
- * Prints the CLI's sign-in (or sign-out) commands for a person to run; runs nothing, needs no
- * server. `signin --confirm` then asks the server (y/N) to take the next account change as expected.
+ * The binary the running server uses for `harness` (#874, review of 014e68664: the lines name
+ * what the server runs, not what this console's environment finds), through `agent.providers`;
+ * `{local}` only when no server is running. A server that found none refuses with its problem.
+ */
+async function serverBinary(ctx: CommandContext, harness: CliHarness): Promise<Where> {
+  let line: (ProviderLine & { path?: string }) | undefined;
+  try {
+    const { providers } = await withConnection(ctx, (c) => call<{ providers: (ProviderLine & { path?: string })[] }>(c, "agent.providers", {}));
+    line = providers.find((p) => p.harness === harness);
+  } catch (e) {
+    if (e instanceof ConsoleError && e.error.code === "SERVER_UNAVAILABLE") return { local: true };
+    throw e;
+  }
+  if (line?.path !== undefined) return { path: line.path };
+  const err = line?.error ?? line?.problem;
+  if (err !== undefined) throw consoleError(err.code, err.message, { harness }, err.fix);
+  throw consoleError("PROVIDER_UNAVAILABLE", `the server names no ${HARNESS_NAMES[harness]} binary`, { harness });
+}
+
+/**
+ * Prints the CLI's sign-in (or sign-out) commands for a person to run; runs nothing. The binary
+ * is the running server's (`serverBinary`); with no server running, this console's own lookup. `signin --confirm` then asks the server (y/N) to take the next account change as expected.
  */
 async function signin(ctx: CommandContext, verb: "signin" | "signout", harness: string | undefined, rest: ReadonlyArray<string>): Promise<number> {
   onlyFlags(ctx.args, `provider ${verb}`, verb === "signin" ? ["confirm"] : []);
@@ -97,7 +124,7 @@ async function signin(ctx: CommandContext, verb: "signin" | "signout", harness: 
   if (expect) requireTty(ctx.prompt, "provider signin --confirm");
   let lines: string[];
   try {
-    lines = await printer(ctx.serverData, verb === "signin" ? "login" : "logout");
+    lines = await printer(ctx.serverData, verb === "signin" ? "login" : "logout", await serverBinary(ctx, harness as CliHarness));
   } catch (e) {
     if (e instanceof FinError) throw consoleError(e.code, e.message, e.details as Record<string, unknown>, e.fix);
     throw e;
