@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { longTmpdir } from "./apps/finisherd/test/support/long-tmp.ts";
 
 const strict = process.env.FIN_STRICT_TIMING === "1";
 // Tests make a server data in a temp dir, and its `run/fin.sock` must fit a socket path (103
@@ -10,10 +11,14 @@ const strict = process.env.FIN_STRICT_TIMING === "1";
 // for a test's nested dirs, so they go under `/tmp` there, as the e2e scenarios do
 // (`scripts/e2e/lib.mjs` `scenarioTmp`). `/tmp` is a link too, so resolved paths still differ.
 const shortTmp = process.platform === "darwin" && Buffer.byteLength(tmpdir()) > 40 && existsSync("/tmp");
+// Windows: a hosted runner's `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`, which finisherd resolves to
+// its long name and the agent guard refuses (`~<digit>`), so tests and their children take temp
+// folders under its long form (#228, `apps/finisherd/test/support/long-tmp.ts`).
+const longTmp = process.platform === "win32" ? longTmpdir() : undefined;
 
 // The CLIs' homes of this run (plan 7D Task 19): one fresh pair per run, never shared between
 // runs or worktrees, removed at the run's end (`apps/finisherd/test/support/cli-homes.ts`).
-const cliHomes = process.env.FIN_TEST_CLI_HOMES ?? (process.env.FIN_TEST_CLI_HOMES = mkdtempSync(join(tmpdir(), "fin-test-cli-homes-")));
+const cliHomes = process.env.FIN_TEST_CLI_HOMES ?? (process.env.FIN_TEST_CLI_HOMES = mkdtempSync(join(longTmp ?? tmpdir(), "fin-test-cli-homes-")));
 
 export default defineConfig({
   test: {
@@ -32,6 +37,7 @@ export default defineConfig({
       // fin-node tests load the `test-hooks` build, never the production binary.
       FIN_NODE_BINARY_DIR: fileURLToPath(new URL("packages/fin-node/test/native/", import.meta.url)),
       ...(shortTmp ? { TMPDIR: "/tmp" } : {}),
+      ...(longTmp === undefined ? {} : { TEMP: longTmp, TMP: longTmp }),
       // Servers under test keep their secrets in files, never in the OS keychain (5B Decision 4).
       FIN_SECRETS: "file",
       // Agent CLIs run on the CLI's own home (plan 7D Task 19): a test never reaches the user's
