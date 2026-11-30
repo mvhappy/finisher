@@ -109,7 +109,9 @@ plays N whole runs, unmeasured, before the capture, so the first measured run is
 start (a 4-run long-pause row is otherwise its first run's). `--power-check` runs the power check
 instead (`../specs/power.spec.ts`, Chromium only, no capture tool, about 3 minutes): the player
 plays 2 s and pauses, then `pmset -g assertions` is read once a second for 70 s, once with the
-window shown and once with it minimised 5 s after the pause; each writes `timeline.ndjson` (the
+page shown and once with it hidden 5 s after the pause (emulated in the page: under Playwright
+the page stays `visible` through a minimised window or a background tab; the test fails unless
+the page saw `hidden` and the context suspended within 2 s); each writes `timeline.ndjson` (the
 audio-output assertions per process, the context's state, the page's visibility) and
 `summary.json` to a folder of its own beside the glass runs and prints one line (held from the
 pause until N s; released at N s). `--video window` and `--audio window` (the other
