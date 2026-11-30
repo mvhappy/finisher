@@ -12,6 +12,7 @@ import { HOOK_CLASSES, type HookEvent, type HookLayer, type Principal, type Sess
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { openCpuWait, timedLessWaitSync } from "../scripts/cpu-wait.ts";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
 import { type ConfiguredHook, HookConfig, listedHook } from "../src/hooks/config.ts";
@@ -366,8 +367,11 @@ describe("freshness and cost (Decision 5)", () => {
   });
 
   test("no_hooks_costs_a_lookup_and_stats", { timeout: 60_000 }, async () => {
-    // Load-sensitive (the repository pattern): strict p99 bounds only with FIN_STRICT_TIMING=1.
+    // Load-sensitive (the repository pattern): strict p99 bounds of wall time only with
+    // FIN_STRICT_TIMING=1; otherwise the loose ones, of wall time less the time the thread waited
+    // for a CPU (#1008: in a CPU-quota scope a throttled period, ~80 ms, landed in over 1% of them).
     const strict = process.env.FIN_STRICT_TIMING === "1";
+    const w = strict ? undefined : openCpuWait();
     const f = fixture();
     managed(f, [hook("m", "UserPrompt", [])]);
     user(f, [hook("u", "UserPrompt", [])]);
@@ -384,9 +388,7 @@ describe("freshness and cost (Decision 5)", () => {
     const runs = (n: number, a: HookAt) => {
       const ms: number[] = [];
       for (let i = 0; i < n; i++) {
-        const t0 = performance.now();
-        Effect.runSync(e.fire("PreMerge", a, {}));
-        ms.push(performance.now() - t0);
+        ms.push(timedLessWaitSync(w, () => Effect.runSync(e.fire("PreMerge", a, {}))));
       }
       return ms.sort((x, y) => x - y);
     };
@@ -405,10 +407,9 @@ describe("freshness and cost (Decision 5)", () => {
     reads.mockClear();
     for (let i = 0; i < 200; i++) {
       utimesSync(user0, new Date(), new Date(Date.now() - 10_000 - i * 1000));
-      const t0 = performance.now();
-      Effect.runSync(e.fire("PreMerge", at(), {}));
-      changed.push(performance.now() - t0);
+      changed.push(timedLessWaitSync(w, () => Effect.runSync(e.fire("PreMerge", at(), {}))));
     }
+    w?.close();
     expect(reads).toHaveBeenCalledTimes(200);
     changed.sort((x, y) => x - y);
     const p99 = (ms: number[]) => ms[Math.floor(ms.length * 0.99)]!;
