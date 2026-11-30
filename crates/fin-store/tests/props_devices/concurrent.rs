@@ -33,7 +33,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use fin_core::{CoreError, SCHEMA_VERSION, Tx};
 use fin_store::lease::names::{self, LeaseFile};
@@ -214,7 +213,9 @@ impl Run<'_> {
     }
 
     /// One write of server `i` to `branch`; a `CATCHING_UP` after its acquisition is retried
-    /// once the directory-cache wait is over, as a client retries.
+    /// once the directory-cache wait is over, as a client retries. The wait is stepped
+    /// ([`Run::advance_stepped`]): the other servers' tables beat through it on the fake clock,
+    /// so a starved thread never self-fences a lease the opening asserts held (#990).
     fn commit(&mut self, i: usize, branch: &str) -> Result<(), TestCaseError> {
         self.write(i, branch).map(|_| ())
     }
@@ -227,7 +228,7 @@ impl Run<'_> {
         if let Err(err) = &r
             && is::waits_out(err)
         {
-            self.e.advance(11);
+            self.advance_stepped(11);
             self.e.poll(&mut self.stores[i]);
             r = try_once(&mut self.stores[i], &id, branch);
         }
@@ -366,34 +367,11 @@ impl Run<'_> {
         self.observe()
     }
 
-    /// Every server's lease tables, each once.
-    fn tables(&self) -> Vec<Arc<Handle>> {
-        let mut out: Vec<Arc<Handle>> = vec![];
-        for s in &self.stores {
-            for b in &self.branches {
-                if let Some(l) = s.lease_of(b)
-                    && !out.iter().any(|t| Arc::ptr_eq(t, l.scheduler()))
-                {
-                    out.push(l.scheduler().clone());
-                }
-            }
-        }
-        out
-    }
-
-    /// The fake clock runs `secs` s a second at a time, and after each second every server's
-    /// table runs step 5 twice (the second poll reads the clock after the move) before the next:
-    /// its beats, and the idle window it starts on the activity a poll saw and ends at a poll
-    /// past it, follow the fake clock, not when its thread gets the CPU. With [`is::Env::advance`]
-    /// a thread starved on a loaded host first saw an export's activity late in the 35 s, or
-    /// never polled past the window, and kept the lease (#990).
+    /// [`is::Env::advance_stepped`] over every server's lease table: each judges every second
+    /// on the fake clock (#990).
     fn advance_stepped(&self, secs: u64) {
-        for _ in 0..secs {
-            self.e.clock.advance(Duration::from_secs(1));
-            for t in self.tables() {
-                t.wait_idle_steps_while_held(2);
-            }
-        }
+        let stores: Vec<&Store> = self.stores.iter().collect();
+        self.e.advance_stepped(&is::tables(&stores), secs);
     }
 
     fn n_servers(&self) -> usize {
