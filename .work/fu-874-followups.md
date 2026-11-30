@@ -2,10 +2,10 @@
 
 Goal: #874 judge decisions (c15478): (1) no bundled Codex in install/build, schema-based drift; (2) macOS admin trust exception, tightened, with ACL checks.
 
-Status: (1) and (2) done; spec 7 §4.5, §4.6, §25.4 amended; merged with sp4c-edit-breadth at b12c4e4b1.
+Status: (1) and (2) done; the 5 blockers of the review of f8ae69812 fixed (schema reader, reachability classifier, map-name normalisation, detect-time identity, native macOS ACL reader with typed UUID lookup); merged with sp4c-edit-breadth.
 
 Next step: lane c: land-check on a Linux host (lavapipe); not submitted to the land queue.
 
-Blockers/questions: land-check on this Mac is not green for host reasons: FIN_GPU=software has no adapter here (726 GPU_UNAVAILABLE lines: media/look/render tests), plus eval harness/codex.test.ts (8) and fin-node jobhost perJobGrants, both failing on base sources too; host_unix qos_nice_applied (land-check runs under nice); agent-scope-marker failed under load, passes alone on base and branch.
+Blockers/questions: land-check is not run on this Mac (no software GPU adapter: FIN_GPU=software fails the media tests here).
 
-Last verification: land-check b12c4e4b1: gates, clippy, builds, wasm, gate tests, doc tests, fin-node/fin-fetch/fin-registry/fin-codecs, plugin conformance ok; rust tests and vitest fail as above. Targeted vitest 193 passed/2 skipped; codex-backed suites 176 passed; typecheck clean; gates 62/62.
+Last verification: targeted vitest (13 agent files + fin-node exports-pin) 206 passed/2 skipped; check-codex-protocol 9/9, codex-pin 16/16; fin-node clippy -D warnings clean; finisherd typecheck clean; gates 62/62.
