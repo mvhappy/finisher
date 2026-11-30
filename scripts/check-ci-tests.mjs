@@ -48,7 +48,9 @@ export function cargoTestInvocations(text) {
     for (const seg of line.replace(/^-?\s*run:\s*/, "").split(/&&|\|\||;|\|/)) {
       const m = seg.match(/(?:^|\s)cargo\s+test(?=\s|$)(.*)$/);
       if (!m) continue;
-      out.push(m[1].trim().split(/\s+/).filter(Boolean).map((a) => a.replace(/^(["'])(.*)\1$/, "$2")));
+      // `--no-fail-fast` changes when cargo stops, not what it runs (land-plan adds it to every line).
+      const args = m[1].trim().split(/\s+/).filter(Boolean).map((a) => a.replace(/^(["'])(.*)\1$/, "$2"));
+      out.push(args.filter((a) => a !== "--no-fail-fast"));
     }
   }
   return out;
