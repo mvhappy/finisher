@@ -28,6 +28,8 @@ const RESUMES = Number(process.env.FIN_GLASS_RESUMES ?? "0");
 const SUSPEND = process.env.FIN_GLASS_SUSPEND === "1";
 /** The pause between measured runs, ms: past `SUSPEND_AFTER_MS` (25 s) the context is suspended and resumed between runs. */
 const PAUSE_MS = Number(process.env.FIN_GLASS_PAUSE_MS ?? "1000");
+/** Whole runs played and not measured before the capture: a long-pause run's first run is the cold start. */
+const WARMUP = Number(process.env.FIN_GLASS_WARMUP ?? "0");
 const VIDEO = process.env.FIN_GLASS_VIDEO ?? "display";
 /** The player's canvas (CSS px, at the page's top-left) and the marker beside it. */
 const W = 640;
@@ -40,7 +42,7 @@ test.describe("A/V on the glass", () => {
   test.skip(!GLASS || process.platform !== "darwin", "the glass capture runs on a macOS host with FIN_GLASS=1 (av-capture/README.md)");
 
   test("av_offset_on_the_glass", async ({ opened, harness }, info) => {
-    test.setTimeout(RUNS * (20_000 + PAUSE_MS) + RESUMES * 3_000 + 300_000);
+    test.setTimeout((RUNS + WARMUP) * (20_000 + PAUSE_MS) + RESUMES * 3_000 + 300_000);
     const target = checkoutTarget();
     const tool = process.env.FIN_GLASS_TOOL ?? buildTool(join(target, "glass"));
     const pre = check(tool);
@@ -99,6 +101,11 @@ test.describe("A/V on the glass", () => {
     const before = await mapping();
 
     const seconds = rationalSeconds(p.tl.end);
+    for (let k = 0; k < WARMUP; k++) {
+      await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
+      await page.waitForTimeout(PAUSE_MS);
+    }
+    if (WARMUP > 0) console.log(`glass: ${WARMUP} warm-up runs before the capture`);
     const cap = await startCapture(tool, ["--title", title, "--out", out, "--seconds", `${Math.ceil(RUNS * (seconds + 8 + PAUSE_MS / 1000) + 120)}`, "--audio", AUDIO, "--video", VIDEO, ...regions.flatMap((r) => ["--region", r])]);
     let code: number | null;
     const runs: PageRecord["runs"] = [];
@@ -222,6 +229,7 @@ test.describe("A/V on the glass", () => {
       resumes: RESUMES,
       suspend: SUSPEND,
       pauseMs: PAUSE_MS,
+      warmup: WARMUP,
       display,
       capture: res.capture,
       uncompensated: a.uncompensated,

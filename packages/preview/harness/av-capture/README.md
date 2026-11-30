@@ -104,7 +104,15 @@ and the measured runs', so every play resumes it (the path a pause past 25 s or 
 takes, and what every pause did before #810). `--pause-ms MS` is the pause between measured
 runs (default 1000): past 25 000 the player itself suspends the context and resumes it at the
 next run, and near 30 000 Chromium would have moved a running silent context to a fake sink
-(spec 6 §30.7), so a few runs at 26 000 or 35 000 measure the long-pause path. `--video window` and `--audio window` (the other
+(spec 6 §30.7), so a few runs at 26 000 or 35 000 measure the long-pause path; `--warmup N`
+plays N whole runs, unmeasured, before the capture, so the first measured run is not the cold
+start (a 4-run long-pause row is otherwise its first run's). `--power-check` runs the power check
+instead (`../specs/power.spec.ts`, Chromium only, no capture tool, about 3 minutes): the player
+plays 2 s and pauses, then `pmset -g assertions` is read once a second for 70 s, once with the
+window shown and once with it minimised 5 s after the pause; each writes `timeline.ndjson` (the
+audio-output assertions per process, the context's state, the page's visibility) and
+`summary.json` to a folder of its own beside the glass runs and prints one line (held from the
+pause until N s; released at N s). `--video window` and `--audio window` (the other
 filters, above). 20 runs take about 5 minutes after the server is up; the whole command takes 6–8
 minutes with the builds done. The capture stops by itself (exit 3) if the session locks or the
 display sleeps, holds a display-sleep assertion while it runs, and records a warning for every

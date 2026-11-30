@@ -11,8 +11,8 @@
   and `--suspend` on the glass run.
 
 ## Next step
-- On the Mac: Chromium glass at 30 fps on this head (plain, `--resumes 60`, and `--runs 4
-  --pause-ms 26000`), and the `pmset -g assertions` check; record them in spec 6 §30.7.
+- On the Mac: `pnpm --filter @finisher/preview glass -- --power-check`; record its two summary
+  lines in spec 6 §30.7. Optional: the long-pause row with `--warmup 1`.
 
 ## Blockers/questions
 - None.

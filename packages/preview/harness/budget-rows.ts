@@ -297,5 +297,10 @@ async function close(): Promise<void> {
   l.canvas.remove();
 }
 
-export const budgetRows = { mount: mountPlayer, play, cycle, scrub, quantum, close };
+/** The mixer's context state and the page's visibility (the power check, `specs/power.spec.ts`). */
+function audioState(): { context: AudioContextState | "none"; visibility: DocumentVisibilityState } {
+  return { context: live?.mixer?.ctx.state ?? "none", visibility: document.visibilityState };
+}
+
+export const budgetRows = { mount: mountPlayer, play, cycle, scrub, quantum, audioState, close };
 export type BudgetRows = typeof budgetRows;
