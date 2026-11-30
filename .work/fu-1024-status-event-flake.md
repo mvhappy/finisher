@@ -1,18 +1,18 @@
 # fu-1024-status-event-flake
 
 ## Goal
-Fix flaky `apps/finisherd/test/generated-results.test.ts` status-event test (#1024): await the first `status` event instead of `expect.poll`'s 1 s budget.
+Fix #1024: three finisherd tests waited on `expect.poll`'s 1 s for an asynchronous event; each now awaits a promise its subscriber resolves.
 
 ## Status
-- Test fix committed. Unverified: repro + strict loop pending.
+- Fixes committed (generated-results status event, server subscribe_during_commits, tx-dry-run a_reader_plans_a_commit); verified.
 
 ## Next step
-- Repro: scratch copies with `onEvent` delivering each event 1.5 s late; before fails, after passes, 3x each.
-- Run the file 10x with FIN_STRICT_TIMING=1.
-- finisherd typecheck; comment cause and fix on #1024 (don't close).
+- Merge into the parent branch; close #1024 after merge, citing the merge commit.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- None yet (native test build never ran: the host's heavy lock was held by another job).
+- Delayed-delivery repro (1.5 s): before 0/3 pass per test, after 3/3 per test.
+- FIN_STRICT_TIMING=1: 10/10 runs of the three files; beside 6 burners: 20/20.
+- finisherd typecheck clean; `node scripts/gates.mjs`: 62/62 passed.
