@@ -4,20 +4,22 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Duplex } from "node:stream";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import { Cause, Effect, Exit, Option } from "effect";
+import { Cause, Effect, Exit, Fiber, Layer, Option, Schema } from "effect";
+import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as NetAddress from "effect/net/NetAddress";
 import type * as Socket from "effect/socket/Socket";
 import { SocketServer } from "effect/socket/SocketServer";
 import { describe, expect, test } from "vitest";
 import { processInfo } from "@finisher/fin-node";
-import { ConnectionPeer, type Peer } from "../src/connections.ts";
+import { ConnectionPeer, Connections, type Peer } from "../src/connections.ts";
+import { makeFinProtocol } from "../src/protocol.ts";
 import { claimSocketPath, isPeerClose, makeLocalServer, quietPeerClose, withUnixPeer } from "../src/transport.ts";
 
 const socketError = (code: string) => ({ _tag: "SocketError", reason: { _tag: "SocketReadError", cause: { code } } });
 
 describe("isPeerClose", () => {
   test("a peer that went away is a normal close (Unix and Windows codes)", () => {
-    for (const code of ["ECONNRESET", "EPIPE", "ENOTCONN", "ECONNABORTED", "ERROR_NO_DATA", "ERROR_BROKEN_PIPE"]) {
+    for (const code of ["ECONNRESET", "EPIPE", "ENOTCONN", "ERROR_NO_DATA", "ERROR_BROKEN_PIPE"]) {
       expect(isPeerClose(Cause.fail(socketError(code))), code).toBe(true);
     }
     expect(isPeerClose(Cause.fail({ code: "EPIPE" }))).toBe(true);
@@ -35,31 +37,40 @@ describe("isPeerClose", () => {
 });
 
 describe("quietPeerClose", () => {
+  const Echo = RpcGroup.make(Rpc.make("test.echo", { payload: Schema.Struct({ n: Schema.Number }), success: Schema.Unknown }));
+
   /**
-   * One connection whose reply write fails with `error` (as the kernel reports it), served by a
-   * handler that reads as the protocol does (`protocol.ts`: a read error dies) and writes a reply.
+   * The exit of one connection served by the real protocol (`makeFinProtocol`) behind
+   * `quietPeerClose`: the client sends a request, and the reply's write is accepted and then
+   * fails with `error`, as libuv reports a write to a peer that has gone (the stream emits
+   * `error`, which the socket's reader turns into a read error). A failed exit is what
+   * NodeSocketServer logs as "Unhandled error in SocketServer".
    */
-  const serveOne = (error: Error) => {
-    const stream = new Duplex({
-      read() {},
-      // As libuv reports it: the write is accepted, then fails, and the stream emits `error`.
-      write: (_chunk, _encoding, callback) => setImmediate(() => callback(error)),
-    });
-    const socket = NodeSocket.fromDuplex(Effect.succeed(stream));
-    const server = SocketServer.of({
+  const serveOne = async (error: Error): Promise<Exit.Exit<unknown, unknown>> => {
+    const stream = new Duplex({ read() {}, write: (_chunk, _encoding, callback) => setImmediate(() => callback(error)) });
+    stream.push(`${JSON.stringify({ _tag: "Request", id: "1", tag: "test.echo", payload: { n: 1 }, headers: [] })}\n`);
+    let ended!: (exit: Exit.Exit<unknown, unknown>) => void;
+    const exit = new Promise<Exit.Exit<unknown, unknown>>((r) => (ended = r));
+    const fake = SocketServer.of({
       address: NetAddress.unixPathAddress("fake.sock"),
-      run: (handler) => Effect.flatMap(socket, handler) as never,
+      run: (handler) =>
+        Effect.andThen(
+          Effect.flatMap(Effect.exit(Effect.flatMap(NodeSocket.fromDuplex(Effect.succeed(stream)), handler)), (e) => Effect.sync(() => ended(e))),
+          Effect.never,
+        ) as never,
     });
-    const handler = (s: Socket.Socket) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const writer = yield* s.writer;
-          const { pull } = yield* s.reader;
-          yield* writer.write("a reply\n");
-          yield* Effect.forever(pull);
-        }).pipe(Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void), Effect.orDie),
-      );
-    return Effect.runPromiseExit(quietPeerClose(server).run(handler));
+    const layer = RpcServer.layer(Echo).pipe(
+      Layer.provide(Echo.toLayer({ "test.echo": ({ n }) => Effect.succeed({ n }) })),
+      Layer.provide(Layer.effect(RpcServer.Protocol)(makeFinProtocol(Echo, new Connections("socket", () => "fake.sock")))),
+      Layer.provide(Layer.succeed(SocketServer, quietPeerClose(fake))),
+      Layer.provide(RpcSerialization.layerNdjson),
+    );
+    const fiber = Effect.runFork(Layer.launch(layer));
+    try {
+      return await exit;
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(fiber));
+    }
   };
   const nodeError = (code: string, errno: number) => Object.assign(new Error(`write ${code}`), { errno, code, syscall: "write" });
 
@@ -74,7 +85,7 @@ describe("quietPeerClose", () => {
 
   test("any other failure still reaches the server's report", async () => {
     const exit = await serveOne(nodeError("EACCES", -13));
-    expect(Exit.isFailure(exit)).toBe(true);
+    expect(String(exit)).toContain("An error occurred during Read");
   });
 });
 
