@@ -20,7 +20,8 @@ use super::{Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
 use crate::features::{
     ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, DERIVED_FIELDS, Feature,
-    FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, TEMPLATE_ENCODER, host_features,
+    FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
+    host_features,
 };
 use crate::manifest::{AnalyzerInputs, Manifest};
 
@@ -63,6 +64,8 @@ fn uses_field(m: &Manifest, files: &dyn PackageFiles, f: Feature) -> bool {
         m.contributes.commands.iter().any(|c| !c.aliases.is_empty())
     } else if f == MODEL_LANGUAGES {
         m.models.iter().any(|x| x.languages.is_some())
+    } else if f == PREVIEW {
+        m.preview.is_some()
     } else {
         unreachable!("no use test for feature {f:?}")
     }
