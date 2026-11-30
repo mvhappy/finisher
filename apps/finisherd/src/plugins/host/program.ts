@@ -11,7 +11,7 @@ import { type FinError, isAgentSession, type JobView } from "@finisher/contracts
 import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
 import { SERVER_SCOPE, scopeDetails, scopesOfJob } from "../../jobs/job-scope.ts";
-import { egressOfJob, pluginChanged, versionRefusal } from "../../agent/egress-authorization.ts";
+import { basisRefusal, egressOfJob, egressUnchecked, pluginChanged, versionRefusal } from "../../agent/egress-authorization.ts";
 import type { PluginRecord } from "../../agent/rules-plugin-holds.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
@@ -139,10 +139,11 @@ function entryOfJob(job: JobView): string | undefined {
 }
 
 /**
- * Why an agent's plugin job may not run now (8J Task 4 review, `egress-authorization.ts`): its
- * decided plugin is not the installed one (other grants, another entry point; the version is
- * `jobRow`'s), or it carries no decision (queued before M5) and the egress rule would hold for
- * its plugin now (`net` or `secrets`, not unasked, or its record unreadable). Undefined: it runs.
+ * Why an agent's plugin job may not run now (8J Task 4 review, `egress-authorization.ts`, path 5):
+ * its decided plugin is not the installed one (other grants, another version or entry point), its
+ * decision's basis does not hold now (`basisRefusal`: the tick cleared or changed, a decision
+ * with no basis), or it carries no decision and the egress rule would hold for its plugin now
+ * (`net` or `secrets`, not unasked, or its record unreadable). Undefined: it runs.
  */
 export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf): FinError | undefined {
   if (!isAgentSession(job.owner) || !AGENT_CALL_KINDS.has(job.kind)) return undefined;
@@ -155,17 +156,14 @@ export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf
   const decided = egressOfJob(job);
   if (decided !== undefined) {
     if (record === undefined) return pluginChanged(decided, "its record cannot be read");
+    if (decided.version !== record.version) return pluginChanged(decided, `version ${record.version}, decided on ${decided.version}`);
     if (decided.plugin !== id || decided.grants !== record.grants) return pluginChanged(decided, "its granted permissions changed");
     const entry = entryOfJob(job);
-    return entry === undefined || entry === decided.entry ? undefined : pluginChanged(decided, `the job runs ${entry}`);
+    if (entry !== undefined && entry !== decided.entry) return pluginChanged(decided, `the job runs ${entry}`);
+    return basisRefusal(job.id, decided, record);
   }
   if (record !== undefined && (record.unasked || !record.perms.some((p) => p === "net" || p === "secrets"))) return undefined;
-  return finError(
-    "CONFLICT",
-    `job ${job.id} was not run: it calls ${id}, which can send data out, and was queued before an agent's call into it was checked`,
-    { reason: "egressUnchecked", job: job.id, name: id },
-    "Run the call again: an agent's call into a plugin that can send data out asks a person first.",
-  );
+  return egressUnchecked(job.id, id, "it was queued before an agent's call into it was checked");
 }
 
 /** The job's installed row, or the error it fails with (not installed, another version, unusable, an agent's undecided egress). */

@@ -2,11 +2,11 @@
 // edit, add 0024.
 // `agent_remembered.egressBinding`: for a record of an allow remembered from a card of
 // `default.plugin-egress` (or any card of a call into a plugin that can send data out), the
-// plugin and the egress it was approved for, JSON `{plugin, tokens, tick}` (`tick`: the plugin's
-// tick epoch then, plugins 0012) (`egress-authorization.ts`
-// `egressTokens`: `net:<origin>`, `secrets:<name>`). Such a record lifts a `where.pluginHolds` ask
-// only for that plugin while its grants reach no more than those tokens (`rules.ts`
-// `egressCovered`): an update that adds `net`, an origin or a secret asks again, as Task 2 resets
+// plugin and the egress it was approved for, JSON `{plugin, version, tokens, tick}` (`tick`: the plugin's
+// tick epoch then, plugins 0012; `version`: its version then, round 4) (`egress-authorization.ts`
+// `egressTokens`: `net:<origin>`, `secrets(<mode>):<name>`). Such a record lifts a `where.pluginHolds`
+// ask only for that plugin at that version while its grants reach exactly those tokens (`rules.ts`
+// `egressCovered`): any update asks again, as Task 2 resets
 // the "agents may call this plugin unasked" tick. Null for every other record, which lifts no
 // such ask. The chain's `minReaderVersion` is 23 from this step (8J Task 4 review, round 2): a
 // reader at 22 has no M5, so after a rollback it would run the agent jobs queued here (their

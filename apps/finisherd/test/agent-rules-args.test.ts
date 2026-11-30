@@ -155,7 +155,7 @@ describe("the long-render rule (Decision 19)", () => {
     // A dry run's ask lets it through (no card): with the read.
     expect(await Effect.runPromise(rules()(input("media.render", render({ dryRun: true }))))).toMatchObject({ allow: true, read });
     // A one-time grant a person gave for this call: with the read, and the grant's undo.
-    const granted = await Effect.runPromise(rules({ grants: () => Effect.succeed(Effect.void) })(input("media.render", render())));
+    const granted = await Effect.runPromise(rules({ grants: () => Effect.succeed({ undo: Effect.void }) })(input("media.render", render())));
     expect(granted).toMatchObject({ allow: true, read });
     expect(granted).toHaveProperty("undo");
   });

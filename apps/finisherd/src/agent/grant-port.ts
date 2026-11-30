@@ -26,13 +26,19 @@ export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "heade
 /** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
 export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
 
+/** A grant consumed for a call: how to give it back, and the approval it answered (`EgressBasis` `approval`). */
+export interface Granted {
+  readonly undo: Effect.Effect<void>;
+  readonly approval?: string;
+}
+
 /** What `commandRules` asks of grants: one consumed for this call (its card's hash, `cardOf`), and how to give it back. */
-export type GrantPort = (input: PolicyInput, ask: CardAsk) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
+export type GrantPort = (input: PolicyInput, ask: CardAsk) => Effect.Effect<Granted | undefined, FinError>;
 
 /**
  * The one-time grants for `commandRules` (Decision 10): an agent session's `ask` consumes a
  * matching `allow` answer, if there is one, before the handler; the answer is the effect that
- * restores it (`undefined`: no grant, the call asks). `afterConsume` is a test's crash point.
+ * restores it and the approval's id (`undefined`: no grant, the call asks). `afterConsume` is a test's crash point.
  */
 export function grantPort(approvals: Pick<AgentApprovals, "takeGrant" | "restoreGrant">, sessions: Pick<AskSessions, "get">, key: Buffer, afterConsume?: (sessionId: string, idem: string) => Promise<void>): GrantPort {
   return (input, ask) =>
@@ -45,6 +51,6 @@ export function grantPort(approvals: Pick<AgentApprovals, "takeGrant" | "restore
       const id = yield* approvals.takeGrant(s.id, ask.command, hash, idem);
       if (id === undefined) return undefined;
       if (afterConsume !== undefined) yield* Effect.promise(() => afterConsume(s.id, idem));
-      return approvals.restoreGrant(s.id, idem, id);
+      return { undo: approvals.restoreGrant(s.id, idem, id), approval: id };
     });
 }

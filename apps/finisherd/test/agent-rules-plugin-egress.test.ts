@@ -199,9 +199,10 @@ describe("the rule's names and patterns", () => {
 describe("a remembered allow lifts the ask for one plugin and one project", () => {
   const remembered = (command: string, projectId: string): { rule: Rule; lifts: Lifts } => {
     const rule: Rule = { id: `r-${command}`, effect: "allow", command, layer: "local", source: "approval:x", createdAt: 1 };
-    // As a remember of the egress card writes it: bound to the plugin's egress it asked for and its tick epoch (agent 0023, plugins 0012).
+    // As a remember of the egress card writes it: bound to the plugin's version, egress and tick epoch then (agent 0023, plugins 0012).
     const plugin = /^plugin:(@[^/]+\/[^/]+)\//.exec(command)?.[1];
-    const egress = plugin === undefined ? {} : { egress: { plugin, tokens: ["net:", "secrets:"], tick: "e1" } };
+    const approved = plugin === undefined ? undefined : records.get(plugin);
+    const egress = plugin === undefined ? {} : { egress: { plugin, version: "1.0.0", tokens: typeof approved === "object" ? approved.egress : [], tick: "e1" } };
     return { rule, lifts: { remembered: new Map([[rule, { projectId, ...egress }]]), projectIds: [projectId] } };
   };
 
@@ -236,11 +237,11 @@ describe("the records the rule reads (plugins/agent-access.ts)", () => {
       add("@acme/net", "registry", true);
       tables.setGrants("@acme/net", "1.0.0", [JSON.stringify({ perm: "net", origins: ["https://api.example.org"] }), JSON.stringify({ perm: "project:read" })], "console:console", 0);
       add("@acme/dev", "dev", true);
-      tables.setGrants("@acme/dev", "1.0.0", [JSON.stringify({ perm: "secrets", names: ["k"] })], "console:console", 0);
+      tables.setGrants("@acme/dev", "1.0.0", [JSON.stringify({ perm: "secrets", names: ["k"], mode: "brokered" })], "console:console", 0);
       const records = pluginRecordsOf(tables);
       expect(records.of("@acme/net")).toMatchObject({ version: "1.0.0", perms: ["net", "project:read"], unasked: true, egress: ["net:https://api.example.org"] });
       expect(records.of("@acme/net")?.grants).toMatch(/^sha256:[0-9a-f]{64}$/);
-      expect(records.of("@acme/dev")).toMatchObject({ perms: ["secrets"], unasked: false, egress: ["secrets:k"] });
+      expect(records.of("@acme/dev")).toMatchObject({ perms: ["secrets"], unasked: false, egress: ["secrets(brokered):k"] });
       expect(records.of("@acme/none")).toBeUndefined();
       // The server's port opens the tables at its first read, and decides the same.
       expect(pluginRecordsFor(control).of("@acme/net")).toEqual(records.of("@acme/net"));

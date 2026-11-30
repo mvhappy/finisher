@@ -115,7 +115,7 @@ function grantsFor(rule: string, times = 1) {
       got.asked.push({ command: ask.command, rule: ask.rule, authorization: ask.authorization });
       if (ask.rule !== rule || got.left === 0) return undefined;
       got.left -= 1;
-      return Effect.sync(() => void (got.restored += 1));
+      return { undo: Effect.sync(() => void (got.restored += 1)) };
     });
   return { port, got };
 }
@@ -144,20 +144,20 @@ describe("dry runs (finding 1)", () => {
   });
 });
 
-describe("egress asked whichever rule names the card (round 2, item 1)", () => {
+describe("egress asked on its own card, whichever rule asks beside it (rounds 2 and 4)", () => {
   const local: Rule = { id: "local.runs", effect: "ask", command: "rpc:plugin.command.run", layer: "local", source: "agent.rules.add", createdAt: 1 };
   const withLocal = () => production({ source: () => ({ layers: () => ({ rules: [...DEFAULT_RULES, local], projects: new Map() }) }) });
 
-  test("egress_required_under_higher_layer_ask_dry_run: a local ask wins the card, and the dry run of an unticked net plugin still asks, naming both", async () => {
+  test("egress_required_under_higher_layer_ask_dry_run: the local ask lets a dry run pass, the egress ask still asks on its own; not a dry run, the ordinary card comes first", async () => {
     const r = await rig({ policies: withLocal() });
     const reason = asked(await run(r, "edit", { out: emptyTx }, { dryRun: true }));
-    expect(reason).toContain("local.runs");
     expect(reason).toContain("default.plugin-egress");
+    expect(reason).not.toContain("local.runs");
     expect(jobsOf(r)).toHaveLength(0);
-    // Not a dry run: the same one card names both.
+    // Not a dry run: the ordinary card first, egress after it is answered.
     const again = asked(await run(r, "look", { out: dataOut }));
     expect(again).toContain("local.runs");
-    expect(again).toContain("default.plugin-egress");
+    expect(again).not.toContain("default.plugin-egress");
     expect(jobsOf(r)).toHaveLength(0);
   });
 
@@ -167,15 +167,17 @@ describe("egress asked whichever rule names the card (round 2, item 1)", () => {
     expect(jobsOf(r)).toHaveLength(1);
   });
 
-  test("egress_card_names_both: the ask carries the egress binding and the decided plugin beside the winning rule", async () => {
+  test("egress_card_apart: the ordinary card carries no egress; the egress card names its rule, layer, plugin, version and reach", async () => {
     const recs: PluginRecords = { of: () => ({ version: "1.0.0", perms: ["net"], unasked: false, grants: "g", egress: ["net:https://a.example"], tick: "e1" }) };
     const decide = (dryRun: boolean) =>
-      Effect.runPromise(commandRules({ layers: () => ({ rules: [...DEFAULT_RULES, local], projects: new Map() }) }, NO_SESSIONS, { plugins: recs })({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: "01P", name: "plugin:@acme/net/fetch", args: {}, ...(dryRun ? { dryRun: true } : {}) }, projects: PROJECTS, projectIds: ["01P"] })) as Promise<{ ask?: { rule: string; reason: string; egress?: unknown; authorization?: unknown } } | undefined>;
-    for (const dryRun of [false, true]) {
-      const out = await decide(dryRun);
-      expect(out?.ask).toMatchObject({ rule: "local.runs", egress: { plugin: "@acme/net", tokens: ["net:https://a.example"], tick: "e1" }, authorization: { plugin: "@acme/net", entry: "fetch" } });
-      expect(out?.ask?.reason).toContain("default.plugin-egress");
-    }
+      Effect.runPromise(commandRules({ layers: () => ({ rules: [...DEFAULT_RULES, local], projects: new Map() }) }, NO_SESSIONS, { plugins: recs })({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: AGENT, payload: { projectId: "01P", name: "plugin:@acme/net/fetch", args: {}, ...(dryRun ? { dryRun: true } : {}) }, projects: PROJECTS, projectIds: ["01P"] })) as Promise<{ ask?: { rule: string; layer: string; rules: string[]; reason: string; egress?: unknown; authorization?: unknown } } | undefined>;
+    const ordinary = (await decide(false))?.ask;
+    expect(ordinary).toMatchObject({ rule: "local.runs", rules: ["local.runs"], authorization: { plugin: "@acme/net", entry: "fetch" } });
+    expect(ordinary).not.toHaveProperty("egress");
+    const egress = (await decide(true))?.ask;
+    expect(egress).toMatchObject({ rule: "default.plugin-egress", layer: "default", rules: ["default.plugin-egress"], egress: { plugin: "@acme/net", version: "1.0.0", tokens: ["net:https://a.example"], tick: "e1" }, authorization: { plugin: "@acme/net", entry: "fetch" } });
+    expect(egress?.reason).toContain("@acme/net@1.0.0");
+    expect(egress?.reason).toContain("net:https://a.example");
   });
 });
 
@@ -248,15 +250,15 @@ describe("library stages (finding 2, round 2: refused for agents)", () => {
     expect(reached).toHaveLength(0);
   });
 
-  test("library_stage_ticked_allowed: a ticked plugin's stage, a local plugin's, a built-in stage and the default list go through", async () => {
+  test("library_stage_ticked_refused (round 4): a ticked plugin's stage is refused too; a local plugin's, a bundled one's, a built-in stage and the default list go through", async () => {
     const { h, reached } = harness({ unasked: true });
-    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [ASR] }))).toBeUndefined();
+    expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [ASR] }))).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageEgress" } });
     expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [SPEECH, LOCAL, BUILTIN] }))).toBeUndefined();
-    // An empty list runs the default stages: the bundled, pre-ticked one.
+    // An empty list runs the default stages: the bundled one.
     expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [] }))).toBeUndefined();
     // A call that sets no stages runs the stages a person set.
     expect(errorOf(await h.call(1, "library.set", { id: "01LIB", paused: false }))).toBeUndefined();
-    expect(reached).toHaveLength(4);
+    expect(reached).toHaveLength(3);
   });
 
   test("library_stage_person_allowed: a person's change enables an egress stage, and an unknown one is the handler's to refuse", async () => {
@@ -266,14 +268,18 @@ describe("library stages (finding 2, round 2: refused for agents)", () => {
     expect(reached).toHaveLength(2);
   });
 
-  test("library_stage_default_list_with_egress_refused: an empty list whose defaults include an unticked net plugin's stage is refused", async () => {
+  test("library_stage_default_list_with_egress_refused: an empty list whose defaults include a non-bundled net plugin's stage is refused; a bundled default never is", async () => {
+    const inner = setAnalyzerSource(() => [row("@acme/asr", "transcribe", { library: true, default: true }), row("@finisher/speech", "transcribe", { library: true, default: true }, true)]);
     recs.set("@finisher/speech", { ...recs.get("@finisher/speech")!, unasked: false });
     try {
-      const { h, reached } = harness();
-      expect(errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [] }))).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageEgress" }, message: expect.stringContaining("@finisher/speech") });
+      const { h, reached } = harness({ unasked: true });
+      const e = errorOf(await h.call(1, "library.set", { id: "01LIB", stages: [] }));
+      expect(e).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageEgress" }, message: expect.stringContaining("@acme/asr") });
+      expect(e?.message).not.toContain("@finisher/speech");
       expect(reached).toHaveLength(0);
     } finally {
       recs.set("@finisher/speech", { ...recs.get("@finisher/speech")!, unasked: true });
+      inner();
     }
   });
 
@@ -320,7 +326,7 @@ describe("authorization drift (finding 3)", () => {
     const r = await rig({ agentsUnasked: true });
     const main = await Effect.runPromise(r.projects.resolveBranch(r.projectId, "main"));
     const rights = r.host.rightsOf({ kind: AGENT.kind, id: AGENT.id, scopes: AGENT.scopes, projects: AGENT.projects }, GRANTS as never, main as never);
-    const decided = { plugin: ID, version: "1.0.0", grants: pluginRecordsFor(r.control).of(ID)!.grants, entry: "look" };
+    const decided = { plugin: ID, version: "1.0.0", grants: pluginRecordsFor(r.control).of(ID)!.grants, entry: "look", basis: { kind: "tick", epoch: r.tables.agentsEpoch(ID) ?? "" } };
     // The first attempt crashes (an interactive job retries at once); the plugin is updated while it runs.
     let updated = false;
     const off = r.engine.onEvent((e) => {
@@ -351,7 +357,7 @@ describe("authorization drift (finding 3)", () => {
 
   test("retry_reuses_pinned_authorization: every attempt is checked against the job's own decision, unchanged", () => {
     const records = (grants: string) => (id: string): PluginRecord | undefined => (id === ID ? { version: "1.0.0", perms: ["net"], unasked: false, grants, egress: ["net:"] } : undefined);
-    const job = { id: "j1", kind: COMMAND_KIND, owner: { kind: "agent", id: AGENT.id }, params: { command: "look" }, host: { egress: { plugin: ID, version: "1.0.0", grants: "g1", entry: "look" } } } as unknown as JobView;
+    const job = { id: "j1", kind: COMMAND_KIND, owner: { kind: "agent", id: AGENT.id }, params: { command: "look" }, host: { egress: { plugin: ID, version: "1.0.0", grants: "g1", entry: "look", basis: { kind: "approval" } } } } as unknown as JobView;
     // Attempt one and two read the same pinned decision: both pass while the plugin is unchanged.
     expect(egressRefusal(job, ID, records("g1"))).toBeUndefined();
     expect(egressRefusal(job, ID, records("g1"))).toBeUndefined();
@@ -471,11 +477,11 @@ describe("remembered lifts bound to the approved egress (finding 5)", () => {
     const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };
     const records = pluginRecordsFor(control);
     // The card the egress ask opened: it shows the plugin's egress, which the remember binds.
-    const card = { id: "A1", sessionId: "S1", kind: "rule", status: "open", subject: { command: "plugin:@acme/net/fetch", rpc: "plugin.command.run", rule: "default.plugin-egress", rules: ["default.plugin-egress"], layer: "default", egress: { plugin: "@acme/net", tokens: records.of("@acme/net")!.egress, tick: records.of("@acme/net")!.tick } }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as unknown as Approval;
+    const card = { id: "A1", sessionId: "S1", kind: "rule", status: "open", subject: { command: "plugin:@acme/net/fetch", rpc: "plugin.command.run", rule: "default.plugin-egress", rules: ["default.plugin-egress"], layer: "default", egress: { plugin: "@acme/net", version: "1.0.0", tokens: records.of("@acme/net")!.egress, tick: records.of("@acme/net")!.tick } }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as unknown as Approval;
     await rememberNow(deps, card, "allow", "projectLocal", PERSON);
     const decide = () => Effect.runPromise(commandRules(layers, { get: () => SESSION }, { plugins: records })({ tag: "plugin.command.run", rule: ruleOf("plugin.command.run"), principal: { ...AGENT, id: "S1" }, payload: { projectId: P, name: "plugin:@acme/net/fetch", args: {} }, projects: PROJECTS, projectIds: [P] })) as Promise<{ ask?: { rule: string } } | undefined>;
     expect((await decide())?.ask).toBeUndefined();
-    // Narrower or equal: still lifted. Another origin: asked again, as Task 2 resets the tick.
+    // Another origin: asked again, as Task 2 resets the tick; exactly the approved egress again: lifted.
     grant(["https://b.example", "https://a.example"]);
     expect((await decide())?.ask?.rule).toBe("default.plugin-egress");
     grant(["https://a.example"]);

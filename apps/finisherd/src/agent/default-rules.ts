@@ -18,8 +18,9 @@
 //   that names a call's card (`command-rules.ts`), and only it is lifted for the plugin host's
 //   commit of a run it authorized (`isDefaultEgress`).
 //   A library's analyzer stages run as the server's (`library/pump.ts` submits their jobs as
-//   `system`), so no ask can be bound to them: an agent's `library.set` that would activate one
-//   whose plugin can send data out is refused instead (`analysis/stage-gate.ts`).
+//   `system`), so no ask can be bound to them: an agent's `library.set` that would turn on or
+//   change one whose non-bundled plugin can send data out is refused instead, ticked or not
+//   (`analysis/stage-gate.ts`). Every path and its one check: `egress-authorization.ts`' header.
 import type { Rule } from "@finisher/contracts";
 
 /** The prefix of every default rule's id, which no role file may use. */

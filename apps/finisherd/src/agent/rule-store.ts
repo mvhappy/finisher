@@ -34,6 +34,7 @@ import { type Rule, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
 import { REMEMBERED_FILE } from "./remembered-file.ts";
 import type { EgressBinding } from "./rules.ts";
+import { egressBindingOf } from "./egress-authorization.ts";
 
 /** A local rule as it is added: the store fills `layer` and keeps the rest. */
 export interface NewLocalRule {
@@ -218,8 +219,7 @@ export class RuleStore {
     const row = this.#s.egressOf.get(layer, projectId, ruleId) as { egressBinding: string } | undefined;
     if (row === undefined) return undefined;
     try {
-      const b = JSON.parse(row.egressBinding) as Partial<EgressBinding>;
-      return typeof b.plugin === "string" && typeof b.tick === "string" && Array.isArray(b.tokens) && b.tokens.every((t) => typeof t === "string") ? { plugin: b.plugin, tokens: b.tokens, tick: b.tick } : undefined;
+      return egressBindingOf(JSON.parse(row.egressBinding));
     } catch {
       return undefined;
     }

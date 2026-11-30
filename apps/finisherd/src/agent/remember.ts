@@ -74,6 +74,7 @@ import { bindingFor, isRootCommand, type RootRegistry } from "./portable-roots.t
 import { exactlyRememberable, REMEMBERED_FILE } from "./remembered-file.ts";
 import type { RuleStore } from "./rule-store.ts";
 import type { EgressBinding } from "./rules.ts";
+import { egressBindingOf } from "./egress-authorization.ts";
 import { PLUGIN_EGRESS_RULE } from "./default-rules.ts";
 import { encodeRemembered as encode, fileFull, isObject, NEW_MODE, notRegular as notRegularFile, parsedRules as parsed, readRulesFile, replaceFile, type RulesFileUse, unreadable as unreadableFile, withoutEntry, withRemembered } from "./rules-file.ts";
 import { hashOf } from "./file-cache.ts";
@@ -212,9 +213,8 @@ function cardEgress(subject: unknown, command: string): EgressBinding | undefine
   if (!isObject(subject)) return undefined;
   const rules = Array.isArray(subject.rules) ? subject.rules : [subject.rule];
   if (!rules.includes(PLUGIN_EGRESS_RULE)) return undefined;
-  const e = subject.egress;
-  if (!isObject(e) || typeof e.plugin !== "string" || typeof e.tick !== "string" || !Array.isArray(e.tokens) || !e.tokens.every((t) => typeof t === "string")) return undefined;
-  return command.startsWith(`plugin:${e.plugin}/`) ? { plugin: e.plugin, tokens: e.tokens as string[], tick: e.tick } : undefined;
+  const e = egressBindingOf(subject.egress);
+  return e !== undefined && command.startsWith(`plugin:${e.plugin}/`) ? e : undefined;
 }
 
 export function remember(d: RememberDeps, a: Approval, decision: ApprovalDecision, scope: RememberScope, by: Principal, looked?: AnswerNow): Remembered {

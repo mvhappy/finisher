@@ -557,11 +557,12 @@ export function cardOf(input: PolicyInput, ask: CardAsk, key: Buffer): Effect.Ef
       const shown = subjectOf({ command: ask.command, tag: input.tag, payload: input.payload, rule: ask.rule, layer: ask.layer, branches });
       const rules = [...new Set([ask.rule, ...(ask.rules ?? [])])].sort();
       const subject: Subject = { ...shown, rules, ...(ask.reason === undefined ? {} : { reason: ask.reason }), ...(ask.egress === undefined ? {} : { egress: ask.egress }) };
-      // The decided plugin (id, version, grants, entry point), the asked rules and the plugin's tick
-      // epoch are hashed too: a card or grant never covers another plugin, an ask without egress
-      // once egress is asked, or another tick state (8J Task 4 review).
-      const extra = { ...(ask.authorization === undefined ? {} : { authorization: ask.authorization }), ...(rules.length > 1 ? { rules } : {}), ...(ask.tick === undefined ? {} : { tick: ask.tick }) };
-      const bound = Object.keys(extra).length === 0 ? {} : { bound: canonicalJson(extra) };
+      // The asked rules and their layer, always (round 4: one rule asking or several, no grant for
+      // one rule set satisfies another), the decided plugin (id, version, grants, entry point; never
+      // its basis) and the plugin's tick epoch are hashed too (8J Task 4 review).
+      const { basis: _basis, ...decided } = ask.authorization ?? {};
+      const extra = { rules, layer: ask.layer, ...(ask.authorization === undefined ? {} : { authorization: decided }), ...(ask.tick === undefined ? {} : { tick: ask.tick }) };
+      const bound = { bound: canonicalJson(extra) };
       return { subject, hash: argsHash(key, { command: ask.command, rpc: input.tag, args: requestArgs(input.tag, input.payload), branches: subject.branches, ...bound }) };
     },
   );

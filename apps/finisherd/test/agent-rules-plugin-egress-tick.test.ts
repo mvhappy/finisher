@@ -1,14 +1,15 @@
 // `default.plugin-egress` and the "agents may call this plugin unasked" tick (8J Task 4 review,
 // round 3, #877). One invariant: the egress ask is satisfied only by the plugin's tick now, or by
 // an approval given for egress and bound to the tick state it was given under.
-// - A card lists every asked rule and the combined reason; only a card that asked egress binds a
-//   remembered allow to the plugin's egress and tick epoch; setting or clearing the tick since
-//   leaves it lifting nothing.
+// - The egress ask has its own card (round 4); only that card binds a remembered allow to the
+//   plugin's version, egress and tick epoch; setting or clearing the tick since leaves it lifting
+//   nothing.
 // - A pending card and a one-time grant are matched by a hash that covers the asked rules and the
 //   tick epoch: neither survives the tick being cleared.
 // - The tick exempts a plugin from `default.plugin-egress` alone; every other `pluginHolds` rule
 //   matches a ticked plugin by its holdings.
-// - The stage gate runs again at the library write, for the principal the chain carried.
+// - The stage gate runs again at the library write, for the principal the chain carried, and
+//   records the agent as the enabler of a stage it may turn on.
 // - A cold analyzer's retry across a version update is `CONFLICT {reason: pluginChanged}`.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +30,7 @@ import { LayeredRules } from "../src/agent/rules.ts";
 import type { PluginRecord, PluginRecords } from "../src/agent/rules-plugin-holds.ts";
 import { AgentStore, type NewSession } from "../src/agent/store.ts";
 import type { AnalyzerRow } from "../src/analysis/choose.ts";
-import { libraryStageGate, stageRefusal } from "../src/analysis/stage-gate.ts";
+import { libraryRefusal, libraryStageGate } from "../src/analysis/stage-gate.ts";
 import { stageNameOf } from "../src/analysis/stage-name.ts";
 import { withChain } from "../src/chain/chain.ts";
 import type { PolicyInput, PolicyRule } from "../src/chain/policy.ts";
@@ -116,15 +117,17 @@ describe("remembered allows and the tick (item 1)", () => {
     expect((await w.decide())?.ask).toMatchObject({ rule: "default.plugin-egress", layer: "default" });
   });
 
-  test("egress_card_lists_every_rule_and_reason: the persisted card names both asked rules and the combined reason; its allow is bound to the tick state", async () => {
+  test("egress_card_apart_bound_to_tick: the ordinary card and the egress card are two (round 4); the egress allow is bound to the tick state", async () => {
     const w = await world(false);
+    const first = await w.card();
+    expect(first.approval.subject).toMatchObject({ rule: "local.fetch", rules: ["local.fetch"] });
+    expect(first.approval.subject).not.toHaveProperty("egress");
+    await w.remember(first.approval);
     const { approval } = await w.card();
-    const subject = approval.subject as { rule: string; rules: string[]; reason: string; egress: { plugin: string; tokens: string[]; tick: string } };
-    expect(subject.rule).toBe("local.fetch");
-    expect(subject.rules).toEqual(["default.plugin-egress", "local.fetch"]);
-    expect(subject.reason).toContain("rule local.fetch (local layer)");
-    expect(subject.reason).toContain("rule default.plugin-egress (default layer) asks too");
-    expect(subject.egress).toMatchObject({ plugin: NET, tokens: ["net:https://a.example"], tick: expect.any(String) });
+    const subject = approval.subject as { rule: string; layer: string; rules: string[]; reason: string; egress: { plugin: string; tokens: string[]; tick: string } };
+    expect(subject).toMatchObject({ rule: "default.plugin-egress", layer: "default", rules: ["default.plugin-egress"] });
+    expect(subject.reason).toContain("rule default.plugin-egress (default layer)");
+    expect(subject.egress).toMatchObject({ plugin: NET, version: "1.0.0", tokens: ["net:https://a.example"], tick: expect.any(String) });
     await w.remember(approval);
     expect((await w.decide())?.ask).toBeUndefined();
     // Ticked and cleared again: the approval was given under another tick state, so egress asks again.
@@ -136,16 +139,18 @@ describe("remembered allows and the tick (item 1)", () => {
 });
 
 describe("pending cards and one-time grants (item 2)", () => {
-  test("pending_card_not_reused_across_tick: a card opened while ticked is not the card of the same call once egress is asked", async () => {
-    const w = await world(true);
+  test("pending_card_not_reused_across_tick: the egress card opened under one tick state is not the card of the same call under another", async () => {
+    const w = await world(false);
+    await Effect.runPromise(w.approvals.answer((await w.card()).approval.id, "allow", PERSON));
     const first = await w.card();
-    expect(first.reused).toBe(false);
+    expect(first.approval.subject).toMatchObject({ rules: ["default.plugin-egress"] });
     expect((await w.card()).reused).toBe(true);
+    w.tick(true);
     w.tick(false);
     const second = await w.card();
     expect(second.reused).toBe(false);
     expect(second.approval.id).not.toBe(first.approval.id);
-    expect(second.approval.subject).toMatchObject({ rules: ["default.plugin-egress", "local.fetch"] });
+    expect(second.approval.subject).toMatchObject({ rules: ["default.plugin-egress"] });
   });
 
   test("grant_not_spent_across_tick: an allow given while ticked lets nothing through once the tick is cleared", async () => {
@@ -153,7 +158,7 @@ describe("pending cards and one-time grants (item 2)", () => {
     const { approval } = await w.card();
     await Effect.runPromise(w.approvals.answer(approval.id, "allow", PERSON));
     w.tick(false);
-    expect((await w.decide())?.ask).toMatchObject({ rule: "local.fetch", rules: ["local.fetch", "default.plugin-egress"] });
+    expect((await w.decide())?.ask).toMatchObject({ rule: "default.plugin-egress", rules: ["default.plugin-egress"] });
     expect(w.agents.approval(approval.id)).not.toHaveProperty("consumedAt", expect.any(Number));
   });
 });
@@ -186,17 +191,17 @@ describe("the stage gate at the write (item 3)", () => {
   const rows: AnalyzerRow[] = [{ id: "@acme/asr:transcribe", plugin: { id: "@acme/asr", version: "1.0.0", source: "registry", bundled: false }, grants: [], contribution: { id: "transcribe", artifact: "transcript", appliesTo: { languages: ["en"] }, stage: { library: true } } as unknown as AnalyzerContribution, models: [] }];
   const AGENT: Principal = { kind: "agent", id: "01H0000000000000000000000H", scopes: ["library.read", "library.scan"], projects: "*", branches: "*", human: false };
 
-  test("stage_gate_rechecked_at_write: the tick cleared between the chain's gate and the write is HUMAN_ONLY, and the library's stages are unchanged", { timeout: 90_000 }, async () => {
+  test("stage_gate_rechecked_at_write: a plugin that gains net between the chain's gate and the write is HUMAN_ONLY, and the library's stages are unchanged", { timeout: 90_000 }, async () => {
     const root = join(liveRoots(), "raw");
     tree(root, { "": ["a.png"] });
     const rig = await liveRig();
     const { library } = await addLibrary(rig.svc, { root }, { kind: "console", id: "console" });
-    let record: PluginRecord = { version: "1.0.0", perms: ["net"], unasked: true, grants: "g", egress: ["net:"], tick: "e1" };
+    let record: PluginRecord = { version: "1.0.0", perms: ["project:read"], unasked: false, grants: "g", egress: [], tick: "e1" };
     const deps = { records: { of: () => record }, registered: () => undefined, analyzers: () => rows };
-    rig.svc.stageGate = (principal, stages) => stageRefusal(deps, principal, stages);
-    // A policy after the gate clears the tick: the gate has passed, the write has not run.
-    let clear = false;
-    const after: PolicyRule = () => Effect.sync(() => (clear ? void (record = { ...record, unasked: false, tick: "e2" }) : undefined));
+    rig.svc.stageGate = (principal, patch, current) => libraryRefusal(deps, principal, patch, current);
+    // A policy after the gate: the plugin gains net (an update a person accepted); the gate has passed, the write has not run.
+    let widen = false;
+    const after: PolicyRule = () => Effect.sync(() => (widen ? void (record = { ...record, perms: ["net"], egress: ["net:"], tick: "e2" }) : undefined));
     const connections = new Connections("socket", () => "/sd/run/fin.sock");
     connections.attach(1, { close() {}, closeAfterReply() {}, terminate() {} });
     connections.get(1)!.principal = AGENT;
@@ -207,14 +212,14 @@ describe("the stage gate at the write (item 3)", () => {
       return Exit.isFailure(e) ? (Exit.findErrorOption(e) as { value: FinError }).value : undefined;
     };
     const before = rig.svc.registry.get(library.id)!.stages;
-    clear = true;
+    widen = true;
     expect(await set([ASR])).toMatchObject({ code: "HUMAN_ONLY", details: { reason: "stageEgress" } });
     expect(rig.svc.registry.get(library.id)!.stages).toEqual(before);
-    // Ticked through the write: the list is written.
-    clear = false;
-    record = { ...record, unasked: true, tick: "e3" };
+    // A plugin holding neither through the write: the list is written, the agent its enabler.
+    widen = false;
+    record = { ...record, perms: ["project:read"], egress: [], tick: "e3" };
     expect(await set([ASR])).toBeUndefined();
-    expect(rig.svc.registry.get(library.id)!.stages).toEqual([ASR]);
+    expect(rig.svc.registry.get(library.id)!).toMatchObject({ stages: [ASR], stageEnablers: { [ASR]: `agent:${AGENT.id}` } });
   });
 });
 
