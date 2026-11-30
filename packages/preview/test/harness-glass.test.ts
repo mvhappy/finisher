@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { analyseGlass, type AudioBuf, clockMapping, glassTerms, lightOnsets, parseCapture, soundOnsets, type VideoSample } from "../harness/glass.ts";
+import { analyseGlass, type AudioBuf, clockMapping, glassTerms, lightOnsets, parseCapture, runSteps, soundOnsets, type VideoSample } from "../harness/glass.ts";
 import { judge } from "../harness/budgets.ts";
 import { analyseRunDir, buildKey, clockAgreement, framesSkipped, glassRows, type PageRecord, runFolder, staleBuild } from "../harness/glass-run.ts";
 import { beepPlane, flashBeep } from "../harness/flash-beep.ts";
@@ -352,6 +352,57 @@ describe("the glass rows", () => {
     expect(row.value).toBe(0.005);
     expect(row.note).toBe("7 of 1400 rAFs");
     expect(glassRows(a, page(0, 0, 0.2), 0).find((x) => x.name === "glassRafsBusyFraction")!.value).toBeNull();
+  });
+
+  it("run_steps_are_the_per_run_medians_range_largest_signed_step_and_first_to_last", () => {
+    // #810's Chromium session: S − H −12.8 ms in runs 0–2, −7.4 in 3–4, −2.1 in 5.
+    const xs = [-12.8, -12.8, -12.8, -7.4, -7.4, -2.1].flatMap((v, run) => [{ run, value: v - 0.1 }, { run, value: v }, { run, value: v + 0.1 }]);
+    const r = runSteps([...xs, { run: 9, value: Number.NaN }]);
+    expect(r.perRun.map((x) => x.run)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(r.perRun[3]).toEqual({ run: 3, n: 3, p50: -7.4 });
+    expect(r.rangeMs).toBeCloseTo(10.7, 9);
+    expect(r.maxStepMs).toBeCloseTo(5.4, 9);
+    expect(r.firstToLastMs).toBeCloseTo(10.7, 9);
+    // A step down is signed; one run has no steps.
+    expect(runSteps([{ run: 0, value: 3 }, { run: 1, value: 1 }, { run: 2, value: 1.5 }]).maxStepMs).toBe(-2);
+    const one = runSteps([{ run: 0, value: 3 }]);
+    expect(one.perRun).toHaveLength(1);
+    expect(Number.isNaN(one.maxStepMs) && Number.isNaN(one.rangeMs)).toBe(true);
+  });
+
+  it("sound_vs_heard_is_stepped_by_run_and_the_audio_rows_read_each_runs_record", () => {
+    const run = (k: number, shMs: number) => ({ fromMs: k * 10_000, toMs: k * 10_000 + 8_000, shMs });
+    const runs = [run(0, -12.8), run(1, -12.8), run(2, -7.47)];
+    const light: number[] = [];
+    const sound: number[] = [];
+    const beeps: Array<{ run: number; heardMs: number }> = [];
+    runs.forEach((r, k) => {
+      for (let i = 0; i < 6; i++) {
+        const l = r.fromMs + 500 + i * 1000;
+        light.push(l);
+        sound.push(l + 10);
+        beeps.push({ run: k, heardMs: l + 10 - r.shMs });
+      }
+    });
+    const a = analyseGlass({ light, sound, runs, constantMs: 0 });
+    const t = glassTerms(a.events, [], beeps, { panelMs: 13.33, refreshMs: 1000 / 60 });
+    expect(t.soundVsHeardSteps.perRun.map((x) => x.n)).toEqual([4, 4, 4]);
+    expect(t.soundVsHeardSteps.maxStepMs).toBeCloseTo(5.33, 9);
+    const audio = (out: number, off: number) => ({ outputLatencyMs: out, baseLatencyMs: 5.33, timestampOffsetMs: off, pairs: 900 });
+    const pr: PageRecord = { ...page(0, 0, 0.2), runs: [audio(12, 1000), audio(12.5, 1000.2), audio(12, 1003)].map((x) => ({ fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, audio: x })) };
+    const rows = glassRows(a, pr, 0, undefined, t);
+    const row = (n: string) => rows.find((x) => x.name === n)!;
+    expect(row("glassSoundVsHeardMaxStepMs").value).toBe(5.33);
+    expect(row("glassSoundVsHeardRunRangeMs").value).toBe(5.33);
+    expect(row("glassSoundVsHeardRunRangeMs").note).toContain("3 runs");
+    expect(row("glassOutputLatencyMs").value).toBe(12);
+    expect(row("glassOutputLatencyMs").note).toBe("median of 3 runs, range 0.5 ms; baseLatency 5.33 ms");
+    expect(row("glassTimestampOffsetMaxStepMs").value).toBe(2.8);
+    // Not gated: a big step is recorded, never a failure.
+    expect(judge(rows, true).failures).toEqual([]);
+    // Older folders (no per-run audio, no terms) give null rows.
+    const old = glassRows(a, page(0, 0, 0.2), 0);
+    for (const n of ["glassSoundVsHeardMaxStepMs", "glassSoundVsHeardRunRangeMs", "glassOutputLatencyMs", "glassTimestampOffsetMaxStepMs"]) expect(old.find((x) => x.name === n)!.value, n).toBeNull();
   });
 
   it("drift_is_what_lies_beyond_both_mappings_uncertainty", () => {

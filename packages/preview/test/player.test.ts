@@ -1,7 +1,7 @@
 // 6F Task 16: the player core (`player.ts`): providers, remount, fallback, the support check,
 // and the render worker's seam (`render-worker.ts`) over a real `MessageChannel`.
 import { MessageChannel } from "node:worker_threads";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { type AudioOut, type CoreOptions, createPlayer, type PlayerCore, type ProviderMake, type VideoPlaybackLike } from "../src/player.ts";
 import { mount } from "../src/mount.ts";
 import { pageClock } from "../src/clock/page-clock.ts";
@@ -9,6 +9,7 @@ import { missingApis, PREVIEW_APIS } from "../src/notices.ts";
 import type { DrawRequest, Drawn, FrameProvider, ProviderContext } from "../src/provider.ts";
 import { RenderWorkerClient, serveRenderWorker } from "../src/render-worker.ts";
 import { displayConstantsFor } from "../src/clock/display-constants.ts";
+import { Scheduler } from "../src/clock/scheduler.ts";
 import type { SessionEvent } from "../src/session/snapshot.ts";
 import { finErr } from "./support/fake-rpc.ts";
 
@@ -490,6 +491,24 @@ describe("engine playback", () => {
     expect(p.report().state).toBe("ended");
     expect(audio.stops).toBe(1);
     await p.close();
+  });
+
+  it("the_audio_sides_re_anchor_reaches_the_scheduler_until_close", async () => {
+    // #810: a resume of the context or an output-device change re-anchors the audio clock.
+    const audio = fakeAudio();
+    const subs = new Set<() => void>();
+    const out: AudioOut = { ...audio, onReanchor: (g) => (subs.add(g), () => void subs.delete(g)) };
+    const reanchor = vi.spyOn(Scheduler.prototype, "reanchor");
+    try {
+      const { p } = await core({ engine: [factory("compositor").make], serverFrames: factory("serverFrames").make, audio: out });
+      expect(subs.size).toBe(1);
+      for (const g of subs) g();
+      expect(reanchor).toHaveBeenCalledTimes(1);
+      await p.close();
+      expect(subs.size).toBe(0);
+    } finally {
+      reanchor.mockRestore();
+    }
   });
 });
 
