@@ -30,7 +30,8 @@ impl Console {
         let stream = Stream::connect(name).unwrap();
         #[cfg(unix)]
         stream
-            .set_recv_timeout(Some(Duration::from_secs(30)))
+            // A hang guard, not a timing bound: a slow CI runner's purge or seed can pass 30 s (#228).
+            .set_recv_timeout(Some(Duration::from_secs(120)))
             .unwrap();
         let mut io = BufReader::new(stream);
         let principal = super::auth::prove(&mut io, &server.sd, &server.socket, "console");
@@ -51,7 +52,10 @@ impl Console {
         loop {
             let mut line = String::new();
             assert!(
-                self.io.read_line(&mut line).unwrap() > 0,
+                self.io
+                    .read_line(&mut line)
+                    .unwrap_or_else(|e| panic!("{tag}: no answer from the server: {e}"))
+                    > 0,
                 "server closed the connection"
             );
             let f: Value = serde_json::from_str(&line).unwrap();

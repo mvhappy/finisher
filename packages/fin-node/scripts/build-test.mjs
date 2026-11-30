@@ -12,14 +12,14 @@
 //
 // The addon step runs the cargo build `napi build` runs (same args and env, so cargo's
 // fingerprints match and either path reuses the other's build) and copies the library only when
-// its size or mtime changed (addon-copy.mjs): napi's own copy hashes the unchanged 66 MB addon for
+// its stat changed (addon-copy.mjs: size, mtime, inode, ctime): napi's own copy hashes the unchanged 66 MB addon for
 // 6.5-15 s each run. A host napi names differently, or a CARGO_BUILD_TARGET, keeps `napi build`.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addonNames, cargoBuild, hostTriple, needsCopy, stampOf, sweepTemps, tempPath } from "./addon-copy.mjs";
+import { addonNames, cargoBuild, hostTriple, needsCopy, publish, stampIfCurrent, stampOf, sweepTemps } from "./addon-copy.mjs";
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const env = process.env.CI ? process.env : { ...process.env, CARGO_BUILD_INCREMENTAL: "true" };
@@ -58,18 +58,6 @@ function statOrNull(path) {
   }
 }
 
-// Copy then rename, each through a name unique to this process: a running test never sees a
-// half-written addon, and two builds at once never write the same temp file.
-function replace(src, dest) {
-  const tmp = tempPath(dest);
-  try {
-    copyFileSync(src, tmp);
-    renameSync(tmp, dest);
-  } finally {
-    rmSync(tmp, { force: true });
-  }
-}
-
 function addon() {
   const rustc = env.CARGO_BUILD_TARGET ? null : spawnSync("rustc", ["-vV"], { cwd: pkg, env, encoding: "utf8" });
   const triple = rustc && rustc.status === 0 ? hostTriple(rustc.stdout) : null;
@@ -81,13 +69,18 @@ function addon() {
   const src = join(target, triple, "release", names.lib);
   const dest = join(outDir, names.out);
   mkdirSync(outDir, { recursive: true });
-  sweepTemps(outDir, ["fin-node"]);
+  sweepTemps(outDir, [names.out, ".fin-node.stamp"]);
   const srcStat = statSync(src);
   if (!needsCopy(readStamp(), src, srcStat, statOrNull(dest))) return;
-  replace(src, dest);
-  const stampTmp = tempPath(stampPath);
-  writeFileSync(stampTmp, `${JSON.stringify(stampOf(src, srcStat, statSync(dest)))}\n`);
-  renameSync(stampTmp, stampPath);
+  let destStat;
+  try {
+    destStat = publish(src, dest);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+  // null, or replaced since: another run replaced this copy; no stamp, so the next run copies again.
+  if (destStat) stampIfCurrent(stampPath, stampOf(src, srcStat, destStat), dest, destStat);
 }
 
 addon();

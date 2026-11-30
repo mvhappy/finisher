@@ -154,11 +154,9 @@ fn text_with_pinned_font_only() {
 fn external_images_are_never_loaded() {
     // Defence in depth behind the sanitiser: the conversion resolves `data:` PNG/JPEG/WebP
     // only, and refuses anything else as `SVG_UNSAFE` (it is what `media.svgCheck` runs).
-    let dir = std::env::temp_dir();
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="{}" width="8" height="8"/></svg>"#,
-        dir.join("anything.png").display()
-    );
+    // A fixed path, not `std::env::temp_dir()`: that panics on wasm32-wasip1, and the href is
+    // refused before anything is opened, so the file need not exist.
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="/tmp/anything.png" width="8" height="8"/></svg>"#;
     let e = svg::load(svg.as_bytes(), &Bytes::default(), &[]).unwrap_err();
     assert_eq!(e.code, "SVG_UNSAFE", "{e:?}");
     assert!(

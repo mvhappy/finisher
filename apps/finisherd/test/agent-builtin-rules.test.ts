@@ -37,6 +37,12 @@ import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { fixedGateway } from "../src/secrets/gateway.ts";
 import { makeRuntime, META, PEOPLE } from "./support/runtime-doubles.ts";
 import { virtualFs } from "./support/virtual-fs.ts";
+import { holdFolderClock } from "./support/folder-clock.ts";
+
+// The rule folders' clock stands still in each test (#983, `holdFolderClock`): a decision on the
+// workspace's real paths never fails closed as late because a folder's resolution missed its
+// 100 ms wait under load.
+holdFolderClock();
 
 const KEY = Buffer.alloc(32, 3);
 const PERSON: Principal = { kind: "console", id: "owner", scopes: [], projects: "*", branches: "*", human: true };

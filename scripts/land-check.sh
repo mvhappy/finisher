@@ -2,7 +2,8 @@
 # The merge queue's check (land-runner runs it in its clone at the merged commit, as
 # `bash -e -o pipefail scripts/land-check.sh`): the gates, the golden-schema check, and the cargo,
 # wasm and vitest tests of what the range touches and its dependents (scripts/land-plan.mjs says
-# which and why). It never commits, checks out or edits tracked files.
+# which and why). It never commits, checks out or edits tracked files; under land-runner or the
+# presubmit (LAND_HEAD set) it resets a broken submodule to its pin (scripts/land-submodules.sh).
 #
 # Inputs (exported by land-runner): LAND_BASE (the target before), LAND_HEAD (the merged commit,
 # HEAD), LAND_CHANGED_FILES (a file listing `git diff --name-only base head`), LAND_FAILURES_OUT
@@ -13,8 +14,10 @@
 # (default sp4c-edit-breadth), LAND_HEAD to HEAD, the changed files to that diff:
 #   LAND_CHECK_PLAN=1 bash scripts/land-check.sh               # print the plan and exit
 #   LAND_BASE=<rev> bash scripts/land-check.sh                 # run it
-# Settings: LAND_CARGO_TARGET_DIR (default ~/.cache/fin-targets/land-check-<hash of this checkout's
-# path>: kept between landings, so builds are incremental, and never shared with another checkout),
+# Settings: LAND_CARGO_TARGET_DIR (default <root>/land-check-<hash of this checkout's path>: kept
+# between landings, so builds are incremental, and never shared with another checkout; the root is
+# the host's LAND_PRESUBMIT_TARGET_ROOT, from presubmit.env too, else ~/.cache/fin-targets:
+# scripts/land-target-root.sh),
 # LAND_TARGET_MAX_GB (default 60: above it the incremental caches go, then the whole target dir),
 # LAND_CACHE_DIR (default ~/.cache/fin-land: the warmed font cache, one per font catalog, unused
 # ones pruned after 30 days, and the wasm-bindgen CLI of the locked version), LAND_MIN_FREE_GB
@@ -73,6 +76,9 @@ preflight() {
 }
 if [ -z "${LAND_CHECK_STEPS:-}" ] || [ "${LAND_CHECK_PREFLIGHT:-0}" = 1 ]; then preflight; fi
 
+# A caller that names the merged commit (land-runner, land-presubmit-check) runs the check in a tree
+# of its own: the submodule step may reset what is wrong there, never in a checkout by hand.
+submodule_repair=${LAND_HEAD:+ --repair}
 LAND_HEAD=${LAND_HEAD:-$(git rev-parse HEAD)}
 if [ -z "${LAND_BASE:-}" ]; then
   # The newest merge base with any remote's copy of the target (remotes can lag behind each other).
@@ -85,7 +91,9 @@ fi
 export LAND_BASE LAND_HEAD
 cache=${LAND_CACHE_DIR:-$HOME/.cache/fin-land}
 checkout_key=$(pwd -P | git hash-object --stdin | cut -c1-12)
-export CARGO_TARGET_DIR=${LAND_CARGO_TARGET_DIR:-$HOME/.cache/fin-targets/land-check-$checkout_key}
+# shellcheck source=scripts/land-target-root.sh
+. scripts/land-target-root.sh
+export CARGO_TARGET_DIR=${LAND_CARGO_TARGET_DIR:-$(land_target_root)/land-check-$checkout_key}
 # As CI's Linux job (.github/workflows/ci.yml matrix): GPU tests on lavapipe, failing rather than skipping.
 export FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_PLATFORM_CODECS=0
 # As GitHub Actions: CI=true (vitest's fresh-bins setup then builds nothing: the rust build step
@@ -161,11 +169,20 @@ land_wasm_bindgen() {
 
 # --------------------------------------------------------------------------------------- run ---
 results=$(mktemp -d)
+group_logs=() # the running group's step logs, until it prints them
 # vitest's JSON report (the failed files its rerun runs); flaky tests of every rerun, in order.
 export LAND_VITEST_JSON="$results/vitest-report.json"
 t0=$(date +%s)
 finish() {
-  local rc=$? f
+  local rc=$? f unfinished=""
+  # A step that started and wrote no summary line was killed (it, its group or the check): never a pass.
+  for f in "$results"/*.name; do
+    [ -f "$f" ] && [ ! -f "${f%.name}.line" ] && unfinished+="$(cat "$f")"$'\n'
+  done
+  if [ -n "$unfinished" ] && [ "$rc" = 0 ]; then rc=1; fi
+  # A group cut short (the check was killed while it ran) never printed its steps' logs: print them.
+  # ${a[@]+"${a[@]}"}: an empty array is unbound under set -u before bash 4.4 (macOS's /bin/bash 3.2).
+  for f in ${group_logs[@]+"${group_logs[@]}"}; do echo; echo "=== land-check: cut short, the log so far:"; cat "$f" 2>/dev/null; done
   # What still failed, for land-runner's blame (before the closing lines, which are its mailed tail).
   if [ -n "${LAND_FAILURES_OUT:-}" ]; then
     node scripts/land-blame.mjs failures "$results" --rc "$rc" --vitest-report "$LAND_VITEST_JSON" --out "$LAND_FAILURES_OUT" ||
@@ -173,7 +190,11 @@ finish() {
   fi
   echo
   echo "land-check summary ($(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$LAND_HEAD")):"
-  for f in "$results"/*.line; do [ -f "$f" ] && echo "  $(cat "$f")"; done
+  for f in "$results"/*.name; do
+    [ -f "$f" ] || continue
+    if [ -f "${f%.name}.line" ]; then echo "  $(cat "${f%.name}.line")"
+    else printf '  %-22s FAILED: killed before it finished\n' "$(cat "$f")"; fi
+  done
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
   # The closing blocks: the tests that failed (of the steps that failed), then the flaky ones. With
@@ -187,8 +208,8 @@ finish() {
     [ "$(cat "$results/$id.rc" 2>/dev/null || echo 1)" = 0 ] || cat "$f" >> "$failed_list"
   done
   [ ! -s "$results/flaky" ] || flaky_n=$(grep -c . "$results/flaky" || true)
-  # Each .line file is one summary line (written without a newline): count the files.
-  set -- "$results"/*.line
+  # Each started step is one summary line: count the files.
+  set -- "$results"/*.name
   [ -e "$1" ] || set --
   budget=$(( 60 - $# - 3 ))
   fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
@@ -207,8 +228,16 @@ finish() {
     if [ "$flaky_n" -gt "$fcap" ]; then echo "  … and $((flaky_n - fcap)) more: see the FLAKY blocks in the log"; fi
   fi
   rm -rf "$results"
+  exit "$rc"
 }
 trap finish EXIT
+# A signal (land-runner's timeout or restart, a watchdog) fails the check. Untrapped, bash still runs
+# the EXIT trap on SIGTERM but with $? = 0, so a killed check printed "passed" over a summary missing
+# the killed steps. A step's subshell resets these traps: the signal ends it as before.
+for sig in HUP INT TERM; do
+  # shellcheck disable=SC2064 # each trap names its own signal
+  trap "echo; echo 'land-check: killed by SIG$sig' >&2; exit $((128 + $(kill -l "$sig")))" "$sig"
+done
 
 n=0
 # Runs one step and records its line in the summary; returns its exit status.
@@ -252,8 +281,10 @@ group() { # name<TAB>command lines
     } > "$results/group-$i.log" 2>&1 &
     pids+=($!)
   done <<< "$1"
+  group_logs=(${logs[@]+"${logs[@]}"})
   for i in "${!pids[@]}"; do wait "${pids[$i]}" || rc=1; done
   for i in "${!logs[@]}"; do cat "${logs[$i]}"; done
+  group_logs=()
   echo "--- land-check: the group took $(fmt $(( $(date +%s) - start )))"
   return "$rc"
 }
@@ -281,7 +312,8 @@ disk() {
 }
 if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   step "disk" disk
-  step "submodules" "git submodule update --init --recommend-shallow --jobs 4"
+  # Each submodule at its pin with a clean tree, repaired where it is not (scripts/land-submodules.sh).
+  step "submodules" "bash scripts/land-submodules.sh$submodule_repair"
   step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
 fi
 # A list of failed binaries an earlier landing left (or a `run` that died before writing its own)

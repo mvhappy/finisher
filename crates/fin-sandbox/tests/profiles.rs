@@ -320,6 +320,7 @@ fn cold() -> WorkerInput {
         tmp: abs("data/jobs/j1/tmp"),
         caches: vec![abs("data/cache/fonts")],
         devices: vec![],
+        gpu_caches: vec![],
         server_data: abs("data"),
         scope: WorkerScope::Cold {
             job_dir: abs("data/jobs/j1"),
@@ -406,6 +407,7 @@ fn worker_net_none_processes_one() {
     };
     let p = worker(&WorkerInput {
         devices: vec![render.clone()],
+        gpu_caches: vec![],
         ..cold()
     })
     .unwrap();

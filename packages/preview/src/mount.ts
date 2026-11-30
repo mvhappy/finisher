@@ -136,7 +136,7 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
     await client.canvas(o.canvas.transferControlToOffscreen());
     const names = await client.providers();
     const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
-    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, ...pictureContext(project()) };
+    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, ...pictureContext(project()), ...(o.gpuTiming === true ? { gpuTiming: true } : {}) };
     const engine = engineOrder(names, o.providers).map((n) => () => client.provider(n, ctx));
     audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets: assets() }) });
     const el = (video = videoBeside(o.canvas));
@@ -144,6 +144,8 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
     let add: ((n: FinErrorLike) => void) | undefined;
     const notice = (n: FinErrorLike): void => add?.(n);
     client.onNotice = notice;
+    let redraw: (() => void) | undefined;
+    client.onChanged = () => redraw?.();
     audio.onNotice = notice;
     const out = audio;
     return await createPlayer({
@@ -155,6 +157,7 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
       serverFrames: () => client.provider("serverFrames", ctx),
       video: () => new VideoPlayback({ video: el, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
       connect: (a) => (add = a),
+      invalidate: (f) => (redraw = f),
       onClose: () => {
         client.close();
         worker.terminate();

@@ -6,12 +6,15 @@
 //   server.projectRoots [absolute paths]   (default [<home>/Finisher]; Task 11 reads them)
 //   server.origins      [origins]          (5A)
 //   server.loopback     {port?}            (a fixed loopback port, read at start)
+//   server.ingest       {reserveBytes?, reservePercent?, idleHours?, maxAgeDays?, chunkBytes?}
+//                       (remote ingest: the free-disk headroom, the expiry of an abandoned upload
+//                        and the chunk size; every field optional, `INGEST_DEFAULTS`; a device cannot write it)
 // `FIN_LISTEN=<host:port>` runs the remote listener whatever the file says (Docker), with
 // `FIN_TLS_CERT` and `FIN_TLS_KEY` naming certificate files (else self-signed).
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { SettingsPath } from "@finisher/contracts";
+import { INGEST_DEFAULTS, type IngestSettings, IngestSettingsSchema, type SettingsPath } from "@finisher/contracts";
 import { Schema } from "effect";
 import { settingsPath } from "../config.ts";
 import { finError } from "../errors.ts";
@@ -50,6 +53,8 @@ export interface ServerSettings {
   readonly remote?: RemoteSettings;
   readonly projectRoots: ReadonlyArray<string>;
   readonly loopbackPort?: number;
+  /** `server.ingest` over its defaults: every field set. */
+  readonly ingest: Required<IngestSettings>;
   /** Sections ignored because they do not fit their schema (`server.status` warns with the code). */
   readonly invalid: ReadonlyArray<{ readonly key: SettingsPath; readonly code: string }>;
 }
@@ -114,6 +119,8 @@ export function checkSetting(path: SettingsPath, value: unknown): unknown {
       if (l.port !== undefined && (!Number.isInteger(l.port) || l.port < 1 || l.port > 65535)) throw invalidValue(path, "port is 1–65535");
       return l;
     }
+    case "server.ingest":
+      return decode(IngestSettingsSchema);
   }
 }
 
@@ -143,10 +150,12 @@ export function readServerSettings(serverData: string): ServerSettings {
   const roots = read<ReadonlyArray<string>>("server.projectRoots", "projectRoots");
   const loopback = read<{ port?: number }>("server.loopback", "loopback");
   read<ReadonlyArray<string>>("server.origins", "origins");
+  const ingest = read<IngestSettings>("server.ingest", "ingest");
   return {
     ...(remote === undefined ? {} : { remote }),
     projectRoots: roots ?? defaultProjectRoots(),
     ...(loopback?.port === undefined ? {} : { loopbackPort: loopback.port }),
+    ingest: { ...INGEST_DEFAULTS, ...ingest },
     invalid,
   };
 }

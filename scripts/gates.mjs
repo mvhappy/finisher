@@ -41,6 +41,8 @@ export const steps = [
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
+  // The plugin handbook's page is the one `export_handbook` renders from HOST_FEATURES (fc §2.4 gate 4). Serial: it runs cargo.
+  ["node", ["scripts/check-handbook.mjs"]],
   // Registry indexes and mirrors (#230): `scripts/registries/*.mjs` regenerated into a temp copy.
   ro("scripts/check-registries.mjs"),
   ["node", ["scripts/check-typecheck.mjs"], { alone: true }],

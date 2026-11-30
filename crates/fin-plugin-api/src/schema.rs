@@ -3,10 +3,12 @@
 
 use schemars::SchemaGenerator;
 
-use crate::contribution::ContributionKind;
+use crate::contribution::{ContributionKind, Stability};
+use crate::customise;
 use crate::licence::LicenceClass;
 use crate::manifest::{
-    AnalyzerContribution, CommandContribution, HookContribution, Manifest, ModelFile,
+    AnalyzerContribution, CommandContribution, FileCommandContribution, FileDirection,
+    HookContribution, Manifest, ModelFile, UiContributions, UiOverlays, UiSurfaces,
 };
 use crate::permission::{Permission, PermissionDiff};
 use crate::protocol::{self, calls, calls_analysis};
@@ -89,4 +91,33 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::ModelEvent>();
     g.subschema_for::<crate::ModelChoiceEvent>();
     g.subschema_for::<crate::ModelInfo>();
+    // 8L Task 1: file commands.
+    g.subschema_for::<FileCommandContribution>();
+    g.subschema_for::<FileDirection>();
+    // 8L Task 2: the `plugin.file` v1 params and answer.
+    g.subschema_for::<protocol::FileInput>();
+    g.subschema_for::<protocol::FileSnapshot>();
+    g.subschema_for::<protocol::FileRun>();
+    g.subschema_for::<protocol::FileTx>();
+    g.subschema_for::<protocol::FileOutput>();
+    g.subschema_for::<protocol::FileReceipt>();
+    g.subschema_for::<protocol::FileResult>();
+    // 8I Task 1: the kernel key table and the alias kinds (the table's rows ride in the export's
+    // root `x-customise`, fin-store's `export_schema`).
+    g.subschema_for::<customise::CustomiseExport>();
+    g.subschema_for::<customise::KernelKey>();
+    g.subschema_for::<customise::KeyValueType>();
+    g.subschema_for::<customise::KeyDefault>();
+    g.subschema_for::<customise::KeyParam>();
+    g.subschema_for::<customise::PrecedenceClass>();
+    g.subschema_for::<customise::AliasKind>();
+    g.subschema_for::<customise::AliasKindRow>();
+    g.subschema_for::<customise::CapabilityPattern>();
+    g.subschema_for::<customise::Modality>();
+    // 8K Task 1: the stability marks and `contributes.ui` by surface (not yet in `Contributes`'
+    // schema, which lists the kinds this host consumes).
+    g.subschema_for::<Stability>();
+    g.subschema_for::<UiContributions>();
+    g.subschema_for::<UiSurfaces>();
+    g.subschema_for::<UiOverlays>();
 }

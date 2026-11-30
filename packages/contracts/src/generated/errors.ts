@@ -34,6 +34,23 @@ export type ExportCaptionItem = string | ExportSkipRow;
  */
 export type Rational = string;
 /**
+ * A customisation layer (owner answer 3): the value order `kernel < bundled < plugin < server <
+ * user < folder < project < local`, with `managed` as the ceiling; `folder` is reserved (in the
+ * order, never read). The spec body's `workspace` is `server`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseLayer".
+ */
+export type CustomiseLayer =
+  "kernel" | "bundled" | "plugin" | "server" | "user" | "folder" | "project" | "local" | "managed";
+/**
+ * Who holds a locked key: only the `managed` ceiling does.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseLockedBy".
+ */
+export type CustomiseLockedBy = "managed";
+/**
  * One of `FONT_UNPINNED.items`: a caption id (the status warning) or a refusing skip (an
  * export's render failure).
  *
@@ -42,12 +59,39 @@ export type Rational = string;
  */
 export type FontUnpinnedItem = string | SkipOfFrame;
 /**
+ * Why `INGEST_PLACE_REFUSED`: `symlink` (`sources` or an ancestor is a link, junction or
+ * reparse point), `notAFolder` (`sources` is a file), `outsideRoot` (the project folder is
+ * outside the device's roots), `rootMoved` (its identity changed since begin), `name` (the
+ * name sanitises to nothing, or both content names are held by other bytes).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestPlaceReason".
+ */
+export type IngestPlaceReason = "symlink" | "notAFolder" | "outsideRoot" | "rootMoved" | "name";
+/**
+ * Which limit `INGEST_QUOTA` hit: `file`, `device` and `server` are byte caps (none are set by
+ * default, owner decision 3: headroom only); `disk` is the free-space headroom of the staging
+ * or the destination volume.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestQuotaReason".
+ */
+export type IngestQuotaReason = "file" | "device" | "server" | "disk";
+/**
  * The kinds of entity a patch upserts or removes, in the order a patch lists them.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "PatchKind".
  */
 export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item";
+/**
+ * Why `NAME_UNQUALIFIED` has no `name`: a command that needs a definition was given none and
+ * no default resolves (fc §2.5).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NameUnqualifiedReason".
+ */
+export type NameUnqualifiedReason = "noDefault";
 /**
  * `dropped`: a spelling of a command that lives on is gone; `retiredEarly`: a name or live
  * alias turned retired without a higher major version (0.x: minor); `revived`: a retired
@@ -60,6 +104,15 @@ export type PatchKind = "asset" | "bin" | "style" | "timeline" | "track" | "item
  * via the `definition` "NameChangeReason".
  */
 export type NameChangeReason = "dropped" | "retiredEarly" | "revived" | "noAlias" | "removedEarly" | "notRemoved";
+/**
+ * Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project, in the
+ * order they are checked: the server's switch, `managed`, the active profile's lists,
+ * `finisher.customise.json`, the person's own `plugin.project.set`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginNotEnabledBy".
+ */
+export type PluginNotEnabledBy = "server" | "managed" | "profile" | "projectFile" | "person";
 /**
  * Why `SANDBOX_NETWORK_UNFILTERED` was raised.
  *
@@ -182,6 +235,10 @@ export interface ErrorDetails {
     [k: string]: unknown;
   };
   CURSOR_INVALID: CursorInvalid;
+  CUSTOMISE_EDITED: CustomiseEdited;
+  CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknown;
+  CUSTOMISE_LOCKED: CustomiseLocked;
+  CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettable;
   DB_CORRUPT: DbCorrupt;
   DB_ERROR: DbError;
   DB_IN_USE: DbInUse;
@@ -253,11 +310,14 @@ export interface ErrorDetails {
   FILE_CLOUD_ONLY: {
     [k: string]: unknown;
   };
+  FILE_INPUT_TOO_LARGE: FileInputTooLarge;
   FILE_NOT_FOUND: FileNotFound;
   FILE_NOT_LISTED: {
     [k: string]: unknown;
   };
+  FILE_OUTPUT_INVALID: FileOutputInvalid;
   FILE_TOO_LARGE: FileTooLarge;
+  FILE_TYPE_REFUSED: FileTypeRefused;
   FONTS_DAMAGED: FontsDamaged;
   FONT_CATALOG_INVALID: FontCatalogInvalid;
   FONT_FETCH_FAILED: FontFetchFailed;
@@ -294,6 +354,16 @@ export interface ErrorDetails {
   INCOMPLETE_FILES: {
     [k: string]: unknown;
   };
+  INGEST_BUSY: IngestBusy;
+  INGEST_CHUNK_HASH: IngestChunkHash;
+  INGEST_EXPIRED: IngestExpired;
+  INGEST_HASH_MISMATCH: IngestHashMismatch;
+  INGEST_NOT_FOUND: IngestNotFound;
+  INGEST_OFFSET: IngestOffset;
+  INGEST_PAUSED: IngestPaused;
+  INGEST_PLACE_REFUSED: IngestPlaceRefused;
+  INGEST_QUOTA: IngestQuota;
+  INGEST_TOO_MANY: IngestTooMany;
   INSERT_INSIDE_CLIP: InsertInsideClip;
   INTERNAL: {
     [k: string]: unknown;
@@ -404,6 +474,7 @@ export interface ErrorDetails {
   };
   NAME_COLLISION: NameCollision;
   NAME_TAKEN: NameTaken;
+  NAME_UNQUALIFIED: NameUnqualified;
   NEIGHBOURS_GONE: {
     [k: string]: unknown;
   };
@@ -472,6 +543,7 @@ export interface ErrorDetails {
   PLUGIN_HOST_TOO_OLD: PluginHostTooOld;
   PLUGIN_MANIFEST_INVALID: PluginManifestInvalid;
   PLUGIN_NODE_VERSION: PluginNodeVersion;
+  PLUGIN_NOT_ENABLED_FOR_PROJECT: PluginNotEnabledForProject;
   PLUGIN_NOT_FOUND: PluginNotFound;
   PLUGIN_NOT_INSTALLED: PluginNotInstalled;
   PLUGIN_OUTPUT_INVALID: {
@@ -497,6 +569,8 @@ export interface ErrorDetails {
   PREVIEW_UNSUPPORTED: PreviewUnsupported;
   PRICING_UNKNOWN: PricingUnknown;
   PRIVATE_FILE_UNSAFE: PrivateFileUnsafe;
+  PROFILE_CHANGED: ProfileChanged;
+  PROFILE_UNKNOWN: ProfileUnknown;
   PROJECT_COPY: ProjectCopy;
   PROJECT_DB_MISMATCH: ProjectDbMismatch;
   PROJECT_DB_MISSING: ProjectDbMissing;
@@ -513,6 +587,7 @@ export interface ErrorDetails {
   PROTOCOL_ERROR: ProtocolError;
   PROTOCOL_MISMATCH: ProtocolMismatch;
   PROVIDER_ACCOUNT_CHANGED: ProviderAccountChanged;
+  PROVIDER_AMBIGUOUS: ProviderAmbiguous;
   PROVIDER_AUTH: ProviderAuth;
   PROVIDER_EXITED: ProviderExited;
   PROVIDER_OVERLOADED: ProviderOverloaded;
@@ -2306,6 +2381,48 @@ export interface CursorInvalid {
   at?: string | null;
 }
 /**
+ * `CUSTOMISE_EDITED` (a status warning, fc §4.2): guarded `keys` of `layer` (or its `@local`
+ * agent-facing definitions) changed other than through `customise.set`; it clears when a person
+ * acknowledges it (`customise.ack`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseEdited".
+ */
+export interface CustomiseEdited {
+  keys: string[];
+  layer: CustomiseLayer;
+}
+/**
+ * `CUSTOMISE_KEY_UNKNOWN` (fc §4.3): `customise.set` named a `key` the kernel key table does not
+ * hold (on read, a newer server's key is listed `ignored` instead).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseKeyUnknown".
+ */
+export interface CustomiseKeyUnknown {
+  key: string;
+}
+/**
+ * `CUSTOMISE_LOCKED` (fc §4.3): `managed` fixes `key`, so no layer below it may set it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseLocked".
+ */
+export interface CustomiseLocked {
+  by: CustomiseLockedBy;
+  key: string;
+}
+/**
+ * `CUSTOMISE_NOT_PROJECT_SETTABLE` (fc §4.3): `key` is not `projectSettable`, so neither the
+ * `project` nor the `local` layer may set it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "CustomiseNotProjectSettable".
+ */
+export interface CustomiseNotProjectSettable {
+  key: string;
+}
+/**
  * `DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -2876,6 +2993,18 @@ export interface FileChanged {
   reason?: string | null;
 }
 /**
+ * `FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileInputTooLarge".
+ */
+export interface FileInputTooLarge {
+  /**
+   * The limit, in bytes.
+   */
+  max: number;
+}
+/**
  * `FILE_NOT_FOUND`: a library file that is gone (`reason`: `gone`, a binding's why, `unmapped` with the worker's `fix`), with its `library`; the catalog's `fp` or `dir` (`null` when the request named none).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -2894,6 +3023,28 @@ export interface FileNotFound {
   reason?: string | null;
 }
 /**
+ * `FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses
+ * after the plugin exited; nothing of the export is placed.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileOutputInvalid".
+ */
+export interface FileOutputInvalid {
+  /**
+   * The output's name as the plugin declared it (a plain name, never a server path), or
+   * `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
+   * (reason `name`): such a name is never echoed.
+   */
+  file: string;
+  /**
+   * Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`
+   * type has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a
+   * regular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16
+   * files), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).
+   */
+  reason: string;
+}
+/**
  * `FILE_TOO_LARGE`: the file at `path` passes its `limit` (bytes); `size`, its size when known.
  * `fin-probe`'s read is linked by the workers, so the job relays' `job`, `asset` and `fix` too.
  *
@@ -2907,6 +3058,19 @@ export interface FileTooLarge {
   limit: number;
   path: string;
   size?: number | null;
+}
+/**
+ * `FILE_TYPE_REFUSED` (8L Decision 4): an import's or a publish's input whose extension maps to
+ * none of the command's `accepts` (the host's media-type table, `fin-plugin-api::media_types`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileTypeRefused".
+ */
+export interface FileTypeRefused {
+  /**
+   * The command's `accepts`, as declared.
+   */
+  accepts: string[];
 }
 /**
  * `FONTS_DAMAGED`: the error that made the cache or catalog unusable, whole.
@@ -3412,6 +3576,100 @@ export interface IdemKeyReused {
  */
 export interface IdentityMismatch {
   reason: string;
+}
+/**
+ * `INGEST_BUSY`: another request for the session is still running (one at a time per session).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestBusy".
+ */
+export interface IngestBusy {
+  session: string;
+}
+/**
+ * `INGEST_CHUNK_HASH`: the chunk at `offset` did not hash to its `Ingest-Chunk-Hash`; nothing advanced.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestChunkHash".
+ */
+export interface IngestChunkHash {
+  offset: number;
+}
+/**
+ * `INGEST_EXPIRED`: the session the caller named, ended by its idle or absolute expiry.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestExpired".
+ */
+export interface IngestExpired {
+  session: string;
+}
+/**
+ * `INGEST_HASH_MISMATCH`: the declared `blake3:` hash and the one the staged bytes have; the
+ * session fails and its staging is deleted.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestHashMismatch".
+ */
+export interface IngestHashMismatch {
+  actual: string;
+  expected: string;
+}
+/**
+ * `INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestNotFound".
+ */
+export interface IngestNotFound {
+  session: string;
+}
+/**
+ * `INGEST_OFFSET`: the offset the session is at (`expected`); the client resumes from it.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestOffset".
+ */
+export interface IngestOffset {
+  expected: number;
+}
+/**
+ * `INGEST_PAUSED`: the session's project is closed here; reopen it and the upload goes on.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestPaused".
+ */
+export interface IngestPaused {
+  projectId: string;
+}
+/**
+ * `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestPlaceRefused".
+ */
+export interface IngestPlaceRefused {
+  reason: IngestPlaceReason;
+}
+/**
+ * `INGEST_QUOTA`: the `limit` (bytes) and what the session `needed`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestQuota".
+ */
+export interface IngestQuota {
+  limit: number;
+  needed: number;
+  reason: IngestQuotaReason;
+}
+/**
+ * `INGEST_TOO_MANY`: open sessions at the `limit` (per device or per server).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "IngestTooMany".
+ */
+export interface IngestTooMany {
+  limit: number;
 }
 /**
  * `INSERT_INSIDE_CLIP` (`ops::util::ripple`): a ripple insert at a time inside an item
@@ -4637,7 +4895,8 @@ export interface FetchTarget {
 /**
  * `MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s
  * `maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,
- * `captionRaster`, `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,
+ * `captionRaster`, `captionInput` (the render worker's caption input caps: `what`, `value`, `max`,
+ * one caption's `item`), `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,
  * `memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under
  * the in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's
  * `fingerprint` and `size`); a worker probe or export check that ran out of memory names its
@@ -4928,6 +5187,23 @@ export interface NameTaken {
   name: string;
   seq?: number | null;
   txId?: string | null;
+}
+/**
+ * `NAME_UNQUALIFIED` (fc §4.4, §9): the short `name` of alias kind `kind` has no alias and no
+ * `@local`, trusted-project, kernel or bundled definition; `candidates` are installed plugins'
+ * qualified ids (the `fix` spells them). Without a `name`, `reason: noDefault`: nothing was
+ * named and no default resolves, for instance `fin render` with `@finisher/formats` disabled.
+ * The fields are flat optionals, as the plan types them: the resolver (Task 6) sends one of the
+ * two shapes, and the catalogue does not refuse a mix of them.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "NameUnqualified".
+ */
+export interface NameUnqualified {
+  candidates?: string[] | null;
+  kind: string;
+  name?: string | null;
+  reason?: NameUnqualifiedReason | null;
 }
 /**
  * `NESTED_CYCLE`: a timeline nesting itself or nesting more than `maxDepth` deep (the root
@@ -5856,19 +6132,31 @@ export interface PluginManifestInvalid {
    * An analyzer's artifact kind.
    */
   kind?: string | null;
+  /**
+   * `previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).
+   */
+  kinds?: string[] | null;
   license?: string | null;
   max?: number | null;
+  /**
+   * A file command's media type that is not in the host's table (`mediaType`) or is listed
+   * twice (`duplicateMediaType`).
+   */
+  mediaType?: string | null;
   model?: string | null;
   /**
-   * A template, alias or command name.
+   * A template, alias, command or file command name.
    */
   name?: string | null;
   /**
-   * `hostApiTooLow`: the host API the features need and the lowest one the range admits.
+   * `hostApiTooLow`: the host API the features need (the lowest one the range admits is
+   * `admits`); a file command's `permissionMissing`: the permission its direction needs
+   * (`project:write`, `project:read` or `net`).
    */
   needs?: string | null;
   /**
-   * The pointer of the name an alias collides with.
+   * The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)
+   * collides with.
    */
   owner?: string | null;
   /**
@@ -5903,6 +6191,19 @@ export interface PluginNodeVersion {
   plugin?: string | null;
   problems?: ManifestProblem[] | null;
   wanted: string;
+}
+/**
+ * `PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content
+ * of `plugin` in project `projectId`, where `by` does not enable it (the first term, in the
+ * order of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "PluginNotEnabledForProject".
+ */
+export interface PluginNotEnabledForProject {
+  by: PluginNotEnabledBy;
+  plugin: string;
+  projectId: string;
 }
 /**
  * `PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`
@@ -6152,6 +6453,26 @@ export interface PrivateFileUnsafe {
   problems: string[];
 }
 /**
+ * `PROFILE_CHANGED` (a status warning, fc §4.7): the active profile `id` that `layer` switched on
+ * no longer matches its pin, so it stopped applying until the person switches it on again.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProfileChanged".
+ */
+export interface ProfileChanged {
+  id: string;
+  layer: CustomiseLayer;
+}
+/**
+ * `PROFILE_UNKNOWN` (fc §4.7): no installed pack or `@local` pack defines the profile `id`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProfileUnknown".
+ */
+export interface ProfileUnknown {
+  id: string;
+}
+/**
  * `PROJECT_COPY`: the folder at `path` is a copy of project `projectId`, whose `original`
  * this server uses.
  *
@@ -6368,6 +6689,17 @@ export interface ProviderAccountChanged {
   cause?: string | null;
   harness?: string | null;
   reason?: string | null;
+}
+/**
+ * `PROVIDER_AMBIGUOUS` (fc §4.5): several plugins provide `capability`, no layer sets
+ * `defaults.provider.<capability>` and no bundled one decides; `candidates` are their ids.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "ProviderAmbiguous".
+ */
+export interface ProviderAmbiguous {
+  candidates: string[];
+  capability: string;
 }
 /**
  * `PROVIDER_AUTH`: a CLI (`harness`) not signed in or refused (`reason`: `signedOut`,
@@ -9433,6 +9765,28 @@ export const CursorInvalidSchema = Schema.Struct({
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const cursorInvalidMatches: Same<typeof CursorInvalidSchema.Type, CursorInvalid> = true;
+export const CustomiseLayerSchema = Schema.Literals(["kernel", "bundled", "plugin", "server", "user", "folder", "project", "local", "managed"]);
+export const customiseLayerMatches: Same<typeof CustomiseLayerSchema.Type, CustomiseLayer> = true;
+export const CustomiseEditedSchema = Schema.Struct({
+  keys: Schema.mutable(Schema.Array(Schema.String)),
+  layer: CustomiseLayerSchema,
+});
+export const customiseEditedMatches: Same<typeof CustomiseEditedSchema.Type, CustomiseEdited> = true;
+export const CustomiseKeyUnknownSchema = Schema.Struct({
+  key: Schema.String,
+});
+export const customiseKeyUnknownMatches: Same<typeof CustomiseKeyUnknownSchema.Type, CustomiseKeyUnknown> = true;
+export const CustomiseLockedBySchema = Schema.Literal("managed");
+export const customiseLockedByMatches: Same<typeof CustomiseLockedBySchema.Type, CustomiseLockedBy> = true;
+export const CustomiseLockedSchema = Schema.Struct({
+  by: CustomiseLockedBySchema,
+  key: Schema.String,
+});
+export const customiseLockedMatches: Same<typeof CustomiseLockedSchema.Type, CustomiseLocked> = true;
+export const CustomiseNotProjectSettableSchema = Schema.Struct({
+  key: Schema.String,
+});
+export const customiseNotProjectSettableMatches: Same<typeof CustomiseNotProjectSettableSchema.Type, CustomiseNotProjectSettable> = true;
 export const DbCorruptSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9788,6 +10142,10 @@ export const FileChangedSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileChangedMatches: Same<typeof FileChangedSchema.Type, FileChanged> = true;
+export const FileInputTooLargeSchema = Schema.Struct({
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const fileInputTooLargeMatches: Same<typeof FileInputTooLargeSchema.Type, FileInputTooLarge> = true;
 export const FileNotFoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9798,6 +10156,11 @@ export const FileNotFoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileNotFoundMatches: Same<typeof FileNotFoundSchema.Type, FileNotFound> = true;
+export const FileOutputInvalidSchema = Schema.Struct({
+  file: Schema.String,
+  reason: Schema.String,
+});
+export const fileOutputInvalidMatches: Same<typeof FileOutputInvalidSchema.Type, FileOutputInvalid> = true;
 export const FileTooLargeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9807,6 +10170,10 @@ export const FileTooLargeSchema = Schema.Struct({
   size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const fileTooLargeMatches: Same<typeof FileTooLargeSchema.Type, FileTooLarge> = true;
+export const FileTypeRefusedSchema = Schema.Struct({
+  accepts: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const fileTypeRefusedMatches: Same<typeof FileTypeRefusedSchema.Type, FileTypeRefused> = true;
 export const FontCatalogInvalidSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   family: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -10084,6 +10451,53 @@ export const IdentityMismatchSchema = Schema.Struct({
   reason: Schema.String,
 });
 export const identityMismatchMatches: Same<typeof IdentityMismatchSchema.Type, IdentityMismatch> = true;
+export const IngestBusySchema = Schema.Struct({
+  session: Schema.String,
+});
+export const ingestBusyMatches: Same<typeof IngestBusySchema.Type, IngestBusy> = true;
+export const IngestChunkHashSchema = Schema.Struct({
+  offset: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const ingestChunkHashMatches: Same<typeof IngestChunkHashSchema.Type, IngestChunkHash> = true;
+export const IngestExpiredSchema = Schema.Struct({
+  session: Schema.String,
+});
+export const ingestExpiredMatches: Same<typeof IngestExpiredSchema.Type, IngestExpired> = true;
+export const IngestHashMismatchSchema = Schema.Struct({
+  actual: Schema.String,
+  expected: Schema.String,
+});
+export const ingestHashMismatchMatches: Same<typeof IngestHashMismatchSchema.Type, IngestHashMismatch> = true;
+export const IngestNotFoundSchema = Schema.Struct({
+  session: Schema.String,
+});
+export const ingestNotFoundMatches: Same<typeof IngestNotFoundSchema.Type, IngestNotFound> = true;
+export const IngestOffsetSchema = Schema.Struct({
+  expected: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const ingestOffsetMatches: Same<typeof IngestOffsetSchema.Type, IngestOffset> = true;
+export const IngestPausedSchema = Schema.Struct({
+  projectId: Schema.String,
+});
+export const ingestPausedMatches: Same<typeof IngestPausedSchema.Type, IngestPaused> = true;
+export const IngestPlaceReasonSchema = Schema.Literals(["symlink", "notAFolder", "outsideRoot", "rootMoved", "name"]);
+export const ingestPlaceReasonMatches: Same<typeof IngestPlaceReasonSchema.Type, IngestPlaceReason> = true;
+export const IngestPlaceRefusedSchema = Schema.Struct({
+  reason: IngestPlaceReasonSchema,
+});
+export const ingestPlaceRefusedMatches: Same<typeof IngestPlaceRefusedSchema.Type, IngestPlaceRefused> = true;
+export const IngestQuotaReasonSchema = Schema.Literals(["file", "device", "server", "disk"]);
+export const ingestQuotaReasonMatches: Same<typeof IngestQuotaReasonSchema.Type, IngestQuotaReason> = true;
+export const IngestQuotaSchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  needed: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  reason: IngestQuotaReasonSchema,
+});
+export const ingestQuotaMatches: Same<typeof IngestQuotaSchema.Type, IngestQuota> = true;
+export const IngestTooManySchema = Schema.Struct({
+  limit: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const ingestTooManyMatches: Same<typeof IngestTooManySchema.Type, IngestTooMany> = true;
 export const InsertInsideClipSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: RationalSchema,
@@ -10941,6 +11355,15 @@ export const NameTakenSchema = Schema.Struct({
   txId: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const nameTakenMatches: Same<typeof NameTakenSchema.Type, NameTaken> = true;
+export const NameUnqualifiedReasonSchema = Schema.Literal("noDefault");
+export const nameUnqualifiedReasonMatches: Same<typeof NameUnqualifiedReasonSchema.Type, NameUnqualifiedReason> = true;
+export const NameUnqualifiedSchema = Schema.Struct({
+  candidates: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  kind: Schema.String,
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  reason: Schema.optionalKey(Schema.NullOr(NameUnqualifiedReasonSchema)),
+});
+export const nameUnqualifiedMatches: Same<typeof NameUnqualifiedSchema.Type, NameUnqualified> = true;
 export const NestedCycleSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -11430,8 +11853,10 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kinds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  mediaType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   needs: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11455,6 +11880,14 @@ export const PluginNodeVersionSchema = Schema.Struct({
   wanted: Schema.String,
 });
 export const pluginNodeVersionMatches: Same<typeof PluginNodeVersionSchema.Type, PluginNodeVersion> = true;
+export const PluginNotEnabledBySchema = Schema.Literals(["server", "managed", "profile", "projectFile", "person"]);
+export const pluginNotEnabledByMatches: Same<typeof PluginNotEnabledBySchema.Type, PluginNotEnabledBy> = true;
+export const PluginNotEnabledForProjectSchema = Schema.Struct({
+  by: PluginNotEnabledBySchema,
+  plugin: Schema.String,
+  projectId: Schema.String,
+});
+export const pluginNotEnabledForProjectMatches: Same<typeof PluginNotEnabledForProjectSchema.Type, PluginNotEnabledForProject> = true;
 export const PluginNotFoundSchema = Schema.Struct({
   available: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11578,6 +12011,15 @@ export const PrivateFileUnsafeSchema = Schema.Struct({
   problems: Schema.mutable(Schema.Array(Schema.String)),
 });
 export const privateFileUnsafeMatches: Same<typeof PrivateFileUnsafeSchema.Type, PrivateFileUnsafe> = true;
+export const ProfileChangedSchema = Schema.Struct({
+  id: Schema.String,
+  layer: CustomiseLayerSchema,
+});
+export const profileChangedMatches: Same<typeof ProfileChangedSchema.Type, ProfileChanged> = true;
+export const ProfileUnknownSchema = Schema.Struct({
+  id: Schema.String,
+});
+export const profileUnknownMatches: Same<typeof ProfileUnknownSchema.Type, ProfileUnknown> = true;
 export const ProjectCopySchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11706,6 +12148,11 @@ export const ProviderAccountChangedSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const providerAccountChangedMatches: Same<typeof ProviderAccountChangedSchema.Type, ProviderAccountChanged> = true;
+export const ProviderAmbiguousSchema = Schema.Struct({
+  candidates: Schema.mutable(Schema.Array(Schema.String)),
+  capability: Schema.String,
+});
+export const providerAmbiguousMatches: Same<typeof ProviderAmbiguousSchema.Type, ProviderAmbiguous> = true;
 export const ProviderAuthSchema = Schema.Struct({
   authMethod: Schema.optionalKey(Schema.NullOr(Schema.String)),
   codexErrorInfo: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12997,6 +13444,10 @@ export const ERROR_DETAILS_SCHEMA = {
   CREDENTIAL_LIMIT: CredentialLimitSchema,
   CREDENTIAL_REVOKED: CredentialRevokedSchema,
   CURSOR_INVALID: CursorInvalidSchema,
+  CUSTOMISE_EDITED: CustomiseEditedSchema,
+  CUSTOMISE_KEY_UNKNOWN: CustomiseKeyUnknownSchema,
+  CUSTOMISE_LOCKED: CustomiseLockedSchema,
+  CUSTOMISE_NOT_PROJECT_SETTABLE: CustomiseNotProjectSettableSchema,
   DB_CORRUPT: DbCorruptSchema,
   DB_ERROR: DbErrorSchema,
   DB_IN_USE: DbInUseSchema,
@@ -13023,8 +13474,11 @@ export const ERROR_DETAILS_SCHEMA = {
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
   FILE_CHANGED: FileChangedSchema,
+  FILE_INPUT_TOO_LARGE: FileInputTooLargeSchema,
   FILE_NOT_FOUND: FileNotFoundSchema,
+  FILE_OUTPUT_INVALID: FileOutputInvalidSchema,
   FILE_TOO_LARGE: FileTooLargeSchema,
+  FILE_TYPE_REFUSED: FileTypeRefusedSchema,
   FONTS_DAMAGED: FontsDamagedSchema,
   FONT_CATALOG_INVALID: FontCatalogInvalidSchema,
   FONT_FETCH_FAILED: FontFetchFailedSchema,
@@ -13049,6 +13503,16 @@ export const ERROR_DETAILS_SCHEMA = {
   HUMAN_ONLY: HumanOnlySchema,
   IDEM_KEY_REUSED: IdemKeyReusedSchema,
   IDENTITY_MISMATCH: IdentityMismatchSchema,
+  INGEST_BUSY: IngestBusySchema,
+  INGEST_CHUNK_HASH: IngestChunkHashSchema,
+  INGEST_EXPIRED: IngestExpiredSchema,
+  INGEST_HASH_MISMATCH: IngestHashMismatchSchema,
+  INGEST_NOT_FOUND: IngestNotFoundSchema,
+  INGEST_OFFSET: IngestOffsetSchema,
+  INGEST_PAUSED: IngestPausedSchema,
+  INGEST_PLACE_REFUSED: IngestPlaceRefusedSchema,
+  INGEST_QUOTA: IngestQuotaSchema,
+  INGEST_TOO_MANY: IngestTooManySchema,
   INSERT_INSIDE_CLIP: InsertInsideClipSchema,
   INVALID_ARGS: InvalidArgsSchema,
   INVALID_ARGUMENT: InvalidArgumentSchema,
@@ -13120,6 +13584,7 @@ export const ERROR_DETAILS_SCHEMA = {
   MOVE_INTO_ITSELF: MoveIntoItselfSchema,
   NAME_COLLISION: NameCollisionSchema,
   NAME_TAKEN: NameTakenSchema,
+  NAME_UNQUALIFIED: NameUnqualifiedSchema,
   NESTED_CYCLE: NestedCycleSchema,
   NESTED_TOO_LARGE: NestedTooLargeSchema,
   NEWER_FORMAT: NewerFormatSchema,
@@ -13161,6 +13626,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PLUGIN_HOST_TOO_OLD: PluginHostTooOldSchema,
   PLUGIN_MANIFEST_INVALID: PluginManifestInvalidSchema,
   PLUGIN_NODE_VERSION: PluginNodeVersionSchema,
+  PLUGIN_NOT_ENABLED_FOR_PROJECT: PluginNotEnabledForProjectSchema,
   PLUGIN_NOT_FOUND: PluginNotFoundSchema,
   PLUGIN_NOT_INSTALLED: PluginNotInstalledSchema,
   PLUGIN_PLATFORM: PluginPlatformSchema,
@@ -13174,6 +13640,8 @@ export const ERROR_DETAILS_SCHEMA = {
   PREVIEW_UNSUPPORTED: PreviewUnsupportedSchema,
   PRICING_UNKNOWN: PricingUnknownSchema,
   PRIVATE_FILE_UNSAFE: PrivateFileUnsafeSchema,
+  PROFILE_CHANGED: ProfileChangedSchema,
+  PROFILE_UNKNOWN: ProfileUnknownSchema,
   PROJECT_COPY: ProjectCopySchema,
   PROJECT_DB_MISMATCH: ProjectDbMismatchSchema,
   PROJECT_DB_MISSING: ProjectDbMissingSchema,
@@ -13187,6 +13655,7 @@ export const ERROR_DETAILS_SCHEMA = {
   PROTOCOL_ERROR: ProtocolErrorSchema,
   PROTOCOL_MISMATCH: ProtocolMismatchSchema,
   PROVIDER_ACCOUNT_CHANGED: ProviderAccountChangedSchema,
+  PROVIDER_AMBIGUOUS: ProviderAmbiguousSchema,
   PROVIDER_AUTH: ProviderAuthSchema,
   PROVIDER_EXITED: ProviderExitedSchema,
   PROVIDER_OVERLOADED: ProviderOverloadedSchema,
