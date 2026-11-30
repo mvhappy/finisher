@@ -305,7 +305,8 @@ function onlyTools(tools) {
   }
   return dir;
 }
-const BASH = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
+// At load, so it must not throw where there is no `sh` (Windows, whose tests skip: SKIP).
+const BASH = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout?.trim() ?? "bash";
 const broken = (path, env = {}) => {
   const s = setup();
   return spawnSync(BASH, ["-e", "-o", "pipefail", "scripts/land-check.sh"], { cwd: s.root, encoding: "utf8", env: { HOME: process.env.HOME, PATH: path, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", ...env } });

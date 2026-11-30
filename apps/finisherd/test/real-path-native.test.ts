@@ -51,13 +51,17 @@ describe("one spelling: the native real path", () => {
   });
 
   test("cli_tmp_base_is_the_native_spelling (an agent's TMPDIR must hold no 8.3 name)", () => {
-    const before = process.env.TMPDIR;
-    process.env.TMPDIR = alias;
+    // `tmpdir()` reads TMPDIR on POSIX and TEMP/TMP on Windows: point all three at the alias.
+    const names = ["TMPDIR", "TEMP", "TMP"] as const;
+    const before = names.map((n) => process.env[n]);
+    for (const n of names) process.env[n] = alias;
     try {
       expect(cliTmpBase("win32", {})).toBe(real);
     } finally {
-      if (before === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = before;
+      names.forEach((n, i) => {
+        if (before[i] === undefined) delete process.env[n];
+        else process.env[n] = before[i];
+      });
     }
   });
 
