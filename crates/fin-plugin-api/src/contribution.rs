@@ -76,10 +76,16 @@ pub enum ContributionKind {
     Slots,
     FileCommands,
     Embedders,
+    /// A plugin's own settings (first-class §3.12, 8I).
+    Settings,
+    /// Switchable fragments of customisation (§4.7, 8I).
+    Profiles,
+    /// Values and aliases proposed for a person's `user` layer (§3.5, 8I).
+    Suggestions,
 }
 
 impl ContributionKind {
-    pub const ALL: [ContributionKind; 36] = [
+    pub const ALL: [ContributionKind; 39] = [
         ContributionKind::FontCatalogs,
         ContributionKind::CaptionStyles,
         ContributionKind::Commands,
@@ -116,6 +122,9 @@ impl ContributionKind {
         ContributionKind::Slots,
         ContributionKind::FileCommands,
         ContributionKind::Embedders,
+        ContributionKind::Settings,
+        ContributionKind::Profiles,
+        ContributionKind::Suggestions,
     ];
 
     /// The key in `contributes`; a UI kind's is `ui.<surface>`, its key in `contributes.ui`.
@@ -157,6 +166,9 @@ impl ContributionKind {
             ContributionKind::Slots => "slots",
             ContributionKind::FileCommands => "fileCommands",
             ContributionKind::Embedders => "embedders",
+            ContributionKind::Settings => "settings",
+            ContributionKind::Profiles => "profiles",
+            ContributionKind::Suggestions => "suggestions",
         }
     }
 
@@ -175,6 +187,29 @@ impl ContributionKind {
                 | ContributionKind::Rubrics
         )
     }
+
+    /// Content that changes what a person's switch or a policy does (first-class §4.7 rule 1):
+    /// an update that adds or changes it is a widening and never automatic, as for
+    /// [`Self::agent_facing`] content. `workflows` (§3.9) joins by key until 8L types it
+    /// ([`behaviour_changing_key`]).
+    pub fn behaviour_changing(self) -> bool {
+        matches!(
+            self,
+            ContributionKind::Profiles
+                | ContributionKind::Suggestions
+                | ContributionKind::UiKeymaps
+                | ContributionKind::QaProfiles
+        )
+    }
+}
+
+/// The `contributes` key of not-yet-typed behaviour-changing content (§3.9).
+const WORKFLOWS_KEY: &str = "workflows";
+
+/// Whether the `contributes` key `key` is behaviour-changing content: a kind that
+/// [`ContributionKind::behaviour_changing`] says is, or `workflows` by name.
+pub fn behaviour_changing_key(key: &str) -> bool {
+    key == WORKFLOWS_KEY || ContributionKind::from_key(key).is_some_and(|k| k.behaviour_changing())
 }
 
 /// The kinds a host announcing `features` consumes: those whose `kind:` id it has, in

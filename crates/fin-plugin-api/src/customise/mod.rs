@@ -1,6 +1,7 @@
 //! The customisation model's closed vocabulary (first-class spec §4.3, 8I plan Task 1): the
 //! kernel key table ([`keys`]) and the names it uses ([`names`]: key names, alias kinds and
-//! their flags, capabilities, `ref` values). Pure data and shape checks; the layers and the
+//! their flags, capabilities, `ref` values) and the layer documents and project file ([`doc`],
+//! Task 2). Pure data and shape checks; the layers and the
 //! resolvers that read them are finisherd's (`src/customise/`).
 //!
 //! The table reaches TypeScript and the docs through the schema export: fin-store's
@@ -8,12 +9,14 @@
 //! `scripts/registries/customise-keys.mjs` writes `packages/contracts/src/generated/
 //! customise-keys.ts` and `docs/reference/customise-keys.md` from it (`pnpm regen`).
 
+pub mod doc;
 pub mod keys;
 pub mod names;
 
 use schemars::JsonSchema;
 use serde::Serialize;
 
+pub use doc::{ActiveProfiles, CustomiseDoc, ProjectCustomise, ProjectPlugins};
 pub use keys::{
     KERNEL_KEYS, KernelKey, KeyDefault, KeyParam, KeyValueType, PrecedenceClass, check_alias,
     check_value, kernel_key, key_capability,

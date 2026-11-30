@@ -2,7 +2,8 @@
 //! each a flat JSON object of message key → ICU message. `locales` includes `en`, and every
 //! key the manifest references (a model's `purpose`, a caption style's `title`, a command's
 //! `title` and its argument `description`s, an analyzer's params' and artifact schema's
-//! `description`s) is in the `en` catalogue.
+//! `description`s, a setting's `title` and `description`, a profile's and a suggestion's
+//! `title`) is in the `en` catalogue.
 
 use std::collections::BTreeMap;
 
@@ -44,6 +45,20 @@ fn referenced_keys(m: &Manifest) -> Vec<(String, String)> {
         for (at, key) in c.args.descriptions() {
             v.push((format!("{base}/args{at}"), key));
         }
+    }
+    let c = &m.contributes;
+    for (i, s) in c.settings.iter().flatten().enumerate() {
+        v.push((format!("/contributes/settings/{i}/title"), s.title.clone()));
+        v.push((
+            format!("/contributes/settings/{i}/description"),
+            s.description.clone(),
+        ));
+    }
+    for (i, p) in c.profiles.iter().flatten().enumerate() {
+        v.push((format!("/contributes/profiles/{i}/title"), p.title.clone()));
+    }
+    for (i, s) in c.suggestions.iter().flatten().enumerate() {
+        v.push((format!("/contributes/suggestions/{i}/title"), s.title.clone()));
     }
     for (i, a) in m.contributes.analyzers.iter().enumerate() {
         for (at, key) in a.params.descriptions() {

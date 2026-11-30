@@ -102,4 +102,11 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<customise::AliasKindRow>();
     g.subschema_for::<customise::CapabilityPattern>();
     g.subschema_for::<customise::Modality>();
+    // 8I Task 2: the customisation contributions, the layer document and the project file. The
+    // contributions are not in `Manifest`'s schema until a host consumes them (Tasks 12–14).
+    g.subschema_for::<crate::manifest::SettingContribution>();
+    g.subschema_for::<crate::manifest::ProfileContribution>();
+    g.subschema_for::<crate::manifest::SuggestionContribution>();
+    g.subschema_for::<customise::CustomiseDoc>();
+    g.subschema_for::<customise::ProjectCustomise>();
 }

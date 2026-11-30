@@ -3,6 +3,7 @@
 
 mod analyzers;
 mod contributes;
+mod customise;
 mod id;
 mod runtime;
 
@@ -17,6 +18,10 @@ pub use analyzers::{
 pub use contributes::{
     CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
     FontCatalogContribution, HookContribution, MAX_COMMAND_ALIASES,
+};
+pub use customise::{
+    CustomiseNames, CustomiseValues, PluginFilter, ProfileContribution, SettingContribution,
+    SettingScope, SettingType, SuggestionContribution,
 };
 pub use id::{
     DEV_PUBLISHER, IdError, LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, PluginId,
