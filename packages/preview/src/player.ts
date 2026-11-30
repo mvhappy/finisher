@@ -6,8 +6,11 @@
  *   (`Session.frame` in `fin-wasm`) → the provider draws it (`provider.ts`; the render worker's
  *   compositor, or server frames before Batch C) → `report().notices` gets the layers it left
  *   out, with the codes `fin look` gives them. One draw is in flight from the loop at a time; a
- *   frame drawn after its rAF's `displayAtMs` counts as late (the probe's DOM paint and the
- *   worker's canvas share a compositor frame only when the worker drew in time).
+ *   frame drawn after its rAF's `displayAtMs` counts as late. The worker's canvas reaches the
+ *   glass a refresh after the probe's DOM paint on macOS (spec 6 §30.7), or on the probe's own
+ *   refresh when drawn before the first vsync after rAF: the scheduler's delay adds the lag
+ *   (`DisplayConstant.canvasLagRefreshes`), and a playing draw is sent so its commit comes after
+ *   `Tick.holdUntilMs`, just after that vsync (`clock/draw-hold.ts`), so the lag is always the row's.
  * - **`GPU_DEVICE_LOST`** remounts the provider once (a new device), then the fallback.
  * - **The fallback** (Decision 23): scrub through server frames; playback of the `540` proxy in a
  *   `<video>` element with no compositing (`fallback/video-element.ts`); every layer it cannot
@@ -20,6 +23,7 @@ import type { Rational } from "@finisher/core-types";
 import type { AudioPath } from "./audio/mix-ahead.ts";
 import { type AudioClockSource, Scheduler, type SchedulerReport } from "./clock/scheduler.ts";
 import type { DisplayConstant } from "./clock/display-constants.ts";
+import { DrawHold } from "./clock/draw-hold.ts";
 import { frameTime } from "./fallback/server-frames.ts";
 import { absentLayers, type FramePlanLike, type Notice, NoticeLog } from "./notices.ts";
 import type { GpuTimeReport } from "./gpu-time.ts";
@@ -68,7 +72,8 @@ export interface PlayerReport {
   provider: ProviderName;
   remounts: number;
   state: "paused" | "waiting" | "playing" | "stalled" | "ended";
-  frames: { drawn: number; stale: number; late: number };
+  /** `busy`: rAFs that wanted a new frame while a draw was still in flight (the frame they skipped). */
+  frames: { drawn: number; stale: number; late: number; busy: number };
   scheduler?: SchedulerReport;
 }
 
@@ -132,6 +137,8 @@ export interface CoreOptions {
   readonly raf: (f: (ts: number) => void) => number;
   readonly cancelRaf: (id: number) => void;
   readonly now: () => number;
+  /** Waits `ms` (default `setTimeout`): a playing draw's hold (`Tick.holdUntilMs`). */
+  readonly sleep?: (ms: number) => Promise<void>;
   readonly display: DisplayConstant;
   readonly displayIntervalMs: number;
   /** Notices the player starts with (the fallback's `PREVIEW_UNSUPPORTED`). */
@@ -152,6 +159,13 @@ export interface CoreOptions {
 export interface TimelineInfo {
   readonly rate: string;
   readonly end: string;
+}
+
+/** A playing draw's times (performance ms): its rAF, when it is due on the glass and its hold. */
+interface DrawAt {
+  dueMs: number;
+  rafMs: number;
+  holdUntilMs?: number;
 }
 
 const RATE = 48_000;
@@ -185,8 +199,9 @@ class Core implements Player {
   /** The last caption requests asked of the session: by its handle, state and plan (a paused or held frame asks once). */
   #captions: { handle: object; state: number; plan: string; json: string | undefined } | undefined;
   #inFlight = false;
+  readonly #hold = new DrawHold();
   #shown: number | null = null;
-  #frames = { drawn: 0, stale: 0, late: 0 };
+  #frames = { drawn: 0, stale: 0, late: 0, busy: 0 };
   #raf: number | undefined;
   #stallTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
@@ -342,11 +357,13 @@ class Core implements Player {
     this.#o.audio?.playhead?.(k.seconds);
     if (k.state === "playing" && k.seconds >= seconds(this.#info.end)) return this.#end(frameTime(this.#last, this.#info.rate));
     const frame = Math.min(k.frame, this.#last);
-    if (frame === this.#shown || this.#inFlight) return;
+    if (frame === this.#shown) return;
+    // A new frame due while a draw (held or drawing) is in flight: this rAF shows none.
+    if (this.#inFlight) return void this.#frames.busy++;
     const time = frame === k.frame ? k.time : frameTime(frame, this.#info.rate);
     this.#inFlight = true;
     // The player's state, not the tick's: a `waiting` or `stalled` tick is still playback (never a paused draw's long wait).
-    void this.#draw(time, frame, false, true, k.displayAtMs).finally(() => (this.#inFlight = false));
+    void this.#draw(time, frame, false, true, { dueMs: k.displayAtMs, rafMs: ts, ...(k.holdUntilMs === undefined ? {} : { holdUntilMs: k.holdUntilMs }) }).finally(() => (this.#inFlight = false));
   }
 
   #end(at: string): void {
@@ -359,7 +376,15 @@ class Core implements Player {
     if (this.#mode === "engine" && this.#shown !== this.#last) void this.#draw(at, this.#last, false, false);
   }
 
-  async #draw(time: string, frame: number, dragging: boolean, playing: boolean, dueMs?: number): Promise<void> {
+  async #draw(time: string, frame: number, dragging: boolean, playing: boolean, at?: DrawAt): Promise<void> {
+    // A playing draw's hold (spec 6 §30.7), before the plan is read, so the plan and the state it
+    // is drawn with are of one moment. A draw asked meanwhile (a seek) or a close stands it down.
+    const waitMs = at?.holdUntilMs === undefined ? 0 : this.#hold.waitMs(at.holdUntilMs, this.#o.now());
+    if (waitMs > 0) {
+      const asked = this.#seq;
+      await (this.#o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(waitMs);
+      if (this.#closed || this.#seq !== asked) return;
+    }
     let planJson: string;
     try {
       planJson = this.#o.session.current().frameJson(this.#o.timeline, time);
@@ -384,6 +409,8 @@ class Core implements Player {
         // The plan's caption requests, for the compositor that draws captions itself (#860).
         if (p.name === "compositor") captionsJson ??= this.#captionRequests(planJson);
         d = await p.draw({ seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
+        // The worker's own time, not the reply's: a busy main thread picks a reply up late.
+        if (at !== undefined && d.workMs !== undefined) this.#hold.drew(d.workMs);
       } catch (e) {
         // A draw is sent again on the new provider (a device loss) only while no newer one was
         // asked for since: a newer draw shows its own frame, which an older one must not cover.
@@ -401,7 +428,7 @@ class Core implements Player {
         }
         return this.#notice(e);
       }
-      this.#drawn(d, dueMs);
+      this.#drawn(d, at);
       return;
     }
   }
@@ -416,7 +443,8 @@ class Core implements Player {
     return json;
   }
 
-  #drawn(d: Drawn, dueMs: number | undefined): void {
+  #drawn(d: Drawn, at: DrawAt | undefined): void {
+    const dueMs = at?.dueMs;
     if (d.stale) this.#frames.stale++;
     else this.#frames.drawn++;
     // Drawn after its time on the glass (the provider waited): counted, and said in the frame
@@ -426,7 +454,7 @@ class Core implements Player {
     for (const s of d.skipped) this.#log.add({ code: s.code, message: `${s.kind} ${s.item} is not drawn (${s.code})`, details: { ...s.details, item: s.item, kind: s.kind, at: s.at, ...(s.drawn === true ? { drawn: true } : {}) } });
     if (d.frame !== null && d.frame !== this.#shown) {
       this.#shown = d.frame;
-      this.#emit("frame", { time: d.time, frame: d.frame, stale: d.stale, late, ...(dueMs === undefined ? {} : { due: dueMs }), provider: this.#provider?.name });
+      this.#emit("frame", { time: d.time, frame: d.frame, stale: d.stale, late, ...(at === undefined ? {} : { due: at.dueMs, raf: at.rafMs, ...(at.holdUntilMs === undefined ? {} : { holdUntil: at.holdUntilMs }) }), provider: this.#provider?.name });
     }
   }
 
