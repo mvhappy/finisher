@@ -70,6 +70,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "candidates",
         "canonical",
         "cap",
+        "capability",
         "captions",
         "catalogVersion",
         "cause",

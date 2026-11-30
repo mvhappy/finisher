@@ -179,6 +179,118 @@ pub const DERIVED_FIELDS: &[Feature] = &[
     MODEL_LANGUAGES,
 ];
 
+/// The handbook's text for the rows whose subject has no schema to read it from (`field:`,
+/// `model:` and `wire:` ids; `kind:` and `call:` rows read the doc comments of their types).
+/// A doc comment on a constant is not readable at runtime, so the sentence sits here beside the
+/// constants; `tests/handbook.rs` `every_field_has_a_summary` fails for a field without one. A
+/// row without an entry renders with no text.
+pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
+    (
+        HOOK_ON_TIMEOUT,
+        "A hook's `onTimeout`: what a timeout or other failure of the handler answers, `allow` or `block`.",
+    ),
+    (
+        TEMPLATE_ENCODER,
+        "A format template's `video.encoder`: the encoder the template asks for.",
+    ),
+    (
+        ANALYZER_QUALIFIED_KIND,
+        "An analyzer's `artifact`, or its `inputs.artifacts.kinds`, naming a pack's publisher-qualified kind (`@pub/name:<kind>`).",
+    ),
+    (
+        ANALYZER_ARTIFACT_SCHEMA,
+        "An analyzer's `artifactSchema`: the format of the pack kind it makes, in the argument schema subset. The host checks every copy it commits against it.",
+    ),
+    (
+        COMMAND_ALIASES,
+        "A command's `aliases`, its old names, at most 16 live ones. An older host refuses the pack rather than drop them.",
+    ),
+    (
+        MODEL_LANGUAGES,
+        "A model's `languages`: the host runs an analysis on the models that serve its language and fetches only the models a person chose. An older host refuses the pack rather than drop the field.",
+    ),
+    (
+        TX_FLOOR,
+        "A `tx` command result's `minSchemaVersion`: the reader floor beside the plugin's `schemaVersion`. Send it only to a host that announces this id.",
+    ),
+    (
+        Feature::Model("asset.update"),
+        "The `asset.update` op (model schema 8).",
+    ),
+    (
+        Feature::Model("asset.location"),
+        "An asset's `location` (`AssetLocation`, `AssetRoot`) in place of `path` on `asset.add` and `asset.update` (model schema 9).",
+    ),
+    (
+        Feature::Model("asset.contentHash"),
+        "An asset's `contentHash` (model schema 9).",
+    ),
+    (
+        Feature::Model("asset.hash"),
+        "The `asset.hash` op (model schema 9).",
+    ),
+    (
+        Feature::Model("item.generator"),
+        "The `generator` item kind (model schema 9). Creating one is refused until the generator batch lands.",
+    ),
+    (
+        Feature::Model("transition.params"),
+        "A transition's `params` (model schema 9). Setting one is refused until the generator batch lands.",
+    ),
+    (
+        Feature::Model("transition.kind.qualified"),
+        "A transition's publisher-qualified pack `kind` (model schema 9). Setting one is refused until the generator batch lands.",
+    ),
+    (
+        Feature::Model("captionstyle.safeArea"),
+        "A caption style's copied `safeArea` (model schema 10).",
+    ),
+    (
+        Feature::Model("captionstyle.origin"),
+        "A caption style's `origin`, also on `style.add` (model schema 10).",
+    ),
+    (
+        Feature::Model("style.setSafeArea"),
+        "The `style.setSafeArea` op (model schema 10).",
+    ),
+    (
+        Feature::Model("track.closeRange"),
+        "The `track.closeRange` op (model schema 11, breaking); its inverse is internal.",
+    ),
+    (
+        Feature::Model("mask.add"),
+        "The `mask.add` op (model schema 12).",
+    ),
+    (
+        Feature::Model("mask.update"),
+        "The `mask.update` op (model schema 12).",
+    ),
+    (
+        Feature::Model("mask.move"),
+        "The `mask.move` op (model schema 12).",
+    ),
+    (
+        Feature::Model("mask.drop"),
+        "The `mask.drop` op (model schema 12).",
+    ),
+    (
+        Feature::Model("common.masks"),
+        "An item's mask list, `Common.masks` (model schema 12).",
+    ),
+    (
+        Feature::Model("item.relink"),
+        "The `item.relink` op (model schema 14, breaking).",
+    ),
+];
+
+/// The handbook sentence of a `field:`, `model:` or `wire:` feature ([`FEATURE_SUMMARIES`]).
+pub fn feature_summary(f: Feature) -> Option<&'static str> {
+    FEATURE_SUMMARIES
+        .iter()
+        .find(|(g, _)| *g == f)
+        .map(|(_, t)| *t)
+}
+
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
 /// kinds it consumes, the six fields, the nine methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a

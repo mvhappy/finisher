@@ -17,7 +17,7 @@ pub use analyzers::{
 };
 pub use contributes::{
     CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
-    FontCatalogContribution, HookContribution, MAX_COMMAND_ALIASES,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES,
 };
 pub use file_commands::{
     DEFAULT_FILE_COMMAND_TIMEOUT_S, FileCommandContribution, FileDirection,

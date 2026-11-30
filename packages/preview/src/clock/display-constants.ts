@@ -10,6 +10,14 @@
  *   refresh to the middle of the panel being drawn. §27.2 names the term without a number; this
  *   module takes half a refresh (a mid-screen picture) and records it here so Batch H can replace it.
  * - `panelResponseMs` is 5 ms "until physically verified" (§27.2), hence `panelVerified: false`.
+ * - `canvasLagRefreshes` is how many refreshes after the DOM probe the render worker's
+ *   `OffscreenCanvas` reaches the composite. The probe cannot see it (Element Timing has no entry
+ *   for a canvas), so it is measured on the glass per platform (spec 6 §30.7); 0 where it is not.
+ *   Where it is not 0 the scheduler also holds each playing draw until just after the first vsync
+ *   after rAF (`Tick.holdUntilMs`), since a draw before it can still make the probe's refresh.
+ *   Both use the scheduler's nominal refresh, which the page fixes at 60 Hz (`page-clock.ts`): the
+ *   macOS row is measured at 60 Hz only, and on another rate both are wrong until the page learns
+ *   the display's interval.
  */
 
 export type DisplayOs = "macos" | "windows" | "linux" | "other";
@@ -30,6 +38,8 @@ export interface DisplayConstant extends DisplayPlatform {
   /** Panel response, ms (5 ms until verified, arch §27.2). */
   panelResponseMs: number;
   panelVerified: boolean;
+  /** Refreshes the canvas path reaches the composite after the DOM probe (spec 6 §30.7); 0 where not measured. */
+  canvasLagRefreshes: number;
 }
 
 /** Panel response until a physical check (arch §27.2: "5 ms until physically verified"). */
@@ -37,7 +47,7 @@ export const PANEL_RESPONSE_MS = 5;
 /** Scan-out to mid-panel: half a refresh. */
 export const SCAN_OUT_FRACTION = 0.5;
 
-const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): DisplayConstant => ({
+const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number, canvasLagRefreshes = 0): DisplayConstant => ({
   os,
   browser,
   offsetMs,
@@ -45,21 +55,36 @@ const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): Dis
   scanOutFraction: SCAN_OUT_FRACTION,
   panelResponseMs: PANEL_RESPONSE_MS,
   panelVerified: false,
+  canvasLagRefreshes,
 });
 
 /**
- * The measured rows. Electron is Chromium's renderer and compositor, so it shares Chromium's row:
- * inferred from that compositor, not measured in Electron itself.
+ * The measured rows. Electron is Chromium's renderer and compositor, so it shares Chromium's row
+ * (on macOS measured in both Electron shells too, −0.528 to −0.538 ms, 2026-11-29, spec 6 §30.7).
  *
  * - macOS −0.54 ms: 6F Task 24's glass capture, 2026-11-29 (spec 6 §30.7; harness
  *   `specs/glass.spec.ts`), Chromium on an Apple M4's built-in 60 Hz display, ScreenCaptureKit's
  *   composite: the median of the fit half of 523 Element Timing markers against their own glass
- *   onsets, 506 of them on the same refresh. One run; arch §27.2's spike had +1.75 ms.
+ *   onsets, 506 of them on the same refresh. Six runs agree (−0.528 to −0.554 ms, three shells);
+ *   arch §27.2's spike had +1.75 ms.
  * - Windows −4.8 ms: arch §27.2 S3b, not re-measured yet.
+ *
+ * The canvas lag:
+ *
+ * - macOS 1 refresh (60 Hz): the same glass runs, 2026-11-29 (spec 6 §30.7), Chromium and
+ *   Electron. A flash's first draw lit the glass 3.33 ms after the scheduler's `displayAtMs` in
+ *   every run, where the model put it 13.33 ms before (scan-out to mid-panel and panel response,
+ *   which the capture's scan-out vsync does not include): one refresh after the DOM probe's
+ *   composite. 68–94 % of the events were a refresh late, the rest on the probe's refresh, and
+ *   none of those once the worker's draw finished 7 ms or more after rAF: hence the hold.
+ * - Windows 0: not measured. Arch §27.2's "frames reach the glass a steady 2 refreshes after rAF"
+ *   came from an uncompensated offset at 144 Hz (13.9 ms, two 6.94 ms refreshes), which can hold
+ *   probe and canvas terms alike; the Windows glass row (spec 6 §31.8) settles it.
+ * - Linux and every unlisted platform 0: not measured.
  */
 export const DISPLAY_CONSTANTS: readonly DisplayConstant[] = [
-  measured("macos", "chromium", -0.54),
-  measured("macos", "electron", -0.54),
+  measured("macos", "chromium", -0.54, 1),
+  measured("macos", "electron", -0.54, 1),
   measured("windows", "chromium", -4.8),
   measured("windows", "electron", -4.8),
 ];

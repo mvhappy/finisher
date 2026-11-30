@@ -12,6 +12,8 @@
 //!   link, at most `cap` bytes. A refusal is `SHM_REFUSED {file, reason}` ([`Reason`]).
 //! - **Paths are canonical.** A link anywhere in the path is refused, so callers pass paths
 //!   under a canonical job directory ([`JobDir::resolve`] resolves the host's own part once).
+//!   Inside a Windows AppContainer, which may open no folder above its job directory, the walk
+//!   starts at the job directory [`JobDir::resolve`] opened (#870); below it nothing changes.
 //! - **The host never maps a file a less-trusted process can still write**:
 //!   [`RingReader::open_untrusted`] reads with bounded `pread` into the caller's buffer, so a
 //!   truncation is a typed error (`truncated`), never a `SIGBUS`; only
@@ -74,6 +76,11 @@ impl JobDir {
     /// The job directory at `root`, its parent (the host's `jobs/`) canonicalised once, so a
     /// link the host itself has above server data (macOS `/var`, a symlinked home) is resolved,
     /// while a link at the job directory or below it is refused by every open.
+    ///
+    /// On Windows inside an AppContainer, where the parent cannot be opened (access denied),
+    /// the job directory itself is opened instead (a reparse point there is refused `link`),
+    /// its final path is the root, and every later walk below it starts there (#870). Nothing
+    /// above the job directory is opened.
     pub fn resolve(root: &Path) -> Result<JobDir, CoreError> {
         let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
             return Err(open::refusal(
@@ -82,7 +89,18 @@ impl JobDir {
                 "a job directory needs a parent",
             ));
         };
-        let parent = std::fs::canonicalize(parent).map_err(|e| open::io_refusal(root, &e))?;
+        #[cfg(windows)]
+        if crate::hooks::pretends_contained() {
+            return open::anchor_job_dir(root).map(|root| JobDir { root });
+        }
+        let parent = match std::fs::canonicalize(parent) {
+            Ok(p) => p,
+            #[cfg(windows)]
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && open::contained() => {
+                return open::anchor_job_dir(root).map(|root| JobDir { root });
+            }
+            Err(e) => return Err(open::io_refusal(root, &e)),
+        };
         Ok(JobDir {
             root: parent.join(name),
         })

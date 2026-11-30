@@ -70,6 +70,8 @@ test("a continued line keeps its --exclude (review: continuations lost exclusion
   assert.deepEqual(findings(text, WS), ["CI_TESTS d: no `cargo test` line of .github/workflows/ci.yml runs its tests (add `-p d` to one)"]);
   // A continuation of a comment is no command.
   assert.deepEqual(cargoTestInvocations(["# cargo test -p a \\", "cargo test -p b"].join("\n")), [["-p", "b"]]);
+  // `--no-fail-fast` changes when cargo stops, not what it runs: dropped, as land-plan adds it.
+  assert.deepEqual(cargoTestInvocations("run: cargo test --release --no-fail-fast"), [["--release"]]);
 });
 
 test("a filtered run covers nothing (review: filters counted as full coverage)", () => {

@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { analyseGlass, type AudioBuf, clockMapping, lightOnsets, parseCapture, soundOnsets, type VideoSample } from "../harness/glass.ts";
+import { analyseGlass, type AudioBuf, clockMapping, glassTerms, lightOnsets, parseCapture, runSteps, soundOnsets, type VideoSample } from "../harness/glass.ts";
 import { judge } from "../harness/budgets.ts";
-import { analyseRunDir, buildKey, clockAgreement, glassRows, type PageRecord, staleBuild } from "../harness/glass-run.ts";
+import { analyseRunDir, buildKey, clockAgreement, framesSkipped, glassRows, type PageRecord, runFolder, staleBuild } from "../harness/glass-run.ts";
 import { beepPlane, flashBeep } from "../harness/flash-beep.ts";
 
 const MS = 1e6; // ns per ms
@@ -170,6 +170,35 @@ describe("analysing a glass capture", () => {
     expect(d.compensatedHeld.p50).toBeCloseTo(19.75, 9);
   });
 
+  it("the_terms_set_light_against_due_and_the_composite_and_sound_against_the_heard_time", () => {
+    const { light, sound, runs } = twoRuns([0, 0, -10, -12, -14, 0, 0, -10, -12, -14]);
+    const a = analyseGlass({ light, sound, runs, constantMs: 0 });
+    // Each kept event's first draw was due 3 ms before its light (its light 16.33 ms after the
+    // predicted composite); the page heard each beep 12.7 ms after the capture's sound.
+    const dues = a.events.map((e) => ({ run: e.run, index: e.index, dueMs: e.lightMs - 3 }));
+    const beeps = a.events.map((e) => ({ run: e.run, heardMs: e.soundMs + 12.7 }));
+    // A beep of the other run at the same time and one too far away are never paired; of two in
+    // the window, the nearer is.
+    const stray = [{ run: 1, heardMs: a.events[0]!.soundMs + 1 }, { run: 0, heardMs: a.events[0]!.soundMs - 150 }, { run: 0, heardMs: a.events[1]!.soundMs + 20 }];
+    const t = glassTerms(a.events, dues.slice(1), [...stray, ...beeps], { panelMs: 13.33, refreshMs: 1000 / 60 });
+    expect(t.lightVsDue).toMatchObject({ n: 5, p50: 3 });
+    expect(t.lightVsComposite.n).toBe(5);
+    expect(t.lightVsComposite.p50).toBeCloseTo(16.33, 9);
+    expect(t.soundVsHeard.n).toBe(6);
+    expect(t.soundVsHeard.p50).toBeCloseTo(-12.7, 9);
+    expect(t.soundVsHeard.max).toBeCloseTo(-12.7, 9);
+    expect(t.canvasEarly).toEqual({ n: 5, share: 0 });
+    // Light 13.33 ms before due is on the composite; 30 ms before is a refresh early. Most early
+    // is still counted early: the split is against the prediction, not the median.
+    const split = glassTerms(a.events, a.events.map((e, k) => ({ run: e.run, index: e.index, dueMs: e.lightMs + (k < 4 ? 30 : 13.33) })), [], { panelMs: 13.33, refreshMs: 1000 / 60 });
+    expect(split.canvasEarly).toEqual({ n: 6, share: 4 / 6 });
+    // Nothing to set them against: empty terms, not a throw.
+    const none = glassTerms(a.events, [], [], { panelMs: 13.33, refreshMs: 1000 / 60 });
+    expect(none.lightVsComposite.n).toBe(0);
+    expect(none.canvasEarly.n).toBe(0);
+    expect(Number.isNaN(none.soundVsHeard.p50)).toBe(true);
+  });
+
   it("no_events_gives_nan_rows_not_a_throw", () => {
     const a = analyseGlass({ light: [], sound: [], runs: [{ fromMs: 0, toMs: 1 }], constantMs: 0 });
     expect(a.events).toEqual([]);
@@ -222,10 +251,29 @@ describe("a kept run folder", () => {
         title: "t",
         display: { os: "macos", browser: "chromium", offsetMs: 1.75, measured: true },
         mapping: { before: { offsetMs: K - 0.1, uncertaintyMs: 0.2 }, after: { offsetMs: K + 0.1, uncertaintyMs: 0.3 } },
-        runs: [{ fromPerfMs: t0 - K, toPerfMs: t0 + 8000 - K, played: 8, displayDelayMs: 30, probes: 9, lateFrames: 0, inPageBeeps: 8 }],
+        runs: [
+          {
+            fromPerfMs: t0 - K,
+            toPerfMs: t0 + 8000 - K,
+            played: 8,
+            displayDelayMs: 30,
+            probes: 9,
+            lateFrames: 0,
+            inPageBeeps: 8,
+            // Each flash's first frame: a stale stand-in first (left out), then its fresh draw due
+            // 3 ms before its light (host t0 + 500 + 1000k).
+            flashDraws: tl.events.flatMap((e, k) => [
+              { frame: e.frame, shown: null, stale: true, late: false, atMs: 0, dueMs: t0 + 500 + 1000 * k - 40 - K },
+              { frame: e.frame, shown: null, stale: false, late: false, atMs: 0, dueMs: t0 + 500 + 1000 * k - 3 - K },
+            ]),
+            // The page heard each beep 12.7 ms after the capture's sound (host t0 + 510 + 1000k).
+            beeps: tl.events.map((e, k) => ({ frame: e.sample, perfMs: t0 + 510 + 1000 * k + 12.7 - K })),
+          },
+        ],
         marks,
         canvasRegion: "canvas",
         markerRegion: "marker",
+        timeline: { firstMs: 500, periodMs: 1000, eventFrames: tl.events.map((e) => e.frame) },
       };
       writeFileSync(join(dir, "page.json"), JSON.stringify(page));
       const r = analyseRunDir(dir);
@@ -243,6 +291,14 @@ describe("a kept run folder", () => {
       expect(row("avOffsetGlassP95MsMeasuredConstant").value).toBe(8.75);
       // Light at mid-panel + response: 8.33 + 5 ms later.
       expect(row("avOffsetGlassPanelModelP50Ms").value).toBeCloseTo(8.75 - 13.33, 2);
+      // The terms: light 3 ms after the due time, so 3 + 8.33 + 5 ms after the composite time aimed
+      // at; the sound 12.7 ms before the page's heard time.
+      expect(row("glassLightVsDueMs").value).toBe(3);
+      expect(row("glassLightVsCompositeMs").value).toBeCloseTo(3 + 1000 / 120 + 5, 2);
+      // Light after the predicted composite: none early.
+      expect(row("glassCanvasEarlyShare").value).toBe(0);
+      expect(row("glassSoundVsHeardMs").value).toBe(-12.7);
+      expect(r.terms.lightVsDue.n).toBe(5);
       // The window server's display time 2 ms after the timestamp: those offsets are 2 ms less.
       for (const e of r.displayClock.events) expect(e.offsetMs).toBeCloseTo(8, 6);
       // A drift of 0.2 ms inside the mappings' 0.5 ms of uncertainty is no drift.
@@ -272,8 +328,81 @@ describe("the glass rows", () => {
     const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 1.75 });
     const rows = glassRows(a, page(0, 0, 0.2), 0);
     const row = (n: string) => rows.find((x) => x.name === n)!;
-    for (const n of ["avOffsetGlassP95Ms", "avOffsetGlassP50Ms", "displayConstantMeasuredMs", "avOffsetGlassP95MsMeasuredConstant", "avOffsetGlassPanelModelP95Ms"]) expect(row(n).value, n).toBeNull();
+    for (const n of ["avOffsetGlassP95Ms", "avOffsetGlassP50Ms", "displayConstantMeasuredMs", "avOffsetGlassP95MsMeasuredConstant", "avOffsetGlassPanelModelP95Ms", "glassLightVsCompositeMs", "glassLightVsDueMs", "glassSoundVsHeardMs", "glassCanvasEarlyShare"]) expect(row(n).value, n).toBeNull();
     expect(judge(rows, true).failures).toEqual([]);
+  });
+
+  it("skipped_frames_are_the_playing_frames_never_drawn_fresh_between_the_first_and_the_last", () => {
+    expect(framesSkipped([])).toEqual({ span: 0, skipped: 0 });
+    expect(framesSkipped([3, 4, 5, 6])).toEqual({ span: 4, skipped: 0 });
+    // 60 fps: 7 and 9 never drawn; a frame drawn twice counts once.
+    expect(framesSkipped([5, 6, 8, 8, 10])).toEqual({ span: 6, skipped: 2 });
+    const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 0 });
+    const p = { ...page(0, 0, 0.2), runs: [{ fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, skipped: { span: 6, skipped: 2 } }, { fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, skipped: { span: 4, skipped: 0 } }], timeline: { firstMs: 500, periodMs: 1000, fps: "60" } };
+    const row = glassRows(a, p, 0).find((x) => x.name === "glassFramesSkippedFraction")!;
+    expect(row.value).toBe(0.2);
+    expect(row.note).toBe("2 of 10 frames at 60 fps");
+    expect(glassRows(a, page(0, 0, 0.2), 0).find((x) => x.name === "glassFramesSkippedFraction")!.value).toBeNull();
+  });
+
+  it("busy_rafs_are_the_players_count_over_every_rAF_of_the_runs", () => {
+    const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 0 });
+    const run = (rafs: number, busy: number) => ({ fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, busy: { rafs, busy } });
+    const row = glassRows(a, { ...page(0, 0, 0.2), runs: [run(700, 7), run(700, 0)] }, 0).find((x) => x.name === "glassRafsBusyFraction")!;
+    expect(row.value).toBe(0.005);
+    expect(row.note).toBe("7 of 1400 rAFs");
+    expect(glassRows(a, page(0, 0, 0.2), 0).find((x) => x.name === "glassRafsBusyFraction")!.value).toBeNull();
+  });
+
+  it("run_steps_are_the_per_run_medians_range_largest_signed_step_and_first_to_last", () => {
+    // #810's Chromium session: S − H −12.8 ms in runs 0–2, −7.4 in 3–4, −2.1 in 5.
+    const xs = [-12.8, -12.8, -12.8, -7.4, -7.4, -2.1].flatMap((v, run) => [{ run, value: v - 0.1 }, { run, value: v }, { run, value: v + 0.1 }]);
+    const r = runSteps([...xs, { run: 9, value: Number.NaN }]);
+    expect(r.perRun.map((x) => x.run)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(r.perRun[3]).toEqual({ run: 3, n: 3, p50: -7.4 });
+    expect(r.rangeMs).toBeCloseTo(10.7, 9);
+    expect(r.maxStepMs).toBeCloseTo(5.4, 9);
+    expect(r.firstToLastMs).toBeCloseTo(10.7, 9);
+    // A step down is signed; one run has no steps.
+    expect(runSteps([{ run: 0, value: 3 }, { run: 1, value: 1 }, { run: 2, value: 1.5 }]).maxStepMs).toBe(-2);
+    const one = runSteps([{ run: 0, value: 3 }]);
+    expect(one.perRun).toHaveLength(1);
+    expect(Number.isNaN(one.maxStepMs) && Number.isNaN(one.rangeMs)).toBe(true);
+  });
+
+  it("sound_vs_heard_is_stepped_by_run_and_the_audio_rows_read_each_runs_record", () => {
+    const run = (k: number, shMs: number) => ({ fromMs: k * 10_000, toMs: k * 10_000 + 8_000, shMs });
+    const runs = [run(0, -12.8), run(1, -12.8), run(2, -7.47)];
+    const light: number[] = [];
+    const sound: number[] = [];
+    const beeps: Array<{ run: number; heardMs: number }> = [];
+    runs.forEach((r, k) => {
+      for (let i = 0; i < 6; i++) {
+        const l = r.fromMs + 500 + i * 1000;
+        light.push(l);
+        sound.push(l + 10);
+        beeps.push({ run: k, heardMs: l + 10 - r.shMs });
+      }
+    });
+    const a = analyseGlass({ light, sound, runs, constantMs: 0 });
+    const t = glassTerms(a.events, [], beeps, { panelMs: 13.33, refreshMs: 1000 / 60 });
+    expect(t.soundVsHeardSteps.perRun.map((x) => x.n)).toEqual([4, 4, 4]);
+    expect(t.soundVsHeardSteps.maxStepMs).toBeCloseTo(5.33, 9);
+    const audio = (out: number, off: number) => ({ outputLatencyMs: out, baseLatencyMs: 5.33, timestampOffsetMs: off, pairs: 900 });
+    const pr: PageRecord = { ...page(0, 0, 0.2), runs: [audio(12, 1000), audio(12.5, 1000.2), audio(12, 1003)].map((x) => ({ fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, audio: x })) };
+    const rows = glassRows(a, pr, 0, undefined, t);
+    const row = (n: string) => rows.find((x) => x.name === n)!;
+    expect(row("glassSoundVsHeardMaxStepMs").value).toBe(5.33);
+    expect(row("glassSoundVsHeardRunRangeMs").value).toBe(5.33);
+    expect(row("glassSoundVsHeardRunRangeMs").note).toContain("3 runs");
+    expect(row("glassOutputLatencyMs").value).toBe(12);
+    expect(row("glassOutputLatencyMs").note).toBe("median of 3 runs, range 0.5 ms; baseLatency 5.33 ms");
+    expect(row("glassTimestampOffsetMaxStepMs").value).toBe(2.8);
+    // Not gated: a big step is recorded, never a failure.
+    expect(judge(rows, true).failures).toEqual([]);
+    // Older folders (no per-run audio, no terms) give null rows.
+    const old = glassRows(a, page(0, 0, 0.2), 0);
+    for (const n of ["glassSoundVsHeardMaxStepMs", "glassSoundVsHeardRunRangeMs", "glassOutputLatencyMs", "glassTimestampOffsetMaxStepMs"]) expect(old.find((x) => x.name === n)!.value, n).toBeNull();
   });
 
   it("drift_is_what_lies_beyond_both_mappings_uncertainty", () => {
@@ -316,5 +445,16 @@ describe("the glass run's builds", () => {
     expect(staleBuild({ present: true, stamp: undefined, key: "k" })).toBe(true);
     expect(staleBuild({ present: true, stamp: "old", key: "k" })).toBe(true);
     expect(staleBuild({ present: true, stamp: "k", key: "k" })).toBe(false);
+  });
+});
+
+describe("the run folder", () => {
+  it("each_run_gets_a_folder_of_its_own_under_the_parent", () => {
+    const at = new Date("2026-11-29T21:49:26.538Z");
+    expect(runFolder({ target: "/t", shell: "chromium", at })).toBe(join("/t", "glass-runs", "2026-11-29T21-49-26-538Z-chromium"));
+    // FIN_GLASS_OUT names the parent, not the run: back-to-back runs never overwrite each other.
+    expect(runFolder({ parent: "/keep", target: "/t", shell: "electron", at })).toBe(join("/keep", "2026-11-29T21-49-26-538Z-electron"));
+    expect(runFolder({ parent: "", target: "/t", shell: "electron", at })).toBe(join("/t", "glass-runs", "2026-11-29T21-49-26-538Z-electron"));
+    expect(runFolder({ parent: "/keep", target: "/t", shell: "electron", at: new Date(at.getTime() + 1) })).not.toBe(runFolder({ parent: "/keep", target: "/t", shell: "electron", at }));
   });
 });

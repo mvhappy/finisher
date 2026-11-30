@@ -48,9 +48,12 @@ function testsList(root, target, exes) {
   writeFileSync(join(target, "land-tests.json"), JSON.stringify({ tests, linked: [] }));
 }
 
+// LAND_TEST_BASH: the bash to run the check with, e.g. macOS's /bin/bash 3.2 (an empty array is unbound under set -u there).
+const CHECK_BASH = process.env.LAND_TEST_BASH || "bash";
+
 function check({ root, target }, steps, env = {}) {
   const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
-  return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
+  return spawnSync(CHECK_BASH, ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
     env: { ...baseEnv, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: target, CARGO_TARGET_DIR: target, LAND_RUST_RUNNER: "cargo", ...env },
   });
@@ -443,7 +446,9 @@ test("LAND_FAILURES_OUT names the vitest files that failed twice", { skip: SKIP 
 test("a step of a parallel group killed by a signal, its row never written, fails the check and is named", { skip: SKIP }, () => {
   const s = setup();
   // Kills the group's job that runs the step (the parent of the step's own subshell), as a signal would.
-  const kill = 'me=$BASHPID; kill -TERM "$(ps -o ppid= -p "$me" | tr -d " ")"; sleep 1';
+  // sh's $PPID is the step's subshell (its parent is the group's job). Not $BASHPID: bash 3.2 (macOS) lacks it,
+  // and not $(...) in the step, which would name a subshell that has already exited.
+  const kill = `sh -c 'kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d " ")"'; sleep 1`;
   const r = check(s, [["slow", "tests", kill, "-"], ["fast", "tests", "true", "-"]]);
   assert.notEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(summary(r), /slow +FAILED: killed before it finished/);

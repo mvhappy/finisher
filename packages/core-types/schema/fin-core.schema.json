@@ -16,8 +16,12 @@
       "type": "object"
     },
     "AclGrant": {
-      "description": "One allow ACE, inherited by the subtree.",
+      "description": "One allow ACE, inherited by the subtree unless `inherit` is false (the path alone).",
       "properties": {
+        "inherit": {
+          "description": "Whether the subtree inherits the ACE (absent: true). False only for a job directory's\n[`TRAVERSE`] entry (#870), so nothing below it gains access from it.",
+          "type": "boolean"
+        },
         "mask": {
           "format": "uint32",
           "minimum": 0,
@@ -1268,7 +1272,7 @@
     },
     "AnalyzerContribution": {
       "additionalProperties": false,
-      "description": "One analyzer.",
+      "description": "An analyzer: code a plugin runs in a cold `analyze` job over a media or project input to make\none artifact (a built-in kind such as a transcript, or a kind the pack defines), with its\nparameters, resources and the models it needs declared up front.",
       "properties": {
         "appliesTo": {
           "$ref": "#/$defs/AppliesTo"
@@ -3634,9 +3638,10 @@
     },
     "CaptionStyleContribution": {
       "additionalProperties": false,
-      "description": "A caption style (`fin_core::CaptionStyle` JSON) that `fin style add --from\n@pub/pack:<name>` copies into a project.",
+      "description": "A caption style: a JSON file (`fin_core::CaptionStyle`) in the package that\n`fin style add --from @pub/pack:<name>` copies into a project.",
       "properties": {
         "file": {
+          "description": "The package path of the style file.",
           "type": "string"
         },
         "name": {
@@ -4224,7 +4229,7 @@
     },
     "CommandContribution": {
       "additionalProperties": false,
-      "description": "A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a\n`plugin.command` job.",
+      "description": "A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes\narguments checked against its `args` schema, and may return a transaction.",
       "properties": {
         "aliases": {
           "description": "Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.",
@@ -8305,9 +8310,10 @@
     },
     "FontCatalogContribution": {
       "additionalProperties": false,
-      "description": "A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's\ncatalog by entry id (8A Decision 22).",
+      "description": "A font catalog: a JSON file (`fin_fonts::FontCatalog`) in the package whose entries join the\nserver's font catalog by entry id.",
       "properties": {
         "file": {
+          "description": "The package path of the catalog file.",
           "type": "string"
         }
       },
@@ -10118,7 +10124,7 @@
     },
     "HookContribution": {
       "additionalProperties": false,
-      "description": "A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the\nhook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.",
+      "description": "A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its\n`event` fires. `onTimeout` needs the host feature `field:hooks[].onTimeout`.",
       "properties": {
         "event": {
           "allOf": [

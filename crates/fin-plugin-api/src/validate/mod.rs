@@ -44,6 +44,7 @@ use serde_json::{Map, Value, json};
 use crate::features::FeatureId;
 use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
+use crate::provenance;
 
 pub use files::is_package_path;
 
@@ -231,13 +232,13 @@ pub fn validate(
 
 fn licence(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     let class = classify(&m.license);
-    let bundled = ctx.source == SourceClass::Bundled;
+    let strict = provenance::strict_licences(ctx.source);
     let refuse = match class {
         LicenceClass::NonCommercial => Some("licenceNonCommercial"),
-        LicenceClass::Unknown if bundled => Some("licenceUnknown"),
+        LicenceClass::Unknown if strict => Some("licenceUnknown"),
         // A bundled plugin is installed at start with no one to accept copyleft (audit
         // PLUG-9); elsewhere the plan's `copyleft` warning asks for it.
-        LicenceClass::Copyleft | LicenceClass::WeakCopyleft if bundled => Some("licenceCopyleft"),
+        LicenceClass::Copyleft | LicenceClass::WeakCopyleft if strict => Some("licenceCopyleft"),
         _ => None,
     };
     if let Some(reason) = refuse {
@@ -257,7 +258,7 @@ fn licence(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     for (i, model) in m.models.iter().enumerate() {
         // The model licence gate (8C Decision 9): bundled weights are on pl §18.2's list or the
         // build fails; elsewhere the plan warns (`models::licence_warnings`).
-        if ctx.source == SourceClass::Bundled && !models::licence_ok(&model.license) {
+        if strict && !models::licence_ok(&model.license) {
             let path = format!("/models/{i}/license");
             out.push(Invalid::new(
                 "MODEL_LICENCE_REFUSED",

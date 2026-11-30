@@ -6,10 +6,10 @@ import {
   type DisplayConstant,
 } from "../src/clock/display-constants.ts";
 import { PROBE_EVERY_RAFS, PROBE_WINDOW, PresentationProbe, attachElementTimingProbe } from "../src/clock/presentation-probe.ts";
-import { AudioClock, Scheduler, nearestFrame, type AudioClockSource } from "../src/clock/scheduler.ts";
+import { AudioClock, HOLD_MARGIN_MS, Scheduler, nearestFrame, type AudioClockSource } from "../src/clock/scheduler.ts";
 
 /** A display constant with no correction and no panel term, so a test sees only the rule it checks. */
-const BARE: DisplayConstant = { os: "linux", browser: "chromium", offsetMs: 0, measured: true, scanOutFraction: 0, panelResponseMs: 0, panelVerified: true };
+const BARE: DisplayConstant = { os: "linux", browser: "chromium", offsetMs: 0, measured: true, scanOutFraction: 0, panelResponseMs: 0, panelVerified: true, canvasLagRefreshes: 0 };
 
 /**
  * A fake audio context: context time `startCtx` is rendered at perf time `startMs`, rate 1, and is
@@ -57,6 +57,36 @@ describe("AudioClock", () => {
       });
       expect(new Set(naive).size).toBe(1);
     }
+  });
+
+  it("a_reanchor_follows_the_next_pair_at_once_and_never_runs_backwards", () => {
+    // A device change (#810): the output's latency moves by 5 ms, under the 15 ms that restarts
+    // the average by itself, so without a re-anchor the clock would creep there over 32 pairs.
+    let shiftMs = 0;
+    let now = 1000;
+    const src: AudioClockSource = { getOutputTimestamp: () => ({ contextTime: (now - 1000 - shiftMs) / 1000 + 5, performanceTime: now }) };
+    const read = (reanchor: boolean): number => {
+      shiftMs = 0;
+      const ac = new AudioClock(src);
+      for (now = 1000; now <= 1320; now += 10) ac.at(now);
+      shiftMs = -5;
+      if (reanchor) ac.reanchor();
+      now = 1340;
+      return ac.at(now)!;
+    };
+    expect(read(true)).toBeCloseTo(5.345, 9);
+    expect(Math.abs(read(false) - 5.345)).toBeGreaterThan(0.004);
+    // A shift the other way is followed too, but the clock holds rather than step back.
+    const ac = new AudioClock(src);
+    shiftMs = 0;
+    for (now = 1000; now <= 1100; now += 10) ac.at(now);
+    now = 1100;
+    const before = ac.at(now)!;
+    shiftMs = 5;
+    ac.reanchor();
+    expect(ac.at(now)).toBe(before);
+    now = 1110;
+    expect(ac.at(now)!).toBeCloseTo(5.105, 9);
   });
 });
 
@@ -211,6 +241,12 @@ describe("display constants", () => {
       expect(displayConstantsFor(pf)).toMatchObject({ offsetMs: 0, measured: false, panelResponseMs: 5 });
     }
     expect(DISPLAY_CONSTANTS.every((c) => c.measured)).toBe(true);
+    // The canvas path's extra refresh is measured on macOS only (spec 6 §30.7): 0 everywhere else.
+    expect(mac.canvasLagRefreshes).toBe(1);
+    expect(displayConstantsFor({ os: "macos", browser: "electron" }).canvasLagRefreshes).toBe(1);
+    for (const pf of [{ os: "windows", browser: "chromium" }, { os: "windows", browser: "electron" }, { os: "linux", browser: "chromium" }, { os: "macos", browser: "other" }, { os: "other", browser: "other" }] as const) {
+      expect(displayConstantsFor(pf).canvasLagRefreshes).toBe(0);
+    }
     expect(detectDisplayPlatform({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36" })).toEqual({ os: "macos", browser: "chromium" });
     expect(detectDisplayPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) finisher/1.0 Chrome/140.0.0.0 Electron/45.2.3 Safari/537.36" })).toEqual({ os: "windows", browser: "electron" });
     expect(detectDisplayPlatform({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36" })).toEqual({ os: "linux", browser: "chromium" });
@@ -267,6 +303,121 @@ describe("Scheduler", () => {
     expect(t.displayAtMs).toBeCloseTo(1058.25, 9);
     expect(t.seconds).toBeCloseTo(0.05825, 9);
     expect(s.report().displayDelayMs).toBeCloseTo(48.25, 9);
+  });
+
+  it("display time adds the canvas path's lag in whole refreshes (spec 6 §30.7)", () => {
+    // The worker's OffscreenCanvas reaches the composite a refresh after the DOM probe on macOS:
+    // the probe cannot see it (Element Timing has no canvas entry), so the platform row adds it.
+    const run = (canvasLagRefreshes: number) => {
+      const { clock, src } = fakeAudio({ startMs: 1000 });
+      const s = new Scheduler({ fps: "30", audio: src, display: { ...BARE, canvasLagRefreshes }, displayIntervalMs: 1000 / 60 });
+      s.play(0, 1000);
+      clock.now = 1000;
+      s.presented(s.tick(1000).probe!, 1000 + 20);
+      clock.now = 1010;
+      return { tick: s.tick(1010), delay: s.report().displayDelayMs };
+    };
+    const without = run(0);
+    const with1 = run(1);
+    expect(without.delay).toBeCloseTo(20, 9);
+    // + 1 × the nominal refresh (16.667 ms at 60 Hz), not the measured rAF cadence.
+    expect(with1.delay).toBeCloseTo(20 + 1000 / 60, 9);
+    expect(with1.tick.displayAtMs - without.tick.displayAtMs).toBeCloseTo(1000 / 60, 9);
+    expect(with1.tick.seconds - without.tick.seconds).toBeCloseTo(1 / 60, 9);
+  });
+
+  it("a_lagging_canvas_holds_a_playing_draw_until_just_after_the_first_vsync_after_raf", () => {
+    // macOS (spec 6 §30.7): the canvas reaches the composite 0 or 1 refresh after the probe's,
+    // by whether the worker drew before the first vsync after rAF. The hold makes it always 1.
+    const display: DisplayConstant = { ...BARE, offsetMs: -0.54, canvasLagRefreshes: 1 };
+    const R = 1000 / 60;
+    const { clock, src } = fakeAudio({ startMs: 1000 });
+    const s = new Scheduler({ fps: "30", audio: src, display, displayIntervalMs: R });
+    // Paused: never held.
+    const paused = s.tick(990);
+    expect(paused.holdUntilMs).toBeUndefined();
+    s.presented(paused.probe!, 990 + 23); // presentationTime − rAF = 23
+    s.play(0, 1000);
+    clock.now = 1010;
+    const t = s.tick(1010);
+    expect(t.state).toBe("playing");
+    // rAF + the probe's composite (23 + 0.54) − one refresh: the vsync before it, + the margin.
+    expect(HOLD_MARGIN_MS).toBe(1);
+    expect(t.holdUntilMs).toBeCloseTo(1010 + 23 + 0.54 - R + HOLD_MARGIN_MS, 9);
+    // Due two refreshes after the held vsync: the probe's composite, then the canvas's a refresh later.
+    expect(t.displayAtMs - t.holdUntilMs!).toBeCloseTo(2 * R - HOLD_MARGIN_MS, 9);
+
+    // No lag on the platform, or no probe measured yet: no hold.
+    const flat = new Scheduler({ fps: "30", audio: src, display: { ...display, canvasLagRefreshes: 0 }, displayIntervalMs: R });
+    flat.presented(flat.tick(990).probe!, 1013);
+    flat.play(0, 1000);
+    expect(flat.tick(1010).holdUntilMs).toBeUndefined();
+    const fresh = new Scheduler({ fps: "30", audio: src, display, displayIntervalMs: R });
+    fresh.play(0, 1000);
+    const unprobed = fresh.tick(1010);
+    expect(unprobed.state).toBe("playing");
+    expect(unprobed.holdUntilMs).toBeUndefined();
+  });
+
+  it("the_hold_is_skipped_when_the_probe_puts_it_outside_the_first_refresh", () => {
+    // Under load or on the first probes the median can be far off: a hold a refresh or more after
+    // rAF (or before it) is not the first vsync after rAF, and would cost the next rAF its frame.
+    const R = 1000 / 60;
+    const at = (presentedAfterMs: number, canvasLagRefreshes = 1) => {
+      const { clock, src } = fakeAudio({ startMs: 1000 });
+      const s = new Scheduler({ fps: "30", audio: src, display: { ...BARE, offsetMs: -0.54, canvasLagRefreshes }, displayIntervalMs: R });
+      s.presented(s.tick(990).probe!, 990 + presentedAfterMs);
+      s.play(0, 1000);
+      clock.now = 1010;
+      const t = s.tick(1010);
+      expect(t.state).toBe("playing");
+      return t.holdUntilMs === undefined ? undefined : t.holdUntilMs - 1010;
+    };
+    expect(at(23)).toBeCloseTo(23 + 0.54 - R + HOLD_MARGIN_MS, 9);
+    // 60 ms: the hold would land 44.9 ms after rAF, past the next one.
+    expect(at(60)).toBeUndefined();
+    expect(at(R - 0.54 - HOLD_MARGIN_MS - 0.1)).toBeUndefined(); // before rAF
+    expect(at(R - 0.54 + R - HOLD_MARGIN_MS - 0.01)).toBeLessThan(R);
+    // Only a lag of one refresh is measured (macOS); the hold is defined for it alone.
+    expect(at(23, 2)).toBeUndefined();
+  });
+
+  it("the_hold_cap_excludes_both_ends_of_the_first_refresh", () => {
+    // On a 16 ms refresh and no platform offset the hold lands median − 16 + 1 ms after rAF.
+    const after = (median: number) => {
+      const { clock, src } = fakeAudio({ startMs: 1000 });
+      const s = new Scheduler({ fps: "30", audio: src, display: { ...BARE, canvasLagRefreshes: 1 }, displayIntervalMs: 16 });
+      s.presented(s.tick(990).probe!, 990 + median);
+      s.play(0, 1000);
+      clock.now = 1010;
+      const h = s.tick(1010).holdUntilMs;
+      return h === undefined ? undefined : h - 1010;
+    };
+    expect(after(15)).toBeUndefined(); // exactly at rAF
+    expect(after(15.5)).toBe(0.5);
+    expect(after(30.5)).toBe(15.5);
+    expect(after(31)).toBeUndefined(); // exactly a refresh after rAF: the next rAF's
+  });
+
+  it("no_hold_on_a_waiting_or_stalled_tick", () => {
+    const display: DisplayConstant = { ...BARE, offsetMs: -0.54, canvasLagRefreshes: 1 };
+    const { clock, src } = fakeAudio({ startMs: 1000 });
+    const s = new Scheduler({ fps: "30", audio: src, display, displayIntervalMs: 1000 / 60 });
+    s.presented(s.tick(990).probe!, 990 + 23);
+    // Waiting: playing, the audio not started yet.
+    s.play(5, 1000);
+    clock.now = 1010;
+    const waiting = s.tick(1010);
+    expect(waiting.state).toBe("waiting");
+    expect(waiting.holdUntilMs).toBeUndefined();
+    s.play(0, 1000);
+    clock.now = 1020;
+    expect(s.tick(1020).holdUntilMs).toBeDefined();
+    s.setAudioStalled(true, 1025);
+    clock.now = 1030;
+    const stalled = s.tick(1030);
+    expect(stalled.state).toBe("stalled");
+    expect(stalled.holdUntilMs).toBeUndefined();
   });
 
   it("nearest_frame_half_display_interval", () => {
