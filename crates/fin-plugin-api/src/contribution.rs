@@ -23,8 +23,10 @@ pub fn host_api() -> Version {
 }
 
 /// Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
-/// per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
-/// replaced the cut `importers` (§3.11; audit PLUG-6).
+/// per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds
+/// inside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`
+/// and `ui.surfaces.cards` is `contributes.ui.surfaces.cards`. `fileCommands` replaced the cut
+/// `importers` (§3.11; audit PLUG-6).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -72,6 +74,16 @@ pub enum ContributionKind {
     UiLayouts,
     #[serde(rename = "ui.panels")]
     UiPanels,
+    #[serde(rename = "ui.handles")]
+    UiHandles,
+    #[serde(rename = "ui.tools")]
+    UiTools,
+    #[serde(rename = "ui.overlays.clip")]
+    UiOverlaysClip,
+    #[serde(rename = "ui.editors")]
+    UiEditors,
+    #[serde(rename = "ui.surfaces.cards")]
+    UiSurfacesCards,
     AgentProviders,
     Slots,
     FileCommands,
@@ -79,7 +91,7 @@ pub enum ContributionKind {
 }
 
 impl ContributionKind {
-    pub const ALL: [ContributionKind; 36] = [
+    pub const ALL: [ContributionKind; 41] = [
         ContributionKind::FontCatalogs,
         ContributionKind::CaptionStyles,
         ContributionKind::Commands,
@@ -112,6 +124,11 @@ impl ContributionKind {
         ContributionKind::UiThemes,
         ContributionKind::UiLayouts,
         ContributionKind::UiPanels,
+        ContributionKind::UiHandles,
+        ContributionKind::UiTools,
+        ContributionKind::UiOverlaysClip,
+        ContributionKind::UiEditors,
+        ContributionKind::UiSurfacesCards,
         ContributionKind::AgentProviders,
         ContributionKind::Slots,
         ContributionKind::FileCommands,
@@ -153,6 +170,11 @@ impl ContributionKind {
             ContributionKind::UiThemes => "ui.themes",
             ContributionKind::UiLayouts => "ui.layouts",
             ContributionKind::UiPanels => "ui.panels",
+            ContributionKind::UiHandles => "ui.handles",
+            ContributionKind::UiTools => "ui.tools",
+            ContributionKind::UiOverlaysClip => "ui.overlays.clip",
+            ContributionKind::UiEditors => "ui.editors",
+            ContributionKind::UiSurfacesCards => "ui.surfaces.cards",
             ContributionKind::AgentProviders => "agentProviders",
             ContributionKind::Slots => "slots",
             ContributionKind::FileCommands => "fileCommands",
@@ -162,6 +184,17 @@ impl ContributionKind {
 
     pub fn from_key(key: &str) -> Option<ContributionKind> {
         ContributionKind::ALL.into_iter().find(|k| k.key() == key)
+    }
+
+    /// Whether the host may change the kind in a minor (fc §3.14's stability marks). Every
+    /// `ui.*` kind is [`Stability::Preview`] (owner decision 2026-11-28, fc §14.0 Q6) for the
+    /// first year after the first stable SDK; promoting one needs a recorded decision.
+    pub fn stability(self) -> Stability {
+        if self.key().starts_with("ui.") {
+            Stability::Preview
+        } else {
+            Stability::Stable
+        }
     }
 
     /// Content that steers agents: medium risk, never auto-updated, and any change to it is
@@ -175,6 +208,17 @@ impl ContributionKind {
                 | ContributionKind::Rubrics
         )
     }
+}
+
+/// A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind
+/// lists it in its `preview` key, and its install plan warns `previewApi {kinds}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Stability {
+    /// Covered by the one-major-back promise (fc §7.5).
+    Stable,
+    /// May change in a minor.
+    Preview,
 }
 
 /// The kinds a host announcing `features` consumes: those whose `kind:` id it has, in

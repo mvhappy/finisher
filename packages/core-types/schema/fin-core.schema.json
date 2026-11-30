@@ -4873,7 +4873,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds\ninside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`\nand `ui.surfaces.cards` is `contributes.ui.surfaces.cards`. `fileCommands` replaced the cut\n`importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4907,6 +4907,11 @@
         "ui.themes",
         "ui.layouts",
         "ui.panels",
+        "ui.handles",
+        "ui.tools",
+        "ui.overlays.clip",
+        "ui.editors",
+        "ui.surfaces.cards",
         "agentProviders",
         "slots",
         "fileCommands",
@@ -8040,6 +8045,37 @@
       ],
       "type": "object"
     },
+    "FileInput": {
+      "additionalProperties": false,
+      "description": "The file the host staged in this job's `in/` before the process started.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of its bytes as staged, 64 lower-case hex digits.",
+          "type": "string"
+        },
+        "bytes": {
+          "description": "Its size as staged, at most [`MAX_FILE_INPUT_BYTES`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "Its type, a row of the host's table that the command `accepts`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The file's name in `in/` ([`file_name_ok`]); its extension is `mediaType`'s.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes",
+        "blake3"
+      ],
+      "type": "object"
+    },
     "FileMode": {
       "description": "How a mapped file may be used.",
       "enum": [
@@ -8048,6 +8084,48 @@
         "readWrite"
       ],
       "type": "string"
+    },
+    "FileOutput": {
+      "additionalProperties": false,
+      "description": "One file an export wrote to its `out/`.",
+      "properties": {
+        "bytes": {
+          "description": "The file's size, as written through the SDK's declared-size writer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "One of the command's `produces`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A plain name in `out/` ([`file_name_ok`]) with an extension of `mediaType`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "FileReceipt": {
+      "additionalProperties": false,
+      "description": "What a publish target answered: data shown to the invoker (scrubbed for agents, M2).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "FileRef": {
       "description": "A file under a handle: `path` relative to its root (the relative-path rule,\n[`relative_path_ok`]).",
@@ -8062,6 +8140,131 @@
       "required": [
         "handle",
         "path"
+      ],
+      "type": "object"
+    },
+    "FileResult": {
+      "description": "A `plugin.file` v1 job's answer, one per direction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "import",
+              "type": "string"
+            },
+            "tx": {
+              "$ref": "#/$defs/FileTx"
+            }
+          },
+          "required": [
+            "direction",
+            "tx"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "export",
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/FileOutput"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "direction",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "publish",
+              "type": "string"
+            },
+            "receipt": {
+              "$ref": "#/$defs/FileReceipt"
+            }
+          },
+          "required": [
+            "direction",
+            "receipt"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FileRun": {
+      "additionalProperties": false,
+      "description": "A `plugin.file` v1 job's params.",
+      "properties": {
+        "args": {
+          "description": "The arguments, checked by the host against the command's `args` schema."
+        },
+        "command": {
+          "description": "The file command's name in the manifest (not the `plugin:<id>/` registry name).",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileInput"
+            }
+          ],
+          "description": "Import and publish only."
+        },
+        "snapshot": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileSnapshot"
+            }
+          ],
+          "description": "Import and export only."
+        }
+      },
+      "required": [
+        "command",
+        "direction",
+        "args"
+      ],
+      "type": "object"
+    },
+    "FileSnapshot": {
+      "additionalProperties": false,
+      "description": "The branch state the run reads, held by the host from submit to the job's end.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "held": {
+          "description": "The host's handle on the snapshot it held at submit (opaque to plugins, as\n`CommandRun.snapshot`): every `project.snapshot` page of this job is that snapshot's.",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project",
+        "branch",
+        "rev",
+        "held"
       ],
       "type": "object"
     },
@@ -8152,6 +8355,34 @@
           "type": "object"
         }
       ]
+    },
+    "FileTx": {
+      "additionalProperties": false,
+      "description": "An import's transaction: fin-core ops, read and committed exactly as a command's\n`CommandOut::Tx` (Decision 5).",
+      "properties": {
+        "minSchemaVersion": {
+          "description": "As `CommandOut::Tx.minSchemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/$defs/Op"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "description": "As `CommandOut::Tx.schemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ops"
+      ],
+      "type": "object"
     },
     "Filter": {
       "description": "Which entries to read. Empty fields match everything.",
@@ -15590,6 +15821,13 @@
           },
           "type": "array"
         },
+        "preview": {
+          "description": "The `preview` contribution kinds it contributes (fc §3.14's stability marks; every\n`ui.*` kind), each once: exactly those, else `PLUGIN_MANIFEST_INVALID {path: /preview,\nreason: previewUndeclared | previewUnused, kinds}`. The install plan warns `previewApi\n{kinds}`, since the host may change such a kind in a minor. Host feature\n`field:preview`; an explicit `null` is refused, as for `requires`.",
+          "items": {
+            "$ref": "#/$defs/ContributionKind"
+          },
+          "type": "array"
+        },
         "publisher": {
           "$ref": "#/$defs/Publisher"
         },
@@ -20558,7 +20796,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14).",
       "properties": {
         "code": {
           "type": "string"
@@ -26976,6 +27214,21 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "Stability": {
+      "description": "A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind\nlists it in its `preview` key, and its install plan warns `previewApi {kinds}`.",
+      "oneOf": [
+        {
+          "const": "stable",
+          "description": "Covered by the one-major-back promise (fc §7.5).",
+          "type": "string"
+        },
+        {
+          "const": "preview",
+          "description": "May change in a minor.",
+          "type": "string"
+        }
+      ]
+    },
     "Stacks": {
       "description": "A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).",
       "properties": {
@@ -29934,6 +30187,132 @@
       "type": "object"
     },
     "UiAction": {
+      "type": "object"
+    },
+    "UiContributions": {
+      "additionalProperties": false,
+      "description": "`contributes.ui`: the UI contributions by surface.",
+      "properties": {
+        "editors": {
+          "description": "Kind `ui.editors`.",
+          "items": true,
+          "type": "array"
+        },
+        "handles": {
+          "description": "Kind `ui.handles`.",
+          "items": true,
+          "type": "array"
+        },
+        "inspectors": {
+          "description": "Kind `ui.inspectors`.",
+          "items": true,
+          "type": "array"
+        },
+        "keybindings": {
+          "description": "Kind `ui.keybindings`.",
+          "items": true,
+          "type": "array"
+        },
+        "keymaps": {
+          "description": "Kind `ui.keymaps`.",
+          "items": true,
+          "type": "array"
+        },
+        "layouts": {
+          "description": "Kind `ui.layouts`.",
+          "items": true,
+          "type": "array"
+        },
+        "menus": {
+          "description": "Kind `ui.menus`.",
+          "items": true,
+          "type": "array"
+        },
+        "overlays": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiOverlays"
+            }
+          ],
+          "description": "Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind\n`ui.overlays.clip`)."
+        },
+        "panels": {
+          "description": "Kind `ui.panels`.",
+          "items": true,
+          "type": "array"
+        },
+        "railItems": {
+          "description": "Kind `ui.railItems`.",
+          "items": true,
+          "type": "array"
+        },
+        "surfaces": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiSurfaces"
+            }
+          ],
+          "description": "Status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards\n(kind `ui.surfaces.cards`)."
+        },
+        "themes": {
+          "description": "Kind `ui.themes`.",
+          "items": true,
+          "type": "array"
+        },
+        "tools": {
+          "description": "Kind `ui.tools`.",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiOverlays": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.overlays`.",
+      "properties": {
+        "clip": {
+          "description": "Kind `ui.overlays.clip`.",
+          "items": true,
+          "type": "array"
+        },
+        "preview": {
+          "items": true,
+          "type": "array"
+        },
+        "timeline": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiSurfaces": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.surfaces`.",
+      "properties": {
+        "badges": {
+          "items": true,
+          "type": "array"
+        },
+        "cards": {
+          "description": "Kind `ui.surfaces.cards`.",
+          "items": true,
+          "type": "array"
+        },
+        "panes": {
+          "items": true,
+          "type": "array"
+        },
+        "statusItems": {
+          "items": true,
+          "type": "array"
+        },
+        "toasts": {
+          "items": true,
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "Ulid": {

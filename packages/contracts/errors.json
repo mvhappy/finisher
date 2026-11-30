@@ -6271,7 +6271,7 @@
       "description": "`FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses\nafter the plugin exited; nothing of the export is placed.",
       "properties": {
         "file": {
-          "description": "The output's name as the plugin declared it (a plain name, never a server path).",
+          "description": "The output's name as the plugin declared it (a plain name, never a server path), or\n`#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar\n(reason `name`): such a name is never echoed.",
           "type": "string"
         },
         "reason": {
@@ -15273,6 +15273,16 @@
           "description": "An analyzer's artifact kind.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "kinds": {
+          "description": "`previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

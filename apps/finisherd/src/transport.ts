@@ -21,6 +21,7 @@ import { ConnectionPeer, type Connections, ConnectionsTag } from "./connections.
 import { HandlersLive } from "./handlers.ts";
 import { makePipeSocketServer, type PipeServerOptions } from "./pipe.ts";
 import { makeFinProtocol } from "./protocol.ts";
+import { maxSocketPathBytes } from "./socket-path.ts";
 
 /** One server per server-data: a live finisherd already owns the socket. */
 function serverRunning(socket: string): ServerStartError {
@@ -42,8 +43,7 @@ export function isLive(path: string, timeoutMs = 1000): Promise<boolean> {
   });
 }
 
-/** The longest Unix socket path, in bytes: `sun_path` less its NUL (108 on Linux, 104 on macOS and the BSDs). */
-export const maxSocketPathBytes = (platform: NodeJS.Platform): number => (platform === "linux" ? 107 : 103);
+export { maxSocketPathBytes };
 
 /**
  * Makes `path` available for listening: fails if a live server answers on it, otherwise
