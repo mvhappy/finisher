@@ -154,10 +154,11 @@ pub struct HostOptions {
     /// answers before `send` returns).
     #[cfg(feature = "test-hooks")]
     pub after_send_for_test: Option<AfterSendHook>,
-    /// The clock a watch's `stall_ms` is measured on, in place of real time (tests: progress
-    /// that keeps a job alive however a loaded host schedules the processes).
+    /// The clock a process's `hello_ms`, hung limit and watch `stall_ms` are measured on, in
+    /// place of real time (tests: a deadline passes when the test moves the clock, however a
+    /// loaded host schedules the processes).
     #[cfg(feature = "test-hooks")]
-    pub stall_clock_for_test: Option<StallClock>,
+    pub deadline_clock_for_test: Option<DeadlineClock>,
     /// The thread of each spawn this names (`jobhost-wait`, `jobhost-out`, `jobhost-err` or
     /// `jobhost-in`) does not start (tests: a host short of threads, `EAGAIN`).
     #[cfg(feature = "test-hooks")]
@@ -175,9 +176,9 @@ pub struct HostOptions {
 #[cfg(feature = "test-hooks")]
 pub type AfterSendHook = Arc<dyn Fn(ProcId, &fin_jobs::HostMsg) + Send + Sync>;
 
-/// See [`HostOptions::stall_clock_for_test`]: the time now; it never goes back.
+/// See [`HostOptions::deadline_clock_for_test`]: the time now; it never goes back.
 #[cfg(feature = "test-hooks")]
-pub type StallClock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
+pub type DeadlineClock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
 
 /// What a Windows test hook learns about a process while it is suspended in its Jobs.
 #[cfg(all(windows, feature = "test-hooks"))]
@@ -225,7 +226,7 @@ impl HostOptions {
             #[cfg(feature = "test-hooks")]
             after_send_for_test: None,
             #[cfg(feature = "test-hooks")]
-            stall_clock_for_test: None,
+            deadline_clock_for_test: None,
             #[cfg(feature = "test-hooks")]
             fail_thread_for_test: None,
             #[cfg(feature = "test-hooks")]

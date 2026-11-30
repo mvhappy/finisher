@@ -1,21 +1,19 @@
 # fu-flaky-rs
 
 ## Goal
-Make the Rust flakes #982, #999, #1000, #1001 deterministic (no retries, longer timeouts or
-looser assertions) and prove each with 10 loaded runs; stress-prove #1002's fix from
-fu-228-ci-reds-2 without changing it here.
+Deterministic host_common deadlines (#1015); #999, #1000, #1001 done here (Mac 10/10 each).
 
 ## Status
-- #999: alive test waits for six `alive`s while the job holds the run loop (no 500 ms window).
-- #1000: walker deadlines on an injectable `WalkClock`; the test drives it.
-- #1001: `HostOptions::stall_clock_for_test`; the test moves it per progress.
-- #982: not reproduced yet.
+- #1015 fix committed but NOT compiled: worker1 fell under 25 GB free before its build ran.
+- `TestQosParams.waitMs` is now optional: generated core types not regenerated yet.
 
 ## Next step
-Build, red runs on the old tests, then 10 loaded runs each; reproduce #982.
+On a host with disk: `pnpm regen` (commit the generated core-types change), build, clippy
+`-D warnings` on fin-jobhost, fin-jobs, fin-workers (test-hooks), then 10 loaded runs of the
+whole `host_common` binary.
 
 ## Blockers/questions
-None.
+worker1 disk (19 GB free); no build there until it is over 25 GB.
 
 ## Last verification
-None yet.
+eac1f6ba0: Mac 10/10 for #999, #1000, #1001's tests; host_common binary 9/10 (#1015).

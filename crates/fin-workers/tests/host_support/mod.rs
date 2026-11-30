@@ -33,7 +33,7 @@ pub fn timing() -> Timing {
     }
 }
 
-/// A clock only the test moves (`HostOptions::stall_clock_for_test`).
+/// A clock only the test moves (`HostOptions::deadline_clock_for_test`).
 pub struct TestClock {
     origin: Instant,
     nanos: std::sync::atomic::AtomicU64,
@@ -66,6 +66,20 @@ pub struct TestHost {
     rx: Receiver<HostEvent>,
     backlog: Vec<HostEvent>,
     pub dir: tempfile::TempDir,
+    /// The host's deadlines run on a [`TestClock`]: an event is waited for as long as it
+    /// takes, since no deadline passes until the test moves the clock ([`host_clocked`]).
+    pub clocked: bool,
+}
+
+/// A host whose `hello`, hung and stall deadlines pass only when the test moves `clock`.
+pub fn host_clocked(clock: &Arc<TestClock>, f: impl FnOnce(&mut HostOptions)) -> TestHost {
+    let c = Arc::clone(clock);
+    let mut h = host_with(|o| {
+        o.deadline_clock_for_test = Some(Arc::new(move || c.now()));
+        f(o);
+    });
+    h.clocked = true;
+    h
 }
 
 pub fn host() -> TestHost {
@@ -98,6 +112,7 @@ pub fn host_observed(
         rx,
         backlog: Vec::new(),
         dir,
+        clocked: false,
     }
 }
 
@@ -176,6 +191,14 @@ impl TestHost {
         }
         let until = Instant::now() + WAIT;
         loop {
+            if self.clocked {
+                let e = self.rx.recv().expect("the host sends its events");
+                if pred(&e) {
+                    return e;
+                }
+                self.backlog.push(e);
+                continue;
+            }
             let left = until.saturating_duration_since(Instant::now());
             let e = self.rx.recv_timeout(left).unwrap_or_else(|_| {
                 panic!(
