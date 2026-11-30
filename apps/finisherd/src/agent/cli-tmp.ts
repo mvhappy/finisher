@@ -22,7 +22,7 @@
 //   leaves it empty; made again on a resume.
 // - **Removed** with the session (`blobs.ts` `removeSessionDir`) or with a host sandbox; the start
 //   sweeps this server's parent (`sweepCliTmp`, beside `sweepHostSandboxes`), never another's.
-import { constants, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { constants, lstatSync, readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, open, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,6 +31,7 @@ import { finError } from "../errors.ts";
 import { sameFile } from "../file-identity.ts";
 import { within } from "./cli-paths.ts";
 import { privateDir } from "./session-dirs.ts";
+import { realPathNative } from "../real-path.ts";
 
 /** The parent's name prefix: `fin-cli-<hash>`. */
 export const CLI_TMP_PREFIX = "fin-cli-";
@@ -46,7 +47,7 @@ export interface CliTmpOptions {
 
 const resolved = (p: string): string => {
   try {
-    return realpathSync(p);
+    return realPathNative(p);
   } catch {
     return p;
   }

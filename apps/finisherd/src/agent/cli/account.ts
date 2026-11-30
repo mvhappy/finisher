@@ -28,13 +28,14 @@
 //
 // **Finisher opens nothing under `providers/`**: the label comes from what the CLI prints.
 import { createHmac, randomBytes } from "node:crypto";
-import { closeSync, fsyncSync, linkSync, openSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, linkSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { b64u, KEY_BYTES } from "../../auth/crypto.ts";
 import { authDir, readKeyFile, writePrivateFile } from "../../auth/keys.ts";
 import { ensurePrivateDir } from "../../config.ts";
 import { finError } from "../../errors.ts";
+import { realPathNative } from "../../real-path.ts";
 
 /** The CLI harnesses with an account record. */
 export type CliHarness = "claudeCode" | "codex";
@@ -172,7 +173,7 @@ export type AccountAudit = (by: By, details: { accountHash: string; previousHash
 const audits = new Map<string, AccountAudit>();
 const keyOf = (serverData: string) => {
   try {
-    return realpathSync(serverData);
+    return realPathNative(serverData);
   } catch {
     return serverData;
   }
