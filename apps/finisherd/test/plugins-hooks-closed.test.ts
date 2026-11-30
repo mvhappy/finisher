@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { HookConfig } from "../src/hooks/config.ts";
 import { type HookAt, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineImpl } from "../src/hooks/engine.ts";
 import { makePluginHooks } from "../src/plugins/host/hooks.ts";
+import { type PackageTree, treeOf } from "../src/plugins/host/tree-hash.ts";
 import type { InstalledFull } from "../src/plugins/tables.ts";
 
 const ID = "@x/p";
@@ -74,7 +75,7 @@ const update = (w: World, hooks: readonly HookContribution[]) => {
 };
 
 /** The plugin, enabled with `hooks` and an observe grant on every blocking-before event, in the engine. */
-function world(hooks: readonly HookContribution[] | string, state: State = "active"): World {
+function world(hooks: readonly HookContribution[] | string, state: State = "active", readTree?: (root: string, keep: string) => Promise<PackageTree | undefined>): World {
   const serverData = join(tmp, "server-data");
   writeManifest(hooks);
   const w = { state, version: "1.0.0", treeHash: treeHashNow(), looped: new Set<string>(), answer: { result: { reply: "allow" } }, submitted: [] as string[], notices: [] as HookNotice[] } as Omit<World, "engine"> & { engine?: HookEngineImpl };
@@ -85,6 +86,7 @@ function world(hooks: readonly HookContribution[] | string, state: State = "acti
     tables: { installed: () => [row()], installedFull: () => row(), grants: () => [JSON.stringify(grant)] } as never,
     rightsOf: () => ({ projects: "all" }) as never,
     looped: (id, scope) => id === ID && w.looped.has(scope),
+    ...(readTree === undefined ? {} : { readTree }),
   });
   p.bind({
     submit: (_o: unknown, spec: { params: { handler: string } }) => Effect.sync(() => (w.submitted.push(spec.params.handler), { id: `j${w.submitted.length}` }) as unknown as JobView),
@@ -312,6 +314,41 @@ describe("the lapse is checked against the installed manifest now", () => {
     w.state = "revoked";
     writeManifest("{ not json");
     expect((await fire(w, "PreCommand", PA)).blocked).toMatchObject({ reason: "unreadable", plugin: { id: ID, state: "unreadable" } });
+    expect(w.notices).toEqual([]);
+  });
+
+  test("update_committed_during_verification_blocks: the row moved to another install while its tree was hashed", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let hashing: (() => void) | undefined;
+    const started = new Promise<void>((r) => (hashing = r));
+    // The old tree still verifies; the updater commits the new row before the old folder goes.
+    const w = world([advice()], "crashLoop", async (root, keep) => {
+      const t = await treeOf(root, keep);
+      hashing!();
+      await gate;
+      return t;
+    });
+    const out = fire(w, "PreCommand", PA);
+    await started;
+    w.version = "1.1.0";
+    w.treeHash = "0".repeat(64);
+    release!();
+    expect((await out).blocked).toMatchObject({ hook: `plugin:${ID}/advice`, reason: "crashLoop", plugin: { id: ID, state: "crashLoop" } });
+    expect(w.notices).toEqual([]);
+  });
+
+  test("lapse_parses_the_hashed_manifest_bytes: a manifest swapped back before hashing never lends its advisory entry", async () => {
+    // Installed: `advice` a guard. On disk at the check: an edit marking it advisory, put back as hashing starts.
+    const installed = JSON.stringify({ id: ID, contributes: { hooks: [{ event: "PreCommand", handler: "advice" }] } });
+    const w = world([advice()], "crashLoop", (root, keep) => {
+      writeManifest(installed);
+      return treeOf(root, keep);
+    });
+    writeManifest(installed);
+    w.treeHash = treeHashNow();
+    writeManifest([advice()]);
+    expect((await fire(w, "PreCommand", PA)).blocked).toMatchObject({ hook: `plugin:${ID}/advice`, reason: "crashLoop", plugin: { id: ID, state: "crashLoop" } });
     expect(w.notices).toEqual([]);
   });
 });

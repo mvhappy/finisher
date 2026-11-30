@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testHooks } from "@finisher/fin-node";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { treeHashOf } from "../src/plugins/host/tree-hash.ts";
+import { treeHashOf, treeOf } from "../src/plugins/host/tree-hash.ts";
 
 let root: string;
 beforeEach(() => {
@@ -41,4 +41,12 @@ test("tree_hash_refuses_a_symlink_or_a_missing_root", async () => {
   symlinkSync("index.js", join(root, "lib", "link.js"));
   expect(await treeHashOf(root)).toBeUndefined();
   expect(await treeHashOf(join(root, "nope"))).toBeUndefined();
+});
+
+test("tree_keeps_the_hashed_bytes_of_one_file: the kept file's bytes are the ones the hash covers", async () => {
+  const t = await treeOf(root, "finisher-plugin.json");
+  expect(t?.hash).toBe(native());
+  expect(t?.kept?.toString("utf8")).toBe('{"id":"@x/p"}');
+  expect((await treeOf(root, "lib/index.js"))?.kept?.toString("utf8")).toBe("export {};\n");
+  expect((await treeOf(root, "missing.json"))?.kept).toBeUndefined();
 });
