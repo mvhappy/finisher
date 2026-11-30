@@ -27,7 +27,7 @@ const GATE = "@acme/gate";
 /** A code plugin with an advisory `PreCommand` handler (`advice`) and a guard (`guard`). */
 const gated = (version: string) => ({
   ...code(GATE, version, [{ perm: "hooks:observe", hooks: ["PreCommand"] }]),
-  manifest: { hostApi: "^1.2", contributes: { hooks: [{ event: "PreCommand", handler: "advice", onTimeout: "allow" }, { event: "PreCommand", handler: "guard" }] } },
+  manifest: { hostApi: "^1.3", contributes: { hooks: [{ event: "PreCommand", handler: "advice", onTimeout: "allow" }, { event: "PreCommand", handler: "guard" }] } },
 });
 const hookRow = (handler: string): ConfiguredHook => ({ layer: "plugin", source: GATE, id: handler, event: "PreCommand" as HookEvent, plugin: GATE, ...(handler === "advice" ? { onTimeout: "allow" as const } : {}) });
 const REQ: PluginHookRequest = { event: "PreCommand", v: 1, payload: {} };

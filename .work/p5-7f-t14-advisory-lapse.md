@@ -1,11 +1,11 @@
 # p5-7f-t14-advisory-lapse
 
-Goal: #980 review fixes 1-4 (advisory lapse on registry revocation, install identity after verify, parse the hashed manifest bytes, spec 6.5 crash loops as built).
+Goal: #980 review fixes 1-4 (advisory lapse on registry revocation, install identity after verify, parse the hashed manifest bytes, spec 6.5 crash loops as built), integrated with #899 (`disabledBy`, `held()`).
 
-Status: fixes, tests and spec committed; tests not yet run (the host's heavy lock never came free).
+Status: merged origin/sp4c-edit-breadth; `lapsable()` is now `held()` (enabled, or `disabledBy: advisory`); a person's disable of a revoked plugin lapses nothing (tests in `plugins-hooks-revoked.test.ts`).
 
-Next step: from the repo root (root vitest config loads the test-hooks addon), `CARGO_TARGET_DIR=~/.cache/fin-targets/lane-p5 CARGO_BUILD_JOBS=3 heavy pnpm exec vitest run --maxWorkers=3 apps/finisherd/test/plugins-hooks apps/finisherd/test/plugins-tree-hash.test.ts apps/finisherd/test/plugins-crash-loop apps/finisherd/test/hooks-`; fix anything red.
+Next step: none if verification is green; then land.
 
 Blockers/questions: none.
 
-Last verification: `pnpm --filter finisherd typecheck` exit 0; `node scripts/gates.mjs` all 62 passed (with the fixes applied).
+Last verification: see the merge's verification commit (vitest on hooks/plugins suites, `pnpm --filter finisherd typecheck`, `node scripts/gates.mjs`, `scripts/land-check.sh`).
