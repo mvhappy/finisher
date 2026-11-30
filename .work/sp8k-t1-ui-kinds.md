@@ -5,7 +5,7 @@
 (`UiContributions`), the manifest's `preview` key (`field:preview`) and the plan warning `previewApi`.
 
 ## Status
-- Built and verified; pushed to home. Not submitted to the queue.
+- Built; review fixes in; pushed to home. Land-check to run on a Linux host (coordinator). Not queued.
 
 ## Next step
 - Review, then land --task 911.

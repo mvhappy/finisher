@@ -265,8 +265,11 @@ impl<'de> Deserialize<'de> for Contributes {
 /// Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
 /// other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
 // The schema of `Contributes`, which serialises by hand. `ui` joins it with the first `ui.*`
-// kind the host consumes (its `kind:` id then covers it in `tests/manifest_freeze.rs`); until
-// then `UiContributions` is exported on its own (`crate::schema`).
+// kind the host consumes, never before: `tests/manifest_freeze.rs` needs a `kind:ui.*` id in
+// `HOST_FEATURES` (consumed) or a `PENDING_FEATURES` row to cover its fields, and
+// `tests/ui_manifest.rs` (`contributes_schema_gains_ui_with_its_first_consumed_kind`) fails the
+// commit that consumes one without adding `ui` here. Until then `UiContributions` is exported on
+// its own (`crate::schema`).
 #[derive(JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[allow(dead_code)]

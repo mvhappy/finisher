@@ -703,7 +703,7 @@ fn a_plan_warns_of_command_spellings_it_removes() {
 #[test]
 fn plan_warns_preview_api() {
     // fc §3.14, §9 (plan 8K Task 1): a pack contributing preview kinds says so in `preview`, and
-    // its plan warns `previewApi {kinds}`, sorted. No host consumes a `ui.*` kind yet, so the
+    // its plan warns `previewApi {kinds}`, in `ContributionKind::ALL`'s order. No host consumes a `ui.*` kind yet, so the
     // host here is one that consumes two (as a later 8K task's will).
     use fin_plugin_api::ContributionKind;
     use fin_plugin_api::features::Feature;
@@ -732,7 +732,7 @@ fn plan_warns_preview_api() {
     assert_eq!(codes(&plan), ["previewApi"]);
     assert_eq!(
         plan.warnings[0].details["kinds"],
-        json!(["ui.panels", "ui.themes"])
+        json!(["ui.themes", "ui.panels"])
     );
     // A pack with no preview kind is not warned (`plan_verifies_unpacks_and_validates`), and this
     // host refuses the same pack, since it consumes neither kind.

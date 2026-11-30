@@ -88,6 +88,41 @@ fn ui_unknown_surface_is_schema_error() {
         assert_eq!(errs[0].path(), Some(path), "{ui}");
         assert!(errs[0].message.contains("contributes.ui"), "{errs:?}");
     }
+    // An explicit `null` is refused, never read as absent (it would contribute no kind and
+    // skip every check), at its pointer.
+    for (ui, path) in [
+        (json!({ "panels": null }), "/contributes/ui/panels"),
+        (json!({ "overlays": null }), "/contributes/ui/overlays"),
+        (json!({ "surfaces": null }), "/contributes/ui/surfaces"),
+        (
+            json!({ "overlays": { "clip": null } }),
+            "/contributes/ui/overlays/clip",
+        ),
+        (
+            json!({ "surfaces": { "cards": null } }),
+            "/contributes/ui/surfaces/cards",
+        ),
+        (
+            json!({ "surfaces": { "panes": [], "toasts": null } }),
+            "/contributes/ui/surfaces/toasts",
+        ),
+    ] {
+        let v = set(fixture("content-pack"), "/contributes/ui", ui.clone());
+        let errs = check(&v).unwrap_err();
+        assert_eq!(errs.len(), 1, "{ui}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("schema"), "{ui}");
+        assert_eq!(errs[0].path(), Some(path), "{ui}");
+    }
+    // Another schema error in `ui` (a member that is not a list) is not pinned on a later
+    // unknown key: only serde's unknown-field error is.
+    let v = set(
+        fixture("content-pack"),
+        "/contributes/ui",
+        json!({ "menus": 5, "nonsense": [] }),
+    );
+    let errs = check(&v).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("schema"));
+    assert_eq!(errs[0].path(), Some(""), "{errs:?}");
     // A schema error elsewhere (an unknown top-level key, read before `contributes`) keeps the
     // manifest's own pointer, even beside a bad `ui`.
     let v = set(
@@ -250,6 +285,67 @@ fn preview_undeclared_refused() {
         .find(|e| e.reason() == Some("previewUndeclared"))
         .unwrap();
     assert_eq!(invalid_kinds(undeclared), &json!(["ui.themes"]));
+    let unsupported: Vec<&Value> = errs
+        .iter()
+        .filter(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
+        .map(|e| &e.details["kind"])
+        .collect();
+    assert_eq!(unsupported, [&json!("ui.panels")], "{errs:?}");
+}
+
+#[test]
+fn ui_key_tables_match_the_types() {
+    // `unknown_key`'s tables and the structs' fields are the same sets, both ways.
+    use fin_plugin_api::manifest::ui::{UI_KEYS, UI_OVERLAY_KEYS, UI_SURFACE_KEYS};
+    use fin_plugin_api::manifest::{UiContributions, UiOverlays, UiSurfaces};
+    fn props(schema: schemars::Schema) -> BTreeSet<String> {
+        let v = serde_json::to_value(schema).unwrap();
+        v["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+    let set_of = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(
+        props(schemars::schema_for!(UiContributions)),
+        set_of(UI_KEYS)
+    );
+    assert_eq!(
+        props(schemars::schema_for!(UiSurfaces)),
+        set_of(UI_SURFACE_KEYS)
+    );
+    assert_eq!(
+        props(schemars::schema_for!(UiOverlays)),
+        set_of(UI_OVERLAY_KEYS)
+    );
+}
+
+#[test]
+fn contributes_schema_gains_ui_with_its_first_consumed_kind() {
+    // `ui` stays out of `Contributes`' schema while no `ui.*` kind is consumed (the schema lists
+    // the consumed kinds, and the freeze needs a `kind:ui.*` id to cover its fields); the
+    // commit that consumes one must add it.
+    let schema = serde_json::to_value(schemars::schema_for!(Manifest)).unwrap();
+    let has_ui = schema["$defs"]["Contributes"]["properties"]
+        .as_object()
+        .unwrap()
+        .contains_key("ui");
+    let consumed_ui = fin_plugin_api::consumable(&host_features())
+        .iter()
+        .any(|k| k.key().starts_with("ui."));
+    assert_eq!(
+        has_ui, consumed_ui,
+        "Contributes' schema has `ui` exactly when the host consumes a ui.* kind"
+    );
+}
+
+#[test]
+fn kinds_are_listed_in_table_order() {
+    // Every `kinds` list (previewUndeclared, previewUnused, previewApi, the order of
+    // PLUGIN_CONTRIBUTION_UNSUPPORTED) follows `ContributionKind::ALL`, which is the enum's order.
+    assert!(ContributionKind::ALL.windows(2).all(|w| w[0] < w[1]));
 }
 
 #[test]

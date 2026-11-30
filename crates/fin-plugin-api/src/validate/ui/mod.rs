@@ -4,13 +4,14 @@
 //! /preview, reason: previewUndeclared, kinds}`; a listed kind it does not contribute, or a
 //! stable one, is `previewUnused {kinds}`. A contributed kind this host does not consume is
 //! refused as `PLUGIN_CONTRIBUTION_UNSUPPORTED` already (`content`), so it is not asked for
-//! here; listing it is not `previewUnused`. Each kind is listed once (`duplicatePreview`).
+//! here; listing it is not `previewUnused`. Each kind is listed once (`duplicatePreview`). Every
+//! `kinds` list is in `ContributionKind::ALL`'s order, as the plan's `previewApi`.
 
 use std::collections::BTreeSet;
 
 use super::{Invalid, ValidateCtx};
 use crate::contribution::{ContributionKind, Stability, consumable};
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, ui};
 
 pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     let eaten = consumable(&ctx.features);
@@ -73,12 +74,19 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     }
 }
 
-/// The pointer of a schema error in `contributes.ui` (an unknown surface key), read from the
-/// manifest's text when the strict parse failed there (its `message` names `contributes.ui`).
+/// The pointer of a schema error in `contributes.ui`, read from the manifest's text when the
+/// strict parse failed there: an unknown surface key (serde's unknown-field error) or a member
+/// set to `null` ([`ui::NULL_MEMBER`]). Any other error there keeps the manifest's pointer.
 pub(super) fn schema_path(text: &str, message: &str) -> Option<String> {
-    if !message.starts_with("contributes.ui:") {
-        return None;
-    }
+    let rest = message.strip_prefix("contributes.ui:")?;
+    let find: fn(&serde_json::Value) -> Option<String> =
+        if rest.trim_start().starts_with("unknown field") {
+            ui::unknown_key
+        } else if rest.contains(ui::NULL_MEMBER) {
+            ui::null_member
+        } else {
+            return None;
+        };
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    crate::manifest::ui::unknown_key(v.pointer("/contributes/ui")?)
+    find(v.pointer("/contributes/ui")?)
 }

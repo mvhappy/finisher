@@ -235,17 +235,16 @@ pub(super) fn command_warnings(m: &Manifest, installed: &[String]) -> Vec<PlanWa
 }
 
 /// `previewApi {kinds}` (fc §3.14, §9; plan 8K Task 1): the preview kinds `m` contributes,
-/// which the host may change in a minor, sorted; absent when there is none.
+/// which the host may change in a minor, in `ContributionKind::ALL`'s order (as validation's
+/// `kinds`); absent when there is none.
 pub(super) fn preview_warning(m: &Manifest) -> Option<PlanWarning> {
-    let mut kinds: Vec<&str> = m
+    let kinds: std::collections::BTreeSet<fin_plugin_api::ContributionKind> = m
         .contributes
         .kinds()
         .into_iter()
         .filter(|k| k.stability() == fin_plugin_api::Stability::Preview)
-        .map(|k| k.key())
         .collect();
-    kinds.sort_unstable();
-    kinds.dedup();
+    let kinds: Vec<&str> = kinds.into_iter().map(|k| k.key()).collect();
     (!kinds.is_empty()).then(|| PlanWarning::new("previewApi", json!({ "kinds": kinds })))
 }
 
