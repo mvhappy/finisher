@@ -7,17 +7,15 @@ the golden table `crates/fin-plugin-api/tests/data/ui-expr.json`, the `x-ui` exp
 mirror `scripts/registries/ui-tables.mjs`.
 
 ## Status
-- Review findings 1-12 addressed in code, tests and spec (fc §3.14, §5.3, §5.13; plan Decision 3
-  now `slot.<qualified><pointer>`); first compile pending the heavy lock.
+- Review findings 1-12 addressed and verified; branch merged with integration (clean); ready for the lane to land.
 
 ## Next step
-- Under heavy (CARGO_TARGET_DIR=~/.cache/fin-targets/lane-p3b): `cargo test -p fin-plugin-api`,
-  `pnpm regen` (commit `generated/ui-tables.ts`, `x-ui`, core-types `UiTables`/`ExprOp`/
-  `ExprProblem`), clippy fin-plugin-api + fin-store, contracts vitest `src/ui-expr.test.ts`,
-  `node scripts/gates.mjs --fast`; fix what fails.
+- Lane lands the branch (no open items in the branch).
 
 ## Blockers/questions
-- Host heavy lock contention (other lanes' long jobs).
+- None.
 
 ## Last verification
-- `node --test scripts/registries/ui-tables.test.mjs`: 2/2 pass (before the review fixes).
+- `cargo test -p fin-plugin-api` 258 pass; clippy fin-plugin-api + fin-store `-D warnings` clean.
+- `pnpm regen` is a fixpoint; contracts vitest `src/ui-expr.test.ts` 5/5; contracts `tsc --noEmit` clean.
+- `node --test scripts/registries/ui-tables.test.mjs` 2/2; `node scripts/gates.mjs --fast` 32 passed.
