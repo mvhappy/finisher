@@ -1,6 +1,6 @@
 /* eslint-disable */
 /**
- * Generated from the JSON Schema of the fin-eval types crates/fin-eval/examples/export_schema.rs lists, by scripts/generate.mjs.
+ * Generated from the JSON Schema of the fin-eval types crates/fin-eval/examples/export_eval_schema.rs lists, by scripts/generate.mjs.
  * Do not edit by hand: change the Rust types and run `pnpm --filter @finisher/eval generate`.
  */
 

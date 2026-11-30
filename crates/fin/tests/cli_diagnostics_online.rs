@@ -64,10 +64,14 @@ fn raw(sd: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, Stri
     )
 }
 
+/// The journal as `export` prints it. The read records nothing (`FIN_DIAGNOSTICS=off`): its
+/// `cli.command` would be sent after the answer, fire and forget, so one would still be on its
+/// way when the caller acts on what it read, and land after a purge that should leave nothing
+/// (#995).
 fn lines(sd: &Path, cwd: &Path, args: &[&str]) -> Vec<Value> {
     let mut a = vec!["diagnostics", "export"];
     a.extend_from_slice(args);
-    let (code, out) = raw(sd, cwd, &a, &[]);
+    let (code, out) = raw(sd, cwd, &a, &[("FIN_DIAGNOSTICS", "off")]);
     assert_eq!(code, 0, "{out}");
     out.lines()
         .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
@@ -510,8 +514,12 @@ fn diagnostics_export_filters_limit_and_as_upload() {
         marker_edit(&dir, sd, l);
     }
     let all = wait(sd, root, &[], |e| commands(e, "marker.add").len() == 3);
-    let stamps: Vec<u64> = all.iter().map(|e| e["ts"].as_u64().unwrap()).collect();
-    assert!(stamps.windows(2).all(|w| w[0] <= w[1]), "newest last");
+    // Newest last is write order, which the entry ids carry (spec §21.1: write order is the
+    // ULID's, monotonic even when the clock goes back). `ts` is the emitter's clock, not the
+    // order: the writer stamps its own entries (`rpc.stats`, `journal.dropped`) when it writes
+    // them, ahead of entries stamped earlier still queued for it (#1011).
+    let ids: Vec<&str> = all.iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "newest last: {ids:?}");
     let kinds = lines(
         sd,
         root,
@@ -526,9 +534,9 @@ fn diagnostics_export_filters_limit_and_as_upload() {
     let cli = lines(sd, root, &["--kind", "cli.command"]);
     let two = lines(sd, root, &["--kind", "cli.command", "--limit", "2"]);
     assert_eq!(two.len(), 2);
-    // Each export records itself, so the lists grow between calls: compare order, not identity.
+    // The limit keeps the newest entries, still oldest first.
     assert!(cli.len() >= 3);
-    assert!(two[0]["ts"].as_u64() <= two[1]["ts"].as_u64());
+    assert!(two[0]["id"].as_str() < two[1]["id"].as_str(), "{two:?}");
     assert!(lines(sd, root, &["--since", "2999-01-01"]).is_empty());
     assert!(!lines(sd, root, &["--since", "2000-01-01"]).is_empty());
     let mine = lines(sd, root, &["--project", &id]);
@@ -615,7 +623,12 @@ fn diagnostics_purge_selectors() {
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let before = purge(&mut console, json!({ "before": 32_503_680_000_000_u64 }));
     assert!(before["removedTotal"].as_u64().unwrap() >= 1, "{before}");
-    assert!(lines(sd, root, &[]).is_empty());
+    // Read on the console's connection: a new `fin` run's handshake (`server.hello`,
+    // `auth.prove`) is timed, and its `rpc.stats` window could close and be written before its
+    // export reads (#995).
+    let left = console.call("diagnostics.export", json!({}));
+    assert_eq!(left["_tag"], "Success", "{left}");
+    assert_eq!(left["value"]["lines"], json!([]), "{left}");
     marker_edit(&dir, sd, "c");
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let all = purge(&mut console, json!("all"));

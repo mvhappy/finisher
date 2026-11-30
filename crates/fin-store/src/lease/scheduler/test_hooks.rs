@@ -121,4 +121,23 @@ impl Handle {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         s.beats + s.failed
     }
+
+    /// Test hook: waits until step 5 has written the release of `n` leases let go in all
+    /// ([`Handle::released`]), or the table is fenced or ended (then it panics: never released).
+    #[doc(hidden)]
+    pub fn wait_released(&self, n: u64) {
+        let s = lock(&self.shared.state);
+        let (s, _) = self
+            .shared
+            .wake
+            .wait_timeout_while(s, HANG_GUARD, |s| {
+                s.released < n && s.lost.is_none() && !s.exited
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            s.released >= n,
+            "step 5 released {} of {n} leases let go",
+            s.released
+        );
+    }
 }
