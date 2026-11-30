@@ -364,10 +364,20 @@ fn the_check_probes_on_the_capability_probes_gpu() {
     let mut family = crate::media::MediaFamily::new(true);
     let warm = &mut family.state;
     assert!(warm.gpu.is_none() && warm.report.is_none());
-    let got = match checks(warm, &EncoderQualityParams::default()) {
+    let check = |warm: &mut Warm| match checks(warm, &EncoderQualityParams::default()) {
         Ok(r) => r,
         Err(e) => panic!("the check failed: {e:?}"),
     };
+    let mut got = check(warm);
+    // #1018: under load the probe can run out of time; its provisional report is not kept, and
+    // the next check probes again (as the server's re-probe does) until one is kept.
+    for _ in 1..5 {
+        if warm.report.is_some() {
+            break;
+        }
+        eprintln!("notice: a provisional probe (a timeout under load); checking again");
+        got = check(warm);
+    }
     assert_eq!(got.check_version, QUALITY_CHECK_VERSION);
     let Some(gpu) = warm.gpu.as_ref() else {
         assert!(

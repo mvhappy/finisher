@@ -11,7 +11,7 @@ use crate::backend::{BACKENDS, Os};
 use crate::export::choose::CapsView;
 use crate::export::facts::OriginalState;
 use crate::export::severity::{self, Severity};
-use crate::jobs::{CapLevel, Direction, audio_decoder_for};
+use crate::jobs::{Direction, audio_decoder_for};
 use crate::{AudioCodec, VideoCodec};
 
 /// How many ids a message names before "and N more" (the details list them all).
@@ -137,7 +137,7 @@ fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
         // Every row of the codec counts: the facts name a source's profile number but not its
         // depth or chroma, which pick a row (`Profile::of`); the worker refuses typed when the
         // source's own row does not decode.
-        CapsView::V2(c) => c.rows(codec).any(|r| r.decode != CapLevel::None),
+        CapsView::V2(c) => c.rows(codec).any(|r| r.decode.available()),
         CapsView::Static => BACKENDS
             .iter()
             .any(|b| b.serves_without_answer(os, Direction::Decode, codec)),
@@ -156,7 +156,7 @@ fn audio_decodes(view: &CapsView, codec: AudioCodec) -> bool {
         CapsView::Static => None,
     };
     match row {
-        Some(r) => r.decode != CapLevel::None,
+        Some(r) => r.decode.available(),
         None => audio_decoder_for(Some(codec)).is_some(),
     }
 }

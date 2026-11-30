@@ -294,7 +294,14 @@ mod tests {
             vec![vt.arc(), Arc::new(fin_codecs::av1::Dav1dBackend)],
             vec![Arc::new(fin_codecs::av1::SvtBackend)],
         );
-        let report = probe::probe(&backends);
+        // The fixture's deadline and its retry's (#1018), shortened: the fake hangs for good.
+        let second = std::time::Duration::from_secs(1);
+        let d = probe::Deadlines {
+            decode: second,
+            retry: second,
+            ..probe::Deadlines::default()
+        };
+        let report = probe::probe_within(&backends, d);
         assert!(report.provisional && report.excluded.is_empty());
         let wire = serde_json::to_value(answer(&report, None, WorkerSandbox::None)).unwrap();
         let fixture: Value = serde_json::from_str(DECODER_HUNG).unwrap();

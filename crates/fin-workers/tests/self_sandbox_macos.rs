@@ -441,10 +441,14 @@ fn capabilities(server: &Server, job: &Job, confined: bool) -> serde_json::Value
         p.hello();
         p
     };
-    let mut start = job.start("media.capabilities", json!({}), &[]);
-    start.diagnostics = true;
-    p.send(&HostMsg::Start(start));
-    let run = p.drive(no_calls);
+    // #1018: a final answer (a provisional one, under load, is asked for again).
+    let ask = || {
+        let mut start = job.start("media.capabilities", json!({}), &[]);
+        start.diagnostics = true;
+        p.send(&HostMsg::Start(start));
+        p.drive(no_calls)
+    };
+    let run = media_support::final_caps(ask, |r| r.result().clone());
     let mut caps = run.diags("media.capabilities")[0].clone();
     // The fields that name the run, not the machine.
     if let Some(o) = caps.as_object_mut() {

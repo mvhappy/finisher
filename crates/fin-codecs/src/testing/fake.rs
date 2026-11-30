@@ -318,6 +318,8 @@ pub struct FakeEncoderBackend {
     pub held: Option<Arc<FakeEncoderBackend>>,
     /// The H.264 stream its sessions give ([`Self::scripting`]; `None`: pts packets).
     pub script: Option<Arc<H264Script>>,
+    /// Sessions still to hang at their first frame ([`Self::hanging_first`]).
+    pub hang_first: AtomicU32,
 }
 
 impl FakeEncoderBackend {
@@ -338,7 +340,15 @@ impl FakeEncoderBackend {
             adapter: None,
             held: None,
             script: None,
+            hang_first: AtomicU32::new(0),
         }
+    }
+
+    /// Its next `n` sessions hang at their first frame, the later ones behave (an encoder a
+    /// busy machine starves for a while, #1018).
+    pub fn hanging_first(self, n: u32) -> Self {
+        self.hang_first.store(n, Ordering::SeqCst);
+        self
     }
 
     /// Its sessions give `script`'s H.264 stream.
@@ -455,8 +465,16 @@ impl EncoderBackend for FakeEncoderBackend {
         }
         self.opened.fetch_add(1, Ordering::SeqCst);
         let intra = cfg.gop.intra_only;
+        let starved = (self.hang_first)
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        let behaviour = (self.intra_behaviour.filter(|_| intra)).unwrap_or(self.behaviour);
         Ok(Box::new(FakeEncoder {
-            behaviour: (self.intra_behaviour.filter(|_| intra)).unwrap_or(self.behaviour),
+            behaviour: if starved {
+                EncodeBehaviour::HangAfter(0)
+            } else {
+                behaviour
+            },
             hw: self.session_hw,
             sent: 0,
             frames: self.frames.clone(),

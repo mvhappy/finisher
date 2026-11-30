@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fin_codecs::probe::{
-    self, AUDIO_ROWS, DECODE_DEADLINE, GAPS, Gap, MAX_SESSIONS, ROWS, guidance,
+    self, AUDIO_ROWS, DECODE_DEADLINE, Deadlines, GAPS, Gap, MAX_SESSIONS, ROWS, guidance,
 };
 use fin_codecs::testing::fake::{
     DecodeBehaviour, EncodeBehaviour, FakeDecoderBackend, FakeEncoderBackend,
@@ -244,10 +244,68 @@ fn guidance_rows_name_their_direction() {
 }
 
 fn probe_of(encoders: Vec<Arc<dyn EncoderBackend>>) -> probe::Report {
-    probe::probe(&ProbeResult::new(
-        Vec::<Arc<dyn DecoderBackend>>::new(),
-        encoders,
-    ))
+    // The retry of a hung clip waits a second here, not `RETRY_DEADLINE`'s twelve.
+    let retry = Duration::from_secs(1);
+    let d = Deadlines {
+        retry,
+        ..Deadlines::default()
+    };
+    probe::probe_within(&encoders_only(encoders), d)
+}
+
+fn encoders_only(encoders: Vec<Arc<dyn EncoderBackend>>) -> ProbeResult {
+    ProbeResult::new(Vec::<Arc<dyn DecoderBackend>>::new(), encoders)
+}
+
+/// A clip's deadline of a second (the fakes hang for good or answer at once), its retry's
+/// `retry`.
+fn quick(retry: Duration) -> Deadlines {
+    Deadlines {
+        clip: Some(Duration::from_secs(1)),
+        decode: DECODE_DEADLINE,
+        retry,
+    }
+}
+
+#[test]
+fn a_clip_late_once_passes_on_its_retry() {
+    // #1018: a busy machine starves the encoder's first session past its deadline. A missed
+    // deadline is not evidence of no capability: the clip is tried again, more patiently, and
+    // passes; the first session, still wedged, counts towards the session limit.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .hanging_first(1)
+        .session_limit(3)
+        .arc();
+    let r = probe::probe_within(&encoders_only(vec![vt]), quick(Duration::from_secs(60)));
+    assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert!(!r.provisional);
+    assert_eq!(r.encoders[0].session_limit, Some(3));
+}
+
+#[test]
+fn a_clip_late_twice_is_unknown_until_a_later_probe() {
+    // Late on its retry too: left out as hung, and the row says `unknown`, never `none`; the
+    // report is provisional (not kept), so the next probe asks again and finds the encoder.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .hanging_first(2)
+        .arc();
+    let backends = encoders_only(vec![vt]);
+    let r = probe::probe_within(&backends, quick(Duration::from_millis(500)));
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::Unknown, "{h264:?}");
+    assert!(r.provisional && r.encoders.is_empty());
+    let out: Vec<_> = (r.excluded.iter())
+        .map(|x| (x.backend.as_str(), x.reason, x.code.as_str()))
+        .collect();
+    assert_eq!(out, [("videotoolbox", ExclusionReason::Hung, "ENCODER_HUNG")]);
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    assert!(fixes.contains(&guidance::row(Gap::EncoderHungClip).fix), "{h264:?}");
+    assert!(!fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix), "{h264:?}");
+    assert_eq!(serde_json::to_value(h264.encode).unwrap(), "unknown");
+    let r = probe::probe_within(&backends, quick(Duration::from_secs(60)));
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert!(!r.provisional && r.excluded.is_empty());
 }
 
 #[test]
@@ -462,18 +520,26 @@ fn failed_platform_decoder_dropped() {
 #[test]
 fn hung_platform_decoder_dropped_in_time() {
     // A wedged platform decoder cannot hold up `media.capabilities`: its fixture's decode is
-    // abandoned at the deadline, the decoder dropped, and the report provisional. The bound is
-    // what the same probe takes with a healthy decoder here (#588: under emulation, or beside a
-    // parallel suite, every probe is slower) plus less than two deadlines, so a decoder waited
-    // out once per row instead of dropped after the first still fails on any host.
+    // abandoned at the deadline and once more at the retry's (#1018), the decoder dropped, and
+    // the report provisional. The bound is what the same probe takes with a healthy decoder here
+    // (#588: under emulation, or beside a parallel suite, every probe is slower) plus less than
+    // two waits, so a decoder waited out once per row instead of dropped after the first still
+    // fails on any host. Deadlines of a second each here.
+    let second = Duration::from_secs(1);
+    let d = Deadlines {
+        decode: second,
+        retry: second,
+        ..Deadlines::default()
+    };
     let started = Instant::now();
-    probe::probe(&av1_platform(DecodeBehaviour::Correct));
+    probe::probe_within(&av1_platform(DecodeBehaviour::Correct), d);
     let healthy = started.elapsed();
     let started = Instant::now();
-    let r = probe::probe(&av1_platform(DecodeBehaviour::Hang));
+    let r = probe::probe_within(&av1_platform(DecodeBehaviour::Hang), d);
     let took = started.elapsed();
-    assert!(took >= DECODE_DEADLINE, "{took:?}");
-    let bound = DECODE_DEADLINE * 3 / 2 + healthy * 2;
+    let wait = d.decode + d.retry;
+    assert!(took >= wait, "{took:?}");
+    let bound = wait * 3 / 2 + healthy * 2;
     assert!(took < bound, "{took:?} (healthy probe {healthy:?})");
     for row in rows(&r, Av1) {
         assert_eq!(names(row, Direction::Decode), ["dav1d"], "{row:?}");

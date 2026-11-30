@@ -34,6 +34,35 @@ pub const CLIP_SIZE: Size = Size::new(320, 180);
 pub const OUT: Size = Size::new(640, 360);
 
 /// `"n"` or `"n/d"`, reduced.
+/// Asks for `media.capabilities` at most this many times for an answer that is not
+/// provisional ([`final_caps`]).
+pub const CAPS_ASKS: u32 = 5;
+
+/// The first of up to [`CAPS_ASKS`] `media.capabilities` answers (`ask`'s) that is final. Under
+/// load the probe can run out of time (#1018): its answer is then `provisional`, a codec whose
+/// encoder timed out says `unknown`, never `none`, and the next ask probes again, as the
+/// server's re-probe does. A provisional answer is checked for that and asked again.
+pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
+    for _ in 0..CAPS_ASKS {
+        let got = ask();
+        let a = answer(&got);
+        if a["provisional"] != serde_json::json!(true) {
+            return got;
+        }
+        let hung = (a["excluded"].as_array().into_iter().flatten())
+            .filter(|x| x["reason"] == "hung")
+            .map(|x| x["codec"].clone());
+        for codec in hung {
+            for row in (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == codec)
+            {
+                assert_ne!(row["encode"], "none", "a timeout said `none`: {row}");
+            }
+        }
+        eprintln!("notice: a provisional capabilities answer (a timeout under load); asking again");
+    }
+    panic!("no final capabilities answer in {CAPS_ASKS} asks");
+}
+
 pub fn r(s: &str) -> Rational {
     let (n, d) = s.split_once('/').unwrap_or((s, "1"));
     Rational::new(n.parse().unwrap(), d.parse().unwrap()).unwrap()

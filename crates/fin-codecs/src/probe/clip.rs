@@ -5,7 +5,9 @@
 //!
 //! Every session is opened through `open_encoder` with `EncodePurpose::Proxy` on a
 //! [`ProbeResult`] of the one backend under test, so the policy and the hang deadline apply as
-//! they do to a proxy job, and no other encoder stands in for it.
+//! they do to a proxy job, and no other encoder stands in for it. A clip or fixture that misses
+//! its deadline is tried once more within [`Deadlines::retry`] (#1018: a missed deadline is not
+//! evidence of no capability).
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -22,7 +24,7 @@ use serde_json::json;
 use crate::config::{DecoderConfig, EncoderConfig, Gop, RateControl};
 use crate::frame::{EncodedPacket, RawFrame};
 use crate::hung::{EncoderSession, Fed, Output};
-use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, open_encoder};
+use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, open_encoder_within};
 
 /// Frames in a test clip.
 pub const CLIP_FRAMES: u32 = 16;
@@ -37,6 +39,31 @@ const KEY_EVERY: u32 = 8;
 /// How long a decoder may take over its one-frame fixture: `ENCODER_HUNG`'s deadline at the
 /// clip's rate (Decision 20, `max(2 s, 120 frames)` at 30 fps), the encoders' own.
 pub const DECODE_DEADLINE: Duration = Duration::from_secs(4);
+/// The deadline of the one retry of a test clip or fixture that missed its own (#1018): three
+/// times [`DECODE_DEADLINE`], the clip's `ENCODER_HUNG` deadline. The probe's alone; a job's
+/// encoder keeps `ENCODER_HUNG`'s.
+pub const RETRY_DEADLINE: Duration = Duration::from_secs(12);
+
+/// The probe's deadlines (tests shorten them, [`crate::probe::probe_within`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Deadlines {
+    /// A test clip's session (`None`: `ENCODER_HUNG`'s, the encoder config's own).
+    pub clip: Option<Duration>,
+    /// A decoder's fixture.
+    pub decode: Duration,
+    /// The retry of a clip or a fixture that missed its deadline.
+    pub retry: Duration,
+}
+
+impl Default for Deadlines {
+    fn default() -> Self {
+        Deadlines {
+            clip: None,
+            decode: DECODE_DEADLINE,
+            retry: RETRY_DEADLINE,
+        }
+    }
+}
 
 /// The test clip: frame `i` is a luma ramp with a bright block moving across it, so every
 /// frame differs from the last (an encoder cannot skip it) and the clip is the same each run.
@@ -157,27 +184,32 @@ impl Failure {
     }
 }
 
-/// Opens a session of `backend` alone for a clip in `codec`.
+/// Opens a session of `backend` alone for a clip in `codec` (its hang deadline `deadline`, else
+/// `ENCODER_HUNG`'s).
 pub fn open(
     backend: &Arc<dyn EncoderBackend>,
     codec: VideoCodec,
     size: Size,
     intra: bool,
+    deadline: Option<Duration>,
 ) -> Result<EncoderSession, CoreError> {
     let only = ProbeResult::new(Vec::new(), vec![backend.clone()]);
-    open_encoder(&config(backend, codec, size, intra), &only)
+    open_encoder_within(&config(backend, codec, size, intra), &only, deadline)
 }
 
 /// Encodes `frames` with `backend` alone and checks the result: one packet per frame with its
-/// pts, a keyframe first, a configuration record. A hang, an error or a malformed result fails.
+/// pts, a keyframe first, a configuration record. A hang (past `deadline`, else
+/// `ENCODER_HUNG`'s), an error or a malformed result fails.
 pub fn encode(
     backend: &Arc<dyn EncoderBackend>,
     codec: VideoCodec,
     frames: &[RawFrame],
     intra: bool,
+    deadline: Option<Duration>,
 ) -> Result<Encoded, Failure> {
     let size = frames.first().map_or(CLIP_SIZE, |f| f.size);
-    let mut session = open(backend, codec, size, intra).map_err(|e| Failure::of(&e, true))?;
+    let mut session =
+        open(backend, codec, size, intra, deadline).map_err(|e| Failure::of(&e, true))?;
     let started = Instant::now();
     let packets = match drive(&mut session, frames) {
         Ok(p) => p,
@@ -242,7 +274,7 @@ pub fn count_sessions(
 ) -> u32 {
     let taken = |held: &Vec<EncoderSession>| held.len() as u32 + wedged;
     while taken(&held) < MAX_SESSIONS {
-        match open(backend, codec, CLIP_SIZE, false) {
+        match open(backend, codec, CLIP_SIZE, false, None) {
             Ok(s) => held.push(s),
             Err(_) => break,
         }
@@ -284,14 +316,13 @@ pub enum Decoded {
     Frame(bool),
     /// It did not open, erred, or gave no frame.
     Failed,
-    /// Nothing within [`DECODE_DEADLINE`]: the decoding thread is abandoned (as a hung
-    /// encoder's is, `hung.rs`), so a wedged decoder cannot hold up `media.capabilities`.
+    /// Nothing within the deadline: the decoding thread is abandoned (as a hung encoder's is,
+    /// `hung.rs`), so a wedged decoder cannot hold up `media.capabilities`.
     Hung,
 }
 
-/// Decodes the fixture `mp4` with `decoder` alone, on a thread of its own, within
-/// [`DECODE_DEADLINE`].
-pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Decoded {
+/// Decodes the fixture `mp4` with `decoder` alone, on a thread of its own, within `deadline`.
+pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8], deadline: Duration) -> Decoded {
     let (tx, rx) = channel();
     let (d, bytes) = (decoder.clone(), mp4.to_vec());
     let spawned = std::thread::Builder::new()
@@ -302,7 +333,7 @@ pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Decoded {
     if spawned.is_err() {
         return Decoded::Failed;
     }
-    match rx.recv_timeout(DECODE_DEADLINE) {
+    match rx.recv_timeout(deadline) {
         Ok(Ok(hw)) => Decoded::Frame(hw),
         Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => Decoded::Failed,
         Err(RecvTimeoutError::Timeout) => Decoded::Hung,
