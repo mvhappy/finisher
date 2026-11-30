@@ -8,15 +8,18 @@ the shared golden table `crates/fin-plugin-api/tests/data/ui-expr.json`, the `x-
 its mirror emitter `scripts/registries/ui-tables.mjs`.
 
 ## Status
-- Tests and implementation written; Rust not yet compiled (host disk under 25 GB floor).
-- `generated/ui-tables.ts` and core-types regen pending the cargo export.
+- Tests and implementation written and pushed; Rust never compiled: the host heavy lock was
+  held by other lanes for 3+ hours (two waits killed at their limits, 1 h and 2 h).
+- `generated/ui-tables.ts` and the core-types regen (`UiTables`, `ExprOp`) are not generated yet.
 
 ## Next step
-- When `df -h ~` shows >= 25 GB: `pnpm --filter @finisher/core-types generate`, `pnpm regen`,
-  then cargo test/clippy for fin-plugin-api, the contracts vitest file, `node scripts/gates.mjs --fast`.
+- Under heavy, with CARGO_TARGET_DIR=~/.cache/fin-targets/p3b-912: `cargo test -p fin-plugin-api
+  --test ui_expr --test ui_vocab`, `pnpm regen` (commit the generated files), `cargo test` and
+  `cargo clippy --all-targets -D warnings` for fin-plugin-api, the contracts vitest file
+  `src/ui-expr.test.ts`, `node scripts/gates.mjs --fast`; fix what fails.
 
 ## Blockers/questions
-- Host disk below 25 GB: builds held per the lane's rule.
+- Host heavy lock contention (other lanes' long jobs); disk recovered to 33 GB.
 
 ## Last verification
 - `node --test scripts/registries/ui-tables.test.mjs`: 2/2 pass.
