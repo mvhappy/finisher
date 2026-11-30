@@ -116,8 +116,11 @@ struct Pattern {
     restarts: u32,
     /// Set (with the time) once the last frame is rendered: a cancel tied to the frames, not to
     /// the wall clock (#228: a loaded runner rendered 27 of 30 frames in a fixed 2.7 s).
-    cancel_at_last: Option<(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<Instant>>>)>,
+    cancel_at_last: Option<CancelAtLast>,
 }
+
+/// The flag `Pattern` sets on its last frame, and when it did.
+type CancelAtLast = (Arc<AtomicBool>, Arc<std::sync::Mutex<Option<Instant>>>);
 
 impl Pattern {
     fn new(size: Size, n: u64) -> Pattern {
