@@ -21,8 +21,9 @@
  * an `AudioWorkletGlobalScope` has no `fetch`), `plan {json, sources: [{asset, channels,
  * spans}]}`, `spans {asset, spans}` (new span buffers of one asset's ring), `source {asset, channels,
  * spans}` (an asset that opened after the plan), `seek {sample}`,
- * `play {out, at}` (mix-ahead: copy from the output span from timeline sample `at`) and `mix`
- * (back to mixing here). Options: `processorOptions.status` (a `SharedArrayBuffer` of
+ * `play {out, at}` (mix-ahead: copy from the output span from timeline sample `at`), `mix`
+ * (back to mixing here), and `hold` / `run` (#810: a paused player keeps its context running and
+ * holds the processor instead: silence, its position and `played` standing still, until `run`). Options: `processorOptions.status` (a `SharedArrayBuffer` of
  * [`STATUS_BYTES`]: the stats, the quanta played and the measured quantum costs) and
  * `processorOptions.capture` (test tooling: every mixed frame appended to a shared buffer);
  * `processorOptions.module` and `.plan` are `init` and `plan` given up front.
@@ -200,8 +201,9 @@ export class MixerCore {
   }
 
   /**
-   * A source that opened after the plan (an asset whose audio was still being made): registered
-   * now, which rebuilds the mixer at its position (allocates, as a plan change does).
+   * A source that opened after the plan (an asset whose audio was still being made, or slow to
+   * open), its ring already filled around the playhead: registered now, which rebuilds the mixer
+   * at its position (allocates, as a plan change does).
    */
   addSource(s: SourceRing): void {
     const x = this.x;
@@ -375,6 +377,8 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
     played = 0;
     /** A failing mixer is reported once, not every quantum, until a plan or seek replaces it. */
     failed = false;
+    /** `hold` … `run`: silence, nothing mixed or copied, the position held. */
+    held = false;
 
     constructor(options: { processorOptions?: { status?: SharedArrayBuffer; capture?: SharedArrayBuffer; module?: WebAssembly.Module | ArrayBuffer; plan?: Record<string, unknown> } }) {
       super(options);
@@ -436,6 +440,12 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
           case "mix":
             this.play = undefined;
             return;
+          case "hold":
+            this.held = true;
+            return;
+          case "run":
+            this.held = false;
+            return;
         }
       } catch (e) {
         this.port.postMessage({ type: "error", error: e });
@@ -448,6 +458,11 @@ if (typeof scope.registerProcessor === "function" && scope.AudioWorkletProcessor
       const r = out?.[1] ?? l;
       if (l === undefined || r === undefined) return true;
       const n = l.length;
+      if (this.held) {
+        l.fill(0);
+        r.fill(0);
+        return true;
+      }
       if (this.play !== undefined) {
         this.playAhead(l, r, n);
         return true;

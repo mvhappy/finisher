@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::Class::*;
 use crate::{Details, Entry};
 
+#[path = "plugins/files.rs"]
+mod files;
 #[path = "plugins/lifecycle.rs"]
 mod lifecycle;
 #[path = "plugins/manifest.rs"]
@@ -19,6 +21,7 @@ mod manifest;
 #[path = "plugins/workers.rs"]
 mod workers;
 
+pub use files::*;
 pub use lifecycle::*;
 pub use manifest::*;
 pub use workers::*;
@@ -52,6 +55,10 @@ pub const CODES: &[Entry] = &[
     // plugin returned that fin-core refuses (or from a command that does not write).
     Entry::open(F, "PLUGIN_COMMAND_ARGS", Validation),
     Entry::typed::<PluginTxInvalid>(F, Validation),
+    // File commands (8L Tasks 1, 4–6; fc §3.11): an input whose type the command does not
+    // accept, or over the input limit.
+    Entry::typed::<FileTypeRefused>(F, Validation),
+    Entry::typed::<FileInputTooLarge>(F, Validation),
     // Packages and manifests (8A Tasks 2–3): a manifest or package that breaks the rules
     // (`details.path`, `details.reason`), a contribution this host does not consume, an unsafe
     // or oversized package, a host API, platform or Node version it does not fit.
@@ -80,6 +87,8 @@ pub const CODES: &[Entry] = &[
     Entry::open(F, "PLUGIN_PROTOCOL", Conflict),
     // A plugin job's output file failed its checks (`{reason}`; sp8 §13, sp8b Tasks 12-15).
     Entry::open(F, "PLUGIN_OUTPUT_INVALID", Conflict),
+    // A file command's export output that failed its checks (8L Task 6; `{file, reason}`).
+    Entry::typed::<FileOutputInvalid>(F, Conflict),
     // A plugin's command failed for a non-protocol reason (`{reason?}`), or with a code of the
     // plugin's own (kept out of every record).
     Entry::open(F, "PLUGIN_COMMAND_FAILED", Conflict),
@@ -87,6 +96,9 @@ pub const CODES: &[Entry] = &[
     // registry's root changed, `details.reason: rootChanged`): name one with `--registry`.
     Entry::typed::<ManifestTooLarge>(F, Usage),
     Entry::typed::<PluginDisabled>(F, Unavailable),
+    // A plugin that per-project enablement keeps out of a project (8I Task 4, fc §4.6): the
+    // class of a disabled plugin's.
+    Entry::typed::<PluginNotEnabledForProject>(F, Unavailable),
     Entry::typed::<PluginRuntimeUnavailable>(F, Unavailable),
     // A code plugin stopped after three crashes in ten minutes (sp8b Tasks 4, 5).
     Entry::typed::<PluginCrashLoop>(F, Unavailable),

@@ -26,6 +26,7 @@ __pycache__/
 /packages/fin-node/**/.fin-sandbox-exec*.tmp
 # build-test.mjs's addon copy: its temp files and the stamp that skips an unchanged copy.
 /packages/fin-node/**/.fin-node*.tmp
+/packages/fin-node/**/..fin-node.stamp.*.tmp
 /packages/fin-node/test/native/.fin-node.stamp
 # napi-rs's filesystem-transaction leftovers when a `napi build` is interrupted (#420); the test
 # build's global setup removes stale ones (packages/fin-node/test/build.ts).

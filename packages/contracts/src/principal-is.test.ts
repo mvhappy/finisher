@@ -75,6 +75,7 @@ describe("rule predicates", () => {
     sessionOwn: ["agent"],
     people: ["console", "device"],
     consoleOnly: ["console"],
+    pairedDevices: ["device"],
   };
 
   test("each RuleWho's kinds, and its test over all seven kinds is membership in them", () => {

@@ -406,7 +406,12 @@ fn image_pixel_limit() {
         (c.as_str(), d["limit"].as_str()),
         ("MEDIA_LIMIT", Some("imagePixels"))
     );
-    assert_eq!(d["maxPixels"], 32_768u64 * 32_768);
+    // 64-bit: the header check refuses it and names the cap. On a 32-bit target (wasm32) the
+    // header's buffer is past `usize` first, so `png`'s own limit refuses it, with no
+    // `maxPixels` (optional in the contract); the code and `limit` above are the same (#228).
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(d["maxPixels"], 32_768u64 * 32_768);
+    }
     // The default 64 Mpx: an 8001 × 8000 header is over it. (JPEG and WebP headers are
     // checked against a tight limit below.)
     let (c, _) = code(

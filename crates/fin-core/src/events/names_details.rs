@@ -9,6 +9,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
     "DETAIL_KEYS",
     &[
         "abandoned",
+        "accepts",
         "accountHash",
         "acl",
         "actual",
@@ -69,6 +70,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "candidates",
         "canonical",
         "cap",
+        "capability",
         "captions",
         "catalogVersion",
         "cause",
@@ -298,6 +300,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "maxTerms",
         "maxWidth",
         "measured",
+        "mediaType",
         "member",
         "mergeId",
         "message",

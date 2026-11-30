@@ -12,25 +12,29 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::analyzers::AnalyzerContribution;
+use super::file_commands::FileCommandContribution;
+use super::ui::UiContributions;
 use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
 
-/// A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's
-/// catalog by entry id (8A Decision 22).
+/// A font catalog: a JSON file (`fin_fonts::FontCatalog`) in the package whose entries join the
+/// server's font catalog by entry id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FontCatalogContribution {
+    /// The package path of the catalog file.
     pub file: String,
 }
 
-/// A caption style (`fin_core::CaptionStyle` JSON) that `fin style add --from
-/// @pub/pack:<name>` copies into a project.
+/// A caption style: a JSON file (`fin_core::CaptionStyle`) in the package that
+/// `fin style add --from @pub/pack:<name>` copies into a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CaptionStyleContribution {
     /// `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
     pub name: String,
+    /// The package path of the style file.
     pub file: String,
     /// A message key in the `en` catalogue for the style's display name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,8 +64,8 @@ pub struct CommandAlias {
     pub state: CommandAliasState,
 }
 
-/// A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a
-/// `plugin.command` job.
+/// A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
+/// arguments checked against its `args` schema, and may return a transaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommandContribution {
@@ -83,8 +87,8 @@ pub struct CommandContribution {
     pub aliases: Vec<CommandAlias>,
 }
 
-/// A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the
-/// hook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.
+/// A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its
+/// `event` fires. `onTimeout` needs the host feature `field:hooks[].onTimeout`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct HookContribution {
@@ -102,6 +106,14 @@ pub struct HookContribution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_timeout: Option<HookOnTimeout>,
 }
+
+/// A format template: the package path of a JSON template file, exactly as the host's own
+/// templates are (`fin_media::export::template`), named by its own `name`.
+// `Contributes` keeps the entries as plain strings; this type exists so the entry has a doc
+// comment for the handbook (`crate::handbook`), and its schema is the string's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct FormatTemplateContribution(pub String);
 
 /// The typed contributions, plus the names of keys this crate does not type.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -122,12 +134,16 @@ pub struct Contributes {
     /// first-party template (`fin_media::export::template::parse`), named by its own `name`.
     /// `Some` whenever the key is present, as `hooks`.
     pub format_templates: Option<Vec<String>>,
+    /// `contributes.ui` (plan 8K Decision 1): typed by surface, each surface its own kind
+    /// ([`UiContributions::kinds`]); an unknown surface key is a schema error.
+    pub ui: Option<UiContributions>,
+    /// File commands (fc §3.11, plan 8L): `Some` whenever the key is present, as `hooks`.
+    pub file_commands: Option<Vec<FileCommandContribution>>,
     unsupported: Vec<String>,
 }
 
 impl Contributes {
-    /// Keys present in the manifest that this crate has no type for, sorted (a `ui` surface as
-    /// `ui.<surface>`).
+    /// Keys present in the manifest that this crate has no type for, sorted.
     pub fn unsupported(&self) -> &[String] {
         &self.unsupported
     }
@@ -152,6 +168,12 @@ impl Contributes {
         }
         if self.format_templates.is_some() {
             v.push(ContributionKind::FormatTemplates);
+        }
+        if self.file_commands.is_some() {
+            v.push(ContributionKind::FileCommands);
+        }
+        if let Some(ui) = &self.ui {
+            v.extend(ui.kinds());
         }
         v
     }
@@ -181,6 +203,12 @@ impl Serialize for Contributes {
         }
         if let Some(t) = &self.format_templates {
             m.serialize_entry(ContributionKind::FormatTemplates.key(), t)?;
+        }
+        if let Some(f) = &self.file_commands {
+            m.serialize_entry(ContributionKind::FileCommands.key(), f)?;
+        }
+        if let Some(ui) = &self.ui {
+            m.serialize_entry("ui", ui)?;
         }
         m.end()
     }
@@ -222,16 +250,25 @@ impl<'de> Deserialize<'de> for Contributes {
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
                 }
-                // One key per UI surface (first-class spec §3.13, §5.3; audit PLUG-6), each its
-                // own kind `ui.<surface>`; no host consumes one yet.
+                "fileCommands" => {
+                    c.file_commands = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                // One key per UI surface (first-class spec §3.13, §5.3; plan 8K Decision 1), each
+                // its own kind; an unknown key is a schema error (its pointer from
+                // `manifest::ui::unknown_key`).
                 "ui" => {
-                    let Value::Object(surfaces) = value else {
+                    if !value.is_object() {
                         return Err(D::Error::custom(
                             "contributes.ui: an object of UI surfaces (`panels`, `themes`, …)",
                         ));
-                    };
-                    c.unsupported
-                        .extend(surfaces.keys().map(|surface| format!("ui.{surface}")));
+                    }
+                    c.ui = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
                 }
                 _ => c.unsupported.push(key),
             }
@@ -242,7 +279,12 @@ impl<'de> Deserialize<'de> for Contributes {
 
 /// Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
 /// other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
-// The schema of `Contributes`, which serialises by hand.
+// The schema of `Contributes`, which serialises by hand. `ui` joins it with the first `ui.*`
+// kind the host consumes, never before: `tests/manifest_freeze.rs` needs a `kind:ui.*` id in
+// `HOST_FEATURES` (consumed) or a `PENDING_FEATURES` row to cover its fields, and
+// `tests/ui_manifest.rs` (`contributes_schema_gains_ui_with_its_first_consumed_kind`) fails the
+// commit that consumes one without adding `ui` here. Until then `UiContributions` is exported on
+// its own (`crate::schema`).
 #[derive(JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[allow(dead_code)]
@@ -260,6 +302,9 @@ struct ContributesSchema {
     /// Format template files (package paths), from host API 1.3.
     #[serde(default)]
     format_templates: Vec<String>,
+    /// File commands, once the host announces `kind:fileCommands`.
+    #[serde(default)]
+    file_commands: Vec<FileCommandContribution>,
 }
 
 impl JsonSchema for Contributes {

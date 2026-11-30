@@ -108,6 +108,8 @@ export interface AssetUrls extends AssetUrlService {
   readonly file: (name: string) => string | undefined;
   /** Removes the staged files no live token names. */
   readonly sweep: () => Promise<void>;
+  /** The requests waiting on a copy now, every one sharing a copy counted (diagnostics, tests). */
+  readonly pending: () => number;
 }
 
 interface AssetJson {
@@ -262,7 +264,7 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
 
   /** A token on the staged `name` (under the lock). The file is the staged name: no path, no name the project chose. */
   const mint = (principal: Principal, fingerprint: string, name: string): Minted => {
-    const { token, expiresAt } = deps.tokens.mintFor(principal, { kind: "asset", fingerprint, file: name });
+    const { token, expiresAt } = deps.tokens.urlFor(principal, { kind: "asset", fingerprint, file: name });
     return { url: `/media/cap/${token}/${name}`, expiresAt };
   };
 
@@ -457,5 +459,6 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
     url,
     file: (name) => (STAGED.test(name) ? join(deps.stageDir, name) : undefined),
     sweep: () => serial(sweepNow),
+    pending: () => [...jobs.values()].reduce((n, j) => n + j.on.length, 0),
   };
 }

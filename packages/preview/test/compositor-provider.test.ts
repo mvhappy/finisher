@@ -53,6 +53,8 @@ function fakeCompositor(calls: Calls, render: (plan: string) => Promise<{ skippe
     adapterJson: () => JSON.stringify({ vendor: 4318, device: 7, name: "fake" }),
     warm: o.warm ?? (async () => 31),
     free: () => void calls.freed++,
+    setCaptionFonts: () => undefined,
+    setCaptions: () => undefined,
   };
 }
 

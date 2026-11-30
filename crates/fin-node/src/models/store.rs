@@ -192,7 +192,7 @@ impl ModelSpec {
                 return Err(invalid(&self.id, format!("bad file {:?}", f.name)));
             }
         }
-        if !matches!(self.source.as_str(), "bundled" | "registry" | "dev") {
+        if fin_plugin_api::provenance::parse(&self.source).is_none() {
             return Err(invalid(
                 &self.id,
                 format!("unknown manifest source {:?}", self.source),

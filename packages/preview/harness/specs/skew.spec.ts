@@ -149,13 +149,14 @@ async function assertUnharmed(server: Started, projectId: string, rev: number): 
 async function clipOnPlayer(row: Row): Promise<void> {
   const { server, page, projectId, dir } = row;
   const seeded = await seedProject(server, { projectId, dir });
-  const added = await page.evaluate((op) => window.__harness.clientPath.commit([{ ...op, id: "$a" }]), seeded.assetAdd);
+  // Sent at this client's own version (`guarded`), not the snapshot's: the row's older-client
+  // write path, which a commit at the server's version would bypass.
+  const sentBefore = (await probe(page)).txCommitSchemas.length;
+  const added = await guarded(page, [{ ...seeded.assetAdd, id: "$a" }]);
   const asset = added.bindings["$a"]!;
   expect(asset, "asset.add bound the asset").toBeDefined();
-  await page.evaluate(
-    ({ track, asset, duration }) => window.__harness.clientPath.commit([{ op: "item.insert", id: "$c", track, at: "0", duration, mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]),
-    { track: seeded.track, asset, duration: CLIP.duration },
-  );
+  await guarded(page, [{ op: "item.insert", id: "$c", track: seeded.track, at: "0", duration: CLIP.duration, mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]);
+  expect((await probe(page)).txCommitSchemas.slice(sentBefore), "the set-up's edits, at the client's own version").toEqual([SCHEMA_VERSION, SCHEMA_VERSION]);
   makeProxies(server, dir, asset);
   const timelines = (await row.writer.head(projectId)).project.timelines as Array<{ id: string; resolution: { width: number; height: number } }>;
   const { resolution } = timelines.find((t) => t.id === row.timeline)!;

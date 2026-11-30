@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
-use fin_plugin_api::{SourceClass, StructuralChecks, ValidateCtx, host_api};
+use fin_plugin_api::{StructuralChecks, ValidateCtx, host_api};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tough::TargetName;
@@ -203,7 +203,7 @@ impl RepoBuilder {
             host_api: host_api(),
             features: fin_plugin_api::host_features(),
             platform: None,
-            source: SourceClass::Registry,
+            source: fin_plugin_api::provenance::publishable(),
             node: None,
             content_checks: &StructuralChecks,
         };

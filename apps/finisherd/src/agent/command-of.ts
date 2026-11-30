@@ -106,6 +106,13 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "library.remove",
   // Arch D40: a person maps a linked folder (gated as `library.add`).
   "media.folder.map",
+  // Remote ingest (arch §20): a paired device's upload sessions (`only: "pairedDevices"`); `fin`
+  // is local and imports by path, so no command names them.
+  "ingest.begin",
+  "ingest.resume",
+  "ingest.status",
+  "ingest.list",
+  "ingest.cancel",
   "library.lookup",
   "library.watch",
   "training.closedTargets.get",
