@@ -67824,10 +67824,19 @@
         "Template": {
           "description": "A format template (`media.templates`): its version and codecs; `note` says why it is not\nsupported here, `unsupported` is the refusal.",
           "properties": {
+            "alias": {
+              "default": null,
+              "description": "The bare name that reaches it (fc §4.4 step 5), when one does.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "audioCodec": {
               "type": "string"
             },
             "name": {
+              "description": "The qualified id `@pub/pack:name`.",
               "type": "string"
             },
             "note": {
