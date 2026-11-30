@@ -142,8 +142,19 @@ pub(crate) fn sleep_or_cancel(
     token: &fin_jobs::worker::CancelToken,
     ms: u64,
 ) -> Result<(), JobError> {
+    sleep_until_or_cancel(
+        token,
+        Instant::now().checked_add(Duration::from_millis(ms)),
+    )
+}
+
+/// Sleeps in short steps until `end` (never before it); `None` sleeps until the cancel.
+/// `JOB_CANCELLED` as soon as `token` is cancelled.
+pub(crate) fn sleep_until_or_cancel(
+    token: &fin_jobs::worker::CancelToken,
+    end: Option<Instant>,
+) -> Result<(), JobError> {
     const STEP: Duration = Duration::from_millis(10);
-    let end = Instant::now().checked_add(Duration::from_millis(ms));
     loop {
         if token.is_cancelled() {
             return Err(JobError::cancelled());

@@ -12,7 +12,7 @@ use fin_jobs::{FileMode, JobError, Progress, ProgressUnit, Retry, StartJob, Work
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{params, sleep_or_cancel, spawn_grandchild};
+use super::{params, sleep_or_cancel, sleep_until_or_cancel, spawn_grandchild};
 
 fn out<T: Serialize>(v: T) -> Result<Value, JobError> {
     serde_json::to_value(v).map_err(|e| JobError::new("INTERNAL", e.to_string()))
@@ -135,8 +135,7 @@ fn sleep(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
         } else {
             p.ms
         };
-        let wait = Duration::from_millis(next).saturating_sub(t0.elapsed());
-        sleep_or_cancel(&token, wait.as_millis() as u64)?;
+        sleep_until_or_cancel(&token, Some(t0 + Duration::from_millis(next)))?;
         slept = next;
         if every > 0 {
             ctx.progress(
