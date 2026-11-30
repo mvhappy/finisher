@@ -87,7 +87,9 @@ pub fn parse(args: &[String]) -> Result<Argv, Usage> {
         );
     }
     if a.generate && a.schema_out.is_none() {
-        return Err("error: the following required arguments were not provided:\n  --out <DIR>".into());
+        return Err(
+            "error: the following required arguments were not provided:\n  --out <DIR>".into(),
+        );
     }
     Ok(a)
 }
