@@ -283,12 +283,12 @@ fn settings_worst_case_fits_64k() {
     assert_eq!(errs[0].path(), Some("/contributes/settings"));
     assert_eq!(errs[0].details["worstCase"], json!(MAX_SETTINGS_BYTES + 1));
     assert_eq!(errs[0].details["max"], json!(MAX_SETTINGS_BYTES));
-    // A per-value cap alone does not hold: 64 strings of 1024 control characters each.
-    let mut list = strings(MAX_SETTINGS);
-    for s in &mut list {
-        s["default"] = json!("\u{1}".repeat(1024));
-    }
-    assert_eq!(reasons(check(&settings(list))), ["settingsTooLarge"]);
+    // A per-value cap alone does not hold: 64 strings of `maxLength` 1024, each of which could
+    // hold 1024 control characters (six bytes escaped), are over however short their defaults.
+    assert_eq!(
+        reasons(check(&settings(strings(MAX_SETTINGS)))),
+        ["settingsTooLarge"]
+    );
     // At most 64 entries, whatever their size.
     let many: Vec<Value> = (0..=MAX_SETTINGS)
         .map(|i| setting(&format!("b{i}"), "bool", json!(true), json!({})))
@@ -432,7 +432,7 @@ fn plugins_only_and_except_exclusive() {
     assert!(r(json!({ "only": ["@acme/*", "@acme/looks"] })).is_empty());
     assert!(r(json!({ "except": ["@other/tools"] })).is_empty());
     assert_eq!(
-        r(json!({ "only": ["@a/*"], "except": ["@b/*"] })),
+        r(json!({ "only": ["@acme/*"], "except": ["@other/*"] })),
         ["pluginFilter"]
     );
     assert_eq!(r(json!({})), ["pluginFilter"]);
@@ -496,7 +496,7 @@ fn behaviour_changing_kinds() {
     for key in ["settings", "skills", "ui.themes", "nope"] {
         assert!(!behaviour_changing_key(key), "{key}");
     }
-    assert_eq!(ContributionKind::ALL.len(), 39);
+    assert_eq!(ContributionKind::ALL.len(), 44);
     for (k, key) in [
         (ContributionKind::Settings, "settings"),
         (ContributionKind::Profiles, "profiles"),
