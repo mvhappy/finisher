@@ -10,8 +10,9 @@
 //! for a plugin with [`Plugin::HOOKS`], a `plugin.hook` v1 run (params a
 //! [`HookRun`](fin_plugin_api::protocol::HookRun), result a [`HookReply`]; 7F Decision 20) or,
 //! for a plugin with [`Plugin::ANALYZERS`], a cold `plugin.analyze` v1 run (params an
-//! [`AnalyzeRun`], result an [`AnalyzeResult`]; 8C Task 26, [`analyzer`]); its `start.extra` is
-//! the [`PluginContext`].
+//! [`AnalyzeRun`], result an [`AnalyzeResult`]; 8C Task 26, [`analyzer`]) or, for a plugin with
+//! [`Plugin::FILE_COMMANDS`], a cold `plugin.file` v1 run (params a [`FileRun`], result a
+//! [`FileResult`]; 8L Task 3, [`file_command`]); its `start.extra` is the [`PluginContext`].
 //!
 //! Typed host calls (`project.snapshot` with its pages joined, `project.view`, `net.fetch` with
 //! its body read through `net.read`, `log`) are [`Host`]'s methods. Plugins propose
@@ -53,6 +54,7 @@
 pub mod analyzer;
 pub mod command;
 mod durable;
+pub mod file_command;
 #[cfg(feature = "files")]
 pub mod files;
 pub mod hook;
@@ -70,6 +72,7 @@ pub mod snapshot;
 
 pub use analyzer::{AnalyzerCall, ProgressSink};
 pub use command::{CommandCall, Plugin};
+pub use file_command::FileCall;
 pub use fin_jobs::ProgressUnit;
 /// A hook handler's request: the plugin protocol's [`PluginHookRequest`], which names the project
 /// by id only (no absolute host path reaches a plugin, #439). The command hooks' request, with
@@ -80,8 +83,8 @@ pub use fin_plugin_api::protocol::PluginHookRequest as HookRequest;
 pub use fin_plugin_api::protocol::calls::{Header, HttpMethod, HttpRequest, LogLevel as Level};
 pub use fin_plugin_api::protocol::errors::codes;
 pub use fin_plugin_api::protocol::{
-    AnalyzeResult, AnalyzeRun, ArtifactOut, CommandOut, HookEvent, HookReply, PluginContext,
-    PluginError,
+    AnalyzeResult, AnalyzeRun, ArtifactOut, CommandOut, FileInput, FileOutput, FileReceipt,
+    FileResult, FileRun, FileTx, HookEvent, HookReply, PluginContext, PluginError,
 };
 pub use hook::HookCall;
 pub use host::{Host, HttpResponse, http_get};

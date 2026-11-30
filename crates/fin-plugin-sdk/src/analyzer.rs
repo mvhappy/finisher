@@ -177,6 +177,14 @@ impl Host {
             .with("bytes", len)
             .with("max", MAX_OUTPUT_BYTES));
         }
+        self.write_whole(name, bytes)
+    }
+
+    /// `out/<name>` written whole and synced, an earlier file or a link there replaced (a link is
+    /// never followed): the part of [`Host::write_output`] a file command's
+    /// [`FileCall::write_output`](crate::FileCall::write_output) shares, with its own name and
+    /// size rules checked first.
+    pub(crate) fn write_whole(&self, name: &str, bytes: &[u8]) -> Result<(), PluginError> {
         if self.list("out", "")?.iter().any(|e| e.name == name) {
             self.remove("out", name)?;
         }

@@ -3,11 +3,14 @@
 
 use fin_jobs::JobError;
 use fin_plugin_api::protocol::errors::codes;
-use fin_plugin_api::protocol::{AnalyzeResult, CommandOut, CommandRun, HookReply, PluginError};
+use fin_plugin_api::protocol::{
+    AnalyzeResult, CommandOut, CommandRun, FileResult, HookReply, PluginError,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::analyzer::AnalyzerCall;
+use crate::file_command::FileCall;
 use crate::hook::HookCall;
 use crate::host::Host;
 
@@ -22,6 +25,10 @@ pub trait Plugin: Default {
     /// Whether the plugin has analyzers (its manifest's `contributes.analyzers`): `hello` then
     /// announces `plugin.analyze` v1, and analyze jobs reach [`Plugin::analyzer`].
     const ANALYZERS: bool = false;
+
+    /// Whether the plugin has file commands (its manifest's `contributes.fileCommands`): `hello`
+    /// then announces `plugin.file` v1, and file jobs reach [`Plugin::file_commands`].
+    const FILE_COMMANDS: bool = false;
 
     /// Runs the manifest command `call.name`. A name the plugin does not implement answers
     /// [`CommandCall::unknown`] (the default, for a plugin with hooks only).
@@ -42,6 +49,16 @@ pub trait Plugin: Default {
     /// `out/` with [`AnalyzerCall::artifact`]). A name the plugin does not implement answers
     /// [`AnalyzerCall::unknown`] (the default).
     fn analyzer(&mut self, host: &Host, call: AnalyzerCall) -> Result<AnalyzeResult, PluginError> {
+        let _ = host;
+        Err(call.unknown())
+    }
+
+    /// Runs the manifest file command `call.command()` (a cold job: its input read from `in/`
+    /// with [`FileCall::read_input`], its outputs written to `out/` with
+    /// [`FileCall::write_output`]). It answers the [`FileResult`] of its run's direction, which
+    /// the SDK checks before it sends it. A name the plugin does not implement answers
+    /// [`FileCall::unknown`] (the default).
+    fn file_commands(&mut self, host: &Host, call: FileCall) -> Result<FileResult, PluginError> {
         let _ = host;
         Err(call.unknown())
     }
