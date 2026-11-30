@@ -177,8 +177,20 @@ export const makeLocalServer = (
   platform: NodeJS.Platform = process.platform,
 ) => (platform === "win32" ? makePipeSocketServer(path, options) : makeLocalSocketServer(path, platform));
 
-/** Error codes of a peer that went away while the server was reading or writing (Unix, Windows pipes). */
-const PEER_GONE = new Set(["ECONNRESET", "EPIPE", "ERR_STREAM_PREMATURE_CLOSE", "ERROR_NO_DATA", "ERROR_BROKEN_PIPE"]);
+/**
+ * Error codes of a peer that went away while the server was reading or writing (Unix, Windows pipes).
+ * `ENOTCONN`: macOS fails a write that races the peer's close with it rather than `EPIPE` (#1009:
+ * `write ENOTCONN` on a reply to a `fin` that had already left). fin-node's pipe listener reports
+ * every Windows peer-gone error (109, 232, 233) as `ERROR_BROKEN_PIPE`.
+ */
+const PEER_GONE = new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ENOTCONN",
+  "ERR_STREAM_PREMATURE_CLOSE",
+  "ERROR_NO_DATA",
+  "ERROR_BROKEN_PIPE",
+]);
 
 /**
  * True when every reason of `cause` is an interrupt or a read/write error of a peer that closed its end:
