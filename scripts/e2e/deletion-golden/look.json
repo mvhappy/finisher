@@ -1,0 +1,12 @@
+{
+  "note": "SHA-256 of the RGBA8 frame `fin look` draws in the e2e deletion scenario, per machine class, adapter and fixture clip (SHA-256 of the clip make_fixture wrote: its encoder may differ between machine classes). A machine with no entry compares nothing; E2E_LOOK_BLESS=1 records one.",
+  "entries": [
+    {
+      "class": "linux-x86_64",
+      "backend": "vulkan",
+      "deviceType": "Cpu",
+      "fixture": "4bf192773514dc9bcdc48e110ce9453ca96e383d88b25b3f8c2cc6ae3a82b49b",
+      "sha256": "a18386fccbe3b0975da5341573264d48bf745c1071c131a82823cc0731b696c9"
+    }
+  ]
+}
