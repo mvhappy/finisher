@@ -13,6 +13,11 @@
  * - `canvasLagRefreshes` is how many refreshes after the DOM probe the render worker's
  *   `OffscreenCanvas` reaches the composite. The probe cannot see it (Element Timing has no entry
  *   for a canvas), so it is measured on the glass per platform (spec 6 §30.7); 0 where it is not.
+ *   Where it is not 0 the scheduler also holds each playing draw until just after the first vsync
+ *   after rAF (`Tick.holdUntilMs`), since a draw before it can still make the probe's refresh.
+ *   Both use the scheduler's nominal refresh, which the page fixes at 60 Hz (`page-clock.ts`): the
+ *   macOS row is measured at 60 Hz only, and on another rate both are wrong until the page learns
+ *   the display's interval.
  */
 
 export type DisplayOs = "macos" | "windows" | "linux" | "other";
@@ -66,15 +71,15 @@ const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number, canv
  *
  * The canvas lag:
  *
- * - macOS 1 refresh: the same glass runs, 2026-11-29 (spec 6 §30.7), Chromium and Electron. A
- *   flash's first draw lit the glass 3.33 ms after the scheduler's `displayAtMs` in every run, where
- *   the model put it 13.33 ms before (scan-out to mid-panel and panel response, which the capture's
- *   scan-out vsync does not include): one 60 Hz refresh after the DOM probe's composite, even for
- *   draws finished 2–4 ms after rAF. 83–94 % of the events were a refresh late, the rest on the
- *   probe's refresh; 1 is the steady case.
+ * - macOS 1 refresh (60 Hz): the same glass runs, 2026-11-29 (spec 6 §30.7), Chromium and
+ *   Electron. A flash's first draw lit the glass 3.33 ms after the scheduler's `displayAtMs` in
+ *   every run, where the model put it 13.33 ms before (scan-out to mid-panel and panel response,
+ *   which the capture's scan-out vsync does not include): one refresh after the DOM probe's
+ *   composite. 68–94 % of the events were a refresh late, the rest on the probe's refresh, and
+ *   none of those once the worker's draw finished 7 ms or more after rAF: hence the hold.
  * - Windows 0: not measured. Arch §27.2's "frames reach the glass a steady 2 refreshes after rAF"
- *   is rAF to glass, which the probe already measures (`presentationTime − rAF`); whether the
- *   canvas adds a refresh to it there is owed with the Windows glass row (spec 6 §31.8).
+ *   came from an uncompensated offset at 144 Hz (13.9 ms, two 6.94 ms refreshes), which can hold
+ *   probe and canvas terms alike; the Windows glass row (spec 6 §31.8) settles it.
  * - Linux and every unlisted platform 0: not measured.
  */
 export const DISPLAY_CONSTANTS: readonly DisplayConstant[] = [

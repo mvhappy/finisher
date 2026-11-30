@@ -67,7 +67,9 @@ The detectors are the same on every host:
   slip of two flashes in most runs (§30.7 has the analysis).
 - The render worker's canvas reaches the composite a refresh after the DOM probe the scheduler
   times (spec 6 §30.7, 2026-11-29, Chromium and Electron), which Element Timing cannot see:
-  `canvasLagRefreshes` is 1 in the macOS rows of `display-constants.ts`.
+  `canvasLagRefreshes` is 1 in the macOS rows of `display-constants.ts` (at 60 Hz). It is a race
+  per draw (0 or 1 refresh), so the player also holds each playing draw until just after the
+  first vsync after rAF (`Tick.holdUntilMs`).
 - Re-measure the display constant (`src/clock/display-constants.ts`) on each new macOS host
   (Task 24), on an M-series Mac and on an 8 GB M1 (the D31 minimum).
 
@@ -133,7 +135,7 @@ What the rows are (`../glass.ts`, `../glass-run.ts`):
   uncompensated offset at once. Spec 6 §30.7 splits it into three, and these rows show each in
   every run (medians over the kept events, `glassTerms` in `../glass.ts`; null when the page record
   has no event frames or heard beeps, as in the runs before these rows):
-  - `glassLightVsAimMs`: light − (due − scan-out − panel response), the glass against the
+  - `glassLightVsCompositeMs`: light − (due − scan-out − panel response), the glass against the
     composite time the scheduler predicted for a flash's first fresh draw (`due` is its
     `displayAtMs`, in `page.json`'s `flashDraws`, found by the event's first frame,
     `timeline.eventFrames`). Near 0 when the scheduler models the canvas path; a refresh (16.7 ms
@@ -147,6 +149,10 @@ What the rows are (`../glass.ts`, `../glass-run.ts`):
     −12.7 ms if the capture times the system mixer's tap (§30.7's inference); near 0 if it times
     the device's output, and then a −12.7 ms left in the uncompensated median is the player's own
     audio clock.
+  - `glassCanvasEarlyShare`: the share of first flash draws whose light − rAF is more than half
+    a refresh below the median, i.e. on the probe's refresh instead of the one after (each draw's
+    `rafMs` in `flashDraws`; due less the run's `displayDelayMs` in older records). The canvas's
+    lag is a race on macOS (spec 6 §30.7): with the player's hold it should be about 0.
 - A run that stops early (the tool exits, the session locks) still writes `page.json` and, when
   the analysis can run, `result.json`, so the folder can be analysed again; the loop stops at the
   next run once the tool has ended.

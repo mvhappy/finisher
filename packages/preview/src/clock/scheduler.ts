@@ -26,9 +26,12 @@
  * It runs on the **main thread**: `AudioContext.getOutputTimestamp()` and Element Timing exist
  * only there. The probe measures the DOM paint path (a text element painted by the document's
  * compositor frame), not the render worker's `OffscreenCanvas` path, which Element Timing cannot
- * see. On the glass the canvas reaches the composite a refresh after the probe's frame on macOS,
- * even when the worker drew in time (spec 6 §30.7), so the platform row's `canvasLagRefreshes`
- * adds it to the delay. The player passes the worker the `Tick` it computed here (Task 16).
+ * see. On the glass the canvas reaches the composite a refresh after the probe's frame on macOS
+ * (spec 6 §30.7), so the platform row's `canvasLagRefreshes` adds it to the delay. That lag is a
+ * race, though: a draw the worker finished before the first vsync after rAF often makes the
+ * probe's refresh instead. So on such a platform a playing tick names `holdUntilMs`, just after
+ * that vsync, and the player sends no playing draw before it: the lag is then always the row's.
+ * The player passes the worker the `Tick` it computed here (Task 16).
  */
 import type { Rational } from "@finisher/core-types";
 import { displayNotice, type DisplayConstant, type DisplayUnmeasuredNotice } from "./display-constants.ts";
@@ -50,6 +53,9 @@ export interface AudioClockSource {
 
 /** How far past its last fresh timestamp the clock extrapolates before it holds (a stopped device). */
 const MAX_EXTRAPOLATION_MS = 250;
+
+/** How far past the vsync before the probe's composite a held draw waits (spec 6 §30.7), ms. */
+export const HOLD_MARGIN_MS = 1;
 
 /** The new timestamp pairs whose offsets the clock averages. */
 const PAIR_WINDOW = 32;
@@ -232,6 +238,12 @@ export interface Tick {
   windowMs: number;
   /** A probe id to insert with this frame, or null. */
   probe: number | null;
+  /**
+   * A playing draw is not sent before this (performance ms): just after the first vsync after
+   * rAF, so the canvas's lag is always `canvasLagRefreshes` (spec 6 §30.7). Only while playing,
+   * on a platform with a canvas lag, once the probe is measured.
+   */
+  holdUntilMs?: number;
 }
 
 export interface SchedulerReport {
@@ -371,7 +383,8 @@ export class Scheduler {
         const p = parseQ(this.#pos);
         const seconds = Number(p.n) / Number(p.d) + (ctx - this.#startCtx!);
         const frame = Math.max(nearestFrame(seconds, this.#fpsText, this.#nominalMs), frameOf(p, this.#fps));
-        tick = { frame, time: frameTime(frame, this.#fps), seconds, state: "playing", ...base };
+        const hold = this.#holdUntilMs(rafTs);
+        tick = { frame, time: frameTime(frame, this.#fps), seconds, state: "playing", ...base, ...(hold === undefined ? {} : { holdUntilMs: hold }) };
       }
     }
     this.#last = tick;
@@ -402,6 +415,18 @@ export class Scheduler {
   #delayMs(): number {
     const d = this.#display;
     return (this.#probe.medianMs() ?? 0) - d.offsetMs + d.canvasLagRefreshes * this.#nominalMs + d.scanOutFraction * this.#nominalMs + d.panelResponseMs;
+  }
+
+  /**
+   * The probe's composite (rAF + its median − the platform offset) less the canvas lag, on the
+   * same nominal refresh as `#delayMs`: the vsync a draw must miss to always lag by the row's
+   * refreshes; plus `HOLD_MARGIN_MS`.
+   */
+  #holdUntilMs(rafTs: number): number | undefined {
+    const d = this.#display;
+    const median = this.#probe.medianMs();
+    if (d.canvasLagRefreshes < 1 || median === undefined) return undefined;
+    return rafTs + median - d.offsetMs - d.canvasLagRefreshes * this.#nominalMs + HOLD_MARGIN_MS;
   }
 
   #atPosition(): Pick<Tick, "frame" | "time" | "seconds"> {

@@ -6,7 +6,7 @@ import {
   type DisplayConstant,
 } from "../src/clock/display-constants.ts";
 import { PROBE_EVERY_RAFS, PROBE_WINDOW, PresentationProbe, attachElementTimingProbe } from "../src/clock/presentation-probe.ts";
-import { AudioClock, Scheduler, nearestFrame, type AudioClockSource } from "../src/clock/scheduler.ts";
+import { AudioClock, HOLD_MARGIN_MS, Scheduler, nearestFrame, type AudioClockSource } from "../src/clock/scheduler.ts";
 
 /** A display constant with no correction and no panel term, so a test sees only the rule it checks. */
 const BARE: DisplayConstant = { os: "linux", browser: "chromium", offsetMs: 0, measured: true, scanOutFraction: 0, panelResponseMs: 0, panelVerified: true, canvasLagRefreshes: 0 };
@@ -294,6 +294,39 @@ describe("Scheduler", () => {
     expect(with1.delay).toBeCloseTo(20 + 1000 / 60, 9);
     expect(with1.tick.displayAtMs - without.tick.displayAtMs).toBeCloseTo(1000 / 60, 9);
     expect(with1.tick.seconds - without.tick.seconds).toBeCloseTo(1 / 60, 9);
+  });
+
+  it("a_lagging_canvas_holds_a_playing_draw_until_just_after_the_first_vsync_after_raf", () => {
+    // macOS (spec 6 §30.7): the canvas reaches the composite 0 or 1 refresh after the probe's,
+    // by whether the worker drew before the first vsync after rAF. The hold makes it always 1.
+    const display: DisplayConstant = { ...BARE, offsetMs: -0.54, canvasLagRefreshes: 1 };
+    const R = 1000 / 60;
+    const { clock, src } = fakeAudio({ startMs: 1000 });
+    const s = new Scheduler({ fps: "30", audio: src, display, displayIntervalMs: R });
+    // Paused: never held.
+    const paused = s.tick(990);
+    expect(paused.holdUntilMs).toBeUndefined();
+    s.presented(paused.probe!, 990 + 23); // presentationTime − rAF = 23
+    s.play(0, 1000);
+    clock.now = 1010;
+    const t = s.tick(1010);
+    expect(t.state).toBe("playing");
+    // rAF + the probe's composite (23 + 0.54) − one refresh: the vsync before it, + the margin.
+    expect(HOLD_MARGIN_MS).toBe(1);
+    expect(t.holdUntilMs).toBeCloseTo(1010 + 23 + 0.54 - R + HOLD_MARGIN_MS, 9);
+    // Due two refreshes after the held vsync: the probe's composite, then the canvas's a refresh later.
+    expect(t.displayAtMs - t.holdUntilMs!).toBeCloseTo(2 * R - HOLD_MARGIN_MS, 9);
+
+    // No lag on the platform, or no probe measured yet: no hold.
+    const flat = new Scheduler({ fps: "30", audio: src, display: { ...display, canvasLagRefreshes: 0 }, displayIntervalMs: R });
+    flat.presented(flat.tick(990).probe!, 1013);
+    flat.play(0, 1000);
+    expect(flat.tick(1010).holdUntilMs).toBeUndefined();
+    const fresh = new Scheduler({ fps: "30", audio: src, display, displayIntervalMs: R });
+    fresh.play(0, 1000);
+    const unprobed = fresh.tick(1010);
+    expect(unprobed.state).toBe("playing");
+    expect(unprobed.holdUntilMs).toBeUndefined();
   });
 
   it("nearest_frame_half_display_interval", () => {

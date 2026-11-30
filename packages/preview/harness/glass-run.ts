@@ -178,7 +178,7 @@ export interface PageRecord {
     /** The player's own counts (`report.frames`): stale and late draws. */
     frames?: { drawn: number; stale: number; late: number };
     /** The frame events around each flash and every stale one (an older picture kept up; its `frame` is that picture's), and which were late. */
-    flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null }>;
+    flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null; rafMs?: number | null; holdUntilMs?: number | null }>;
   }>;
   /** The Element Timing markers' entries. */
   marks: Array<{ id: number; presentationTime: number; renderTime: number }>;
@@ -200,7 +200,7 @@ export interface RunResult {
    * mid-panel and panel response (`display-constants.ts`), which the capture cannot see.
    */
   panelModel: GlassAnalysis;
-  /** The uncompensated offset's terms (spec 6 §30.7): light against the scheduler's aim, sound against the page's heard time. */
+  /** The uncompensated offset's terms (spec 6 §30.7): light against the scheduler's due and composite times, sound against the page's heard time, the canvas split. */
   terms: GlassTerms;
   rows: Row[];
   capture: { start: unknown; stop: unknown; frames: number; audioBuffers: number; warnings: unknown[]; errors: unknown[]; lightOnsets: number; soundOnsets: number; markOnsets: number };
@@ -227,12 +227,13 @@ export function analyseRunDir(dir: string): RunResult {
   const eventFrames = page.timeline?.eventFrames;
   page.runs.forEach((r, run) =>
     eventFrames?.forEach((frame, index) => {
-      const d = r.flashDraws?.find((x) => x.frame === frame && !x.stale && x.dueMs !== null);
-      if (d?.dueMs != null) dues.push({ run, index, dueMs: d.dueMs + k });
+      const d = r.flashDraws?.find((x) => x.frame === frame && !x.stale);
+      // A record before the draws kept their rAF: due less the run's last reported delay.
+      if (d?.dueMs != null) dues.push({ run, index, dueMs: d.dueMs + k, rafMs: (d.rafMs ?? d.dueMs - r.displayDelayMs) + k });
     }),
   );
   const beeps = page.runs.flatMap((r, run) => (r.beeps ?? []).map((b) => ({ run, heardMs: b.perfMs + k })));
-  const terms = glassTerms(analysis.events, dues, beeps, { aimLessMs: lagMs });
+  const terms = glassTerms(analysis.events, dues, beeps, { panelMs: lagMs, refreshMs: 1000 / refreshHz });
   return {
     analysis,
     displayClock,
@@ -263,12 +264,14 @@ export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, 
     // takes up every term of the uncompensated offset at once (spec 6 §30.7, the rows below).
     { name: "displayConstantCentredMs", unit: "ms", value: value(a.compensated.displayConstantMs, 3), note: `played with ${page.display.offsetMs} ms; every term of the offset, not the display alone` },
     // The uncompensated offset's terms (spec 6 §30.7), medians over the kept events. Light against
-    // the scheduler's composite time (its aim less scan-out and panel response): the canvas path's
-    // lag it did not model. Light against the aim itself: that, plus the capture's scan-out vsync
-    // standing in for mid-panel light. Sound against the page's heard time: the capture's audio clock.
-    { name: "glassLightVsAimMs", unit: "ms", value: term(terms?.lightVsAim), note: `light − (due − scan-out − panel response), ${terms?.lightVsAim.n ?? 0} events` },
+    // the composite time the scheduler predicted (due less scan-out and panel response): any lag of
+    // the canvas path it did not model. Light against due itself: that, plus the capture's scan-out
+    // vsync standing in for mid-panel light. Sound against the page's heard time: the capture's
+    // audio clock. The canvas split: first draws a refresh earlier than the rest (≈0 with the hold).
+    { name: "glassLightVsCompositeMs", unit: "ms", value: term(terms?.lightVsComposite), note: `light − (due − scan-out − panel response), ${terms?.lightVsComposite.n ?? 0} events` },
     { name: "glassLightVsDueMs", unit: "ms", value: term(terms?.lightVsDue), note: `light − due (the first draw's displayAtMs), ${terms?.lightVsDue.n ?? 0} events` },
     { name: "glassSoundVsHeardMs", unit: "ms", value: term(terms?.soundVsHeard), note: `sound − the page's heard time, ${terms?.soundVsHeard.n ?? 0} events` },
+    { name: "glassCanvasEarlyShare", unit: "", value: terms === undefined || terms.canvasEarly.n === 0 ? null : value(terms.canvasEarly.share, 3), note: `first draws whose light − rAF is a refresh below the median, of ${terms?.canvasEarly.n ?? 0}` },
     // Element Timing `presentationTime − glass time` of the DOM markers (the definition of `offsetMs`).
     d === undefined || d.offsetsMs.length === 0
       ? { name: "displayConstantMeasuredMs", unit: "ms", value: null, note: "no Element Timing marker paired with its glass onset" }

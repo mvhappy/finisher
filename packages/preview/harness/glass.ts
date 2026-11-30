@@ -249,12 +249,13 @@ export function clockMapping(samples: ReadonlyArray<{ beforeMs: number; perfMs: 
   return { offsetMs: (best.beforeMs + best.afterMs) / 2 - best.perfMs, uncertaintyMs: (best.afterMs - best.beforeMs) / 2 };
 }
 
-/** A flash's first draw: the scheduler's `displayAtMs` for it (`due`), mapped to host ms. */
+/** A flash's first draw: the scheduler's `displayAtMs` for it (`due`) and its rAF, mapped to host ms. */
 export interface FlashDue {
   run: number;
   /** The event's place in its run (`GlassEvent.index`). */
   index: number;
   dueMs: number;
+  rafMs: number;
 }
 
 /** A beep as the page heard it (`getOutputTimestamp`, the tap's `perfMs`), mapped to host ms. */
@@ -264,28 +265,38 @@ export interface HeardBeep {
 }
 
 export interface GlassTerms {
-  /** light − due per event: the glass against the scheduler's aim at the panel (spec 6 §30.7). */
+  /** light − due per event: the glass against the time the scheduler put the light at mid-panel (spec 6 §30.7). */
   lightVsDue: Stats;
-  /** light − (due − scan-out − panel response): the glass against the scheduler's composite time. */
-  lightVsAim: Stats;
+  /** light − (due − scan-out − panel response): the glass against the composite time the scheduler predicted. */
+  lightVsComposite: Stats;
   /** sound − heard per event: the captured audio against the page's own heard time. */
   soundVsHeard: Stats;
+  /**
+   * The canvas split (spec 6 §30.7): of the events with a first draw, the share whose light − rAF
+   * is more than half a refresh below the median, i.e. on the refresh before the rest.
+   */
+  canvasEarly: { n: number; share: number };
 }
 
 /**
  * The terms that make up the uncompensated offset (spec 6 §30.7), per kept event: where its light
- * is against the time the scheduler aimed its first draw at (`due`, and that less the scan-out and
- * panel response it adds, `aimLessMs`), and where its sound is against the page's heard time of
- * the same beep (the nearest within `windowMs`, default 100). An event with no draw or no beep is
- * left out of that term.
+ * is against its first draw's `due` (the scheduler's mid-panel light time) and against that less
+ * the scan-out and panel response it adds (`panelMs`: its predicted composite time); where its
+ * sound is against the page's heard time of the same beep (the nearest within `windowMs`, default
+ * 100); and how its light − rAF splits by refresh (`refreshMs`). An event with no draw or no beep
+ * is left out of that term.
  */
-export function glassTerms(events: readonly GlassEvent[], dues: readonly FlashDue[], beeps: readonly HeardBeep[], o: { aimLessMs: number; windowMs?: number }): GlassTerms {
+export function glassTerms(events: readonly GlassEvent[], dues: readonly FlashDue[], beeps: readonly HeardBeep[], o: { panelMs: number; refreshMs: number; windowMs?: number }): GlassTerms {
   const window = o.windowMs ?? 100;
   const ld: number[] = [];
+  const lr: number[] = [];
   const sh: number[] = [];
   for (const e of events) {
     const d = dues.find((x) => x.run === e.run && x.index === e.index);
-    if (d !== undefined) ld.push(e.lightMs - d.dueMs);
+    if (d !== undefined) {
+      ld.push(e.lightMs - d.dueMs);
+      lr.push(e.lightMs - d.rafMs);
+    }
     let best: number | undefined;
     for (const b of beeps) {
       if (b.run !== e.run || Math.abs(e.soundMs - b.heardMs) > window) continue;
@@ -293,5 +304,7 @@ export function glassTerms(events: readonly GlassEvent[], dues: readonly FlashDu
     }
     if (best !== undefined) sh.push(e.soundMs - best);
   }
-  return { lightVsDue: stats(ld), lightVsAim: stats(ld.map((x) => x + o.aimLessMs)), soundVsHeard: stats(sh) };
+  const mid = quantile(lr, 0.5);
+  const early = lr.filter((x) => x < mid - o.refreshMs / 2).length;
+  return { lightVsDue: stats(ld), lightVsComposite: stats(ld.map((x) => x + o.panelMs)), soundVsHeard: stats(sh), canvasEarly: { n: lr.length, share: lr.length === 0 ? Number.NaN : early / lr.length } };
 }

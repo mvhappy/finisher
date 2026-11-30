@@ -170,23 +170,28 @@ describe("analysing a glass capture", () => {
     expect(d.compensatedHeld.p50).toBeCloseTo(19.75, 9);
   });
 
-  it("the_terms_set_light_against_the_aim_and_sound_against_the_heard_time", () => {
+  it("the_terms_set_light_against_due_and_the_composite_and_sound_against_the_heard_time", () => {
     const { light, sound, runs } = twoRuns([0, 0, -10, -12, -14, 0, 0, -10, -12, -14]);
     const a = analyseGlass({ light, sound, runs, constantMs: 0 });
-    // Each kept event's first draw was due 3 ms before its light, and the page heard each beep 12.7 ms after the capture's sound.
-    const dues = a.events.map((e) => ({ run: e.run, index: e.index, dueMs: e.lightMs - 3 }));
+    // Each kept event's first draw was due 3 ms before its light, its rAF 40.2 ms before it but for
+    // one, 23.5 ms (a refresh early: the canvas split); the page heard each beep 12.7 ms after the capture's sound.
+    const dues = a.events.map((e, k) => ({ run: e.run, index: e.index, dueMs: e.lightMs - 3, rafMs: e.lightMs - (k === 2 ? 23.5 : 40.2) }));
     const beeps = a.events.map((e) => ({ run: e.run, heardMs: e.soundMs + 12.7 }));
-    // A beep of the other run at the same time, and one too far away, are never paired.
-    const stray = [{ run: 1, heardMs: a.events[0]!.soundMs + 1 }, { run: 0, heardMs: a.events[0]!.soundMs - 150 }];
-    const t = glassTerms(a.events, dues.slice(1), [...stray, ...beeps], { aimLessMs: 13.33 });
+    // A beep of the other run at the same time and one too far away are never paired; of two in
+    // the window, the nearer is.
+    const stray = [{ run: 1, heardMs: a.events[0]!.soundMs + 1 }, { run: 0, heardMs: a.events[0]!.soundMs - 150 }, { run: 0, heardMs: a.events[1]!.soundMs + 20 }];
+    const t = glassTerms(a.events, dues.slice(1), [...stray, ...beeps], { panelMs: 13.33, refreshMs: 1000 / 60 });
     expect(t.lightVsDue).toMatchObject({ n: 5, p50: 3 });
-    expect(t.lightVsAim.n).toBe(5);
-    expect(t.lightVsAim.p50).toBeCloseTo(16.33, 9);
+    expect(t.lightVsComposite.n).toBe(5);
+    expect(t.lightVsComposite.p50).toBeCloseTo(16.33, 9);
     expect(t.soundVsHeard.n).toBe(6);
     expect(t.soundVsHeard.p50).toBeCloseTo(-12.7, 9);
+    expect(t.soundVsHeard.max).toBeCloseTo(-12.7, 9);
+    expect(t.canvasEarly).toEqual({ n: 5, share: 0.2 });
     // Nothing to set them against: empty terms, not a throw.
-    const none = glassTerms(a.events, [], [], { aimLessMs: 13.33 });
-    expect(none.lightVsAim.n).toBe(0);
+    const none = glassTerms(a.events, [], [], { panelMs: 13.33, refreshMs: 1000 / 60 });
+    expect(none.lightVsComposite.n).toBe(0);
+    expect(none.canvasEarly.n).toBe(0);
     expect(Number.isNaN(none.soundVsHeard.p50)).toBe(true);
   });
 
@@ -285,7 +290,9 @@ describe("a kept run folder", () => {
       // The terms: light 3 ms after the due time, so 3 + 8.33 + 5 ms after the composite time aimed
       // at; the sound 12.7 ms before the page's heard time.
       expect(row("glassLightVsDueMs").value).toBe(3);
-      expect(row("glassLightVsAimMs").value).toBeCloseTo(3 + 1000 / 120 + 5, 2);
+      expect(row("glassLightVsCompositeMs").value).toBeCloseTo(3 + 1000 / 120 + 5, 2);
+      // No rAF kept in the draws: due less the run's delay (30 ms), all on one refresh.
+      expect(row("glassCanvasEarlyShare").value).toBe(0);
       expect(row("glassSoundVsHeardMs").value).toBe(-12.7);
       expect(r.terms.lightVsDue.n).toBe(5);
       // The window server's display time 2 ms after the timestamp: those offsets are 2 ms less.
@@ -317,7 +324,7 @@ describe("the glass rows", () => {
     const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 1.75 });
     const rows = glassRows(a, page(0, 0, 0.2), 0);
     const row = (n: string) => rows.find((x) => x.name === n)!;
-    for (const n of ["avOffsetGlassP95Ms", "avOffsetGlassP50Ms", "displayConstantMeasuredMs", "avOffsetGlassP95MsMeasuredConstant", "avOffsetGlassPanelModelP95Ms", "glassLightVsAimMs", "glassLightVsDueMs", "glassSoundVsHeardMs"]) expect(row(n).value, n).toBeNull();
+    for (const n of ["avOffsetGlassP95Ms", "avOffsetGlassP50Ms", "displayConstantMeasuredMs", "avOffsetGlassP95MsMeasuredConstant", "avOffsetGlassPanelModelP95Ms", "glassLightVsCompositeMs", "glassLightVsDueMs", "glassSoundVsHeardMs", "glassCanvasEarlyShare"]) expect(row(n).value, n).toBeNull();
     expect(judge(rows, true).failures).toEqual([]);
   });
 
