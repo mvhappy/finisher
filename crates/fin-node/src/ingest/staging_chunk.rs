@@ -124,7 +124,8 @@ impl Chunk {
         let Some(mut staging) = self.staging.take() else {
             return Err(ended());
         };
-        if let Err(e) = fin_store::fsio::sync_file(&staging.file) {
+        let synced = staging.handle().and_then(fin_store::fsio::sync_file);
+        if let Err(e) = synced {
             self.staging = Some(staging);
             return Err(self.fail(io_error("sync", &e)));
         }

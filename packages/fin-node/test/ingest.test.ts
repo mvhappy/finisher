@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
-import { blake3Hex, ingestDiscard, ingestOpen, ingestPushGateForTest, ingestResume, ingestWrite } from "../index.js";
+import { blake3Hex, ingestDiscard, ingestOpen, ingestResume, ingestWrite } from "../index.js";
+import { ingestPushGateForTest } from "../ingest-test-hooks.js";
 
 let dir: string;
 let n = 0;

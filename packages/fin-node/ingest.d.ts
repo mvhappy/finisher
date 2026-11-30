@@ -76,9 +76,3 @@ export declare function ingestResume(dir: string, sessionId: string, bytes: numb
  * open mode or DACL: nothing is deleted), `IO_ERROR`.
  */
 export declare function ingestDiscard(dir: string, sessionId: string): Promise<void>;
-
-/**
- * @internal Test builds only: while `closed`, each push's task waits on the pool (at most 10 s)
- * with its reservation held, before it touches its chunk.
- */
-export declare function ingestPushGateForTest(closed: boolean): void;

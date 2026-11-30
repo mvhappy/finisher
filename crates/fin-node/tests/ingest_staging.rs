@@ -713,6 +713,61 @@ fn dirty_session_resumes_no_further_than_committed() {
     assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..1000]));
 }
 
+/// Re-review 3, item 1: a resume whose cut back fails keeps the live record: still dirty, its
+/// committed offset unchanged, so the unverified tail is never adopted later.
+#[test]
+fn failed_resume_keeps_the_live_record() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    s.fail_writes_after_for_test("s1", 1500);
+    s.fail_truncate_for_test("s1");
+    let mut w = s
+        .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
+        .unwrap();
+    w.push(&bytes[1000..2000]).unwrap_err();
+    drop(w);
+    s.fail_truncate_for_test("s1");
+    let e = s.resume(tmp.path(), "s1", 3000, 1000).unwrap_err();
+    assert_eq!(e.details["op"], "truncate", "{e:?}");
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1500);
+    assert_eq!(s.digest("s1").unwrap_err().details["reason"], "dirty");
+    let e = s.resume(tmp.path(), "s1", 3000, 1500).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["expected"]),
+        ("INGEST_OFFSET", &1000.into())
+    );
+    assert_eq!(s.resume(tmp.path(), "s1", 3000, 1000).unwrap(), 1000);
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
+    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..1000]));
+}
+
+/// Re-review 3, item 1: a discard that fails keeps the live record, idle and dirty with its
+/// committed offset, until a resume recovers it.
+#[test]
+fn failed_discard_keeps_the_live_record() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    let other = tmp.path().join("other");
+    let (from, to) = (data(tmp.path(), "s1"), other.clone());
+    // A second link makes the discard's check refuse.
+    s.before_remove_for_test(move |_| fs::hard_link(&from, &to).unwrap());
+    let e = s.discard(tmp.path(), "s1").unwrap_err();
+    assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
+    assert_eq!(s.digest("s1").unwrap_err().details["reason"], "dirty");
+    let e = s.open(tmp.path(), "s1", 3000).unwrap_err();
+    assert_eq!(e.code, "ALREADY_EXISTS", "{e:?}");
+    let e = s.resume(tmp.path(), "s1", 3000, 2000).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["expected"]),
+        ("INGEST_OFFSET", &1000.into())
+    );
+    fs::remove_file(&other).unwrap();
+    assert_eq!(s.resume(tmp.path(), "s1", 3000, 1000).unwrap(), 1000);
+    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..1000]));
+    s.discard(tmp.path(), "s1").unwrap();
+    assert!(!tmp.path().join("s1").exists());
+}
+
 /// Item 8: a piece is at most 1 MiB.
 #[test]
 fn piece_over_1mib_refused() {

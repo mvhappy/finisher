@@ -69,7 +69,9 @@ const DATA: &str = "data";
 
 /// A staged upload between chunks.
 struct Staging {
-    file: File,
+    /// `None` once a discard closed it and then failed: the session stays dirty until a resume
+    /// reopens it.
+    file: Option<File>,
     /// The staging root it was opened under.
     root: FolderId,
     /// The declared size.
@@ -151,7 +153,7 @@ fn root_of(dir: &Path, session: &str) -> Result<(File, FolderId), Error> {
 impl Staging {
     fn new(file: File, root: FolderId, bytes: u64, committed: u64, hasher: blake3::Hasher) -> Self {
         Staging {
-            file,
+            file: Some(file),
             root,
             bytes,
             committed,
@@ -162,6 +164,13 @@ impl Staging {
         }
     }
 
+    /// The open staging file (`NotFound` once a failed discard closed it).
+    fn handle(&self) -> io::Result<&File> {
+        self.file
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the staging file is closed"))
+    }
+
     /// Cuts the file back to `committed`; a failure leaves it dirty.
     fn truncate(&mut self) -> io::Result<()> {
         #[cfg(test)]
@@ -169,7 +178,7 @@ impl Staging {
             self.dirty = true;
             return Err(io::Error::other("injected truncate failure"));
         }
-        let cut = self.file.set_len(self.committed);
+        let cut = self.handle().and_then(|f| f.set_len(self.committed));
         self.dirty = cut.is_err();
         cut
     }
@@ -179,10 +188,10 @@ impl Staging {
         if let Some(limit) = self.hooks.fail_after.filter(|&n| at + buf.len() as u64 > n) {
             self.hooks.fail_after = None;
             let keep = usize::try_from(limit.saturating_sub(at)).unwrap_or(usize::MAX);
-            os::write_all_at(&self.file, &buf[..keep.min(buf.len())], at)?;
+            os::write_all_at(self.handle()?, &buf[..keep.min(buf.len())], at)?;
             return Err(io::Error::other("injected write failure"));
         }
-        os::write_all_at(&self.file, buf, at)
+        os::write_all_at(self.handle()?, buf, at)
     }
 }
 
@@ -302,35 +311,47 @@ impl Sessions {
             settle(&self.map, session, held);
             return Err(offset_error(committed));
         }
-        let file = match &held {
-            Some(_) => None,
-            None => match os::reopen(&root, session) {
-                Ok(f) => Some(f),
-                Err(e) => {
-                    settle(&self.map, session, None);
-                    return Err(open_error(e, dir, session, false));
-                }
-            },
+        // A failure from here on never drops or downgrades a live record: it goes back idle,
+        // its committed offset unchanged (dirty when the file may have changed).
+        let restore = |held: Option<Box<Staging>>, changed: bool| {
+            settle(
+                &self.map,
+                session,
+                held.map(|mut st| {
+                    st.dirty |= changed;
+                    st
+                }),
+            );
         };
-        let f = file
-            .as_ref()
-            .or(held.as_ref().map(|st| &st.file))
-            .expect("one is set");
-        match self.rebuild(f, offset) {
+        let mut held = held;
+        let reopened = match held.as_mut().and_then(|st| st.file.take()) {
+            Some(f) => Ok(f),
+            None => os::reopen(&root, session),
+        };
+        let file = match reopened {
+            Ok(f) => f,
+            Err(e) => {
+                restore(held, false);
+                return Err(open_error(e, dir, session, false));
+            }
+        };
+        #[cfg(test)]
+        let fail_cut = held
+            .as_mut()
+            .is_some_and(|st| std::mem::take(&mut st.hooks.fail_truncate));
+        #[cfg(not(test))]
+        let fail_cut = false;
+        match self.rebuild(&file, offset, fail_cut) {
             Ok(hasher) => {
-                let file = file.or(held.map(|st| st.file)).expect("one is set");
                 let st = Staging::new(file, id, bytes, offset, hasher);
                 settle(&self.map, session, Some(Box::new(st)));
                 Ok(offset)
             }
-            // Nothing changed: a session open here stays as it was.
-            Err((e, false)) => {
-                settle(&self.map, session, held);
-                Err(*e)
-            }
-            // The file was cut: the session closes here, a later resume reopens it.
-            Err((e, true)) => {
-                settle(&self.map, session, None);
+            Err((e, changed)) => {
+                if let Some(st) = held.as_mut() {
+                    st.file = Some(file);
+                }
+                restore(held, changed);
                 Err(*e)
             }
         }
@@ -338,7 +359,12 @@ impl Sessions {
 
     /// The BLAKE3 of `[0, offset)` of `file`, read and hashed before anything past `offset` is
     /// cut; the error says whether the file changed.
-    fn rebuild(&self, file: &File, offset: u64) -> Result<blake3::Hasher, (Box<Error>, bool)> {
+    fn rebuild(
+        &self,
+        file: &File,
+        offset: u64,
+        fail_cut: bool,
+    ) -> Result<blake3::Hasher, (Box<Error>, bool)> {
         let staged = file
             .metadata()
             .map_err(|e| (Box::new(io_error("inspect", &e)), false))?
@@ -366,6 +392,10 @@ impl Sessions {
             at += n as u64;
         }
         if staged > offset {
+            if fail_cut {
+                let e = io::Error::other("injected truncate failure");
+                return Err((Box::new(truncate_error(&e, None)), true));
+            }
             file.set_len(offset)
                 .map_err(|e| (Box::new(truncate_error(&e, None)), true))?;
             fin_store::fsio::sync_file(file).map_err(|e| (Box::new(io_error("sync", &e)), true))?;
@@ -390,16 +420,39 @@ impl Sessions {
                 Some(State::Idle(st)) if st.root != id => return Err(other_root(dir)),
                 _ => {}
             }
-            map.insert(session.to_string(), State::Busy)
+            match map.insert(session.to_string(), State::Busy) {
+                Some(State::Idle(st)) => Some(st),
+                _ => None,
+            }
         };
-        drop(held);
+        // The handle closes first (Windows deletes a file once its last handle is gone); the
+        // record stays until the folder is gone.
+        let mut held = held;
+        if let Some(st) = held.as_mut() {
+            st.file = None;
+        }
         #[cfg(test)]
         if let Some(f) = self.hooks.before_remove.lock().unwrap().take() {
             f(self);
         }
-        let removed = os::remove(&root, session).map_err(|e| open_error(e, dir, session, false));
-        settle(&self.map, session, None);
-        removed
+        match os::remove(&root, session) {
+            Ok(()) => {
+                settle(&self.map, session, None);
+                Ok(())
+            }
+            // A failed discard keeps a live record, idle and dirty with its committed offset.
+            Err(e) => {
+                settle(
+                    &self.map,
+                    session,
+                    held.map(|mut st| {
+                        st.dirty = true;
+                        st
+                    }),
+                );
+                Err(open_error(e, dir, session, false))
+            }
+        }
     }
 
     /// The committed offset, declared size and BLAKE3 of what is committed of `session`;
@@ -456,10 +509,13 @@ pub fn fail_next_data_create_for_test() {
     os::FAIL_DATA_FOR_TEST.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// `f` runs once in the next create whose umask left its folder unopenable, between the folder's
-/// check and its chmod (process-wide: `ingest_staging_serial`).
+/// `f` runs once at `at` in the next create or discard (process-wide: `ingest_staging_serial`).
 #[cfg(all(test, unix))]
 #[allow(dead_code)]
-pub fn before_folder_chmod_for_test(f: impl FnOnce() + Send + 'static) {
-    *os::BEFORE_CHMOD_FOR_TEST.lock().unwrap() = Some(Box::new(f));
+pub fn at_stage_for_test(at: Stage, f: impl FnOnce() + Send + 'static) {
+    *os::HOOK_FOR_TEST.lock().unwrap() = Some((at, Box::new(f)));
 }
+
+#[cfg(all(test, unix))]
+#[allow(unused_imports)]
+pub use self::os::Stage;

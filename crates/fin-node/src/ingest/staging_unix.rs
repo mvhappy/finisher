@@ -18,15 +18,39 @@ use super::err::OpenErr;
 pub(super) static FAIL_DATA_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Test hook: runs once in a create whose umask left the folder unopenable, after the folder was
-/// checked and before its mode is set.
+/// The step a test hook runs just before (process-wide: `ingest_staging_serial`).
 #[cfg(test)]
-pub(super) static BEFORE_CHMOD_FOR_TEST: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
-    std::sync::Mutex::new(None);
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stage {
+    /// A create whose umask left the folder unopenable: the folder pinned and checked, its
+    /// mode not yet set (Linux).
+    Chmod,
+    /// A create: the folder made and opened, `data` not yet made.
+    Data,
+    /// A discard: `data` checked, not yet removed.
+    RemoveData,
+    /// A discard: `data` gone, the folder checked, not yet removed.
+    RemoveFolder,
+}
 
 #[cfg(test)]
-fn before_chmod() {
-    let hook = BEFORE_CHMOD_FOR_TEST.lock().unwrap().take();
+#[allow(clippy::type_complexity)]
+pub(super) static HOOK_FOR_TEST: std::sync::Mutex<Option<(Stage, Box<dyn FnOnce() + Send>)>> =
+    std::sync::Mutex::new(None);
+
+/// Runs the test hook set for `at`, once.
+#[cfg(test)]
+fn stage(at: Stage) {
+    let hook = {
+        let mut set = HOOK_FOR_TEST.lock().unwrap_or_else(|p| p.into_inner());
+        match set.take() {
+            Some((s, f)) if s == at => Some(f),
+            other => {
+                *set = other;
+                None
+            }
+        }
+    };
     if let Some(f) = hook {
         f();
     }
@@ -181,25 +205,45 @@ fn made_folder(root: &File, session: &str) -> Result<File, OpenErr> {
     checked(folder, true)
 }
 
-/// A folder of this user's (`m`) and its identity, else what is wrong with it.
-fn own_folder(m: &std::fs::Metadata) -> Result<(u64, u64), OpenErr> {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } {
-        return Err(OpenErr::Unsafe(vec!["changed".into()]));
-    }
+/// A `stat`'s identity (`dev_t` and `ino_t` are not `u64` everywhere).
+#[allow(clippy::unnecessary_cast)]
+fn stat_id(st: &libc::stat) -> (u64, u64) {
+    (st.st_dev as u64, st.st_ino as u64)
+}
+
+fn id_of(f: &File) -> Result<(u64, u64), OpenErr> {
+    let m = f.metadata().map_err(|e| OpenErr::Io("inspect", e))?;
     Ok((m.dev(), m.ino()))
+}
+
+/// `name` in `dir` (not followed) is still the object `want`; else `changed`.
+fn still_at(dir: &File, name: &str, want: (u64, u64)) -> Result<(), OpenErr> {
+    match stat_at(dir, name) {
+        Ok(st) if stat_id(&st) == want => Ok(()),
+        _ => Err(OpenErr::Unsafe(vec!["changed".into()])),
+    }
 }
 
 /// Linux: the folder is pinned by an `O_PATH` handle (no read right needed, a link at the name
 /// refused), checked, made 0700 through that handle (`/proc/self/fd`), and reopened readable
-/// through it too, so a name swapped meanwhile is never touched.
+/// through it too; the name must still hold that folder after, so a folder renamed away and
+/// replaced meanwhile is refused.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn unopenable_folder(root: &File, session: &str) -> Result<File, OpenErr> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    let own = |f: &File| -> Result<(u64, u64), OpenErr> {
+        let m = f.metadata().map_err(|e| OpenErr::Io("inspect", e))?;
+        if !m.is_dir() || m.uid() != me {
+            return Err(OpenErr::Unsafe(vec!["changed".into()]));
+        }
+        Ok((m.dev(), m.ino()))
+    };
     let pinned = open_at(root, session, libc::O_PATH | DIR, 0)
         .map_err(|_| unsafe_at(root, session, true))?;
-    let was = own_folder(&pinned.metadata().map_err(|e| OpenErr::Io("inspect", e))?)?;
+    let was = own(&pinned)?;
     #[cfg(test)]
-    before_chmod();
+    stage(Stage::Chmod);
     let at = c(OsStr::new(&format!("/proc/self/fd/{}", pinned.as_raw_fd())))
         .map_err(|e| OpenErr::Io("create", e))?;
     // SAFETY: `at` is NUL-terminated; it names the pinned handle's own folder.
@@ -209,43 +253,23 @@ fn unopenable_folder(root: &File, session: &str) -> Result<File, OpenErr> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
     // SAFETY: as above.
     let f = fd(unsafe { libc::open(at.as_ptr(), flags) }).map_err(|e| OpenErr::Io("open", e))?;
-    if own_folder(&f.metadata().map_err(|e| OpenErr::Io("inspect", e))?)? != was {
+    if own(&f)? != was {
         return Err(OpenErr::Unsafe(vec!["changed".into()]));
     }
+    still_at(root, session, was)?;
     Ok(f)
 }
 
-/// Elsewhere (no `O_PATH`): made 0700 by name with `AT_SYMLINK_NOFOLLOW`, after `fstatat` showed
-/// a folder of this user there, so a link swapped in is never followed (at worst the link itself
-/// changes mode); the handle opened after (`O_NOFOLLOW`) must be that same folder.
+/// Elsewhere there is no `O_PATH` to pin a folder this user cannot read, and a mode set by name
+/// can land on a substitute: a umask that strips the owner's own bits fails closed.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn unopenable_folder(root: &File, session: &str) -> Result<File, OpenErr> {
-    let before = stat_at(root, session).map_err(|e| OpenErr::Io("inspect", e))?;
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    if before.st_mode & libc::S_IFMT != libc::S_IFDIR || before.st_uid != unsafe { libc::geteuid() }
-    {
-        return Err(unsafe_at(root, session, true));
-    }
-    #[cfg(test)]
-    before_chmod();
-    let name = c(OsStr::new(session)).map_err(|e| OpenErr::Io("create", e))?;
-    let nofollow = libc::AT_SYMLINK_NOFOLLOW;
-    // SAFETY: `root` is open and `name` NUL-terminated.
-    if unsafe { libc::fchmodat(root.as_raw_fd(), name.as_ptr(), 0o700, nofollow) } != 0 {
-        return Err(OpenErr::Io("create", io::Error::last_os_error()));
-    }
-    let f = open_at(root, session, DIR, 0).map_err(|_| unsafe_at(root, session, true))?;
-    // `dev_t` and `ino_t` are not `u64` everywhere.
-    #[allow(clippy::unnecessary_cast)]
-    let was = (before.st_dev as u64, before.st_ino as u64);
-    if own_folder(&f.metadata().map_err(|e| OpenErr::Io("inspect", e))?)? != was {
-        return Err(OpenErr::Unsafe(vec!["changed".into()]));
-    }
-    Ok(f)
+fn unopenable_folder(_root: &File, _session: &str) -> Result<File, OpenErr> {
+    Err(OpenErr::Unsafe(vec!["umask".into()]))
 }
 
-/// Makes `<root>/<session>/data` (module docs of `staging.rs`); a session folder whose `data`
-/// could not be made is removed again.
+/// Makes `<root>/<session>/data` (module docs of `staging.rs`). The name must still hold the
+/// folder once `data` is made in it (else `changed`). On a failure what was made goes: `data`
+/// through the folder's handle, the folder only while the name still holds it.
 pub(super) fn create(root: &File, session: &str) -> Result<File, OpenErr> {
     let name = c(OsStr::new(session)).map_err(|e| OpenErr::Io("create", e))?;
     // SAFETY: `root` is open and `name` NUL-terminated.
@@ -259,7 +283,21 @@ pub(super) fn create(root: &File, session: &str) -> Result<File, OpenErr> {
             None => OpenErr::Exists,
         });
     }
-    let made = made_folder(root, session).and_then(|folder| {
+    let folder = match made_folder(root, session) {
+        Ok(f) => f,
+        Err(e) => {
+            // Not opened as ours: only a link, a file or an empty folder there goes.
+            if let Err(open) = open_at(root, session, DIR, 0) {
+                let _ = remove_unopened(root, session, open);
+            }
+            return Err(e);
+        }
+    };
+    let dir_id = id_of(&folder)?;
+    let mut data_id = None;
+    let made = (|| {
+        #[cfg(test)]
+        stage(Stage::Data);
         #[cfg(test)]
         if FAIL_DATA_FOR_TEST.swap(false, std::sync::atomic::Ordering::SeqCst) {
             return Err(OpenErr::Io(
@@ -272,12 +310,20 @@ pub(super) fn create(root: &File, session: &str) -> Result<File, OpenErr> {
             Some(libc::EEXIST) => unsafe_at(&folder, DATA, false),
             _ => OpenErr::Io("create", e),
         })?;
+        data_id = Some(id_of(&file)?);
         file.set_permissions(std::fs::Permissions::from_mode(0o600))
             .map_err(|e| OpenErr::Io("create", e))?;
-        checked(file, false)
-    });
+        let file = checked(file, false)?;
+        still_at(root, session, dir_id)?;
+        Ok(file)
+    })();
     if made.is_err() {
-        let _ = remove(root, session);
+        if let Some(id) = data_id {
+            let _ = remove_if_same(&folder, DATA, id, false);
+        }
+        if still_at(root, session, dir_id).is_ok() {
+            let _ = remove_if_same(root, session, dir_id, true);
+        }
     }
     made
 }
@@ -297,50 +343,97 @@ pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
     checked(file, false)
 }
 
-/// Removes `data` and the session folder, each through its folder's descriptor, after both were
-/// checked as an open checks them (a second link, a folder at `data`, another owner, an open
-/// mode are refused); a link or file at the session's name is removed itself, never followed.
-pub(super) fn remove(root: &File, session: &str) -> Result<(), OpenErr> {
+/// Tombstone names: unique per process, never a session id (those have no `.`).
+static TOMBS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Removes `name` in `dir` only while it is still the object `want`: renamed to a unique
+/// tombstone name in `dir` first, checked there (not followed), then unlinked. A mismatch is
+/// left under the tombstone name and refused (`changed`).
+fn remove_if_same(dir: &File, name: &str, want: (u64, u64), folder: bool) -> Result<(), OpenErr> {
     let io = |e| OpenErr::Io("remove", e);
-    let name = c(OsStr::new(session)).map_err(io)?;
-    let unlink = |at: &File, name: &CString, flags: libc::c_int| {
-        // SAFETY: `at` is open and `name` NUL-terminated.
-        if unsafe { libc::unlinkat(at.as_raw_fd(), name.as_ptr(), flags) } == 0 {
-            return Ok(());
-        }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let n = TOMBS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tomb = format!(".{name}.gone-{}-{n}-{nanos}", std::process::id());
+    let (from, to) = (
+        c(OsStr::new(name)).map_err(io)?,
+        c(OsStr::new(&tomb)).map_err(io)?,
+    );
+    let at = dir.as_raw_fd();
+    // SAFETY: `dir` is open and both names NUL-terminated.
+    if unsafe { libc::renameat(at, from.as_ptr(), at, to.as_ptr()) } != 0 {
         let e = io::Error::last_os_error();
-        if e.kind() == io::ErrorKind::NotFound {
+        return if e.kind() == io::ErrorKind::NotFound {
             Ok(())
         } else {
-            Err(OpenErr::Io("remove", e))
-        }
-    };
-    match open_at(root, session, DIR, 0) {
-        Ok(folder) => {
-            let folder = checked(folder, true)?;
-            // O_NONBLOCK: a FIFO planted at the name never holds the call.
-            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-            match open_at(&folder, DATA, flags, 0) {
-                Ok(f) => drop(checked(f, false)?),
-                Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
-                Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
-                    return Err(unsafe_at(&folder, DATA, false));
-                }
-                Err(e) => return Err(io(e)),
-            }
-            unlink(&folder, &c(OsStr::new(DATA)).map_err(io)?, 0)?;
-            drop(folder);
-            unlink(root, &name, libc::AT_REMOVEDIR)
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        // A folder made unopenable (mode 000) is empty when `data` could not be made in it.
-        Err(e) if e.raw_os_error() == Some(libc::EACCES) => unlink(root, &name, libc::AT_REMOVEDIR),
-        // A link or a file at the name: it goes, what a link leads to stays.
-        Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
-            unlink(root, &name, 0)
-        }
-        Err(e) => Err(io(e)),
+            Err(io(e))
+        };
     }
+    let st = stat_at(dir, &tomb).map_err(|e| OpenErr::Io("inspect", e))?;
+    if stat_id(&st) != want {
+        return Err(OpenErr::Unsafe(vec!["changed".into()]));
+    }
+    let flags = if folder { libc::AT_REMOVEDIR } else { 0 };
+    // SAFETY: as above.
+    if unsafe { libc::unlinkat(at, to.as_ptr(), flags) } != 0 {
+        return Err(io(io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+/// What a discard does with a session name it could not open as a folder (`e`): a link or a
+/// file there is removed itself, never followed; a folder made unopenable (mode 000) only when
+/// it is empty (`data` could not be made in it).
+fn remove_unopened(root: &File, session: &str, e: io::Error) -> Result<(), OpenErr> {
+    let name = c(OsStr::new(session)).map_err(|e| OpenErr::Io("remove", e))?;
+    let flags = match e.raw_os_error() {
+        _ if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Some(libc::EACCES) => libc::AT_REMOVEDIR,
+        Some(libc::ELOOP | libc::ENOTDIR) => 0,
+        _ => return Err(OpenErr::Io("remove", e)),
+    };
+    // SAFETY: `root` is open and `name` NUL-terminated.
+    if unsafe { libc::unlinkat(root.as_raw_fd(), name.as_ptr(), flags) } == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    if e.kind() == io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(OpenErr::Io("remove", e))
+    }
+}
+
+/// Removes `data` and the session folder after both were checked as an open checks them (a
+/// second link, a folder at `data`, another owner, an open mode are refused). Each goes by
+/// [`remove_if_same`] relative to its checked parent's handle, so one swapped in after its check
+/// is refused and left, never deleted. A link or file at the session's name is removed itself.
+pub(super) fn remove(root: &File, session: &str) -> Result<(), OpenErr> {
+    let folder = match open_at(root, session, DIR, 0) {
+        Ok(f) => checked(f, true)?,
+        Err(e) => return remove_unopened(root, session, e),
+    };
+    let dir_id = id_of(&folder)?;
+    // O_NONBLOCK: a FIFO planted at the name never holds the call.
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    match open_at(&folder, DATA, flags, 0) {
+        Ok(f) => {
+            let data_id = id_of(&checked(f, false)?)?;
+            #[cfg(test)]
+            stage(Stage::RemoveData);
+            remove_if_same(&folder, DATA, data_id, false)?;
+        }
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(unsafe_at(&folder, DATA, false));
+        }
+        Err(e) => return Err(OpenErr::Io("remove", e)),
+    }
+    drop(folder);
+    #[cfg(test)]
+    stage(Stage::RemoveFolder);
+    remove_if_same(root, session, dir_id, true)
 }
 
 pub(super) fn write_all_at(f: &File, buf: &[u8], at: u64) -> io::Result<()> {

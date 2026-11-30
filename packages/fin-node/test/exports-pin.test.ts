@@ -4,9 +4,12 @@
 // package, `pnpm gates`) compares the values `index.d.ts` declares with the same literal and
 // names every type-only export, so a dropped declaration fails to compile. Adding an export
 // means adding it here.
+import { readFileSync } from "node:fs";
+
 import { expect, test } from "vitest";
 
 import * as finNode from "../index.js";
+import * as ingestHooks from "../ingest-test-hooks.js";
 
 /** `Object.keys(await import("../index.js")).sort()`. */
 const EXPORT_NAMES = [
@@ -57,7 +60,6 @@ const EXPORT_NAMES = [
   "identityKey",
   "ingestDiscard",
   "ingestOpen",
-  "ingestPushGateForTest",
   "ingestResume",
   "ingestWrite",
   "jobKindVersions",
@@ -157,6 +159,24 @@ test("export_names_pin", async () => {
   expect(Object.keys(await import("../index.js")).sort()).toEqual([...EXPORT_NAMES]);
 });
 
+/**
+ * The test-only subpath `@finisher/fin-node/ingest-test-hooks` (a `test-hooks` build's ingest hooks):
+ * none of its names is in the root, and the package maps the subpath to it.
+ */
+const TEST_HOOK_NAMES = ["ingestPushGateForTest"] as const;
+
+test("ingest_test_hooks_pin", async () => {
+  expect(Object.keys(await import("../ingest-test-hooks.js")).sort()).toEqual([...TEST_HOOK_NAMES]);
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  expect(pkg.exports["./ingest-test-hooks"]).toEqual({ types: "./ingest-test-hooks.d.ts", default: "./ingest-test-hooks.js" });
+});
+
+type HookDeclared = keyof typeof ingestHooks;
+const noExtraHook: [Exclude<HookDeclared, (typeof TEST_HOOK_NAMES)[number]>] extends [never] ? true : never = true;
+const noMissingHook: [Exclude<(typeof TEST_HOOK_NAMES)[number], HookDeclared>] extends [never] ? true : never = true;
+void noExtraHook;
+void noMissingHook;
+
 // The type pin: checked at compile time. `Extra` and `Missing` name the difference in the error.
 type Declared = keyof typeof finNode;
 type Pinned = (typeof EXPORT_NAMES)[number] | (typeof DECLARED_ONLY)[number];
@@ -217,7 +237,6 @@ export const VALUE_EXPORTS = [
   finNode.identityKey,
   finNode.ingestDiscard,
   finNode.ingestOpen,
-  finNode.ingestPushGateForTest,
   finNode.ingestResume,
   finNode.ingestWrite,
   finNode.jobKindVersions,

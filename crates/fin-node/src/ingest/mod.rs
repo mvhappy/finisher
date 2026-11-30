@@ -191,18 +191,18 @@ fn ended() -> CoreError {
 
 #[napi]
 impl IngestChunk {
-    /// Writes the next piece of the body.
+    /// Writes the next piece of the body. A call while another runs throws `INGEST_BUSY` here,
+    /// on the JS thread, with no pool task (so it never waits for a pool thread the other holds).
     #[napi(catch_unwind)]
-    pub fn push(&self, piece: Buffer) -> AsyncTask<IngestUnitTask> {
-        let reserved = self.reserve();
+    pub fn push(&self, piece: Buffer) -> Result<AsyncTask<IngestUnitTask>> {
+        let reserved = self.reserve().map_err(reject)?;
         let too_large = piece.len() > MAX_PIECE;
-        let piece = if reserved.is_ok() && !too_large {
-            piece.to_vec()
-        } else {
+        let piece = if too_large {
             Vec::new()
+        } else {
+            piece.to_vec()
         };
-        unit_task(move || {
-            let reserved = reserved?;
+        Ok(unit_task(move || {
             #[cfg(feature = "test-hooks")]
             gate::wait();
             let mut chunk = reserved.chunk()?;
@@ -211,30 +211,28 @@ impl IngestChunk {
                 return Err(chunk.refuse(piece_too_large()));
             }
             chunk.push(&piece)
-        })
+        }))
     }
 
-    /// Ends the chunk; resolves to the new committed offset.
+    /// Ends the chunk; resolves to the new committed offset (`INGEST_BUSY` as [`Self::push`]).
     #[napi(catch_unwind)]
-    pub fn end(&self) -> AsyncTask<IngestOffsetTask> {
-        let reserved = self.reserve();
-        offset_task(move || {
-            let reserved = reserved?;
+    pub fn end(&self) -> Result<AsyncTask<IngestOffsetTask>> {
+        let reserved = self.reserve().map_err(reject)?;
+        Ok(offset_task(move || {
             let chunk = reserved.chunk()?.take().ok_or_else(ended)?;
             chunk.end().map(|o| o as f64)
-        })
+        }))
     }
 
     /// Ends the chunk without committing it (nothing when it ended already); rejects with
-    /// `IO_ERROR {op: truncate}` when the cut back fails.
+    /// `IO_ERROR {op: truncate}` when the cut back fails (`INGEST_BUSY` as [`Self::push`]).
     #[napi(catch_unwind)]
-    pub fn abort(&self) -> AsyncTask<IngestUnitTask> {
-        let reserved = self.reserve();
-        unit_task(move || {
-            let reserved = reserved?;
+    pub fn abort(&self) -> Result<AsyncTask<IngestUnitTask>> {
+        let reserved = self.reserve().map_err(reject)?;
+        Ok(unit_task(move || {
             let chunk = reserved.chunk()?.take();
             chunk.map_or(Ok(()), Chunk::abort)
-        })
+        }))
     }
 }
 
