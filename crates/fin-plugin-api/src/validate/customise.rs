@@ -105,7 +105,10 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
                 out.push(Invalid::manifest(
                     &format!("{base}/name"),
                     "profileName",
-                    format!("{:?} is not a profile name ([a-z0-9][a-z0-9-]{{0,63}})", p.name),
+                    format!(
+                        "{:?} is not a profile name ([a-z0-9][a-z0-9-]{{0,63}})",
+                        p.name
+                    ),
                 ));
             } else if !names.insert(p.name.as_str()) {
                 out.push(
@@ -148,8 +151,7 @@ fn settings(list: &[SettingContribution], out: &mut Vec<Invalid>) {
     let mut keys = BTreeSet::new();
     for (i, s) in list.iter().enumerate() {
         let base = format!("/contributes/settings/{i}");
-        let key_ok =
-            super::messages::key_ok(&s.key) && s.key.len() <= MAX_SETTING_KEY_BYTES;
+        let key_ok = super::messages::key_ok(&s.key) && s.key.len() <= MAX_SETTING_KEY_BYTES;
         if !key_ok {
             out.push(Invalid::manifest(
                 &format!("{base}/key"),
@@ -340,7 +342,10 @@ fn fragment(
                     .to_string(),
             )
         } else if row.is_none_or(|r| r.class != PrecedenceClass::V) {
-            ("customiseValueKey", format!("{key} is not a kernel value key"))
+            (
+                "customiseValueKey",
+                format!("{key} is not a kernel value key"),
+            )
         } else if let Err(p) = check_value(key, value) {
             out.push(
                 Invalid::manifest(&path, "customiseValue", format!("{key}: {}", p.reason()))

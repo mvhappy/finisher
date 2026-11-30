@@ -514,6 +514,13 @@ fn caption_requests_forget_the_last_layer() {
     caption_t0::requests_forget_the_last_layer();
 }
 
+/// Oversized caption input is refused before it is decoded or shaped (#860 review).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn caption_input_limits() {
+    caption_t0::input_limits();
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "support/caption_t0.rs"]
 mod caption_t0;

@@ -18,6 +18,7 @@
 import type { Harness } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { resolveCliHome } from "./cli-home-core.ts";
+import { cliHomeParent } from "./cli-home-choice.ts";
 import { type CliHome, cliHomeRule, type CliHomeRule } from "./cli-home-rule.ts";
 import { pathForPlatform } from "./platform-path.ts";
 import { hostEnv, type PathEnv } from "./cli-paths.ts";
@@ -167,7 +168,7 @@ export async function homeOverlapProblem(
   worker?: PathWorker,
   skipped?: (folders: readonly string[]) => void,
 ): Promise<ReturnType<typeof overlapError> | undefined> {
-  const home = await resolveCliHome(harness, platform, parent);
+  const home = await resolveCliHome(harness, platform, await cliHomeParent(harness, serverData, platform, parent));
   if (home === undefined) return undefined;
   const rule = cliHomeRule(home, home.home, platform);
   // A workspace that cannot be listed in full is a problem on the line too (review 7D codexo-15 S2).

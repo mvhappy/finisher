@@ -34,9 +34,10 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
 - The drawn half is `client-frame.ts`: `mountOnSession` puts the player on the run's session
   (closing it keeps the session), and the canvas is read back by drawing its placeholder onto a
   2D canvas of the page, so no compositing of the page is needed (Electron's hidden window has
-  none). Frame ids are read with `scripts/e2e/look-lib.mjs` `readFrameId`. The player is offered
-  the compositor provider only (#317): every drawn half asserts the compositor drew it, since
-  server frames pass a picture check with nothing composited in the client.
+  none). Frame ids are read with `scripts/e2e/look-lib.mjs` `readFrameId`. The player's engine
+  list is the compositor only (#317); its server-frames fallback stays wired, so every drawn
+  half asserts the compositor drew it, since server frames pass a picture check with nothing
+  composited in the client.
 - The `pending` step (#321, arch D50) is `client-pending.ts`: a `PendingQueue` on the run's
   session edits while the page holds both the commit's reply and its record on the stream (the
   session's `ops.subscribe` goes through `holdable`), so the changed plan hash and the changed

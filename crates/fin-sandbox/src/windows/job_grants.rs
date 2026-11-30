@@ -8,7 +8,11 @@
 //!   roots ([`MODIFY`]: its private temp, the job's `out/`) and read roots ([`READ`]: the job's
 //!   `in/` and sources, or its project's library roots); the family container on the server's
 //!   caches (shared by every job of the family, [`READ`]) and on the program
-//!   ([`READ_EXECUTE`]), both kept ([`Scope::Static`]). A warm worker's `jobs/` is not granted:
+//!   ([`READ_EXECUTE`]), both kept ([`Scope::Static`]). A cold worker's own capability is also
+//!   granted its job directory itself, [`TRAVERSE`] and **not inherited** (#870): `fin-shm`'s
+//!   walk starts there, as the container may open none of server data's ancestors, and nothing
+//!   below the directory (`helpers/`, another entry the job host makes) gains access from it. A
+//!   warm worker's visiting job has its [`visit`] grant instead. A warm worker's `jobs/` is not granted:
 //!   each job visiting it is, alone ([`visit`]), so no inheritable ACE of the worker sits above
 //!   a job's directory. Windows recomputes inherited entries whenever an ACL is written, so one
 //!   there would be copied onto the job's directory by its visit grant and stay with it, after
@@ -31,7 +35,7 @@ use std::path::{Path, PathBuf};
 
 use super::capability;
 use super::grants::{
-    AclGrant, Group, MODIFY, READ, READ_EXECUTE, Scope, Trustee, cap, expand, toolchains,
+    AclGrant, Group, MODIFY, READ, READ_EXECUTE, Scope, TRAVERSE, Trustee, cap, expand, toolchains,
 };
 use super::plan;
 use crate::enumerate::{Fs, Tree};
@@ -65,13 +69,19 @@ pub fn worker_in(
         .and_then(|c| c.name.clone())
         .ok_or("the worker's plan names no capability of its own")?);
     let container = Trustee::Container(plan.container.clone());
-    let (write, read) = match &i.scope {
+    let (write, read, anchor) = match &i.scope {
         WorkerScope::Cold { job_dir, sources } => {
             let mut read = vec![job_dir.join("in")];
             read.extend(sources.iter().cloned());
-            (vec![i.tmp.clone(), job_dir.join("out")], read)
+            (
+                vec![i.tmp.clone(), job_dir.join("out")],
+                read,
+                Some(job_dir),
+            )
         }
-        WorkerScope::Warm { library_roots, .. } => (vec![i.tmp.clone()], library_roots.clone()),
+        WorkerScope::Warm { library_roots, .. } => {
+            (vec![i.tmp.clone()], library_roots.clone(), None)
+        }
         WorkerScope::Helper { .. } => return Err(plan::HELPER_NOT_MAPPED.into()),
     };
     let groups = vec![
@@ -85,7 +95,18 @@ pub fn worker_in(
             Scope::Static,
         ),
     ];
-    expand(&policy, groups, tree)
+    let mut out = expand(&policy, groups, tree)?;
+    // The directory alone, never enumerated: a non-inherited ACE grants nothing below it.
+    if let Some(dir) = anchor {
+        out.push(AclGrant {
+            path: dir.clone(),
+            trustee: own,
+            mask: TRAVERSE,
+            scope: Scope::Owner,
+            inherit: false,
+        });
+    }
+    Ok(out)
 }
 
 /// The grants of a `plugin` process running `program`, on the real filesystem; `runtime` is
@@ -174,6 +195,7 @@ pub fn visit(worker_dir: &Path, job_dir: &Path) -> Result<AclGrant, String> {
         trustee: cap(capability::warm_worker(&name(worker_dir)?)?),
         mask: MODIFY,
         scope: Scope::Owner,
+        inherit: true,
     })
 }
 

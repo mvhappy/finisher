@@ -41,7 +41,11 @@ fn files() -> MemFiles {
 
 /// The content pack fixture with `contributes.<key>` set to `list`.
 fn pack(key: &str, list: Value) -> Value {
-    set(fixture("content-pack"), &format!("/contributes/{key}"), list)
+    set(
+        fixture("content-pack"),
+        &format!("/contributes/{key}"),
+        list,
+    )
 }
 
 fn check(v: &Value) -> Result<Manifest, Vec<Invalid>> {
@@ -73,7 +77,12 @@ fn settings_default_must_match_type() {
     let ok = settings(vec![
         setting("loud", "bool", json!(true), json!({})),
         setting("count", "int", json!(3), json!({ "min": 0, "max": 5 })),
-        setting("gain", "number", json!(0.5), json!({ "min": -1.5, "max": 1.5 })),
+        setting(
+            "gain",
+            "number",
+            json!(0.5),
+            json!({ "min": -1.5, "max": 1.5 }),
+        ),
         setting("label", "string", json!("hi"), json!({ "maxLength": 8 })),
         setting("mode", "enum", json!("b"), json!({ "values": ["a", "b"] })),
     ]);
@@ -82,27 +91,84 @@ fn settings_default_must_match_type() {
     for (bad, why) in [
         (setting("loud", "bool", json!(1), json!({})), "bool"),
         (setting("count", "int", json!(1.5), json!({})), "int"),
-        (setting("count", "int", json!(9), json!({ "max": 5 })), "above max"),
+        (
+            setting("count", "int", json!(9), json!({ "max": 5 })),
+            "above max",
+        ),
         (setting("gain", "number", json!("x"), json!({})), "number"),
-        (setting("gain", "number", json!(-2), json!({ "min": -1 })), "below min"),
-        (setting("label", "string", json!(1), json!({ "maxLength": 8 })), "string"),
-        (setting("label", "string", json!("123456789"), json!({ "maxLength": 8 })), "long"),
-        (setting("mode", "enum", json!("c"), json!({ "values": ["a", "b"] })), "enum"),
+        (
+            setting("gain", "number", json!(-2), json!({ "min": -1 })),
+            "below min",
+        ),
+        (
+            setting("label", "string", json!(1), json!({ "maxLength": 8 })),
+            "string",
+        ),
+        (
+            setting(
+                "label",
+                "string",
+                json!("123456789"),
+                json!({ "maxLength": 8 }),
+            ),
+            "long",
+        ),
+        (
+            setting("mode", "enum", json!("c"), json!({ "values": ["a", "b"] })),
+            "enum",
+        ),
     ] {
-        assert_eq!(reasons(check(&settings(vec![bad]))), ["settingDefault"], "{why}");
+        assert_eq!(
+            reasons(check(&settings(vec![bad]))),
+            ["settingDefault"],
+            "{why}"
+        );
     }
     // The bounds themselves: in order, on the types they belong to, and each type's own.
     for (bad, why) in [
-        (setting("count", "int", json!(1), json!({ "min": 5, "max": 1 })), "min > max"),
-        (setting("loud", "bool", json!(true), json!({ "min": 0 })), "min on bool"),
-        (setting("mode", "enum", json!("a"), json!({ "values": ["a"], "maxLength": 3 })), "maxLength on enum"),
-        (setting("label", "string", json!(""), json!({})), "string without maxLength"),
-        (setting("label", "string", json!(""), json!({ "maxLength": 1025 })), "maxLength over 1024"),
-        (setting("mode", "enum", json!("a"), json!({})), "enum without values"),
-        (setting("mode", "enum", json!("a"), json!({ "values": ["a", "a"] })), "enum value twice"),
-        (setting("count", "int", json!(1), json!({ "values": ["a"] })), "values on int"),
+        (
+            setting("count", "int", json!(1), json!({ "min": 5, "max": 1 })),
+            "min > max",
+        ),
+        (
+            setting("loud", "bool", json!(true), json!({ "min": 0 })),
+            "min on bool",
+        ),
+        (
+            setting(
+                "mode",
+                "enum",
+                json!("a"),
+                json!({ "values": ["a"], "maxLength": 3 }),
+            ),
+            "maxLength on enum",
+        ),
+        (
+            setting("label", "string", json!(""), json!({})),
+            "string without maxLength",
+        ),
+        (
+            setting("label", "string", json!(""), json!({ "maxLength": 1025 })),
+            "maxLength over 1024",
+        ),
+        (
+            setting("mode", "enum", json!("a"), json!({})),
+            "enum without values",
+        ),
+        (
+            setting("mode", "enum", json!("a"), json!({ "values": ["a", "a"] })),
+            "enum value twice",
+        ),
+        (
+            setting("count", "int", json!(1), json!({ "values": ["a"] })),
+            "values on int",
+        ),
     ] {
-        assert_eq!(reasons(check(&settings(vec![bad]))), ["settingBounds"], "{why}");
+        assert_eq!(
+            reasons(check(&settings(vec![bad]))),
+            ["settingBounds"],
+            "{why}"
+        );
     }
     // Keys are unique, in the grammar, and title and description are message keys.
     let twice = settings(vec![
@@ -112,7 +178,12 @@ fn settings_default_must_match_type() {
     assert_eq!(reasons(check(&twice)), ["duplicateSetting"]);
     let bad_key = settings(vec![setting("Loud-1", "bool", json!(true), json!({}))]);
     assert_eq!(reasons(check(&bad_key)), ["settingKey"]);
-    let no_scope = settings(vec![setting("loud", "bool", json!(true), json!({ "scope": [] }))]);
+    let no_scope = settings(vec![setting(
+        "loud",
+        "bool",
+        json!(true),
+        json!({ "scope": [] }),
+    )]);
     assert_eq!(reasons(check(&no_scope)), ["settingScope"]);
     let scope_twice = settings(vec![setting(
         "loud",
@@ -158,7 +229,12 @@ fn secret_ref_never_project_scoped() {
 
 #[test]
 fn secret_ref_refused_until_secrets() {
-    let v = settings(vec![setting("account", "secretRef", json!("main"), json!({}))]);
+    let v = settings(vec![setting(
+        "account",
+        "secretRef",
+        json!("main"),
+        json!({}),
+    )]);
     let errs = errors(&v);
     assert_eq!(reasons(check(&v)), ["secretsUnavailable"]);
     assert_eq!(errs[0].path(), Some("/contributes/settings/0/type"));
@@ -242,7 +318,10 @@ fn workspace_scope_reads_as_server() {
     ))
     .unwrap();
     assert_eq!(s.scope, [SettingScope::Server, SettingScope::User]);
-    assert_eq!(serde_json::to_value(&s).unwrap()["scope"], json!(["server", "user"]));
+    assert_eq!(
+        serde_json::to_value(&s).unwrap()["scope"],
+        json!(["server", "user"])
+    );
     assert!(!s.agent_visible);
 }
 
@@ -278,7 +357,10 @@ fn profile_values_kernel_class_v_only() {
     // The same rules hold for profiles and suggestions.
     for make in [profile as fn(Value) -> Value, suggestion] {
         let r = |extra: Value| reasons(check(&make(extra)));
-        assert_eq!(r(json!({ "values": { "no.such": "x" } })), ["customiseValueKey"]);
+        assert_eq!(
+            r(json!({ "values": { "no.such": "x" } })),
+            ["customiseValueKey"]
+        );
         assert_eq!(
             r(json!({ "values": { "defaults.provider.fly": "@a/b:c" } })),
             ["customiseValueKey"]
@@ -309,8 +391,13 @@ fn profile_values_kernel_class_v_only() {
         );
         assert_eq!(reasons(check(&qualified)), ["ownSettingKey"]);
     }
-    let errs = errors(&profile(json!({ "values": { "defaults.export.template": "./a.json" } })));
-    assert_eq!(errs[0].path(), Some("/contributes/profiles/0/values/defaults.export.template"));
+    let errs = errors(&profile(
+        json!({ "values": { "defaults.export.template": "./a.json" } }),
+    ));
+    assert_eq!(
+        errs[0].path(),
+        Some("/contributes/profiles/0/values/defaults.export.template")
+    );
     assert_eq!(errs[0].details["problem"], json!("path"));
     // Profiles are named once in a pack, by a content name.
     let twice = pack(
@@ -321,7 +408,10 @@ fn profile_values_kernel_class_v_only() {
         ]),
     );
     assert_eq!(reasons(check(&twice)), ["duplicateProfile"]);
-    assert_eq!(reasons(check(&profile(json!({ "name": "Client X" })))), ["profileName"]);
+    assert_eq!(
+        reasons(check(&profile(json!({ "name": "Client X" })))),
+        ["profileName"]
+    );
     assert_eq!(
         reasons(check(&profile(json!({ "title": "prof.missing" })))),
         ["messageKeyMissing"]
@@ -341,7 +431,10 @@ fn plugins_only_and_except_exclusive() {
     let r = |plugins: Value| reasons(check(&profile(json!({ "plugins": plugins }))));
     assert!(r(json!({ "only": ["@acme/*", "@acme/looks"] })).is_empty());
     assert!(r(json!({ "except": ["@other/tools"] })).is_empty());
-    assert_eq!(r(json!({ "only": ["@a/*"], "except": ["@b/*"] })), ["pluginFilter"]);
+    assert_eq!(
+        r(json!({ "only": ["@a/*"], "except": ["@b/*"] })),
+        ["pluginFilter"]
+    );
     assert_eq!(r(json!({})), ["pluginFilter"]);
     for bad in ["*", "acme/*", "@acme/*/x", "@acme/lo*", "@Acme/*"] {
         assert_eq!(r(json!({ "only": [bad] })), ["pluginGlob"], "{bad}");

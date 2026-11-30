@@ -27,7 +27,9 @@ pub enum SettingType {
 
 /// A layer a setting may be set in (§3.12; owner answer 3 names the spec body's `workspace`
 /// layer `server`, which the decoder still accepts).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingScope {
     /// This server's shared defaults.

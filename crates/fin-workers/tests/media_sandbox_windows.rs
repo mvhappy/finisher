@@ -6,9 +6,9 @@
 //! and their results and every output byte equal an unconfined run's; the worker's token is the
 //! container's, and what it was not granted (server data's key, another job) is computed with
 //! `AccessCheck` on it, never opened (plan 7C Decision 27). Skipped without a GPU adapter unless
-//! `FIN_REQUIRE_GPU=1`. The gate of the Windows `worker` row: ignored until #870 (on Windows 11,
-//! build 26300, `media.look` fails `SHM_REFUSED`: `fin-shm` walks from the volume root, which the
-//! container may not open).
+//! `FIN_REQUIRE_GPU=1`. The gate of the Windows `worker` row (#870: inside the container
+//! `fin-shm` walks from the job directory and `fin-library` opens a granted source by its full
+//! path).
 #![cfg(windows)]
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
@@ -260,7 +260,6 @@ fn same_bytes(fx: &Fixture, manifest: Option<&RenderManifest>, kind: &str, param
 }
 
 #[test]
-#[ignore = "the Windows worker row waits on #870: fin-shm's walk cannot open a job's files in the container"]
 fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
     let test = "look_and_thumbs_run_in_the_media_container_with_identical_bytes";
     if !gpu_or_skip(test) {

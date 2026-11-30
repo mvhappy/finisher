@@ -193,6 +193,12 @@ impl BranchContender {
         claim::remove_below_in(&self.dir, self.claims(), epoch);
         // `leases/` is every branch's: another branch's publish may be staging right now.
         remove_old_temps(&self.dir, server_now, stale_ms);
+        // The table may have passed its deadline during this I/O (#861): the lease would be
+        // lost from the start there, so it goes to the successor `join` makes.
+        let sched = match sched.deadline() {
+            Ok(()) => sched.clone(),
+            Err(_) => self.join().unwrap_or_else(|_| sched.clone()),
+        };
         Ok(BranchLease::start(
             &self.dot,
             &self.branch,
@@ -201,7 +207,7 @@ impl BranchContender {
             self.params.clone(),
             self.clock.clone(),
             stamped,
-            sched.clone(),
+            sched,
             self.activity.clone(),
         ))
     }

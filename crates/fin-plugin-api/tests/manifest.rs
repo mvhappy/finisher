@@ -180,13 +180,15 @@ fn manifest_schema_round_trips() {
     let contributes = &schema["$defs"]["Contributes"]["properties"];
     let keys: Vec<&String> = contributes.as_object().unwrap().keys().collect();
     // The typed kinds: those host API 1.3 consumes (8B Decision 14, 7F Decision 20, 6E Task
-    // 2b) and `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes.
+    // 2b), `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes, and
+    // `fileCommands`, typed by 8L Task 1 and consumable from `kind:fileCommands` (Task 7).
     assert_eq!(
         keys,
         [
             "analyzers",
             "captionStyles",
             "commands",
+            "fileCommands",
             "fontCatalogs",
             "formatTemplates",
             "hooks"

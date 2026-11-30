@@ -58,7 +58,14 @@ impl Granted {
                     appcontainer::sid(c).unwrap()
                 }
             };
-            acl::grant(&a.path, &sid, a.mask, true).unwrap();
+            acl::grant(&a.path, &sid, a.mask, a.inherit).unwrap_or_else(|e| {
+                panic!(
+                    "grant {} mask {:#x} inherit {}: {e}",
+                    a.path.display(),
+                    a.mask,
+                    a.inherit
+                )
+            });
             g.made.push((a.path.clone(), sid));
         }
         g

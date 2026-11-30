@@ -122,6 +122,13 @@ impl PluginId {
         self.publisher == LOCAL_PUBLISHER
     }
 
+    /// Whether the id is one of the person's two packs, [`LOCAL_USER_PACK`] or
+    /// [`LOCAL_SERVER_PACK`].
+    pub fn is_local_pack(&self) -> bool {
+        let id = self.to_string();
+        id == LOCAL_USER_PACK || id == LOCAL_SERVER_PACK
+    }
+
     pub fn is_dev(&self) -> bool {
         self.publisher == DEV_PUBLISHER
     }

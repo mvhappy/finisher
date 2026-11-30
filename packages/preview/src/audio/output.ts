@@ -13,6 +13,18 @@
  *   passes 0.5 ms the render worker mixes 100 ms ahead with the same `.wasm` and the worklet
  *   copies its output (`audioPath: mixAhead`), for the rest of the player's life.
  * - Stalls (`PREVIEW_STALLED {what: audio}`) from the worklet go to `onStall`.
+ * - **A pause keeps the context running** (#810, spec 6 §30.7): `stop` holds the worklet (silence
+ *   from the quantum after the message is handled, plus the output latency; its position and
+ *   `played` count standing still) instead of suspending the context, as Chromium's output
+ *   played up to 256 frames later than `getOutputTimestamp` said after a `resume()`, the error
+ *   adding up over resumes. The context is suspended only after `SUSPEND_AFTER_MS` held (a
+ *   context given running is held from the start, so its timer starts then), or at once when
+ *   the page is hidden while held (a playing page that is hidden plays on, as before; a start
+ *   past its plan counts as playing). A start resumes a context that is not running.
+ * - **Re-anchor**: after a resume and on an output-device change (`devicechange` when the list of
+ *   outputs changed, or when it cannot be read; the context's `sinkchange` where there is one)
+ *   the `onReanchor` listeners run; the player makes the scheduler drop its averaged timestamp
+ *   pairs (`Scheduler.reanchor`).
  */
 import type { AudioTarget, RenderWorkerClient } from "../render-worker.ts";
 import type { FinErrorLike } from "../session/rpc.ts";
@@ -25,11 +37,44 @@ const RATE = 48_000;
 const START_TIMEOUT_MS = 10_000;
 /** The playhead is sent to the worker at most this often. */
 const PLAYHEAD_MS = 50;
+/**
+ * A held (paused) context runs on silent this long before it is suspended (#810, spec 6 §30.7).
+ * Under Chromium's own 30 s: after more than 30 s of zero output its `SilentSinkSuspender`
+ * pauses the real sink for a fake one (an interactive context with no automatic pull nodes),
+ * and back on the next sound, a sink restart this side cannot see or re-anchor. A suspend
+ * (`OnPaused`) resets that count, so a pause that starts the silence takes this path instead.
+ * Not covered (inferred, unmeasured, like the fake-sink return's step itself): Chromium counts
+ * from the last non-zero sample, not from `stop`, so a timeline silent for more than 5 s before
+ * the pause, or playing through more than 30 s of silence, can reach the switch first and come
+ * back without a re-anchor.
+ */
+export const SUSPEND_AFTER_MS = 25_000;
+
+/** An event source, as `addEventListener` takes it. */
+interface Events {
+  addEventListener(type: string, f: () => void): void;
+  removeEventListener(type: string, f: () => void): void;
+}
+
+/** The page globals the output reads (injected in tests). */
+export interface AudioPage {
+  readonly document?: (Events & { readonly visibilityState: string }) | undefined;
+  readonly mediaDevices?: (Events & { enumerateDevices?: () => Promise<ReadonlyArray<{ kind: string; deviceId: string; groupId: string }>> }) | undefined;
+  readonly setTimeout: (f: () => void, ms: number) => unknown;
+  readonly clearTimeout: (id: unknown) => void;
+}
+
+function globalPage(): AudioPage {
+  const g = globalThis as unknown as { document?: AudioPage["document"]; navigator?: { mediaDevices?: AudioPage["mediaDevices"] } };
+  return { document: g.document, mediaDevices: g.navigator?.mediaDevices, setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>) };
+}
 
 export interface WorkletAudioOptions {
   readonly client: RenderWorkerClient;
   /** The project's audio routing, read when a plan is loaded (the snapshot's assets). */
   readonly target: () => AudioTarget;
+  /** The page's document, devices and timers (default the globals). */
+  readonly page?: AudioPage;
 }
 
 /** Not literals: `dist/`'s, which the type check never sees. */
@@ -56,6 +101,28 @@ export class WorkletAudio {
   #lastPlayhead = 0;
   /** Bumped by every `start` and `stop`: an older start that resumes finds it moved and gives up. */
   #gen = 0;
+  readonly #page: AudioPage;
+  readonly #reanchors = new Set<() => void>();
+  /** The worklet is held (silent, its position still): from the start until a start runs it, and after every stop. */
+  #held = true;
+  #suspendTimer: unknown;
+  #suspending: Promise<void> | undefined;
+  /** The `#gen` of a start past its plan (resuming, or about to run the worklet): page hide leaves it be. */
+  #starting = -1;
+  /** The outputs last listed (`deviceId:groupId`, sorted), `undefined` before the first listing. */
+  #outputs: string | undefined;
+  readonly #onVisibility = (): void => {
+    if (this.#held && this.#starting !== this.#gen && this.#hidden()) this.#suspend();
+  };
+  readonly #onSink = (): void => this.#reanchor();
+  readonly #onDevice = (): void => {
+    void this.#listOutputs().then((now) => {
+      const was = this.#outputs;
+      this.#outputs = now;
+      // Unlisted (no `enumerateDevices`, or empty ids without the permission): any change may be an output's.
+      if (now === undefined || was === undefined || now !== was) this.#reanchor();
+    });
+  };
 
   private constructor(ctx: AudioContext, node: AudioWorkletNode, module: WebAssembly.Module, status: SharedArrayBuffer, o: WorkletAudioOptions) {
     this.#ctx = ctx;
@@ -66,6 +133,13 @@ export class WorkletAudio {
     this.#client = o.client;
     this.#target = o.target;
     this.clock = ctx;
+    this.#page = o.page ?? globalPage();
+    this.#page.document?.addEventListener("visibilitychange", this.#onVisibility);
+    this.#page.mediaDevices?.addEventListener("devicechange", this.#onDevice);
+    (ctx as Partial<Events>).addEventListener?.("sinkchange", this.#onSink);
+    void this.#listOutputs().then((now) => (this.#outputs ??= now));
+    node.port.postMessage({ type: "hold" });
+    if (ctx.state === "running") this.#idle();
     o.client.onWorklet = (msg) => node.port.postMessage(msg);
     node.port.onmessage = (e: MessageEvent) => {
       const m = e.data as { type: string; notice?: FinErrorLike; error?: unknown };
@@ -97,7 +171,9 @@ export class WorkletAudio {
 
   /**
    * Plays `planJson` from timeline sample `sample`. Answers `NaN` when a `stop` or a newer `start`
-   * came before this one's sources did: it then neither loads its plan nor resumes the context.
+   * came before this one's sources did: it then neither loads its plan nor runs the worklet. A
+   * context that is not running (suspended after a long pause, a hidden page, or never started)
+   * is resumed first, and the clock re-anchored.
    */
   async start(planJson: string, sample: number): Promise<number> {
     const gen = ++this.#gen;
@@ -111,8 +187,17 @@ export class WorkletAudio {
       await this.#client.request({ rw: "audioAhead", module: this.#module, json: planJson, sample });
       if (gen !== this.#gen) return Number.NaN;
     } else this.#node.port.postMessage({ type: "plan", json: planJson, sources, sample });
-    await this.#ctx.resume();
+    this.#cancelSuspend();
+    this.#starting = gen;
+    if (this.#suspending !== undefined) await this.#suspending;
     if (gen !== this.#gen) return Number.NaN;
+    if (this.#ctx.state !== "running") {
+      await this.#ctx.resume();
+      if (gen !== this.#gen) return Number.NaN;
+      this.#reanchor();
+    }
+    this.#held = false;
+    this.#node.port.postMessage({ type: "run" });
     const deadline = performance.now() + START_TIMEOUT_MS;
     for (;;) {
       if (gen !== this.#gen) return Number.NaN;
@@ -126,9 +211,66 @@ export class WorkletAudio {
     }
   }
 
+  /** Silence at once (the worklet held); the context is suspended later (`SUSPEND_AFTER_MS`) or now when the page is hidden. */
   stop(): void {
     this.#gen++;
-    void this.#ctx.suspend();
+    if (!this.#held) {
+      this.#held = true;
+      this.#node.port.postMessage({ type: "hold" });
+    }
+    this.#idle();
+  }
+
+  /** Held: suspend now on a hidden page, else after `SUSPEND_AFTER_MS`. */
+  #idle(): void {
+    if (this.#hidden()) this.#suspend();
+    else if (this.#suspendTimer === undefined) {
+      this.#suspendTimer = this.#page.setTimeout(() => {
+        this.#suspendTimer = undefined;
+        if (this.#held) this.#suspend();
+      }, SUSPEND_AFTER_MS);
+    }
+  }
+
+  /** The outputs `enumerateDevices` lists, as one key; `undefined` when they cannot be told apart. */
+  async #listOutputs(): Promise<string | undefined> {
+    const list = await this.#page.mediaDevices?.enumerateDevices?.().catch(() => undefined);
+    const outs = list?.filter((d) => d.kind === "audiooutput");
+    if (outs === undefined || outs.length === 0 || outs.every((d) => d.deviceId === "")) return undefined;
+    return outs.map((d) => `${d.deviceId}:${d.groupId}`).sort().join("|");
+  }
+
+  /** `f` runs after every resume and output-device change: the clock's timestamp pairs are stale. */
+  onReanchor(f: () => void): () => void {
+    this.#reanchors.add(f);
+    return () => this.#reanchors.delete(f);
+  }
+
+  #reanchor(): void {
+    for (const f of [...this.#reanchors]) f();
+  }
+
+  #hidden(): boolean {
+    return this.#page.document?.visibilityState === "hidden";
+  }
+
+  #cancelSuspend(): void {
+    if (this.#suspendTimer === undefined) return;
+    this.#page.clearTimeout(this.#suspendTimer);
+    this.#suspendTimer = undefined;
+  }
+
+  /** Suspends the context (a no-op while a suspend is under way); a start waits for it to settle. */
+  #suspend(): void {
+    this.#cancelSuspend();
+    if (this.#suspending !== undefined) return;
+    const done = this.#ctx
+      .suspend()
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.#suspending === done) this.#suspending = undefined;
+      });
+    this.#suspending = done;
   }
 
   playhead(t: number): void {
@@ -154,6 +296,11 @@ export class WorkletAudio {
   }
 
   close(): void {
+    this.#cancelSuspend();
+    this.#page.document?.removeEventListener("visibilitychange", this.#onVisibility);
+    this.#page.mediaDevices?.removeEventListener("devicechange", this.#onDevice);
+    (this.#ctx as Partial<Events>).removeEventListener?.("sinkchange", this.#onSink);
+    this.#reanchors.clear();
     this.#client.send({ rw: "audioClose" });
     this.#node.disconnect();
     void this.#ctx.close().catch(() => undefined);

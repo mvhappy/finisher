@@ -41,9 +41,10 @@
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { Effect } from "effect";
 import type { SessionSandbox } from "../sandbox.ts";
+import { hostProjectOf } from "../session-dirs.ts";
 import { lineFramer } from "./protocol.ts";
 import type { LaunchPlan } from "./launch.ts";
 import { sandboxKeys, type SandboxProof, underFinisherProfile } from "./bash-sandbox.ts";
@@ -163,9 +164,7 @@ export interface BashProofInput {
  * alone), so nothing it runs can replace the listener. Any other box keeps `tmp`.
  */
 export function proofSocketDir(workspace: string, tmp: string): string {
-  const workspaces = dirname(workspace);
-  const project = dirname(workspaces);
-  return basename(workspaces) === "workspace" && basename(project).startsWith("fin-host-") ? project : tmp;
+  return hostProjectOf(workspace) ?? tmp;
 }
 
 async function listen(kind: "tcp" | "socket", dir: string): Promise<{ endpoint: string; reached: () => number; close: () => Promise<void> }> {

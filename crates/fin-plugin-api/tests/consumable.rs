@@ -102,15 +102,25 @@ fn new_kinds_refused_without_feature() {
         "description": "style.boldPop", "scope": ["user"] });
     for (kind, list) in [
         (K::Settings, json!([entry])),
-        (K::Profiles, json!([{ "name": "a", "title": "style.boldPop" }])),
+        (
+            K::Profiles,
+            json!([{ "name": "a", "title": "style.boldPop" }]),
+        ),
         (K::Suggestions, json!([{ "title": "style.boldPop" }])),
     ] {
         assert!(!consumable(&host_features()).contains(&kind), "{kind:?}");
-        let v = set(fixture("content-pack"), &format!("/contributes/{}", kind.key()), list);
+        let v = set(
+            fixture("content-pack"),
+            &format!("/contributes/{}", kind.key()),
+            list,
+        );
         let errs = check(&v).unwrap_err();
         assert_eq!(errs.len(), 1, "{kind:?}: {errs:?}");
         assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
         assert_eq!(errs[0].details["kind"], json!(kind.key()));
-        assert_eq!(errs[0].details["feature"], json!(format!("kind:{}", kind.key())));
+        assert_eq!(
+            errs[0].details["feature"],
+            json!(format!("kind:{}", kind.key()))
+        );
     }
 }

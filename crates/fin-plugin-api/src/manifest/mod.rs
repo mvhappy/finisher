@@ -4,8 +4,10 @@
 mod analyzers;
 mod contributes;
 mod customise;
+mod file_commands;
 mod id;
 mod runtime;
+pub mod ui;
 
 use schemars::JsonSchema;
 use semver::{Version, VersionReq};
@@ -17,18 +19,24 @@ pub use analyzers::{
 };
 pub use contributes::{
     CaptionStyleContribution, CommandAlias, CommandAliasState, CommandContribution, Contributes,
-    FontCatalogContribution, HookContribution, MAX_COMMAND_ALIASES,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, MAX_COMMAND_ALIASES,
 };
 pub use customise::{
     CustomiseNames, CustomiseValues, PluginFilter, ProfileContribution, SettingContribution,
     SettingScope, SettingType, SuggestionContribution,
+};
+pub use file_commands::{
+    DEFAULT_FILE_COMMAND_TIMEOUT_S, FileCommandContribution, FileDirection,
+    MAX_FILE_COMMAND_TIMEOUT_S, MAX_MEDIA_TYPES,
 };
 pub use id::{
     DEV_PUBLISHER, IdError, LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, PluginId,
     RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS,
 };
 pub use runtime::{Platform, Runtime};
+pub use ui::{UiContributions, UiOverlays, UiSurfaces};
 
+use crate::contribution::ContributionKind;
 use crate::features::FeatureId;
 use crate::permission::Permission;
 
@@ -123,6 +131,18 @@ pub struct Manifest {
     )]
     #[schemars(with = "Vec<FeatureId>")]
     pub requires: Option<Vec<FeatureId>>,
+    /// The `preview` contribution kinds it contributes (fc §3.14's stability marks; every
+    /// `ui.*` kind), each once: exactly those, else `PLUGIN_MANIFEST_INVALID {path: /preview,
+    /// reason: previewUndeclared | previewUnused, kinds}`. The install plan warns `previewApi
+    /// {kinds}`, since the host may change such a kind in a minor. Host feature
+    /// `field:preview`; an explicit `null` is refused, as for `requires`.
+    #[serde(
+        default,
+        deserialize_with = "present_kinds",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<ContributionKind>")]
+    pub preview: Option<Vec<ContributionKind>>,
     /// An SPDX expression.
     pub license: String,
     pub publisher: Publisher,
@@ -146,13 +166,32 @@ pub struct Manifest {
 }
 
 /// A key that, when present, is a list: `Some` of it (absence is `default`'s `None`); `null` is
-/// an error naming the key.
+/// the error `null`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+    null: &str,
+) -> Result<Option<Vec<T>>, D::Error> {
+    Option::<Vec<T>>::deserialize(d)?
+        .map(Some)
+        .ok_or_else(|| serde::de::Error::custom(null))
+}
+
 fn present_list<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<Vec<FeatureId>>, D::Error> {
-    Option::<Vec<FeatureId>>::deserialize(d)?
-        .map(Some)
-        .ok_or_else(|| serde::de::Error::custom("requires: null is not a list of feature ids (leave the key out for a legacy manifest)"))
+    present(
+        d,
+        "requires: null is not a list of feature ids (leave the key out for a legacy manifest)",
+    )
+}
+
+fn present_kinds<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<ContributionKind>>, D::Error> {
+    present(
+        d,
+        "preview: null is not a list of contribution kinds (leave the key out)",
+    )
 }
 
 impl Manifest {
