@@ -114,6 +114,9 @@ struct Pattern {
     flat: bool,
     rendered: Vec<u64>,
     restarts: u32,
+    /// Set (with the time) once the last frame is rendered: a cancel tied to the frames, not to
+    /// the wall clock (#228: a loaded runner rendered 27 of 30 frames in a fixed 2.7 s).
+    cancel_at_last: Option<(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<Instant>>>)>,
 }
 
 impl Pattern {
@@ -124,6 +127,7 @@ impl Pattern {
             flat: false,
             rendered: Vec::new(),
             restarts: 0,
+            cancel_at_last: None,
         }
     }
 }
@@ -141,6 +145,10 @@ impl FrameSource for Pattern {
 
     fn render(&mut self, n: u64) -> Result<Nv12Frame, JobError> {
         self.rendered.push(n);
+        if let Some((flag, at)) = self.cancel_at_last.as_ref().filter(|_| n + 1 == self.n) {
+            *at.lock().unwrap() = Some(Instant::now());
+            flag.store(true, Ordering::SeqCst);
+        }
         if self.flat {
             let (w, h) = (self.size.width as usize, self.size.height as usize);
             return Ok(Nv12Frame {
@@ -1326,7 +1334,7 @@ fn cancelled_after(
 fn cancel_after_the_last_frame_leaves_no_file() {
     let j = job();
     let size = Size::new(64, 64);
-    let rg = range(1); // 30 frames at 100 ms: the last is queued at about 2.6 s
+    let rg = range(1); // 30 frames at 100 ms each to encode
     let cfg = h264(size, RenderPurpose::Export);
     let caps = probe(vec![
         FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
@@ -1336,7 +1344,16 @@ fn cancel_after_the_last_frame_leaves_no_file() {
     let m = mux(&j.job, &rg, None);
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
-    let (e, took) = cancelled_after(&caps, &cfg, &m, &mut src, Duration::from_millis(2700));
+    let flag = Arc::new(AtomicBool::new(false));
+    let at = Arc::new(std::sync::Mutex::new(None));
+    src.cancel_at_last = Some((flag.clone(), at.clone()));
+    let mut ctl = Ctl {
+        cancel: Some(flag),
+        ..Ctl::default()
+    };
+    let e = export(&caps, &cfg, &m, &mut src, &mut ctl, None).unwrap_err();
+    let took =
+        Instant::now().saturating_duration_since(at.lock().unwrap().expect("the last frame"));
     assert_eq!(e.code, "JOB_CANCELLED");
     assert_eq!(src.rendered.len() as u64, rg.frames, "every frame was sent");
     assert!(took < Duration::from_secs(2), "cancelled after {took:?}");

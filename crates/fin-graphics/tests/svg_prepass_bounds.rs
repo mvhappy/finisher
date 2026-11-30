@@ -6,6 +6,7 @@
 //! the bounds were set against still pass.
 #![cfg(feature = "svg")]
 
+#[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -21,22 +22,34 @@ fn list(item: &str, n: usize) -> String {
     vec![item; n].join(",")
 }
 
+/// `sanitise` and its time: the reason (`None`: accepted).
+fn sanitise_timed(text: &str) -> (Result<(), (String, String)>, Duration) {
+    let t = Instant::now();
+    let r = sanitise(text).map(|_| ()).map_err(|e| {
+        let reason = e.details["reason"].as_str().unwrap_or("").to_string();
+        (e.code.to_string(), reason)
+    });
+    (r, t.elapsed())
+}
+
 /// `sanitise` on its own thread within 20 s: the reason (`None`: accepted) and the time.
+#[cfg(not(target_family = "wasm"))]
 fn run(text: String) -> (Result<(), (String, String)>, Duration) {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .stack_size(2 << 20)
         .spawn(move || {
-            let t = Instant::now();
-            let r = sanitise(&text).map(|_| ()).map_err(|e| {
-                let reason = e.details["reason"].as_str().unwrap_or("").to_string();
-                (e.code.to_string(), reason)
-            });
-            let _ = tx.send((r, t.elapsed()));
+            let _ = tx.send(sanitise_timed(&text));
         })
         .unwrap();
     rx.recv_timeout(Duration::from_secs(20))
         .expect("the pre-pass took over 20 s")
+}
+
+/// wasm32-wasip1 has no threads (#228): inline, and the per-case bounds still hold.
+#[cfg(target_family = "wasm")]
+fn run(text: String) -> (Result<(), (String, String)>, Duration) {
+    sanitise_timed(&text)
 }
 
 /// Refused `SVG_UNSAFE` with `reason` in its reason, within 2 s with `FIN_STRICT_TIMING=1` (a
