@@ -11,12 +11,10 @@ render worker's canvas reaches the composite a refresh after the DOM probe on ma
   `glassCanvasEarlyShare`; page.json keeps beep times and each draw's rAF and hold.
 
 ## Next step
-- Owner: glass at 60 fps content on macOS with the send-ahead hold
-  (`pnpm --filter @finisher/preview glass -- --shell chromium --fps 60`, then electron):
-  `glassFramesSkippedFraction` and `glassCanvasEarlyShare` (expect 0); record in spec 6 §30.7.
+- Land: the send-ahead hold is confirmed at 30 and 60 fps (spec 6 §30.7); nothing open.
 
 ## Blockers/questions
-- The 60 fps capture needs the owner at the Mac.
+- None.
 
 ## Last verification
 - See the branch head's commit message.
