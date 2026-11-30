@@ -5,7 +5,7 @@
 //! - `text`: a text that is not exactly a key (with `params`) or a `content` binding;
 //! - `expr {problem}` (a form, limit or path problem) and `liveSource {source}` (a live source
 //!   outside a `text`, `progress` or `meter` value: in a `when`, a command's arguments, a list's
-//!   items, a thumbnail, a title), `liveSourceUnknown`, `contextPath`;
+//!   items, a thumbnail, a title), `liveSourceUnknown`, `contextPath {value}` (the path read);
 //! - `stateUndeclared` (a `{state}` binding or `dependsOn` on a surface with no `state`),
 //!   `statePointer`, `itemOutsideList`;
 //! - `buttonTarget` (not exactly one of `command` and `url`), `linkOrigin` (a URL that is not a
@@ -106,7 +106,7 @@ pub(super) fn bind(b: &Bind, at: &str, live: bool, s: Scope, out: &mut Vec<Inval
                 "contextPath",
                 format!("{path:?} is not a host-context path"),
             )
-            .with("path", path.as_str()),
+            .with("value", path.as_str()),
         ),
         (_, _) => out.push(refuse(
             "liveSourceUnknown",

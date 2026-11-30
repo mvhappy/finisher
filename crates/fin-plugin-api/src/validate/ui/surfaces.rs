@@ -218,7 +218,7 @@ fn state(schema: Option<&SchemaSubset>, deps: Option<&[String]>, at: &str, out: 
                     "contextPath",
                     format!("{p:?} is not a host-context path"),
                 )
-                .with("path", p.as_str()),
+                .with("value", p.as_str()),
             ),
         }
     }

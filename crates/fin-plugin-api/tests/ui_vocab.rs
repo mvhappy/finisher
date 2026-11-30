@@ -807,8 +807,9 @@ fn live_source_refused_in_when_and_args() {
         &format!("{AT}/0/text/params/n"),
         "liveSource",
     );
-    // An unknown path or source is its own refusal.
-    refused(
+    // An unknown path or source is its own refusal, naming the path read in `value` (the
+    // error's `path` stays its pointer).
+    let e = refused(
         &with(
             &format!("{TREE}/0/text/params/n"),
             json!({ "context": "selection.foo" }),
@@ -816,6 +817,7 @@ fn live_source_refused_in_when_and_args() {
         &format!("{AT}/0/text/params/n"),
         "contextPath",
     );
+    assert_eq!(e.details["value"], json!("selection.foo"));
     refused(
         &with(
             &format!("{TREE}/6/value"),
@@ -859,11 +861,12 @@ fn live_source_refused_as_render_dependency() {
         assert!(e.message.contains("live source"), "{}", e.message);
     }
     // A dependency is a host-context path; dependencies need a state document to rerun.
-    refused(
+    let e = refused(
         &with("/surfaces/panes/0/dependsOn/1", json!("selection.foo")),
         "/contributes/ui/surfaces/panes/0/dependsOn/1",
         "contextPath",
     );
+    assert_eq!(e.details["value"], json!("selection.foo"));
     refused(
         &with(
             "/surfaces/statusItems/0/dependsOn",
