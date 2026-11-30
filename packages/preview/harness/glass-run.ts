@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PANEL_RESPONSE_MS, SCAN_OUT_FRACTION } from "../src/clock/display-constants.ts";
 import { round, type Row } from "./budgets.ts";
-import { analyseGlass, type GlassAnalysis, lightOnsets, parseCapture, soundOnsets } from "./glass.ts";
+import { analyseGlass, type FlashDue, type GlassAnalysis, type GlassTerms, glassTerms, lightOnsets, parseCapture, soundOnsets, type Stats } from "./glass.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const TOOL_SOURCE = join(here, "av-capture", "GlassCapture.swift");
@@ -161,7 +161,7 @@ export interface PageRecord {
   userAgent: string;
   title: string;
   /** The display constant the player ran with (`report.scheduler.display`). */
-  display: { os: string; browser: string; offsetMs: number; measured: boolean };
+  display: { os: string; browser: string; offsetMs: number; measured: boolean; canvasLagRefreshes?: number };
   /** `hostMs − performance.now()` measured before and after the runs. */
   mapping: { before: { offsetMs: number; uncertaintyMs: number }; after: { offsetMs: number; uncertaintyMs: number } };
   /** Each run's window in page time and what the scheduler reported at its end. */
@@ -173,17 +173,26 @@ export interface PageRecord {
     probes: number;
     lateFrames: number;
     inPageBeeps: number;
+    /** Each in-page beep: its first sample's context frame and when the page heard it (`getOutputTimestamp`, performance ms). */
+    beeps?: Array<{ frame: number; perfMs: number }>;
+    /** The playing frames between the first and the last drawn fresh, and how many of them never were (`framesSkipped`). */
+    skipped?: { span: number; skipped: number };
     /** The player's own counts (`report.frames`): stale and late draws. */
-    frames?: { drawn: number; stale: number; late: number };
+    frames?: { drawn: number; stale: number; late: number; busy?: number };
+    /** The run's rAFs, and those that wanted a new frame while a draw was in flight (the player's own count). */
+    busy?: { rafs: number; busy: number };
     /** The frame events around each flash and every stale one (an older picture kept up; its `frame` is that picture's), and which were late. */
-    flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null }>;
+    flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null; rafMs?: number | null; holdUntilMs?: number | null }>;
   }>;
   /** The Element Timing markers' entries. */
   marks: Array<{ id: number; presentationTime: number; renderTime: number }>;
   canvasRegion: string;
   markerRegion: string;
-  /** The timeline's first event and period (ms), so events are placed by time (`GlassInput.firstMs`). */
-  timeline?: { firstMs: number; periodMs: number };
+  /**
+   * The timeline's first event and period (ms), so events are placed by time (`GlassInput.firstMs`),
+   * and each event's first frame, so its first draw is found in `flashDraws`.
+   */
+  timeline?: { firstMs: number; periodMs: number; eventFrames?: number[]; fps?: string };
 }
 
 export interface RunResult {
@@ -195,6 +204,8 @@ export interface RunResult {
    * mid-panel and panel response (`display-constants.ts`), which the capture cannot see.
    */
   panelModel: GlassAnalysis;
+  /** The uncompensated offset's terms (spec 6 §30.7): light against the scheduler's due and composite times, sound against the page's heard time, the canvas split. */
+  terms: GlassTerms;
   rows: Row[];
   capture: { start: unknown; stop: unknown; frames: number; audioBuffers: number; warnings: unknown[]; errors: unknown[]; lightOnsets: number; soundOnsets: number; markOnsets: number };
 }
@@ -215,21 +226,45 @@ export function analyseRunDir(dir: string): RunResult {
   const refreshHz = typeof c.start?.refreshHz === "number" ? c.start.refreshHz : 60;
   const lagMs = SCAN_OUT_FRACTION * (1000 / refreshHz) + PANEL_RESPONSE_MS;
   const panelModel = analyseGlass({ ...input, light: light.map((t) => t + lagMs) });
+  // Each event's first fresh draw of its first flash frame, and every beep the page heard, on the host clock.
+  const dues: FlashDue[] = [];
+  const eventFrames = page.timeline?.eventFrames;
+  page.runs.forEach((r, run) =>
+    eventFrames?.forEach((frame, index) => {
+      const d = r.flashDraws?.find((x) => x.frame === frame && !x.stale);
+      if (d?.dueMs != null) dues.push({ run, index, dueMs: d.dueMs + k });
+    }),
+  );
+  const beeps = page.runs.flatMap((r, run) => (r.beeps ?? []).map((b) => ({ run, heardMs: b.perfMs + k })));
+  const terms = glassTerms(analysis.events, dues, beeps, { panelMs: lagMs, refreshMs: 1000 / refreshHz });
   return {
     analysis,
     displayClock,
     panelModel,
-    rows: glassRows(analysis, page, c.warnings.length, panelModel),
+    terms,
+    rows: glassRows(analysis, page, c.warnings.length, panelModel, terms),
     capture: { start: c.start, stop: c.stop, frames: c.video.length, audioBuffers: c.audio.length, warnings: c.warnings, errors: c.errors, lightOnsets: light.length, soundOnsets: sound.length, markOnsets: markLight.length },
   };
+}
+
+/** The frames from the first to the last of `frames` (each drawn fresh while playing), and how many of them are not among them. */
+export function framesSkipped(frames: readonly number[]): { span: number; skipped: number } {
+  if (frames.length === 0) return { span: 0, skipped: 0 };
+  const span = Math.max(...frames) - Math.min(...frames) + 1;
+  return { span, skipped: span - new Set(frames).size };
 }
 
 const value = (x: number, digits = 2): number | null => (Number.isFinite(x) ? round(x, digits) : null);
 
 /** The glass rows: §14's compensated |offset| p95 (held out) gates under `FIN_STRICT_TIMING=1`. */
-export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, panel?: GlassAnalysis): Row[] {
+export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, panel?: GlassAnalysis, terms?: GlassTerms): Row[] {
   const d = a.display;
+  const term = (s: Stats | undefined): number | null => (s === undefined || s.n === 0 ? null : value(s.p50));
   const drift = page.mapping.after.offsetMs - page.mapping.before.offsetMs;
+  const span = page.runs.reduce((n, r) => n + (r.skipped?.span ?? 0), 0);
+  const skipped = page.runs.reduce((n, r) => n + (r.skipped?.skipped ?? 0), 0);
+  const rafs = page.runs.reduce((n, r) => n + (r.busy?.rafs ?? 0), 0);
+  const busy = page.runs.reduce((n, r) => n + (r.busy?.busy ?? 0), 0);
   return [
     // Spec §14's preview row: both columns are 16 ms.
     { name: "avOffsetGlassP95Ms", unit: "ms", value: value(a.compensated.held.absP95), strict: 16, reference: 16, note: "compensated, held-out half" },
@@ -239,16 +274,33 @@ export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, 
     { name: "glassEventsHeld", unit: "events", value: a.compensated.held.n },
     { name: "glassEventsAll", unit: "events", value: a.uncompensated.all.n },
     { name: "glassUnpaired", unit: "events", value: a.unpaired.light + a.unpaired.sound },
-    // The constant that centres the fit half (offset falls by ĉ − c₀).
-    { name: "displayConstantCentredMs", unit: "ms", value: value(a.compensated.displayConstantMs, 3), note: `played with ${page.display.offsetMs} ms` },
+    // The constant that centres the fit half (offset falls by ĉ − c₀). Not a display constant: it
+    // takes up every term of the uncompensated offset at once (spec 6 §30.7, the rows below).
+    { name: "displayConstantCentredMs", unit: "ms", value: value(a.compensated.displayConstantMs, 3), note: `played with ${page.display.offsetMs} ms; every term of the offset, not the display alone` },
+    // The uncompensated offset's terms (spec 6 §30.7), medians over the kept events. Light against
+    // the composite time the scheduler predicted (due less scan-out and panel response): any lag of
+    // the canvas path it did not model. Light against due itself: that, plus the capture's scan-out
+    // vsync standing in for mid-panel light. Sound against the page's heard time: the capture's
+    // audio clock. The canvas split: first draws a refresh earlier than the rest (≈0 with the hold).
+    { name: "glassLightVsCompositeMs", unit: "ms", value: term(terms?.lightVsComposite), note: `light − (due − scan-out − panel response), ${terms?.lightVsComposite.n ?? 0} events` },
+    { name: "glassLightVsDueMs", unit: "ms", value: term(terms?.lightVsDue), note: `light − due (the first draw's displayAtMs), ${terms?.lightVsDue.n ?? 0} events` },
+    { name: "glassSoundVsHeardMs", unit: "ms", value: term(terms?.soundVsHeard), note: `sound − the page's heard time, ${terms?.soundVsHeard.n ?? 0} events` },
+    { name: "glassCanvasEarlyShare", unit: "", value: terms === undefined || terms.canvasEarly.n === 0 ? null : value(terms.canvasEarly.share, 3), note: `first draws lit a refresh before the predicted composite, of ${terms?.canvasEarly.n ?? 0}` },
     // Element Timing `presentationTime − glass time` of the DOM markers (the definition of `offsetMs`).
     d === undefined || d.offsetsMs.length === 0
       ? { name: "displayConstantMeasuredMs", unit: "ms", value: null, note: "no Element Timing marker paired with its glass onset" }
       : { name: "displayConstantMeasuredMs", unit: "ms", value: value(d.constantMs, 3), note: `fit half of ${d.offsetsMs.length} markers; held half median ${value(d.held.p50, 3)} ms` },
     { name: "avOffsetGlassP95MsMeasuredConstant", unit: "ms", value: d === undefined ? null : value(d.compensatedHeld.absP95), note: "held-out half, the measured constant in place of the played one" },
     // Against the modelled panel time, the measured constant in place, no fitted shift (recorded).
+    // Not a viewer's estimate: the capture's audio clock and the canvas lag are in it too (§30.7).
     { name: "avOffsetGlassPanelModelP95Ms", unit: "ms", value: panel?.display === undefined ? null : value(panel.display.compensatedHeld.absP95), note: "light + scan-out + panel response; held-out half" },
     { name: "avOffsetGlassPanelModelP50Ms", unit: "ms", value: panel?.display === undefined ? null : value(panel.display.compensatedHeld.p50) },
+    // Playing frames never drawn fresh, for any reason: a draw in flight, a stale stand-in, the
+    // provider skipping ahead, a dropped rAF. Recorded, not gated.
+    { name: "glassFramesSkippedFraction", unit: "", value: span === 0 ? null : value(skipped / span, 4), note: `${skipped} of ${span} frames at ${page.timeline?.fps ?? "30"} fps` },
+    // rAFs that wanted a new frame while a draw (held or drawing) was still in flight: the frames
+    // the draw path itself cost, the canvas hold's included (spec 6 §30.7). Recorded, not gated.
+    { name: "glassRafsBusyFraction", unit: "", value: rafs === 0 ? null : value(busy / rafs, 4), note: `${busy} of ${rafs} rAFs` },
     // Half the tightest round trip: a loaded host widens it, so it gates only loosely.
     { name: "clockMappingUncertaintyMs", unit: "ms", value: value(Math.max(page.mapping.before.uncertaintyMs, page.mapping.after.uncertaintyMs), 3), ci: 5 },
     // The two mappings' disagreement beyond both their uncertainties: one clock gives 0.
@@ -264,5 +316,5 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
     process.exit(2);
   }
   const r = analyseRunDir(dir);
-  console.log(JSON.stringify({ capture: r.capture, rows: r.rows, summary: { uncompensated: r.analysis.uncompensated, compensated: r.analysis.compensated, display: r.analysis.display, displayClock: r.displayClock.compensated, panelModel: r.panelModel.display?.compensatedHeld }, events: r.analysis.events }, null, 2));
+  console.log(JSON.stringify({ capture: r.capture, rows: r.rows, summary: { uncompensated: r.analysis.uncompensated, compensated: r.analysis.compensated, display: r.analysis.display, displayClock: r.displayClock.compensated, panelModel: r.panelModel.display?.compensatedHeld, terms: r.terms }, events: r.analysis.events }, null, 2));
 }
