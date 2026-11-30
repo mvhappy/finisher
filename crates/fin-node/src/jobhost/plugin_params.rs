@@ -13,12 +13,20 @@ use fin_plugin_api::protocol::{
 use serde::Deserialize;
 use serde_json::Value;
 
-/// `FileRun`'s decode (unknown fields named), then its direction and input rule.
+/// `FileRun` decoded once, then its direction and input rule, then encoded (defaults filled,
+/// as `validate_as`). Only a failed decode goes through `validate_as` again, for its error that
+/// names the field.
 fn validate_file_run(params: &Value) -> Result<Value, Vec<String>> {
-    let value = validate_as::<FileRun>(params)?;
-    let run = FileRun::deserialize(&value).map_err(|e| vec![format!("params: {e}")])?;
+    let run = match FileRun::deserialize(params) {
+        Ok(run) => run,
+        Err(e) => {
+            return Err(validate_as::<FileRun>(params)
+                .err()
+                .unwrap_or_else(|| vec![format!("params: {e}")]));
+        }
+    };
     run.check().map_err(|e| vec![format!("params: {e}")])?;
-    Ok(value)
+    serde_json::to_value(run).map_err(|e| vec![e.to_string()])
 }
 
 pub static PLUGIN: &[KindParams] = &[

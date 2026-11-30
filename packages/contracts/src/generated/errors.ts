@@ -3031,7 +3031,9 @@ export interface FileNotFound {
  */
 export interface FileOutputInvalid {
   /**
-   * The output's name as the plugin declared it (a plain name, never a server path).
+   * The output's name as the plugin declared it (a plain name, never a server path), or
+   * `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
+   * (reason `name`): such a name is never echoed.
    */
   file: string;
   /**

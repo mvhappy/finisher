@@ -4,9 +4,10 @@
 //! command's `produces`: names, extensions, the export limits, the receipt's bound).
 
 use fin_plugin_api::manifest::FileDirection;
+use fin_plugin_api::protocol::{CommandOut, FileTx};
 use fin_plugin_api::protocol::{
     FILE_KIND, FILE_KIND_VERSION, FileResult, FileRun, MAX_EXPORT_BYTES, MAX_EXPORT_FILES,
-    MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
+    MAX_FILE_INPUT_BYTES, MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
 };
 use serde_json::{Value, json};
 
@@ -123,6 +124,76 @@ fn run_fields_by_direction() {
     let mut v = run_json("import");
     v["input"]["blake3"] = json!("XYZ");
     assert!(decode_checked(v).is_err(), "malformed blake3");
+    // The hash is lower-case hex only, as an analyzer's `contentBlake3`: upper case is refused.
+    let mut v = run_json("import");
+    v["input"]["blake3"] = json!("AB".repeat(32));
+    assert!(decode_checked(v).is_err(), "upper-case blake3");
+    // The input cap is 2 GiB: exactly it is staged, one byte more is not.
+    assert_eq!(MAX_FILE_INPUT_BYTES, 2 << 30);
+    let mut v = run_json("publish");
+    v["input"]["bytes"] = json!(MAX_FILE_INPUT_BYTES);
+    assert!(decode_checked(v).is_ok(), "exactly the cap");
+    let mut v = run_json("publish");
+    v["input"]["bytes"] = json!(MAX_FILE_INPUT_BYTES + 1);
+    assert!(decode_checked(v).is_err(), "over the cap");
+}
+
+#[test]
+fn file_tx_matches_command_out_tx() {
+    // A full `FileTx` read as a command's `tx` and back: the same fields, the same names.
+    let tx = json!({
+        "ops": [{ "op": "item.delete", "item": "c1", "mode": "ripple" }],
+        "schemaVersion": 3,
+        "minSchemaVersion": 2
+    });
+    let file_tx: FileTx = serde_json::from_value(tx.clone()).expect("a FileTx");
+    let mut tagged = tx.clone();
+    tagged["kind"] = json!("tx");
+    let out: CommandOut = serde_json::from_value(tagged.clone()).expect("a CommandOut::Tx");
+    assert_eq!(file_tx.clone().into_command_out(), out);
+    assert_eq!(serde_json::to_value(&out).unwrap(), tagged);
+    let CommandOut::Tx {
+        ops,
+        schema_version,
+        min_schema_version,
+    } = out
+    else {
+        panic!("tx")
+    };
+    let back = FileTx {
+        ops,
+        schema_version,
+        min_schema_version,
+    };
+    assert_eq!(back, file_tx);
+    assert_eq!(serde_json::to_value(&back).unwrap(), tx);
+}
+
+#[test]
+fn result_decoded_and_checked_without_echo() {
+    let p = produces();
+    let ok = json!({ "direction": "export", "files": [{ "name": "a.vtt", "mediaType": "text/vtt", "bytes": 1 }] });
+    assert!(FileResult::decode_checked(&ok.to_string(), &run("export"), &p).is_ok());
+    for bad in [
+        "not json".to_string(),
+        json!({ "direction": "export", "files": [], "secret-host-path": 1 }).to_string(),
+        json!({ "direction": "teleport" }).to_string(),
+    ] {
+        let e = FileResult::decode_checked(&bad, &run("export"), &p).expect_err("refused");
+        assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID");
+        assert_eq!(e.details["reason"], json!("schema"));
+        assert_eq!(e.details["rule"], json!("decode"));
+        assert!(
+            !e.message.contains("secret-host-path") && !e.message.contains("teleport"),
+            "{}",
+            e.message
+        );
+    }
+    // A decoded answer is then checked: the check's refusal comes through.
+    let wrong = json!({ "direction": "import", "tx": { "ops": [] } });
+    let e =
+        FileResult::decode_checked(&wrong.to_string(), &run("export"), &p).expect_err("direction");
+    assert_eq!(e.details["rule"], json!("direction"));
 }
 
 #[test]
@@ -148,6 +219,8 @@ fn input_name_checked() {
         "x.srt.",
         "CON.srt",
         "a b.srt",
+        ".srt",
+        ".hidden.srt",
         "é.srt",
     ] {
         assert!(!file_name_ok(bad), "{bad:?}");

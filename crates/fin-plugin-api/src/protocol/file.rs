@@ -214,6 +214,25 @@ impl FileResult {
         }
     }
 
+    /// The host's read of a job's answer: `json` decoded as a [`FileResult`] (unknown fields
+    /// refused), then [`FileResult::check`]ed. A decode failure is `PLUGIN_OUTPUT_INVALID
+    /// {reason: schema, rule: decode}` with a fixed message: serde's text would repeat the
+    /// plugin's.
+    pub fn decode_checked(
+        json: &str,
+        run: &FileRun,
+        produces: &[String],
+    ) -> Result<FileResult, PluginError> {
+        let r: FileResult = serde_json::from_str(json).map_err(|_| {
+            schema(
+                "decode",
+                "the file command's result is not a plugin.file v1 result",
+            )
+        })?;
+        r.check(run, produces)?;
+        Ok(r)
+    }
+
     /// The direction this answer is of.
     pub fn direction(&self) -> FileDirection {
         match self {
@@ -293,11 +312,13 @@ fn hex64(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// An input or output file name: `[A-Za-z0-9._-]{1,128}`, not `.` or `..`, not ending in `.`,
-/// and not a Windows device name with or without an extension.
+/// An input or output file name: `[A-Za-z0-9._-]{1,128}`, not starting with `.` (no hidden
+/// file, so never `.` or `..`), not ending in `.`, and not a Windows device name with or
+/// without an extension.
 pub fn file_name_ok(s: &str) -> bool {
     let stem = s.split('.').next().unwrap_or("");
     !s.is_empty()
+        && !s.starts_with('.')
         && s.len() <= MAX_FILE_NAME_BYTES
         && s.bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
