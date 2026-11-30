@@ -209,10 +209,11 @@ impl Host {
             return;
         };
         let now = Instant::now();
+        let stall_now = self.inner.stall_now();
         let (gen_, stall, timeout) = {
             let mut st = p.state();
             st.watch_gen += 1;
-            st.last_progress = now;
+            st.last_progress = stall_now;
             let (s, t) = w
                 .as_ref()
                 .map_or((None, None), |w| (w.stall_ms, w.timeout_ms));
@@ -221,7 +222,9 @@ impl Host {
         };
         if let Some(ms) = stall {
             self.inner
-                .arm(now + ms_(ms), proc, move |i, id| i.check_stall(id, gen_));
+                .arm_stall(stall_now + ms_(ms), proc, move |i, id| {
+                    i.check_stall(id, gen_)
+                });
         }
         if let Some(ms) = timeout {
             self.inner
@@ -294,6 +297,26 @@ impl Inner {
     }
 
     /// Runs `f` on the timer thread at `when`, if the host and the process are still there.
+    /// The time a watch's stall is measured on: real time, or the test's clock.
+    pub(crate) fn stall_now(&self) -> Instant {
+        #[cfg(feature = "test-hooks")]
+        if let Some(clock) = &self.opts.stall_clock_for_test {
+            return clock();
+        }
+        Instant::now()
+    }
+
+    /// [`Inner::arm`] for `when` on the [`Inner::stall_now`] clock.
+    fn arm_stall(
+        self: &Arc<Self>,
+        when: Instant,
+        proc: ProcId,
+        f: impl FnOnce(&Arc<Inner>, ProcId) + Send + 'static,
+    ) {
+        let left = when.saturating_duration_since(self.stall_now());
+        self.arm(Instant::now() + left, proc, f);
+    }
+
     pub fn arm(
         self: &Arc<Self>,
         when: Instant,
@@ -387,7 +410,7 @@ impl Inner {
             }
         };
         let Some(stall) = stall else { return };
-        let now = Instant::now();
+        let now = self.stall_now();
         let next = if now.saturating_duration_since(last) < stall {
             last + stall
         } else if p.out.waiting_since().is_some() {
@@ -395,7 +418,7 @@ impl Inner {
         } else {
             now + RECHECK
         };
-        self.arm(next, id, move |i, id| i.check_stall(id, gen_));
+        self.arm_stall(next, id, move |i, id| i.check_stall(id, gen_));
     }
 
     fn check_timeout(&self, id: ProcId, gen_: u64) {

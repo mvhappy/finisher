@@ -33,6 +33,34 @@ pub fn timing() -> Timing {
     }
 }
 
+/// A clock only the test moves (`HostOptions::stall_clock_for_test`).
+pub struct TestClock {
+    origin: Instant,
+    nanos: std::sync::atomic::AtomicU64,
+}
+
+impl TestClock {
+    pub fn new() -> TestClock {
+        TestClock {
+            origin: Instant::now(),
+            nanos: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    pub fn now(&self) -> Instant {
+        self.origin + self.elapsed()
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        Duration::from_nanos(self.nanos.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    pub fn advance(&self, d: Duration) {
+        let n = u64::try_from(d.as_nanos()).expect("a test step");
+        self.nanos.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub struct TestHost {
     pub host: Host,
     rx: Receiver<HostEvent>,

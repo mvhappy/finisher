@@ -89,6 +89,7 @@ pub(crate) struct ProcState {
     pub qos: QosClass,
     /// The hung check's chain: a `promote` starts a new one at the shorter limit.
     pub hung_gen: u64,
+    /// The last `begin`, `item` or `progress`, on the stall clock (`Inner::stall_now`).
     pub last_progress: Instant,
     /// The reason it will be reported with, once the host decided to kill it.
     pub kill: Option<ExitReason>,
@@ -259,7 +260,8 @@ pub(crate) fn read_stdout(p: Arc<Proc>, inner: Weak<Inner>, pipe: PipeReader, ex
                     msg,
                     WorkerMsg::Begin { .. } | WorkerMsg::Item { .. } | WorkerMsg::Progress(_)
                 ) {
-                    p.state().last_progress = Instant::now();
+                    let now = inner.upgrade().map_or_else(Instant::now, |i| i.stall_now());
+                    p.state().last_progress = now;
                 }
                 let memory = match msg {
                     WorkerMsg::Ready {} => inner.upgrade().and_then(|i| i.group_memory(p.group)),

@@ -8,7 +8,7 @@
 mod host_support;
 
 use std::collections::BTreeMap;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use fin_jobhost::*;
@@ -310,7 +310,27 @@ fn stall_is_detected() {
 
 #[test]
 fn progress_keeps_a_job_from_stalling() {
-    let mut h = host();
+    // The stall is measured on a clock the test moves: 200 ms per `progress`, as the host
+    // hands it on (after recording it). The 20 progress messages take the job 4 s past its
+    // watch on that clock, 13 stalls' worth, while no gap between two of them reaches one,
+    // however a loaded host schedules the worker.
+    let step = Duration::from_millis(200);
+    let clock = Arc::new(TestClock::new());
+    let (c, moved) = (Arc::clone(&clock), Arc::clone(&clock));
+    let mut h = host_observed(
+        |o| o.stall_clock_for_test = Some(Arc::new(move || c.now())),
+        move |e| {
+            if matches!(
+                e,
+                HostEvent::Message {
+                    msg: WorkerMsg::Progress(_),
+                    ..
+                }
+            ) {
+                moved.advance(step);
+            }
+        },
+    );
     let g = h.group();
     let p = h.worker(g);
     h.hello(p);
@@ -327,6 +347,7 @@ fn progress_keeps_a_job_from_stalling() {
     h.host.watch(p, Some(w));
     h.result(p);
     assert_eq!(h.exit(p).reason, ExitReason::Exited);
+    assert_eq!(clock.elapsed(), step * 20, "every progress moved the clock");
 }
 
 #[test]
