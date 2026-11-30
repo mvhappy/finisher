@@ -17,6 +17,9 @@ use serde_json::Value;
 
 pub const BIN: &str = env!("CARGO_BIN_EXE_fin-workers");
 pub const WAIT: Duration = Duration::from_secs(10);
+/// A clocked host's wait for an event: no host deadline passes until the test moves the
+/// clock, so a correct run never comes near it; it only turns a hang into a failure.
+pub const HANG_BACKSTOP: Duration = Duration::from_secs(120);
 
 pub fn bin_dir() -> PathBuf {
     Path::new(BIN).parent().unwrap().to_path_buf()
@@ -66,8 +69,9 @@ pub struct TestHost {
     rx: Receiver<HostEvent>,
     backlog: Vec<HostEvent>,
     pub dir: tempfile::TempDir,
-    /// The host's deadlines run on a [`TestClock`]: an event is waited for as long as it
-    /// takes, since no deadline passes until the test moves the clock ([`host_clocked`]).
+    /// The host's deadlines run on a [`TestClock`]: an event is waited for up to
+    /// [`HANG_BACKSTOP`], since no deadline passes until the test moves the clock
+    /// ([`host_clocked`]).
     pub clocked: bool,
 }
 
@@ -185,6 +189,7 @@ impl TestHost {
     }
 
     /// The next event matching `pred`, keeping the others for later.
+    #[track_caller]
     pub fn next(&mut self, mut pred: impl FnMut(&HostEvent) -> bool) -> HostEvent {
         if let Some(i) = self.backlog.iter().position(&mut pred) {
             return self.backlog.remove(i);
@@ -192,7 +197,13 @@ impl TestHost {
         let until = Instant::now() + WAIT;
         loop {
             if self.clocked {
-                let e = self.rx.recv().expect("the host sends its events");
+                let e = self.rx.recv_timeout(HANG_BACKSTOP).unwrap_or_else(|_| {
+                    panic!(
+                        "hang: no matching event within the {HANG_BACKSTOP:?} backstop of a \
+                         clocked host; backlog {:?}",
+                        self.backlog
+                    )
+                });
                 if pred(&e) {
                     return e;
                 }
@@ -214,6 +225,7 @@ impl TestHost {
     }
 
     /// The next event of `proc` other than `Spawned` and `Stderr`.
+    #[track_caller]
     pub fn next_of(&mut self, proc: ProcId) -> HostEvent {
         self.next(|e| {
             proc_of(e) == Some(proc)
@@ -221,6 +233,7 @@ impl TestHost {
         })
     }
 
+    #[track_caller]
     pub fn hello(&mut self, proc: ProcId) -> Hello {
         match self.next_of(proc) {
             HostEvent::Hello { hello, .. } => hello,
@@ -228,6 +241,7 @@ impl TestHost {
         }
     }
 
+    #[track_caller]
     pub fn message(&mut self, proc: ProcId) -> WorkerMsg {
         match self.next_of(proc) {
             HostEvent::Message { msg, .. } => msg,
@@ -235,6 +249,7 @@ impl TestHost {
         }
     }
 
+    #[track_caller]
     pub fn result(&mut self, proc: ProcId) -> Value {
         loop {
             match self.message(proc) {
@@ -246,6 +261,7 @@ impl TestHost {
     }
 
     /// The process's `Exit`, skipping its other events.
+    #[track_caller]
     pub fn exit(&mut self, proc: ProcId) -> ExitInfo {
         match self.next(|e| matches!(e, HostEvent::Exit { proc: p, .. } if *p == proc)) {
             HostEvent::Exit { info, .. } => info,

@@ -122,8 +122,8 @@ params! {
         pub fail_until: Option<u32>,
     }
     /// `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
-    /// waits (checking cancel) until a `promote` raised it to utility, or `waitMs` passed
-    /// when given.
+    /// waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed
+    /// (without it, 120 s: a hang backstop for a test that waits for its `promote`).
     QosParams as "TestQosParams" {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "u64")]

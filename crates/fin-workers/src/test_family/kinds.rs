@@ -196,10 +196,8 @@ fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     let p: QosParams = params(job)?;
     let before = current();
     ctx.progress(Progress::new(0.0, ProgressUnit::Items));
-    let until = p
-        .wait_ms
-        .map(|ms| Instant::now() + Duration::from_millis(ms));
-    while current() != QosClass::Utility && until.is_none_or(|u| Instant::now() < u) {
+    let until = Instant::now() + Duration::from_millis(p.wait_ms.unwrap_or(120_000));
+    while current() != QosClass::Utility && Instant::now() < until {
         sleep_or_cancel(&ctx.cancel_token(), 10)?;
     }
     let hang = fin_codecs::scaled_hang_deadline(Duration::from_secs(2));

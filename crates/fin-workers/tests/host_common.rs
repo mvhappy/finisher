@@ -782,17 +782,36 @@ fn background_worker(h: &TestHost) -> ProcId {
 
 /// `hung_ms` scales with the worker's QoS class (spec 5 §6.2, Gitea #84): ×20 at macOS
 /// background QoS, ×1 elsewhere.
+///
+/// The limit runs on a clock the test moves (#1015). Two background workers fall silent
+/// after their progress; one carries a stall watch due 1 ms before the scaled limit. At that
+/// time the stall ends it, the hung check not yet due; 1 ms later the other is hung.
 #[test]
 fn hung_limit_scales_with_background_qos() {
-    let mut h = host_with(|o| o.timing.hung_ms = 300);
-    let p = background_worker(&h);
-    h.hello(p);
-    h.start(p, "test.hang", json!({}));
-    let exit = h.exit(p);
-    assert_eq!(exit.reason, ExitReason::Hung);
     let scale = fin_jobs::qos::QosClass::Background.deadline_scale() as u64;
-    assert!(exit.lifetime_ms >= 300 * scale, "{exit:?}");
-    assert!(exit.lifetime_ms < 300 * scale + 5_000, "{exit:?}");
+    let limit = Duration::from_millis(300 * scale);
+    let ms = Duration::from_millis(1);
+    let clock = Arc::new(TestClock::new());
+    let mut h = host_clocked(&clock, |o| o.timing.hung_ms = 300);
+    let mut silent = || {
+        let p = background_worker(&h);
+        h.hello(p);
+        h.start(p, "test.hang", json!({}));
+        assert!(matches!(h.message(p), WorkerMsg::Progress(_)));
+        p
+    };
+    let (early, late) = (silent(), silent());
+    let stall = u32::try_from((limit - ms).as_millis()).unwrap();
+    let w = Watch {
+        job: "j1".into(),
+        stall_ms: Some(stall),
+        timeout_ms: None,
+    };
+    h.host.watch(early, Some(w));
+    clock.advance(limit - ms);
+    assert_eq!(h.exit(early).reason, ExitReason::Stalled);
+    clock.advance(ms);
+    assert_eq!(h.exit(late).reason, ExitReason::Hung);
 }
 
 /// `promote` brings a background worker's hung limit back to the utility one at once. Only
