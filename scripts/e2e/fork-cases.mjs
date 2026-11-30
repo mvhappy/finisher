@@ -1,0 +1,72 @@
+// The comparisons of the fork scenario (`fork.mjs`; P0 Task 4, fc §2.4 gate 1): what a bundled
+// plugin and its fork must agree on (a style copied by either, a command's answer and commit, a
+// conformance profile's findings), as pure functions over plain values, each returning the
+// differences it finds (empty when they agree). The provenance rows, which differ by design (the
+// fork warns `thirdPartyCode`, its journal entries are keyed, a bundled tree is refused by
+// `fin-plugin` as a reserved publisher's) are asserted by the scenario, never compared here.
+
+/** `text` with every spelling of the plugin id `from` (`@pub/name` and `pub/name`) changed to `to`'s. */
+const swapIn = (text, { from, to }) => text.split(from).join(to).split(from.slice(1)).join(to.slice(1));
+
+/** `value` with `from` changed to `to` in every string (keys and numbers are kept). */
+export function retargeted(value, ids) {
+  if (typeof value === "string") return swapIn(value, ids);
+  if (Array.isArray(value)) return value.map((v) => retargeted(v, ids));
+  if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, retargeted(v, ids)]));
+  return value;
+}
+
+/** The differences of two plain values, each `<path>: <a> ≠ <b>`, in path order (`a.b[0].c`). */
+function differences(a, b, path = "") {
+  const at = (key) => (path === "" ? key : typeof key === "number" ? `${path}[${key}]` : `${path}.${key}`);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const out = a.length === b.length ? [] : [`${at("length")}: ${a.length} ≠ ${b.length}`];
+    for (let i = 0; i < Math.min(a.length, b.length); i++) out.push(...differences(a[i], b[i], at(i)));
+    return out;
+  }
+  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (isObject(a) && isObject(b)) {
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().flatMap((k) => differences(a[k], b[k], at(k)));
+  }
+  return JSON.stringify(a) === JSON.stringify(b) ? [] : [`${path}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`];
+}
+
+/**
+ * Two caption-style records, as the snapshot holds a project's copy of a pack's style, from the
+ * bundled plugin `from` and its fork `to`: equal but for `id` (the project's own, minted by the
+ * add) and the plugin id in `origin`, which must name `from` in the first and `to` in the second.
+ */
+export function styleRecordsDiff(bundled, fork, { from, to }) {
+  const { id: _a, origin: bundledOrigin, ...a } = bundled;
+  const { id: _b, origin: forkOrigin, ...b } = fork;
+  const out = differences(a, b);
+  if (!(typeof bundledOrigin === "string" && bundledOrigin.startsWith(`${from}:`))) out.push(`origin: the original's is ${JSON.stringify(bundledOrigin)}, not ${from}:…`);
+  if (!(typeof forkOrigin === "string" && forkOrigin.startsWith(`${to}:`))) out.push(`origin: the fork's is ${JSON.stringify(forkOrigin)}, not ${to}:…`);
+  else if (typeof bundledOrigin === "string" && bundledOrigin.startsWith(`${from}:`) && swapIn(bundledOrigin, { from, to }) !== forkOrigin) out.push(`origin: ${JSON.stringify(forkOrigin)} names another style than ${JSON.stringify(bundledOrigin)}`);
+  return out.sort();
+}
+
+/**
+ * One command run on two copies of a project, as `{outcome, data, tx: {author, via, ops}}`: the
+ * answer's outcome and data, and the commit's author, `via` and ops (`tx` absent for a dry run or
+ * a command that commits nothing). Equal once the fork's plugin id is read as the original's, which
+ * is where `author` or `via.plugin` carries it; a fork whose commit still names the original's id
+ * is a difference.
+ */
+export function commandResultsDiff(bundled, fork, { from, to }) {
+  const out = [];
+  const named = fork.tx?.via?.plugin;
+  if (typeof named === "string" && named.startsWith(`${from}@`)) out.push(`tx.via.plugin: the fork's names ${named}, not ${to}`);
+  return [...out, ...differences(bundled, retargeted(fork, { from: to, to: from }))].sort();
+}
+
+/**
+ * Two `fin-plugin test` reports of a plugin and its fork: the same `ok`, profile, runtime and
+ * findings (each finding's text naming its own plugin id) and the fork's report naming the fork.
+ */
+export function findingsDiff(bundled, fork, { from, to }) {
+  const out = [];
+  if (typeof fork.plugin === "string" && fork.plugin.startsWith(`${from}@`)) out.push(`plugin: the fork's report names ${fork.plugin}, not ${to}`);
+  const pick = ({ ok, profile, runtime, findings }) => ({ ok, profile, runtime, findings });
+  return [...out, ...differences(pick(bundled), pick(retargeted(fork, { from: to, to: from })))].sort();
+}
