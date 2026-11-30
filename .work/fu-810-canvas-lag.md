@@ -11,8 +11,8 @@ render worker's canvas reaches the composite a refresh after the DOM probe on ma
   `glassCanvasEarlyShare`; page.json keeps beep times and each draw's rAF and hold.
 
 ## Next step
-- Coordinator: a short glass re-confirm of the worker-timed send-ahead (30/60 fps, both
-  shells; `glassRafsBusyFraction`, `glassCanvasEarlyShare`); record it in spec 6 §30.7.
+- Land (the merge closes this branch and deletes this file). The Chromium 30 fps glass row stays
+  open under #810, owed to the audio fix branch (spec 6 §30.6/§30.7).
 
 ## Blockers/questions
 - None.
