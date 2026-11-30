@@ -203,7 +203,7 @@
   "apps/finisherd/test/server.test.ts": 1,
   "apps/finisherd/test/session-bindings.test.ts": 1,
   "apps/finisherd/test/settings-rpc.test.ts": 1,
-  "apps/finisherd/test/storage.test.ts": 12,
+  "apps/finisherd/test/storage.test.ts": 9,
   "apps/finisherd/test/strict-errors.test.ts": 1,
   "apps/finisherd/test/support/agent-session-host.ts": 1,
   "apps/finisherd/test/support/analysis-stage-rig.ts": 1,
