@@ -10,14 +10,16 @@ R1, R2, R4, R5, S3 of the lane's triage; R3, S1, S2, R6, R7, E, S4 out of scope.
   data no longer reaches a worker.
 - Test roots: `vitest.config.ts` points TEMP/TMP at the long form on Windows
   (`test/support/long-tmp.ts`); Rust `real_tempdir` uses `dunce::canonicalize`.
-- C: `protect_server_data` no longer makes or requires `events/`, `agent-traces/`.
+- C: `protect_server_data` no longer makes or requires `events/`, `agent-traces/`; a journal that
+  makes one while the server runs covers it at once (fin-journal `prepare_dir`, fin-node passes
+  `protect_journal_folder` on Windows; review blocker 1).
 
 ## Next step
-- A 3-OS GitHub run (or the Windows PC): Windows clippy and the Windows-only tests never ran here.
+- p3b's Windows PC run (c15886, at 0d3d18350; rerun for the prepare_dir commit): clippy, tests.
+- Then land; then a 3-OS GitHub run.
 
 ## Blockers/questions
-- C: a journal folder made after start (recording turned on) is covered by the deny ACE only from
-  the next start; before, start made it. Owner/lead: accept, or hook fin-journal's folder creation.
+- None.
 
 ## Last verification
 - Linux at the code commit a908634cf+: vitest 97 files 1532/0 (17 skipped); red first for the 6 new
