@@ -70,7 +70,7 @@ export function pluginBlockedFix(id: string, state: PluginBlockState, install?: 
 
 /** The fix of a plugin a signed advisory revoked and disabled, its guards held (8I Task 9). */
 export const advisoryFix = (id: string): string =>
-  `a signed advisory revoked the plugin ${id} and disabled it, and its blocking hooks fail closed until a person acknowledges it: disable it yourself (finisherd plugin disable ${id}), or reinstall a version the advisory does not name (finisherd plugin install ${id})`;
+  `a signed advisory revoked the plugin ${id} and disabled it, and its blocking hooks fail closed until a person acknowledges it: disable it yourself (finisherd plugin disable ${id}), or update it to a version the advisory does not name (finisherd plugin update ${id})`;
 
 /** `HOOK_BLOCKED` for a handler of a plugin that is not active. */
 export function pluginBlockedError(

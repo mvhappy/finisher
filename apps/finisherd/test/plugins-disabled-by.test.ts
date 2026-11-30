@@ -4,6 +4,7 @@
 // person's disable or an approved reinstall acknowledges it; `storeMissing` is a plain record.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { installedLine } from "../src/console/plugin-render.ts";
@@ -12,14 +13,29 @@ import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { makePluginHooks } from "../src/plugins/host/hooks.ts";
 import { reconcileStore } from "../src/plugins/store-sync.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
+import type { HookEvent } from "@finisher/contracts";
+import type { PluginHookRequest } from "@finisher/core-types";
+import type { ConfiguredHook } from "../src/hooks/config.ts";
+import type { HookAt } from "../src/hooks/engine.ts";
+import { systemInvoker } from "../src/plugins/host/rights.ts";
 import { advisory, as, CONSOLE, code, plugins, run, type Setup } from "./support/plugins-fixture.ts";
 
 const f = plugins();
 const PACK = "@acme/pack";
 const TOOL = "@acme/tool";
+const GATE = "@acme/gate";
+
+/** A code plugin of `version` with a blocking `PreCommand` handler (`cmd`) and an observe-only `JobDone` one (`done`). */
+const gated = (version: string) => ({
+  ...code(GATE, version, [{ perm: "hooks:observe", hooks: ["JobDone", "PreCommand"] }]),
+  manifest: { hostApi: "^1.2", contributes: { hooks: [{ event: "JobDone", handler: "done" }, { event: "PreCommand", handler: "cmd", timeoutS: 7 }] } },
+});
+const hookRow = (event: HookEvent, handler: string): ConfiguredHook => ({ layer: "plugin", source: GATE, id: handler, event, plugin: GATE });
+const hookReq = (event: HookEvent): PluginHookRequest => ({ event, v: 1, payload: {} });
+const SYSTEM: HookAt = { principal: systemInvoker("library") };
 
 /** The stored column, as SQLite has it. */
-const column = (id: string) => (f.control.db.prepare("SELECT disabledBy FROM plugins WHERE id = ?").get(id) as { disabledBy: string | null } | undefined)?.disabledBy;
+const column = (id: string, store: { readonly db: DatabaseSync } = f.control) => (store.db.prepare("SELECT disabledBy FROM plugins WHERE id = ?").get(id) as { disabledBy: string | null } | undefined)?.disabledBy;
 
 /** Plans `id` (`update`: an update to `version`) as the owner and approves it. */
 async function approve(s: Setup, id: string, o: { update?: boolean; version?: string } = {}) {
@@ -94,6 +110,41 @@ describe("plugins 0012", () => {
       await now.close();
     }
   });
+
+  test("older_server_revocation_reads_advisory: a registry row revoked and disabled with no record (an older server revoked it) reads advisory, also through a host write without a reason", async () => {
+    const now = await migrated([["@a/revoked", "registry", 1, "active"], ["@a/bundled", "bundled", 1, "active"]]);
+    try {
+      // An older reader revoked and disabled both after the upgrade's migration: no record.
+      now.db.prepare("UPDATE plugins SET enabled = 0, state = 'revoked', disabledBy = NULL").run();
+      const t = new PluginTables(now);
+      expect(t.installedOne("@a/revoked")).toMatchObject({ enabled: false, state: "revoked", disabledBy: "advisory" });
+      expect(t.installedFull("@a/revoked")).toMatchObject({ disabledBy: "advisory" });
+      // A bundled row is never revoked by a registry advisory: the switch stays its owner's.
+      expect(t.installedOne("@a/bundled")).toMatchObject({ enabled: false, state: "revoked", disabledBy: "person" });
+      // A host write without its own reason writes the mark it read; a person's disable ends it.
+      t.setState("@a/revoked", false, "revoked", 2);
+      expect(column("@a/revoked", now)).toBe("advisory");
+      t.setState("@a/revoked", false, "revoked", 3, "person");
+      expect(t.installedOne("@a/revoked")).toMatchObject({ disabledBy: "person" });
+    } finally {
+      await now.close();
+    }
+  });
+
+  test("set_state_without_by_keeps_advisory: a host write that names no reason keeps an advisory's mark; enabling ends it", async () => {
+    const now = await migrated([["@a/revoked", "registry", 0, "revoked"]]);
+    try {
+      const t = new PluginTables(now);
+      t.setState("@a/revoked", false, "revoked", 2);
+      expect(column("@a/revoked", now)).toBe("advisory");
+      t.setState("@a/revoked", false, "disabled", 3);
+      expect(t.installedOne("@a/revoked")).toMatchObject({ enabled: false, state: "disabled", disabledBy: "advisory" });
+      t.setState("@a/revoked", true, "active", 4);
+      expect(column("@a/revoked", now)).toBeNull();
+    } finally {
+      await now.close();
+    }
+  });
 });
 
 describe("who disabled it", () => {
@@ -148,6 +199,38 @@ describe("who disabled it", () => {
     expect(s.tables.installedOne(PACK)).toMatchObject({ version: "1.2.0", enabled: false, state: "revoked", disabledBy: "advisory" });
   });
 
+  test("refresh_revocation_holds_code_guards: an advisory applied by registry.refresh keeps an enabled code plugin's blocking handler failing closed; its observe handler lapses", async () => {
+    const s = await f.setup({ packages: [gated("1.0.0")] });
+    await approve(s, GATE);
+    s.tables.setState(GATE, true, "active", f.now);
+    f.publish(s.reg, { advisories: [advisory(GATE, "<1.1.0")] });
+    await refresh(s);
+    expect(s.tables.installedOne(GATE)).toMatchObject({ enabled: false, state: "revoked", disabledBy: "advisory" });
+    const hooks = makePluginHooks({ serverData: f.serverData, tables: s.tables, rightsOf: () => ({ projects: "all" }) as never });
+    expect(hooks.rows()).toEqual([{ plugin: GATE, event: "PreCommand", handler: "cmd", timeoutS: 7 }]);
+    expect(await hooks.run(hookRow("PreCommand", "cmd"), hookReq("PreCommand"), SYSTEM)).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory" });
+    expect(await hooks.run(hookRow("JobDone", "done"), hookReq("JobDone"), SYSTEM)).toMatchObject({ notRun: "notReceived" });
+    // The person's disable lifts it.
+    await run(s.life.disable(GATE));
+    expect(hooks.rows()).toEqual([]);
+  });
+
+  test("code_reinstall_of_revoked_over_revoked_stays_advisory: an approved update of an advisory-held code plugin to a version that is itself revoked keeps the guard", async () => {
+    const s = await f.setup({ packages: [gated("1.0.0")] });
+    await approve(s, GATE);
+    s.tables.setState(GATE, true, "active", f.now);
+    f.publish(s.reg, { packages: [gated("1.1.0")], advisories: [advisory(GATE, "<1.1.0")] });
+    await refresh(s);
+    expect(column(GATE)).toBe("advisory");
+    const { plan } = await run(s.life.plan({ id: GATE, update: true, version: "1.1.0" }, CONSOLE));
+    f.publish(s.reg, { advisories: [advisory(GATE, "<2.0.0")] });
+    await refresh(s);
+    await run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));
+    expect(s.tables.installedOne(GATE)).toMatchObject({ version: "1.1.0", enabled: false, state: "revoked", disabledBy: "advisory" });
+    const hooks = makePluginHooks({ serverData: f.serverData, tables: s.tables, rightsOf: () => ({ projects: "all" }) as never });
+    expect(await hooks.run(hookRow("PreCommand", "cmd"), hookReq("PreCommand"), SYSTEM)).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory" });
+  });
+
   test("store_missing_disable_records_reason: a row disabled for its missing folder records storeMissing and holds no guard", async () => {
     const s = await f.setup({ packages: [code(TOOL, "1.0.0")] });
     await approve(s, TOOL);
@@ -164,17 +247,23 @@ describe("who disabled it", () => {
   });
 
   test("plugin_list_shows_disabled_by: plugin.list and the console say who disabled each row", async () => {
-    const s = await f.setup({ packages: [`${PACK}@1.0.0`, `@acme/other@1.0.0`, code(TOOL, "1.0.0")] });
+    const s = await f.setup({ packages: [`${PACK}@1.0.0`, `@acme/other@1.0.0`, code(TOOL, "1.0.0"), gated("1.0.0")] });
     await approve(s, PACK);
     await approve(s, "@acme/other");
     await approve(s, TOOL);
-    f.publish(s.reg, { advisories: [advisory(PACK, "<1.1.0")] });
+    await approve(s, GATE);
+    s.tables.setState(GATE, true, "active", f.now);
+    // The fixture's advisory id is made of the lengths: a distinct range keeps the two apart.
+    f.publish(s.reg, { advisories: [advisory(PACK, "<1.1.0"), advisory(GATE, "<=1.0.0")] });
     await refresh(s);
     const list = (await run(s.h["plugin.list"]())).plugins;
     const by = Object.fromEntries(list.map((p) => [p.id, p.disabledBy]));
-    expect(by).toEqual({ [PACK]: "advisory", "@acme/other": undefined, [TOOL]: "person" });
+    expect(by).toEqual({ [PACK]: "advisory", "@acme/other": undefined, [TOOL]: "person", [GATE]: "advisory" });
     const lines = Object.fromEntries(list.map((p) => [p.id, installedLine(p)]));
+    // A content pack has no hooks: nothing of guards is said of it.
     expect(lines[PACK]).toContain("revoked, disabled by a signed advisory");
+    expect(lines[PACK]).not.toContain("hooks");
+    expect(lines[GATE]).toContain(`revoked, disabled by a signed advisory (its blocking hooks fail closed until you disable it or update it)`);
     expect(lines[TOOL]).toContain("disabled by a person");
     expect(lines["@acme/other"]).not.toContain("disabled by");
   });

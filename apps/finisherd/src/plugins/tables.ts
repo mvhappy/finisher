@@ -6,6 +6,7 @@ import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
 import { CrashLoops } from "./crash-loops.ts";
+import { verifiedBy } from "./provenance.ts";
 import { plugins0001 } from "../control/migrations/plugins/0001.ts";
 import { plugins0002 } from "../control/migrations/plugins/0002.ts";
 import { plugins0003 } from "../control/migrations/plugins/0003.ts";
@@ -25,8 +26,11 @@ import { plugins0012 } from "../control/migrations/plugins/0012.ts";
 // `net` or `secrets` would keep "agents may call this plugin unasked". Either refuses this
 // database (`CONTROL_DB_TOO_NEW`): fail closed. 0011 (8C Task 29, `model_choices`) only adds a
 // table, which an older reader that passed that bar would leave alone. 0012 (8I Task 9,
-// `disabledBy`) only adds a column: an older reader writes no record, which reads `person`
-// (`toInstalled`), and lifts an advisory's guards as it did before.
+// `disabledBy`) only adds a column: an older reader writes no record. A row without one reads by
+// the migration's own rule (`recordOf`): a registry row both revoked and disabled reads `advisory`
+// (only a revocation sets both), so a revocation an older server made after the upgrade's
+// migration still holds its guards once this server runs again (fail closed); any other reads
+// `person`. An older reader lifts an advisory's guards while it runs, as it did before.
 registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012], { formatVersion: 12, minReaderVersion: 10 });
 
 /** Who disabled a row (8I Decision 7): only `advisory` keeps its guards (`plugins/host/hooks.ts`). */
@@ -159,6 +163,13 @@ function toRegistryRow(r: RegistryDbRow): RegistryRow {
   };
 }
 
+/**
+ * A disabled row's reason; a row without one (an older server disabled it) reads by 0012's rule:
+ * `advisory` for a registry row both revoked and disabled (only a registry's signed metadata
+ * revokes: `verifiedBy.registryRoot`), else `person`; `setState` keeps what it reads.
+ */
+const recordOf = (r: Pick<PluginDbRow, "source" | "state" | "disabledBy">): DisabledBy => r.disabledBy ?? (r.state === "revoked" && verifiedBy.registryRoot(r) ? "advisory" : "person");
+
 function toInstalled(r: PluginDbRow): InstalledRow {
   return {
     id: r.id,
@@ -174,8 +185,8 @@ function toInstalled(r: PluginDbRow): InstalledRow {
     ...(r.problem === null ? {} : { problem: r.problem }),
     // NULL is absent, not unasked: the grants decide whether the question arises (`agentsSettable`).
     ...(r.agentsUnasked === null ? {} : { agentsUnasked: r.agentsUnasked === 1 }),
-    // Only a disabled row has one; none recorded (an older server's disable) is a person's (8I Task 9).
-    ...(r.enabled === 1 ? {} : { disabledBy: r.disabledBy ?? "person" }),
+    // Only a disabled row has one; none recorded (an older server's disable) reads by `recordOf` (8I Task 9).
+    ...(r.enabled === 1 ? {} : { disabledBy: recordOf(r) }),
   };
 }
 
@@ -364,11 +375,14 @@ export class PluginTables {
 
   /**
    * Sets the switch and state; `by` says who disabled it (8I Task 9). Without `by` a disabled row
-   * keeps the record it has (a crash loop, a bundled revocation change only the state), else
-   * `person`; an enabled row has none.
+   * keeps the record it has, or the one it reads as (`recordOf`; a crash loop, a bundled
+   * revocation change only the state), else `person`; an enabled row has none.
    */
   setState(id: string, enabled: boolean, state: InstalledRow["state"], at: number, by?: DisabledBy): boolean {
-    const done = Number(this.#s.setState!.run(enabled ? 1 : 0, state, at, by ?? null, id).changes) > 0;
+    // A disabled row kept disabled without a reason keeps the record it reads as (`recordOf`).
+    const cur = by === undefined && !enabled ? (this.#s.plugin!.get(id) as PluginDbRow | undefined) : undefined;
+    const kept = cur !== undefined && cur.enabled === 0 ? recordOf(cur) : undefined;
+    const done = Number(this.#s.setState!.run(enabled ? 1 : 0, state, at, by ?? kept ?? null, id).changes) > 0;
     if (done) changed(this.store);
     return done;
   }

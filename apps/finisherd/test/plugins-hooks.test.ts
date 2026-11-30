@@ -748,8 +748,9 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     expect(code(e)).toBe("HOOK_BLOCKED");
     expect(details(e)).toMatchObject({ hook: name("gate"), reason: "revoked", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "revoked", disabledBy: "advisory" });
     expect(e.ok ? "" : e.error.message).toContain("signed advisory");
-    expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin disable ${PLUGIN}`);
-    expect(e.ok ? "" : e.error.fix).toContain("reinstall");
+    expect(e.ok ? "" : e.error.fix).toBe(
+      `a signed advisory revoked the plugin ${PLUGIN} and disabled it, and its blocking hooks fail closed until a person acknowledges it: disable it yourself (finisherd plugin disable ${PLUGIN}), or update it to a version the advisory does not name (finisherd plugin update ${PLUGIN})`,
+    );
     // Nothing of the plugin runs; only its blocking handlers are listed.
     expect((await hookJobs(b)).length).toBe(jobs);
     expect((await pluginRows(b)).map((h) => h.id)).toEqual(["gate", "guard"]);
