@@ -20,7 +20,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 test("a busy push is refused at once with the only pool thread held", () => {
   const script = `
     const { blake3Hex, ingestOpen, ingestWrite } = await import(${url("index.js")});
-    const { ingestPushGateForTest } = await import(${url("ingest-test-hooks.js")});
+    const { native } = await import(${url("native.js")});
+    const ingestPushGateForTest = (closed) => native.ingestPushGateForTest(closed);
     const bytes = Buffer.alloc(2 << 20);
     bytes.write("000000186674797069736f6d0000020069736f6d69736f32", "hex");
     await ingestOpen(process.env.INGEST_DIR, "pool1", bytes.length);

@@ -3,14 +3,18 @@
 //! `<server-data>/ingest`, made private by `finisherd`), one verified chunk at a time. No napi
 //! here: `ingest/mod.rs` runs each call on the libuv pool; `tests/ingest_staging*.rs` include it.
 //!
-//! - **Created private and confined:** `dir` is opened without following a link at it, the
+//! Threat model (plan Task 2 Decisions): a process of the server's own user racing inside the
+//! owner-only root is out of scope; other users, a link or reparse point planted at the root,
+//! the session folder or `data` (the confused deputy), and crashes and I/O failures are in it.
+//!
+//! - **Confined:** `dir` is opened without following a link at it and must be this user's and
+//!   owner-only (no group or other bit; an owner-only DACL and no reparse point on Windows). The
 //!   session folder is made in it and `data` in that folder, each relative to its parent's open
-//!   handle (`mkdirat`/`openat` with `O_NOFOLLOW`; Windows `NtCreateFile` with `RootDirectory`
-//!   and an owner-only protected DACL in the call), with their modes set on the handles whatever
-//!   the umask, and each handle checked: this user's, no group or other bit (the DACL, read from
-//!   the handle, on Windows), one link, no link or reparse point. A link or file already at either
-//!   name is never followed or taken over (`SERVER_DATA_UNSAFE`, `ALREADY_EXISTS`); a session
-//!   folder whose `data` could not be made is removed again.
+//!   handle, no-follow and exclusive (`mkdirat`/`openat`; Windows `NtCreateFile` with
+//!   `RootDirectory` and an owner-only DACL in the call), modes set on the handles whatever the
+//!   umask. A reopened `data` must be a regular file with one link (on Windows also no reparse
+//!   point and the owner-only DACL, read from the handle). A failed create removes only what it
+//!   made, relative to the handle.
 //! - **Bound to its root:** a session open here belongs to the root it was opened under (its
 //!   folder identity): a resume, discard or open naming another is `INVALID_REQUEST {reason:
 //!   otherStagingRoot}`. Ids are the server's canonical `[a-z0-9_-]{1,64}`, one name in the
@@ -18,12 +22,16 @@
 //! - **One holder at a time:** a chunk ([`Sessions::write`]), an open, a resume or a discard holds
 //!   the session for its whole run (a discard through the deletion, also of a session not open
 //!   here); anything else meanwhile is `INGEST_BUSY`. The chunk's rules are in `staging_chunk.rs`.
-//! - **Resumable:** after a restart, [`Sessions::resume`] reopens the file (checked as above),
-//!   reads and hashes the committed prefix, and only then cuts anything past it (a crash between
-//!   the `fsync` and the caller's record), so a failing read changes nothing.
-//! - **Rollback reported:** a cut back that fails is the call's error (`IO_ERROR {op:
-//!   truncate}`) and leaves the session dirty: [`Sessions::digest`] refuses it until the next
-//!   chunk or resume cuts the tail.
+//! - **One authority:** the live record (handle, offset, hasher) changes only after the file
+//!   operation behind it succeeded. [`Sessions::resume`] cuts, syncs and rehashes `[0, offset)`
+//!   from the file, then takes the offset and hasher together (after a restart it reopens the
+//!   file first).
+//! - **Poisoned for good:** any failed file operation (a write, a sync, a cut back, a resume's
+//!   cut or rehash, a discard) poisons the session: everything but a discard is `IO_ERROR
+//!   {reason: poisoned}`. A refusal or abort whose cut back succeeds does not poison.
+//! - **Discard:** `data`, then the folder, is unlinked by name relative to its parent (gone
+//!   already counts as done); a failure leaves the session discard-pending and a retry repeats
+//!   both until the folder is gone.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -67,11 +75,10 @@ const MAX_BYTES: u64 = 1 << 53;
 /// The staging file's name in its session folder.
 const DATA: &str = "data";
 
-/// A staged upload between chunks.
+/// A staged upload between chunks: the live record, the only authority on the session. It
+/// changes only after the file operation behind the change succeeded.
 struct Staging {
-    /// `None` once a discard closed it and then failed: the session stays dirty until a resume
-    /// reopens it.
-    file: Option<File>,
+    file: File,
     /// The staging root it was opened under.
     root: FolderId,
     /// The declared size.
@@ -80,8 +87,9 @@ struct Staging {
     committed: u64,
     /// The BLAKE3 of `[0, committed)`.
     hasher: blake3::Hasher,
-    /// A cut back failed: the file may hold bytes past `committed`, cut before the next chunk.
-    dirty: bool,
+    /// A file operation failed (a write, a sync, a cut back, a resume's cut or rehash): the file
+    /// no longer answers to `committed`, for good. Only a discard is taken.
+    poisoned: bool,
     #[cfg(test)]
     hooks: StagingHooks,
 }
@@ -97,8 +105,29 @@ struct StagingHooks {
 
 enum State {
     Idle(Box<Staging>),
+    /// A discard failed with no record to keep (none here, or its handle closed for the delete
+    /// on Windows): poisoned, discard-pending, under this root.
+    Pending(FolderId),
     /// A chunk, an open, a resume or a discard has it.
     Busy,
+}
+
+impl State {
+    fn root(&self) -> Option<FolderId> {
+        match self {
+            State::Idle(st) => Some(st.root),
+            State::Pending(root) => Some(*root),
+            State::Busy => None,
+        }
+    }
+
+    fn poisoned(&self) -> bool {
+        match self {
+            State::Idle(st) => st.poisoned,
+            State::Pending(_) => true,
+            State::Busy => false,
+        }
+    }
 }
 
 type Map = Arc<Mutex<HashMap<String, State>>>;
@@ -111,11 +140,13 @@ pub struct Sessions {
     hooks: SessionHooks,
 }
 
-/// Test hooks: the next prefix read fails; a call between a discard's hold and its deletion.
+/// Test hooks: the next prefix read fails, the next sync of a resume's cut fails; a call between
+/// a discard's hold and its deletion.
 #[cfg(test)]
 #[derive(Default)]
 struct SessionHooks {
     fail_read: std::sync::atomic::AtomicBool,
+    fail_sync: std::sync::atomic::AtomicBool,
     #[allow(clippy::type_complexity)]
     before_remove: Mutex<Option<Box<dyn FnOnce(&Sessions) + Send>>>,
 }
@@ -143,43 +174,52 @@ fn settle(map: &Map, session: &str, staging: Option<Box<Staging>>) {
     };
 }
 
-/// The staging root `dir`, opened without following a link at it, and its identity.
+/// The staging root `dir` (opened without following a link at it, checked owner-only) and its
+/// identity.
 fn root_of(dir: &Path, session: &str) -> Result<(File, FolderId), Error> {
     let root = os::open_root(dir).map_err(|e| open_error(e, dir, session, true))?;
     let id = folder_id(&root).map_err(|e| io_error("inspect", &e))?;
     Ok((root, id))
 }
 
+/// Takes `session` for a call (`Busy`) after `check` passed on what is there; returns what was.
+fn hold(
+    map: &Map,
+    session: &str,
+    check: impl FnOnce(Option<&State>) -> Result<(), Error>,
+) -> Result<Option<State>, Error> {
+    let mut map = lock(map);
+    let state = map.get(session);
+    if matches!(state, Some(State::Busy)) {
+        return Err(busy(session));
+    }
+    check(state)?;
+    Ok(map.insert(session.to_string(), State::Busy))
+}
+
 impl Staging {
     fn new(file: File, root: FolderId, bytes: u64, committed: u64, hasher: blake3::Hasher) -> Self {
         Staging {
-            file: Some(file),
+            file,
             root,
             bytes,
             committed,
             hasher,
-            dirty: false,
+            poisoned: false,
             #[cfg(test)]
             hooks: StagingHooks::default(),
         }
     }
 
-    /// The open staging file (`NotFound` once a failed discard closed it).
-    fn handle(&self) -> io::Result<&File> {
-        self.file
-            .as_ref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the staging file is closed"))
-    }
-
-    /// Cuts the file back to `committed`; a failure leaves it dirty.
+    /// Cuts the file back to `committed`; a failure poisons the session.
     fn truncate(&mut self) -> io::Result<()> {
         #[cfg(test)]
         if std::mem::take(&mut self.hooks.fail_truncate) {
-            self.dirty = true;
+            self.poisoned = true;
             return Err(io::Error::other("injected truncate failure"));
         }
-        let cut = self.handle().and_then(|f| f.set_len(self.committed));
-        self.dirty = cut.is_err();
+        let cut = self.file.set_len(self.committed);
+        self.poisoned |= cut.is_err();
         cut
     }
 
@@ -188,10 +228,10 @@ impl Staging {
         if let Some(limit) = self.hooks.fail_after.filter(|&n| at + buf.len() as u64 > n) {
             self.hooks.fail_after = None;
             let keep = usize::try_from(limit.saturating_sub(at)).unwrap_or(usize::MAX);
-            os::write_all_at(self.handle()?, &buf[..keep.min(buf.len())], at)?;
+            os::write_all_at(&self.file, &buf[..keep.min(buf.len())], at)?;
             return Err(io::Error::other("injected write failure"));
         }
-        os::write_all_at(self.handle()?, buf, at)
+        os::write_all_at(&self.file, buf, at)
     }
 }
 
@@ -201,15 +241,13 @@ impl Sessions {
         check_id(session)?;
         check_bytes(bytes)?;
         let (root, id) = root_of(dir, session)?;
-        {
-            let mut map = lock(&self.map);
-            match map.get(session) {
-                Some(State::Busy) => return Err(busy(session)),
-                Some(State::Idle(st)) if st.root != id => return Err(other_root(dir)),
-                Some(State::Idle(_)) => return Err(exists(dir, session)),
-                None => map.insert(session.to_string(), State::Busy),
-            };
-        }
+        hold(&self.map, session, |state| {
+            match state.and_then(State::root) {
+                Some(r) if r != id => Err(other_root(dir)),
+                Some(_) => Err(exists(dir, session)),
+                None => Ok(()),
+            }
+        })?;
         match os::create(&root, session) {
             Ok(file) => {
                 let st = Staging::new(file, id, bytes, 0, blake3::Hasher::new());
@@ -225,9 +263,9 @@ impl Sessions {
 
     /// The session's one chunk `[offset, offset + len)` with the hash `chunk_hash`
     /// (`blake3:<hex>`): `INGEST_NOT_FOUND` for a session not open here, `INGEST_BUSY` while
-    /// another call has it, `INGEST_OFFSET {expected}` off the committed offset, `INVALID_REQUEST`
-    /// for an empty chunk, one past the declared size or a first chunk shorter than the sniff's
-    /// head (`firstChunkShort`), `IO_ERROR {op: truncate}` when a dirty tail cannot be cut.
+    /// another call has it, `IO_ERROR {reason: poisoned}` for a poisoned one, `INGEST_OFFSET
+    /// {expected}` off the committed offset, `INVALID_REQUEST` for an empty chunk, one past the
+    /// declared size or a first chunk shorter than the sniff's head (`firstChunkShort`).
     pub fn write(
         &self,
         session: &str,
@@ -236,9 +274,12 @@ impl Sessions {
         chunk_hash: &str,
     ) -> Result<Chunk, Error> {
         let expected = parse_hash(chunk_hash)?;
-        let mut staging = {
+        let staging = {
             let mut map = lock(&self.map);
             let state = map.get_mut(session).ok_or_else(|| not_found(session))?;
+            if state.poisoned() {
+                return Err(poisoned(session));
+            }
             let State::Idle(st) = state else {
                 return Err(busy(session));
             };
@@ -262,12 +303,6 @@ impl Sessions {
             };
             st
         };
-        if staging.dirty
-            && let Err(e) = staging.truncate()
-        {
-            settle(&self.map, session, Some(staging));
-            return Err(truncate_error(&e, None));
-        }
         Ok(Chunk::new(
             self.map.clone(),
             session,
@@ -278,11 +313,12 @@ impl Sessions {
         ))
     }
 
-    /// Reopens the staging file of `session` (after a restart, or open here and idle) at the
-    /// committed `offset`: the hasher is rebuilt from `[0, offset)` and only then is anything past
-    /// it cut. `INGEST_OFFSET {expected}` when less than `offset` is staged (for a session open
-    /// here, committed: a dirty one's tail is not), `INGEST_NOT_FOUND` when nothing is; a refusal
-    /// or failure before the cut changes nothing.
+    /// Sets `session` (open here and idle, or reopened after a restart, checked as above) at the
+    /// committed `offset`: the file is cut to `offset`, synced and `[0, offset)` rehashed from it,
+    /// and only then do the offset and hasher change, together. `INGEST_OFFSET {expected}` when
+    /// less than `offset` is staged (nothing changed), `INGEST_NOT_FOUND` when nothing is; a
+    /// failed cut, sync or rehash poisons the session (`IO_ERROR`); a poisoned session's resume
+    /// is refused (`IO_ERROR {reason: poisoned}`).
     pub fn resume(&self, dir: &Path, session: &str, bytes: u64, offset: u64) -> Result<u64, Error> {
         check_id(session)?;
         check_bytes(bytes)?;
@@ -293,143 +329,124 @@ impl Sessions {
             ));
         }
         let (root, id) = root_of(dir, session)?;
-        let held = {
-            let mut map = lock(&self.map);
-            match map.get(session) {
-                Some(State::Busy) => return Err(busy(session)),
-                Some(State::Idle(st)) if st.root != id => return Err(other_root(dir)),
-                _ => {}
-            }
-            match map.insert(session.to_string(), State::Busy) {
-                Some(State::Idle(st)) => Some(st),
-                _ => None,
-            }
+        let held = hold(&self.map, session, |state| match state {
+            Some(s) if s.root() != Some(id) => Err(other_root(dir)),
+            Some(s) if s.poisoned() => Err(poisoned(session)),
+            _ => Ok(()),
+        })?;
+        let (mut st, live) = match held {
+            Some(State::Idle(st)) => (st, true),
+            _ => match os::reopen(&root, session) {
+                Ok(file) => (
+                    Box::new(Staging::new(file, id, bytes, 0, blake3::Hasher::new())),
+                    false,
+                ),
+                Err(e) => {
+                    settle(&self.map, session, None);
+                    return Err(open_error(e, dir, session, false));
+                }
+            },
         };
-        // A session open here knows what it committed; past it (bytes a failed cut back left)
-        // nothing was verified.
-        if let Some(committed) = held.as_ref().map(|st| st.committed).filter(|&c| offset > c) {
-            settle(&self.map, session, held);
-            return Err(offset_error(committed));
-        }
-        // A failure from here on never drops or downgrades a live record: it goes back idle,
-        // its committed offset unchanged (dirty when the file may have changed).
-        let restore = |held: Option<Box<Staging>>, changed: bool| {
-            settle(
-                &self.map,
-                session,
-                held.map(|mut st| {
-                    st.dirty |= changed;
-                    st
-                }),
-            );
-        };
-        let mut held = held;
-        let reopened = match held.as_mut().and_then(|st| st.file.take()) {
-            Some(f) => Ok(f),
-            None => os::reopen(&root, session),
-        };
-        let file = match reopened {
-            Ok(f) => f,
+        let staged = match st.file.metadata() {
+            Ok(m) => m.len(),
             Err(e) => {
-                restore(held, false);
-                return Err(open_error(e, dir, session, false));
+                st.poisoned = true;
+                settle(&self.map, session, Some(st));
+                return Err(io_error("inspect", &e));
             }
         };
-        #[cfg(test)]
-        let fail_cut = held
-            .as_mut()
-            .is_some_and(|st| std::mem::take(&mut st.hooks.fail_truncate));
-        #[cfg(not(test))]
-        let fail_cut = false;
-        match self.rebuild(&file, offset, fail_cut) {
+        if staged < offset {
+            settle(&self.map, session, live.then_some(st));
+            return Err(offset_error(staged));
+        }
+        match self.recut(&mut st, staged, offset) {
             Ok(hasher) => {
-                let st = Staging::new(file, id, bytes, offset, hasher);
-                settle(&self.map, session, Some(Box::new(st)));
+                st.committed = offset;
+                st.hasher = hasher;
+                st.bytes = bytes;
+                settle(&self.map, session, Some(st));
                 Ok(offset)
             }
-            Err((e, changed)) => {
-                if let Some(st) = held.as_mut() {
-                    st.file = Some(file);
-                }
-                restore(held, changed);
-                Err(*e)
+            Err(e) => {
+                st.poisoned = true;
+                settle(&self.map, session, Some(st));
+                Err(e)
             }
         }
     }
 
-    /// The BLAKE3 of `[0, offset)` of `file`, read and hashed before anything past `offset` is
-    /// cut; the error says whether the file changed.
-    fn rebuild(
-        &self,
-        file: &File,
-        offset: u64,
-        fail_cut: bool,
-    ) -> Result<blake3::Hasher, (Box<Error>, bool)> {
-        let staged = file
-            .metadata()
-            .map_err(|e| (Box::new(io_error("inspect", &e)), false))?
-            .len();
-        if staged < offset {
-            return Err((Box::new(offset_error(staged)), false));
+    /// Cuts `st`'s file from `staged` bytes to `offset`, syncs the cut, and hashes `[0, offset)`
+    /// from the file.
+    fn recut(&self, st: &mut Staging, staged: u64, offset: u64) -> Result<blake3::Hasher, Error> {
+        #[cfg(test)]
+        let (fail_cut, fail_sync, fail_read) = {
+            use std::sync::atomic::Ordering::SeqCst;
+            let take = |b: &std::sync::atomic::AtomicBool| b.swap(false, SeqCst);
+            let cut = std::mem::take(&mut st.hooks.fail_truncate);
+            (
+                cut,
+                take(&self.hooks.fail_sync),
+                take(&self.hooks.fail_read),
+            )
+        };
+        #[cfg(not(test))]
+        let (fail_cut, fail_sync, fail_read) = (false, false, false);
+        let injected = |what: &str| io::Error::other(format!("injected {what} failure"));
+        if staged > offset {
+            let cut = if fail_cut {
+                Err(injected("truncate"))
+            } else {
+                st.file.set_len(offset)
+            };
+            cut.map_err(|e| truncate_error(&e, None))?;
+            let synced = if fail_sync {
+                Err(injected("sync"))
+            } else {
+                fin_store::fsio::sync_file(&st.file)
+            };
+            synced.map_err(|e| io_error("sync", &e))?;
         }
         let mut hasher = blake3::Hasher::new();
         let mut buf = vec![0u8; READ_PIECE];
         let mut at = 0u64;
         while at < offset {
             let n = usize::try_from(offset - at).map_or(READ_PIECE, |left| left.min(READ_PIECE));
-            #[cfg(test)]
-            if self
-                .hooks
-                .fail_read
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
-                let e = io::Error::other("injected read failure");
-                return Err((Box::new(io_error("read", &e)), false));
-            }
-            os::read_exact_at(file, &mut buf[..n], at)
-                .map_err(|e| (Box::new(io_error("read", &e)), false))?;
+            let read = if fail_read && at == 0 {
+                Err(injected("read"))
+            } else {
+                os::read_exact_at(&st.file, &mut buf[..n], at)
+            };
+            read.map_err(|e| io_error("read", &e))?;
             hasher.update(&buf[..n]);
             at += n as u64;
-        }
-        if staged > offset {
-            if fail_cut {
-                let e = io::Error::other("injected truncate failure");
-                return Err((Box::new(truncate_error(&e, None)), true));
-            }
-            file.set_len(offset)
-                .map_err(|e| (Box::new(truncate_error(&e, None)), true))?;
-            fin_store::fsio::sync_file(file).map_err(|e| (Box::new(io_error("sync", &e)), true))?;
         }
         Ok(hasher)
     }
 
-    /// Ends `session` here and removes its staging folder (a link there is removed, never
-    /// followed; the folder and its `data` are checked as a resume checks them before anything
-    /// goes, `SERVER_DATA_UNSAFE` else); done already when nothing is there. The session is held until the folder is
-    /// gone, so nothing reopens it meanwhile: `INGEST_BUSY` while another call has it.
+    /// Ends `session` here and removes `data` and its folder by name, never following a link
+    /// (module docs); done already when nothing is there. The session is held through the
+    /// deletion; a failure leaves it poisoned and discard-pending, and a retry repeats the same
+    /// removals until the folder is gone. `INGEST_BUSY` while another call has it.
     pub fn discard(&self, dir: &Path, session: &str) -> Result<(), Error> {
         check_id(session)?;
         let (root, id) = match root_of(dir, session) {
             Err(e) if e.code == "INGEST_NOT_FOUND" => return Ok(()),
             r => r?,
         };
-        let held = {
-            let mut map = lock(&self.map);
-            match map.get(session) {
-                Some(State::Busy) => return Err(busy(session)),
-                Some(State::Idle(st)) if st.root != id => return Err(other_root(dir)),
-                _ => {}
+        let held = hold(&self.map, session, |state| {
+            match state.and_then(State::root) {
+                Some(r) if r != id => Err(other_root(dir)),
+                _ => Ok(()),
             }
-            match map.insert(session.to_string(), State::Busy) {
-                Some(State::Idle(st)) => Some(st),
-                _ => None,
-            }
+        })?;
+        let mut held = match held {
+            Some(State::Idle(st)) => Some(st),
+            _ => None,
         };
-        // The handle closes first (Windows deletes a file once its last handle is gone); the
-        // record stays until the folder is gone.
-        let mut held = held;
-        if let Some(st) = held.as_mut() {
-            st.file = None;
+        // Windows deletes a file once its last handle closes: the record's goes first there (a
+        // failed discard leaves the session poisoned, never resumable, so it needs none).
+        if cfg!(windows) {
+            held = None;
         }
         #[cfg(test)]
         if let Some(f) = self.hooks.before_remove.lock().unwrap().take() {
@@ -437,36 +454,36 @@ impl Sessions {
         }
         match os::remove(&root, session) {
             Ok(()) => {
+                drop(held);
                 settle(&self.map, session, None);
                 Ok(())
             }
-            // A failed discard keeps a live record, idle and dirty with its committed offset.
             Err(e) => {
-                settle(
-                    &self.map,
-                    session,
-                    held.map(|mut st| {
-                        st.dirty = true;
-                        st
-                    }),
-                );
+                let state = match held {
+                    Some(mut st) => {
+                        st.poisoned = true;
+                        State::Idle(st)
+                    }
+                    None => State::Pending(id),
+                };
+                lock(&self.map).insert(session.to_string(), state);
                 Err(open_error(e, dir, session, false))
             }
         }
     }
 
     /// The committed offset, declared size and BLAKE3 of what is committed of `session`;
-    /// `IO_ERROR {reason: dirty}` while a failed cut back left bytes past the offset.
+    /// `IO_ERROR {reason: poisoned}` once a file operation on it failed.
     #[allow(dead_code)] // `ingestFinish` (plan Task 3) and the native tests call it.
     pub fn digest(&self, session: &str) -> Result<Digest, Error> {
         match lock(&self.map).get(session) {
-            Some(State::Idle(st)) if st.dirty => Err(dirty()),
+            Some(s) if s.poisoned() => Err(poisoned(session)),
             Some(State::Idle(st)) => Ok(Digest {
                 offset: st.committed,
                 bytes: st.bytes,
                 hash: st.hasher.finalize(),
             }),
-            Some(State::Busy) => Err(busy(session)),
+            Some(_) => Err(busy(session)),
             None => Err(not_found(session)),
         }
     }
@@ -496,6 +513,13 @@ impl Sessions {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// The next sync of a resume's cut fails.
+    pub fn fail_next_sync_for_test(&self) {
+        self.hooks
+            .fail_sync
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// `f` runs in the next discard, between its hold of the session and the deletion.
     pub fn before_remove_for_test(&self, f: impl FnOnce(&Sessions) + Send + 'static) {
         *self.hooks.before_remove.lock().unwrap() = Some(Box::new(f));
@@ -503,19 +527,16 @@ impl Sessions {
 }
 
 /// The next session folder made fails before its `data` (process-wide: `ingest_staging_serial`).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[allow(dead_code)]
 pub fn fail_next_data_create_for_test() {
     os::FAIL_DATA_FOR_TEST.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// `f` runs once at `at` in the next create or discard (process-wide: `ingest_staging_serial`).
+/// `f` runs once in the next create whose umask left its folder unopenable, before its chmod
+/// (process-wide: `ingest_staging_serial`).
 #[cfg(all(test, unix))]
 #[allow(dead_code)]
-pub fn at_stage_for_test(at: Stage, f: impl FnOnce() + Send + 'static) {
-    *os::HOOK_FOR_TEST.lock().unwrap() = Some((at, Box::new(f)));
+pub fn before_folder_chmod_for_test(f: impl FnOnce() + Send + 'static) {
+    *os::BEFORE_CHMOD_FOR_TEST.lock().unwrap() = Some(Box::new(f));
 }
-
-#[cfg(all(test, unix))]
-#[allow(unused_imports)]
-pub use self::os::Stage;

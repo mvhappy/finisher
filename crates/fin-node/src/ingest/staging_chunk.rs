@@ -7,8 +7,9 @@
 //! re-read and no buffered copy). The chunk at offset 0 covers the sniff's head, which is gathered
 //! before anything is written and refused when `fin_probe::place::kind_of` does not take it
 //! (`ASSET_TYPE_UNSUPPORTED`). A refusal, an I/O failure, [`Chunk::abort`] or a dropped chunk cuts
-//! the file back to the committed offset and nothing advances; a cut back that fails is the
-//! call's error (`IO_ERROR {op: truncate, problem?}`) and leaves the session dirty.
+//! the file back to the committed offset and nothing advances. A failed write or sync, or a cut
+//! back that fails (then the call's error: `IO_ERROR {op: truncate, problem?}`), poisons the
+//! session; a refusal, abort or drop whose cut back succeeds does not.
 //!
 //! [`Sessions::write`]: super::Sessions::write
 
@@ -124,8 +125,8 @@ impl Chunk {
         let Some(mut staging) = self.staging.take() else {
             return Err(ended());
         };
-        let synced = staging.handle().and_then(fin_store::fsio::sync_file);
-        if let Err(e) = synced {
+        if let Err(e) = fin_store::fsio::sync_file(&staging.file) {
+            staging.poisoned = true;
             self.staging = Some(staging);
             return Err(self.fail(io_error("sync", &e)));
         }
@@ -137,7 +138,7 @@ impl Chunk {
     }
 
     /// Ends the chunk without committing it: the file is cut back to the committed offset
-    /// (`IO_ERROR {op: truncate}` when that fails; the session is then dirty).
+    /// (`IO_ERROR {op: truncate}` when that fails; the session is then poisoned).
     pub fn abort(mut self) -> Result<(), Error> {
         self.release().map_err(|e| truncate_error(&e, None))
     }
@@ -179,7 +180,10 @@ impl Chunk {
         };
         match st.write_at(buf, at) {
             Ok(()) => Ok(()),
-            Err(e) => Err(self.fail(io_error("write", &e))),
+            Err(e) => {
+                st.poisoned = true;
+                Err(self.fail(io_error("write", &e)))
+            }
         }
     }
 
@@ -222,7 +226,7 @@ impl std::fmt::Debug for Chunk {
 
 impl Drop for Chunk {
     fn drop(&mut self) {
-        // The failure stays on the session (dirty) for the next chunk or resume.
+        // A failed cut back poisons the session (its next call says so).
         let _ = self.release();
     }
 }

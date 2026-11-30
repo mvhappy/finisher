@@ -40,6 +40,11 @@ use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use super::DATA;
 use super::err::OpenErr;
 
+/// Test hook: the next session folder made fails before its `data` is created.
+#[cfg(test)]
+pub(super) static FAIL_DATA_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// A session folder's handle: listed, entered, inspected (its DACL too) and deletable.
 const DIR_ACCESS: u32 = FILE_LIST_DIRECTORY
     | FILE_TRAVERSE
@@ -175,7 +180,8 @@ fn delete_on_close(f: &File) -> io::Result<()> {
     }
 }
 
-/// The staging root `dir`, opened as itself: a reparse point there is refused.
+/// The staging root `dir`, opened as itself: a reparse point there is refused, and its owner and
+/// DACL (read from the handle) must be owner-only.
 pub(super) fn open_root(dir: &Path) -> Result<File, OpenErr> {
     let root = match OpenOptions::new()
         .read(true)
@@ -193,7 +199,11 @@ pub(super) fn open_root(dir: &Path) -> Result<File, OpenErr> {
     if i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
         return Err(OpenErr::Unsafe(vec!["notAFolder".into()]));
     }
-    Ok(root)
+    match private::check_handle(&root, dir, Kind::Folder) {
+        Ok(None) => Ok(root),
+        Ok(Some(u)) => Err(OpenErr::Unsafe(u.problems)),
+        Err(e) => Err(OpenErr::Io("inspect", e)),
+    }
 }
 
 /// What is at `session` in `root` when `FILE_CREATE` found a name there.
@@ -237,6 +247,13 @@ pub(super) fn create(root: &File, session: &str) -> Result<File, OpenErr> {
     let path = Path::new(session);
     let mut data = None;
     let made = validate(&folder, true, path).and_then(|()| {
+        #[cfg(test)]
+        if FAIL_DATA_FOR_TEST.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err(OpenErr::Io(
+                "create",
+                io::Error::other("injected create failure"),
+            ));
+        }
         let sd = OwnerOnly::new(Kind::File).map_err(|e| OpenErr::Io("create", e))?;
         let file = nt_at(
             &folder,

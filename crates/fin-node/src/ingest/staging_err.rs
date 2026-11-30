@@ -56,14 +56,16 @@ pub(super) fn truncate_error(e: &io::Error, first: Option<&Error>) -> Error {
     err
 }
 
-/// A session whose last cut back failed, until a chunk or resume cuts it.
-pub(super) fn dirty() -> Error {
+/// A session a failed file operation poisoned: it takes only a discard. `IO_ERROR` (no new
+/// code): it is the lasting consequence of an I/O failure, and a client already treats that as
+/// the server's, giving the session up.
+pub(super) fn poisoned(session: &str) -> Error {
     CoreError::new(
         "IO_ERROR",
-        "the upload's staging file holds bytes past its offset",
+        "a file operation on the upload's staging file failed; it takes only a discard",
     )
-    .with_details(json!({ "op": "truncate", "reason": "dirty" }))
-    .with_fix("send the next chunk or resume the session")
+    .with_details(json!({ "op": "session", "reason": "poisoned", "session": session }))
+    .with_fix("discard the session and upload the file again")
 }
 
 pub(super) fn other_root(dir: &Path) -> Error {

@@ -29,6 +29,17 @@ fn media(n: usize) -> Vec<u8> {
     v
 }
 
+/// A staging root: a temp folder made owner-only, as the root must be.
+fn root() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    tmp
+}
+
 fn hash_of(b: &[u8]) -> String {
     format!("blake3:{}", blake3::hash(b).to_hex())
 }
@@ -50,10 +61,25 @@ fn chunk(s: &Sessions, id: &str, bytes: &[u8], offset: usize, len: usize, piece:
 }
 
 fn setup(bytes: usize) -> (tempfile::TempDir, Sessions, Vec<u8>) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     let s = Sessions::default();
     s.open(tmp.path(), "s1", bytes as u64).unwrap();
     (tmp, s, media(bytes))
+}
+
+/// `s1` is poisoned: a write, a resume or a digest is `IO_ERROR {reason: poisoned}`, nothing
+/// changed; a discard is still taken.
+fn assert_poisoned(s: &Sessions, dir: &Path, offset: u64) {
+    let poisoned = |e: staging::Error| {
+        assert_eq!(
+            (e.code.as_str(), &e.details["reason"]),
+            ("IO_ERROR", &serde_json::json!("poisoned")),
+            "{e:?}"
+        );
+    };
+    poisoned(s.write("s1", offset, 10, &hash_of(b"x")).unwrap_err());
+    poisoned(s.resume(dir, "s1", 3000, offset).unwrap_err());
+    poisoned(s.digest("s1").unwrap_err());
 }
 
 #[test]
@@ -75,7 +101,7 @@ fn streamed_pieces_equal_one_buffer() {
     for piece in [1usize, 4093, staging::MAX_PIECE] {
         // 1-byte pieces of a 2 MiB chunk are slow; the head and an odd tail keep the point.
         let len = if piece == 1 { 4096 } else { n };
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = root();
         let s = Sessions::default();
         s.open(tmp.path(), "s1", len as u64).unwrap();
         assert_eq!(chunk(&s, "s1", &bytes, 0, len, piece), len as u64);
@@ -115,7 +141,7 @@ fn short_body_refused_truncated() {
 
 #[test]
 fn first_piece_unsupported_type_refused() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     let s = Sessions::default();
     s.open(tmp.path(), "s1", 4096).unwrap();
     let mut elf = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00".to_vec();
@@ -147,7 +173,7 @@ fn first_piece_unsupported_type_refused() {
 #[test]
 fn short_first_chunk_sniffed_at_end() {
     // A file shorter than the sniff's head is decided when its one chunk ends.
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     let s = Sessions::default();
     let bytes = media(40);
     s.open(tmp.path(), "s1", 40).unwrap();
@@ -226,14 +252,13 @@ fn partial_write_truncated_back() {
     let e = w.push(&bytes[1300..2000]).unwrap_err();
     assert_eq!(e.code, "IO_ERROR", "{e:?}");
     assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
-    // The failed chunk ended: its writer takes nothing more, and the session goes on.
+    // The failed chunk ended: its writer takes nothing more, and the failed write poisoned the
+    // session (re-review 4): only a discard is taken.
     assert!(w.push(&bytes[..1]).is_err());
     drop(w);
-    let d = s.digest("s1").unwrap();
-    assert_eq!((d.offset, d.hash), (1000, blake3::hash(&bytes[..1000])));
-    assert_eq!(chunk(&s, "s1", &bytes, 1000, 2000, 1000), 3000);
-    assert_eq!(fs::read(data(tmp.path(), "s1")).unwrap(), bytes);
-    // An abort truncates back too.
+    assert_poisoned(&s, tmp.path(), 1000);
+    s.discard(tmp.path(), "s1").unwrap();
+    // An abort truncates back too, and the session goes on.
     let (tmp, s, bytes) = setup(3000);
     let mut w = s.write("s1", 0, 1000, &hash_of(&bytes[..1000])).unwrap();
     w.push(&bytes[..900]).unwrap();
@@ -245,7 +270,7 @@ fn partial_write_truncated_back() {
 #[test]
 fn resume_rebuilds_hasher() {
     let bytes = media(5000);
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     {
         let s = Sessions::default();
         s.open(tmp.path(), "s1", 5000).unwrap();
@@ -270,7 +295,7 @@ fn resume_rebuilds_hasher() {
 #[test]
 fn resume_truncates_tail() {
     let bytes = media(5000);
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     {
         let s = Sessions::default();
         s.open(tmp.path(), "s1", 5000).unwrap();
@@ -301,11 +326,12 @@ fn resume_truncates_tail() {
 #[test]
 fn staging_dir_link_refused() {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     let victim = tmp.path().join("victim");
     fs::create_dir(&victim).unwrap();
     let dir = tmp.path().join("ingest");
     fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     std::os::unix::fs::symlink(&victim, dir.join("s1")).unwrap();
     let s = Sessions::default();
     let e = s.open(&dir, "s1", 10).unwrap_err();
@@ -348,24 +374,30 @@ fn staging_dir_link_refused() {
     assert_eq!(s.open(&dir, "s6", 0).unwrap_err().code, "INVALID_REQUEST");
 }
 
+/// The session folder and `data` are made owner-only, and the staging root must be: this user's,
+/// no group or other bit (re-review 4: other users are kept out at the root).
 #[cfg(unix)]
 #[test]
 fn staging_is_owner_only() {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     let s = Sessions::default();
     s.open(tmp.path(), "s1", 10).unwrap();
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&tmp.path().join("s1")), 0o700);
     assert_eq!(mode(&data(tmp.path(), "s1")), 0o600);
-    // A staging file someone else can read is refused on resume.
-    drop(s);
-    fs::set_permissions(data(tmp.path(), "s1"), fs::Permissions::from_mode(0o644)).unwrap();
+    // A staging root others can enter is refused for every call that opens it.
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let e = s.open(tmp.path(), "s2", 10).unwrap_err();
+    assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
+    assert_eq!(e.details["problems"], serde_json::json!(["mode 0755"]));
     let s = Sessions::default();
     assert_eq!(
         s.resume(tmp.path(), "s1", 10, 0).unwrap_err().code,
         "SERVER_DATA_UNSAFE"
     );
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    s.resume(tmp.path(), "s1", 10, 0).unwrap();
 }
 
 #[test]
@@ -417,7 +449,7 @@ fn concurrent_write_busy() {
 #[test]
 fn discard_holds_the_session_through_deletion() {
     for open_here in [true, false] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = root();
         let dir = tmp.path().to_path_buf();
         let bytes = media(3000);
         {
@@ -467,7 +499,7 @@ fn discard_holds_the_session_through_deletion() {
 /// Item 2: a live session belongs to the staging root it was opened under.
 #[test]
 fn session_bound_to_its_staging_root() {
-    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (root(), root());
     let s = Sessions::default();
     let bytes = media(3000);
     s.open(a.path(), "s1", 3000).unwrap();
@@ -496,7 +528,7 @@ fn session_bound_to_its_staging_root() {
 /// Item 2: ids are the server's canonical lower-case ones, the same name in the table and on disk.
 #[test]
 fn session_ids_are_lowercase_canonical() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     let s = Sessions::default();
     for bad in ["S1", "sA", "ABC"] {
         assert_eq!(
@@ -535,11 +567,12 @@ fn open_of_a_live_id() {
     drop(w);
 }
 
-/// Item 4: a resume reads and checks the staged prefix before it cuts anything.
+/// Re-review 4: a resume cuts, then rehashes `[0, offset)` from the file, and only then takes the
+/// new offset and hasher; a rehash that fails poisons the session (only a discard is taken).
 #[test]
-fn resume_reads_before_it_truncates() {
+fn failed_rehash_poisons() {
     let bytes = media(3000);
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     {
         let s = Sessions::default();
         s.open(tmp.path(), "s1", 3000).unwrap();
@@ -547,13 +580,12 @@ fn resume_reads_before_it_truncates() {
     }
     let s = Sessions::default();
     s.fail_next_read_for_test();
+    let e = s.resume(tmp.path(), "s1", 3000, 2000).unwrap_err();
     assert_eq!(
-        s.resume(tmp.path(), "s1", 3000, 2000).unwrap_err().code,
-        "IO_ERROR"
+        (e.code.as_str(), &e.details["op"]),
+        ("IO_ERROR", &"read".into())
     );
-    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 3000);
-    assert_eq!(s.resume(tmp.path(), "s1", 3000, 2000).unwrap(), 2000);
-    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 2000);
+    assert_poisoned(&s, tmp.path(), 2000);
 }
 
 /// Item 5: the chunk at offset 0 covers the sniff's head (512 bytes, or all of a smaller upload).
@@ -587,9 +619,11 @@ fn first_chunk_must_cover_the_sniff_head() {
 #[cfg(unix)]
 #[test]
 fn linked_staging_root_refused() {
-    let tmp = tempfile::tempdir().unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = root();
     let real = tmp.path().join("real");
     fs::create_dir(&real).unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
     std::os::unix::fs::symlink(&real, tmp.path().join("ingest")).unwrap();
     let s = Sessions::default();
     // A trailing `/` (or `/.`) would have the kernel follow the link before `O_NOFOLLOW` applies.
@@ -617,7 +651,7 @@ fn linked_staging_root_refused() {
 #[cfg(unix)]
 #[test]
 fn hard_linked_staging_refused() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = root();
     {
         let s = Sessions::default();
         s.open(tmp.path(), "s1", 10).unwrap();
@@ -630,34 +664,95 @@ fn hard_linked_staging_refused() {
     assert_eq!(e.details["problems"], serde_json::json!(["links 2"]));
 }
 
-/// Re-review item 4: a discard checks the session folder and its `data` as an open does before
-/// deleting anything: a second link or a folder at `data` is refused and nothing goes.
+/// A discard removes its own names only: a second link to `data` keeps its bytes (Unix unlinks
+/// the session's name; Windows refuses a staging file with two links).
 #[test]
-fn discard_refuses_a_tampered_staging_file() {
-    let tmp = tempfile::tempdir().unwrap();
+fn discard_keeps_a_second_link_to_data() {
+    let tmp = root();
     {
         let s = Sessions::default();
         s.open(tmp.path(), "s1", 10).unwrap();
-        s.open(tmp.path(), "s2", 10).unwrap();
     }
     let other = tmp.path().join("other");
     fs::hard_link(data(tmp.path(), "s1"), &other).unwrap();
-    fs::remove_file(data(tmp.path(), "s2")).unwrap();
-    fs::create_dir(data(tmp.path(), "s2")).unwrap();
-    let s = Sessions::default();
-    for id in ["s1", "s2"] {
-        let e = s.discard(tmp.path(), id).unwrap_err();
-        assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{id}: {e:?}");
+    let discarded = Sessions::default().discard(tmp.path(), "s1");
+    if cfg!(windows) {
+        assert_eq!(discarded.unwrap_err().code, "SERVER_DATA_UNSAFE");
+    } else {
+        discarded.unwrap();
+        assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
     }
-    assert!(data(tmp.path(), "s1").is_file() && other.is_file());
-    assert!(data(tmp.path(), "s2").is_dir());
+    assert!(other.is_file());
 }
 
-/// Item 7: a cut back that fails is reported, and the session says so until it recovers.
+/// Re-review 4, finding B: a discard that fails leaves the session discard-pending: poisoned, so
+/// a resume, a write or an open is refused; a retried discard repeats the deletion and succeeds
+/// once the folder is gone.
+#[test]
+fn failed_discard_leaves_session_discard_pending() {
+    let tmp = root();
+    {
+        let s = Sessions::default();
+        s.open(tmp.path(), "s1", 3000).unwrap();
+    }
+    fs::remove_file(data(tmp.path(), "s1")).unwrap();
+    fs::create_dir(data(tmp.path(), "s1")).unwrap();
+    let s = Sessions::default();
+    s.discard(tmp.path(), "s1").unwrap_err();
+    assert_poisoned(&s, tmp.path(), 0);
+    assert_eq!(
+        s.open(tmp.path(), "s1", 3000).unwrap_err().code,
+        "ALREADY_EXISTS"
+    );
+    fs::remove_dir(data(tmp.path(), "s1")).unwrap();
+    s.discard(tmp.path(), "s1").unwrap();
+    assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
+    assert_eq!(
+        s.resume(tmp.path(), "s1", 3000, 0).unwrap_err().code,
+        "INGEST_NOT_FOUND"
+    );
+}
+
+/// Re-review 4: a discard whose folder is not empty fails (`data` already gone) and the session
+/// stays discard-pending; the retry repeats the same two removals and succeeds once it can.
+#[test]
+fn discard_retry_after_a_folder_not_empty() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    let extra = tmp.path().join("s1").join("extra");
+    fs::write(&extra, b"x").unwrap();
+    s.discard(tmp.path(), "s1").unwrap_err();
+    assert!(!data(tmp.path(), "s1").exists());
+    assert_poisoned(&s, tmp.path(), 1000);
+    fs::remove_file(&extra).unwrap();
+    s.discard(tmp.path(), "s1").unwrap();
+    assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
+    // A discard of what is already gone succeeds.
+    s.discard(tmp.path(), "s1").unwrap();
+}
+
+/// Item 7, re-review 4: a cut back that fails is reported and poisons the session; so does a
+/// failed write whose cut back succeeds. A refusal whose cut back succeeds, a normal abort and a
+/// dropped chunk do not.
 #[test]
 fn rollback_failure_is_reported() {
     let (tmp, s, bytes) = setup(3000);
     chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    // A refused chunk and an abort, each cut back: the session goes on.
+    let mut w = s.write("s1", 1000, 1000, &hash_of(b"other")).unwrap();
+    w.push(&bytes[1000..2000]).unwrap();
+    assert_eq!(w.end().unwrap_err().code, "INGEST_CHUNK_HASH");
+    let mut w = s
+        .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
+        .unwrap();
+    w.push(&bytes[1000..1500]).unwrap();
+    w.abort().unwrap();
+    let mut w = s
+        .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
+        .unwrap();
+    w.push(&bytes[1000..1500]).unwrap();
+    drop(w);
+    assert_eq!(s.digest("s1").unwrap().offset, 1000);
     // A failing write whose cut back fails too.
     s.fail_writes_after_for_test("s1", 1500);
     s.fail_truncate_for_test("s1");
@@ -671,101 +766,52 @@ fn rollback_failure_is_reported() {
         "{e:?}"
     );
     drop(w);
-    let e = s.digest("s1").unwrap_err();
-    assert_eq!(
-        (e.code.as_str(), &e.details["reason"]),
-        ("IO_ERROR", &serde_json::json!("dirty"))
-    );
-    // The next chunk cuts the tail first and goes on.
-    assert_eq!(chunk(&s, "s1", &bytes, 1000, 1000, 1000), 2000);
-    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..2000]));
-    // An explicit abort whose cut back fails says so.
-    let mut w = s.write("s1", 2000, 1000, &hash_of(&bytes[2000..])).unwrap();
-    w.push(&bytes[2000..2500]).unwrap();
-    w.fail_truncate_for_test();
-    let e = w.abort().unwrap_err();
-    assert_eq!(e.details["op"], "truncate");
-    assert_eq!(s.resume(tmp.path(), "s1", 3000, 2000).unwrap(), 2000);
-    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 2000);
-    assert_eq!(s.digest("s1").unwrap().offset, 2000);
-}
-
-/// Re-review item 5: a live session left dirty by a failed cut back resumes only up to what it
-/// committed; the bytes past it were never verified.
-#[test]
-fn dirty_session_resumes_no_further_than_committed() {
-    let (tmp, s, bytes) = setup(3000);
-    chunk(&s, "s1", &bytes, 0, 1000, 1000);
-    s.fail_writes_after_for_test("s1", 1500);
-    s.fail_truncate_for_test("s1");
-    let mut w = s
-        .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
-        .unwrap();
-    w.push(&bytes[1000..2000]).unwrap_err();
-    drop(w);
-    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1500);
-    let e = s.resume(tmp.path(), "s1", 3000, 1500).unwrap_err();
-    assert_eq!(e.code, "INGEST_OFFSET", "{e:?}");
-    assert_eq!(e.details["expected"], 1000);
-    assert_eq!(s.digest("s1").unwrap_err().details["reason"], "dirty");
-    assert_eq!(s.resume(tmp.path(), "s1", 3000, 1000).unwrap(), 1000);
-    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
-    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..1000]));
-}
-
-/// Re-review 3, item 1: a resume whose cut back fails keeps the live record: still dirty, its
-/// committed offset unchanged, so the unverified tail is never adopted later.
-#[test]
-fn failed_resume_keeps_the_live_record() {
-    let (tmp, s, bytes) = setup(3000);
-    chunk(&s, "s1", &bytes, 0, 1000, 1000);
-    s.fail_writes_after_for_test("s1", 1500);
-    s.fail_truncate_for_test("s1");
-    let mut w = s
-        .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
-        .unwrap();
-    w.push(&bytes[1000..2000]).unwrap_err();
-    drop(w);
-    s.fail_truncate_for_test("s1");
-    let e = s.resume(tmp.path(), "s1", 3000, 1000).unwrap_err();
-    assert_eq!(e.details["op"], "truncate", "{e:?}");
-    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1500);
-    assert_eq!(s.digest("s1").unwrap_err().details["reason"], "dirty");
-    let e = s.resume(tmp.path(), "s1", 3000, 1500).unwrap_err();
-    assert_eq!(
-        (e.code.as_str(), &e.details["expected"]),
-        ("INGEST_OFFSET", &1000.into())
-    );
-    assert_eq!(s.resume(tmp.path(), "s1", 3000, 1000).unwrap(), 1000);
-    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
-    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..1000]));
-}
-
-/// Re-review 3, item 1: a discard that fails keeps the live record, idle and dirty with its
-/// committed offset, until a resume recovers it.
-#[test]
-fn failed_discard_keeps_the_live_record() {
-    let (tmp, s, bytes) = setup(3000);
-    chunk(&s, "s1", &bytes, 0, 1000, 1000);
-    let other = tmp.path().join("other");
-    let (from, to) = (data(tmp.path(), "s1"), other.clone());
-    // A second link makes the discard's check refuse.
-    s.before_remove_for_test(move |_| fs::hard_link(&from, &to).unwrap());
-    let e = s.discard(tmp.path(), "s1").unwrap_err();
-    assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
-    assert_eq!(s.digest("s1").unwrap_err().details["reason"], "dirty");
-    let e = s.open(tmp.path(), "s1", 3000).unwrap_err();
-    assert_eq!(e.code, "ALREADY_EXISTS", "{e:?}");
-    let e = s.resume(tmp.path(), "s1", 3000, 2000).unwrap_err();
-    assert_eq!(
-        (e.code.as_str(), &e.details["expected"]),
-        ("INGEST_OFFSET", &1000.into())
-    );
-    fs::remove_file(&other).unwrap();
-    assert_eq!(s.resume(tmp.path(), "s1", 3000, 1000).unwrap(), 1000);
-    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..1000]));
+    assert_poisoned(&s, tmp.path(), 1000);
     s.discard(tmp.path(), "s1").unwrap();
-    assert!(!tmp.path().join("s1").exists());
+    // A failing write whose cut back succeeds poisons too; so does an abort whose cut fails.
+    for abort in [false, true] {
+        s.open(tmp.path(), "s1", 3000).unwrap();
+        chunk(&s, "s1", &bytes, 0, 1000, 1000);
+        if !abort {
+            s.fail_writes_after_for_test("s1", 1500);
+        }
+        let mut w = s
+            .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
+            .unwrap();
+        if abort {
+            w.push(&bytes[1000..1500]).unwrap();
+            w.fail_truncate_for_test();
+            assert_eq!(w.abort().unwrap_err().details["op"], "truncate");
+        } else {
+            let e = w.push(&bytes[1000..2000]).unwrap_err();
+            assert_eq!(e.details["op"], "write", "{e:?}");
+            assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
+        }
+        assert_poisoned(&s, tmp.path(), 1000);
+        s.discard(tmp.path(), "s1").unwrap();
+    }
+}
+
+/// Re-review 4, finding A: a resume whose cut succeeded but whose sync failed poisons the
+/// session: the live record is never restored over the cut file, so no later write lands.
+#[test]
+fn failed_resume_after_truncate_poisons() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 1024, 1024);
+    s.fail_next_sync_for_test();
+    let e = s.resume(tmp.path(), "s1", 3000, 512).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), &e.details["op"]),
+        ("IO_ERROR", &"sync".into())
+    );
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 512);
+    for offset in [512, 1024] {
+        let e = s.write("s1", offset, 10, &hash_of(b"x")).unwrap_err();
+        assert_eq!(e.details["reason"], "poisoned", "{offset}: {e:?}");
+    }
+    assert_poisoned(&s, tmp.path(), 512);
+    s.discard(tmp.path(), "s1").unwrap();
+    assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
 }
 
 /// Item 8: a piece is at most 1 MiB.

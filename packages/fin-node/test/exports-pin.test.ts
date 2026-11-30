@@ -9,7 +9,6 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
 import * as finNode from "../index.js";
-import * as ingestHooks from "../ingest-test-hooks.js";
 
 /** `Object.keys(await import("../index.js")).sort()`. */
 const EXPORT_NAMES = [
@@ -160,22 +159,15 @@ test("export_names_pin", async () => {
 });
 
 /**
- * The test-only subpath `@finisher/fin-node/ingest-test-hooks` (a `test-hooks` build's ingest hooks):
- * none of its names is in the root, and the package maps the subpath to it.
+ * Test hooks ship in no release: the package exports only its root, and the ingest hooks' wrapper
+ * lives under `test/` (`ingest-hooks.ts`), outside `files`.
  */
-const TEST_HOOK_NAMES = ["ingestPushGateForTest"] as const;
-
-test("ingest_test_hooks_pin", async () => {
-  expect(Object.keys(await import("../ingest-test-hooks.js")).sort()).toEqual([...TEST_HOOK_NAMES]);
+test("test_hooks_not_shipped", () => {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  expect(pkg.exports["./ingest-test-hooks"]).toEqual({ types: "./ingest-test-hooks.d.ts", default: "./ingest-test-hooks.js" });
+  expect(Object.keys(pkg.exports)).toEqual(["."]);
+  expect(pkg.files.some((f: string) => f.startsWith("test"))).toBe(false);
+  expect(EXPORT_NAMES).not.toContain("ingestPushGateForTest");
 });
-
-type HookDeclared = keyof typeof ingestHooks;
-const noExtraHook: [Exclude<HookDeclared, (typeof TEST_HOOK_NAMES)[number]>] extends [never] ? true : never = true;
-const noMissingHook: [Exclude<(typeof TEST_HOOK_NAMES)[number], HookDeclared>] extends [never] ? true : never = true;
-void noExtraHook;
-void noMissingHook;
 
 // The type pin: checked at compile time. `Extra` and `Missing` name the difference in the error.
 type Declared = keyof typeof finNode;

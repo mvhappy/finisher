@@ -14,19 +14,20 @@ export interface IngestChunk {
    * (all of a shorter chunk) are sniffed before anything is written. Rejects, ending the chunk
    * with the file cut back to the committed offset: `INVALID_REQUEST` (more bytes than
    * declared), `ASSET_TYPE_UNSUPPORTED {detected?}` (a type the probe does not add),
-   * `IO_ERROR {op, reason}` (`{op: truncate, problem}` when the cut back failed too: the session
-   * is then dirty until its next chunk or resume cuts it).
+   * `IO_ERROR {op, reason}` (a failed write, which poisons the session; `{op: truncate,
+   * problem}` when the cut back failed too, which also poisons it).
    */
   push(piece: Buffer): Promise<void>;
   /**
    * Ends the chunk: exactly its declared length came and hashes to its chunk hash; the file is
    * synced and the new committed offset is returned. Rejects, with the file cut back and nothing
-   * advanced: `INVALID_REQUEST` (a short body), `INGEST_CHUNK_HASH {offset}`, `IO_ERROR`.
+   * advanced: `INVALID_REQUEST` (a short body), `INGEST_CHUNK_HASH {offset}`, `IO_ERROR` (a failed
+   * sync or cut back, which poisons the session).
    */
   end(): Promise<number>;
   /**
    * Ends the chunk without committing it: the file is cut back to the committed offset. Rejects
-   * `IO_ERROR {op: truncate}` when that fails (the session is then dirty). A chunk the JS side
+   * `IO_ERROR {op: truncate}` when that fails (the session is then poisoned). A chunk the JS side
    * drops unended is cut back off the JS thread, on one cleanup worker.
    */
   abort(): Promise<void>;
@@ -35,13 +36,14 @@ export interface IngestChunk {
 /**
  * Creates `<dir>/<sessionId>/data` for an upload of `bytes` (1 to 2^53) bytes: the folder
  * exclusively and the file exclusively in it, neither through a link, owner-only (0700 and 0600;
- * a protected owner-only DACL on Windows), whatever the umask; `dir` itself must not be a link
- * (trailing separators are dropped first; a `dir` ending in `.` or `..` is refused).
+ * a protected owner-only DACL on Windows), whatever the umask. `dir` must not be a link (trailing
+ * separators are dropped first; a `dir` ending in `.` or `..` is refused) and must be this user's
+ * and owner-only (no group or other bit; an owner-only DACL on Windows).
  * `sessionId` is 1 to 64 of `[a-z0-9_-]` (the server's canonical ids). Rejects `INVALID_REQUEST`
  * (`{reason: otherStagingRoot}`: the id is open here under another `dir`), `ALREADY_EXISTS
  * {path}` (a session folder already there, or the id open here and idle), `INGEST_BUSY` (a call
- * on the id is running), `SERVER_DATA_UNSAFE {path, problems}` (a link, a non-folder, another
- * owner, a second link), `IO_ERROR`. A session folder whose file could not be made is removed.
+ * on the id is running), `SERVER_DATA_UNSAFE {path, problems}` (a link, a non-folder, a root
+ * others can enter), `IO_ERROR`. A failed open removes what it made.
  */
 export declare function ingestOpen(dir: string, sessionId: string, bytes: number): Promise<void>;
 
@@ -51,28 +53,30 @@ export declare function ingestOpen(dir: string, sessionId: string, bytes: number
  * `ingestResume` after a restart), `INGEST_BUSY {session}` (a chunk or call has it),
  * `INGEST_OFFSET {expected}` (not the committed offset), `INVALID_REQUEST` (a bad hash, an empty
  * chunk, one past the declared size, or a first chunk shorter than min(512, bytes):
- * `{reason: firstChunkShort}`), `IO_ERROR {op: truncate}` (a dirty tail that cannot be cut).
+ * `{reason: firstChunkShort}`), `IO_ERROR {reason: poisoned}` (a file operation on the session
+ * failed: it takes only `ingestDiscard`).
  */
 export declare function ingestWrite(sessionId: string, offset: number, len: number, chunkHash: string): Promise<IngestChunk>;
 
 /**
- * Reopens the staging file of `sessionId` (checked as `ingestOpen` makes it) at the committed
- * `offset`: the whole-file hash is rebuilt from `[0, offset)`, read before anything staged past
- * it is cut; resolves to `offset`. A session open here must be under the same `dir`, and resumes
- * no further than it committed (bytes a failed cut back left are never adopted). Rejects
- * `INGEST_OFFSET {expected}` (less is staged or committed; nothing changed),
- * `INGEST_NOT_FOUND {session}` (nothing staged), `INGEST_BUSY`, `SERVER_DATA_UNSAFE`,
- * `INVALID_REQUEST` (`offset` past `bytes`), `IO_ERROR`.
+ * Sets `sessionId` at the committed `offset` (after a restart the staging file is reopened
+ * first: no-follow, a regular file with one link): what lies past `offset` is cut and synced,
+ * `[0, offset)` is rehashed from the file, and only then do the offset and hash change; resolves
+ * to `offset`. A session open here must be under the same `dir`. Rejects `INGEST_OFFSET
+ * {expected}` (less is staged; nothing changed), `INGEST_NOT_FOUND {session}` (nothing staged),
+ * `INGEST_BUSY`, `SERVER_DATA_UNSAFE`, `INVALID_REQUEST` (`offset` past `bytes`), `IO_ERROR` (a
+ * failed cut, sync or rehash, which poisons the session; `{reason: poisoned}` for a poisoned one).
  */
 export declare function ingestResume(dir: string, sessionId: string, bytes: number, offset: number): Promise<number>;
 
 /**
- * Ends `sessionId` in this process and removes its staging folder (a link there is removed,
- * never followed); resolves when nothing is there. The session is held until the folder is gone,
- * so no resume reopens it meanwhile. The folder and its `data` are checked as `ingestResume`
- * checks them before anything is deleted. Rejects `INGEST_BUSY` while another call has it,
- * `INVALID_REQUEST {reason: otherStagingRoot}` for a session open here under another `dir`,
- * `SERVER_DATA_UNSAFE {path, problems}` (a second link or a folder at `data`, another owner, an
- * open mode or DACL: nothing is deleted), `IO_ERROR`.
+ * Ends `sessionId` in this process and removes `data` and its folder by name, never following a
+ * link (a link at the session's name is removed itself); gone already counts as done, so it
+ * resolves when nothing is there. The session is held until the folder is gone, so no resume
+ * reopens it meanwhile. Takes a poisoned session too. A failure (`IO_ERROR`, e.g. a folder not
+ * empty; on Windows also `SERVER_DATA_UNSAFE` for a `data` that is not one plain file) leaves the
+ * session poisoned and discard-pending; a retry repeats the removals. Rejects `INGEST_BUSY` while
+ * another call has it, `INVALID_REQUEST {reason: otherStagingRoot}` for a session open here under
+ * another `dir`.
  */
 export declare function ingestDiscard(dir: string, sessionId: string): Promise<void>;
