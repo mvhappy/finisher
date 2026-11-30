@@ -164,7 +164,7 @@ impl EncoderConfig {
     /// false `ENCODER_HUNG` restarts the whole render). A test fixture's encoder has
     /// [`FIXTURE_HANG_DEADLINE`].
     pub fn hang_deadline(&self) -> Duration {
-        if self.purpose == EncodePurpose::TestFixture {
+        if self.purpose.test_fixture() {
             return FIXTURE_HANG_DEADLINE;
         }
         let (num, den) = (self.rate.num().max(1) as f64, self.rate.den().max(1) as f64);

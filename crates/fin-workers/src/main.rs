@@ -44,6 +44,32 @@ fn usage(msg: &str) -> ! {
     std::process::exit(USAGE)
 }
 
+/// The QoS class's deadline scale, times [`test_hang_scale`].
+fn hang_scale() -> u32 {
+    fin_jobs::qos::current_deadline_scale().saturating_mul(test_hang_scale())
+}
+
+/// #982: `FIN_TEST_HANG_SCALE=<n>` (at least 1) multiplies `ENCODER_HUNG`'s deadline, so a
+/// test's worker on a loaded host is not cut by the product's wall-clock watchdog (Decision 20).
+/// Read only in a `test-hooks` build: a release worker keeps the product's deadline.
+#[cfg(feature = "test-hooks")]
+fn test_hang_scale() -> u32 {
+    static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| match std::env::var("FIN_TEST_HANG_SCALE") {
+        Err(_) => 1,
+        Ok(v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n >= 1)
+            .unwrap_or_else(|| panic!("FIN_TEST_HANG_SCALE={v:?}: a whole number, at least 1")),
+    })
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn test_hang_scale() -> u32 {
+    1
+}
+
 fn main() {
     // The spawn broker (Windows) never runs; should something resume it, it does nothing.
     if std::env::args_os()
@@ -53,8 +79,9 @@ fn main() {
         std::process::exit(0);
     }
     fin_jobs::sandbox::register(fin_sandbox::self_apply);
-    // `ENCODER_HUNG`'s deadline scales with this process's QoS class (spec 5 §6.2, #84).
-    fin_codecs::set_hang_scale_source(fin_jobs::qos::current_deadline_scale);
+    // `ENCODER_HUNG`'s deadline scales with this process's QoS class (spec 5 §6.2, #84), and in
+    // a test build with `FIN_TEST_HANG_SCALE` (#982).
+    fin_codecs::set_hang_scale_source(hang_scale);
     #[cfg(feature = "test-hooks")]
     test_family::capture_start();
     let args: Vec<String> = std::env::args().skip(1).collect();

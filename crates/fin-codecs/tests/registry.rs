@@ -544,3 +544,23 @@ fn a_slow_fixture_encoder_is_not_hung() {
     assert!(s.fell_back().is_empty());
     assert_eq!(c.hang_deadline(), fin_codecs::FIXTURE_HANG_DEADLINE);
 }
+
+/// #982: the product's watchdog still fires at its own limit. A proxy encoder that hangs, in a
+/// process with no scale registered (as a release worker without a test variable), is
+/// `ENCODER_HUNG`, and not before `EncoderConfig::hang_deadline` (2 s at 1000 fps).
+#[test]
+fn the_watchdog_fires_at_the_unscaled_proxy_deadline() {
+    assert_eq!(fin_codecs::hang_scale(), 1);
+    let mut c = cfg(H264, EncodePurpose::Proxy);
+    c.rate = fin_core::Rational::from_int(1000);
+    let deadline = c.hang_deadline();
+    assert_eq!(deadline, Duration::from_secs(2));
+    let hangs = FakeEncoderBackend::new("mf-ms", false, &[H264])
+        .behaving(EncodeBehaviour::HangAfter(1))
+        .arc();
+    let mut s = open_encoder(&c, &probe(vec![], vec![hangs])).unwrap();
+    let t = Instant::now();
+    let e = run(&mut s, 4).unwrap_err();
+    assert_eq!(e.code, "ENCODER_HUNG");
+    assert!(t.elapsed() >= deadline, "{:?}", t.elapsed());
+}
