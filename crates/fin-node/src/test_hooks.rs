@@ -65,7 +65,10 @@ impl Hooks {
             if left.is_zero() {
                 break;
             }
-            s = cv.wait_timeout(s, left).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            s = cv
+                .wait_timeout(s, left)
+                .map(|(g, _)| g)
+                .unwrap_or_else(|e| e.into_inner().0);
         }
         *s = 0;
     }
