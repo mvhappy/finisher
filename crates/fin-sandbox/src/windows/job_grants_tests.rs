@@ -86,6 +86,7 @@ fn a_cold_job_directory_is_granted_traverse_alone_and_not_inherited() {
     let i = WorkerInput {
         tmp: job.join("tmp"),
         caches: vec![],
+        gpu_caches: vec![],
         devices: vec![],
         server_data: r.join("data"),
         scope: WorkerScope::Cold {
