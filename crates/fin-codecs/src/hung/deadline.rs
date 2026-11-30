@@ -1,5 +1,5 @@
 //! Which sessions `ENCODER_HUNG`'s clock watches (#1016). Not a test fixture that only
-//! software encoders can make ([`EncodePurpose::TestFixture`] with no hardware candidate): the
+//! software encoders can make (`EncodePurpose::TestFixture` with no hardware candidate): the
 //! watchdog is there for encoders whose driver or service can stop answering, and on a software
 //! encoder a call past the deadline only means the host starved it (a cold start after a
 //! rebuild, a loaded test run). Such a session waits on its encoder's calls ([`UNWATCHED`]);
@@ -11,8 +11,6 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
-
-use fin_media::backend::EncodePurpose;
 
 use crate::config::EncoderConfig;
 use crate::registry::EncoderBackend;
@@ -26,7 +24,7 @@ pub(crate) fn session_deadline(
     cfg: &EncoderConfig,
     candidates: &VecDeque<Arc<dyn EncoderBackend>>,
 ) -> Duration {
-    if cfg.purpose == EncodePurpose::TestFixture && candidates.iter().all(|c| !c.hw()) {
+    if cfg.purpose.test_fixture() && candidates.iter().all(|c| !c.hw()) {
         UNWATCHED
     } else {
         cfg.hang_deadline()
