@@ -87,15 +87,27 @@ fn ensure(path: &Path, sid: &Sid, mask: u32, deny: bool, inheritance: u32) -> io
     Ok(())
 }
 
-/// Covers the set in `server_data` (module docs); idempotent, run at every start. A folder of
-/// the set that does not exist yet is made (inheriting server data's owner-only DACL), so it is
-/// covered before anything is written there.
+/// The folders of the set a journal makes when it first writes (`events/`, `agent-traces/`):
+/// never made here, since recording off leaves no `events/` (#228), and an entry there that is
+/// not a folder is the journal's to report (`JOURNAL_UNWRITABLE`), not a failed start.
+const MADE_BY_A_JOURNAL: [&str; 2] = ["events", "agent-traces"];
+
+/// Covers the set in `server_data` (module docs); idempotent, run at every start. `auth/` and
+/// `secrets/`, made before this runs, are made if missing (inheriting server data's owner-only
+/// DACL), so they are covered before anything is written there. A journal's folder is covered
+/// when it is a folder; one it makes later in this run is covered from the next start.
 pub fn protect_server_data(server_data: &Path) -> io::Result<()> {
     let marker = Sid::parse(&marker_sid())?;
     let owner = Sid::parse(OWNER_RIGHTS)?;
     for f in FOLDERS {
         let dir = server_data.join(f);
-        std::fs::create_dir_all(&dir)?;
+        if MADE_BY_A_JOURNAL.contains(&f) {
+            if !std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+        } else {
+            std::fs::create_dir_all(&dir)?;
+        }
         ensure(&dir, &marker, ALL, true, OI | CI)?;
         ensure(&dir, &owner, READ_CONTROL, false, OI | CI)?;
     }

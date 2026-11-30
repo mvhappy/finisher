@@ -246,3 +246,23 @@ fn the_set_is_under_agent_deny_read() {
         );
     }
 }
+
+/// A journal's folder (`events/`, `agent-traces/`) is not made when it is missing (recording off
+/// leaves no `events/`), and one that is a file does not fail the start: the journal reports it
+/// (#228).
+#[test]
+fn a_journal_folder_is_neither_made_nor_required() {
+    let s = Server::new();
+    std::fs::remove_dir_all(s.p("events")).unwrap();
+    std::fs::remove_dir_all(s.p("agent-traces")).unwrap();
+    secret::protect_server_data(&s.sd).unwrap();
+    assert!(!s.p("events").exists(), "events/ was made");
+    assert!(!s.p("agent-traces").exists(), "agent-traces/ was made");
+    std::fs::write(s.p("events"), b"not a directory").unwrap();
+    secret::protect_server_data(&s.sd).unwrap();
+    assert!(s.p("events").is_file());
+    // The folders made before the journal still are.
+    std::fs::remove_dir_all(s.p("secrets")).unwrap();
+    secret::protect_server_data(&s.sd).unwrap();
+    assert!(s.p("secrets").is_dir());
+}
