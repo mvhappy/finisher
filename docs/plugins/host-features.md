@@ -124,6 +124,12 @@ A model's `languages`: the host runs an analysis on the models that serve its la
 
 To rely on it, add `"requires": ["field:models[].languages"]` to the manifest.
 
+### `field:preview`
+
+A manifest's `preview`: the preview contribution kinds it contributes (every `ui.*` kind), each once. The host may change a preview kind in a minor, and the install plan says so (`previewApi`).
+
+To rely on it, add `"requires": ["field:preview"]` to the manifest.
+
 ## Host methods
 
 What a plugin may ask the host, `call {id, method, params}` over the plugin protocol. Each method's params are below.

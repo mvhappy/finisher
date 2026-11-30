@@ -84,6 +84,9 @@ pub struct PluginManifestInvalid {
     pub feature: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
+    /// `previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<Vec<String>>,
     /// A file command's media type that is not in the host's table (`mediaType`) or is listed
     /// twice (`duplicateMediaType`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

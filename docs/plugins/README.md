@@ -16,3 +16,19 @@ page and a page cannot outlive its feature. A manifest lists the features it rel
 
 - [Host features](host-features.md): the contribution kinds the host consumes, the methods it
   serves, the fields a later step added, and the model and wire rows (generated; do not edit).
+
+## The private-door allow-list
+
+`pnpm gates` refuses any read of a plugin's source, a publisher scope or a plugin id in host
+code outside the provenance modules and `scripts/private-door-allow.json` (first-class design
+§2.4 gate 3). Three rules keep that file honest:
+
+- **Review.** Every entry names the fc §2.3 row it serves (or `conversion`, or `debt` with the
+  task that closes it), and the reviewer checks that the site really is that row. A change to
+  the file is reviewed like a licence exception; a site no row covers amends §2.3 first.
+- **Re-survey.** A change that moves or adds a site re-runs the survey (`git grep` over the
+  gate's rules) instead of trusting the last one, and its PR calls out every entry beyond the
+  plan's tables with its rule and row.
+- **Counts.** An entry's `sites` bounds the matching lines of its rule in its file: a site may
+  move within an allowed file, but a new one never fits, so adding a site means a new reviewed
+  entry. An entry that matches nothing is stale and fails.

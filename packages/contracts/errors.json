@@ -7454,8 +7454,14 @@
     },
     "HookBlocked": {
       "additionalProperties": false,
-      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one\nproject's crash loop.",
+      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one\nproject's crash loop; `disabledBy` when a host-made disable holds the guard (`advisory`: a\nsigned advisory revoked it, 8I Task 9).",
       "properties": {
+        "disabledBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "event": {
           "type": "string"
         },
@@ -15273,6 +15279,16 @@
           "description": "An analyzer's artifact kind.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "kinds": {
+          "description": "`previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
