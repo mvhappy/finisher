@@ -7,7 +7,8 @@ use crate::contribution::ContributionKind;
 use crate::customise;
 use crate::licence::LicenceClass;
 use crate::manifest::{
-    AnalyzerContribution, CommandContribution, HookContribution, Manifest, ModelFile,
+    AnalyzerContribution, CommandContribution, FileCommandContribution, FileDirection,
+    HookContribution, Manifest, ModelFile,
 };
 use crate::permission::{Permission, PermissionDiff};
 use crate::protocol::{self, calls, calls_analysis};
@@ -90,6 +91,9 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::ModelEvent>();
     g.subschema_for::<crate::ModelChoiceEvent>();
     g.subschema_for::<crate::ModelInfo>();
+    // 8L Task 1: file commands.
+    g.subschema_for::<FileCommandContribution>();
+    g.subschema_for::<FileDirection>();
     // 8I Task 1: the kernel key table and the alias kinds (the table's rows ride in the export's
     // root `x-customise`, fin-store's `export_schema`).
     g.subschema_for::<customise::CustomiseExport>();

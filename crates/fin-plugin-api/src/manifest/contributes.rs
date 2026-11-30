@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::analyzers::AnalyzerContribution;
+use super::file_commands::FileCommandContribution;
 use crate::contribution::ContributionKind;
 use crate::protocol::{HookEvent, HookOnTimeout};
 use crate::schema_subset::SchemaSubset;
@@ -132,6 +133,8 @@ pub struct Contributes {
     /// first-party template (`fin_media::export::template::parse`), named by its own `name`.
     /// `Some` whenever the key is present, as `hooks`.
     pub format_templates: Option<Vec<String>>,
+    /// File commands (fc §3.11, plan 8L): `Some` whenever the key is present, as `hooks`.
+    pub file_commands: Option<Vec<FileCommandContribution>>,
     unsupported: Vec<String>,
 }
 
@@ -163,6 +166,9 @@ impl Contributes {
         if self.format_templates.is_some() {
             v.push(ContributionKind::FormatTemplates);
         }
+        if self.file_commands.is_some() {
+            v.push(ContributionKind::FileCommands);
+        }
         v
     }
 
@@ -191,6 +197,9 @@ impl Serialize for Contributes {
         }
         if let Some(t) = &self.format_templates {
             m.serialize_entry(ContributionKind::FormatTemplates.key(), t)?;
+        }
+        if let Some(f) = &self.file_commands {
+            m.serialize_entry(ContributionKind::FileCommands.key(), f)?;
         }
         m.end()
     }
@@ -228,6 +237,12 @@ impl<'de> Deserialize<'de> for Contributes {
                 }
                 "formatTemplates" => {
                     c.format_templates = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "fileCommands" => {
+                    c.file_commands = Some(
                         serde_json::from_value(value)
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
@@ -270,6 +285,9 @@ struct ContributesSchema {
     /// Format template files (package paths), from host API 1.3.
     #[serde(default)]
     format_templates: Vec<String>,
+    /// File commands, once the host announces `kind:fileCommands`.
+    #[serde(default)]
+    file_commands: Vec<FileCommandContribution>,
 }
 
 impl JsonSchema for Contributes {

@@ -1837,6 +1837,13 @@ export type TrainingState = "on" | "off" | "undecided";
  */
 export type Container = "mp4";
 /**
+ * Which way the file goes.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileDirection".
+ */
+export type FileDirection = "import" | "export" | "publish";
+/**
  * An event a hook can subscribe to (arch §10 without `PreOp`/`PostOp`, spec §9.1).
  * `PreRender` and `PostRender` are accepted and inert until a render job kind exists.
  *
@@ -8264,12 +8271,49 @@ export interface Contributes {
   analyzers?: AnalyzerContribution[];
   captionStyles?: CaptionStyleContribution[];
   commands?: CommandContribution[];
+  /**
+   * File commands, once the host announces `kind:fileCommands`.
+   */
+  fileCommands?: FileCommandContribution[];
   fontCatalogs?: FontCatalogContribution[];
   /**
    * Format template files (package paths), from host API 1.3.
    */
   formatTemplates?: string[];
   hooks?: HookContribution[];
+}
+/**
+ * One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileCommandContribution".
+ */
+export interface FileCommandContribution {
+  /**
+   * The input's media types (`import`, `publish`: at least one, at most 16, each once, from the
+   * host's table); refused for `export`.
+   */
+  accepts?: string[];
+  args: SchemaSubset;
+  direction: FileDirection;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin among file commands and the names and
+   * aliases of its `commands`.
+   */
+  name: string;
+  /**
+   * The outputs' media types (`export`: at least one, at most 16, each once, from the host's
+   * table); refused for `import` and `publish`.
+   */
+  produces?: string[];
+  /**
+   * Seconds, 1 to 3,600; 600 when absent.
+   */
+  timeoutS?: number;
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
 }
 /**
  * A font catalog: a JSON file (`fin_fonts::FontCatalog`) in the package whose entries join the

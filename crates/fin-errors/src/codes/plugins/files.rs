@@ -1,0 +1,50 @@
+//! The details of file commands' codes (fc §3.11, §9; plan 8L Task 1): rows of the plugins
+//! feature, raised by the `plugin.file` kind from 8L Tasks 4–6.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::Details;
+
+/// `FILE_TYPE_REFUSED` (8L Decision 4): an import's or a publish's input whose extension maps to
+/// none of the command's `accepts` (the host's media-type table, `fin-plugin-api::media_types`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileTypeRefused {
+    /// The command's `accepts`, as declared.
+    pub accepts: Vec<String>,
+}
+
+impl Details for FileTypeRefused {
+    const CODE: &'static str = "FILE_TYPE_REFUSED";
+}
+
+/// `FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileInputTooLarge {
+    /// The limit, in bytes.
+    pub max: u64,
+}
+
+impl Details for FileInputTooLarge {
+    const CODE: &'static str = "FILE_INPUT_TOO_LARGE";
+}
+
+/// `FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses
+/// after the plugin exited; nothing of the export is placed.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FileOutputInvalid {
+    /// The output's name as the plugin declared it (a plain name, never a server path).
+    pub file: String,
+    /// Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`
+    /// type has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a
+    /// regular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16
+    /// files), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).
+    pub reason: String,
+}
+
+impl Details for FileOutputInvalid {
+    const CODE: &'static str = "FILE_OUTPUT_INVALID";
+}
