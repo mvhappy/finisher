@@ -309,6 +309,53 @@ fn a_hang_with_no_candidate_left_is_encoder_hung() {
     assert_eq!(run(&mut s, 4).unwrap_err().code, "ENCODER_HUNG");
 }
 
+/// #1016: a test fixture made by software encoders only is not under `ENCODER_HUNG`'s clock: a
+/// call that outlasts the deadline (a starved host, a cold start) is waited on, never a hang.
+/// The same encoder for a proxy is hung at that deadline, and a fixture that a hardware
+/// encoder may make keeps the watchdog.
+#[test]
+fn a_software_fixture_waits_on_a_slow_encoder() {
+    // 1000 fps: the config's deadline is its 2 s floor; each call takes longer.
+    let at = |purpose| {
+        let mut c = cfg(H264, purpose);
+        c.rate = fin_core::Rational::from_int(1000);
+        c
+    };
+    assert_eq!(
+        at(EncodePurpose::Proxy).hang_deadline(),
+        Duration::from_secs(2)
+    );
+    let slow = || {
+        FakeEncoderBackend::new("mf-ms", false, &[H264])
+            .behaving(EncodeBehaviour::Slow(2_300))
+            .arc()
+    };
+    let mut s = open_encoder(
+        &at(EncodePurpose::TestFixture),
+        &probe(vec![], vec![slow()]),
+    )
+    .unwrap();
+    assert_eq!(run(&mut s, 2).unwrap(), [0, 1]);
+    assert!(s.fell_back().is_empty());
+    s.close();
+
+    let mut s = open_encoder(&at(EncodePurpose::Proxy), &probe(vec![], vec![slow()])).unwrap();
+    assert_eq!(run(&mut s, 2).unwrap_err().code, "ENCODER_HUNG");
+
+    // A hardware candidate: the fixture is watched, and its hang falls back as a proxy's does.
+    let hw = FakeEncoderBackend::new("mf-hw", true, &[H264])
+        .behaving(EncodeBehaviour::HangAfter(1))
+        .arc();
+    let ms = FakeEncoderBackend::new("mf-ms", false, &[H264]).arc();
+    let mut s = open_encoder(
+        &at(EncodePurpose::TestFixture),
+        &probe(vec![], vec![hw, ms]),
+    )
+    .unwrap();
+    assert_eq!(run(&mut s, 3).unwrap(), [0, 1, 2]);
+    assert_eq!(s.fell_back()[0].reason, FallbackReason::Hung);
+}
+
 #[test]
 fn an_encoder_that_fails_to_open_gives_way() {
     let a = FakeEncoderBackend::new("mf-hw", true, &[H264])

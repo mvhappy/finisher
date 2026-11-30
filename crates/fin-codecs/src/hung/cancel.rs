@@ -22,7 +22,8 @@ pub(crate) fn is_set(cancel: Option<&AtomicBool>) -> bool {
 }
 
 /// Waits up to `deadline` (the base: scaled at each slice, so a promotion applies at once) for
-/// `rx`, in slices that look at `cancel`.
+/// `rx`, in slices that look at `cancel`. A deadline no clock reaches
+/// ([`UNWATCHED`](super::UNWATCHED)) waits for `rx` or `cancel` alone.
 pub(crate) fn wait<T>(
     rx: &Receiver<T>,
     deadline: Duration,
@@ -33,8 +34,11 @@ pub(crate) fn wait<T>(
         if is_set(cancel) {
             return Err(None);
         }
-        let left =
-            (from + scaled_hang_deadline(deadline)).saturating_duration_since(Instant::now());
+        let left = from
+            .checked_add(scaled_hang_deadline(deadline))
+            .map_or(Duration::MAX, |end| {
+                end.saturating_duration_since(Instant::now())
+            });
         match rx.recv_timeout(left.min(CANCEL_POLL)) {
             Err(RecvTimeoutError::Timeout) if !left.is_zero() => {}
             r => return r.map_err(Some),

@@ -10,6 +10,12 @@
 //! - it holds [`HUNG_FRAMES`] frames without producing a packet (counted on its thread);
 //! - after `finish`, nothing comes out for the deadline.
 //!
+//! Not for a test fixture that only software encoders can make ([`EncodePurpose::TestFixture`]
+//! with no hardware candidate, #1016): the watchdog is there for encoders whose driver or
+//! service can stop answering, and on a software encoder a call past the deadline only means
+//! the host starved it (a cold start after a rebuild, a loaded test run). Such a session waits
+//! on its encoder ([`UNWATCHED`]); the test runner reports one that never ends.
+//!
 //! Deviation from Decision 20's wording: before `finish`, "no packet for the deadline" is not
 //! timed (a slow caller, a decoder, would trip it); the frame bound and the per-call deadline
 //! stand in for it, and the end of the stream catches the rest.
@@ -34,7 +40,7 @@ use std::time::{Duration, Instant};
 
 use fin_container::CodecConfig;
 use fin_core::CoreError;
-use fin_media::backend::BackendEntry;
+use fin_media::backend::{BackendEntry, EncodePurpose};
 use serde_json::json;
 
 use crate::config::EncoderConfig;
@@ -55,6 +61,22 @@ pub struct OpenToken(());
 /// Frames an encoder may hold without producing a packet (lookahead included) before it
 /// counts as hung.
 pub const HUNG_FRAMES: u32 = 300;
+
+/// The deadline of a session that is not watched (no clock reaches it): see the module notes.
+pub(crate) const UNWATCHED: Duration = Duration::MAX;
+
+/// `ENCODER_HUNG`'s deadline for a session over `candidates`: [`UNWATCHED`] for a test fixture
+/// that only software encoders can make (#1016), else the config's.
+fn session_deadline(
+    cfg: &EncoderConfig,
+    candidates: &VecDeque<Arc<dyn EncoderBackend>>,
+) -> Duration {
+    if cfg.purpose == EncodePurpose::TestFixture && candidates.iter().all(|c| !c.hw()) {
+        UNWATCHED
+    } else {
+        cfg.hang_deadline()
+    }
+}
 
 /// Hangs one session tolerates before failing.
 const MAX_HANGS: u32 = 2;
@@ -275,7 +297,7 @@ impl EncoderSession {
         candidates: Allowed,
     ) -> Result<EncoderSession, CoreError> {
         let mut candidates = candidates.into_inner();
-        let deadline = cfg.hang_deadline();
+        let deadline = session_deadline(&cfg, &candidates);
         let mut notes = Vec::new();
         let mut hangs = 0;
         let (entry, (hw, reported), runner) = open_next(
@@ -353,7 +375,11 @@ impl EncoderSession {
         let Runner { tx, rx, .. } = self.runner;
         drop(tx);
         // `serve` drops the encoder before its event sender, so the channel disconnects after.
-        let until = Instant::now() + scaled(self.deadline);
+        let Some(until) = Instant::now().checked_add(scaled(self.deadline)) else {
+            // Unwatched: until the thread has dropped it.
+            while rx.recv().is_ok() {}
+            return;
+        };
         while let Some(left) = until.checked_duration_since(Instant::now()) {
             if rx.recv_timeout(left).is_err() {
                 return;
