@@ -297,8 +297,12 @@ export function serveRenderWorker(port: PortLike, o: WorkerOptions = {}): () => 
         case "draw": {
           const p = open.get(m.pid as number);
           if (p === undefined) throw { code: "INTERNAL", message: "draw on a closed provider", details: { pid: m.pid } };
+          // Timed here, both providers alike: the canvas commits with the task that posts the
+          // reply (or later), so the send to the commit takes at least this (the canvas hold).
+          const t0 = performance.now();
           const d = await p.draw(m.req as DrawRequest);
-          return reply(m.id, { drawn: d, report: p.report() });
+          const report = p.report();
+          return reply(m.id, { drawn: { ...d, workMs: performance.now() - t0 }, report });
         }
         case "close":
           open.get(m.pid as number)?.close();

@@ -248,3 +248,59 @@ export function clockMapping(samples: ReadonlyArray<{ beforeMs: number; perfMs: 
   const best = samples.reduce((a, b) => (b.afterMs - b.beforeMs < a.afterMs - a.beforeMs ? b : a));
   return { offsetMs: (best.beforeMs + best.afterMs) / 2 - best.perfMs, uncertaintyMs: (best.afterMs - best.beforeMs) / 2 };
 }
+
+/** A flash's first draw: the scheduler's `displayAtMs` for it (`due`), mapped to host ms. */
+export interface FlashDue {
+  run: number;
+  /** The event's place in its run (`GlassEvent.index`). */
+  index: number;
+  dueMs: number;
+}
+
+/** A beep as the page heard it (`getOutputTimestamp`, the tap's `perfMs`), mapped to host ms. */
+export interface HeardBeep {
+  run: number;
+  heardMs: number;
+}
+
+export interface GlassTerms {
+  /** light − due per event: the glass against the time the scheduler put the light at mid-panel (spec 6 §30.7). */
+  lightVsDue: Stats;
+  /** light − (due − scan-out − panel response): the glass against the composite time the scheduler predicted. */
+  lightVsComposite: Stats;
+  /** sound − heard per event: the captured audio against the page's own heard time. */
+  soundVsHeard: Stats;
+  /**
+   * The canvas split (spec 6 §30.7): of the events with a first draw, the share whose light is
+   * more than half a refresh before the predicted composite, i.e. a refresh early. Against the
+   * prediction, not the run's own median, so it cannot pass with most of them early.
+   */
+  canvasEarly: { n: number; share: number };
+}
+
+/**
+ * The terms that make up the uncompensated offset (spec 6 §30.7), per kept event: where its light
+ * is against its first draw's `due` (the scheduler's mid-panel light time) and against that less
+ * the scan-out and panel response it adds (`panelMs`: its predicted composite time); where its
+ * sound is against the page's heard time of the same beep (the nearest within `windowMs`, default
+ * 100); and the share a refresh early against that composite (`refreshMs`). An event with no
+ * draw or no beep is left out of that term.
+ */
+export function glassTerms(events: readonly GlassEvent[], dues: readonly FlashDue[], beeps: readonly HeardBeep[], o: { panelMs: number; refreshMs: number; windowMs?: number }): GlassTerms {
+  const window = o.windowMs ?? 100;
+  const ld: number[] = [];
+  const sh: number[] = [];
+  for (const e of events) {
+    const d = dues.find((x) => x.run === e.run && x.index === e.index);
+    if (d !== undefined) ld.push(e.lightMs - d.dueMs);
+    let best: number | undefined;
+    for (const b of beeps) {
+      if (b.run !== e.run || Math.abs(e.soundMs - b.heardMs) > window) continue;
+      if (best === undefined || Math.abs(e.soundMs - b.heardMs) < Math.abs(e.soundMs - best)) best = b.heardMs;
+    }
+    if (best !== undefined) sh.push(e.soundMs - best);
+  }
+  const composite = ld.map((x) => x + o.panelMs);
+  const early = composite.filter((x) => x < -o.refreshMs / 2).length;
+  return { lightVsDue: stats(ld), lightVsComposite: stats(composite), soundVsHeard: stats(sh), canvasEarly: { n: composite.length, share: composite.length === 0 ? Number.NaN : early / composite.length } };
+}

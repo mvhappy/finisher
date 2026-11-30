@@ -52,7 +52,9 @@ The detectors are the same on every host:
   latency is not what §14 measures, arch §27.2's open item).
 - Whether the audio timestamps are when the sound leaves the device or when the system mixer took
   it is not documented. If the latter, the output device's latency is in every offset alike: the
-  centred row (below) absorbs it, the uncompensated median carries it.
+  centred row (below) absorbs it, the uncompensated median carries it. `glassSoundVsHeardMs`
+  (below) measures it against the page's own heard time; spec 6 §30.7 infers about −12.7 ms (the
+  mix tap) and owes the confirmation to one capture.
 - Light time: the frame's presentation timestamp. Sound time: the audio buffer's presentation
   timestamp plus the onset index ÷ 48 000.
 - `getOutputTimestamp` already includes CoreAudio's output latency. Never add `outputLatency`.
@@ -63,6 +65,11 @@ The detectors are the same on every host:
   §30.7): `presentationTime` **0.54 ms before** the glass (523 markers), now the macOS row of
   `display-constants.ts`; compensated p95 **24.6 ms**, a fail, from a repeatable one-refresh
   slip of two flashes in most runs (§30.7 has the analysis).
+- The render worker's canvas reaches the composite a refresh after the DOM probe the scheduler
+  times (spec 6 §30.7, 2026-11-29, Chromium and Electron), which Element Timing cannot see:
+  `canvasLagRefreshes` is 1 in the macOS rows of `display-constants.ts` (at 60 Hz). It is a race
+  per draw (0 or 1 refresh), so the player also holds each playing draw until just after the
+  first vsync after rAF (`Tick.holdUntilMs`).
 - Re-measure the display constant (`src/clock/display-constants.ts`) on each new macOS host
   (Task 24), on an M-series Mac and on an 8 GB M1 (the D31 minimum).
 
@@ -85,7 +92,12 @@ The detectors are the same on every host:
    of the 12 s timeline from 0, a second apart, and the analysis.
 
 Options after `--`: `--shell electron` (or `electron-open-codecs`; the window is shown in front
-with `FIN_HARNESS_SHOW=1`), `--runs N`, `--video window` and `--audio window` (the other
+with `FIN_HARNESS_SHOW=1`), `--runs N`, `--fps 60` (the flash/beep timeline at 60 fps instead of
+30: every rAF then needs a new frame). Two rows count what is lost: `glassFramesSkippedFraction`,
+the playing frames never drawn fresh for any reason (a draw in flight, a stale stand-in, the
+provider skipping ahead, a dropped rAF); and `glassRafsBusyFraction`, the player's own count of
+rAFs that wanted a new frame while a draw (held or drawing) was still in flight, which is what
+the draw path, the canvas hold included, costs. `--video window` and `--audio window` (the other
 filters, above). 20 runs take about 5 minutes after the server is up; the whole command takes 6–8
 minutes with the builds done. The capture stops by itself (exit 3) if the session locks or the
 display sleeps, holds a display-sleep assertion while it runs, and records a warning for every
@@ -122,7 +134,32 @@ What the rows are (`../glass.ts`, `../glass-run.ts`):
   the refresh's timestamp, while the scheduler aims at mid-panel plus panel response
   (`SCAN_OUT_FRACTION`, `PANEL_RESPONSE_MS`), about 13 ms later at 60 Hz, which the centring
   absorbs. `avOffsetGlassPanelModelP95Ms` is the held half against that modelled panel time, with
-  the measured constant and no fitted shift.
+  the measured constant and no fitted shift. It is not a viewer's estimate: the capture's audio
+  clock and any canvas lag the scheduler did not model are in it too.
+- `displayConstantCentredMs` is not a display constant either: it takes up every term of the
+  uncompensated offset at once. Spec 6 §30.7 splits it into three, and these rows show each in
+  every run (medians over the kept events, `glassTerms` in `../glass.ts`; null when the page record
+  has no event frames or heard beeps, as in the runs before these rows):
+  - `glassLightVsCompositeMs`: light − (due − scan-out − panel response), the glass against the
+    composite time the scheduler predicted for a flash's first fresh draw (`due` is its
+    `displayAtMs`, in `page.json`'s `flashDraws`, found by the event's first frame,
+    `timeline.eventFrames`). Near 0 when the scheduler models the canvas path; a refresh (16.7 ms
+    at 60 Hz) when it misses a lag such as the canvas's (term b).
+  - `glassLightVsDueMs`: light − due. That, less scan-out to mid-panel and panel response
+    (−13.3 ms at 60 Hz), which the capture's light time, the scan-out vsync, does not include
+    (term a, an artefact of the capture).
+  - `glassSoundVsHeardMs`: sound − the page's heard time of the same beep (`runs[].beeps`, each
+    beep's `perfMs` from `getOutputTimestamp` through the tap), both on the host clock: where the
+    capture's audio timestamps are against what the player believes is heard (term c). About
+    −12.7 ms if the capture times the system mixer's tap (§30.7's inference); near 0 if it times
+    the device's output, and then a −12.7 ms left in the uncompensated median is the player's own
+    audio clock.
+  - `glassCanvasEarlyShare`: the share of first flash draws whose light is more than half a
+    refresh before the predicted composite (`glassLightVsCompositeMs`' per-event value), i.e. on
+    the probe's refresh instead of the one after. Against the prediction, not the run's median,
+    so most draws early still reads as early. The canvas's lag is a race on macOS (spec 6
+    §30.7): with the player's hold it should be 0. `flashDraws` keeps each draw's `rafMs` and
+    `holdUntilMs` too.
 - A run that stops early (the tool exits, the session locks) still writes `page.json` and, when
   the analysis can run, `result.json`, so the folder can be analysed again; the loop stops at the
   next run once the tool has ended.
