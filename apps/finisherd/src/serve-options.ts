@@ -13,6 +13,7 @@ import type { ApprovedDevPlugin } from "./plugins/host/dev.ts";
 import type { EgressTestHooks } from "./plugins/host/egress.ts";
 import type { RegistryOptions } from "./projects.ts";
 import type { PreviewHarnessOptions } from "./http/harness.ts";
+import type { StartedReviews } from "./reviews/service.ts";
 
 export interface ServeOptions {
   readonly serverData: string;
@@ -26,6 +27,8 @@ export interface ServeOptions {
   /** The agent runtime's options (tests: the fake harness's scripts) and its parts once booted. */
   readonly agents?: AgentServeOptions;
   readonly onAgentRuntime?: (parts: AgentRuntimeParts) => void;
+  /** The reviews once started, handed to tests (`passes`: a load's re-derivation has finished, #1023). */
+  readonly onReviews?: (started: StartedReviews) => void;
   /** The job engine's options (tests: the test kinds). */
   readonly jobs?: JobEngineOptions;
   /**

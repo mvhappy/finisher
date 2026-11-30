@@ -53,12 +53,35 @@ export function makeReviews(control: ControlStore, options: ReviewsOptions = {})
 export { registryEngine } from "./plan.ts";
 export { journalReviewVerdicts } from "./verdicts.ts";
 
+/** A project's load passes (re-derivation, then the archive sweep): begun and finished (diagnostics, tests). */
+export interface LoadPasses {
+  readonly started: number;
+  readonly done: number;
+}
+
+/** What `startReviews` answers: `passes` counts each project's load passes since this server started. */
+export interface StartedReviews {
+  readonly reviews: Reviews;
+  readonly suggestions: PluginSuggestions;
+  readonly opened: (projectId: string) => void;
+  readonly passes: (projectId: string) => LoadPasses;
+}
+
 /**
  * The reviews at server start (5E Task 8): `suggestions` is what the plugin lifecycle writes
  * through, and `opened` re-derives a loaded project's reviews (Decision 22), then runs its archive
  * sweep (#367, `sweep.ts`), in the background.
  */
-export function startReviews(control: ControlStore, options: ReviewsOptions = {}): { reviews: Reviews; suggestions: PluginSuggestions; opened: (projectId: string) => void } {
+export function startReviews(control: ControlStore, options: ReviewsOptions = {}): StartedReviews {
   const reviews = makeReviews(control, options);
-  return { reviews, suggestions: pluginSuggestions(reviews.store), opened: (id) => void Effect.runPromise(Effect.andThen(rederive(reviews.workflow, id), sweepArchives(reviews.workflow, id))).catch(() => undefined) };
+  const counts = new Map<string, { started: number; done: number }>();
+  const opened = (id: string) => {
+    const c = counts.get(id) ?? { started: 0, done: 0 };
+    counts.set(id, c);
+    c.started++;
+    void Effect.runPromise(Effect.andThen(rederive(reviews.workflow, id), sweepArchives(reviews.workflow, id)))
+      .catch(() => undefined)
+      .finally(() => c.done++);
+  };
+  return { reviews, suggestions: pluginSuggestions(reviews.store), opened, passes: (id) => ({ ...(counts.get(id) ?? { started: 0, done: 0 }) }) };
 }
