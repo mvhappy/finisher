@@ -177,11 +177,21 @@ impl Fx {
             PlanInput::Bundled { .. } => SourceClass::Bundled,
             PlanInput::Registry(_) => SourceClass::Registry,
         };
+        self.plan_with(src, req, &ctx(source))
+    }
+
+    /// [`Fx::plan`] against the host `ctx` describes (one with more features).
+    pub fn plan_with(
+        &self,
+        src: PlanInput,
+        req: &PlanRequest,
+        ctx: &ValidateCtx,
+    ) -> Result<InstallPlan, RegistryError> {
         make_plan(
             src,
             &self.store,
             req,
-            &ctx(source),
+            ctx,
             &self.host,
             &FixedClock::at_ms(NOW),
         )

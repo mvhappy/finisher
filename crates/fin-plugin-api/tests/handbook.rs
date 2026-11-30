@@ -62,7 +62,7 @@ fn every_served_method_has_a_summary() {
 #[test]
 fn every_field_has_a_summary() {
     let fields: Vec<_> = rows().into_iter().filter(|r| r.area == "field").collect();
-    assert_eq!(fields.len(), 6);
+    assert_eq!(fields.len(), 7);
     for r in fields {
         assert!(
             !r.summary.trim().is_empty(),

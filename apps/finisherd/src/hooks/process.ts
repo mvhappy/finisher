@@ -86,6 +86,8 @@ export interface HookFailure {
   readonly closedInstall?: { readonly version: string; readonly bundled: boolean };
   /** The project whose crash loop it is, for a `crashLoop` of one project (8J Task 1). */
   readonly closedProject?: string;
+  /** A host-made disable holds the plugin's guards (8I Task 9): a signed advisory revoked it. */
+  readonly closedBy?: "advisory";
 }
 
 /**

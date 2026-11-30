@@ -39,7 +39,7 @@ pub mod validate;
 
 pub use approval::{Approval, Reapproval, reapproval_reasons, requires_reapproval};
 pub use canonical::{CanonicalError, canonical_json, canonical_sha256};
-pub use contribution::{ContributionKind, HOST_API, consumable, host_api};
+pub use contribution::{ContributionKind, HOST_API, Stability, consumable, host_api};
 pub use customise::{AliasKind, KERNEL_KEYS, KernelKey};
 pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;
