@@ -142,10 +142,7 @@ pub(crate) fn sleep_or_cancel(
     token: &fin_jobs::worker::CancelToken,
     ms: u64,
 ) -> Result<(), JobError> {
-    sleep_until_or_cancel(
-        token,
-        Instant::now().checked_add(Duration::from_millis(ms)),
-    )
+    sleep_until_or_cancel(token, Instant::now().checked_add(Duration::from_millis(ms)))
 }
 
 /// Sleeps in short steps until `end` (never before it); `None` sleeps until the cancel.
