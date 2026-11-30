@@ -86,6 +86,12 @@
 3. **The gate.** **Failing tests first** (`check-private-door.test.mjs`): `source_member_read_refused` (S1: `.source`, `.source.kind`, `["source"]`, `?.source`), `source_destructuring_refused` (S2: `{ source }`, `{ bundled }`, `{ source: s }`), `source_includes_has_refused` (S3), `source_literal_compare_refused` (P1, both sides, `switch`, `source.kind === "registry"`), `derived_bundled_flag_refused` (P3: `.bundled`, `bundled?.(id)`, `deps.bundled(id)`), `dev_prefix_check_refused` (P4), `plugin_id_literal_refused` (P5; `@finisher/speech` and `finisher/speech`), `versioned_labels_are_not_ids` (`fin/approval-args/v1`, `finisherd/hello/v2`, `finisher/secrets/v2`, `system/init`, `finisher/speech/speech` pass), `workspace_package_names_are_not_ids` (`@finisher/contracts` passes), `alias_of_source_compare_refused` (`const bundled = row.source === "bundled"; … bundled ? …`: both lines), `tainted_constant_refused` (`export const SPEECH_PLUGIN = "@finisher/speech"` and an importer's `id === SPEECH_PLUGIN`; `BUNDLED_BY.id`), `stand_in_comparison_refused` (`treeHash === DEV_TREE_HASH`, `byId === BUNDLED_BY.id`, a behaviour-deciding `registryId === undefined`), `registry_id_copy_through_allowed`, `comments_stripped_not_skipped` (a site after `/* … */` on one line is read; a site inside a block comment is not), `tests_and_generated_not_read` (the generated set taken from `regen.mjs`), `allowed_file_over_its_count_refused`, `site_moves_within_file_allowed`, `entry_names_its_rule` (an entry allows only its rule), `stale_entry_refused`, `entry_without_row_refused`, `debt_without_closer_refused`, `rows_match_spec_table` (parses fc §2.3), `real_tree_passes` (the repository as committed).
 - [ ] Tests → FAIL; implement Decisions 1–4 for the TypeScript host and the client paths it owns (`apps/finisherd/src`, `packages/contracts/src`, `packages/core-types/src`, `packages/fin-node`); → PASS. **Commit** `feat(gates): no private door in host code (fc §2.4 gate 3)`.
 
+*As built (merged `74fefd0a1`, 2026-11-29/30):* the three commits landed as planned (`284e996da` amendment, `f5681eee6` migration, `511899c91` gate), then four follow-up commits. Differences:
+- `provenance.ts` exports one object per row (`whatItIs`, `verifiedBy`, `installedBy`, `removable`, `publisherScopes`, `diagnostics`, `agentVisible`, `egressDefault`, `shortName`, `fallback`), not one bare function each; `thirdPartyCode` and `keyChords` have no TypeScript export (nothing in TypeScript reads them).
+- The gate was split at once (`scripts/private-door/{patterns,scope,strip}.mjs`, `rust.mjs` with Task 2), not at 300 lines; the allow-list has 47 entries over the 14 §2.3 rows, with 8 `debt` and 2 `conversion` entries (the keys are the 14 §2.3 row titles, checked against the table by a test).
+- Decision 9 (S1–S3 in plugin-row code only) is the as-built scope; the follow-ups made a file that imports a row type plugin-row code (`97d62ee1b`), a qualified contribution id a plugin's own (P5, `e83b6d2c9`), kept the #879 id in `bundled-packs.ts` (`f0d0e52ac`) and made a non-null assertion not a negation (S1, `196817bed`).
+- Debts beyond the plan's one: `analysis/test-hooks.ts` is allowed twice (P5 and P3, closing 8C Task 25), and `plugins/bundled-packs.ts` (the #879 `@finisher/agents` id, P5) closes with Task 11.
+
 **The TypeScript migration survey** (surveyed with `git grep` at `0cb613e8`; the implementer re-runs it, every site found beyond this table is called out in the PR with its row, Decision 4). Each site becomes a call to the named row's function; the allow-list then holds `plugins/provenance.ts` (its rules and counts), the vocabulary definitions and the debt:
 
 | Path (sites, lines) | Row | Why |
@@ -118,6 +124,11 @@
 **Failing tests first:** `rust_source_class_refused` (P2/S4: `match`, `matches!`, `if let`, a constructor), `rust_alias_refused` (`use SourceClass as Sc; Sc::Bundled`), `rust_glob_variant_refused` (`use SourceKind::*; … Bundled =>`), `rust_other_provenance_enum_refused` (`SourceReq::Bundled`, `PlanInput::Bundled`, `PluginRef::Bundled`, `PluginSourceName::Dev`), `refused_enums_derived_from_types` (a new enum with a `Dev` variant in `fin-registry` is refused without a gate edit; `Program::Bundled` is not), `rust_string_arm_refused` (a single `"bundled" =>` arm), `rust_local_alias_refused` (`let bundled = ctx.source == SourceClass::Bundled;` and its later `if bundled`), `rust_reserved_publisher_read_refused` (P4), `rust_bundled_plugins_read_refused` (P6), `client_bundled_id_refused_with_no_allow_list` (an entry for a client path allowing P5 or P6 is itself refused), `client_source_display_through_module` (a client `whatItIs(row)` call passes with no entry; a client `.source.kind` read fails), `content_debt_stale_when_files_gone`, `new_host_content_dir_refused` (an `include_str!("templates/…")` or `new URL("./roles/"…)` outside a debt entry), `real_tree_passes`.
 - [ ] Tests → FAIL; implement; → PASS. **Commit** `feat(gates): no private door in Rust and client code; content debts`.
 
+*As built (merged `ffbdce847`, 2026-11-30):* two commits as planned (`0fcc722e8`, `e6fd19585`), then two fixes. Differences:
+- `fin-plugin-api/src/provenance.rs` is functions over `SourceClass` (`scope_refusal`, `publishable`, `strict_licences`, `third_party_code`, `registry_update`, `model_origins`, `name`, `parse`); the conversion modules are `fin-registry/src/provenance.rs` (3 sites) and `fin-node/src/registry/provenance.rs` (9).
+- The Rust rules are `scripts/private-door/rust.mjs`; the client rule and the content debts live in `check-private-door.mjs` itself, not in `client.mjs` and `debts.mjs`.
+- The content rule matches the loading sites only, so the debt entries are `agent/roles.ts`, `agent/saved-prompts.ts` (also `taint`), `agent/guide.ts` and `fin-media/src/export/template.rs` (4); `render_facts.rs` and the `media/*.ts` callers hold no entry, and Task 9 closes the template debt by deleting the loader.
+
 **The Rust migration survey** (at `0cb613e8`; re-run, extras called out in the PR). Decisions move into `fin-plugin-api::provenance`; the allow-list holds that module, the two conversion modules, the enum-defining files and `fin-core`'s name tables:
 
 | Path (lines) | Row |
@@ -143,6 +154,8 @@
 **Failing tests first:** `fork-lib.test.mjs` `rewrites_both_spellings_everywhere`, `refuses_binary_naming_the_id`, `keeps_bin_byte_for_byte`, `edit_hook_rewrites_manifest_once` (the speech `languages` edit becomes a caller's `editManifest(m)`), `refuses_nonempty_dest`; `publish_and_install_fork` (a helper `installFork({server, work, src, from, to})`: `makeRegistry` with the fork's publisher, `registry.add`/`refresh`, `plugin.plan`, install, enable; answers the plan's warnings).
 - [ ] Tests → FAIL; move and generalise; `rtk pnpm e2e -- speech` (with `FIN_MODELS_DIR`) still passes or skips as before; → PASS. **Commit** `refactor(e2e): one fork helper for every bundled plugin`.
 
+*As built (merged `06c9c86b2`, 2026-11-30):* one commit (`342137255`) as planned. `forkTree(src, dest, {from, to, editManifest})` and `installFork({server, work, src, from, to, editManifest, io})` are in `fork-lib.mjs`; `speech-lib.mjs` no longer exports `forkTree`, and its `languages` edit is the caller's `editManifest`.
+
 ### Task 4: The fork test for `@finisher/captions-basic` and the two examples — tier: sonnet — B
 
 **Depends on:** Task 3. **Branch:** `p0-t4-fork-scenario`.
@@ -150,6 +163,11 @@
 **Steps of the scenario:** (1) **captions-basic**: fork to `@e2e/captions-basic`, `fin-plugin validate` the fork (the bundled tree cannot be: `reservedPublisher`, an asserted §2.3 `publisherScopes` difference), install from a throwaway registry; the plan warns no `thirdPartyCode` (content); for each of `bold`, `clean`, `punch`: `fin style add --from @finisher/captions-basic:<n>` and `--from @e2e/captions-basic:<n>` in one project give style records equal except `origin`'s plugin id; a caption rendered by `fin look` with each style gives the same frame hash; (2) **the examples**: `stageExamples`, fork each to `@e2e/{ts,rust}-tools`, `fin-plugin test --profile command` on original and fork give equal findings, both installed from one registry (publishers `example`, `e2e`), and each command `plugin-code.mjs` runs answers the same `data` and commits the same ops (minus the plugin id in `author`) on two copies of one project; (3) the expected differences: the fork's journal entries are keyed hashes where the bundled original's name `finisher/captions-basic` (`diagnostics`). The examples skip with `SKIP fork: examples need <platform>` when `examplesRunHere()` is false.
 **Failing tests first:** `fork-cases.test.mjs` `style_records_equal_but_origin`, `command_results_equal_but_author`, `findings_equal`.
 - [ ] Tests → FAIL; implement; `rtk pnpm e2e -- fork` → PASS. **Commit** `test(e2e): the fork test for captions-basic and the SDK examples (fc §2.4 gate 1)`.
+
+*As built (merged `5f6e8042a`, 2026-11-30):* one commit (`4b236ca27`); `scripts/e2e/fork.mjs` holds captions-basic and the journal step, `fork-examples.mjs` the examples' leg, `fork-cases.mjs` (+ test) the comparisons; the scenario is discovered by `scenarios.mjs`, so `ci.yml` is untouched. Departures from the steps above:
+- Each fork uses its own throwaway registry (`installFork` makes one per fork; the examples' originals have theirs, publisher `example`), not one shared.
+- Plans are compared after untagging (`untag`, `ids.mjs`), and frames by PNG bytes, not by a frame hash.
+- The frame leg (`fin look`) skips without a warmed font cache (`FIN_FONT_CACHE`) or a GPU adapter; the plan leg (`fin eval frame`) always runs, so the record and the plan are the unconditional proof.
 
 **Design point:** (a) compare the pack styles by record and by one rendered frame (recommended: the record proves the copy, the frame proves eval reads nothing by publisher); (b) record only.
 
@@ -161,6 +179,10 @@
 **Failing tests first:** `deletion-lib.test.mjs` `bundled_rows_from_list`, `omitted_native_pack_skipped_with_reason`, `return_legs_cover_every_bundled_row` (a bundled row with no return leg fails, naming the plugin: Decision 6).
 - [ ] Tests → FAIL; implement; `rtk pnpm e2e -- deletion` → PASS. **Commit** `test(e2e): the deletion test with every bundled plugin disabled (fc §2.4 gate 2)`.
 
+*As built (merged `48c5c4d85`, 2026-11-30):* one commit (`daaa5cc52`). Departures:
+- `RETURN_LEGS` (`deletion-lib.mjs`) runs captions-basic through the deletion scenario and speech through `speech.mjs` step 8; `assertReturnLegs` fails a bundled row with no leg, naming it.
+- The `fin look` check is a golden, `scripts/e2e/deletion-golden/look.json`, not `look-golden`'s neighbour: it is keyed by machine class, adapter and fixture-clip hash, and holds one entry, `linux-x86_64` vulkan `Cpu`. A machine with no entry compares nothing (`E2E_LOOK_BLESS=1` records one).
+
 ## Batch C: gate 4, the generated handbook
 
 ### Task 6: Handbook rows from `HOST_FEATURES`, and the drift gate — tier: sonnet — C
@@ -170,6 +192,10 @@
 **Failing tests first:** `handbook.rs` `one_row_per_host_feature_in_order`, `every_consumed_kind_has_a_summary` (an empty `schemars` description fails, naming the kind), `every_served_method_has_a_summary`, `every_field_has_a_summary`, `requires_line_is_the_feature_id` (the line a manifest adds: `"requires": ["kind:analyzers"]`), `pending_features_listed_as_reserved` (empty today; a row appears when one is pending); `check-handbook.test.mjs` `drift_fails_with_the_regen_command`, `real_tree_matches`.
 - [ ] Tests → FAIL; implement; `rtk pnpm regen`; → PASS. **Commit** `feat(plugins): handbook rows generated from HOST_FEATURES, with a drift gate (fc §2.4 gate 4)`.
 
+*As built (merged `cd6b8537c`, 2026-11-30):* `727451611` (rows, example, drift gate), a fix (`4824f2cef`, `field:models[].languages` was unsummarised), the regenerated page (`715667c0e`, 361 lines) and the `regen` test's expected stage-2 row (`8d9209a42`). Differences:
+- A field, model or wire row's text is a sentence beside its constant, read through `feature_summary` in `features.rs`, not a doc comment on the `Field` constants; a pending feature is a row with `reserved` set.
+- `check-handbook.mjs` runs cargo, so it is a serial `node` step of `gates.mjs`, not an `ro(...)` line.
+
 **Design point:** (a) one generated page `host-features.md` (consumed kinds with their schema summary, served methods, fields, model and wire rows) now, a page per kind when sub-project 11 publishes the handbook (recommended: gate 4 asks for the rows, §7.4's full handbook is sub-project 11's, fc §8.2); (b) a page per kind now.
 
 ## Batch D: P0a as built
@@ -178,7 +204,12 @@
 
 **Depends on:** Tasks 1–6. **Branch:** `p0-t7-docs`.
 **Files:** `docs/specs/2026-11-15-plugins-first-class-design.md` (§2.4's as-built line: gates 1 (captions-basic, examples, speech), 2, 3, 4 built, with their scripts; §8.1 row P0: P0a done; the §2.3 amendment is Task 1's, not this task's), `docs/superpowers/plans/2026-11-28-sub-project-p0-parity-gates.md` (as-built notes per task), `docs/plugins/README.md` (the allow-list's review rule, the re-survey rule, and that per-file counts let a site move within an allowed file but never add one).
-- [ ] `rtk pnpm gates` and `rtk pnpm e2e -- fork deletion` green on the merged integration; record the runs (date, platform, duration). **Commit** `docs(spec): P0a as built`.
+- [x] `rtk pnpm gates` and `rtk pnpm e2e -- fork deletion` green on the merged integration; record the runs (date, platform, duration). **Commit** `docs(spec): P0a as built`.
+
+*As built:* run on this branch (`p0-t7-docs` over the integration head `5f6e8042a`, which holds Tasks 1–6), Linux x86_64, 2026-11-30 (CET), software Vulkan (lavapipe), one `CARGO_TARGET_DIR`, build jobs 3, a cold build both times:
+- `pnpm gates`: green, 1263 s (12:54–13:15).
+- `pnpm e2e -- fork deletion`: green, 2654 s including the cargo build (13:16–14:00); the `fork` scenario took 19.8 s and `deletion` 12.0 s.
+- Skipped on this host, as the scenarios say: the fork frame leg (`SKIP fork frames: no warmed font cache (FIN_FONT_CACHE)`, the plan leg ran) and speech's return leg in the deletion test (`@finisher/speech` omitted: this build holds no executable for this platform; its leg is `speech.mjs` step 8, which needs `FIN_MODELS_DIR`).
 
 ## Batch E: `@finisher/formats`
 
