@@ -8,6 +8,9 @@
 //   lapses (`advisory`), a guard keeps failing closed `revoked`.
 // - A person's plain disable is not a revocation: the queued job fails `PLUGIN_DISABLED`, a single
 //   failure with no `closed` state, which the handler's `onTimeout` decides (`hooks/engine.ts`).
+// - A lapse rests on the guards that stand (`held`, 8I Task 9): a person's disable of a revoked
+//   plugin (`disabledBy: person`) holds nothing, so nothing of it lapses either: queued, its
+//   `PLUGIN_REVOKED` refusal blocks; at the next event its handlers are not run at all.
 import type { FinError, HookEvent } from "@finisher/contracts";
 import type { PluginHookRequest } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -61,15 +64,47 @@ const revoke = async (s: Setup) => {
 describe("a revocation while the hook job waits", () => {
   test("queued_registry_revocation_advisory_lapses: the row ends revoked and disabled; the advisory handler lapses", async () => {
     const { s, hooks } = await rig(revoke);
-    expect(await hooks.run(hookRow("advice"), REQ, SYSTEM)).toMatchObject({ kind: "unavailable", closed: "revoked", advisory: true });
-    expect(s.tables.installedOne(GATE)).toMatchObject({ enabled: false, state: "revoked" });
+    expect(await hooks.run(hookRow("advice"), REQ, SYSTEM)).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory", advisory: true });
+    expect(s.tables.installedOne(GATE)).toMatchObject({ enabled: false, state: "revoked", disabledBy: "advisory" });
   });
 
   test("queued_registry_revocation_guard_blocks: the guard's job refused PLUGIN_REVOKED fails closed revoked", async () => {
     const { hooks } = await rig(revoke);
     const r = await hooks.run(hookRow("guard"), REQ, SYSTEM);
+    expect(r).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory" });
+    expect(r).not.toHaveProperty("advisory");
+  });
+
+  test("queued_person_disable_of_revoked_does_not_lapse: the person's disable wins over the queued PLUGIN_REVOKED refusal", async () => {
+    const { s, hooks } = await rig(async (t) => {
+      await revoke(t);
+      await run(t.life.disable(GATE));
+    });
+    const r = await hooks.run(hookRow("advice"), REQ, SYSTEM);
     expect(r).toMatchObject({ kind: "unavailable", closed: "revoked" });
     expect(r).not.toHaveProperty("advisory");
+    expect(r).not.toHaveProperty("closedBy");
+    expect(s.tables.installedOne(GATE)).toMatchObject({ enabled: false, state: "revoked", disabledBy: "person" });
+  });
+});
+
+describe("a revoked plugin at the next event", () => {
+  test("advisory_revoked_held: an advisory's revocation holds the guard closed and lets the advisory handler lapse", async () => {
+    const { s, hooks } = await rig(() => Promise.resolve());
+    await revoke(s);
+    expect(await hooks.run(hookRow("advice"), REQ, SYSTEM)).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory", advisory: true });
+    const g = await hooks.run(hookRow("guard"), REQ, SYSTEM);
+    expect(g).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory" });
+    expect(g).not.toHaveProperty("advisory");
+  });
+
+  test("person_disable_of_revoked_holds_and_lapses_nothing: neither handler runs, blocks or lapses", async () => {
+    const { s, hooks } = await rig(() => Promise.resolve());
+    await revoke(s);
+    await run(s.life.disable(GATE));
+    expect(s.tables.installedOne(GATE)).toMatchObject({ enabled: false, state: "revoked", disabledBy: "person" });
+    expect(hooks.rows()).toEqual([]);
+    for (const handler of ["advice", "guard"]) expect(await hooks.run(hookRow(handler), REQ, SYSTEM)).toEqual({ notRun: "notReceived", detail: "the plugin is not enabled" });
   });
 
   test("queued_person_disable_is_not_a_revocation: PLUGIN_DISABLED is a single failure, no closed state, no lapse", async () => {

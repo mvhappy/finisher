@@ -101,7 +101,8 @@ export function reconcileStore(
       problems.push({ id: r.id, version: r.version, reason: "storeMissing" });
       if (!r.enabled || (options.bundled === "defer" && installedBy.byApp(r)) || (options.bundled === "only" && !installedBy.byApp(r))) continue;
       const kept = r.kind === "code" && guardsByGrant(tables.grants(r.id));
-      if (!kept) tables.setState(r.id, false, r.state === "active" ? "disabled" : r.state, clock());
+      // A plain record (8I Decision 7): only a row without guards is disabled, so nothing is held.
+      if (!kept) tables.setState(r.id, false, r.state === "active" ? "disabled" : r.state, clock(), "storeMissing");
       notices.push(missingNotice(r, kept));
     }
     return { removed, problems, notices };

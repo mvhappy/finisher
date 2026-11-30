@@ -91,6 +91,8 @@ export interface HookFailure {
    * now (checked at its turn, #980 review): the engine lets it lapse (OD1, `plugin-closed.ts`).
    */
   readonly advisory?: true;
+  /** A host-made disable holds the plugin's guards (8I Task 9): a signed advisory revoked it. */
+  readonly closedBy?: "advisory";
 }
 
 /**
