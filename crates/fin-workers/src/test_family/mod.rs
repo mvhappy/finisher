@@ -9,7 +9,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fin_jobs::test_kinds::{CrashHow, Detach};
 use fin_jobs::worker::{Family, JobCtx};
@@ -134,24 +134,26 @@ pub(crate) fn params<T: serde::de::DeserializeOwned>(job: &StartJob) -> Result<T
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("{}: {e}", job.kind)))
 }
 
-/// Sleeps `ms` in short steps; `JOB_CANCELLED` as soon as `ctx` is cancelled.
+/// Sleeps until `ms` of wall-clock time have passed, in short steps; `JOB_CANCELLED` as soon as
+/// `ctx` is cancelled. Measured to a deadline, not summed: a step a loaded machine wakes late
+/// (timer coalescing, a throttled CPU quota) does not lengthen the sleep (#1003). `u64::MAX`
+/// sleeps until the cancel.
 pub(crate) fn sleep_or_cancel(
     token: &fin_jobs::worker::CancelToken,
     ms: u64,
 ) -> Result<(), JobError> {
-    let mut left = ms;
-    while left > 0 {
+    const STEP: Duration = Duration::from_millis(10);
+    let end = Instant::now().checked_add(Duration::from_millis(ms));
+    loop {
         if token.is_cancelled() {
             return Err(JobError::cancelled());
         }
-        let step = left.min(10);
-        std::thread::sleep(Duration::from_millis(step));
-        left -= step;
+        let left = end.map_or(STEP, |end| end.saturating_duration_since(Instant::now()));
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(STEP));
     }
-    if token.is_cancelled() {
-        return Err(JobError::cancelled());
-    }
-    Ok(())
 }
 
 /// Dies as `how` asks: a signal on Unix, an exception or `__fastfail` on Windows, `exit(3)`.

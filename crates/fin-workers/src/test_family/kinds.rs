@@ -126,15 +126,18 @@ fn sleep(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     let token = ctx.cancel_token();
     let t0 = Instant::now();
     let every = p.progress_every_ms.unwrap_or(0);
+    // Each progress is due at a multiple of `every` from the start (#1003): a late wake-up
+    // shortens the next wait instead of pushing every later report back.
     let mut slept = 0;
     while slept < p.ms {
-        let step = if every > 0 {
-            every.min(p.ms - slept)
+        let next = if every > 0 {
+            (slept + every).min(p.ms)
         } else {
-            p.ms - slept
+            p.ms
         };
-        sleep_or_cancel(&token, step)?;
-        slept += step;
+        let wait = Duration::from_millis(next).saturating_sub(t0.elapsed());
+        sleep_or_cancel(&token, wait.as_millis() as u64)?;
+        slept = next;
         if every > 0 {
             ctx.progress(
                 Progress::new(slept as f64 / 1000.0, ProgressUnit::Seconds)
