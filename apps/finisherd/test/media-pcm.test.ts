@@ -30,8 +30,15 @@ import { libraryExpect } from "./support/library-expect.ts";
 import { fakeFp2, inProject, projectLocation, testFaultFp, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
 import { closeTestEngines, testClock, testEngine, until, waitThroughBackoff } from "./support/jobs.ts";
+import { backoffMs } from "../src/jobs/isolation.ts";
 
 const OWNER = { kind: "local", id: "local" } as const;
+/**
+ * How long a test waits for a media job that decodes the 50 s source (once or twice): `runJob`'s
+ * 20 s on a quiet machine (`FIN_STRICT_TIMING=1`), else 200 s, a hang guard inside the test's own
+ * timeout (a decode slows with the host's load).
+ */
+const JOB_WAIT_MS = process.env.FIN_STRICT_TIMING === "1" ? 20_000 : 200_000;
 
 let work: string;
 /** 50 s at 48 kHz stereo: 2 chunks of 1,048,576 frames and one of 302,848. */
@@ -171,11 +178,19 @@ async function project(serverData: string, fp: string, path = stereo, duration =
   return engine;
 }
 
-/**
- * A real engine with the media kinds, the cache and the PCM service over one project; `clock`
- * is the job engine's (a `testClock` moves it past a retry's backoff).
- */
-async function setup(fp = fakeFp2("a1"), serverData = realpathSync(mkdtempSync(join(work, "sd-"))), cache?: MediaCache, duration = "50", clock?: Clock.Clock) {
+interface SetupOpts {
+  /** Reused server data (a second engine over the same data); default a new one. */
+  readonly serverData?: string;
+  readonly cache?: MediaCache;
+  /** The asset's duration in seconds (default `"50"`). */
+  readonly duration?: string;
+  /** The job engine's clock (a `testClock` moves it past a retry's backoff). */
+  readonly clock?: Clock.Clock;
+}
+
+/** A real engine with the media kinds, the cache and the PCM service over one project. */
+async function setup(fp = fakeFp2("a1"), opts: SetupOpts = {}) {
+  const { serverData = realpathSync(mkdtempSync(join(work, "sd-"))), cache, duration = "50", clock } = opts;
   const engine = await project(serverData, fp, stereo, duration);
   const c = cache ?? (await openCache(serverData));
   const t = await engineOver(serverData, engine, c, clock);
@@ -273,7 +288,7 @@ describe("the job and the RPC", () => {
 
     const sd = realpathSync(mkdtempSync(join(work, "sd-")));
     const cache = await openCache(sd);
-    const first = await setup(fp, sd, cache);
+    const first = await setup(fp, { serverData: sd, cache });
     const p = params({ fingerprint: fp, asset: first.asset, projectId: first.pid, branch: "main" });
     expect(p.key).toBe(want.key);
     const v = await first.t.submit(MEDIA_PCM, p, { project: first.pid });
@@ -307,12 +322,14 @@ describe("a worker that dies", () => {
     const fp = testFaultFp("crashOnce", "a1");
     const clock = await testClock();
     try {
-      const { t, cache, pcm, pid, asset } = await setup(fp, undefined, undefined, undefined, clock.clock);
+      const { t, cache, pcm, pid, asset } = await setup(fp, { clock: clock.clock });
       const p = params({ fingerprint: fp, asset, projectId: pid, branch: "main" });
       const { id } = await t.submit(MEDIA_PCM, p, { project: pid });
       // The retry's backoff passes on the test clock, not the wall's: two decodes are all the wait.
-      const v = await waitThroughBackoff(t, clock, id, [], 200_000);
+      const delays: number[] = [];
+      const v = await waitThroughBackoff(t, clock, id, delays, JOB_WAIT_MS);
       expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
+      expect(delays).toEqual([backoffMs(1)]);
       expect(v.attempts).toBe(2);
       expect((v.result as { itemErrors?: unknown[] }).itemErrors ?? []).toEqual([]);
       expect(((await cache.lookup(p.key)) as EntryMeta).files).toEqual(want);
@@ -330,8 +347,7 @@ describe("a worker that dies", () => {
     const { t, cache, pid, asset } = await setup(fp);
     const p = params({ fingerprint: fp, asset, projectId: pid, branch: "main" });
     const { id } = await t.submit(MEDIA_PCM, p, { project: pid });
-    // A hang guard within the test's own, not `runJob`'s 20 s: a decode is slower on a loaded host.
-    const v = await t.wait(id, 200_000);
+    const v = await t.wait(id, JOB_WAIT_MS);
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
     // Committed from the first attempt's output, never run again.
     expect(v.attempts).toBe(1);
@@ -342,11 +358,13 @@ describe("a worker that dies", () => {
     const fp = testFaultFp("crashAlways", "a1");
     const clock = await testClock();
     try {
-      const { t, pid, asset } = await setup(fp, undefined, undefined, undefined, clock.clock);
+      const { t, pid, asset } = await setup(fp, { clock: clock.clock });
       const p = params({ fingerprint: fp, asset, projectId: pid, branch: "main" });
       const { id } = await t.submit(MEDIA_PCM, p, { project: pid });
-      const v = await waitThroughBackoff(t, clock, id, [], 200_000);
+      const delays: number[] = [];
+      const v = await waitThroughBackoff(t, clock, id, delays, JOB_WAIT_MS);
       expect(v.state).toBe("failed");
+      expect(delays).toEqual([backoffMs(1)]);
       expect(v.error?.code).toBe("POISON_ITEM");
       expect(v.attempts).toBe(2);
     } finally {
@@ -357,7 +375,7 @@ describe("a worker that dies", () => {
 
 describe("sources past the limit", () => {
   test("an asset longer than 24 h is MEDIA_LIMIT before any job", async () => {
-    const { t, pcm, pid, asset } = await setup(fakeFp2("long"), undefined, undefined, "86401");
+    const { t, pcm, pid, asset } = await setup(fakeFp2("long"), { duration: "86401" });
     const e = await Effect.runPromise(Effect.flip(pcm.request(OWNER, { projectId: pid, asset })));
     expect(e).toMatchObject({ code: "MEDIA_LIMIT", details: { limit: "maxSeconds" } });
     expect(t.engine.list({}).jobs.filter((j) => j.kind === MEDIA_PCM)).toEqual([]);
