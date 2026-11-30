@@ -1,6 +1,6 @@
 // Codex's detection, its `agent.providers` line and the sign-in commands (plan 7E Task 6,
 // Decisions 1, 8, 11, 20, 21; Owner Q7(a)). Everything runs `fake-codex` (no real CLI, no sign-in).
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
@@ -10,7 +10,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { AgentAdmin } from "../src/agent/admin.ts";
 import { ALLOWED_METHODS } from "../src/agent/codex/rpc.ts";
 import { accountKey, accountsOf } from "../src/agent/cli/account.ts";
-import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, compareCodexVersions, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
+import { cliIdentity } from "../src/agent/cli/locate.ts";
+import { AUTH_TTL_MS, accountAnswer, CODEX_CAPABILITIES, codexDetectionKept, compareCodexVersions, type CodexDetectDeps, codexProviderInfo, codexSigninCommands, codexSigninLines, detectCodex, invalidateCodexDetection, parseCodexVersion } from "../src/agent/codex/detect.ts";
 import { providerLine } from "../src/agent/console.ts";
 import { DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
@@ -208,6 +209,50 @@ describe("detection", () => {
     invalidateCodexDetection();
     const same = installFake("same-crash", { script: { accountRead: "crash" } });
     expect(await Effect.runPromise(detectCodex(deps(same.bin)))).toMatchObject({ version: PIN, signedIn: null, problem: { code: "PROVIDER_EXITED" } });
+  });
+
+  test.skipIf(NO_FAKE)("binary_changed: a file replaced between two detect steps is refused and nothing is kept under its old identity (#874, review of f8ae69812)", async () => {
+    const reference = JSON.parse(readFileSync(join(import.meta.dirname, "../../../vendor/codex", PIN, "schema-experimental/codex_app_server_protocol.schemas.json"), "utf8")) as unknown;
+    // Replaced (a new file renamed over it) as the detect sandbox opens, before `--version`; and
+    // while its schema is asked, after `--version`, before `account/read`.
+    const swap = (bin: string) => {
+      const next = `${bin}.next`;
+      copyFileSync(bin, next);
+      appendFileSync(next, "\n");
+      renameSync(next, bin);
+    };
+    for (const step of ["version", "schema"] as const) {
+      invalidateCodexDetection();
+      const fake = installFake(`swap-${step}`);
+      const real = realpathSync(fake.bin);
+      const before = cliIdentity(real);
+      let asked = 0;
+      let swapped = false;
+      const once = () => {
+        if (!swapped) swap(real);
+        swapped = true;
+      };
+      const sandbox = sandboxDeps();
+      const d = deps(fake.bin, {
+        sandbox: step === "version" ? { ...sandbox, status: () => (once(), NOT_READY()) } : sandbox,
+        schema: async () => {
+          asked++;
+          if (step === "schema") once();
+          return reference;
+        },
+      });
+      signIn(d.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
+      const e = await failure(detectCodex(d));
+      expect(e, step).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+      expect(swapped, step).toBe(true);
+      expect(asked, step).toBe(step === "schema" ? 1 : 0);
+      expect(codexDetectionKept(real, before), step).toBe(false);
+      // The new file is checked afresh: detected, and kept under its own identity alone.
+      const again = await Effect.runPromise(detectCodex(deps(fake.bin, { schema: async () => reference })));
+      expect(again.identity, step).not.toEqual(before);
+      expect(codexDetectionKept(real, again.identity), step).toBe(true);
+      expect(codexDetectionKept(real, before), step).toBe(false);
+    }
   });
 
   test.skipIf(NO_FAKE || WIN)("the_user's_codex_on_the_login_path, in_a_fallback_folder, by_the_setting (#874)", async () => {

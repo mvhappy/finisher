@@ -45,13 +45,13 @@ import { openHostSandbox, type SandboxedChild, type SessionSandbox, type Session
 import { type CodexSettings, codexSettings } from "../settings.ts";
 import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
-import { type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch, type Located } from "../cli/locate.ts";
+import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
-import { codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
+import { CODEX_SPEC, codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import { SEMVER } from "./version.ts";
-import { codexSchemaVerdict, invalidateSchemaCache, listed, referenceSchema, runSchema, schemaArgs, schemaDir, schemaFor, schemaKnown } from "./drift.ts";
+import { codexSchemaVerdict, forgetSchema, invalidateSchemaCache, listed, referenceSchema, runSchema, schemaArgs, schemaDir, schemaFor, schemaKnown } from "./drift.ts";
 
 export { compareCodexVersions } from "./version.ts";
 import type { ResultOf } from "./rpc.ts";
@@ -295,19 +295,45 @@ export function invalidateCodexDetection(): void {
   flights.clear();
 }
 
-function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pinned: string, home: string): Effect.Effect<Answer, FinError> {
+/** What detection keeps of the file `real` with `identity` (`undefined`: unreadable, nothing is kept). */
+const identityKey = (real: string, identity: CliIdentity | undefined): string | undefined =>
+  identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
+
+/** Whether detection keeps anything (version, schema, account) of the file `real` with `identity` (tests). */
+export function codexDetectionKept(real: string, identity: CliIdentity | undefined): boolean {
+  const key = identityKey(real, identity);
+  return key !== undefined && (versions.has(key) || schemaKnown(key) || [...accounts.keys()].some((k) => k.endsWith(`\0${key}`)));
+}
+
+function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | undefined, pinned: string, home: string): Effect.Effect<Answer, FinError> {
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
   const now = deps.now ?? Date.now;
+  const key = identityKey(real, identity);
   // Per home too (review of e1c555581): another home is another account.
   const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
+  // The file the search checked (review of f8ae69812): still the same just before each spawn and
+  // before anything is kept, else everything of it is forgotten and detection refuses `binaryChanged`.
+  const unchanged = Effect.try({
+    try: () => void checkProbed(CODEX_SPEC, real, identity),
+    catch: (e) => {
+      if (key !== undefined) {
+        versions.delete(key);
+        forgetSchema(key);
+      }
+      if (accountKeyOf !== undefined) accounts.delete(accountKeyOf);
+      return e as FinError;
+    },
+  });
   // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
   // Its install is read, as for a session (`install.ts`).
   const extraRead = codexInstallRead(real, deps.platform ?? deps.sandbox.platform ?? process.platform);
-  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, ...(cliHome ? { cliHome: true as const } : {}) });
+  const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) =>
+    Effect.flatMap(unchanged, () => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, ...(cliHome ? { cliHome: true as const } : {}) }));
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
-      let version = key === undefined ? undefined : versions.get(key);
+      const kept = key === undefined ? undefined : versions.get(key);
+      let version = kept;
       const hit = accountKeyOf === undefined ? undefined : accounts.get(accountKeyOf);
       let answer = hit !== undefined && now() - hit.at < AUTH_TTL_MS ? hit.answer : undefined;
       // Only the callers of the run that asked see the answer fresh; the cache's copy is not.
@@ -318,7 +344,6 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
         const child = yield* spawn(yield* opened, ["--version"]);
         const out = yield* Effect.tryPromise({ try: () => runVersion(child, ms), catch: (e) => e as FinError });
         version = yield* sync(() => parseCodexVersion(out));
-        if (key !== undefined && gen === generation) versions.set(key, version);
       }
       // The protocol against the pin's (`drift.ts`): a refusal before anything else runs.
       // Its own schema runs in this run's sandbox, opened here (in this scope) when it is not kept.
@@ -332,6 +357,8 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
           }),
         );
       const schema = yield* Effect.promise(() => schemaFor(key, () => (deps.schema !== undefined ? deps.schema(real) : ownBox !== undefined ? own(ownBox) : Promise.resolve(undefined))));
+      // A schema of another file is no verdict on this one.
+      yield* unchanged;
       const verdict = yield* sync(() => codexSchemaVerdict(referenceSchema(pinned), schema, version, pinned));
       if ("problem" in verdict) return yield* Effect.fail(verdict.problem);
       const added = verdict.added;
@@ -345,10 +372,15 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
           ),
         );
         const got = read._tag === "Failure" ? { signedIn: null, problem: read.failure } : read.success;
+        // A spawn refused as another file refuses detection, never an answer.
+        if (read._tag === "Failure" && (read.failure.details as { reason?: unknown } | null)?.reason === "binaryChanged") return yield* Effect.fail(read.failure);
         answer = { ...got, readAt };
-        if (accountKeyOf !== undefined && gen === generation) accounts.set(accountKeyOf, { at: now(), answer });
         fresh = true;
       }
+      // Kept only while the file is still the one checked (review of f8ae69812).
+      yield* unchanged;
+      if (key !== undefined && gen === generation && kept === undefined) versions.set(key, version);
+      if (fresh && accountKeyOf !== undefined && gen === generation) accounts.set(accountKeyOf, { at: now(), answer: answer! });
       const drift = added.length > 0;
       // A Codex whose protocol adds to the pin's is trusted only as far as its handshake decodes (module docs).
       // A sign-in Finisher refuses (an unsupported account, one naming no e-mail) is an answer, not drift.
@@ -371,13 +403,13 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
     const settings = (deps.settings ?? (() => codexSettings(deps.sandbox.serverData)))();
     // The file the search checked, and its identity then (review of e1c555581): never resolved afresh.
     const { path, real, identity } = yield* Effect.tryPromise({ try: () => findCodex(deps, settings, pin), catch: (e) => e as FinError });
-    // Unreadable here: run it every time.
-    const key = identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
+    // Unreadable here: nothing is kept, and the probe refuses it (`binaryChanged`).
+    const key = identityKey(real, identity);
     const home = yield* Effect.tryPromise({ try: () => cliHomeKey(HARNESS, deps.sandbox.serverData, deps.platform ?? deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env), catch: (e) => toFinError(e) });
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
-      const started = Effect.runPromiseExit(probe(deps, real, key, pin.version, home));
+      const started = Effect.runPromiseExit(probe(deps, real, identity, pin.version, home));
       flight = started;
       if (flightKey !== undefined) {
         flights.set(flightKey, started);

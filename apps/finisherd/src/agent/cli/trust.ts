@@ -15,8 +15,10 @@
 // - **free of extended ACL grants** to anyone else: an `allow` entry giving write, append, delete,
 //   chown or the folder equivalents (add a file or folder, delete a child, change the ACL) to any
 //   account but root and the server's user, or any group but a trusted one, refuses the path; so
-//   does an ACL that cannot be read (`sandbox/acl.ts` reads them). macOS reads `ls -led -n` (well-known UUIDs carry the uid or
-//   gid; the user's own is its `GeneratedUID`; any other UUID is someone else), Linux `getfacl -n`
+//   does an ACL that cannot be read, or one with an entry that does not parse (`sandbox/acl.ts`
+//   reads them; review of f8ae69812). macOS reads fin-node's `pathAcl` (`acl_get_link_np`), each
+//   principal placed by number and record type (the compatibility UUIDs, the user's own
+//   `GeneratedUID`, else `dsmemberutil getid -X`; any other is someone else), Linux `getfacl -n`
 //   (named entries and the owning group, masked to their effective rights; `default:` entries
 //   only shape new files). Without `getfacl`, a path `ls` marks with an ACL (`+`) is refused.
 // A link's own mode means nothing; its owner and ACL are checked. Admins are trusted (spec 7
@@ -24,7 +26,7 @@
 import { posix } from "node:path";
 import { type AclEntry, ADMIN_GID } from "../../sandbox/acl.ts";
 
-export { type AclEntry, ADMIN_GID, hostTrust, parseGetfacl, parseMacAcl } from "../../sandbox/acl.ts";
+export { type AclEntry, ADMIN_GID, hostTrust, macAclEntries, macPrincipal, parseGetfacl } from "../../sandbox/acl.ts";
 
 /** A path's own status, links not followed (`lstatSync`'s fields the check reads). */
 export interface TrustStat {

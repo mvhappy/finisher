@@ -1,9 +1,19 @@
 // The host facts `agent/cli/trust.ts`'s check reads that only a process can tell (#874, judge
-// decisions of 2026-11-30): a path's extended ACL entries (macOS `ls -led -n`, Linux `getfacl -n`)
-// and, on macOS, who is in the admin group (gid 80, `dsmemberutil`). Parsers are pure; the
-// readers run each tool without a shell, answers kept per path and status. See `trust.ts`'s
-// module docs for what each entry means to the check.
+// decisions of 2026-11-30): a path's extended ACL entries and, on macOS, who is in the admin group
+// (gid 80, `dsmemberutil`). Answers are kept per path and status. See `trust.ts`'s module docs for
+// what each entry means to the check. Every reader fails closed (review of f8ae69812): an ACL that
+// cannot be read, or an entry that does not parse, is `undefined` (refused), never skipped.
+// - **macOS**: fin-node's `pathAcl` (`acl_get_link_np`), which tells a path with no ACL from one
+//   whose ACL cannot be read (`ls -le` prints nothing either way). Each entry's principal is its
+//   UUID, placed by number and record type: the compatibility UUIDs carry the uid or gid, the
+//   server user's own is its `GeneratedUID`, any other is asked of the directory
+//   (`dsmemberutil getid -X`, which answers `uid: N` or `gid: N`); one it cannot place is unknown
+//   (someone else).
+// - **Linux**: `getfacl -n` (named entries and the owning group, masked to their effective rights;
+//   `default:` entries only shape new files); a line that does not parse refuses. Without
+//   `getfacl`, a path `ls` marks with an ACL (`+`) is refused.
 import { execFileSync } from "node:child_process";
+import { pathAcl, type PathAclEntry } from "@finisher/fin-node";
 
 /** macOS's admin group. */
 export const ADMIN_GID = 80;
@@ -35,32 +45,66 @@ export interface HostTrust {
 
 const USER_UUID = /^FFFFEEEE-DDDD-CCCC-BBBB-AAAA([0-9A-F]{8})$/i;
 const GROUP_UUID = /^ABCDEFAB-CDEF-ABCD-EFAB-CDEF([0-9A-F]{8})$/i;
+const UUID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 
-/** macOS `ls -led -n <path>`'s ACL lines (module docs); `self` is the server user's `GeneratedUID`. */
-export function parseMacAcl(text: string, self: string | undefined, uid: number): AclEntry[] {
+/** An ACL principal placed by number and record type, or `undefined` (someone else). */
+export type Principal = { readonly kind: "user" | "group"; readonly id: number } | undefined;
+
+/** macOS `acl_perm_t` bits (fin-node's `PERM_BITS`) by the names `trust.ts` reads. */
+const MAC_PERMS: readonly (readonly [number, string])[] = [
+  [1 << 1, "read"], [1 << 2, "write"], [1 << 3, "execute"], [1 << 4, "delete"], [1 << 5, "append"], [1 << 6, "delete_child"], [1 << 7, "readattr"],
+  [1 << 8, "writeattr"], [1 << 9, "readextattr"], [1 << 10, "writeextattr"], [1 << 11, "readsecurity"], [1 << 12, "writesecurity"], [1 << 13, "chown"], [1 << 20, "synchronize"],
+];
+const KNOWN_BITS = MAC_PERMS.reduce((a, [b]) => a | b, 0);
+const ALLOW = 1;
+const DENY = 2;
+
+/**
+ * A path's macOS ACL entries as `pathAcl` read them, placed by `place` (module docs); `undefined`
+ * when any entry does not parse (a tag that is neither allow nor deny, no qualifier or one that is
+ * no UUID, a permission bit Finisher does not know).
+ */
+export function macAclEntries(records: readonly PathAclEntry[], place: (uuid: string) => Principal): AclEntry[] | undefined {
   const out: AclEntry[] = [];
-  for (const line of text.split("\n")) {
-    const m = /^\s*\d+:\s+(\S+)\s+(?:inherited\s+)?(allow|deny)\s+(\S+)\s*$/.exec(line);
-    if (m === null) continue;
-    const [, who, how, perms] = m as unknown as [string, string, string, string];
-    const u = USER_UUID.exec(who);
-    const g = GROUP_UUID.exec(who);
-    const principal =
-      u !== null ? { kind: "user" as const, id: parseInt(u[1]!, 16) } : g !== null ? { kind: "group" as const, id: parseInt(g[1]!, 16) } : self !== undefined && who.toUpperCase() === self.toUpperCase() ? { kind: "user" as const, id: uid } : { kind: "unknown" as const };
-    out.push({ ...principal, allow: how === "allow", perms: perms.split(",").filter((p) => p !== ""), raw: line });
+  for (const r of records) {
+    if ((r.tag !== ALLOW && r.tag !== DENY) || r.qualifier === null || !UUID.test(r.qualifier) || !Number.isInteger(r.perms) || (r.perms & ~KNOWN_BITS) !== 0) return undefined;
+    const perms = MAC_PERMS.filter(([b]) => (r.perms & b) !== 0).map(([, n]) => n);
+    const who = place(r.qualifier.toUpperCase());
+    out.push({ ...(who ?? { kind: "unknown" as const }), allow: r.tag === ALLOW, perms, raw: `${r.qualifier} ${r.tag === ALLOW ? "allow" : "deny"} ${perms.join(",")}` });
   }
   return out;
+}
+
+/**
+ * Places a UUID (module docs): the compatibility UUIDs by their number, `self` as `uid`, any other
+ * by `lookup` (`dsmemberutil getid -X <uuid>`'s answer, `uid: N` or `gid: N`); else `undefined`.
+ */
+export function macPrincipal(uuid: string, self: string | undefined, uid: number, lookup: (uuid: string) => string | undefined): Principal {
+  const u = USER_UUID.exec(uuid);
+  if (u !== null) return { kind: "user", id: parseInt(u[1]!, 16) };
+  const g = GROUP_UUID.exec(uuid);
+  if (g !== null) return { kind: "group", id: parseInt(g[1]!, 16) };
+  if (self !== undefined && uuid.toUpperCase() === self.toUpperCase()) return { kind: "user", id: uid };
+  if (!UUID.test(uuid)) return undefined;
+  const m = /^(uid|gid): (\d+)$/.exec(lookup(uuid)?.trim() ?? "");
+  return m === null ? undefined : { kind: m[1] === "uid" ? "user" : "group", id: Number(m[2]) };
 }
 
 const RIGHTS = [["r", "read"], ["w", "write"], ["x", "execute"]] as const;
 const rightsOf = (s: string) => RIGHTS.filter(([c], i) => s[i] === c).map(([, n]) => n);
 
-/** Linux `getfacl -n <path>`: named entries and the owning group (`gid`), at their effective rights. */
-export function parseGetfacl(text: string, gid: number | undefined): AclEntry[] {
+/**
+ * Linux `getfacl -n <path>`: named entries and the owning group (`gid`), at their effective rights;
+ * `undefined` when a line is none of a comment, an entry (`user`, `group`, `mask`, `other`, each
+ * maybe `default:`) or empty.
+ */
+export function parseGetfacl(text: string, gid: number | undefined): AclEntry[] | undefined {
   const out: AclEntry[] = [];
   for (const line of text.split("\n")) {
-    const m = /^(user|group):([^:]*):([rwx-]{3})\s*(?:#effective:([rwx-]{3}))?\s*$/.exec(line);
-    if (m === null) continue;
+    if (line.trim() === "" || line.startsWith("#")) continue;
+    if (/^(?:default:)?(?:mask|other)::[rwx-]{3}\s*$/.test(line) || /^default:(?:user|group):\d*:[rwx-]{3}\s*(?:#effective:[rwx-]{3})?\s*$/.test(line)) continue;
+    const m = /^(user|group):(\d*):([rwx-]{3})\s*(?:#effective:([rwx-]{3}))?\s*$/.exec(line);
+    if (m === null) return undefined;
     const [, kind, who, perms, effective] = m as unknown as [string, "user" | "group", string, string, string | undefined];
     // `user::` is the owner (checked as such); a named one, and the owning group, are the others.
     if (kind === "user" && who === "") continue;
@@ -71,6 +115,8 @@ export function parseGetfacl(text: string, gid: number | undefined): AclEntry[] 
 }
 
 type Exec = (cmd: string, args: readonly string[]) => string | undefined;
+/** A path's own macOS ACL as read (fin-node's `pathAcl`); throws when it cannot be read. */
+type ReadMacAcl = (p: string) => readonly PathAclEntry[];
 const exec: Exec = (cmd, args) => {
   try {
     return execFileSync(cmd, args, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 });
@@ -98,7 +144,7 @@ function keptReader(read: (p: string, st: AclStat) => readonly AclEntry[] | unde
 }
 
 /** The real seams on `platform`: the ACL reader, and on macOS the admin group (module docs). */
-export function hostTrust(platform: NodeJS.Platform, uid: number, run: Exec = exec): HostTrust {
+export function hostTrust(platform: NodeJS.Platform, uid: number, run: Exec = exec, readMacAcl: ReadMacAcl = pathAcl): HostTrust {
   if (platform === "darwin") {
     const self = run("dsmemberutil", ["getuuid", "-u", String(uid)])?.trim();
     const members = new Map<number, boolean>();
@@ -107,9 +153,19 @@ export function hostTrust(platform: NodeJS.Platform, uid: number, run: Exec = ex
       if (a === undefined) members.set(u, (a = run("dsmemberutil", ["checkmembership", "-u", String(u), "-g", String(ADMIN_GID)])?.trim() === "user is a member of the group"));
       return a;
     };
+    const placed = new Map<string, Principal>();
+    const place = (uuid: string): Principal => {
+      if (!placed.has(uuid)) placed.set(uuid, macPrincipal(uuid, self, uid, (u) => run("dsmemberutil", ["getid", "-X", u])));
+      return placed.get(uuid);
+    };
     const acl = keptReader((p) => {
-      const t = run("/bin/ls", ["-led", "-n", "--", p]);
-      return t === undefined ? undefined : parseMacAcl(t, self, uid);
+      let records: readonly PathAclEntry[];
+      try {
+        records = readMacAcl(p);
+      } catch {
+        return undefined;
+      }
+      return macAclEntries(records, place);
     });
     return { acl, admin: { member } };
   }

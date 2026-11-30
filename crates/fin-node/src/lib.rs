@@ -72,6 +72,7 @@ mod maintenance;
 mod media;
 mod models;
 mod mounts;
+mod path_acl;
 mod peer;
 mod pipe_client;
 #[cfg(windows)]
@@ -368,6 +369,40 @@ pub fn process_environment(pid: u32) -> Result<Option<Vec<String>>> {
             Error::new(
                 Status::GenericFailure,
                 format!("the process environment cannot be read: {e}"),
+            )
+        })
+}
+
+/// One entry of a path's own extended ACL (`path_acl`), as read.
+#[napi(object)]
+pub struct PathAclEntry {
+    /// `ACL_EXTENDED_ALLOW` 1, `ACL_EXTENDED_DENY` 2; anything else as read.
+    pub tag: u32,
+    /// The principal's UUID (upper case), `null` when the entry names none.
+    pub qualifier: Option<String>,
+    /// `acl_perm_t` bits.
+    pub perms: u32,
+}
+
+/// A path's own extended ACL (`acl_get_link_np`, a link's own; review of f8ae69812 on #874):
+/// empty only for a path with none; an error when it cannot be read. macOS only: an error
+/// elsewhere.
+#[napi]
+pub fn path_acl(path: String) -> Result<Vec<PathAclEntry>> {
+    path_acl::path_acl(&path)
+        .map(|v| {
+            v.into_iter()
+                .map(|r| PathAclEntry {
+                    tag: r.tag,
+                    qualifier: r.qualifier,
+                    perms: r.perms,
+                })
+                .collect()
+        })
+        .map_err(|e| {
+            Error::new(
+                Status::GenericFailure,
+                format!("the ACL of {path} cannot be read: {e}"),
             )
         })
 }

@@ -4,8 +4,13 @@
 // admin; any ACL entry that lets anyone outside root, the server's user and the trusted groups
 // write, append, delete or chown refuses the path. Every folder up to `/`, every link hop and the
 // file reached are checked. Everything runs through injected stat, ACL and group seams.
+import { execFileSync } from "node:child_process";
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { ADMIN_GID, type AclEntry, checkedTarget, hostTrust, parseGetfacl, parseMacAcl, type TrustFs, type TrustStat } from "../src/agent/cli/trust.ts";
+import type { PathAclEntry } from "@finisher/fin-node";
+import { ADMIN_GID, type AclEntry, checkedTarget, hostTrust, macAclEntries, macPrincipal, parseGetfacl, type TrustFs, type TrustStat } from "../src/agent/cli/trust.ts";
 
 type Entry = [uid: number, gid: number, mode: number, kind: "d" | "f" | "l", target?: string];
 const UID = 501;
@@ -117,24 +122,52 @@ describe("extended ACLs", () => {
 
 describe("ACL readers", () => {
   const ME = "4143C2DD-54A3-428A-AEBD-D59CD5BD63EE";
-  test("macOS ls -lend: well-known UUIDs map to numbers, the user's own UUID to its uid, others are unknown", () => {
-    const text = [
-      "-rw-r--r--+ 1 501  0  0 Nov 30 07:34 /x/f",
-      " 0: FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000 deny delete",
-      " 1: ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C allow chown",
-      " 2: ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050 inherited allow write,append",
-      ` 3: ${ME} allow add_file,delete_child,file_inherit`,
-      " 4: 11111111-2222-3333-4444-555555555555 allow write",
-      "",
-    ].join("\n");
-    expect(parseMacAcl(text, ME, UID).map(({ raw: _, ...e }) => e)).toEqual([
+  const W = 1 << 2;
+  const rec = (qualifier: string | null, perms: number, tag = 1): PathAclEntry => ({ tag, qualifier, perms });
+  const place = (uuid: string) => macPrincipal(uuid, ME, UID, (u) => (u === "AAAAAAAA-0000-0000-0000-000000000050" ? "gid: 80\n" : u === "BBBBBBBB-0000-0000-0000-000000000001" ? "uid: 503\n" : undefined));
+
+  test("macOS pathAcl: principals by number and record type: compatibility UUIDs, the user's own, a typed lookup; others unknown", () => {
+    const entries = macAclEntries(
+      [
+        rec("FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000", 1 << 4, 2),
+        rec("ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C", 1 << 13),
+        rec("ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050", W | (1 << 5)),
+        rec(ME.toLowerCase(), W | (1 << 6)),
+        rec("AAAAAAAA-0000-0000-0000-000000000050", W),
+        rec("BBBBBBBB-0000-0000-0000-000000000001", W),
+        rec("11111111-2222-3333-4444-555555555555", W),
+      ],
+      place,
+    );
+    expect(entries?.map(({ raw: _, ...e }) => e)).toEqual([
       { kind: "user", id: 0, allow: false, perms: ["delete"] },
       { kind: "group", id: 12, allow: true, perms: ["chown"] },
       { kind: "group", id: 80, allow: true, perms: ["write", "append"] },
-      { kind: "user", id: UID, allow: true, perms: ["add_file", "delete_child", "file_inherit"] },
+      { kind: "user", id: UID, allow: true, perms: ["write", "delete_child"] },
+      { kind: "group", id: 80, allow: true, perms: ["write"] },
+      { kind: "user", id: 503, allow: true, perms: ["write"] },
       { kind: "unknown", allow: true, perms: ["write"] },
     ]);
-    expect(parseMacAcl("drwxr-xr-x  3 0  0  96 Aug  8  2025 /opt\n", ME, UID)).toEqual([]);
+    expect(macAclEntries([], place)).toEqual([]);
+    // The real gid 80 group by a UUID other than the compatibility one: trusted as admin.
+    const fs = fsOf(BREW, { acls: { "/opt/homebrew/bin": macAclEntries([rec("AAAAAAAA-0000-0000-0000-000000000050", W)], place)! } });
+    expect(checkedTarget("/opt/homebrew/bin/codex", fs)).toMatchObject({ real: REAL });
+    // A lookup that answers nothing usable is someone else.
+    for (const answer of [undefined, "", "There was an unknown error.", "gid: x", "uid: 1 2"]) expect(macPrincipal("CCCCCCCC-0000-0000-0000-000000000000", ME, UID, () => answer), String(answer)).toBeUndefined();
+  });
+
+  test("macOS: a malformed entry refuses the path (review of f8ae69812)", () => {
+    for (const [name, r] of [
+      ["tag", rec("ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050", W, 0)],
+      ["no qualifier", rec(null, W)],
+      ["not a UUID", rec("admin", W)],
+      ["unknown bit", rec("ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050", 1 << 30)],
+    ] as const) {
+      expect(macAclEntries([rec("FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000", W), r], place), name).toBeUndefined();
+      const h = hostTrust("darwin", UID, () => undefined, () => [r]);
+      const fs: TrustFs = { ...fsOf(BREW), acl: (p, st) => h.acl!(p, st) };
+      expect(checkedTarget("/opt/homebrew/bin/codex", fs), name).toEqual({ problem: "/: its access control list cannot be read" });
+    }
   });
 
   test("Linux getfacl -n: named entries and the owning group, masked to their effective rights; defaults ignored", () => {
@@ -152,46 +185,76 @@ describe("ACL readers", () => {
       "default:user:1003:rwx",
       "",
     ].join("\n");
-    expect(parseGetfacl(text, 1000).map(({ raw: _, ...e }) => e)).toEqual([
+    expect(parseGetfacl(text, 1000)!.map(({ raw: _, ...e }) => e)).toEqual([
       { kind: "user", id: 1001, allow: true, perms: ["read", "execute"] },
       { kind: "user", id: 1002, allow: true, perms: ["read", "write", "execute"] },
       { kind: "group", id: 1000, allow: true, perms: ["read", "execute"] },
       { kind: "group", id: 27, allow: true, perms: ["read", "write"] },
     ]);
+    // A line that does not parse refuses, never skipped.
+    for (const bad of ["user:alice:rwx", "group:27:rwz", "flags: -s-", "garbage"]) expect(parseGetfacl(`user::rwx\n${bad}\n`, 1000), bad).toBeUndefined();
   });
 
   test("Linux: a named group's write follows the private-group rule", () => {
     const linux: Record<string, Entry> = { "/": [0, 0, 0o755, "d"], "/home": [0, 0, 0o755, "d"], "/home/u": [1000, 1000, 0o755, "d"], "/home/u/codex": [1000, 1000, 0o755, "f"] };
     const fs = (privateGroup: (g: number) => boolean, acl: AclEntry[]): TrustFs => ({ ...fsOf(linux, { adminSeam: false, acls: { "/home/u": acl } }), uid: 1000, privateGroup });
-    const named = parseGetfacl("group:1000:rwx\n", 1000);
+    const named = parseGetfacl("group:1000:rwx\n", 1000)!;
     expect(checkedTarget("/home/u/codex", fs((g) => g === 1000, named))).toMatchObject({ real: "/home/u/codex" });
     expect(checkedTarget("/home/u/codex", fs(() => false, named))).toMatchObject({ problem: expect.stringMatching(/lets group 1000/) });
-    expect(checkedTarget("/home/u/codex", fs(() => true, parseGetfacl("user:1001:-w-\n", 1000)))).toMatchObject({ problem: expect.stringMatching(/lets user 1001/) });
+    expect(checkedTarget("/home/u/codex", fs(() => true, parseGetfacl("user:1001:-w-\n", 1000)!))).toMatchObject({ problem: expect.stringMatching(/lets user 1001/) });
   });
 });
 
 describe("the host seams (hostTrust)", () => {
   const st = (o: Partial<TrustStat> = {}): TrustStat => ({ uid: UID, gid: 20, mode: 0o755, dev: 1, ino: 7, ctimeMs: 9, isDirectory: () => false, isSymbolicLink: () => false, ...o });
-  test("macOS: membership of gid 80 by number, ACLs by ls -led -n, kept until the status changes", () => {
+  test("macOS: membership of gid 80 by number, ACLs by fin-node's pathAcl, kept until the status changes; an unreadable ACL refuses", () => {
     const calls: string[] = [];
     const run = (cmd: string, args: readonly string[]) => {
       calls.push([cmd, ...args].join(" "));
       if (args[0] === "getuuid") return "4143C2DD-54A3-428A-AEBD-D59CD5BD63EE\n";
       if (args[0] === "checkmembership") return args[2] === String(UID) ? "user is a member of the group\n" : "user is not a member of the group\n";
-      return "-rwxr-xr-x+ 1 501 20 1 Nov 30 07:34 /x\n 0: 4143C2DD-54A3-428A-AEBD-D59CD5BD63EE allow write\n";
+      if (args[0] === "getid") return args[2] === "DDDDDDDD-0000-0000-0000-000000000050" ? "gid: 80\n" : undefined;
+      return undefined;
     };
-    const h = hostTrust("darwin", UID, run);
+    const reads: string[] = [];
+    const read = (p: string): PathAclEntry[] => {
+      reads.push(p);
+      if (p === "/unreadable") throw new Error("the ACL of /unreadable cannot be read: Permission denied");
+      return [{ tag: 1, qualifier: "4143C2DD-54A3-428A-AEBD-D59CD5BD63EE", perms: 1 << 2 }, { tag: 1, qualifier: "DDDDDDDD-0000-0000-0000-000000000050", perms: 1 << 2 }];
+    };
+    const h = hostTrust("darwin", UID, run, read);
     expect(h.admin!.member(UID)).toBe(true);
     expect(h.admin!.member(STRANGER)).toBe(false);
     expect(h.admin!.member(UID)).toBe(true);
     expect(calls.filter((c) => c.includes("checkmembership"))).toEqual([`dsmemberutil checkmembership -u ${UID} -g 80`, `dsmemberutil checkmembership -u ${STRANGER} -g 80`]);
-    expect(h.acl!("/x", st())).toMatchObject([{ kind: "user", id: UID, allow: true, perms: ["write"] }]);
+    expect(h.acl!("/x", st())).toMatchObject([{ kind: "user", id: UID, allow: true, perms: ["write"] }, { kind: "group", id: 80, allow: true, perms: ["write"] }]);
     h.acl!("/x", st());
-    expect(calls.filter((c) => c.startsWith("/bin/ls"))).toEqual(["/bin/ls -led -n -- /x"]);
+    expect(reads).toEqual(["/x"]);
+    expect(calls.filter((c) => c.includes("getid"))).toEqual(["dsmemberutil getid -X DDDDDDDD-0000-0000-0000-000000000050"]);
     h.acl!("/x", st({ ctimeMs: 10 }));
-    expect(calls.filter((c) => c.startsWith("/bin/ls")).length).toBe(2);
-    // An ls that fails: unreadable (refused), and not kept.
-    expect(hostTrust("darwin", UID, () => undefined).acl!("/y", st())).toBeUndefined();
+    expect(reads).toEqual(["/x", "/x"]);
+    // An ACL that cannot be read: refused, and not kept.
+    expect(h.acl!("/unreadable", st({ ino: 8 }))).toBeUndefined();
+    expect(h.acl!("/unreadable", st({ ino: 8 }))).toBeUndefined();
+    expect(reads.filter((p) => p === "/unreadable").length).toBe(2);
+    const fs: TrustFs = { ...fsOf({ "/": [0, 0, 0o755, "d"], "/unreadable": [0, 0, 0o755, "f"] }), acl: (p, s) => h.acl!(p, s) };
+    expect(checkedTarget("/unreadable", fs)).toEqual({ problem: "/unreadable: its access control list cannot be read" });
+  });
+
+  test.skipIf(process.platform !== "darwin")("macOS, for real: no ACL is empty, a real grant is read and placed, a missing path is unreadable", () => {
+    const dir = mkdtempSync(join(tmpdir(), "trust-acl-"));
+    try {
+      const f = join(dir, "f");
+      writeFileSync(f, "");
+      const h = hostTrust("darwin", process.getuid!());
+      const stOf = (p: string) => lstatSync(p);
+      expect(h.acl!(f, stOf(f))).toEqual([]);
+      execFileSync("chmod", ["+a", "group:staff allow write,append", f]);
+      expect(h.acl!(f, stOf(f))).toMatchObject([{ kind: "group", id: 20, allow: true, perms: expect.arrayContaining(["write", "append"]) }]);
+      expect(h.acl!(join(dir, "missing"), { ...stOf(f), ino: 1 })).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("Linux: getfacl -n, else ls's + refuses; links have no ACL of their own; no admin exception", () => {

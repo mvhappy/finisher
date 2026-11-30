@@ -89,6 +89,11 @@ export function invalidateSchemaCache(): void {
   kept.clear();
 }
 
+/** Forgets the schema kept for `key` (the file changed since it was checked). */
+export function forgetSchema(key: string): void {
+  kept.delete(key);
+}
+
 /** Whether a schema is kept for `key` (detection opens no sandbox for it then). */
 export const schemaKnown = (key: string | undefined): boolean => key !== undefined && kept.has(key);
 

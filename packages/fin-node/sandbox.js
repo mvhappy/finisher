@@ -26,6 +26,10 @@ export function sandboxUserToolchains(input, path) {
   return native.sandboxUserToolchains(JSON.stringify(input), [...path]);
 }
 
+export function pathAcl(path) {
+  return native.pathAcl(path);
+}
+
 export function mountPoints() {
   return native.mountPoints();
 }
