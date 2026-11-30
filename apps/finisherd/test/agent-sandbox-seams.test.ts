@@ -86,13 +86,19 @@ async function run(box: SessionSandbox, argv: readonly string[], env?: Record<st
   return collect(child);
 }
 
+/**
+ * A child's output, each stream read to its end, and its exit. `exited` settles at the exit, not
+ * when the output has been read: a child gone before this is called (a loaded host, #1021) still
+ * has its output kept (`keepOutput`), but read only up to `exited` it came back empty.
+ */
 async function collect(child: SandboxedChild) {
   child.stdin.end();
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (b) => (stdout += String(b)));
-  child.stderr.on("data", (b) => (stderr += String(b)));
-  const exit = await child.exited;
+  const read = async (r: AsyncIterable<Buffer | string>) => {
+    let out = "";
+    for await (const c of r) out += String(c);
+    return out;
+  };
+  const [stdout, stderr, exit] = await Promise.all([read(child.stdout), read(child.stderr), child.exited]);
   return { code: exit.code, stdout, stderr };
 }
 
