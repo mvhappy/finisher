@@ -16,6 +16,7 @@ import { GC_AGES, type GcDeps, GcLists, type GcRequest, LIST_TTL_MS, workspaceGc
 import { CommittedCache, committedPaths, type HistorySource } from "../src/agent/workspace/history.ts";
 import { workspaceList } from "../src/agent/workspace/list.ts";
 import { writeSpill } from "../src/agent/workspace/spill.ts";
+import { WorkspaceLock } from "../src/agent/workspace/lock.ts";
 import { type PlaceDeps, placingCommit, placeWorkspaceFile, STAGING_DIR, workspaceTarget } from "../src/agent/workspace/place.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { finError } from "../src/errors.ts";
@@ -57,6 +58,23 @@ const placed = (rel: string, o: { ageMs?: number; session?: string; bytes?: stri
   write(rel, bytes, o.ageMs ?? 0);
   store.placements.record({ projectId: P, path: rel, blake3: blake3Hex(Buffer.from(bytes)), ...(o.session === undefined ? {} : { sessionId: o.session }), at: now - (o.ageMs ?? 0) });
 };
+/** The workspace lock, telling each caller's number when it asks and the order they get it in. */
+class WatchedLock extends WorkspaceLock {
+  readonly order: number[] = [];
+  #calls = 0;
+  readonly #asks: Array<(n: number) => void> = [];
+  /** The number of the next caller to ask for the lock, once it has asked. */
+  nextAsk(): Promise<number> {
+    return new Promise((r) => this.#asks.push(r));
+  }
+  override with<A, E, R>(projectId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.suspend(() => {
+      const n = ++this.#calls;
+      this.#asks.shift()?.(n);
+      return super.with(projectId, Effect.andThen(Effect.sync(() => void this.order.push(n)), effect));
+    });
+  }
+}
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
 const fail = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(Effect.flip(e));
 const gc = (req: Partial<GcRequest> = {}, p: Principal = LOCAL) => run(workspaceGc(deps, p, { projectId: P, ...req } as GcRequest));
@@ -283,22 +301,36 @@ describe("what gc deletes", () => {
   });
 
   test("gc_concurrent_commit_wins: a commit naming a listed placement lands while gc waits for the lock", async () => {
+    // Every step is ordered by the lock itself, not by time (#992: a loaded host took longer than
+    // the old 20 ms waits to reach the lock, so gc took it first).
+    const lock = new WatchedLock();
+    deps = { ...deps, lock };
     placed("assets/p-1111111111111111.png", { ageMs: 2 * DAY });
     const l = await dry();
     expect(l.deletedFiles).toEqual(["assets/p-1111111111111111.png"]);
     // A commit naming it holds the lock (the commit handler's `placingCommit`) until released.
+    const holding = Effect.runSync(Deferred.make<void>());
     const release = Effect.runSync(Deferred.make<void>());
-    const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock: store.placements.lock };
+    const placeDeps: PlaceDeps = { placements: store.placements, ensure: () => Effect.void, dirOf: () => dir, isSession: () => false, now: () => now, lock };
     const tx = { ops: [{ op: "asset.add", id: "$a", location: { root: { kind: "project" }, path: "assets/p-1111111111111111.png" } }] };
-    const commit = Effect.runFork(placingCommit(placeDeps, P, tx, Effect.andThen(Deferred.await(release), Effect.succeed("landed"))));
-    // Let the commit take the lock first.
-    await new Promise((r) => setTimeout(r, 20));
+    const held = Effect.andThen(Deferred.succeed(holding, undefined), Effect.andThen(Deferred.await(release), Effect.succeed("landed")));
+    const commitAsks = lock.nextAsk();
+    const commit = Effect.runFork(placingCommit(placeDeps, P, tx, held));
+    const c = await commitAsks;
+    await Effect.runPromise(Deferred.await(holding));
+    const gcAsks = lock.nextAsk();
     const deleting = gc({ list: l.list });
-    await new Promise((r) => setTimeout(r, 20));
+    const g = await gcAsks;
+    // Asked while the commit holds it: gets it only after gc, so gc was already waiting.
+    const probeAsks = lock.nextAsk();
+    const probe = Effect.runPromise(lock.with(P, Effect.void));
+    const q = await probeAsks;
     expect(existsSync(join(dir, "assets/p-1111111111111111.png"))).toBe(true);
     Effect.runSync(Deferred.succeed(release, undefined));
     expect(await Effect.runPromise(Fiber.join(commit))).toBe("landed");
     const r = await deleting;
+    await probe;
+    expect(lock.order.slice(-3)).toEqual([c, g, q]);
     expect(r).toMatchObject({ deletedFiles: [], skipped: [{ path: "assets/p-1111111111111111.png", reason: "committed" }] });
     expect(existsSync(join(dir, "assets/p-1111111111111111.png"))).toBe(true);
   });
