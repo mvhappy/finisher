@@ -14,7 +14,7 @@
 // - **no schema** (the CLI has no such command, fails, or writes no bundle): refused
 //   `PROVIDER_VERSION {reason: "noSchema"}`.
 // The version is reported in each message; it decides nothing.
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FinError } from "@finisher/contracts";
@@ -24,8 +24,8 @@ import { diffCodexSchema } from "./schema-diff.ts";
 const HARNESS = "codex";
 /** The bundle file the schema directory holds. */
 export const SCHEMA_BUNDLE = "codex_app_server_protocol.schemas.json";
-/** The largest bundle read (0.167.0's is about 0.9 MB). */
-const BUNDLE_CAP = 32 * 1024 * 1024;
+/** The largest bundle read (0.167.0's is about 0.9 MB): a larger one is no schema. */
+export const BUNDLE_CAP = 16 * 1024 * 1024;
 /** How many names a message lists before "and N more". */
 const LISTED = 8;
 
@@ -107,25 +107,46 @@ export function schemaFor(key: string | undefined, source: () => Promise<unknown
   return r;
 }
 
-/** The bundle `dir` holds, parsed, or `undefined` (missing, too large, not JSON). */
-export function readBundle(dir: string): unknown {
+/**
+ * The bundle `dir` holds, parsed, or `undefined` (review of f8ae69812): `dir` must still be the
+ * folder `schemaDir` made (`made`: its device and inode; not a link), and the bundle a regular file
+ * of at most `cap` bytes, opened without following a link and without blocking (a FIFO is refused
+ * by its status, never read), and read through that descriptor with a bounded read. Anything else
+ * (missing, a link, a FIFO or device, too large, not JSON) is no schema.
+ */
+export function readBundle(dir: string, made?: { readonly dev: number; readonly ino: number }, cap: number = BUNDLE_CAP): unknown {
+  let fd: number | undefined;
   try {
-    const f = join(dir, SCHEMA_BUNDLE);
-    if (statSync(f).size > BUNDLE_CAP) return undefined;
-    return JSON.parse(readFileSync(f, "utf8")) as unknown;
+    const d = lstatSync(dir);
+    if (!d.isDirectory() || (made !== undefined && (d.dev !== made.dev || d.ino !== made.ino))) return undefined;
+    fd = openSync(join(dir, SCHEMA_BUNDLE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > cap) return undefined;
+    // One byte past the cap tells a file that grew since its status.
+    const buf = Buffer.alloc(Math.min(st.size, cap) + 1);
+    let n = 0;
+    for (;;) {
+      const r = readSync(fd, buf, n, buf.length - n, null);
+      if (r === 0) break;
+      n += r;
+      if (n > cap) return undefined;
+    }
+    return JSON.parse(buf.subarray(0, n).toString("utf8")) as unknown;
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
 /** The arguments that make Codex write its schema into `dir`. */
 export const schemaArgs = (dir: string): string[] => ["app-server", "generate-json-schema", "--experimental", "--out", dir];
 
-/** A fresh folder for one schema run, under the sandbox's workspace. */
-export function schemaDir(workspace: string): string {
-  const dir = join(workspace, `codex-schema-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return dir;
+/** A fresh folder for one schema run, under the sandbox's workspace (`mkdtemp`: mode 0700), and its identity. */
+export function schemaDir(workspace: string): { readonly dir: string; readonly dev: number; readonly ino: number } {
+  const dir = mkdtempSync(join(workspace, "codex-schema-"));
+  const st = lstatSync(dir);
+  return { dir, dev: st.dev, ino: st.ino };
 }
 
 /** What `runSchema` needs of a started process (`SandboxedChild`). */
@@ -138,10 +159,11 @@ export interface SchemaChild {
 }
 
 /**
- * The schema the started `codex app-server generate-json-schema … --out dir` wrote, once it exits
- * 0 within `ms`; else `undefined` (no such command, a failure, a timeout: the child is killed).
+ * The schema the started `codex app-server generate-json-schema … --out <made.dir>` wrote, once it
+ * exits 0 within `ms` (`readBundle`); else `undefined` (no such command, a failure, a timeout: the
+ * child is killed).
  */
-export async function runSchema(child: SchemaChild, dir: string, ms: number): Promise<unknown> {
+export async function runSchema(child: SchemaChild, made: { readonly dir: string; readonly dev: number; readonly ino: number }, ms: number): Promise<unknown> {
   child.stdin.end();
   child.stdout.resume();
   child.stderr.resume();
@@ -154,5 +176,5 @@ export async function runSchema(child: SchemaChild, dir: string, ms: number): Pr
     await child.exited.catch(() => undefined);
     return undefined;
   }
-  return r.code === 0 ? readBundle(dir) : undefined;
+  return r.code === 0 ? readBundle(made.dir, made) : undefined;
 }

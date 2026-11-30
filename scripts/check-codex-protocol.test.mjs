@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { RPC, allowedMethods, findings } from "./check-codex-protocol.mjs";
+import { RPC, allowedMethods, findings, neutralVariantFindings } from "./check-codex-protocol.mjs";
 import { OUT, readPinVersion } from "./gen-codex-protocol.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -116,4 +116,12 @@ test("the drift classifier finds the pinned schema's approval and sandbox types 
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("the classifier self-check: a neutral variant carrying an approval payload must be refused (review of f8ae69812)", () => {
+  const bundle = JSON.parse(readFileSync(join(ROOT, "vendor/codex", readPinVersion(ROOT), "schema-experimental", "codex_app_server_protocol.schemas.json"), "utf8"));
+  assert.deepEqual(neutralVariantFindings(bundle), []);
+  // A classifier that reads names alone lets the neutral variants through.
+  const blind = neutralVariantFindings(bundle, () => ({ added: ["x"], sensitive: [], incompatible: [] }));
+  assert.ok(blind.some((x) => x.startsWith("CODEX_PROTOCOL_SENSITIVE") && x.includes("item/commandExecution/requestApproval")), blind.join("\n"));
 });

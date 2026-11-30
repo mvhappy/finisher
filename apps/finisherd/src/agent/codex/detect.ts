@@ -326,9 +326,9 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
       const own = (b: SessionSandbox) =>
         Effect.runPromise(
           Effect.gen(function* () {
-            const dir = yield* sync(() => schemaDir(b.workspace));
-            const child = yield* spawn(b, schemaArgs(dir));
-            return yield* Effect.promise(() => runSchema(child, dir, ms));
+            const made = yield* sync(() => schemaDir(b.workspace));
+            const child = yield* spawn(b, schemaArgs(made.dir));
+            return yield* Effect.promise(() => runSchema(child, made, ms));
           }),
         );
       const schema = yield* Effect.promise(() => schemaFor(key, () => (deps.schema !== undefined ? deps.schema(real) : ownBox !== undefined ? own(ownBox) : Promise.resolve(undefined))));

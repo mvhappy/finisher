@@ -3,13 +3,15 @@
 // Identical runs quietly; only additive changes run with a notice naming them; any change to an
 // approval or sandbox message, and any removal or incompatible change, is refused; no schema is
 // refused. Every case here goes through an injected schema source.
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FinError } from "@finisher/contracts";
-import { describe, expect, test } from "vitest";
-import { diffCodexSchema, flattenDefinitions, sensitiveTypes } from "../src/agent/codex/schema-diff.ts";
-import { codexSchemaVerdict, referenceSchema, schemaFor, invalidateSchemaCache } from "../src/agent/codex/drift.ts";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { diffCodexSchema, flattenDefinitions, reachingTypes, sensitiveTypes } from "../src/agent/codex/schema-diff.ts";
+import { BUNDLE_CAP, codexSchemaVerdict, invalidateSchemaCache, readBundle, referenceSchema, SCHEMA_BUNDLE, schemaDir, schemaFor } from "../src/agent/codex/drift.ts";
 import { pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 
 const PIN = pinnedCodexVersion();
@@ -113,6 +115,68 @@ describe("diffCodexSchema (the shared schema-diff module)", () => {
     }
   });
 
+  test("a neutral request carrying an approval through allOf, oneOf, anyOf or a nested $ref refuses (review of f8ae69812)", () => {
+    const refTo = (n: string) => ({ $ref: `#/definitions/${n}` });
+    const request = (method: string, params: unknown) => ({ title: `${method}Request`, type: "object", required: ["id", "method", "params"], properties: { id: { type: "integer" }, method: { enum: [method], type: "string" }, params } });
+    // The reviewer's example: `item/confirm` whose params are allOf an approval's.
+    for (const [name, params] of [
+      ["allOf", { allOf: [refTo("CommandExecutionRequestApprovalParams")] }],
+      ["oneOf", { oneOf: [{ type: "null" }, refTo("CommandExecutionRequestApprovalParams")] }],
+      ["anyOf nested", { anyOf: [{ type: "object", properties: { inner: { allOf: [{ oneOf: [refTo("v2/SandboxMode")] }] } } }] }],
+      ["through a neutral definition", refTo("ConfirmParams")],
+    ] as const) {
+      const b = SMALL();
+      (b.definitions as Record<string, unknown>).ConfirmParams = { type: "object", properties: { what: { allOf: [refTo("ReviewDecision")] } } };
+      (b.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push(request("item/confirm", params));
+      const d = diffCodexSchema(SMALL(), b);
+      expect(d.sensitive, name).toContain("ServerRequest");
+      expect(d.added, name).not.toContain("ServerRequest[item/confirmRequest]");
+      expect(codexSchemaVerdict(SMALL(), b, "0.168.0", PIN), name).toMatchObject({ problem: { code: "PROVIDER_VERSION", details: { reason: "approvalOrSandbox" } } });
+    }
+    // A variant whose method tag sits under allOf, untitled, is named by it.
+    const tagged = SMALL();
+    (tagged.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push({ allOf: [{ properties: { method: { const: "item/confirm" } } }, { properties: { params: refTo("CommandExecutionRequestApprovalParams") } }] });
+    expect(diffCodexSchema(SMALL(), tagged).sensitive).toEqual(["ServerRequest"]);
+    // A changed variant whose payload now reaches an approval type refuses too.
+    const changed = SMALL();
+    (changed.definitions.ServerRequest as { oneOf: { properties: Record<string, unknown> }[] }).oneOf[1]!.properties.params = { allOf: [refTo("DynamicToolCallParams"), refTo("CommandExecutionRequestApprovalParams")] };
+    expect(diffCodexSchema(SMALL(), changed).sensitive).toEqual(["ServerRequest"]);
+    // A neutral one carrying nothing of the kind stays additive.
+    const neutral = SMALL();
+    (neutral.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push(request("item/ping", { allOf: [refTo("DynamicToolCallParams")] }));
+    expect(diffCodexSchema(SMALL(), neutral)).toEqual({ added: ["ServerRequest[item/pingRequest]"], sensitive: [], incompatible: [] });
+    // In the vendored schema: the approval requests reach an approval type; a plain turn does not.
+    const reach = reachingTypes(VENDORED);
+    for (const n of ["ServerRequest", "CommandExecutionRequestApprovalParams", "v2/ThreadStartParams"]) expect(reach.has(n), n).toBe(true);
+    expect(reach.has("v2/Turn")).toBe(false);
+  });
+
+  test("annotation names are protocol inside properties, definitions and patternProperties (review of f8ae69812)", () => {
+    // An optional property named `title` on an approval type: refused, not ignored.
+    const titled = SMALL();
+    (titled.definitions.CommandExecutionRequestApprovalParams as { properties: Record<string, unknown> }).properties.title = { type: ["string", "null"] };
+    expect(diffCodexSchema(SMALL(), titled).sensitive).toEqual(["CommandExecutionRequestApprovalParams"]);
+    // A property named `default` retyped: detected.
+    const withDefault = (t: string) => {
+      const b = SMALL();
+      (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.default = { type: t };
+      return b;
+    };
+    expect(diffCodexSchema(withDefault("string"), withDefault("integer")).incompatible).toEqual(["DynamicToolCallParams.default"]);
+    // `description`, `examples` in a patternProperties map and a nested definitions map are names too.
+    const mapped = (k: string, t: string) => {
+      const b = SMALL();
+      (b.definitions.DynamicToolCallParams as Record<string, unknown>).patternProperties = { [k]: { type: t } };
+      return b;
+    };
+    expect(diffCodexSchema(mapped("description", "string"), mapped("description", "integer")).incompatible).toEqual(["DynamicToolCallParams.description"]);
+    expect(diffCodexSchema(mapped("examples", "string"), mapped("other", "string")).incompatible).toEqual(["DynamicToolCallParams.examples"]);
+    // As keywords of a schema they are still annotations.
+    const annotated = SMALL();
+    Object.assign(annotated.definitions.DynamicToolCallParams as object, { title: "Renamed", default: {}, examples: [1] });
+    expect(diffCodexSchema(SMALL(), annotated)).toEqual({ added: [], sensitive: [], incompatible: [] });
+  });
+
   test("the bundle's v2 namespace is flattened by its ref path", () => {
     expect([...flattenDefinitions(SMALL()).keys()]).toEqual(["ServerRequest", "CommandExecutionRequestApprovalParams", "ReviewDecision", "DynamicToolCallParams", "v2/ThreadStartParams", "v2/SandboxMode", "v2/ReasoningEffort", "v2/Turn"]);
   });
@@ -185,5 +249,65 @@ describe("the verdict at detection (identical, additive, approval, sandbox, remo
     invalidateSchemaCache();
     await schemaFor("id-a", source);
     expect(runs).toBe(5);
+  });
+});
+
+describe("the schema reader (review of f8ae69812)", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "codex-schema-read-")));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const made = () => schemaDir(dir);
+  const bundle = JSON.stringify(SMALL());
+
+  test("a regular bundle in the folder it made is read; the folder is new, private and its own", () => {
+    const m = made();
+    expect(statSync(m.dir).mode & 0o777).toBe(0o700);
+    expect(made().dir).not.toBe(m.dir);
+    writeFileSync(join(m.dir, SCHEMA_BUNDLE), bundle);
+    expect(readBundle(m.dir, m)).toEqual(SMALL());
+    expect(BUNDLE_CAP).toBeGreaterThanOrEqual(8 * 1024 * 1024);
+  });
+
+  test("a symlinked bundle is refused, never followed", () => {
+    const m = made();
+    const outside = join(dir, "outside.json");
+    writeFileSync(outside, bundle);
+    symlinkSync(outside, join(m.dir, SCHEMA_BUNDLE));
+    expect(readBundle(m.dir, m)).toBeUndefined();
+  });
+
+  test("a folder swapped for a link, or for another folder, is refused", () => {
+    const m = made();
+    const other = join(dir, "other");
+    mkdirSync(other);
+    writeFileSync(join(other, SCHEMA_BUNDLE), bundle);
+    rmSync(m.dir, { recursive: true });
+    symlinkSync(other, m.dir);
+    expect(readBundle(m.dir, m)).toBeUndefined();
+    rmSync(m.dir);
+    renameSync(other, m.dir);
+    expect(readBundle(m.dir, m)).toBeUndefined();
+  });
+
+  test.skipIf(process.platform === "win32")("a FIFO is refused without blocking", { timeout: 3000 }, () => {
+    const m = made();
+    execFileSync("mkfifo", [join(m.dir, SCHEMA_BUNDLE)]);
+    expect(readBundle(m.dir, m)).toBeUndefined();
+  });
+
+  test("an oversize bundle is refused, and so is the verdict (noSchema)", { timeout: 3000 }, () => {
+    const m = made();
+    const f = join(m.dir, SCHEMA_BUNDLE);
+    writeFileSync(f, bundle);
+    // Within a small cap it reads; one byte over, it is refused.
+    expect(readBundle(m.dir, m, bundle.length)).toEqual(SMALL());
+    expect(readBundle(m.dir, m, bundle.length - 1)).toBeUndefined();
+    // The real cap, sparse.
+    truncateSync(f, BUNDLE_CAP + 1);
+    const got = readBundle(m.dir, m);
+    expect(got).toBeUndefined();
+    expect(codexSchemaVerdict(SMALL(), got, "0.168.0", PIN)).toMatchObject({ problem: { details: { reason: "noSchema" } } });
   });
 });

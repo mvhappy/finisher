@@ -6,7 +6,9 @@
 //
 // Each definition (`definitions.X`, and the `v2` namespace's as `v2/X`, their `$ref` paths) is
 // compared with its namesake. Annotations (`description`, `title`, `$schema`, `examples`,
-// `default`) are not protocol. A change is:
+// `default`) are not protocol, as keywords of a schema; as names in a map of schemas
+// (`properties`, `patternProperties`, `definitions`, `$defs`) they are (review of f8ae69812). A
+// change is:
 // - **added**: a new definition, a new optional property, a new union member (a method, a
 //   notification, a tagged variant; matched by `title`, else the `method` or `type` tag, else
 //   its `$ref`), a new enum value;
@@ -16,12 +18,21 @@
 // - **sensitive**: any change, additive or not, in an approval or sandbox type: a definition
 //   whose name says so (`SENSITIVE`) or one such a definition reaches through its `$ref`s, or a
 //   property or union member of any message whose name says so (`ThreadStartParams.sandbox`, a
-//   new `…/requestApproval` request). Sensitive changes are reported by definition name.
+//   new `…/requestApproval` request); and any added, removed or changed part (a definition, a
+//   property, a request, notification or response variant, a keyword's value) that carries one:
+//   whose payload reaches a named approval or sandbox definition through `$ref`s under any
+//   composition (`allOf`, `oneOf`, `anyOf`, nested at any depth: `reachingTypes`), or names one in
+//   a property, a title or a method tag (review of f8ae69812: a new `item/confirm` request whose
+//   params are `allOf` an approval's). Sensitive changes are reported by definition name.
 
 /** Names of approval and sandbox types, fields and members. */
 export const SENSITIVE = /approv|sandbox|permission/i;
 
 const ANNOTATIONS = new Set(["description", "title", "$schema", "examples", "default"]);
+/** Keywords whose value maps names to schemas: its keys are names, never annotations. */
+const MAPS = new Set(["properties", "patternProperties", "definitions", "$defs"]);
+/** Keywords whose value is data (compared as it is). */
+const DATA = new Set(["enum", "const", "required"]);
 const KEYWORDS = new Set(["type", "properties", "required", "oneOf", "anyOf", "allOf", "enum", "const", "$ref", "items", "additionalProperties", "format", "minimum", "maximum", "minItems", "maxItems", "pattern", ...ANNOTATIONS]);
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
@@ -54,7 +65,7 @@ export function flattenDefinitions(bundle: unknown): Map<string, Json> {
   return out;
 }
 
-const refName = (ref: string): string => ref.replace(/^#\/definitions\//, "");
+const refName = (ref: string): string => ref.replace(/^#\/(?:definitions|\$defs)\//, "");
 
 /** Every `$ref` under `v`. */
 function refsOf(v: Json, out: Set<string> = new Set()): Set<string> {
@@ -82,25 +93,109 @@ export function sensitiveTypes(bundle: unknown): Set<string> {
   return out;
 }
 
-/** `v` without annotations, keys sorted: what two schemas are compared by. */
-function canon(v: Json): Json {
-  if (Array.isArray(v)) return v.map(canon);
+/**
+ * The approval and sandbox types proper of `bundle`: named so, and what only they use (a decision
+ * enum such as `ReviewDecision`), never a shared type (`v2/ThreadId`) they also reach.
+ */
+export function approvalTypes(bundle: unknown): Set<string> {
+  const refs = new Map([...flattenDefinitions(bundle)].map(([n, d]) => [n, refsOf(d)] as const));
+  const out = new Set([...refs.keys()].filter((n) => SENSITIVE.test(n.split("/").at(-1)!)));
+  const users = new Map<string, string[]>();
+  for (const [n, rs] of refs) for (const r of rs) if (r !== n) users.set(r, [...(users.get(r) ?? []), n]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [n, us] of users) {
+      if (out.has(n) || !refs.has(n)) continue;
+      if (us.every((u) => out.has(u))) {
+        out.add(n);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The definitions of `bundle` that carry an approval or sandbox type (`seeds`, default
+ * `approvalTypes(bundle)`): one of them, or one reaching one through its `$ref`s, whatever
+ * composition holds them and at any depth (module docs).
+ */
+export function reachingTypes(bundle: unknown, seeds: ReadonlySet<string> = approvalTypes(bundle)): Set<string> {
+  const refs = new Map([...flattenDefinitions(bundle)].map(([n, d]) => [n, refsOf(d)] as const));
+  const out = new Set([...refs.keys()].filter((n) => seeds.has(n) || SENSITIVE.test(n.split("/").at(-1)!)));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [n, rs] of refs) {
+      if (out.has(n)) continue;
+      for (const r of rs) {
+        if (out.has(r)) {
+          out.add(n);
+          grew = true;
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether a part of a schema names an approval or sandbox thing: a property, a title, a method tag. */
+function namesSensitive(v: Json): boolean {
+  if (Array.isArray(v)) return v.some(namesSensitive);
+  if (!isObj(v)) return false;
+  if (typeof v.title === "string" && SENSITIVE.test(v.title)) return true;
+  const tag = tagOf(v);
+  if (tag !== undefined && SENSITIVE.test(tag)) return true;
+  for (const [k, x] of Object.entries(v)) {
+    if (MAPS.has(k) && isObj(x) && Object.keys(x).some((n) => SENSITIVE.test(n))) return true;
+    if (!DATA.has(k) && namesSensitive(x)) return true;
+  }
+  return false;
+}
+
+/** `v` without annotations (as keywords, not as names: module docs), keys sorted: what two schemas are compared by. */
+function canon(v: Json, names = false): Json {
+  if (Array.isArray(v)) return v.map((x) => canon(x));
   if (!isObj(v)) return v;
   const o: Obj = {};
-  for (const k of Object.keys(v).sort()) if (!ANNOTATIONS.has(k)) o[k] = canon(v[k]!);
+  for (const k of Object.keys(v).sort()) {
+    if (names) o[k] = canon(v[k]!);
+    else if (DATA.has(k)) o[k] = v[k]!;
+    else if (!ANNOTATIONS.has(k)) o[k] = canon(v[k]!, MAPS.has(k));
+  }
   return o;
 }
-const same = (a: Json | undefined, b: Json | undefined): boolean => JSON.stringify(a === undefined ? null : canon(a)) === JSON.stringify(b === undefined ? null : canon(b));
+/** `v` as compared when it is keyword `k`'s value (`""`: a schema). */
+const canonAt = (k: string, v: Json | undefined): Json => (v === undefined ? null : DATA.has(k) ? v : canon(v, MAPS.has(k)));
+const same = (a: Json | undefined, b: Json | undefined, k = ""): boolean => JSON.stringify(canonAt(k, a)) === JSON.stringify(canonAt(k, b));
+
+/** A variant's `method` (else `type`) tag: a one-value `enum` or a `const`, read through `allOf`, `oneOf` and `anyOf`. */
+function tagOf(m: Json, depth = 0): string | undefined {
+  if (!isObj(m) || depth > 16) return undefined;
+  const props = isObj(m.properties) ? m.properties : {};
+  for (const tag of ["method", "type"]) {
+    const t = props[tag];
+    if (!isObj(t)) continue;
+    if (Array.isArray(t.enum) && t.enum.length === 1 && typeof t.enum[0] === "string") return t.enum[0];
+    if (typeof t.const === "string") return t.const;
+  }
+  for (const k of ["allOf", "oneOf", "anyOf"]) {
+    const xs = m[k];
+    if (!Array.isArray(xs)) continue;
+    for (const x of xs) {
+      const t = tagOf(x, depth + 1);
+      if (t !== undefined) return t;
+    }
+  }
+  return undefined;
+}
 
 /** A union member's name (module docs). */
 function memberKey(m: Json): string {
   if (!isObj(m)) return JSON.stringify(m);
   if (typeof m.title === "string") return m.title;
-  const props = isObj(m.properties) ? m.properties : {};
-  for (const tag of ["method", "type"]) {
-    const t = props[tag];
-    if (isObj(t) && Array.isArray(t.enum) && t.enum.length === 1 && typeof t.enum[0] === "string") return t.enum[0];
-  }
+  const tag = tagOf(m);
+  if (tag !== undefined) return tag;
   if (typeof m.$ref === "string") return refName(m.$ref);
   return JSON.stringify(canon(m));
 }
@@ -112,25 +207,42 @@ interface Change {
   readonly sensitiveName: boolean;
 }
 
-function diffNode(a: Json, b: Json, path: string, sens: boolean, out: Change[]): void {
+/** What a diff knows of both bundles: the definitions that carry an approval or sandbox type. */
+interface Ctx {
+  readonly reach: ReadonlySet<string>;
+  readonly out: Change[];
+}
+
+/** Whether a part of a schema carries an approval or sandbox type (module docs). */
+function carries(ctx: Ctx, ...vs: (Json | undefined)[]): boolean {
+  for (const v of vs) {
+    if (v === undefined) continue;
+    for (const r of refsOf(v)) if (ctx.reach.has(r)) return true;
+    if (namesSensitive(v)) return true;
+  }
+  return false;
+}
+
+function diffNode(a: Json, b: Json, path: string, sens: boolean, ctx: Ctx): void {
   if (same(a, b)) return;
   const push = (kind: Change["kind"], p: string, s: boolean): void => {
-    out.push({ kind, path: p, sensitiveName: s });
+    ctx.out.push({ kind, path: p, sensitiveName: s });
   };
-  if (!isObj(a) || !isObj(b)) return push("incompatible", path, sens);
+  if (!isObj(a) || !isObj(b)) return push("incompatible", path, sens || carries(ctx, a, b));
   const keys = new Set([...Object.keys(a), ...Object.keys(b)].filter((k) => !ANNOTATIONS.has(k)));
   for (const k of keys) {
     const x = a[k];
     const y = b[k];
-    if (same(x, y)) continue;
-    if (k === "properties" && isObj(x) && isObj(y)) {
-      const reqB = new Set(Array.isArray(b.required) ? b.required : []);
+    if (same(x, y, k)) continue;
+    if (MAPS.has(k) && isObj(x) && isObj(y)) {
+      // A new name is additive unless required (`properties`); a removed one never is.
+      const reqB = new Set(k === "properties" && Array.isArray(b.required) ? b.required : []);
       for (const p of Object.keys(x)) {
         const s = sens || SENSITIVE.test(p);
-        if (!(p in y)) push("incompatible", `${path}.${p}`, s);
-        else diffNode(x[p]!, y[p]!, `${path}.${p}`, s, out);
+        if (!(p in y)) push("incompatible", `${path}.${p}`, s || carries(ctx, x[p]));
+        else diffNode(x[p]!, y[p]!, `${path}.${p}`, s, ctx);
       }
-      for (const p of Object.keys(y)) if (!(p in x)) push(reqB.has(p) ? "incompatible" : "added", `${path}.${p}`, sens || SENSITIVE.test(p));
+      for (const p of Object.keys(y)) if (!(p in x)) push(reqB.has(p) ? "incompatible" : "added", `${path}.${p}`, sens || SENSITIVE.test(p) || carries(ctx, y[p]));
     } else if (k === "required" && (Array.isArray(x) || x === undefined) && (Array.isArray(y) || y === undefined)) {
       // Only properties both sides have: a removed or added one is reported as such above.
       const pa = isObj(a.properties) ? a.properties : {};
@@ -139,7 +251,7 @@ function diffNode(a: Json, b: Json, path: string, sens: boolean, out: Change[]):
       const rb = new Set((y ?? []) as Json[]);
       for (const p of Object.keys(pa)) {
         if (!(p in pb)) continue;
-        if (ra.has(p) !== rb.has(p)) push("incompatible", `${path}.${p}`, sens || SENSITIVE.test(p));
+        if (ra.has(p) !== rb.has(p)) push("incompatible", `${path}.${p}`, sens || SENSITIVE.test(p) || carries(ctx, pa[p], pb[p]));
       }
     } else if (k === "enum" && Array.isArray(x) && Array.isArray(y)) {
       const sa = new Set(x.map((v) => JSON.stringify(v)));
@@ -148,19 +260,22 @@ function diffNode(a: Json, b: Json, path: string, sens: boolean, out: Change[]):
       for (const v of sa) if (!sb.has(v)) push("incompatible", `${path}: ${show(v)}`, sens);
       for (const v of sb) if (!sa.has(v)) push("added", `${path}: ${show(v)}`, sens);
     } else if ((k === "oneOf" || k === "anyOf") && Array.isArray(x) && Array.isArray(y)) {
+      // A variant (a request, a notification, a response) is classified by its name, its method
+      // tag and what its payload carries, through every composition (module docs).
       const ma = new Map(x.map((m) => [memberKey(m), m] as const));
       const mb = new Map(y.map((m) => [memberKey(m), m] as const));
       for (const [key, m] of ma) {
-        const s = sens || SENSITIVE.test(key);
         const n = mb.get(key);
+        const s = sens || SENSITIVE.test(key) || carries(ctx, m, n);
         if (n === undefined) push("incompatible", `${path}[${key}]`, s);
-        else diffNode(m, n, `${path}[${key}]`, s, out);
+        else diffNode(m, n, `${path}[${key}]`, s, ctx);
       }
-      for (const key of mb.keys()) if (!ma.has(key)) push("added", `${path}[${key}]`, sens || SENSITIVE.test(key));
+      for (const [key, m] of mb) if (!ma.has(key)) push("added", `${path}[${key}]`, sens || SENSITIVE.test(key) || carries(ctx, m));
     } else if (k === "items" && x !== undefined && y !== undefined) {
-      diffNode(x, y, `${path}[]`, sens, out);
+      diffNode(x, y, `${path}[]`, sens, ctx);
     } else {
-      push("incompatible", path, sens);
+      // Any other keyword (`$ref`, `allOf`, a type): what it held and holds now.
+      push("incompatible", path, sens || carries(ctx, x, y));
     }
   }
 }
@@ -170,14 +285,18 @@ export function diffCodexSchema(reference: unknown, candidate: unknown): SchemaD
   const a = flattenDefinitions(reference);
   const b = flattenDefinitions(candidate);
   const sensitive = new Set([...sensitiveTypes(reference), ...sensitiveTypes(candidate)]);
+  // The reference (the reviewed pin) says which types are approval and sandbox ones; each bundle's
+  // own references say what reaches them.
+  const seeds = approvalTypes(reference);
+  const reach = new Set([...reachingTypes(reference, seeds), ...reachingTypes(candidate, seeds)]);
   const added = new Set<string>();
   const incompatible = new Set<string>();
   const touched = new Set<string>();
   for (const [name, def] of a) {
     const other = b.get(name);
     const changes: Change[] = [];
-    if (other === undefined) changes.push({ kind: "incompatible", path: name, sensitiveName: false });
-    else diffNode(def, other, name, false, changes);
+    if (other === undefined) changes.push({ kind: "incompatible", path: name, sensitiveName: reach.has(name) || namesSensitive(def) });
+    else diffNode(def, other, name, false, { reach, out: changes });
     for (const c of changes) {
       if (sensitive.has(name) || c.sensitiveName) touched.add(name);
       else (c.kind === "added" ? added : incompatible).add(c.path);
@@ -185,7 +304,7 @@ export function diffCodexSchema(reference: unknown, candidate: unknown): SchemaD
   }
   for (const name of b.keys()) {
     if (a.has(name)) continue;
-    if (sensitive.has(name)) touched.add(name);
+    if (sensitive.has(name) || reach.has(name) || namesSensitive(b.get(name)!)) touched.add(name);
     else added.add(name);
   }
   const sorted = (s: Set<string>) => [...s].sort();
