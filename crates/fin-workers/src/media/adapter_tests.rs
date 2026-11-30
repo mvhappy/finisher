@@ -29,12 +29,15 @@ fn decoder_device_on_compositor_adapter() {
     let bound = warm.backends.adapter().expect("bound once the GPU is open");
     assert_eq!(bound.luid, Some(luid));
     eprintln!("before the GPU: {before:?}; the compositor's: {bound:?}");
-    // The worker's own backends are Media Foundation's of that adapter (Task 8).
+    // The worker's own backends are Media Foundation's of that adapter (Task 8): Microsoft's
+    // AVC DX12 encoder sits between the vendor's and Microsoft's software MFT where it is
+    // installed (6E Task 33; a hosted Windows runner has it, #228).
     let names: Vec<_> = warm
         .probe
         .encoders()
         .iter()
         .map(|e| e.entry().name)
+        .filter(|n| *n != "mf-dx12")
         .collect();
     assert_eq!(names, ["mf-hw", "mf-ms", "svt-av1"]);
     assert_eq!(

@@ -115,6 +115,10 @@ fn report_matches_this_machine() {
     }
     assert!(r.dropped.is_empty(), "{:?}", r.dropped);
     assert!(!r.provisional);
+    // The rows below are a GPU's: WARP (a GPU-less VM) decodes and encodes in software (#228).
+    if mf::testing::adapters().is_empty() {
+        return skip("no hardware adapter");
+    }
     // H.264 decodes on Microsoft's MFT, on the GPU (DXVA), before anything else.
     let h264 = row(&r, H264, 8);
     assert_eq!(names(h264, Direction::Decode)[0], "mf-ms", "{h264:?}");
