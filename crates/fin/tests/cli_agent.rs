@@ -248,11 +248,10 @@ fn a_session_reaches_its_own_children_only() {
 
 /// A child that holds every steer it is sent and hands the held back at an interrupt (`notice
 /// {steerReturned}` with each steer's node id: only a person's stored steer is resent, 8J Task 6).
-/// Its resumed run reasons first, so a test can wait for it.
+/// Every run says "working" and keeps going, so a test waits for a resumed run by counting them.
 fn returns() -> Value {
-    let first = json!([{ "emit": [msg("working")] }, { "awaitAnswer": "never" }]);
-    let resumed = json!([{ "emit": [{ "type": "reasoning", "text": "resumed" }, msg("working")] }, { "awaitAnswer": "never" }]);
-    json!({ "name": "returns", "holdSteers": true, "turns": [first, resumed, resumed, resumed] })
+    let turn = json!([{ "emit": [msg("working")] }, { "awaitAnswer": "never" }]);
+    json!({ "name": "returns", "holdSteers": true, "turns": [turn, turn, turn, turn] })
 }
 
 /// 7B Decision 16 as amended (owner decision 2026-11-13): `fin agent resume` resumes a child the
@@ -317,7 +316,7 @@ fn resume_a_child_the_parent_interrupted_only() {
     assert_eq!(resumed["session"], c.as_str(), "{resumed}");
     assert!(resumed["run"].is_string(), "{resumed}");
     // Again, with text: each argument one steer, joined by a blank line.
-    host.request(json!({ "op": "waitNode", "sessionId": c, "kind": "reasoning" }));
+    host.request(json!({ "op": "waitNode", "sessionId": c, "kind": "assistantMessage", "count": 2 }));
     assert_eq!(interrupt(Some(&p.id)), "parentInterrupt");
     let texted = ok(host.agent(&p, &wp, &["agent", "resume", &c, "one", "two"]));
     assert!(texted["run"].is_string(), "{texted}");
