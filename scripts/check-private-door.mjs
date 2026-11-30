@@ -1,9 +1,11 @@
-// fc §2.4 gate 3, no private door (P0 Task 1): a plugin's source (`bundled | registry | dev`) may
-// change trust, never capability (fc §2.3, Decision P2), so host code asks where a plugin came
-// from only through the provenance module (`apps/finisherd/src/plugins/provenance.ts`, one export
-// per §2.3 row), and client code never names a bundled plugin at all (fc §14.0 answer 6).
+// fc §2.4 gate 3, no private door (P0 Tasks 1–2): a plugin's source (`bundled | registry | dev`)
+// may change trust, never capability (fc §2.3, Decision P2), so host code asks where a plugin came
+// from only through a provenance module (`apps/finisherd/src/plugins/provenance.ts`,
+// `crates/fin-plugin-api/src/provenance.rs`, one export per §2.3 row; `fin-registry` and
+// `fin-node` convert their enums in a `provenance.rs` of their own), and client code never names a
+// bundled plugin at all (fc §14.0 answer 6).
 //
-// The rules are `private-door/patterns.mjs`'s. Every finding is refused as
+// The rules are `private-door/patterns.mjs`'s (TypeScript) and `private-door/rust.mjs`'s. Every finding is refused as
 // `PRIVATE_DOOR <path>:<line>: <rule>: <text>` unless `scripts/private-door-allow.json` allows it:
 // `{ rows: { <key>: "<§2.3 row title>" }, entries: [{ path, rule, sites, row, closes?, why }] }`.
 // An entry allows its rule only, up to `sites` lines in its file (a site may move within the
@@ -12,31 +14,41 @@
 // task moves into a pack, which names it in `closes`). `rows` are §2.3's table rows, in order.
 // A client path is never allowed P5 or P6, and an entry that tries is itself refused.
 //
-// Read: `.ts`, `.mts`, `.mjs`, `.js` (and `.json` under a `src/`) in host and client code;
-// comments are stripped (string-aware), tests and regen's generated set are not read. Rust is
-// P0 Task 2's. Limits (a line scan, not a type check): an expression split across lines, a regular
+// Read: `.ts`, `.mts`, `.mjs`, `.js` (and `.json` under a `src/`) in host and client code, and
+// `.rs` in every crate's `src/` and `build.rs` but plugin code (`fin-analyze`, `fin-plugin-sdk`);
+// `crates/fin` is client code. Comments are stripped (string-aware), and tests, test-only Rust
+// (`#[cfg(test)]`, the `testing` and `test-hooks` features, and the modules they gate), regen's
+// generated set and fin-core's diagnostics name tables (`crates/fin-core/src/events/`, exempt by
+// fc §2.4) are not read. Limits (a line scan, not a type check): an expression split across lines, a regular
 // expression literal holding a quote or `//`, and a decision on a `source` copied into a plainly
 // named variable (`const s = row.source; if (s === x)`) outside plugin-row code; review catches those.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { report, rootArg, walk } from "./walk.mjs";
 import { generatedPaths } from "./regen.mjs";
-import { stripComments } from "./private-door/strip.mjs";
-import { bindingOf, fileFindings, importsOf, uses } from "./private-door/patterns.mjs";
+import { stripComments, stripRustComments } from "./private-door/strip.mjs";
+import { bindingOf, fileFindings, importsOf, namesPluginId, uses } from "./private-door/patterns.mjs";
+import { moduleName, refusedEnums, rustBindingOf, rustFindings, testModules } from "./private-door/rust.mjs";
 import { isPluginCode, repoRowTypes } from "./private-door/scope.mjs";
 
 export const SPEC = "docs/specs/2026-11-15-plugins-first-class-design.md";
 export const ALLOW = "scripts/private-door-allow.json";
 export const BUNDLED = "resources/plugins/bundled";
 const HOST = [/^apps\/finisherd\/src\//, /^packages\/contracts\/src\//, /^packages\/core-types\/src\//, /^packages\/fin-node\/[^/]+\.(?:d\.ts|c?js|mjs)$/];
-const CLIENT = [/^apps\/finisherd\/src\/console\//, /^packages\/preview\/src\//, /^apps\/(?!finisherd\/)[^/]+\//];
-const TEST = /(?:^|\/)(?:test|tests|fixtures|testdata)\/|\.test\.[cm]?[jt]s$|_test\.rs$/;
+const CLIENT = [/^apps\/finisherd\/src\/console\//, /^packages\/preview\/src\//, /^apps\/(?!finisherd\/)[^/]+\//, /^crates\/fin\/src\//];
+/** Host Rust: every crate's `src/` and `build.rs` but plugin code and the client (`crates/fin`, read as a client). */
+const HOST_RUST = /^crates\/(?!fin-analyze\/|fin-plugin-sdk\/|fin\/)[^/]+\/(?:src\/.*|build\.rs)$/;
+/** fin-core's diagnostics name tables map a bundled id to the name an event may carry and authorise nothing (fc §2.4). */
+const EXEMPT = /^crates\/fin-core\/src\/events\//;
+const TEST = /(?:^|\/)(?:test|tests|fixtures|testdata)\/|\.test\.[cm]?[jt]s$|_tests?\.rs$|(?:^|\/)tests\.rs$/;
 const CODE = /\.(?:[cm]?js|[cm]?ts)$/;
 const CLIENT_NEVER = new Set(["P5", "P6"]);
 const DEBT_CLOSER = /^\S+ Task \d+$/;
 
 export const isClient = (p) => CLIENT.some((r) => r.test(p));
-const isRead = (p, generated) => !TEST.test(p) && !generated.has(p) && (CODE.test(p) || (p.endsWith(".json") && p.includes("/src/"))) && (isClient(p) || HOST.some((r) => r.test(p)));
+const isRust = (p) => p.endsWith(".rs");
+const isRead = (p, generated) =>
+  !TEST.test(p) && !EXEMPT.test(p) && !generated.has(p) && (isRust(p) ? HOST_RUST.test(p) || isClient(p) : (CODE.test(p) || (p.endsWith(".json") && p.includes("/src/"))) && (isClient(p) || HOST.some((r) => r.test(p))));
 
 /** fc §2.3's row titles, in order (a `(**new**, …)` note dropped). */
 export function specRows(root) {
@@ -81,28 +93,46 @@ export function findings(root, opts = {}) {
   const files = [...new Set(walk(root))];
   const ctx = { packages: packageNames(root, files), bundledIds: bundledIds(root) };
   const rows = repoRowTypes(root, files);
-  const read = files.filter((p) => isRead(p, generated)).map((path) => ({ path, lines: stripComments(readFileSync(join(root, path), "utf8")).split("\n") }));
+  const enums = refusedEnums(root, files);
+  const strip = (p, t) => (isRust(p) ? stripRustComments(t) : stripComments(t));
+  const all = files.filter((p) => isRead(p, generated)).map((path) => ({ path, rust: isRust(path), lines: strip(path, readFileSync(join(root, path), "utf8")).split("\n") }));
+  // A module only tests or the `testing`/`test-hooks` features compile is not shipped code.
+  const testOnly = new Set(all.filter((f) => f.rust).flatMap((f) => testModules(f.path, f.lines.join("\n"))));
+  const read = all.filter((f) => !testOnly.has(f.path));
   const out = [];
-  const exported = new Set();
+  // Exported tainted names, per language (a TypeScript name is not a Rust one).
+  const exported = { ts: new Set(), rs: new Map() };
   const local = new Map();
   for (const f of read) {
     const text = f.lines.join("\n");
-    const found = fileFindings(text, { ...ctx, pluginCode: isPluginCode(f.path, text, rows) });
+    const found = f.rust ? rustFindings(text, { enums, p5: (l) => namesPluginId(l, ctx) }) : fileFindings(text, { ...ctx, pluginCode: isPluginCode(f.path, text, rows) });
     for (const x of found) {
       out.push({ path: f.path, ...x });
-      const b = bindingOf(f.lines[x.line - 1]);
+      const b = (f.rust ? rustBindingOf : bindingOf)(f.lines[x.line - 1]);
       if (b === undefined) continue;
-      if (b.exported) exported.add(b.name);
+      if (b.exported && f.rust) exported.rs.set(b.name, moduleName(f.path));
+      else if (b.exported) exported.ts.add(b.name);
       else local.set(f.path, new Set([...(local.get(f.path) ?? []), b.name]));
     }
   }
   const flagged = new Set(out.map((x) => `${x.path}:${x.line}`));
   for (const f of read) {
-    const names = new Set([...exported, ...(local.get(f.path) ?? [])]);
-    for (const line of f.lines) for (const i of importsOf(line)) if (exported.has(i.from)) names.add(i.as);
+    const names = new Set(local.get(f.path) ?? []);
+    if (f.rust) {
+      // A public Rust name is followed where it is imported (`use …name`) or named by its module (`module::NAME`).
+      const uses_ = f.lines.filter((l) => /^\s*(?:pub\s+)?use\b/.test(l)).join(" ");
+      for (const [name, mod] of exported.rs) {
+        if (new RegExp(String.raw`\b${name}\b`).test(uses_) || moduleName(f.path) === mod) names.add(name);
+        names.add(`${mod}::${name}`);
+      }
+    } else {
+      for (const n of exported.ts) names.add(n);
+      for (const line of f.lines) for (const i of importsOf(line)) if (exported.ts.has(i.from)) names.add(i.as);
+    }
     if (names.size === 0) continue;
     f.lines.forEach((line, i) => {
       if (flagged.has(`${f.path}:${i + 1}`)) return;
+      if (f.rust && /^\s*use\b/.test(line)) return;
       if ([...names].some((n) => uses(line, n))) out.push({ path: f.path, line: i + 1, rule: "taint", text: line.trim() });
     });
   }
