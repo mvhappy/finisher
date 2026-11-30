@@ -48,8 +48,8 @@ pub use manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
     CommandContribution, Contributes, FileCommandContribution, FileDirection,
     FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError,
-    LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES,
-    Manifest, ModelFile, ModelRef, Platform, PluginId, PluginKind, Publisher, Runtime,
+    LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile,
+    ModelRef, Platform, PluginId, PluginKind, Publisher, Runtime,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{
