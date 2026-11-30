@@ -11,7 +11,7 @@ import { basename, join } from "node:path";
 import { HOOK_CLASSES, type HookEvent, type HookLayer, type Principal, type Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect } from "effect";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { openCpuWait, timedLessWaitSync } from "../scripts/cpu-wait.ts";
 import type { AuditInput } from "../src/control/audit.ts";
 import type { ProjectTrust } from "../src/agent/rule-store.ts";
@@ -372,6 +372,7 @@ describe("freshness and cost (Decision 5)", () => {
     // for a CPU (#1008: in a CPU-quota scope a throttled period, ~80 ms, landed in over 1% of them).
     const strict = process.env.FIN_STRICT_TIMING === "1";
     const w = strict ? undefined : openCpuWait();
+    onTestFinished(() => w?.close());
     const f = fixture();
     managed(f, [hook("m", "UserPrompt", [])]);
     user(f, [hook("u", "UserPrompt", [])]);
@@ -409,7 +410,6 @@ describe("freshness and cost (Decision 5)", () => {
       utimesSync(user0, new Date(), new Date(Date.now() - 10_000 - i * 1000));
       changed.push(timedLessWaitSync(w, () => Effect.runSync(e.fire("PreMerge", at(), {}))));
     }
-    w?.close();
     expect(reads).toHaveBeenCalledTimes(200);
     changed.sort((x, y) => x - y);
     const p99 = (ms: number[]) => ms[Math.floor(ms.length * 0.99)]!;

@@ -39,8 +39,9 @@ export interface AgentBudgetOptions {
 /** Seeds `sessions` sessions holding `nodes` nodes in all, then times the per-request calls. */
 export async function measureAgentStoreBudget(dir: string, sessions = 10_000, nodes = 1_000_000, o: AgentBudgetOptions = {}): Promise<AgentBudgetResult> {
   const control = openControlStore(dir, { serverId: "budget", checkpoint: false });
-  const w = o.lessWait === true ? openCpuWait() : undefined;
+  let w: CpuWait | undefined;
   try {
+    w = o.lessWait === true ? openCpuWait() : undefined;
     const clock = manualClock();
     const store = new AgentStore(control, dir, clock, systemIds(clock));
     const perSession = Math.max(1, Math.floor(nodes / sessions));
