@@ -130,9 +130,17 @@ export function agentsLine(p: InstalledRow): string[] {
   return [p.agentsUnasked ? `  agents: may call it without asking you (finisherd plugin agents ${safe(p.id)} ask to change)` : `  agents: ask you before calling it (finisherd plugin agents ${safe(p.id)} allow to change)`];
 }
 
+/** Who disabled a row, as a line's state goes on (8I Task 9). */
+const BY: Readonly<Record<NonNullable<InstalledRow["disabledBy"]>, string>> = {
+  person: "disabled by a person",
+  advisory: "disabled by a signed advisory (its blocking hooks fail closed until you disable it or reinstall)",
+  storeMissing: "disabled: plugin files missing",
+};
+
 /** One installed plugin as a line. */
 export function installedLine(p: InstalledRow): string {
-  const state = p.state === "active" ? (p.enabled ? "enabled" : "disabled") : p.state;
+  const base = p.state === "active" ? (p.enabled ? "enabled" : "disabled") : p.state;
+  const state = p.enabled || p.disabledBy === undefined ? base : p.state === "active" || p.state === "disabled" ? BY[p.disabledBy] : `${base}, ${BY[p.disabledBy]}`;
   const of = whatItIs.ofRow(p);
   const from = "registry" in of ? ` from ${safe(of.registry)}` : ` (${safe(of.source)})`;
   return `${safe(p.id)} ${safe(p.version)}  ${safe(p.kind)}  ${safe(state)}${p.autoUpdate ? "  auto-update" : ""}${from}${p.registryStaleDays === undefined ? "" : `  registry ${safe(p.registryStaleDays)} days stale`}`;

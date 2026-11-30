@@ -17,14 +17,20 @@ import { plugins0008 } from "../control/migrations/plugins/0008.ts";
 import { plugins0009 } from "../control/migrations/plugins/0009.ts";
 import { plugins0010 } from "../control/migrations/plugins/0010.ts";
 import { plugins0011 } from "../control/migrations/plugins/0011.ts";
+import { plugins0012 } from "../control/migrations/plugins/0012.ts";
 
 // `minReaderVersion: 10`: a server before 0009 (8J Task 1) would run a project's or a library's
 // crash-looped plugin again (it never reads `plugin_crash_loops`); one before 0010 (8J Task 2)
 // would update a plugin without reading or resetting `agentsUnasked`, so an update that widens
 // `net` or `secrets` would keep "agents may call this plugin unasked". Either refuses this
 // database (`CONTROL_DB_TOO_NEW`): fail closed. 0011 (8C Task 29, `model_choices`) only adds a
-// table, which an older reader that passed that bar would leave alone.
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011], { formatVersion: 11, minReaderVersion: 10 });
+// table, which an older reader that passed that bar would leave alone. 0012 (8I Task 9,
+// `disabledBy`) only adds a column: an older reader writes no record, which reads `person`
+// (`toInstalled`), and lifts an advisory's guards as it did before.
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012], { formatVersion: 12, minReaderVersion: 10 });
+
+/** Who disabled a row (8I Decision 7): only `advisory` keeps its guards (`plugins/host/hooks.ts`). */
+export type DisabledBy = NonNullable<InstalledRow["disabledBy"]>;
 
 /** `<kind>:<id>` of a principal, as stored in `addedBy`, `installedBy` and `lastRefreshBy`. */
 export const actorOf = (p: { readonly kind: string; readonly id: string }): string => `${p.kind}:${p.id}`;
@@ -65,6 +71,8 @@ export interface NewPluginRow {
   readonly autoUpdate?: boolean;
   /** "Agents may call this plugin unasked" (8J Task 2): absent or null when it holds neither `net` nor `secrets`. */
   readonly agentsUnasked?: boolean | null;
+  /** Who disabled it (8I Task 9): ignored while `enabled`; a disabled row without one is `person`'s. */
+  readonly disabledBy?: DisabledBy;
   readonly installedBy: string;
   readonly installedAt: number;
 }
@@ -127,7 +135,11 @@ interface PluginDbRow {
   installedAt: number;
   problem: string | null;
   agentsUnasked: number | null;
+  disabledBy: DisabledBy | null;
 }
+
+/** A written row's `disabledBy`: none while enabled, else its reason or a person's. */
+const disabledOf = (r: { readonly enabled?: boolean; readonly disabledBy?: DisabledBy }): DisabledBy | null => (r.enabled === true ? null : (r.disabledBy ?? "person"));
 
 /** A nullable boolean column's value: 1, 0 or NULL. */
 const sqlBool = (b: boolean | null | undefined): number | null => (b === true ? 1 : b === false ? 0 : null);
@@ -162,6 +174,8 @@ function toInstalled(r: PluginDbRow): InstalledRow {
     ...(r.problem === null ? {} : { problem: r.problem }),
     // NULL is absent, not unasked: the grants decide whether the question arises (`agentsSettable`).
     ...(r.agentsUnasked === null ? {} : { agentsUnasked: r.agentsUnasked === 1 }),
+    // Only a disabled row has one; none recorded (an older server's disable) is a person's (8I Task 9).
+    ...(r.enabled === 1 ? {} : { disabledBy: r.disabledBy ?? "person" }),
   };
 }
 
@@ -197,7 +211,7 @@ export class PluginTables {
     this.crashLoops = new CrashLoops(store);
     const p = (sql: string): StatementSync => store.db.prepare(sql);
     const REG = "id, kind, rootSha256, freshness, addedBy, addedAt, lastRefreshAt, lastRefreshBy, lastRefreshByHuman, lastRefreshOk, lastRefreshCode";
-    const PLG = "id, version, source, registryId, kind, enabled, state, autoUpdate, installedBy, installedAt, problem, agentsUnasked";
+    const PLG = "id, version, source, registryId, kind, enabled, state, autoUpdate, installedBy, installedAt, problem, agentsUnasked, disabledBy";
     this.#s = {
       registries: p(`SELECT ${REG} FROM registries ORDER BY id`),
       registry: p(`SELECT ${REG} FROM registries WHERE id = ?`),
@@ -209,14 +223,16 @@ export class PluginTables {
       plugins: p(`SELECT ${PLG} FROM plugins ORDER BY id`),
       plugin: p(`SELECT ${PLG} FROM plugins WHERE id = ?`),
       addPlugin: p(
-        "INSERT INTO plugins (id, version, source, registryId, targetSha256, rootSha256, treeHash, dir, kind, enabled, state, autoUpdate, agentsUnasked, installedBy, installedAt, updatedAt) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO plugins (id, version, source, registryId, targetSha256, rootSha256, treeHash, dir, kind, enabled, state, autoUpdate, agentsUnasked, installedBy, installedAt, updatedAt, disabledBy) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ),
       full: p(`SELECT ${PLG}, treeHash, targetSha256, rootSha256, dir FROM plugins WHERE id = ?`),
       replacePlugin: p(
-        "UPDATE plugins SET version = ?, source = ?, registryId = ?, targetSha256 = ?, rootSha256 = ?, treeHash = ?, dir = ?, kind = ?, enabled = ?, state = ?, autoUpdate = ?, agentsUnasked = ?, updatedAt = ? WHERE id = ?",
+        "UPDATE plugins SET version = ?, source = ?, registryId = ?, targetSha256 = ?, rootSha256 = ?, treeHash = ?, dir = ?, kind = ?, enabled = ?, state = ?, autoUpdate = ?, agentsUnasked = ?, updatedAt = ?, disabledBy = ? WHERE id = ?",
       ),
-      setState: p("UPDATE plugins SET enabled = ?, state = ?, updatedAt = ? WHERE id = ?"),
+      // Enabled: no record. Disabled: the reason given, else the one a disabled row has (an enabled
+      // row's is stale: an older server enabled it), else a person's.
+      setState: p("UPDATE plugins SET enabled = ?1, state = ?2, updatedAt = ?3, disabledBy = CASE WHEN ?1 = 1 THEN NULL ELSE coalesce(?4, CASE WHEN enabled = 0 THEN disabledBy END, 'person') END WHERE id = ?5"),
       setProblem: p("UPDATE plugins SET problem = ? WHERE id = ?"),
       setAgents: p("UPDATE plugins SET agentsUnasked = ?, updatedAt = ? WHERE id = ?"),
       deletePlugin: p("DELETE FROM plugins WHERE id = ?"),
@@ -294,6 +310,7 @@ export class PluginTables {
       r.installedBy,
       r.installedAt,
       r.installedAt,
+      disabledOf(r),
     );
     changed(this.store);
   }
@@ -339,13 +356,19 @@ export class PluginTables {
       r.autoUpdate === true ? 1 : 0,
       sqlBool(r.agentsUnasked),
       at,
+      disabledOf(r),
       r.id,
     );
     changed(this.store);
   }
 
-  setState(id: string, enabled: boolean, state: InstalledRow["state"], at: number): boolean {
-    const done = Number(this.#s.setState!.run(enabled ? 1 : 0, state, at, id).changes) > 0;
+  /**
+   * Sets the switch and state; `by` says who disabled it (8I Task 9). Without `by` a disabled row
+   * keeps the record it has (a crash loop, a bundled revocation change only the state), else
+   * `person`; an enabled row has none.
+   */
+  setState(id: string, enabled: boolean, state: InstalledRow["state"], at: number, by?: DisabledBy): boolean {
+    const done = Number(this.#s.setState!.run(enabled ? 1 : 0, state, at, by ?? null, id).changes) > 0;
     if (done) changed(this.store);
     return done;
   }
