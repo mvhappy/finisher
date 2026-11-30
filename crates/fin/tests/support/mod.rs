@@ -304,8 +304,10 @@ impl Server {
         self.child = Some(child);
         // Ready is `finisherd.json` written (both transports listen); the other end is the
         // server's exit. No clock decides between them (#1016): a start the host slows down
-        // (a cold target, a loaded run) is waited on, and one that never ends is the test
-        // runner's to report, with the log printed here once it has taken long.
+        // (a cold target, a loaded run) is waited on. The cost: a start that never ends blocks
+        // its test until the runner or the job is stopped; the notice below shows its log then
+        // (written to the process's stderr itself: libtest captures only `eprintln!`).
+        use std::io::Write as _;
         let started = Instant::now();
         let mut noted = false;
         loop {
@@ -320,7 +322,8 @@ impl Server {
             }
             if !noted && started.elapsed() > SLOW_START {
                 noted = true;
-                eprintln!(
+                let _ = writeln!(
+                    std::io::stderr(),
                     "notice: finisherd has not started after {SLOW_START:?}; still waiting. Its log so far:\n{}",
                     self.log()
                 );
