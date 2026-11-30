@@ -49,8 +49,9 @@ fn hang_scale() -> u32 {
     fin_jobs::qos::current_deadline_scale().saturating_mul(test_hang_scale())
 }
 
-/// #982: `FIN_TEST_HANG_SCALE=<n>` (at least 1) multiplies `ENCODER_HUNG`'s deadline, so a
-/// test's worker on a loaded host is not cut by the product's wall-clock watchdog (Decision 20).
+/// #982: `FIN_TEST_HANG_SCALE=<n>` (at least 1) multiplies the encoder and decoder sessions' hang
+/// deadlines (`ENCODER_HUNG`, `DECODER_HUNG`), so a test's worker on a loaded host is not cut by
+/// the product's wall-clock watchdog (Decision 20).
 /// Read only in a `test-hooks` build: a release worker keeps the product's deadline.
 #[cfg(feature = "test-hooks")]
 fn test_hang_scale() -> u32 {
@@ -79,8 +80,8 @@ fn main() {
         std::process::exit(0);
     }
     fin_jobs::sandbox::register(fin_sandbox::self_apply);
-    // `ENCODER_HUNG`'s deadline scales with this process's QoS class (spec 5 §6.2, #84), and in
-    // a test build with `FIN_TEST_HANG_SCALE` (#982).
+    // The encoder and decoder hang deadlines scale with this process's QoS class (spec 5 §6.2,
+    // #84), and in a test build with `FIN_TEST_HANG_SCALE` (#982).
     fin_codecs::set_hang_scale_source(hang_scale);
     #[cfg(feature = "test-hooks")]
     test_family::capture_start();

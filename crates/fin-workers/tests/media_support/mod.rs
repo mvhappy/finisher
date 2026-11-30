@@ -135,11 +135,25 @@ pub fn worker_env() -> Vec<(&'static str, String)> {
     env
 }
 
-/// `FIN_TEST_HANG_SCALE` (#982, test-hooks builds only): every media test's worker multiplies
-/// `ENCODER_HUNG`'s deadline by it, so a test beside every other test binary on a loaded host is
-/// not cut by the product's wall-clock watchdog (Decision 20). 150 makes a proxy's 4 s deadline
-/// the fixtures' 600 s (`fin_codecs::FIXTURE_HANG_DEADLINE`); the product limits are unchanged.
+/// `FIN_TEST_HANG_SCALE` (#982, test-hooks builds only): every media test's worker multiplies its
+/// encoder and decoder sessions' hang deadlines (`ENCODER_HUNG`, `DECODER_HUNG`: both read
+/// `fin_codecs::scaled_hang_deadline`) by it, so a test beside every other test binary on a loaded
+/// host is not cut by the product's wall-clock watchdog (Decision 20). 150 makes a proxy's 4 s
+/// deadline the fixtures' 600 s (`fin_codecs::FIXTURE_HANG_DEADLINE`), and an export's 30 s floor
+/// 75 min: an encoder really stuck in a render test still fails it, late. The product limits are
+/// unchanged. A test whose hang is the point takes [`unscaled_worker_env`].
 pub const TEST_HANG_SCALE: u32 = 150;
+
+/// [`worker_env`] without [`TEST_HANG_SCALE`]: for a test that waits out a session's hang
+/// deadline (a fake decoder that hangs, `FIN_TEST_FAKE_DECODER=…:hang`), which runs at the
+/// product's own deadline.
+pub fn unscaled_worker_env() -> Vec<(&'static str, String)> {
+    let env: Vec<_> = (worker_env().into_iter())
+        .filter(|(k, _)| *k != "FIN_TEST_HANG_SCALE")
+        .collect();
+    assert!(env.iter().all(|(k, _)| *k != "FIN_TEST_HANG_SCALE"));
+    env
+}
 
 /// The variables `finisherd` passes every child on Windows: `ALLOWED_WINDOWS` of
 /// `apps/finisherd/src/env.ts`, which `windows_child_env_is_finisherds` holds this copy to.

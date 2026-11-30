@@ -1,5 +1,5 @@
-//! #982 (orch decision c16332, option a): a test build's worker multiplies `ENCODER_HUNG`'s
-//! deadline by `FIN_TEST_HANG_SCALE`, so the media tests, which run beside every other test
+//! #982 (orch decision c16332, option a): a test build's worker multiplies its sessions' hang
+//! deadlines (`ENCODER_HUNG`, `DECODER_HUNG`) by `FIN_TEST_HANG_SCALE`, so the media tests, which run beside every other test
 //! binary on a loaded host, are not cut by the product's wall-clock watchdog (Decision 20). The
 //! product limits are unchanged: a worker without the variable, as every release worker is (the
 //! variable is read only under `test-hooks`), keeps the unscaled deadline.
@@ -8,7 +8,7 @@ mod media_support;
 mod support;
 
 use fin_jobs::HostMsg;
-use media_support::{TEST_HANG_SCALE, host_env};
+use media_support::{TEST_HANG_SCALE, host_env, unscaled_worker_env};
 use serde_json::json;
 use support::{Job, no_calls, spawn_with};
 
@@ -41,4 +41,10 @@ fn the_test_scale_multiplies_the_workers_encoder_deadline() {
     );
     // Every media test's worker gets it from the environment a host would give it.
     assert!(host_env().contains(&("FIN_TEST_HANG_SCALE", scale)));
+    // A test that waits out a hang deadline runs at the product's own.
+    assert!(
+        unscaled_worker_env()
+            .iter()
+            .all(|(k, _)| *k != "FIN_TEST_HANG_SCALE")
+    );
 }

@@ -345,7 +345,7 @@ fn a_cancel_cutting_a_frame_is_the_jobs_error_and_writes_no_entry() {
         return;
     }
     let fx = Fixture::new();
-    let mut env = worker_env();
+    let mut env = media_support::unscaled_worker_env();
     env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
     let mut p = spawn_with(&["media", "--warm"], &env);
     assert!(p.hello().warm);

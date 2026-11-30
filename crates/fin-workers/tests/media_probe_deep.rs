@@ -241,7 +241,7 @@ fn a_changed_original_says_how_to_get_it_back() {
 fn a_cancel_ends_a_probe_stuck_on_a_hardware_decoder() {
     use std::time::{Duration, Instant};
     let fx = Fixture::new();
-    let mut env = media_support::worker_env();
+    let mut env = media_support::unscaled_worker_env();
     env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
     let mut w = spawn_with(&["media"], &env);
     w.hello();

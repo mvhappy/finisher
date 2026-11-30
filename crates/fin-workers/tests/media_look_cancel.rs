@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use fin_jobs::HostMsg;
 use fin_media::backend::VendorClass;
 use fin_media::jobs::LookResult;
-use media_support::{Fixture, gpu_or_skip, r, worker_env};
+use media_support::{Fixture, gpu_or_skip, r};
 use support::{Job, Proc, no_calls, spawn_with};
 
 /// Starts a look of the fixture's first second on `p`, the OS decoder tried before the fake
@@ -39,7 +39,7 @@ fn a_cancelled_look_is_the_jobs_error_and_leaves_no_source_behind() {
         return;
     }
     let fx = Fixture::new();
-    let mut env = worker_env();
+    let mut env = media_support::unscaled_worker_env();
     env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
     let mut p = spawn_with(&["media", "--warm"], &env);
     assert!(p.hello().warm);
