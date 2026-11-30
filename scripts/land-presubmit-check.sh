@@ -16,9 +16,12 @@
 # fresh temp tree makes cargo see as changed (its workspace crates; the dependencies stay built),
 # as land-runner's one target dir does. It is capped by land-check.sh's own rule at
 # LAND_PRESUBMIT_TARGET_MAX_GB (default 40): above it the incremental caches go, then the whole dir.
-# It is never shared by two checks at once: the check runs under the host's heavy lock (dotfiles'
-# `heavy`), taking it itself (re-run under `heavy`) unless an ancestor holds it (HEAVY_HELD), and
-# refusing to build without `heavy`; the presubmit.env HEAVY_* settings (CPU quota, memory) reach it.
+# It is never shared by two checks at once: the check re-runs itself under the host's heavy lock
+# (dotfiles' `heavy`, which runs it at once when an ancestor holds the lock and takes it when a
+# HEAVY_HELD is stale), and refuses to build without `heavy`. So heavy's limits apply: the
+# presubmit.env HEAVY_CPU_QUOTA and HEAVY_MEMORY_MAX (300%, 8G by default; a caller's own
+# systemd-run scope, e.g. LAND_PRESUBMIT_WRAP, stands instead), at the higher of HEAVY_NICE (15) and
+# LAND_PRESUBMIT_NICE.
 # The lock is the script's, not the caller's, because the warm dir is: a hand run, an older land or a
 # host without LAND_PRESUBMIT_WRAP cannot share it unlocked. The wait counts against
 # LAND_CHECK_TIMEOUT. The per-branch presubmit-<branch>-<hash> dirs of before go once idle for 6 hours.
@@ -54,13 +57,14 @@ if [ "$(uname -s)" != Linux ]; then
 fi
 max_gb=${LAND_PRESUBMIT_TARGET_MAX_GB:-40}
 [[ $max_gb =~ ^[0-9]+$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_TARGET_MAX_GB=$max_gb: use a whole number of GB" >&2; exit 2; }
-# The warm target dir is the host's one: only under the heavy lock (see above).
-if [ -z "${HEAVY_HELD:-}" ]; then
+# The warm target dir is the host's one: only under the heavy lock (see above). Always through heavy,
+# which checks an inherited HEAVY_HELD; LAND_PRESUBMIT_LOCKED marks the re-run.
+if [ "${LAND_PRESUBMIT_LOCKED:-}" != "$$" ]; then
   if ! command -v heavy >/dev/null 2>&1; then
     echo "land-presubmit-check: no heavy on PATH: the host's warm target dir is used only under its heavy lock (install dotfiles' heavy)" >&2; exit 2
   fi
   echo "land-presubmit-check: taking the host's heavy lock (heavy waits while another heavy build holds it)"
-  exec heavy bash scripts/land-presubmit-check.sh
+  LAND_PRESUBMIT_LOCKED=$$ exec heavy bash scripts/land-presubmit-check.sh
 fi
 
 src=${LAND_SOURCE_TREE:-}
@@ -92,7 +96,7 @@ root=${LAND_PRESUBMIT_TARGET_ROOT:-$HOME/.cache/fin-targets}
 target_dir=$root/presubmit-warm
 mkdir -p "$target_dir"; touch "$target_dir"
 # The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).
-find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*' ! -name presubmit-warm -mmin +360 -exec rm -rf {} +
+find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} +
 # Newer than the warm dir's last build (see above), the submodules' files too; not node_modules.
 find . -mindepth 1 \( -name .git -o -name node_modules \) -prune -o -type f -exec touch -c -- {} +
 failures=$(mktemp "${TMPDIR:-/tmp}/land-presubmit-failures.XXXXXX")

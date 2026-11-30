@@ -4,11 +4,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
 // land's and the host's settings must not reach these tests, nor the host's own heavy (a fake stands in).
-const hostPath = (process.env.PATH ?? "").split(delimiter).filter((d) => d && !existsSync(join(d, "heavy"))).join(delimiter);
+// This node's own dir first: a dir dropped for its heavy may be where node is.
+const hostPath = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter).filter((d) => d && !existsSync(join(d, "heavy")))].join(delimiter);
 const baseEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_") && !k.startsWith("HEAVY_") && k !== "CARGO_TARGET_DIR")),
   PATH: hostPath,
@@ -92,12 +93,11 @@ test("a code range runs land-check under heavy in the host's warm target dir, ca
   assert.ok(existsSync(dir));
 });
 
-test("under a held heavy lock it runs at once; without heavy on PATH it refuses to build", { skip: SKIP }, () => {
+test("an inherited HEAVY_HELD still goes through heavy (it checks it); without heavy on PATH it refuses to build", { skip: SKIP }, () => {
   const s = setup();
-  const r = run(s, { HEAVY_HELD: "123" });
+  const r = run(s, { HEAVY_HELD: "123", LAND_PRESUBMIT_LOCKED: "1" });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(heavyCalls(s), "", "an ancestor holds the lock: no second heavy");
-  assert.match(readFileSync(s.log, "utf8"), / held=123\n$/);
+  assert.equal(heavyCalls(s), "heavy bash scripts/land-presubmit-check.sh held=123\n", "heavy judges the inherited HEAVY_HELD, once");
   rmSync(s.log);
   const n = run(s, {}, { heavy: false });
   assert.equal(n.status, 2);
@@ -127,11 +127,13 @@ test("the per-branch dirs of before go once idle for 6 hours; the warm dir and o
   mkdirSync(old); utimesSync(old, idle, idle);
   mkdirSync(join(root, "presubmit-recent-12345678"));
   mkdirSync(join(root, "lane-l4")); utimesSync(join(root, "lane-l4"), idle, idle);
+  mkdirSync(join(root, "presubmit-notes")); utimesSync(join(root, "presubmit-notes"), idle, idle);
   mkdirSync(DIR(root)); utimesSync(DIR(root), idle, idle);
   assert.equal(run(s, { FAKE_FAIL: "1", LAND_PRESUBMIT_TARGET_ROOT: root }).status, 1);
   assert.equal(existsSync(old), false);
   assert.ok(existsSync(join(root, "presubmit-recent-12345678")), "an older script's check may still build in it");
   assert.ok(existsSync(join(root, "lane-l4")));
+  assert.ok(existsSync(join(root, "presubmit-notes")), "not a per-branch dir (no hash)");
   assert.ok(Date.now() - statSync(DIR(root)).mtimeMs < 3600e3, "the warm dir is touched");
 });
 
