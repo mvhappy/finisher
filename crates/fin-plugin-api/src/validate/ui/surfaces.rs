@@ -6,9 +6,14 @@
 //! subset), `stateUndeclared` (`dependsOn` with no `state`), `schema` (a live source among the
 //! dependencies that rerun `ui.render`, fc §5.13 revision 17), `contextPath`, `surfaceUnknown`
 //! (a rail item opening a pane the plugin lacks), and for inspectors `inspectorTarget`,
-//! `inspectorEntry`, `paramUnknown`, `slotPath`, `kernelParamTitle {param}` (a kernel param keeps
-//! the host's title) and `foreignParamTitle` (another plugin's param or slot); the tree's own in
-//! [`super::tree`].
+//! `inspectorEntry`, `paramUnknown`, `slotPath`, `kernelParamTitle {param}` and
+//! `kernelParamInput {param}` (a kernel param keeps the host's title and control: fc §5.3, an
+//! inspector only groups, orders and labels), and `foreignParamTitle` and `foreignParamInput`
+//! (another plugin's effect param or slot); the tree's own in [`super::tree`].
+//!
+//! Surface ids are unique across the plugin's surfaces, read in this order: `statusItems`,
+//! `badges`, `toasts`, `panes`, `inspectors`, `railItems`, each list by index; a repeated id is
+//! `duplicateSurface` at its second occurrence in that order.
 
 use std::collections::BTreeMap;
 
@@ -271,6 +276,18 @@ fn kernel_param(t: &Target, p: &str) -> Option<String> {
     }
 }
 
+/// Whose an inspector entry's param or slot is.
+enum Owner {
+    /// A kernel param, by its full path.
+    Kernel(String),
+    /// Another plugin's effect param or slot, described.
+    Foreign(String),
+    /// The plugin's own effect param.
+    OwnParam,
+    /// The plugin's own slot.
+    OwnSlot,
+}
+
 fn inspector(m: &Manifest, x: &Inspector, at: &str, out: &mut Vec<Invalid>) {
     when(x.when.as_ref(), &format!("{at}/when"), out);
     let Some(t) = target(m, &x.target) else {
@@ -286,79 +303,101 @@ fn inspector(m: &Manifest, x: &Inspector, at: &str, out: &mut Vec<Invalid>) {
     let me = m.id.to_string();
     for (j, e) in x.entries.iter().enumerate() {
         let at = format!("{at}/entries/{j}");
-        if let Some(i) = &e.input {
-            input(i, &format!("{at}/input"), out);
-        }
-        let label_at = format!("{at}/label");
-        match (&e.param, &e.slot) {
-            (Some(p), None) => {
-                let (reason, message) = match &t {
-                    Target::Item(_) | Target::KernelEffect(_) => match kernel_param(&t, p) {
-                        None => {
-                            out.push(Invalid::manifest(
-                                &format!("{at}/param"),
-                                "paramUnknown",
-                                format!("{p:?} is not a param of {}", x.target),
-                            ));
-                            continue;
-                        }
-                        Some(path) if e.label.is_some() => {
-                            out.push(
-                                Invalid::manifest(
-                                    &label_at,
-                                    "kernelParamTitle",
-                                    format!("{path} is a kernel param: it keeps the host's title"),
-                                )
-                                .with("param", path),
-                            );
-                            continue;
-                        }
-                        Some(_) => continue,
-                    },
-                    Target::Asset => (
+        let (label_at, input_at) = (format!("{at}/label"), format!("{at}/input"));
+        let owner = match (&e.param, &e.slot) {
+            (Some(p), None) => match &t {
+                Target::Item(_) | Target::KernelEffect(_) => match kernel_param(&t, p) {
+                    Some(path) => Owner::Kernel(path),
+                    None => {
+                        out.push(Invalid::manifest(
+                            &format!("{at}/param"),
+                            "paramUnknown",
+                            format!("{p:?} is not a param of {}", x.target),
+                        ));
+                        continue;
+                    }
+                },
+                Target::Asset => {
+                    out.push(Invalid::manifest(
+                        &format!("{at}/param"),
                         "paramUnknown",
                         format!("an asset has no param {p:?}; name a slot"),
-                    ),
-                    Target::PackEffect { own: true } => continue,
-                    Target::PackEffect { own: false } if e.label.is_some() => (
-                        "foreignParamTitle",
-                        format!(
-                            "{} is another plugin's effect: its params keep their titles",
-                            x.target
-                        ),
-                    ),
-                    Target::PackEffect { own: false } => continue,
-                };
-                let ptr = if reason == "paramUnknown" {
-                    format!("{at}/param")
-                } else {
-                    label_at
-                };
-                out.push(Invalid::manifest(&ptr, reason, message));
+                    ));
+                    continue;
+                }
+                Target::PackEffect { own: true } => Owner::OwnParam,
+                Target::PackEffect { own: false } => {
+                    Owner::Foreign(format!("{} is another plugin's effect", x.target))
+                }
+            },
+            (None, Some(s)) if !slot_target(s) => {
+                out.push(Invalid::manifest(
+                    &format!("{at}/slot"),
+                    "slotPath",
+                    format!("{s:?} is not a slot path @<publisher>/<name>:<slot><pointer>"),
+                ));
+                continue;
             }
-            (None, Some(s)) if !slot_target(s) => out.push(Invalid::manifest(
-                &format!("{at}/slot"),
-                "slotPath",
-                format!("{s:?} is not a slot path @<publisher>/<name>:<slot><pointer>"),
-            )),
-            (None, Some(s)) => match (slot_plugin(s) == Some(me.as_str()), e.label.is_some()) {
-                (true, false) => out.push(Invalid::manifest(
+            (None, Some(s)) if slot_plugin(s) == Some(me.as_str()) => Owner::OwnSlot,
+            (None, Some(s)) => Owner::Foreign(format!("{s} is another plugin's slot")),
+            _ => {
+                out.push(Invalid::manifest(
                     &at,
                     "inspectorEntry",
-                    "the plugin's own slot is labelled with one of its message keys",
-                )),
-                (false, true) => out.push(Invalid::manifest(
-                    &label_at,
-                    "foreignParamTitle",
-                    format!("{s} is another plugin's slot: it keeps its title"),
-                )),
-                _ => {}
-            },
-            _ => out.push(Invalid::manifest(
+                    "an inspector entry names a param or a slot, exactly one",
+                ));
+                continue;
+            }
+        };
+        match owner {
+            Owner::Kernel(path) => {
+                if e.label.is_some() {
+                    out.push(
+                        Invalid::manifest(
+                            &label_at,
+                            "kernelParamTitle",
+                            format!("{path} is a kernel param: it keeps the host's title"),
+                        )
+                        .with("param", path.as_str()),
+                    );
+                }
+                if e.input.is_some() {
+                    out.push(
+                        Invalid::manifest(
+                            &input_at,
+                            "kernelParamInput",
+                            format!("{path} is a kernel param: it keeps the host's control"),
+                        )
+                        .with("param", path.as_str()),
+                    );
+                }
+            }
+            Owner::Foreign(what) => {
+                if e.label.is_some() {
+                    out.push(Invalid::manifest(
+                        &label_at,
+                        "foreignParamTitle",
+                        format!("{what}: it keeps its title"),
+                    ));
+                }
+                if e.input.is_some() {
+                    out.push(Invalid::manifest(
+                        &input_at,
+                        "foreignParamInput",
+                        format!("{what}: it keeps its control"),
+                    ));
+                }
+            }
+            Owner::OwnSlot if e.label.is_none() => out.push(Invalid::manifest(
                 &at,
                 "inspectorEntry",
-                "an inspector entry names a param or a slot, exactly one",
+                "the plugin's own slot is labelled with one of its message keys",
             )),
+            Owner::OwnSlot | Owner::OwnParam => {
+                if let Some(i) = &e.input {
+                    input(i, &input_at, out);
+                }
+            }
         }
     }
 }

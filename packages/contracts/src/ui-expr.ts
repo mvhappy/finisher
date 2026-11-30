@@ -10,7 +10,7 @@
 // `and`/`or`/`not` read operands by `truthy` and answer a boolean; a malformed node is `null`.
 // `checkExpr` checks the form and the limits; which paths are host context is install
 // validation's (Rust), since an expression a client meets has passed it.
-import type { ExprOp } from "@finisher/core-types";
+import type { ExprOp, ExprProblem } from "@finisher/core-types";
 import { UI_TABLES } from "./generated/ui-tables.ts";
 
 export type ExprJson = null | boolean | number | string | ExprJson[] | { [key: string]: ExprJson };
@@ -18,8 +18,11 @@ export type ExprJson = null | boolean | number | string | ExprJson[] | { [key: s
 /** What an expression reads: a host context by path (a missing path is `undefined`). */
 export type ExprHostContext = Readonly<Record<string, ExprJson>> | ((path: string) => ExprJson | undefined);
 
-/** The first problem of an expression's form, pre-order; `at` is a JSON pointer into it. */
-export type ExprCheck = { problem: "operator" | "shape" | "nodes" | "depth"; at: string; message: string };
+/**
+ * The first problem of an expression's form, pre-order; `at` is a JSON pointer into it. The
+ * problems are Rust's `ExprProblem` but the two about paths, which install validation answers.
+ */
+export type ExprCheck = { problem: Exclude<ExprProblem, "path" | "liveSource">; at: string; message: string };
 
 const OPS: ReadonlySet<string> = new Set<ExprOp>(UI_TABLES.expr.ops);
 

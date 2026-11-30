@@ -11,13 +11,18 @@
 //! Path grammar, segment by segment (each `<…>` below):
 //! - `<kind>` of `jobs.<kind>.progress`: a job kind, dot-separated `[a-z][A-Za-z0-9]*` segments
 //!   (`media.render`);
-//! - `<kind>` of `artifact.<kind>.present`: a built-in artifact kind (`[a-z][A-Za-z0-9]*`) or a
-//!   pack's `@<publisher>/<name>:<kind>`;
+//! - `<kind>` of `artifact.<kind>.present`: an artifact kind as `ArtifactKind::parse` reads one,
+//!   a built-in's name (`scenes`) or a pack's `@<publisher>/<name>:<kind>`;
 //! - `<key>` of `settings.<key>`: one of the plugin's settings keys, dot-separated
 //!   `[a-z][A-Za-z0-9]*` segments;
 //! - `slot.<qualified><pointer>`: a qualified slot `@<publisher>/<name>:<slot>` and an optional
-//!   JSON pointer into its value (`slot.@acme/look:grade/levels/0`);
-//! - `<track|master>` of `audio.levels.<track|master>`: a track id (`t3`, `t3_a`) or `master`.
+//!   RFC 6901 pointer into its value, written straight after it with no separator, since a
+//!   pointer starts with `/` (`slot.@acme/look:grade/levels/0`); the pointer is the one a
+//!   path-level `slot.set` takes (fc §3.7);
+//! - `<track|master>` of `audio.levels.<track|master>`: a track id (`t3`, `t3_7kq3`) or `master`.
+
+use fin_core::analysis::ArtifactKind;
+use fin_core::ids::{IdKind, parse_id};
 
 use crate::manifest::PluginId;
 
@@ -86,7 +91,7 @@ fn is_context(p: &str) -> bool {
         .strip_prefix("artifact.")
         .and_then(|r| r.strip_suffix(".present"))
     {
-        return segment(kind) || qualified(kind);
+        return ArtifactKind::parse(kind).is_ok();
     }
     if let Some(key) = p.strip_prefix("settings.") {
         return dotted(key);
@@ -109,7 +114,7 @@ fn is_live(p: &str) -> bool {
         return true;
     }
     p.strip_prefix("audio.levels.")
-        .is_some_and(|t| t == "master" || track_id(t))
+        .is_some_and(|t| t == "master" || parse_id(t, IdKind::Track.prefix()).is_some())
 }
 
 /// `[a-z][A-Za-z0-9]*`.
@@ -161,17 +166,4 @@ pub(crate) fn json_pointer(p: &str) -> bool {
             }
             true
         })
-}
-
-/// `t<digits>` with an optional `_<tag>` of ASCII letters and digits.
-fn track_id(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix('t') else {
-        return false;
-    };
-    let (n, tag) = rest
-        .split_once('_')
-        .map_or((rest, None), |(n, t)| (n, Some(t)));
-    !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
-        && tag.is_none_or(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric()))
 }

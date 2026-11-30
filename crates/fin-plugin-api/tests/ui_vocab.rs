@@ -7,7 +7,7 @@ mod support;
 use fin_plugin_api::features::{Feature, PREVIEW};
 use fin_plugin_api::manifest::ui::state::{MAX_STATE_BYTES, check_state};
 use fin_plugin_api::manifest::ui::vocab::{
-    ELEMENTS, FIELD_KINDS, LIVE_ELEMENTS, RESERVED_ELEMENTS,
+    ELEMENTS, Element, FIELD_KINDS, FieldInput, LIVE_ELEMENTS, RESERVED_ELEMENTS,
 };
 use fin_plugin_api::schema_subset::{CompiledArgs, SchemaSubset};
 use fin_plugin_api::{ContributionKind, Invalid, Manifest, SourceClass, ValidateCtx};
@@ -171,6 +171,34 @@ fn ui() -> Value {
     })
 }
 
+/// The `ui.*` kinds `ui` (a `contributes.ui` value) contributes, read from the JSON as written
+/// (its keys, and the non-null members of `surfaces` and `overlays`) rather than from a typed
+/// parse, so a manifest built to fail the schema still gets its `requires` and `preview`.
+fn ui_kinds(ui: &Value) -> Vec<String> {
+    let mut kinds = Vec::new();
+    for (key, v) in ui.as_object().into_iter().flatten() {
+        if v.is_null() {
+            continue;
+        }
+        let sub = match key.as_str() {
+            "surfaces" => "cards",
+            "overlays" => "clip",
+            k => {
+                kinds.push(format!("ui.{k}"));
+                continue;
+            }
+        };
+        let members = || v.as_object().into_iter().flatten().filter(|(_, x)| !x.is_null());
+        if members().any(|(k, _)| k != sub) {
+            kinds.push(format!("ui.{key}"));
+        }
+        if members().any(|(k, _)| k == sub) {
+            kinds.push(format!("ui.{key}.{sub}"));
+        }
+    }
+    kinds
+}
+
 /// A code plugin with `apply` and `search`, a `net` origin and `ui`, requiring what it uses and
 /// listing its preview kinds.
 fn pack(ui: Value) -> Value {
@@ -185,14 +213,11 @@ fn pack(ui: Value) -> Value {
         .as_array_mut()
         .unwrap()
         .push(json!({ "perm": "net", "origins": [ORIGIN] }));
-    let m: Manifest = serde_json::from_value(v.clone()).unwrap();
-    let kinds: Vec<ContributionKind> = m.contributes.kinds();
-    let preview: Vec<&str> = kinds
-        .iter()
-        .map(|k| k.key())
-        .filter(|k| k.starts_with("ui."))
+    let preview = ui_kinds(&v["contributes"]["ui"]);
+    let mut requires: Vec<String> = std::iter::once("commands".to_string())
+        .chain(preview.iter().cloned())
+        .map(|k| format!("kind:{k}"))
         .collect();
-    let mut requires: Vec<String> = kinds.iter().map(|k| format!("kind:{}", k.key())).collect();
     if !preview.is_empty() {
         v = set(v, "/preview", json!(preview));
         requires.push(PREVIEW.id().to_string());
@@ -269,6 +294,16 @@ fn vocab_is_closed() {
         ]
     );
     assert_eq!(RESERVED_ELEMENTS, ["view"]);
+    // The hand lists are the types' own tags: the elements and field kinds the schema export
+    // names (`view` is not in it), and the live elements among them.
+    let schema_elements = tags(schemars::schema_for!(Element).to_value(), "type");
+    assert_eq!(schema_elements, ELEMENTS);
+    assert!(RESERVED_ELEMENTS.iter().all(|r| !schema_elements.contains(&r.to_string())));
+    assert!(LIVE_ELEMENTS.iter().all(|l| ELEMENTS.contains(l)));
+    assert_eq!(
+        tags(schemars::schema_for!(FieldInput).to_value(), "kind"),
+        FIELD_KINDS
+    );
     for el in [
         json!({ "type": "html", "html": "<b>x</b>" }),
         json!({ "type": "markdown", "text": "**x**" }),
@@ -287,6 +322,62 @@ fn vocab_is_closed() {
     // An unknown key on a surface member is a schema error too.
     let errs = run(&with("/surfaces/panes/0/script", json!("x"))).unwrap_err();
     assert_eq!(errs[0].reason(), Some("schema"));
+}
+
+/// The `const` of property `tag` of each variant of a tagged enum's schema, in order.
+fn tags(schema: Value, tag: &str) -> Vec<String> {
+    let variants = schema
+        .get("oneOf")
+        .or_else(|| schema.get("anyOf"))
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("no variants: {schema}"));
+    variants
+        .iter()
+        .map(|v| {
+            let t = &v["properties"][tag];
+            t.get("const")
+                .or_else(|| t.get("enum").and_then(|e| e.get(0)))
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("no {tag}: {v}"))
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn malformed_surface_is_a_schema_error_even_unconsumed() {
+    // The typed members fail the parse wherever listed: on a host that consumes no UI kind, a
+    // malformed pane is `PLUGIN_MANIFEST_INVALID {reason: schema}` (before Task 2 it was
+    // refused as an unsupported kind), while a well-formed one is still unsupported.
+    let plain = ctx(SourceClass::Registry);
+    let with_ui = |ui: Value| {
+        set(
+            fixture("code-node"),
+            "/contributes",
+            json!({ "commands": commands(), "ui": ui }),
+        )
+    };
+    for ui in [
+        json!({ "surfaces": { "panes": [{ "id": "x" }] } }),
+        json!({ "surfaces": { "statusItems": [{ "id": "x", "label": "status.looks", "html": "<b/>" }] } }),
+        json!({ "inspectors": [{ "id": "x", "for": "asset" }] }),
+        json!({ "railItems": [{ "id": "x", "label": "rail.looks", "icon": "s", "opens": { "url": "https://x" } }] }),
+    ] {
+        let errs = check_with(&with_ui(ui.clone()), &files(), &plain).unwrap_err();
+        assert_eq!(errs.len(), 1, "{ui}: {errs:?}");
+        assert_eq!(
+            (errs[0].code.as_str(), errs[0].reason()),
+            ("PLUGIN_MANIFEST_INVALID", Some("schema")),
+            "{ui}"
+        );
+    }
+    let errs = check_with(&with_ui(json!({ "surfaces": { "panes": [pane()] } })), &files(), &plain)
+        .unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED"),
+        "{errs:?}"
+    );
+    assert!(errs.iter().all(|e| e.reason() != Some("schema")), "{errs:?}");
 }
 
 #[test]
@@ -455,7 +546,9 @@ fn link_button_url_fixed_under_net_origin() {
 fn thumb_takes_refs_not_urls() {
     for r in [
         json!("a12"),
-        json!("a3_x"),
+        json!("a3_7kq3"),
+        json!("ar:scenes:0123456789abcdef"),
+        json!("ar:@acme/vision:faces:0123456789abcdef"),
         json!({ "state": "/items/0/asset" }),
     ] {
         run(&with(&format!("{TREE}/9/ref"), r)).unwrap();
@@ -467,6 +560,9 @@ fn thumb_takes_refs_not_urls() {
         "media/a.png",
         "data:image/png;base64,AAAA",
         "t1",
+        "a3_x",
+        "ar:scenes:0123",
+        "ar:nope:0123456789abcdef",
         "",
     ] {
         refused(
@@ -512,6 +608,15 @@ fn field_kinds_are_the_subset() {
         &format!("{AT}/2/input"),
         "fieldInput",
     );
+    // `bool` takes nothing but its kind.
+    refused(
+        &with(
+            &format!("{TREE}/2/input"),
+            json!({ "kind": "bool", "values": ["a"] }),
+        ),
+        "",
+        "schema",
+    );
     // A field bound to a pending command argument names it by JSON pointer into the command's
     // `args` schema (the plan's open point), checked here: the command is the plugin's own,
     // the pointer resolves, and the field's kind is the argument's type.
@@ -535,6 +640,30 @@ fn field_kinds_are_the_subset() {
             &format!("{AT}/2/bind"),
             reason,
         );
+    }
+    // The field admits only what the argument does: its enum values are among the argument's,
+    // and where the argument's schema sets a bound, the field sets one at most as wide.
+    // `strength` is a number in [0, 1]; `mode` is `soft` or `hard`.
+    for (at, input) in [
+        (2, json!({ "kind": "number", "min": 0.25, "max": 0.75 })),
+        (3, json!({ "kind": "enum", "values": ["hard"] })),
+    ] {
+        run(&with(&format!("{TREE}/{at}/input"), input.clone()))
+            .unwrap_or_else(|e| panic!("{input}: {e:?}"));
+    }
+    for (at, input) in [
+        (2, json!({ "kind": "number", "min": 0, "max": 2 })),
+        (2, json!({ "kind": "number", "min": -1, "max": 1 })),
+        (2, json!({ "kind": "number", "max": 1 })),
+        (2, json!({ "kind": "number" })),
+        (3, json!({ "kind": "enum", "values": ["soft", "medium"] })),
+    ] {
+        let e = refused(
+            &with(&format!("{TREE}/{at}/input"), input.clone()),
+            &format!("{AT}/{at}/bind"),
+            "fieldRange",
+        );
+        assert_eq!(e.details["command"], json!("apply"), "{input}");
     }
     // Other targets: a param, a slot, a setting.
     for bind in [
@@ -873,6 +1002,49 @@ fn inspector_kernel_params_keep_host_title() {
             "inspectorTarget",
         );
     }
+    // An inspector only groups, orders and labels (fc §5.3): a kernel param keeps the host's
+    // control, and another plugin's param or slot its own; `input` is for the plugin's own.
+    let int = json!({ "kind": "int", "min": 0, "max": 10 });
+    let e = refused(
+        &with("/inspectors/1/entries/0/input", int.clone()),
+        "/contributes/ui/inspectors/1/entries/0/input",
+        "kernelParamInput",
+    );
+    assert_eq!(e.details["param"], json!("blur.radius"));
+    refused(
+        &with("/inspectors/2/entries/0/input", int.clone()),
+        "/contributes/ui/inspectors/2/entries/0/input",
+        "kernelParamInput",
+    );
+    let mut v = with("/inspectors/0/for", json!("effect:@other/pack:grade"));
+    v["contributes"]["ui"]["inspectors"][0]["entries"][0] = json!({ "param": "strength", "input": int });
+    refused(
+        &v,
+        "/contributes/ui/inspectors/0/entries/0/input",
+        "foreignParamInput",
+    );
+    refused(
+        &with(
+            "/inspectors/0/entries/1",
+            json!({ "slot": "@other/pack:look", "input": { "kind": "bool" } }),
+        ),
+        "/contributes/ui/inspectors/0/entries/1/input",
+        "foreignParamInput",
+    );
+    // The plugin's own effect param and slot take an input, itself checked.
+    run(&with(
+        "/inspectors/0/entries/0/input",
+        json!({ "kind": "number", "min": 0, "max": 1 }),
+    ))
+    .unwrap();
+    refused(
+        &with(
+            "/inspectors/0/entries/1/input",
+            json!({ "kind": "enum", "values": [] }),
+        ),
+        "/contributes/ui/inspectors/0/entries/1/input",
+        "fieldInput",
+    );
     // The plugin's own slot is labelled with its own key; an entry is a param or a slot.
     refused(
         &with(
@@ -894,10 +1066,23 @@ fn inspector_kernel_params_keep_host_title() {
 
 #[test]
 fn surfaces_ids_commands_and_rail_targets() {
-    // Surface ids are content names, unique across the plugin's surfaces.
-    refused(
+    // Surface ids are content names, unique across the plugin's surfaces: a repeat is refused
+    // at its second occurrence, reading statusItems, badges, toasts, panes, inspectors and
+    // railItems in that order (the pane `looks` comes after a toast `looks`).
+    let e = refused(
         &with("/surfaces/toasts/0/id", json!("looks")),
-        "/contributes/ui/surfaces/toasts/0/id",
+        "/contributes/ui/surfaces/panes/0/id",
+        "duplicateSurface",
+    );
+    assert_eq!(e.details["id"], json!("looks"));
+    refused(
+        &with("/railItems/0/id", json!("grade")),
+        "/contributes/ui/railItems/0/id",
+        "duplicateSurface",
+    );
+    refused(
+        &with("/inspectors/2/id", json!("graded")),
+        "/contributes/ui/inspectors/2/id",
         "duplicateSurface",
     );
     refused(

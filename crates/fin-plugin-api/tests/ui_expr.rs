@@ -115,7 +115,7 @@ fn expr_paths_are_the_host_context_table() {
         "transport.playing",
         "audio.levels.master",
         "audio.levels.t3",
-        "audio.levels.t12_a",
+        "audio.levels.t12_7kq3",
         "job.progress",
         "render.progress",
     ] {
@@ -131,6 +131,9 @@ fn expr_paths_are_the_host_context_table() {
         "jobs.Media.progress",
         "artifact.present",
         "artifact.@acme:faces.present",
+        // An artifact kind is one `ArtifactKind::parse` reads: a built-in's name or a pack's.
+        "artifact.nope.present",
+        "artifact.Scenes.present",
         "settings.",
         "settings.Mode",
         "slot.look",
@@ -138,6 +141,11 @@ fn expr_paths_are_the_host_context_table() {
         "slot.@acme/look:grade.levels",
         "audio.levels",
         "audio.levels.track",
+        // A track id is fin-core's: `t<digits>`, tagged by four Crockford characters.
+        "audio.levels.t12_a",
+        "audio.levels.t12_7KQ3x",
+        "audio.levels.tl3",
+        "audio.levels.t",
         "transport",
         "secret.value",
     ] {

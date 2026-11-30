@@ -13,10 +13,12 @@
 //!   literal that is not an asset id or an artifact reference), `dropAccept`;
 //! - `commandUnknown` (not one of the plugin's own commands), `argUnknown`, and for a field bound
 //!   to a pending argument `argPointer` (the JSON pointer does not resolve in the command's
-//!   `args` schema) and `fieldKind` (the field's kind is not the argument's type);
+//!   `args` schema), `fieldKind` (the field's kind is not the argument's type) and `fieldRange`
+//!   (the field admits a value the argument's schema does not: an enum value it lacks, or a
+//!   bound it sets that the field leaves wider or open);
 //!   `fieldTarget`, `fieldInput`.
 
-use serde_json::{Value, json};
+use serde_json::{Number, Value, json};
 
 use super::super::Invalid;
 use crate::manifest::ui::context::{PathClass, classify, dotted, json_pointer, slot_target};
@@ -209,7 +211,7 @@ pub(super) fn input(i: &FieldInput, at: &str, out: &mut Vec<Invalid>) {
             (Some(a), Some(b)) => a.as_f64() <= b.as_f64(),
             _ => true,
         },
-        FieldInput::Bool | FieldInput::String { .. } => true,
+        FieldInput::Bool {} | FieldInput::String { .. } => true,
     };
     if !ok {
         out.push(bad(
@@ -235,11 +237,35 @@ fn kind_fits(i: &FieldInput, node: &Value) -> bool {
     let ty = node.get("type").and_then(Value::as_str);
     let has_enum = node.get("enum").is_some();
     match i {
-        FieldInput::Bool => ty == Some("boolean"),
+        FieldInput::Bool {} => ty == Some("boolean"),
         FieldInput::Int { .. } => ty == Some("integer"),
         FieldInput::Number { .. } => ty == Some("number"),
         FieldInput::String { .. } => ty == Some("string") && !has_enum,
         FieldInput::Enum { .. } => ty == Some("string") && has_enum,
+    }
+}
+
+/// The field admits only values the argument's schema node does: an enum's values are among
+/// the node's, and each bound the node sets (`minimum`, `maximum`, `maxLength`) the field sets
+/// too, at most as wide.
+fn range_fits(i: &FieldInput, node: &Value) -> bool {
+    let num = |k: &str| node.get(k).and_then(Value::as_f64);
+    let tight = |own: Option<f64>, k: &str, inside: fn(f64, f64) -> bool| {
+        num(k).is_none_or(|b| own.is_some_and(|o| inside(o, b)))
+    };
+    match i {
+        FieldInput::Enum { values } => node
+            .get("enum")
+            .and_then(Value::as_array)
+            .is_some_and(|e| values.iter().all(|v| e.iter().any(|x| x.as_str() == Some(v.as_str())))),
+        FieldInput::Int { min, max } | FieldInput::Number { min, max } => {
+            tight(min.as_ref().and_then(Number::as_f64), "minimum", |o, b| o >= b)
+                && tight(max.as_ref().and_then(Number::as_f64), "maximum", |o, b| o <= b)
+        }
+        FieldInput::String { max_length } => {
+            tight(max_length.map(f64::from), "maxLength", |o, b| o <= b)
+        }
+        FieldInput::Bool {} => true,
     }
 }
 
@@ -276,18 +302,21 @@ fn target(t: &FieldTarget, i: &FieldInput, at: &str, s: Scope, out: &mut Vec<Inv
                     .with("pointer", pointer.as_str()),
                 );
             };
-            if !kind_fits(i, node) {
-                out.push(
-                    bad(
-                        at,
-                        "fieldKind",
-                        format!("the field's kind is not {name}{pointer}'s type"),
-                    )
+            let (reason, message) = if !kind_fits(i, node) {
+                ("fieldKind", format!("the field's kind is not {name}{pointer}'s type"))
+            } else if !range_fits(i, node) {
+                (
+                    "fieldRange",
+                    format!("the field admits values {name}{pointer}'s schema does not"),
+                )
+            } else {
+                return;
+            };
+            return out.push(
+                bad(at, reason, message)
                     .with("command", name.as_str())
                     .with("pointer", pointer.as_str()),
-                );
-            }
-            return;
+            );
         }
     };
     if !ok {

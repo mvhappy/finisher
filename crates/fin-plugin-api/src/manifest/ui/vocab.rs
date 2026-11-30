@@ -68,11 +68,13 @@ pub struct CommandCall {
     pub args: Option<BTreeMap<String, Bind>>,
 }
 
-/// A `field`'s input, by kind.
+/// A `field`'s input, by kind. Every variant is a struct, `Bool {}` included: serde ignores the
+/// extra keys of an internally tagged unit variant, which `deny_unknown_fields` refuses only on
+/// a struct variant.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FieldInput {
-    Bool,
+    Bool {},
     Int {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min: Option<Number>,
