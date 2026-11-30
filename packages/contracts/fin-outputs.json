@@ -8932,6 +8932,17 @@
               },
               "type": "array"
             },
+            "refreshUndone": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefreshUndone"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`--undo`: the refresh taken back and the record that undid it (absent in a dry run); `to`\nis the fingerprint the asset goes back to."
+            },
             "refreshed": {
               "anyOf": [
                 {
@@ -9006,6 +9017,11 @@
             {
               "const": "relinked",
               "description": "`--relink`: each file is a new asset, and the items that showed the old one show it.",
+              "type": "string"
+            },
+            {
+              "const": "undone",
+              "description": "`--undo`: the asset's latest automatic refresh is undone, by the person.",
               "type": "string"
             }
           ]
@@ -9101,6 +9117,32 @@
             "txId",
             "rev",
             "items"
+          ],
+          "type": "object"
+        },
+        "AssetRefreshUndone": {
+          "description": "`--undo`: the automatic refresh taken back, and the person's record that undid it.",
+          "properties": {
+            "refreshTxId": {
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "txId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "refreshTxId"
           ],
           "type": "object"
         }
@@ -27633,7 +27675,7 @@
               "$ref": "#/$defs/AnalysisModelRef"
             },
             "outcome": {
-              "$ref": "#/$defs/FetchOutcome"
+              "$ref": "#/$defs/ModelFetchOutcome"
             },
             "resumed": {
               "description": "A file continued from an earlier attempt's `part.json`.",
@@ -27648,6 +27690,16 @@
             "micros"
           ],
           "type": "object"
+        },
+        "ModelFetchOutcome": {
+          "description": "How a model fetch ended: downloaded, already placed, failed, or stopped by a person taking\nits choice back (8C Task 29: `model.fetch` v2; not a failure, what arrived is kept).",
+          "enum": [
+            "ok",
+            "failed",
+            "cached",
+            "cancelled"
+          ],
+          "type": "string"
         },
         "Name": {
           "description": "A name from code or a static table (fin-core events::names); \"other\" for a value not in the table.",
@@ -58506,6 +58558,19 @@
               "minimum": 0,
               "type": "integer"
             },
+            "chosen": {
+              "default": false,
+              "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
+              "type": "boolean"
+            },
+            "chosenBy": {
+              "default": [],
+              "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "anyOf": [
                 {
@@ -58519,6 +58584,16 @@
             "id": {
               "type": "string"
             },
+            "languages": {
+              "description": "The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:\nevery language its analyzers cover.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "lastUsedAt": {
               "description": "When a job last used it (Unix ms).",
               "format": "int64",
@@ -58530,6 +58605,15 @@
             "licence": {
               "description": "The model's SPDX licence id.",
               "type": "string"
+            },
+            "partialBytes": {
+              "description": "The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when\nnone. `models.rm` deletes them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "plugins": {
               "description": "The enabled plugins whose manifests name it.",
@@ -58671,6 +58755,19 @@
               "minimum": 0,
               "type": "integer"
             },
+            "chosen": {
+              "default": false,
+              "description": "A person chose it on this server for one of its plugins (`models.choose`, Task 29): only\nchosen models are fetched and analyses run on them alone.",
+              "type": "boolean"
+            },
+            "chosenBy": {
+              "default": [],
+              "description": "The plugins it is chosen for (a choice is per plugin and model), sorted.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "error": {
               "anyOf": [
                 {
@@ -58684,6 +58781,16 @@
             "id": {
               "type": "string"
             },
+            "languages": {
+              "description": "The content languages it serves, as its manifest lists them (plan 8C Task 29); absent:\nevery language its analyzers cover.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "lastUsedAt": {
               "description": "When a job last used it (Unix ms).",
               "format": "int64",
@@ -58695,6 +58802,15 @@
             "licence": {
               "description": "The model's SPDX licence id.",
               "type": "string"
+            },
+            "partialBytes": {
+              "description": "The bytes a download stopped by an unchoice kept for resume (8C Task 29); absent when\nnone. `models.rm` deletes them.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "plugins": {
               "description": "The enabled plugins whose manifests name it.",
@@ -64634,6 +64750,16 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "autoRefreshed": {
+              "description": "`project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a\nchanged original committed since the project opened on this server, oldest first (the\n`system:refresh` records, 6E Task 29).",
+              "items": {
+                "$ref": "#/$defs/Refreshed"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "beat": {
               "$ref": "#/$defs/BeatState",
               "description": "This server's beat in the project: its age and the last fencing check's trouble."
@@ -64865,6 +64991,32 @@
               "type": "string"
             }
           ]
+        },
+        "Refreshed": {
+          "description": "One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it\nwas committed here, its record's txId and the branch id it was written on.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+              "format": "unix-ms",
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId",
+            "branch"
+          ],
+          "type": "object"
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -65376,6 +65528,16 @@
         "ProjectStatusView": {
           "description": "A project's status as fin-node serves it (`status()`, `takeover()` and the `status` event:\n`project.status`, `project.takeover`, `project.events`): the store's [`ProjectStatus`] with\nthe server's font summary merged in (`fonts`, and its warnings after the store's; 4C\nDecision 34) and, from `status()` only, `busy`. fin-node merges the parts as JSON; this type\nnames the result for the schema.",
           "properties": {
+            "autoRefreshed": {
+              "description": "`project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a\nchanged original committed since the project opened on this server, oldest first (the\n`system:refresh` records, 6E Task 29).",
+              "items": {
+                "$ref": "#/$defs/Refreshed"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "beat": {
               "$ref": "#/$defs/BeatState",
               "description": "This server's beat in the project: its age and the last fencing check's trouble."
@@ -65607,6 +65769,32 @@
               "type": "string"
             }
           ]
+        },
+        "Refreshed": {
+          "description": "One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it\nwas committed here, its record's txId and the branch id it was written on.",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "A timestamp (the output conventions, #571): `format: unix-ms`.",
+              "format": "unix-ms",
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId",
+            "branch"
+          ],
+          "type": "object"
         },
         "StatusWarning": {
           "description": "One status warning (`StatusWarning` in the schema). The store's carry a code and a message; the server's font warnings\n(fin-node, 4C Decision 34) also `details` and a `fix`.",
@@ -77483,6 +77671,29 @@
             }
           ]
         },
+        "RefreshedRow": {
+          "description": "An asset the server refreshed on its own (its file changed on disk): when (Unix ms) and the\nrecord's txId, by `system:refresh` (`fin undo` does not reach it: it is not the person's).",
+          "properties": {
+            "asset": {
+              "type": "string"
+            },
+            "refreshedAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "txId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "refreshedAt",
+            "txId"
+          ],
+          "type": "object"
+        },
         "SeenNotice": {
           "description": "One record of another author: who, when, and the entities it changed (`fin log <txId>`).",
           "properties": {
@@ -77679,6 +77890,26 @@
           ]
         },
         "assetsTotal": {
+          "default": null,
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "autoRefreshed": {
+          "default": null,
+          "description": "The branch's automatic refreshes since the project opened on the server (6E Task 29).",
+          "items": {
+            "$ref": "#/$defs/RefreshedRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "autoRefreshedTotal": {
           "default": null,
           "format": "uint",
           "minimum": 0,

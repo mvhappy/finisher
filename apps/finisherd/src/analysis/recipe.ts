@@ -32,7 +32,7 @@ export const canonicalLanguage = (tag: string): Effect.Effect<string, FinError> 
 
 /** The runtime class `row`'s results depend on (module docs), or why this host has none. */
 export function runtimeClassOf(row: AnalyzerRow, ort: () => OrtRuntime | FinError): RuntimeClass | FinError {
-  if (row.models.length === 0) return { ort: NO_RUNTIME, provider: "cpu" };
+  if ((row.allModels ?? row.models).length === 0) return { ort: NO_RUNTIME, provider: "cpu" };
   const o = ort();
   return isFinError(o) ? o : { ort: o.version, provider: "cpu" };
 }

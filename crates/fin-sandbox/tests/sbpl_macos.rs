@@ -35,6 +35,8 @@ fn agent_input() -> AgentInput {
         session_dir: p("/u/data/agents/s1"),
         // The CLI process's own input (spec §8.6.3, plan 7D Task 19).
         cli_home: vec![p("/u/home/.claude"), p("/u/home/.claude.json")],
+        secret_files: vec![],
+        cli_tmp: None,
         toolchains: vec![p("/usr"), p("/bin"), p("/private/etc")],
         server_data: p("/u/data"),
         home: p("/u/home"),
@@ -65,6 +67,8 @@ fn policies() -> Vec<(&'static str, SandboxPolicy)> {
         tmp: p("/u/data/jobs/j1/tmp"),
         caches: vec![p("/u/data/fonts")],
         devices: vec![],
+        // A media worker's Metal caches (owner option (b), #189).
+        gpu_caches: fin_sandbox::macos::gpu_cache::metal_caches_in(&p("/u/cache/C")),
         server_data: p("/u/data"),
         scope: WorkerScope::Cold {
             job_dir: p("/u/data/jobs/j1"),
@@ -152,7 +156,7 @@ fn hostile_path_names_are_parameters_and_newlines_are_refused() {
 }
 
 #[test]
-fn the_agent_reaches_only_fins_socket_and_the_resolver() {
+fn the_agent_reaches_only_fins_socket_and_the_resolver_and_any_tcp() {
     let (_, policy) = policies().remove(0);
     let r = rules(&policy, &id).unwrap();
     let sockets: Vec<&PathBuf> = r
@@ -171,15 +175,16 @@ fn the_agent_reaches_only_fins_socket_and_the_resolver() {
             &p("/private/var/run/mDNSResponder")
         ]
     );
-    // Open egress unfiltered, loopback and every other Unix socket refused by a filtered deny
-    // (which wins over the unfiltered allow), no loopback port reopened (no listener on macOS).
+    // Open egress unfiltered; every other Unix socket refused by a filtered deny (which wins
+    // over the unfiltered allow); every loopback port reopened by a filtered allow, as on Linux
+    // (owner answer O11: local MCP servers connect, #189).
     let text = render(&policy, &id).unwrap().text;
     assert!(text.contains("(allow network-outbound)\n"));
     assert!(text.contains(
         "(deny network-outbound\n    (remote ip \"localhost:*\")\n    (remote unix-socket))"
     ));
     assert!(!text.contains("(remote ip \"*:*\")"));
-    assert!(!text.contains("(allow network-outbound (remote ip \"localhost:"));
+    assert!(text.contains("(allow network-outbound (remote ip \"localhost:*\"))"));
 }
 
 /// Seatbelt's evaluation: the last rule whose operation and filter match decides; none denies.

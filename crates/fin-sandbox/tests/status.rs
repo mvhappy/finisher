@@ -101,9 +101,10 @@ fn ready_holds_the_rows_whose_suites_passed() {
     // (#189), and Windows 11 once #444 was fixed; `worker` on Linux (#424);
     // `hook` on Linux (#425: its sets pass, a hook's start p95 is within #190's 100 ms) and on
     // macOS (27, the same 2026-11-22 decision; #190's p95 met there too); `agent` on Linux once
-    // O11 let a confined session run the user's toolchains (#551). Not yet on Windows 11 (#189):
-    // `worker`, whose confined media job cannot open its files (#870), and `hook`, whose start
-    // under the launcher is p95 167.5 ms against #190's 100 ms.
+    // O11 let a confined session run the user's toolchains (#551), and on macOS (27) once O11's
+    // macOS lists were built (#189, owner 2026-11-28). Not yet on Windows 11 (#189): `worker`,
+    // whose confined media job cannot open its files (#870), and `hook`, whose start under the
+    // launcher is p95 167.5 ms against #190's 100 ms.
     assert_eq!(
         READY,
         &[
@@ -111,9 +112,11 @@ fn ready_holds_the_rows_whose_suites_passed() {
             (Profile::Plugin, Os::Macos),
             (Profile::Plugin, Os::Windows),
             (Profile::Worker, Os::Linux),
+            (Profile::Worker, Os::Macos),
             (Profile::Hook, Os::Linux),
             (Profile::Hook, Os::Macos),
-            (Profile::Agent, Os::Linux)
+            (Profile::Agent, Os::Linux),
+            (Profile::Agent, Os::Macos)
         ],
         "{READY:?}"
     );
@@ -151,6 +154,7 @@ fn the_stub_drives_self_apply() {
         tmp: t.join("srv/jobs/j1/tmp"),
         caches: vec![],
         devices: vec![],
+        gpu_caches: vec![],
         server_data: t.join("srv"),
         scope: WorkerScope::Cold {
             job_dir: t.join("srv/jobs/j1"),

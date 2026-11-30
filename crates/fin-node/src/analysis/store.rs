@@ -20,10 +20,7 @@
 //! - **Reach:** an artifact serves a project only once a commit or [`Cache::serve`] names it
 //!   (`entry_projects`); [`Cache::get`] and [`Cache::find`] with a project answer nothing else.
 //!   Without a project they are the host's own reads.
-//! - **Pins:** `job:<id>` (a running job's input) and `project:<id>` (an artifact an open
-//!   project's captions cite) hold an entry against eviction; none outlives a server run.
-//! - **Eviction:** least recently used first, unpinned only, down to the cap
-//!   (`analysis.cacheMaxGiB`, default 2 GiB). Artifacts are regenerable.
+//! - **Pins and eviction** are `retain.rs`'s.
 //! - **Adoption at open:** staging files go; a row whose files are gone is dropped; a pair of
 //!   files without a row is adopted when its meta parses, its recipe recomputes its name and the
 //!   artifact's size and BLAKE3 match (serving no project until a commit or `serve` names one),
@@ -35,7 +32,6 @@
 // The cache's own files and the jobs' outputs under server data, never a library path.
 #![allow(clippy::disallowed_methods)]
 
-use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -72,7 +68,7 @@ pub use fin_core::analysis::{AnalysisCacheStatus as Status, AnalysisGcResult as 
 pub struct Cache {
     pub(super) root: PathBuf,
     pub(super) index: Index,
-    cap: u64,
+    pub(super) cap: u64,
     clock: Clock,
     seq: u64,
     #[cfg(any(test, feature = "test-hooks"))]
@@ -85,14 +81,14 @@ fn system_now() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn bad(field: &str, message: &str) -> CoreError {
+pub(super) fn bad(field: &str, message: &str) -> CoreError {
     CoreError::new("INVALID_REQUEST", message.to_string())
         .with_details(json!({ "field": field, "reason": "analysisCache" }))
 }
@@ -109,19 +105,6 @@ pub fn check_projects(projects: &[String]) -> Result<Vec<String>, CoreError> {
         }
     }
     Ok(out)
-}
-
-/// A pin holder: `job:<id>` or `project:<id>`.
-pub fn check_holder(holder: &str) -> Result<(), CoreError> {
-    let ok = ["job:", "project:"]
-        .iter()
-        .find_map(|p| holder.strip_prefix(p))
-        .is_some_and(valid_id);
-    if ok {
-        Ok(())
-    } else {
-        Err(bad("holder", "a pin holder is job:<id> or project:<id>"))
-    }
 }
 
 /// Whether `path` is a regular file: absent when it is `NotFound` or a name on its path is no
@@ -502,88 +485,6 @@ impl Cache {
 
     pub fn projects_of(&self, artifact: &str) -> Result<Vec<String>, CoreError> {
         self.index.projects_of(artifact)
-    }
-
-    /// Pins `artifact` for `holder`; false when there is no such entry.
-    pub fn pin(&mut self, artifact: &str, holder: &str) -> Result<bool, CoreError> {
-        check_holder(holder)?;
-        match ArtifactRef::parse(artifact) {
-            Ok(r) => self.index.pin(&r.to_string(), holder),
-            Err(_) => Ok(false),
-        }
-    }
-
-    /// Removes `holder`'s pin of `artifact`; whether there was one.
-    pub fn unpin(&mut self, artifact: &str, holder: &str) -> Result<bool, CoreError> {
-        check_holder(holder)?;
-        Ok(self.index.unpin(Some(artifact), holder)? > 0)
-    }
-
-    /// Removes every pin of `holder` (a job's end, a project's close); how many.
-    pub fn release(&mut self, holder: &str) -> Result<u64, CoreError> {
-        check_holder(holder)?;
-        self.index.unpin(None, holder)
-    }
-
-    pub fn pins_of(&self, artifact: &str) -> Result<Vec<String>, CoreError> {
-        self.index.pinned(artifact)
-    }
-
-    pub fn status(&self) -> Result<Status, CoreError> {
-        let (entries, bytes, pinned) = self.index.usage()?;
-        // Every kind with an entry, by its full name: a pack's whether or not it is installed.
-        let by_kind: BTreeMap<String, u64> = self.index.count_by_kind()?.into_iter().collect();
-        Ok(Status {
-            entries,
-            bytes,
-            cap_bytes: self.cap,
-            pinned,
-            by_kind,
-        })
-    }
-
-    /// Sets the cap (`None`: 2 GiB) and evicts down to it.
-    pub fn set_cap(&mut self, cap: Option<u64>) -> Result<GcResult, CoreError> {
-        self.cap = cap.unwrap_or(DEFAULT_CAP);
-        self.evict(self.cap, None)
-    }
-
-    /// Evicts down to `target` bytes (at most the cap; the cap without one).
-    pub fn gc(&mut self, target: Option<u64>) -> Result<GcResult, CoreError> {
-        let target = target.map_or(self.cap, |t| t.min(self.cap));
-        self.evict(target, None)
-    }
-
-    /// Unpinned entries, least recently used first, until at most `target` bytes are held;
-    /// `keep` is never evicted (the entry a commit has just put in place). An artifact that
-    /// cannot be removed now (Windows: a file still open) stays for the next pass.
-    fn evict(&mut self, target: u64, keep: Option<&str>) -> Result<GcResult, CoreError> {
-        let (_, mut bytes, _) = self.index.usage()?;
-        let mut out = GcResult::default();
-        if bytes > target {
-            for row in self.index.eviction_order()? {
-                if bytes <= target {
-                    break;
-                }
-                if Some(row.artifact.as_str()) == keep {
-                    continue;
-                }
-                if let Ok(r) = ArtifactRef::parse(&row.artifact) {
-                    // The artifact first: a crash after it leaves a row without a file (dropped
-                    // at the next open) and a lone meta (deleted by the adoption).
-                    if remove_any(&self.file_of(&r)).is_err() {
-                        continue;
-                    }
-                    let _ = remove_any(&self.meta_of(&r));
-                }
-                self.index.delete(&row.artifact)?;
-                bytes = bytes.saturating_sub(row.bytes);
-                out.evicted += 1;
-                out.freed_bytes += row.bytes;
-            }
-        }
-        out.bytes = bytes;
-        Ok(out)
     }
 }
 

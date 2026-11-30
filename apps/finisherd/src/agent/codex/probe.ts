@@ -69,6 +69,19 @@ export interface ProbeKey {
   readonly os: NodeJS.Platform;
   /** The kind of `FIN_SERVER` the proof reached (Task 9S item 4). */
   readonly finServer: FinServerKind;
+  /**
+   * Whether the probe ran under Finisher's launcher (`probeSandbox`): on macOS both modes reach a
+   * Unix socket, but Codex's own Seatbelt cannot start inside Finisher's (a nested
+   * `sandbox_apply` is refused), so a direct probe's `ok` never stands for a launcher session.
+   */
+  readonly sandbox: "launcher" | "direct";
+}
+
+/** The mode the host sandbox opens in now (`sandbox.ts`: the probe has no CLI home, so the status alone decides). */
+export function probeSandbox(sandbox: Pick<SessionSandboxDeps, "status">): { readonly mode: ReturnType<typeof sandboxMode>; readonly key: ProbeKey["sandbox"] } {
+  const status = (sandbox.status ?? currentSandboxStatus)();
+  const mode = sandboxMode(status.agent, status.os);
+  return { mode, key: mode === "launcher" ? "launcher" : "direct" };
 }
 
 /** The probe's role: commands (so Codex's shell and its snapshot stay on, AM-9) and patches. */
@@ -83,11 +96,13 @@ const CachedResult = Schema.Struct({
   version: Str,
   mode: Schema.Literals(["auto", "manual"]),
   finServer: Schema.Literals(["socket", "pipe", "tcp"]),
+  sandbox: Schema.Literals(["launcher", "direct"]),
   codexSandbox: Schema.Literals(["ok", "unavailable", "blocksFin", "notProbed"]),
   models: Schema.Array(Schema.Struct({ id: Str, displayName: Str, isDefault: Schema.Boolean, alias: Schema.optionalKey(Str) })),
   initPending: Schema.optionalKey(Schema.Literal(true)),
 });
-const CacheEntry = Schema.Struct({ version: Str, flagsHash: Str, os: Str, finServer: Schema.Literals(["socket", "pipe", "tcp"]), result: CachedResult });
+// `sandbox` is required: an entry from before it was keyed is not trusted (it is probed again).
+const CacheEntry = Schema.Struct({ version: Str, flagsHash: Str, os: Str, finServer: Schema.Literals(["socket", "pipe", "tcp"]), sandbox: Schema.Literals(["launcher", "direct"]), result: CachedResult });
 const CacheFile = Schema.Struct({ entries: Schema.Array(CacheEntry) });
 type CacheEntry = typeof CacheEntry.Type;
 const decodeCache = Schema.decodeUnknownResult(CacheFile);
@@ -106,7 +121,8 @@ export async function readCodexProbeCache(serverData: string): Promise<readonly 
   return r._tag === "Success" ? r.success.entries : [];
 }
 
-const sameKey = (e: Pick<CacheEntry, "version" | "flagsHash" | "os" | "finServer">, k: ProbeKey) => e.version === k.version && e.flagsHash === k.flagsHash && e.os === k.os && e.finServer === k.finServer;
+const sameKey = (e: Pick<CacheEntry, "version" | "flagsHash" | "os" | "finServer" | "sandbox">, k: ProbeKey) =>
+  e.version === k.version && e.flagsHash === k.flagsHash && e.os === k.os && e.finServer === k.finServer && e.sandbox === k.sandbox;
 
 /** One read-modify-write at a time in this process, so concurrent probes keep every entry. */
 let cacheWrites: Promise<unknown> = Promise.resolve();
@@ -147,7 +163,7 @@ export function flagsHashOf(l: Pick<CodexLaunch, "argv" | "env" | "startParams">
   return createHash("sha256").update(JSON.stringify({ argv, env, thread })).digest("hex").slice(0, 16);
 }
 
-const SEED: Omit<CodexProbe, "mode"> = { version: "", finServer: "socket", codexSandbox: "ok", models: [] };
+const SEED: Omit<CodexProbe, "mode"> = { version: "", finServer: "socket", sandbox: "direct", codexSandbox: "ok", models: [] };
 
 /**
  * The probe instance's launch in `box` (a host sandbox) for `mode`: the probe role's
@@ -285,7 +301,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   };
   try {
     const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome, steps));
-    const base = { version: codexPinFacts().version, mode: deps.mode, finServer: key.finServer, ...out.proof };
+    const base = { version: codexPinFacts().version, mode: deps.mode, finServer: key.finServer, sandbox: key.sandbox, ...out.proof };
     return out.kind === "deferred" ? { ...base, models: [], initPending: true } : { ...base, models: out.models };
   } finally {
     rpc.end();
@@ -305,13 +321,11 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
   const serverData = deps.sandbox.serverData;
   const attempt = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: toFinError });
   return Effect.gen(function* () {
-    // The mode a host sandbox opens in now (`sandbox.ts`: the probe has no CLI home, so the
-    // status alone decides); a refused one fails the open below, as before.
-    const status = (deps.sandbox.status ?? currentSandboxStatus)();
-    const mode = sandboxMode(status.agent, status.os);
+    // The mode a host sandbox opens in now; a refused one fails the open below, as before.
+    const { mode, key: sandbox } = probeSandbox(deps.sandbox);
     const kind = deps.finServer ?? finServerKind(typeof mode === "string" ? mode : "direct", os);
     // The key is this build's probe launch's hash; `runInstance` checks the launch it runs has it.
-    const key: ProbeKey = { version: codexPinFacts().version, flagsHash: codexProbeFlagsHash(os, deps.mode), os, finServer: kind };
+    const key: ProbeKey = { version: codexPinFacts().version, flagsHash: codexProbeFlagsHash(os, deps.mode), os, finServer: kind, sandbox };
     const cached = (yield* attempt(() => readCodexProbeCache(serverData))).find((e) => sameKey(e, key));
     if (cached !== undefined) return cached.result as CodexProbeResult;
     const result = yield* Effect.scoped(

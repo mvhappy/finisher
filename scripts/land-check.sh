@@ -161,11 +161,20 @@ land_wasm_bindgen() {
 
 # --------------------------------------------------------------------------------------- run ---
 results=$(mktemp -d)
+group_logs=() # the running group's step logs, until it prints them
 # vitest's JSON report (the failed files its rerun runs); flaky tests of every rerun, in order.
 export LAND_VITEST_JSON="$results/vitest-report.json"
 t0=$(date +%s)
 finish() {
-  local rc=$? f
+  local rc=$? f unfinished=""
+  # A step that started and wrote no summary line was killed (it, its group or the check): never a pass.
+  for f in "$results"/*.name; do
+    [ -f "$f" ] && [ ! -f "${f%.name}.line" ] && unfinished+="$(cat "$f")"$'\n'
+  done
+  if [ -n "$unfinished" ] && [ "$rc" = 0 ]; then rc=1; fi
+  # A group cut short (the check was killed while it ran) never printed its steps' logs: print them.
+  # ${a[@]+"${a[@]}"}: an empty array is unbound under set -u before bash 4.4 (macOS's /bin/bash 3.2).
+  for f in ${group_logs[@]+"${group_logs[@]}"}; do echo; echo "=== land-check: cut short, the log so far:"; cat "$f" 2>/dev/null; done
   # What still failed, for land-runner's blame (before the closing lines, which are its mailed tail).
   if [ -n "${LAND_FAILURES_OUT:-}" ]; then
     node scripts/land-blame.mjs failures "$results" --rc "$rc" --vitest-report "$LAND_VITEST_JSON" --out "$LAND_FAILURES_OUT" ||
@@ -173,7 +182,11 @@ finish() {
   fi
   echo
   echo "land-check summary ($(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$LAND_HEAD")):"
-  for f in "$results"/*.line; do [ -f "$f" ] && echo "  $(cat "$f")"; done
+  for f in "$results"/*.name; do
+    [ -f "$f" ] || continue
+    if [ -f "${f%.name}.line" ]; then echo "  $(cat "${f%.name}.line")"
+    else printf '  %-22s FAILED: killed before it finished\n' "$(cat "$f")"; fi
+  done
   if [ "$rc" = 0 ]; then echo "land-check: passed in $(fmt $(( $(date +%s) - t0 )))"
   else echo "land-check: FAILED (exit $rc) after $(fmt $(( $(date +%s) - t0 )))"; fi
   # The closing blocks: the tests that failed (of the steps that failed), then the flaky ones. With
@@ -187,8 +200,8 @@ finish() {
     [ "$(cat "$results/$id.rc" 2>/dev/null || echo 1)" = 0 ] || cat "$f" >> "$failed_list"
   done
   [ ! -s "$results/flaky" ] || flaky_n=$(grep -c . "$results/flaky" || true)
-  # Each .line file is one summary line (written without a newline): count the files.
-  set -- "$results"/*.line
+  # Each started step is one summary line: count the files.
+  set -- "$results"/*.name
   [ -e "$1" ] || set --
   budget=$(( 60 - $# - 3 ))
   fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
@@ -207,8 +220,16 @@ finish() {
     if [ "$flaky_n" -gt "$fcap" ]; then echo "  … and $((flaky_n - fcap)) more: see the FLAKY blocks in the log"; fi
   fi
   rm -rf "$results"
+  exit "$rc"
 }
 trap finish EXIT
+# A signal (land-runner's timeout or restart, a watchdog) fails the check. Untrapped, bash still runs
+# the EXIT trap on SIGTERM but with $? = 0, so a killed check printed "passed" over a summary missing
+# the killed steps. A step's subshell resets these traps: the signal ends it as before.
+for sig in HUP INT TERM; do
+  # shellcheck disable=SC2064 # each trap names its own signal
+  trap "echo; echo 'land-check: killed by SIG$sig' >&2; exit $((128 + $(kill -l "$sig")))" "$sig"
+done
 
 n=0
 # Runs one step and records its line in the summary; returns its exit status.
@@ -252,8 +273,10 @@ group() { # name<TAB>command lines
     } > "$results/group-$i.log" 2>&1 &
     pids+=($!)
   done <<< "$1"
+  group_logs=(${logs[@]+"${logs[@]}"})
   for i in "${!pids[@]}"; do wait "${pids[$i]}" || rc=1; done
   for i in "${!logs[@]}"; do cat "${logs[$i]}"; done
+  group_logs=()
   echo "--- land-check: the group took $(fmt $(( $(date +%s) - start )))"
   return "$rc"
 }

@@ -354,6 +354,12 @@ export class VettedOriginals {
     this.#write({ projectId, asset, ...to, vettedAt: this.#clock(), how: "refresh", declined: this.get(projectId, asset)?.declined ?? [] });
   }
 
+  /** An undo or redo of an automatic refresh moved the asset from `from` to `to` (Task 29): the row follows while it names `from`, vetted as it was. */
+  followed(projectId: string, asset: string, from: string, to: string): void {
+    const row = this.get(projectId, asset);
+    if (row?.fingerprint === from) this.#write({ ...row, fingerprint: to });
+  }
+
   /**
    * `asset.probe` succeeded for `principal`: the file's canonical path and the root it is under
    * among the server's roots (module docs), which the probe answers; the probe joins the ledger

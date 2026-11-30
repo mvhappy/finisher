@@ -307,7 +307,7 @@ The `/usr/bin` developer shims (`git` and friends) are a trap. With a fresh `HOM
    - Claude Code reads its file store.
    - Codex runs on the file store and a CA bundle.
 6. The adapters set these environment variables:
-   - 7D sets `CLAUDE_CODE_TMPDIR` to the session's `tmp/`.
+   - 7D sets `CLAUDE_CODE_TMPDIR` to the session's `tmp/` (*amended 2026-11-29 for #189, judge decision: to the session's CLI temporary directory outside server data, `AgentInput.cliTmp`, granted read and write; spec 7 §8.5*).
    - 7E sets `CODEX_CA_CERTIFICATE=/etc/ssl/cert.pem`.
 
    A user whose TLS roots live only in the keychain (a corporate proxy) needs `trustd.agent` and `SecurityServer` in the Codex list, which is a per-provider opt-in under Decision 15.
@@ -832,3 +832,15 @@ The `/usr/bin` developer shims (`git` and friends) are a trap. With a fresh `HOM
 ## Questions for the owner
 
 **Answered (2026-11-08)**, each recorded in the Decision it concerns as "Owner decision (2026-11-08)": mounts and `RESOLVE_NO_XDEV` (Decision 20); one warm worker per open project (Decision 19); other sessions' workspaces (Decision 6); WER exclusion at install (Decision 22); no plugin-tree re-hash (Decision 21); no opt-out of enforced profiles (Decision 5); Node piped stdio on Windows (Decision 25: ship with the limit but fail fast, carry the symlink flags, libuv patch prepared in `archive/` for the owner to file). No open questions.
+
+### Task 21: a Finisher-owned read-only Metal binary archive for confined media workers (macOS `worker` row, #189) — tier: opus — macOS
+
+**Why.** Under the macOS `worker` profile a media worker's first GPU job costs ~1.3 s more than unconfined (a two-frame `media.look` p50 1,393 ms confined cold against 85 ms unconfined, Apple M4), because Metal cannot use its shader cache: it finds it through `com.apple.bsd.dirhelper` (denied) and needs read-write on the user's `$DARWIN_USER_CACHE_DIR/com.apple.metal` (two folders shared by every unsandboxed process of the user; no per-binary subfolder on macOS 27), with `com.apple.metalfe` and `com.apple.gpuarchiver` beside it. Granting that read-write (option b) shares the user's cache with confined workers; read-only with a prewarm (option d) was measured and stays ~4× unconfined, since Metal writes the cache's index on use (spec 7 §25.4). The judge's decision of 2026-11-29 (#189, #833 c13290) keeps the row off until one of them lands; this task is option (a), which keeps the cache Finisher's own and read-only to the worker.
+
+**Scope.**
+1. wgpu's Metal backend learns a pipeline cache backed by an `MTLBinaryArchive` at a path Finisher passes (wgpu's `PipelineCache` is Vulkan-only today): load the archive read-only when creating pipelines; never write it from a confined process. Upstream-first if the maintainers take it; else a patched fork behind the dependency rules (licence, `check:crate-age`).
+2. A trusted build of the archive: `finisherd` (unconfined) or a trusted helper builds Finisher's fixed pipeline set into `<server-data>/cache/metal/<os build>-<device registry id>-<driver>.metallib`-style archives at start, keyed on the macOS build and the Metal device and driver identity, rebuilt when either changes; the worker profile grants that file read-only (and nothing of the user's `com.apple.metal`).
+3. Only Finisher's own pipelines are in it: no plugin or user shader reaches a worker (the media family compiles none; record and test that).
+4. Measure a confined cold look with the archive (20 runs, quiet host, load < 2) against unconfined cold; the macOS `worker` row lands only near the unconfined figure, with the #810 warm scrub p95 within 120 ms.
+
+**Tests (first).** A confined media worker with the archive opens its pipelines without a compile (Metal's archive hit, or a timing bound against the no-archive run); a write to the archive from the worker is refused; an archive keyed for another OS build or driver is ignored and rebuilt by the trusted builder; the denial log shows no `com.apple.metal` access from the worker.

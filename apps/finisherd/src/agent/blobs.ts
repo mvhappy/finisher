@@ -8,10 +8,11 @@
 // no file operation blocks the event loop.
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { blake3Hex } from "@finisher/fin-node";
 import { ensurePrivateDir } from "../config.ts";
 import { finError } from "../errors.ts";
+import { type CliTmpOptions, removeCliTmp } from "./cli-tmp.ts";
 
 export const AGENTS_DIR = "agents";
 /** The per-session directories besides `blobs/` (spec §8.5). */
@@ -108,9 +109,13 @@ export async function removeBlob(root: string, sessionId: string, ref: string): 
   await rm(join(sessionDir(root, sessionId), "blobs", ref), { force: true });
 }
 
-/** Removes the session's directory and everything in it (no error when it is gone). */
-export async function removeSessionDir(root: string, sessionId: string): Promise<void> {
+/**
+ * Removes the session's directory and everything in it, and its CLI temporary directory outside
+ * server data (`cli-tmp.ts`, #189; no error when either is gone).
+ */
+export async function removeSessionDir(root: string, sessionId: string, o: CliTmpOptions = {}): Promise<void> {
   await rm(sessionDir(root, sessionId), { recursive: true, force: true, maxRetries: 5 });
+  await removeCliTmp(dirname(root), sessionId, o);
 }
 
 /** The names of the session directories under `root` (anything else is ignored). */

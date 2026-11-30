@@ -19,7 +19,8 @@ import { FakeHost, recordingHost } from "../support/fake-host.ts";
 import { closeTestEngines, testEngine, until } from "../support/jobs.ts";
 import { unconfinedHost } from "../support/sandbox-env.ts";
 
-const EACCES = 13;
+/** A denial: Landlock's `EACCES`, Seatbelt's `EPERM` (the macOS worker row, #189). */
+const EACCES = process.platform === "darwin" ? 1 : 13;
 const WIN = process.platform === "win32";
 const scratch: string[] = [];
 const savedReady = process.env.FIN_TEST_SANDBOX_READY;
@@ -81,10 +82,11 @@ describe("a real warm worker under the worker profile", () => {
     return { t, reqs, root, serverData, files: layout(base, root) };
   }
 
-  /** Whether this host enforces the profile; else skip (or fail under `FIN_REQUIRE_LANDLOCK=1`). */
+  /** Whether this host enforces the profile; else skip (or fail under `FIN_REQUIRE_LANDLOCK=1` or `FIN_REQUIRE_SANDBOX=1`). */
   function enforced(caps: { profiles: { worker: string }; perJobGrants: boolean }, name: string): boolean {
     if (caps.profiles.worker === "enforced" && caps.perJobGrants) return true;
-    expect(process.env.FIN_REQUIRE_LANDLOCK === "1", `${name}: FIN_REQUIRE_LANDLOCK=1 but the worker profile is ${caps.profiles.worker}`).toBe(false);
+    const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
+    expect(require, `${name}: FIN_REQUIRE_LANDLOCK/SANDBOX=1 but the worker profile is ${caps.profiles.worker} (perJobGrants ${caps.perJobGrants})`).toBe(false);
     return false;
   }
 

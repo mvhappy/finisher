@@ -13,6 +13,7 @@ import { ENV_PAYLOADS } from "./payloads/env.ts";
 import { EVAL_PAYLOADS } from "./payloads/eval.ts";
 import { FONTS_PAYLOADS } from "./payloads/fonts.ts";
 import { HISTORY_PAYLOADS } from "./payloads/history.ts";
+import { INGEST_PAYLOADS } from "./payloads/ingest.ts";
 import { JOBS_PAYLOADS } from "./payloads/jobs.ts";
 import { LIBRARY_PAYLOADS } from "./payloads/library.ts";
 import { MEDIA_PAYLOADS } from "./payloads/media.ts";
@@ -46,6 +47,7 @@ export const SAMPLE_PAYLOADS: { readonly [T in FinRpcTag]: Record<string, unknow
   ...EVAL_PAYLOADS,
   ...FONTS_PAYLOADS,
   ...HISTORY_PAYLOADS,
+  ...INGEST_PAYLOADS,
   ...JOBS_PAYLOADS,
   ...LIBRARY_PAYLOADS,
   ...MEDIA_PAYLOADS,

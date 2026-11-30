@@ -149,7 +149,8 @@ pub use verify::{Check, VerifyReport};
 pub use wire::{
     BranchCreated, BranchView, Busy, CommitAnswer, DropReq, EngineEvent, FontFailed, FontFetching,
     FontMissing, FontsSummary, HistoryLog, HistoryResult, MergeReport, ProjectStatusView,
-    RecoverGroup, RecoverReport, ReviewHead, ReviewPlan, SetAside, SkippedFile, TxSetAside,
+    RecoverGroup, RecoverReport, Refreshed, ReviewHead, ReviewPlan, SetAside, SkippedFile,
+    TxSetAside,
 };
 pub use write::WriteOutcome;
 #[cfg(any(test, feature = "test-hooks"))]

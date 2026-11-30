@@ -31,7 +31,9 @@ const MARKER_PREFIX: &str = "finisher-bundled-executables=";
 /// `verified` when this binary's list was made from an assembled folder (its hashes cover the
 /// bundled executables), else `unverified`.
 pub(crate) fn executables() -> &'static str {
-    BUNDLED_EXECUTABLES_MARKER
+    // `black_box` keeps the whole marker in the binary for `scripts/check-bundled-native.mjs`:
+    // without it a release build folds the prefix away and stores only the suffix (#228).
+    std::hint::black_box(BUNDLED_EXECUTABLES_MARKER)
         .strip_prefix(MARKER_PREFIX)
         .unwrap_or("unverified")
 }

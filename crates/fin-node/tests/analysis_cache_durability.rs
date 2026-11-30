@@ -14,6 +14,8 @@ mod analysis_support;
 mod commit;
 #[path = "../src/analysis/index.rs"]
 mod index;
+#[path = "../src/analysis/retain.rs"]
+mod retain;
 #[path = "../src/analysis/store.rs"]
 mod store;
 

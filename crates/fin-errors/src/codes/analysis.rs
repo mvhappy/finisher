@@ -35,6 +35,10 @@ pub const CODES: &[Entry] = &[
     // transcript`'s waiting read, from `analysis.run`'s `making` answer naming them; run it
     // again once they are ready (`fin models ls` shows them).
     Entry::typed::<ModelsFetching>(F, Unavailable),
+    // A detecting analysis heard a language whose models are not chosen (8C Task 29):
+    // `details.detected` (the language it is one of), `available` and the `model` it lacked;
+    // the fix names the models picker.
+    Entry::typed::<AnalysisLanguageNotChosen>(F, Unavailable),
     Entry::typed::<ArtifactNotFound>(F, Validation),
     Entry::typed::<ArtifactStale>(F, Conflict),
     Entry::typed::<WordRangeInvalid>(F, Validation),
@@ -195,6 +199,12 @@ impl Details for AnalyzerNotFound {
 pub struct AnalysisLanguageUnsupported {
     pub language: String,
     pub supported: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AnalysisLanguageUnsupported {
@@ -227,6 +237,12 @@ pub struct AnalysisFailed {
     /// `fin`'s batch and apply relays (`builder.rs` `at_line`, `apply.rs` `at_edit`): the batch line or spec edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for AnalysisFailed {

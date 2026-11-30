@@ -159,8 +159,9 @@ jobs:
         with:
           path: .cache/onnxruntime
           key: onnxruntime-${{ hashFiles('third_party/onnxruntime.json') }}
-      - name: Fetch ONNX Runtime (GitHub's release, else the forge mirror of the same pinned archives, #791)
-        # The archive's SHA-256 is checked before it is read, whichever source served it.
+      - name: Fetch ONNX Runtime (GitHub's release, else the forge mirror of the same pinned archives, #791, else NuGet's package, #228)
+        # An archive's SHA-256 is checked before it is read, whichever source served it; from NuGet's
+        # package only the library (the same pinned libSha256) and the pinned notices are taken.
         run: node scripts/fetch-onnxruntime.mjs
         env:
           FIN_ORT_BACKUP: ${{ vars.FIN_ORT_BACKUP }}
@@ -180,4 +181,4 @@ jobs:
         run: |
           node scripts/bundle-native-plugins.mjs --out "$RUNNER_TEMP/bundled-native" --exec target/release/fin-analyze
           FIN_RELEASE_BUILD=1 FIN_BUNDLED_NATIVE_DIR="$RUNNER_TEMP/bundled-native" pnpm --filter @finisher/fin-node build
-          FIN_BUNDLED_NATIVE_DIR="$RUNNER_TEMP/bundled-native" node scripts/check-bundled-native.mjs --artifact target/release/libfin_node.so
+          FIN_BUNDLED_NATIVE_DIR="$RUNNER_TEMP/bundled-native" node scripts/check-bundled-native.mjs --artifact packages/fin-node/fin-node.linux-x64-gnu.node

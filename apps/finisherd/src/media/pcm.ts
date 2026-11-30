@@ -102,6 +102,8 @@ export interface PcmService {
    * asked for yet this run.
    */
   readonly used: (projectId: string, items?: ReadonlyArray<string>, branch?: string) => Promise<void>;
+  /** A commit on `branch` moved `assets` to new content (an `asset.update`, 6E Task 29): as `used`, for those assets' audio-track uses alone (each by its new fingerprint). */
+  readonly changed: (projectId: string, assets: ReadonlyArray<string>, branch?: string) => Promise<void>;
   /** The `pcm48` plan of an asset (6C Task 19: the waveform's key and decoder class follow it), or its `recipe`'s (8C 17-run: `pcm16m`). */
   readonly planFeed: (projectId: string, branch: string, asset: string, recipe?: PcmRecipe) => Effect.Effect<PcmParams, FinError>;
   /** An asset's sample counts from its probe facts (#224: a waveform decoded from the original). */
@@ -265,7 +267,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       return { ...base, state: "ready", cached: false, job: job.id, ...(result === undefined ? {} : { result, frames: result.frames, chunks: result.chunks }) };
     });
 
-  const usedHere = (projectId: string, items?: ReadonlyArray<string>, branch = "main"): Promise<void> =>
+  const usedHere = (projectId: string, items?: ReadonlyArray<string>, branch = "main", only?: ReadonlySet<string>): Promise<void> =>
     Effect.runPromise(
       Effect.gen(function* () {
         // The branch the commit wrote on (NODE-4): its items and assets, not `main`'s.
@@ -273,6 +275,7 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
         const project = yield* retryBusy(assetsOf(projectId, branch));
         const assets = project.assets ?? {};
         for (const id of audioAssetsOf(project, items === undefined ? undefined : new Set(items))) {
+          if (only !== undefined && !only.has(id)) continue;
           const a = Object.hasOwn(assets, id) ? assets[id] : undefined;
           if (a === undefined || typeof a.fingerprint !== "string") continue;
           const seen = `${projectId}\0${a.fingerprint}`;
@@ -307,7 +310,9 @@ export function makePcmService(deps: PcmServiceDeps): PcmService {
       return sourceTables(Object.hasOwn(assets, asset) ? assets[asset] : undefined, asset);
     });
 
-  return { request, used: usedHere, planFeed, tablesOf };
+  const changed = (projectId: string, assets: ReadonlyArray<string>, branch?: string): Promise<void> => usedHere(projectId, undefined, branch, new Set(assets));
+
+  return { request, used: usedHere, changed, planFeed, tablesOf };
 }
 
 /** The stored probe's audio channels and codec (`probe.audio`, `probe.media.audio`), when the file has audio. */

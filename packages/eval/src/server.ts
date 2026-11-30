@@ -57,6 +57,8 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, op
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { seedAccountKey } from "./account-key.ts";
+import { putFinOnPath } from "./fin-path.ts";
 import { seedFonts, type TaskFont } from "./fonts.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
@@ -180,7 +182,21 @@ export function armNoChildren(dataDir: string): void {
   const file = join(dataDir, "managed-settings.json");
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(evalManagedSettings(), null, 2)}\n`);
-  renameSync(tmp, file);
+  // Windows cannot rename over a file another process holds open (the server reading it at a
+  // decision, an indexer, antivirus: `EPERM`/`EACCES`/`EBUSY`, #861); a hold of up to 2 s is waited out.
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || i >= 80 || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) {
+        rmSync(tmp, { force: true });
+        throw e;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    }
+  }
 }
 
 /** The agent CLIs an eval server can run: the harness names of `agents.<name>`. */
@@ -277,6 +293,21 @@ export interface StartOptions {
   readonly realClis?: readonly AgentCli[];
   /** The run's task fonts (`fonts.ts`), copied into the server's font cache before it starts. */
   readonly fonts?: readonly TaskFont[];
+  /** The eval ledger's account key (`account-key.ts`), seeded into a server data folder that has none. */
+  readonly accountKey?: string;
+}
+
+/**
+ * The eval server's environment: `base` (the runner's), `extra` (a harness's switches), then
+ * `EVAL_SERVER_ENV`, no API key, and the configured `fin`'s directory leading `PATH` (#831).
+ */
+export function serverEnv(finPath: string, extra: Readonly<Record<string, string>> | undefined, base: Readonly<Record<string, string | undefined>> = process.env): NodeJS.ProcessEnv {
+  // Not named `env`: the secrets gate resolves a returned name to its last binding in the file.
+  const out = withoutApiKeys({ ...base, ...extra, ...EVAL_SERVER_ENV });
+  // Only a fake Codex harness names the Codex binary: one the runner's shell exports never reaches the server.
+  if (extra?.FIN_CODEX_BIN === undefined) delete out.FIN_CODEX_BIN;
+  putFinOnPath(out, finPath);
+  return out;
 }
 
 const alive = (pid: number): boolean => {
@@ -449,12 +480,11 @@ async function killAndWait(child: ChildProcess, exited: Promise<unknown>): Promi
 export async function startServer(o: StartOptions): Promise<EvalServer> {
   const { lib } = await e2e();
   const settings = evalSettings(o.settings);
-  const env = withoutApiKeys({ ...process.env, ...o.env, ...EVAL_SERVER_ENV });
-  // Only a fake Codex harness names the Codex binary: one the runner's shell exports never reaches the server.
-  if (o.env?.FIN_CODEX_BIN === undefined) delete env.FIN_CODEX_BIN;
+  const env = serverEnv(o.settings.finPath, o.env);
   checkCliSwitches(settings, o.realClis, env);
   const serverData = shortServerData(o.dataDir);
   mkdirSync(serverData, { recursive: true, mode: 0o700 });
+  if (o.accountKey !== undefined) seedAccountKey(serverData, o.accountKey);
   seedFonts(serverData, o.fonts ?? []);
   writeFileSync(join(o.dataDir, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`);
   armNoChildren(o.dataDir);

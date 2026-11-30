@@ -3,8 +3,14 @@
 //
 //   {name, title, prompt: {text, skills: [topic…]}, modeCeiling, defaultMode,
 //    models: {builtin?, claudeCode?, codex?, local?}, rules: [{id, effect, command, where?}…],
-//    tools: {allow: [tool…]}, budget, spawn?: {roles: [name…], maxChildren?}}
+//    tools: {allow: [tool…]}, budget, spawn?: {roles: [name…], maxChildren?}, critic?: true}
 //
+// - **Identity** (8J Task 5, plugins-first-class §3.2, §4.1): a role is its qualified id,
+//   `<pack>:<name>` (the bundled files take `@finisher/agents`'s, Decision 7), and the SHA-256
+//   of its file's RFC 8785 canonical JSON (`canonicalSha256`, fin-node). A session records both.
+// - **Critic** is what a role declares (`critic: true`), never its name: it brings the critic's
+//   branch rule and the `by: critic` attribution; which critics the `auto` merge gate accepts is
+//   the person's record (`reviews/policy.ts`, `agent/critics.ts`).
 // - **Mode.** A role may narrow its mode, never widen it: `modeCeiling` caps what a starter may
 //   ask for (`MODE_INVALID` above it) and `defaultMode` sits at or below it. A role holds no
 //   scopes of its own, so it cannot widen what its mode grants.
@@ -25,14 +31,23 @@
 //   (Decision 17); every name must be another file in the directory (itself included).
 // - **A bad file** fails the server's start: `ROLE_INVALID {file, field, reason}`.
 import { readdirSync, readFileSync } from "node:fs";
-import { Mode, type Harness, Rule, RuleCommand, RuleEffect, RuleWhere, type BudgetSpec } from "@finisher/contracts";
+import { Mode, type Harness, ROLE_ID_PATTERN, Rule, RuleCommand, RuleEffect, RuleWhere, type BudgetSpec } from "@finisher/contracts";
+import { canonicalSha256 } from "@finisher/fin-node";
 import { Schema } from "effect";
 import { finError } from "../errors.ts";
+import { bundledAgentsPack } from "../plugins/bundled-packs.ts";
 import { NEVER_SESSION_SCOPES } from "./credentials.ts";
 import { roleCostOverReason, unknownWhereOf } from "./rules-unknown-where.ts";
 
 export interface Role {
+  /** The qualified id, `<pack>:<name>` (§4.4). */
+  readonly id: string;
+  /** The SHA-256 (hex) of the definition's RFC 8785 canonical JSON. */
+  readonly sha256: string;
+  /** The local name: branch names, the session author, `spawn.roles`. */
   readonly name: string;
+  /** Declares the critic (8J Task 5): the branch rule, `by: critic`, a recordable critic. */
+  readonly critic?: true;
   readonly title: string;
   readonly prompt: { readonly text: string; readonly skills: readonly string[] };
   readonly modeCeiling: Mode;
@@ -91,6 +106,7 @@ const RoleFile = Schema.Struct({
     toolCallsPerRun: Schema.optionalKey(Positive),
   }),
   spawn: Schema.optionalKey(Schema.Struct({ roles: Schema.Array(Slug), maxChildren: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 8 }))) })),
+  critic: Schema.optionalKey(Schema.Literal(true)),
 });
 
 type Path = ReadonlyArray<PropertyKey>;
@@ -113,7 +129,7 @@ function invalid(file: string, field: string, reason: string): never {
 /** The first line of a schema error, without the path lines. */
 const firstLine = (m: string): string => m.split("\n")[0] ?? m;
 
-function decodeRole(raw: unknown, file: string): Role {
+function decodeRole(raw: unknown, file: string, pack: string, sha256: string): Role {
   let r: typeof RoleFile.Type;
   try {
     r = Schema.decodeUnknownSync(RoleFile)(raw, { onExcessProperty: "error" });
@@ -136,20 +152,25 @@ function decodeRole(raw: unknown, file: string): Role {
     if (unknownWhereOf(x.where) !== undefined) invalid(file, `rules[${i}].where.costOver`, roleCostOverReason(x.id));
   });
   const rules: Rule[] = r.rules.map((x) => ({ ...x, layer: "role", source: `role:${r.name}`, createdAt: 0 }));
-  return { ...r, rules } as Role;
+  return { ...r, id: `${pack}:${r.name}`, sha256, rules } as Role;
 }
 
-/** The roles in `dir` (the bundled `roles/` by default), by name. */
-export function loadRoles(dir: URL = new URL("./roles/", import.meta.url)): ReadonlyMap<string, Role> {
+/** The roles in `dir` (the bundled `roles/` by default), by name; their ids are `<pack>:<name>`. */
+export function loadRoles(dir: URL = new URL("./roles/", import.meta.url), pack: string = bundledAgentsPack()): ReadonlyMap<string, Role> {
+  // A qualified id is `@publisher/name:<local>` (§4.4); any local name fits after a valid pack.
+  if (!ROLE_ID_PATTERN.test(`${pack}:x`) || !pack.startsWith("@")) invalid("", "pack", `${JSON.stringify(pack)} is not a pack id (@publisher/name)`);
   const roles = new Map<string, Role>();
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
     let raw: unknown;
+    let sha256 = "";
     try {
-      raw = JSON.parse(readFileSync(new URL(f, dir), "utf8"));
+      const text = readFileSync(new URL(f, dir), "utf8");
+      raw = JSON.parse(text);
+      sha256 = canonicalSha256(text);
     } catch (e) {
       invalid(f, "", `not JSON: ${(e as Error).message}`);
     }
-    const role = decodeRole(raw, f);
+    const role = decodeRole(raw, f, pack, sha256);
     roles.set(role.name, role);
   }
   for (const role of roles.values()) {

@@ -80,6 +80,11 @@ impl Failure {
                  http://user:password@host:port (percent-encoded). Credentials kept by the OS \
                  are not used"
             }
+            // 8C Task 29: a person took the choice back while it downloaded; the part is kept.
+            "cancelled" => {
+                "Its choice was taken back while it downloaded; what arrived is kept, so choosing \
+                 it again (the client's models picker, or finisherd models choose) resumes it"
+            }
             "proxy" => {
                 "Check that this machine reaches the proxy the message names (from HTTPS_PROXY, \
                  ALL_PROXY or the system proxy settings) and that it allows CONNECT to the model's \

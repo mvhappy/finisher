@@ -171,6 +171,18 @@ describe("the stage's version", () => {
     models: [{ ...MODEL, sha256: o.sha ?? MODEL.sha256 } as never],
   });
 
+  test("the stage version takes the forced language: same models, another language, another version (review optional 4)", async () => {
+    // A plugin update may move which language a subset forces without moving its models or the
+    // analyzer's version, so the language is not implied by the version's other terms.
+    const ort = () => ({ dir: "/nowhere", version: "1.31.0" });
+    const r = row();
+    const none = await run(stageVersionOf(r, ort));
+    const en = await run(stageVersionOf(r, ort, "en"));
+    const de = await run(stageVersionOf(r, ort, "de"));
+    expect(new Set([none, en, de]).size).toBe(3);
+    expect(await run(stageVersionOf(r, ort, "en"))).toBe(en);
+  });
+
   test(
     "stage_version_moves_with_effective_recipe",
     async () => {
@@ -253,11 +265,96 @@ describe("auto-fetch", () => {
       const none = await stageRig({ analyzers: [{ ...withModels, appliesTo: { media: ["audio"], languages: [] } }], models: [MODEL, MODEL_B] });
       await none.stages.start();
       expect(none.models.asked).toEqual([]);
-      // `en` only: every model the analyzer names (deviation, owner-directed: no manifest field
-      // ties a model to a language, and the job needs all of them).
+      // A listed language, no model listing its own: every model the analyzer names (chosen).
       const en = await stageRig({ analyzers: [withModels], models: [MODEL, MODEL_B] });
       await en.stages.start();
       expect(en.models.asked).toEqual([{ plugin: ID, ids: [MODEL.id, MODEL_B.id] }]);
+    },
+    T,
+  );
+});
+
+describe("the model choice (8C Task 29)", () => {
+  // The speech package's shape: one model for every language, one for en, one for the others.
+  const EN = { ...MODEL_B, id: "asr-en", url: "https://models.example.org/asr-en.onnx", sha256: "c".repeat(64), languages: ["en"] };
+  const DE = { ...MODEL_B, languages: ["de"] };
+  const analyzer = { ...STAGE_ANALYZER, appliesTo: { media: ["audio", "video"], languages: ["en", "de"] }, models: [MODEL.id, EN.id, DE.id] };
+  const params = (j: { params: unknown }) => j.params as { models: Array<{ id: string }>; recipe: { input: { language?: string } } };
+
+  test(
+    "en_only_never_fetches_whisper",
+    async () => {
+      const rig = await stageRig({ analyzers: [analyzer], models: [MODEL, EN, DE], files: ["a.wav"] });
+      // Nothing chosen: nothing asked for, no stage.
+      rig.models.chosenAll = false;
+      await rig.stages.start();
+      expect(rig.models.asked).toEqual([]);
+      expect(rig.registered).toEqual([]);
+      // The en models chosen: only they are asked for, never the other languages' recogniser.
+      rig.models.choose(MODEL.sha256, true);
+      rig.models.choose(EN.sha256, true);
+      await eventually(() => rig.models.asked.length > 0);
+      expect(rig.models.asked.flatMap((a) => a.ids).sort()).toEqual([EN.id, MODEL.id]);
+      rig.models.land(MODEL.sha256);
+      rig.models.land(EN.sha256);
+      await eventually(() => rig.stages.registered().length === 1);
+      const fa = await rig.fp("a.wav");
+      await done(rig, fa);
+      const [job] = jobsOf(rig, fa);
+      expect(params(job!).models.map((m) => m.id)).toEqual([MODEL.id, EN.id]);
+      expect(params(job!).recipe.input.language).toBe("en");
+      expect(rig.models.asked.flatMap((a) => a.ids)).not.toContain(DE.id);
+    },
+    T,
+  );
+
+  test(
+    "an analyzer offering no language yet never gets a stage, whatever is chosen (review B1)",
+    async () => {
+      // The bundled speech package's interim shape (Decision 24): `appliesTo.languages: []`.
+      const gated = { ...analyzer, appliesTo: { media: ["audio", "video"], languages: [] } };
+      const rig = await stageRig({ analyzers: [gated], models: [MODEL, EN, DE], ready: [MODEL.sha256, EN.sha256], files: ["a.wav"] });
+      rig.models.chosenAll = false;
+      rig.models.choose(MODEL.sha256, true);
+      rig.models.choose(EN.sha256, true);
+      await rig.stages.start();
+      await rig.stages.sync();
+      expect(rig.registered).toEqual([]);
+      expect(rig.models.asked).toEqual([]);
+    },
+    T,
+  );
+
+  test(
+    "stage_registers_when_a_language_is_chosen_and_ready",
+    async () => {
+      const rig = await stageRig({ analyzers: [analyzer], models: [MODEL, EN, DE] });
+      rig.models.chosenAll = false;
+      await rig.stages.start();
+      // Chosen, not ready: no stage yet.
+      rig.models.choose(MODEL.sha256, true);
+      rig.models.choose(DE.sha256, true);
+      await rig.stages.sync();
+      expect(rig.stages.registered()).toEqual([]);
+      // Ready: de's stage, forcing de.
+      rig.models.land(MODEL.sha256);
+      rig.models.land(DE.sha256);
+      await eventually(() => rig.stages.registered().length === 1);
+      const deVersion = rig.registered.at(-1)!.version;
+      expect(rig.stages.stageOf(EN.sha256)).toBeUndefined();
+      expect(rig.stages.stageOf(DE.sha256)).toBe(STAGE);
+      // en too: re-registered at another version, detecting on the union.
+      rig.models.choose(EN.sha256, true);
+      rig.models.land(EN.sha256);
+      await eventually(() => rig.registered.length === 2);
+      expect(rig.registered[1]!.version).not.toBe(deVersion);
+      expect(rig.stages.stageOf(EN.sha256)).toBe(STAGE);
+      // Unchosen, back to de alone; then nothing chosen of de: no stage at all.
+      rig.models.choose(EN.sha256, false);
+      await eventually(() => rig.registered.length === 3);
+      expect(rig.registered[2]!.version).toBe(deVersion);
+      rig.models.choose(DE.sha256, false);
+      await eventually(() => rig.stages.registered().length === 0);
     },
     T,
   );
@@ -342,8 +439,10 @@ describe("disable and removal", () => {
       const caught = await eventually(() => jobsOf(rig, fb).find((j) => j.state === "running"));
       rig.setEnabled(false);
       await eventually(async () => (await rig.row(fb))?.state === "stale");
-      // Once the job caught running is over, the resumed one need not sleep.
-      await rig.live.t.wait(caught.id, WAIT);
+      // Once the job caught running is over (cancelled by the disable, not finished), the resumed
+      // one need not sleep.
+      const ended = await rig.live.t.wait(caught.id, WAIT);
+      expect(ended.state).toBe("cancelled");
       rig.release("released");
       version = "1.32.0";
       rig.setEnabled(true);

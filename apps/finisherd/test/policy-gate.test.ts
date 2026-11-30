@@ -13,7 +13,7 @@ import type { ChainProjects } from "../src/chain/resolve.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import { CONSOLE, LOCAL } from "../src/principal.ts";
 import { PolicyGate, POLICY_WAIT_MS } from "../src/reviews/gate.ts";
-import { AUTO_MERGE_AVAILABLE, policyHandler } from "../src/reviews/policy.ts";
+import { AUTO_MERGE_AVAILABLE, policyHandler, type PolicyRole } from "../src/reviews/policy.ts";
 import { makeReviews, type Reviews } from "../src/reviews/service.ts";
 import { chainHarness, codeOf, errorOf } from "./support/chain-harness.ts";
 import { addAsset, commit, confirmed, connectProved, ok, type NdjsonClient, type RunningServer, startServer, tx } from "./support/ndjson-client.ts";
@@ -217,7 +217,7 @@ describe("the gate", () => {
 
 describe("review.policy", () => {
   /** A chain with the real `review.policy` handler; client 1 is `principal`, 2 the console, 3 an agent. */
-  function setup(principal: Principal = CONSOLE, gate?: PolicyGate, autoMergeAvailable?: boolean, roles?: ReadonlySet<string>) {
+  function setup(principal: Principal = CONSOLE, gate?: PolicyGate, autoMergeAvailable?: boolean, roles?: ReadonlyArray<PolicyRole>) {
     const reviews: Reviews = gate === undefined ? makeReviews(control) : { ...makeReviews(control), gate };
     const h = chainHarness({ 1: principal, 2: CONSOLE, 3: AGENT }, { projects, reviews: reviews.chain, gate: reviews.gate }, ({ audit }) => ({
       "review.policy": policyHandler({
@@ -304,7 +304,7 @@ describe("review.policy", () => {
   });
 
   test("auto_merge_roles_are_stored_and_audited (7B Task 12)", async () => {
-    const { h, reviews, set } = setup(CONSOLE, undefined, true, new Set(["editor", "colourist"]));
+    const { h, reviews, set } = setup(CONSOLE, undefined, true, [{ id: "editor", name: "editor", sha256: "0".repeat(64) }, { id: "colourist", name: "colourist", sha256: "1".repeat(64) }]);
     // Deduplicated before it is stored, answered and audited; `into` resolved to the branch's id.
     const first = await set(1, { autoMerge: { enabled: true, roles: ["editor", "editor"], into: "feature" } });
     expect(Exit.isSuccess(first) && (first.value as { policy: { autoMerge: unknown } }).policy.autoMerge).toEqual({ enabled: true, roles: ["editor"], into: "br3" });

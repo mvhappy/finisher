@@ -4,7 +4,7 @@
  *
  * - `offsetMs` is `presentationTime − real display time`, measured per (OS, browser): §27.2 found
  *   `presentationTime` 1.75 ms *after* the real display time on macOS and 4.8 ms *before* it on
- *   Windows. "The display-correction constant is per platform and measured, never assumed", so
+ *   Windows; the macOS row is re-measured since (6F Task 24, below). "The display-correction constant is per platform and measured, never assumed", so
  *   every other platform is 0 with `measured: false` (and a notice) until Batch H measures it.
  * - `scanOutFraction` × the display refresh interval is scan-out: the time from the start of a
  *   refresh to the middle of the panel being drawn. §27.2 names the term without a number; this
@@ -48,12 +48,19 @@ const measured = (os: DisplayOs, browser: DisplayBrowser, offsetMs: number): Dis
 });
 
 /**
- * The measured rows (arch §27.2 S3b: macOS +1.75 ms, Windows −4.8 ms). Electron is Chromium's
- * renderer and compositor, so it shares Chromium's row.
+ * The measured rows. Electron is Chromium's renderer and compositor, so it shares Chromium's row
+ * (on macOS measured in both Electron shells too, −0.528 to −0.538 ms, 2026-11-29, spec 6 §30.7).
+ *
+ * - macOS −0.54 ms: 6F Task 24's glass capture, 2026-11-29 (spec 6 §30.7; harness
+ *   `specs/glass.spec.ts`), Chromium on an Apple M4's built-in 60 Hz display, ScreenCaptureKit's
+ *   composite: the median of the fit half of 523 Element Timing markers against their own glass
+ *   onsets, 506 of them on the same refresh. Six runs agree (−0.528 to −0.554 ms, three shells);
+ *   arch §27.2's spike had +1.75 ms.
+ * - Windows −4.8 ms: arch §27.2 S3b, not re-measured yet.
  */
 export const DISPLAY_CONSTANTS: readonly DisplayConstant[] = [
-  measured("macos", "chromium", 1.75),
-  measured("macos", "electron", 1.75),
+  measured("macos", "chromium", -0.54),
+  measured("macos", "electron", -0.54),
   measured("windows", "chromium", -4.8),
   measured("windows", "electron", -4.8),
 ];

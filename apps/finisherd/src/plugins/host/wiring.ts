@@ -9,7 +9,7 @@ import type { Journal } from "@finisher/fin-node";
 import type { AnalysesService } from "../../analysis/api.ts";
 import { setAnalyzerSource } from "../../analysis/choose.ts";
 import { wireAnalysisJournal } from "../../analysis/journal.ts";
-import { readyModelDirs } from "../../analysis/models.ts";
+import { chosenModels, readyModelDirs } from "../../analysis/models.ts";
 import { analyzerSourceOf } from "../../analysis/run-wiring.ts";
 import { withTestLanguages } from "../../analysis/test-hooks.ts";
 import { locateOrt } from "../../analysis/ort.ts";
@@ -70,7 +70,7 @@ export const pluginWiring = (d: PluginWiringDeps) =>
         // 8C Task 15: analyses run as cold `plugin.analyze` jobs; 17-run chooses among these analyzers.
         // A test-hooks build may widen the bundled speech analyzer's languages (Decision 24).
         setAnalyzerSource(withTestLanguages(analyzerSourceOf({ serverData: d.serverData, tables })));
-        r.registerKind(analyzeKind({ serverData: d.serverData, host, tables, analyses: () => d.analyses, ort: () => locateOrt(), modelDirs: readyModelDirs(d.serverData, d.control.db) }) as unknown as KindSpec);
+        r.registerKind(analyzeKind({ serverData: d.serverData, host, tables, analyses: () => d.analyses, ort: () => locateOrt(), modelDirs: readyModelDirs(d.serverData, d.control.db), chosen: chosenModels(d.control.db) }) as unknown as KindSpec);
       },
       /** The started engine: stops go to it, its job ends feed the crash loop and `analysis.run` events (8C Task 21). */
       bind: (engine: JobEngine): void => {
@@ -87,7 +87,7 @@ export const pluginWiring = (d: PluginWiringDeps) =>
             ...s,
             ...(a === undefined
               ? {}
-              : { analysis: { ...a, analyses: () => d.analyses, analyzersOf: (via) => installedAnalyzers({ serverData: d.serverData, tables }, via), generation: (cls) => host.generations.of(cls) } }),
+              : { analysis: { ...a, analyses: () => d.analyses, analyzersOf: (via) => installedAnalyzers({ serverData: d.serverData, tables }, via), generation: (cls) => host.generations.of(cls), chosen: chosenModels(d.control.db) } }),
           }),
         ),
       /** The plugin registries' service and the commands' RPC service (they need the control store, audit and fonts). */

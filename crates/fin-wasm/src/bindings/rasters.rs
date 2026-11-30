@@ -78,6 +78,11 @@ pub fn raster_caption(
                 .with_details(json!({ "what": what, "reason": e.to_string() })),
         )
     };
+    use crate::core::caption_limits::{MAX_CAPTION_JSON_BYTES, check_bytes};
+    check_bytes("captionJson", caption_json.len(), MAX_CAPTION_JSON_BYTES)
+        .map_err(|e| thrown(&e))?;
+    check_bytes("requestJson", request_json.len(), MAX_CAPTION_JSON_BYTES)
+        .map_err(|e| thrown(&e))?;
     let plan = serde_json::from_str(caption_json).map_err(|e| bad("caption", e))?;
     let request = serde_json::from_str(request_json).map_err(|e| bad("request", e))?;
     let scaled = if quads {

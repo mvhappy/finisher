@@ -15,7 +15,8 @@
 //   source is `review_verdicts` (`storedVerdicts`).
 // - **Checks, cheapest first:** `noReview` (an end without a review: no item), `unavailable`,
 //   then the session side (`sessionSide`): `notAuto` (not, or no longer, an `auto` session),
-//   `policyOff`, `roleNotAdmitted` (`branch_policy.autoMerge.roles`; absent: every role),
+//   `policyOff`, `roleNotAdmitted` (`branch_policy.autoMerge.roles`, the session's recorded
+//   qualified role id; absent: every role),
 //   `notOwnBranch` (the item's source must be the event's branch and the session's own root:
 //   never a child's or a critic's branch; and the item must be the session's own author's, arch
 //   D42 #307: on a root co-writers share, each writer's item covers its own records, and an
@@ -25,13 +26,16 @@
 //   held amounts and the day's money count); then `hookBlocked` (7F's `PreMerge` and `BranchReady`
 //   hooks, `hooks/review.ts`: a `BranchReady` block, then a `PreMerge` block, with the item) and
 //   the newest critic verdict (the one 5E judges): `criticUnknown` (it
-//   names no session this server knows), `criticNotCritic` (that session's role is not
-//   `critic`), `criticNotDistinct` (the author or a session of its tree: the same root session),
+//   names no session this server knows), `criticNotCritic` (that session's role did not declare
+//   `critic: true` when it started, or it recorded no role hash), `criticNotRecorded` (the person
+//   recorded no critic of its role id), `criticChanged` (recorded, but with another hash than the
+//   session started with: 8J Task 5, `critics.ts`), `criticNotDistinct` (the author or a session of its tree: the same root session),
 //   `criticStale` (the critic did not start from the item's source at the judged seq and hash).
 // - **Again under the gate:** 5E runs the session side once more (`admit`) with the item and the
 //   policy it re-reads under the project's policy gate, so an owner's policy write or a mode,
 //   approval or branch change that lands meanwhile is seen. 5E judges exactly the verdicts
-//   checked here (read once), so a newer one cannot slip past.
+//   checked here (read once), so a newer one cannot slip past; the critic's record is checked
+//   against the re-read policy too, so a critic the owner unrecorded meanwhile does not count.
 // - **One at a time per item:** a second event for an item while one runs waits for it (it then
 //   finds the item merged, or decides afresh): no double merge, no second audit row.
 // - **Recorded once:** 5E's `review.verdict` says `merged`, `by: policy`, `via: autoMerge`; the
@@ -46,7 +50,8 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { type AutoMergeRefusal, newestVerdict, storedVerdicts, tryAutoMerge, type VerdictSource } from "../reviews/auto-merge.ts";
 import { AUTO_MERGE_AVAILABLE } from "../reviews/policy.ts";
 import type { Reviews } from "../reviews/service.ts";
-import { CRITIC_ROLE, type OutcomeTracker } from "./outcomes.ts";
+import { type CriticRefusal, recordedCritic, roleAdmitted } from "./critics.ts";
+import type { OutcomeTracker } from "./outcomes.ts";
 import { sessionAuthor } from "./reach.ts";
 import type { BranchReady } from "./review-link.ts";
 import type { AgentStore } from "./store.ts";
@@ -62,7 +67,7 @@ export type AutoMergeReason =
   | SessionRefusal
   | "hookBlocked"
   | "criticUnknown"
-  | "criticNotCritic"
+  | CriticRefusal
   | "criticNotDistinct"
   | "criticStale"
   | AutoMergeRefusal;
@@ -84,7 +89,7 @@ export interface AutoMergeTriggerOptions {
 }
 
 export interface AutoMergeTriggerDeps extends AutoMergeTriggerOptions {
-  readonly store: Pick<AgentStore, "get" | "approvals">;
+  readonly store: Pick<AgentStore, "get" | "approvals" | "roleRecords">;
   readonly reviews: Pick<Reviews, "workflow" | "store" | "gate">;
   readonly audit: Pick<Audit, "append">;
   readonly outcomes: Pick<OutcomeTracker, "observeAutoMerge">;
@@ -107,8 +112,7 @@ function sessionSide(deps: AutoMergeTriggerDeps, ev: BranchReady, item: ReviewIt
   const s = deps.store.get(ev.sessionId);
   if (s === undefined || s.mode !== "auto") return "notAuto";
   if (!policy.autoMerge.enabled) return "policyOff";
-  const roles = policy.autoMerge.roles;
-  if (roles !== undefined && !roles.includes(s.role)) return "roleNotAdmitted";
+  if (!roleAdmitted(policy, deps.store.roleRecords.of(s.id))) return "roleNotAdmitted";
   if (item.projectId !== s.projectId || s.rootBranch === undefined || item.source !== s.rootBranch || ev.branch !== item.source) return "notOwnBranch";
   if (item.author !== sessionAuthor(s)) return "notOwnBranch";
   if (item.kind !== "branchReview" || item.target !== (policy.autoMerge.into ?? AUTO_MERGE_DEFAULT_INTO)) return "targetNotAllowed";
@@ -135,10 +139,13 @@ export function autoMergeTrigger(deps: AutoMergeTriggerDeps): (ev: BranchReady) 
       // Read once: 5E judges exactly these verdicts.
       const verdicts = [...(deps.verdicts ?? storedVerdicts(deps.reviews.store)).verdicts(itemId)];
       const critic = newestVerdict(verdicts, "critic");
+      // The critic's record, checked against the policy here and again under the gate (`admit`).
+      const judge = critic?.session === undefined ? undefined : deps.store.roleRecords.of(critic.session);
       if (critic !== undefined) {
         const by = critic.session === undefined ? undefined : deps.store.get(critic.session);
         if (by === undefined) return refused("criticUnknown");
-        if (by.role !== CRITIC_ROLE) return refused("criticNotCritic");
+        const notCritic = recordedCritic(policy, judge);
+        if (notCritic !== undefined) return refused(notCritic);
         if (by.id === s.id || treeOf(by) === treeOf(s)) return refused("criticNotDistinct");
         const judged = critic.snapshot;
         const sameHead = by.base.branch === item.source && by.base.seq === judged.sourceSeq && (by.base.hash ?? null) === (judged.sourceHash ?? null);
@@ -149,7 +156,7 @@ export function autoMergeTrigger(deps: AutoMergeTriggerDeps): (ev: BranchReady) 
         verdicts: { verdicts: () => verdicts },
         available: deps.available ?? AUTO_MERGE_AVAILABLE,
         audit: deps.audit,
-        admit: (now, policyNow) => sessionSide(deps, ev, now, policyNow),
+        admit: (now, policyNow) => sessionSide(deps, ev, now, policyNow) ?? (critic === undefined ? undefined : recordedCritic(policyNow, judge)),
       });
       if (!result.merged) return refused(result.reason);
       if (result.review !== undefined) yield* deps.outcomes.observeAutoMerge(result.review.item.projectId, result.review.merge, deps.projects);

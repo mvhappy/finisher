@@ -50,7 +50,7 @@ export const agentSessionIdOf = (p: Named): string | undefined => (p.kind === "a
  * rules use. Any other principal is `SCOPE_DENIED {reason: "principalKind"}`, whose details
  * list `kinds` in this order.
  */
-export type RuleWho = "sessionDrivers" | "childDrivers" | "sessionOwn" | "people" | "consoleOnly";
+export type RuleWho = "sessionDrivers" | "childDrivers" | "sessionOwn" | "people" | "consoleOnly" | "pairedDevices";
 
 const who = (kinds: ReadonlyArray<PrincipalKind>) => ({ kinds, test: (p: Kinded): boolean => (kinds as ReadonlyArray<string>).includes(p.kind) });
 
@@ -68,4 +68,9 @@ export const RULE_WHO: { readonly [W in RuleWho]: { readonly kinds: ReadonlyArra
   people: who(["console", "device"]),
   /** A person at the server's console (7D Decision 19). */
   consoleOnly: who(["console"]),
+  /**
+   * A paired device (the app) only (remote ingest, Decision 5): its own upload sessions. Not the
+   * console, which holds `project.ingest` too (unlike `deviceOnly`, which is `CONSENT_UI_ONLY`).
+   */
+  pairedDevices: who(["device"]),
 };

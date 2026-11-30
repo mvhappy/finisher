@@ -17,8 +17,16 @@ export interface BudgetMount {
   ws: string;
   projectId: string;
   timeline: string;
+  /** The canvas's pixel size (the composite's output). */
   width: number;
   height: number;
+  /** Its CSS size (default the pixel size). */
+  cssWidth?: number;
+  cssHeight?: number;
+  /** The providers the player is offered (default the player's own order). */
+  providers?: Array<"compositor" | "serverFrames">;
+  /** Time each composite on the GPU (`PlayerOptions.gpuTiming`, #860). */
+  gpuTiming?: boolean;
 }
 
 export interface Beep {
@@ -91,7 +99,7 @@ async function mountPlayer(o: BudgetMount): Promise<PlayerReport> {
   const canvas = document.createElement("canvas");
   canvas.width = o.width;
   canvas.height = o.height;
-  Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", width: `${o.width}px`, height: `${o.height}px` });
+  Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", width: `${o.cssWidth ?? o.width}px`, height: `${o.cssHeight ?? o.height}px` });
   document.body.append(canvas);
   const Native = globalThis.AudioWorkletNode;
   let mixer: Live["mixer"];
@@ -104,7 +112,7 @@ async function mountPlayer(o: BudgetMount): Promise<PlayerReport> {
   globalThis.AudioWorkletNode = Spy;
   let player: Player;
   try {
-    player = await mount({ canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline });
+    player = await mount({ canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline, ...(o.providers === undefined ? {} : { providers: o.providers }), ...(o.gpuTiming === true ? { gpuTiming: true } : {}) });
   } finally {
     globalThis.AudioWorkletNode = Native;
   }

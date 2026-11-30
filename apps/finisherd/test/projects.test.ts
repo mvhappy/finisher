@@ -25,6 +25,23 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
+/**
+ * The user's move of a folder. Windows refuses it (`EPERM`) for a moment after an engine wrote in
+ * it (a closing handle, a scanner, #861), as Explorer would; the move is tried again for 2 s there.
+ */
+function move(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || i >= 40 || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 async function registry(options?: RegistryOptions): Promise<ProjectRegistryShape> {
   scope = Effect.runSync(Scope.make());
   return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), options)));
@@ -168,7 +185,7 @@ describe("ProjectRegistry", () => {
     const seen: Array<{ type: string; fromRev?: number }> = [];
     const events = Effect.runFork(r.events(projectId).pipe(Stream.runForEach((e) => Effect.sync(() => seen.push(e as never)))));
     while (seen.length === 0) await new Promise((res) => setTimeout(res, 20));
-    renameSync(from, to);
+    move(from, to);
     expect((await run(r.open(to))).projectId).toBe(projectId);
     expect(r.engineOf(projectId)).not.toBe(old);
     expect(r.dirOf(projectId)).toBe(to);
@@ -197,7 +214,7 @@ describe("ProjectRegistry", () => {
     const { projectId } = await run(r.create(from, "Demo", "30"));
     await run(r.create(other, "Other", "30"));
     expect([...r.knownDirs()].sort()).toEqual([from, other].sort());
-    renameSync(from, to);
+    move(from, to);
     await run(r.open(to));
     expect(r.dirOf(projectId)).toBe(to);
     expect([...r.knownDirs()].sort()).toEqual([to, other].sort());
@@ -210,7 +227,7 @@ describe("ProjectRegistry", () => {
     const r = await registry();
     const [from, to] = [join(tmp, "a"), join(tmp, "b")];
     const { projectId } = await run(r.create(from, "Demo", "30"));
-    renameSync(from, to);
+    move(from, to);
     const other = (await run(r.create(from, "Other", "30"))).projectId;
     expect((await run(r.open(to))).projectId).toBe(projectId);
     expect(r.dirOf(projectId)).toBe(to);
@@ -222,7 +239,7 @@ describe("ProjectRegistry", () => {
     const r = await registry();
     const [from, to, link] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "link")];
     const { projectId } = await run(r.create(from, "Demo", "30"));
-    renameSync(from, to);
+    move(from, to);
     symlinkSync(to, link, DIR_LINK);
     const [x, y] = await Promise.all([run(r.open(to)), run(r.open(link))]);
     expect([x.projectId, y.projectId]).toEqual([projectId, projectId]);
@@ -365,8 +382,8 @@ describe("ProjectRegistry", () => {
     const copied = lease(copy);
     const r = await registry({
       openedForTest: swapOnce(dir, () => {
-        renameSync(dir, original);
-        renameSync(copy, dir);
+        move(dir, original);
+        move(copy, dir);
       }),
     });
     const failed = await failure(r.open(dir));
@@ -377,8 +394,8 @@ describe("ProjectRegistry", () => {
     expect(lease(original)).toEqual(copied);
     expect(r.isOpen(projectId)).toBe(false);
     expect(r.engineOf(projectId)).toBeUndefined();
-    renameSync(dir, copy);
-    renameSync(original, dir);
+    move(dir, copy);
+    move(original, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
     expect(await run(r.rootOf(projectId))).toMatchObject({ real: realpathSync(dir), ino: originalIno });
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
@@ -388,14 +405,14 @@ describe("ProjectRegistry", () => {
     const [dir, away] = [join(tmp, "p"), join(tmp, "away")];
     const projectId = await closedProject(dir);
     const closed = lease(dir);
-    const r = await registry({ openedForTest: swapOnce(dir, () => renameSync(dir, away)) });
+    const r = await registry({ openedForTest: swapOnce(dir, () => move(dir, away)) });
     expect(await failure(r.open(dir))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(r.isOpen(projectId)).toBe(false);
     // The failed engine took no lease (leases are taken on demand, U2 stage 3 Task 6), so it
     // has nothing to release, through a handle or not: the record is as the close left it, on
     // every platform (#861).
     expect(lease(away)).toEqual(closed);
-    renameSync(away, dir);
+    move(away, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
   });
@@ -411,7 +428,7 @@ describe("ProjectRegistry", () => {
     mkdirSync(dir);
     const r = await registry({
       openedForTest: swapOnce(dir, () => {
-        renameSync(dir, join(tmp, "created"));
+        move(dir, join(tmp, "created"));
         mkdirSync(dir);
       }),
     });
@@ -425,7 +442,7 @@ describe("ProjectRegistry", () => {
     const [from, to, aside] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "aside")];
     const r = await registry({
       openedForTest: swapOnce(to, () => {
-        renameSync(to, aside);
+        move(to, aside);
         mkdirSync(to);
       }),
     });
@@ -433,7 +450,7 @@ describe("ProjectRegistry", () => {
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
     const ops = Effect.runFork(Effect.flip(r.subscribe(projectId, "main", 1).pipe(Stream.runDrain)));
     await new Promise((res) => setTimeout(res, 20));
-    renameSync(from, to);
+    move(from, to);
     expect(await failure(r.open(to))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir: to, projectId, reason: "changed" } });
     expect(await Effect.runPromise(Fiber.join(ops))).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "closed" } });
     // Its commit never reached a folder (the move came first), so neither close released: a
@@ -445,7 +462,7 @@ describe("ProjectRegistry", () => {
     expect(r.engineOf(projectId)).toBeUndefined();
     expect([r.isOpen(projectId), r.dirOf(projectId)]).toEqual([true, to]);
     rmSync(to, { recursive: true });
-    renameSync(aside, to);
+    move(aside, to);
     expect((await run(r.open(to))).projectId).toBe(projectId);
     await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
   });
