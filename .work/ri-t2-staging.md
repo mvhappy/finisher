@@ -20,11 +20,12 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
 - None.
 
 ## Owed (Windows, lane p3b)
-- Rerun at this commit or later (supersedes the aedeac1fa run): `cargo test -p fin-node --features test-hooks --test
-  ingest_staging --test ingest_staging_serial`; new rows `windows_root::*` (owner-only root
-  taken, Users/Everyone read refused, junction/symlink root refused) and
-  `discard_removes_a_link_at_data_not_its_target` (junction at `data`),
-  `resume_with_a_folder_at_data_is_unsafe` (reopen no longer passes FILE_NON_DIRECTORY_FILE).
+- aedeac1fa passed on Windows (p3b): `cargo check -p fin-node --all-targets` clean; ingest_staging
+  32/32, serial 1/1, incl. `windows_root::*` (symlink row ran, Developer Mode on) and
+  `discard_removes_a_link_at_data_not_its_target`.
+- Rerun at aed305b0e or later: `cargo test -p fin-node --features test-hooks --test
+  ingest_staging --test ingest_staging_serial`. New since aedeac1fa: Windows `reopen` without
+  FILE_NON_DIRECTORY_FILE (`resume_with_a_folder_at_data_is_unsafe`), owner-only test roots.
   The msvc target is not compiled here (ring/blake3 need an MSVC C compiler).
 
 ## Last verification
