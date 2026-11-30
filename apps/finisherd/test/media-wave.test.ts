@@ -10,7 +10,7 @@ import type { FinError, JobView } from "@finisher/contracts";
 import { finError, toFinError } from "../src/errors.ts";
 import { type EntryMeta, type WaveParams, type WaveResult, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, MediaCache, mediaPcmPlan, mediaWavePlan, validateJobParams } from "@finisher/fin-node";
-import { Effect } from "effect";
+import { type Clock, Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { registerMediaKinds } from "../src/jobs/kinds/media.register.ts";
 import { MEDIA_WAVEFORM, mediaWaveformKind, waveDedupe } from "../src/jobs/kinds/media.waveform.ts";
@@ -19,9 +19,12 @@ import { makePcmService } from "../src/media/pcm.ts";
 import { makeWaveService } from "../src/media/wave.ts";
 import { fakeFp2, inProject, projectLocation, testFaultFp, testRoots } from "./support/media.ts";
 import { closeCaches, openCache } from "./support/media-caches.ts";
-import { closeTestEngines, testEngine } from "./support/jobs.ts";
+import { closeTestEngines, testClock, testEngine, waitThroughBackoff } from "./support/jobs.ts";
+import { backoffMs } from "../src/jobs/isolation.ts";
 
 const OWNER = { kind: "local", id: "local" } as const;
+/** How long a test waits for a retried job: 20 s on a quiet machine (`FIN_STRICT_TIMING=1`), else 200 s (a hang guard). */
+const JOB_WAIT_MS = process.env.FIN_STRICT_TIMING === "1" ? 20_000 : 200_000;
 
 let work: string;
 /** 3 s at 44.1 kHz stereo (the resampler runs). */
@@ -151,8 +154,11 @@ async function project(serverData: string, fp: string, onTrack: boolean): Promis
   return engine;
 }
 
-/** A real engine with the media kinds, the cache, and the PCM and waveform services over one project. */
-async function setup(onTrack = false, fp = fakeFp2("a1")) {
+/**
+ * A real engine with the media kinds, the cache, and the PCM and waveform services over one
+ * project; `clock` is the job engine's (a `testClock` moves it past a retry's backoff).
+ */
+async function setup(onTrack = false, fp = fakeFp2("a1"), opts: { readonly clock?: Clock.Clock } = {}) {
   const serverData = realpathSync(mkdtempSync(join(work, "sd-")));
   const engine = await project(serverData, fp, onTrack);
   const cache = await openCache(serverData);
@@ -162,7 +168,7 @@ async function setup(onTrack = false, fp = fakeFp2("a1")) {
     prepareMediaJob: () => Effect.die("unused"),
     dirOf: (id: string) => dirs.get(id) ?? work,
   };
-  const t = await testEngine({ serverData, register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => undefined } }) });
+  const t = await testEngine({ serverData, ...(opts.clock === undefined ? {} : { clock: opts.clock }), register: (r) => registerMediaKinds(r, { serverData, projects, proxy: { cache: () => cache, report: () => undefined } }) });
   const registry = {
     ensure: () => Effect.void,
     resolveBranch: (_: string, b: string) => Effect.succeed(b),
@@ -241,15 +247,24 @@ describe("a crashing worker", () => {
   test("a crash mid-job is retried and committed, not poisoned", async () => {
     // Test builds of the worker abort on the first attempt of a `crashOnce` fingerprint.
     const fp = testFaultFp("crashOnce", "a1");
-    const { t, cache, wave, pid, asset } = await setup(false, fp);
-    const w = mediaWavePlan({ fingerprint: fp, decoderClass: pcmPlan(fp).decoderClass });
-    const p = params({ fingerprint: fp, key: w.key, asset, projectId: pid, branch: "main" });
-    const v = await t.runJob(MEDIA_WAVEFORM, p, { project: pid });
-    expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
-    expect(v.attempts).toBe(2);
-    expect(await cache.lookup(p.key)).not.toBeNull();
-    // No poison is left: asking again (dedupe would answer a poisoned job) is a cache hit.
-    expect(await run(wave.request(OWNER, { projectId: pid, asset }))).toMatchObject({ key: p.key, state: "ready", cached: true });
+    const clock = await testClock();
+    try {
+      const { t, cache, wave, pid, asset } = await setup(false, fp, { clock: clock.clock });
+      const w = mediaWavePlan({ fingerprint: fp, decoderClass: pcmPlan(fp).decoderClass });
+      const p = params({ fingerprint: fp, key: w.key, asset, projectId: pid, branch: "main" });
+      const { id } = await t.submit(MEDIA_WAVEFORM, p, { project: pid });
+      // The retry's backoff passes on the test clock, not the wall's (as media-pcm's, #996).
+      const delays: number[] = [];
+      const v = await waitThroughBackoff(t, clock, id, delays, JOB_WAIT_MS);
+      expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
+      expect(v.attempts).toBe(2);
+      expect(delays).toEqual([backoffMs(1)]);
+      expect(await cache.lookup(p.key)).not.toBeNull();
+      // No poison is left: asking again (dedupe would answer a poisoned job) is a cache hit.
+      expect(await run(wave.request(OWNER, { projectId: pid, asset }))).toMatchObject({ key: p.key, state: "ready", cached: true });
+    } finally {
+      await clock.close();
+    }
   }, 240_000);
 });
 
