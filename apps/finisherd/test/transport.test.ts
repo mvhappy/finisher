@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Duplex } from "node:stream";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { Cause, Effect, Exit, Option } from "effect";
 import * as NetAddress from "effect/net/NetAddress";
@@ -10,13 +11,13 @@ import { SocketServer } from "effect/socket/SocketServer";
 import { describe, expect, test } from "vitest";
 import { processInfo } from "@finisher/fin-node";
 import { ConnectionPeer, type Peer } from "../src/connections.ts";
-import { claimSocketPath, isPeerClose, makeLocalServer, withUnixPeer } from "../src/transport.ts";
+import { claimSocketPath, isPeerClose, makeLocalServer, quietPeerClose, withUnixPeer } from "../src/transport.ts";
 
 const socketError = (code: string) => ({ _tag: "SocketError", reason: { _tag: "SocketReadError", cause: { code } } });
 
 describe("isPeerClose", () => {
   test("a peer that went away is a normal close (Unix and Windows codes)", () => {
-    for (const code of ["ECONNRESET", "EPIPE", "ERROR_NO_DATA", "ERROR_BROKEN_PIPE"]) {
+    for (const code of ["ECONNRESET", "EPIPE", "ENOTCONN", "ECONNABORTED", "ERROR_NO_DATA", "ERROR_BROKEN_PIPE"]) {
       expect(isPeerClose(Cause.fail(socketError(code))), code).toBe(true);
     }
     expect(isPeerClose(Cause.fail({ code: "EPIPE" }))).toBe(true);
@@ -30,6 +31,50 @@ describe("isPeerClose", () => {
     expect(isPeerClose(Cause.die(new Error("boom")))).toBe(false);
     expect(isPeerClose(Cause.fail("ECONNRESET"))).toBe(false);
     expect(isPeerClose(Cause.combine(Cause.fail(socketError("EPIPE")), Cause.die("x")))).toBe(false);
+  });
+});
+
+describe("quietPeerClose", () => {
+  /**
+   * One connection whose reply write fails with `error` (as the kernel reports it), served by a
+   * handler that reads as the protocol does (`protocol.ts`: a read error dies) and writes a reply.
+   */
+  const serveOne = (error: Error) => {
+    const stream = new Duplex({
+      read() {},
+      // As libuv reports it: the write is accepted, then fails, and the stream emits `error`.
+      write: (_chunk, _encoding, callback) => setImmediate(() => callback(error)),
+    });
+    const socket = NodeSocket.fromDuplex(Effect.succeed(stream));
+    const server = SocketServer.of({
+      address: NetAddress.unixPathAddress("fake.sock"),
+      run: (handler) => Effect.flatMap(socket, handler) as never,
+    });
+    const handler = (s: Socket.Socket) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const writer = yield* s.writer;
+          const { pull } = yield* s.reader;
+          yield* writer.write("a reply\n");
+          yield* Effect.forever(pull);
+        }).pipe(Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void), Effect.orDie),
+      );
+    return Effect.runPromiseExit(quietPeerClose(server).run(handler));
+  };
+  const nodeError = (code: string, errno: number) => Object.assign(new Error(`write ${code}`), { errno, code, syscall: "write" });
+
+  test("a reply to a peer that already left ends the connection quietly", async () => {
+    // #1009: macOS fails the reply to a `fin` that closed right after its fire-and-forget
+    // `cli.command` with `write ENOTCONN` (errno 57), which reached the log as an unhandled error.
+    for (const [code, errno] of [["ENOTCONN", -57], ["EPIPE", -32], ["ECONNRESET", -54]] as const) {
+      const exit = await serveOne(nodeError(code, errno));
+      expect(Exit.isSuccess(exit), `${code}: ${String(exit)}`).toBe(true);
+    }
+  });
+
+  test("any other failure still reaches the server's report", async () => {
+    const exit = await serveOne(nodeError("EACCES", -13));
+    expect(Exit.isFailure(exit)).toBe(true);
   });
 });
 
