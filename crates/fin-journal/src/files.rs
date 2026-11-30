@@ -145,6 +145,15 @@ pub(crate) fn repair_tail(path: &Path, len: u64) -> io::Result<u64> {
     Ok(keep)
 }
 
+/// The journal's own folder: [`ensure_dir`], then the options' `prepare_dir` hook (#228).
+pub(crate) fn ensure_root(dir: &Path, opts: &crate::JournalOptions) -> io::Result<()> {
+    ensure_dir(dir)?;
+    match &opts.prepare_dir {
+        Some(prepare) => prepare(dir),
+        None => Ok(()),
+    }
+}
+
 /// Creates `dir` (0700 on unix) if it is missing.
 pub(crate) fn ensure_dir(dir: &Path) -> io::Result<()> {
     let mut b = DirBuilder::new();
