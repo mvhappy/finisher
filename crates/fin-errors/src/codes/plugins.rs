@@ -87,6 +87,9 @@ pub const CODES: &[Entry] = &[
     // registry's root changed, `details.reason: rootChanged`): name one with `--registry`.
     Entry::typed::<ManifestTooLarge>(F, Usage),
     Entry::typed::<PluginDisabled>(F, Unavailable),
+    // A plugin that per-project enablement keeps out of a project (8I Task 4, fc §4.6): the
+    // class of a disabled plugin's.
+    Entry::typed::<PluginNotEnabledForProject>(F, Unavailable),
     Entry::typed::<PluginRuntimeUnavailable>(F, Unavailable),
     // A code plugin stopped after three crashes in ten minutes (sp8b Tasks 4, 5).
     Entry::typed::<PluginCrashLoop>(F, Unavailable),

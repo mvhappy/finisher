@@ -4053,6 +4053,91 @@
       },
       "type": "object"
     },
+    "CustomiseEdited": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_EDITED` (a status warning, fc §4.2): guarded `keys` of `layer` (or its `@local`\nagent-facing definitions) changed other than through `customise.set`; it clears when a person\nacknowledges it (`customise.ack`).",
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layer": {
+          "$ref": "#/$defs/CustomiseLayer"
+        }
+      },
+      "required": [
+        "layer",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "CustomiseKeyUnknown": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_KEY_UNKNOWN` (fc §4.3): `customise.set` named a `key` the kernel key table does not\nhold (on read, a newer server's key is listed `ignored` instead).",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "CustomiseLayer": {
+      "description": "A customisation layer (owner answer 3): the value order `kernel < bundled < plugin < server <\nuser < folder < project < local`, with `managed` as the ceiling; `folder` is reserved (in the\norder, never read). The spec body's `workspace` is `server`.",
+      "enum": [
+        "kernel",
+        "bundled",
+        "plugin",
+        "server",
+        "user",
+        "folder",
+        "project",
+        "local",
+        "managed"
+      ],
+      "type": "string"
+    },
+    "CustomiseLocked": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_LOCKED` (fc §4.3): `managed` fixes `key`, so no layer below it may set it.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/CustomiseLockedBy"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "by"
+      ],
+      "type": "object"
+    },
+    "CustomiseLockedBy": {
+      "description": "Who holds a locked key: only the `managed` ceiling does.",
+      "enum": [
+        "managed"
+      ],
+      "type": "string"
+    },
+    "CustomiseNotProjectSettable": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_NOT_PROJECT_SETTABLE` (fc §4.3): `key` is not `projectSettable`, so neither the\n`project` nor the `local` layer may set it.",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
     "DbCorrupt": {
       "additionalProperties": false,
       "description": "`DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.",
@@ -12405,6 +12490,51 @@
       ],
       "type": "object"
     },
+    "NameUnqualified": {
+      "additionalProperties": false,
+      "description": "`NAME_UNQUALIFIED` (fc §4.4, §9): the short `name` of alias kind `kind` has no alias and no\n`@local`, trusted-project, kernel or bundled definition; `candidates` are installed plugins'\nqualified ids (the `fix` spells them). Without a `name`, `reason: noDefault`: nothing was\nnamed and no default resolves, for instance `fin render` with `@finisher/formats` disabled.\nThe fields are flat optionals, as the plan types them: the resolver (Task 6) sends one of the\ntwo shapes, and the catalogue does not refuse a mix of them.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NameUnqualifiedReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "NameUnqualifiedReason": {
+      "description": "Why `NAME_UNQUALIFIED` has no `name`: a command that needs a definition was given none and\nno default resolves (fc §2.5).",
+      "enum": [
+        "noDefault"
+      ],
+      "type": "string"
+    },
     "NestedCycle": {
       "additionalProperties": false,
       "description": "`NESTED_CYCLE`: a timeline nesting itself or nesting more than `maxDepth` deep (the root\ncounted): evaluation names the chain (`timelines`), a nested insert the host and target\nwith the `depth`; the compositor's skip names the `timeline` it did not enter.",
@@ -15239,6 +15369,38 @@
       ],
       "type": "object"
     },
+    "PluginNotEnabledBy": {
+      "description": "Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project, in the\norder they are checked: the server's switch, `managed`, the active profile's lists,\n`finisher.customise.json`, the person's own `plugin.project.set`.",
+      "enum": [
+        "server",
+        "managed",
+        "profile",
+        "projectFile",
+        "person"
+      ],
+      "type": "string"
+    },
+    "PluginNotEnabledForProject": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in project `projectId`, where `by` does not enable it (the first term, in the\norder of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/PluginNotEnabledBy"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "projectId",
+        "by"
+      ],
+      "type": "object"
+    },
     "PluginNotFound": {
       "additionalProperties": false,
       "description": "`PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`\n(`version`) in `registryId`, or no trusted `target`; a request names no plugin (`reason`:\n`noVia`, `noVersion`, `pluginId`, `notBundled`, or a plugin id's parse error); a plugin's\nfolder or store package is gone (`plugin`, `reason`: `devDir`, `storeDir`, `manifest`; `path`\nfor developer mode); a job names a `version` that is not the `installed` one; a command\n`name` no enabled plugin serves (`fin` adds the commands or plugin ids `available`).",
@@ -15801,6 +15963,36 @@
       "required": [
         "path",
         "problems"
+      ],
+      "type": "object"
+    },
+    "ProfileChanged": {
+      "additionalProperties": false,
+      "description": "`PROFILE_CHANGED` (a status warning, fc §4.7): the active profile `id` that `layer` switched on\nno longer matches its pin, so it stopped applying until the person switches it on again.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "layer": {
+          "$ref": "#/$defs/CustomiseLayer"
+        }
+      },
+      "required": [
+        "id",
+        "layer"
+      ],
+      "type": "object"
+    },
+    "ProfileUnknown": {
+      "additionalProperties": false,
+      "description": "`PROFILE_UNKNOWN` (fc §4.7): no installed pack or `@local` pack defines the profile `id`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },
@@ -16418,6 +16610,26 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ProviderAmbiguous": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_AMBIGUOUS` (fc §4.5): several plugins provide `capability`, no layer sets\n`defaults.provider.<capability>` and no bundled one decides; `candidates` are their ids.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "capability": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "capability",
+        "candidates"
+      ],
       "type": "object"
     },
     "ProviderAuth": {
@@ -23451,6 +23663,38 @@
       "feature": "library"
     },
     {
+      "class": "unavailable",
+      "code": "CUSTOMISE_EDITED",
+      "details": {
+        "$ref": "#/$defs/CustomiseEdited"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "CUSTOMISE_KEY_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/CustomiseKeyUnknown"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "denied",
+      "code": "CUSTOMISE_LOCKED",
+      "details": {
+        "$ref": "#/$defs/CustomiseLocked"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "CUSTOMISE_NOT_PROJECT_SETTABLE",
+      "details": {
+        "$ref": "#/$defs/CustomiseNotProjectSettable"
+      },
+      "feature": "customise"
+    },
+    {
       "class": "validation",
       "code": "DB_CORRUPT",
       "details": {
@@ -24812,6 +25056,14 @@
       "feature": "store"
     },
     {
+      "class": "validation",
+      "code": "NAME_UNQUALIFIED",
+      "details": {
+        "$ref": "#/$defs/NameUnqualified"
+      },
+      "feature": "customise"
+    },
+    {
       "class": "conflict",
       "code": "NEIGHBOURS_GONE",
       "details": {
@@ -25221,6 +25473,14 @@
       "feature": "plugins"
     },
     {
+      "class": "unavailable",
+      "code": "PLUGIN_NOT_ENABLED_FOR_PROJECT",
+      "details": {
+        "$ref": "#/$defs/PluginNotEnabledForProject"
+      },
+      "feature": "plugins"
+    },
+    {
       "class": "validation",
       "code": "PLUGIN_NOT_FOUND",
       "details": {
@@ -25361,6 +25621,22 @@
       "feature": "server"
     },
     {
+      "class": "unavailable",
+      "code": "PROFILE_CHANGED",
+      "details": {
+        "$ref": "#/$defs/ProfileChanged"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "PROFILE_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/ProfileUnknown"
+      },
+      "feature": "customise"
+    },
+    {
       "class": "validation",
       "code": "PROJECT_COPY",
       "details": {
@@ -25472,6 +25748,14 @@
         "$ref": "#/$defs/ProviderAccountChanged"
       },
       "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "PROVIDER_AMBIGUOUS",
+      "details": {
+        "$ref": "#/$defs/ProviderAmbiguous"
+      },
+      "feature": "customise"
     },
     {
       "class": "unavailable",
