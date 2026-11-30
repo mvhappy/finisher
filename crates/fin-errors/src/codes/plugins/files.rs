@@ -36,7 +36,9 @@ impl Details for FileInputTooLarge {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FileOutputInvalid {
-    /// The output's name as the plugin declared it (a plain name, never a server path).
+    /// The output's name as the plugin declared it (a plain name, never a server path), or
+    /// `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
+    /// (reason `name`): such a name is never echoed.
     pub file: String,
     /// Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`
     /// type has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a

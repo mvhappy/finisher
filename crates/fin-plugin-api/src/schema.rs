@@ -94,6 +94,14 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     // 8L Task 1: file commands.
     g.subschema_for::<FileCommandContribution>();
     g.subschema_for::<FileDirection>();
+    // 8L Task 2: the `plugin.file` v1 params and answer.
+    g.subschema_for::<protocol::FileInput>();
+    g.subschema_for::<protocol::FileSnapshot>();
+    g.subschema_for::<protocol::FileRun>();
+    g.subschema_for::<protocol::FileTx>();
+    g.subschema_for::<protocol::FileOutput>();
+    g.subschema_for::<protocol::FileReceipt>();
+    g.subschema_for::<protocol::FileResult>();
     // 8I Task 1: the kernel key table and the alias kinds (the table's rows ride in the export's
     // root `x-customise`, fin-store's `export_schema`).
     g.subschema_for::<customise::CustomiseExport>();
