@@ -6,29 +6,21 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
 `packages/fin-node` wrapper and its `.d.ts`.
 
 ## Status
-- Codex review FIX (8 items) fixed; re-review FIX (7 items) fixed test-first: 9aeaeeccb
-  (Windows items 1, 4), fe2b451e1 (items 2, 3, 5, 6, 7); re-review 3 (6 items): 590402573;
-  re-review 4 (ruling: same-uid races out of scope; poisoning): 090a106b4; re-review 5
-  (items 1-3) + Windows root test: aedeac1fa; re-review 6 (3 items): this commit.
+- Review rounds 1-6 fixed; Codex re-review 7 confirms them. Its one Medium (a regression test of
+  the fixture helpers under an inheritable Users/Everyone parent ACL) is rejected: it tests test
+  scaffolding; `windows_root::a_root_others_may_read_is_refused` covers the product rule, and the
+  helpers ran owner-only on a real Windows host at aed305b0e.
 - Accepted departures: dir+bytes on resume/discard, cloned hasher, gathered sniff head, codes,
   per-OS split, hand-written `.d.ts`. Ids are `[a-z0-9_-]{1,64}` (contracts tightened too).
 
 ## Next step
-- Coordinator runs the land-check on pc-worker, then re-review; `land submit` (not submitted).
+- `land submit --lane l3 --task 953`, then `land wait`.
 
 ## Blockers/questions
 - None.
 
-## Owed (Windows, lane p3b)
-- aedeac1fa passed on Windows (p3b): `cargo check -p fin-node --all-targets` clean; ingest_staging
-  32/32, serial 1/1, incl. `windows_root::*` (symlink row ran, Developer Mode on) and
-  `discard_removes_a_link_at_data_not_its_target`.
-- Rerun at aed305b0e or later: `cargo test -p fin-node --features test-hooks --test
-  ingest_staging --test ingest_staging_serial`. New since aedeac1fa: Windows `reopen` without
-  FILE_NON_DIRECTORY_FILE (`resume_with_a_folder_at_data_is_unsafe`), owner-only test roots.
-  The msvc target is not compiled here (ring/blake3 need an MSVC C compiler).
-
 ## Last verification
-- This commit: cargo test -p fin-node all ok (ingest_staging 34, serial 3, cleanup 2); clippy
-  -p fin-node --all-targets -D warnings clean (with and without test-hooks); fmt clean; gates
-  --fast 32 passed. No TS or `.d.ts` change, so regen/vitest not rerun.
+- aed305b0e on Windows (p3b): `cargo check -p fin-node --all-targets` clean; ingest_staging 33/33,
+  serial 1/1, incl. `resume_with_a_folder_at_data_is_unsafe` and `windows_root::*`.
+- aed305b0e on Linux: cargo test -p fin-node all ok; clippy -D warnings clean (with and without
+  test-hooks); fmt clean; gates --fast 32 passed.
