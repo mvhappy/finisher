@@ -2,24 +2,22 @@
 
 ## Goal
 Closed UI vocabulary, message keys, host context, live sources and the expression form
-(fin-plugin-api `manifest/ui/{vocab,expr,context,surfaces,state,tables}.rs`,
-`validate/ui/{surfaces,tree,messages}.rs`), the TS twin `packages/contracts/src/ui-expr.ts`,
-the shared golden table `crates/fin-plugin-api/tests/data/ui-expr.json`, the `x-ui` export and
-its mirror emitter `scripts/registries/ui-tables.mjs`.
+(fin-plugin-api `manifest/ui/*`, `validate/ui/*`), the TS twin `packages/contracts/src/ui-expr.ts`,
+the golden table `crates/fin-plugin-api/tests/data/ui-expr.json`, the `x-ui` export and its
+mirror `scripts/registries/ui-tables.mjs`.
 
 ## Status
-- Tests and implementation written and pushed; Rust never compiled: the host heavy lock was
-  held by other lanes for 3+ hours (two waits killed at their limits, 1 h and 2 h).
-- `generated/ui-tables.ts` and the core-types regen (`UiTables`, `ExprOp`) are not generated yet.
+- Review findings 1-12 addressed in code, tests and spec (fc §3.14, §5.3, §5.13; plan Decision 3
+  now `slot.<qualified><pointer>`); first compile pending the heavy lock.
 
 ## Next step
-- Under heavy, with CARGO_TARGET_DIR=~/.cache/fin-targets/p3b-912: `cargo test -p fin-plugin-api
-  --test ui_expr --test ui_vocab`, `pnpm regen` (commit the generated files), `cargo test` and
-  `cargo clippy --all-targets -D warnings` for fin-plugin-api, the contracts vitest file
-  `src/ui-expr.test.ts`, `node scripts/gates.mjs --fast`; fix what fails.
+- Under heavy (CARGO_TARGET_DIR=~/.cache/fin-targets/lane-p3b): `cargo test -p fin-plugin-api`,
+  `pnpm regen` (commit `generated/ui-tables.ts`, `x-ui`, core-types `UiTables`/`ExprOp`/
+  `ExprProblem`), clippy fin-plugin-api + fin-store, contracts vitest `src/ui-expr.test.ts`,
+  `node scripts/gates.mjs --fast`; fix what fails.
 
 ## Blockers/questions
-- Host heavy lock contention (other lanes' long jobs); disk recovered to 33 GB.
+- Host heavy lock contention (other lanes' long jobs).
 
 ## Last verification
-- `node --test scripts/registries/ui-tables.test.mjs`: 2/2 pass.
+- `node --test scripts/registries/ui-tables.test.mjs`: 2/2 pass (before the review fixes).
