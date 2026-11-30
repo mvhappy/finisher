@@ -76,6 +76,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "causeReason",
         "ceiling",
         "chains",
+        "changed",
         "changes",
         "channelConfiguration",
         "channels",

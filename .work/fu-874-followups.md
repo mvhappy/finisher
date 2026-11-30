@@ -4,7 +4,7 @@ Goal: #874 judge decisions (c15478): (1) no bundled Codex in install/build, sche
 
 Status: (1) and (2) done and committed; spec 7 §4.5, §4.6, §25.4 amended.
 
-Next step: merge origin/sp4c-edit-breadth, push, full land-check (LAND_CHECK_SERIAL=1); report to lane c.
+Next step: second land-check at the fix commit; report to lane c (this Mac has no software GPU adapter: land-check's FIN_GPU=software media tests fail here, as do eval codex harness and jobhost perJobGrants on base too).
 
 Blockers/questions: none.
 
