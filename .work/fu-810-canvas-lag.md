@@ -11,7 +11,8 @@ render worker's canvas reaches the composite a refresh after the DOM probe on ma
   `glassCanvasEarlyShare`; page.json keeps beep times and each draw's rAF and hold.
 
 ## Next step
-- Land: the send-ahead hold is confirmed at 30 and 60 fps (spec 6 §30.7); nothing open.
+- Coordinator: a short glass re-confirm of the worker-timed send-ahead (30/60 fps, both
+  shells; `glassRafsBusyFraction`, `glassCanvasEarlyShare`); record it in spec 6 §30.7.
 
 ## Blockers/questions
 - None.

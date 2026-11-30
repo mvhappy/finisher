@@ -345,6 +345,15 @@ describe("the glass rows", () => {
     expect(glassRows(a, page(0, 0, 0.2), 0).find((x) => x.name === "glassFramesSkippedFraction")!.value).toBeNull();
   });
 
+  it("busy_rafs_are_the_players_count_over_every_rAF_of_the_runs", () => {
+    const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 0 });
+    const run = (rafs: number, busy: number) => ({ fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, busy: { rafs, busy } });
+    const row = glassRows(a, { ...page(0, 0, 0.2), runs: [run(700, 7), run(700, 0)] }, 0).find((x) => x.name === "glassRafsBusyFraction")!;
+    expect(row.value).toBe(0.005);
+    expect(row.note).toBe("7 of 1400 rAFs");
+    expect(glassRows(a, page(0, 0, 0.2), 0).find((x) => x.name === "glassRafsBusyFraction")!.value).toBeNull();
+  });
+
   it("drift_is_what_lies_beyond_both_mappings_uncertainty", () => {
     const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 0 });
     const drift = (p: PageRecord) => glassRows(a, p, 0).find((x) => x.name === "clockMappingDriftMs")!;

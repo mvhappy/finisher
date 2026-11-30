@@ -178,7 +178,9 @@ export interface PageRecord {
     /** The playing frames between the first and the last drawn fresh, and how many of them never were (`framesSkipped`). */
     skipped?: { span: number; skipped: number };
     /** The player's own counts (`report.frames`): stale and late draws. */
-    frames?: { drawn: number; stale: number; late: number };
+    frames?: { drawn: number; stale: number; late: number; busy?: number };
+    /** The run's rAFs, and those that wanted a new frame while a draw was in flight (the player's own count). */
+    busy?: { rafs: number; busy: number };
     /** The frame events around each flash and every stale one (an older picture kept up; its `frame` is that picture's), and which were late. */
     flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null; rafMs?: number | null; holdUntilMs?: number | null }>;
   }>;
@@ -261,6 +263,8 @@ export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, 
   const drift = page.mapping.after.offsetMs - page.mapping.before.offsetMs;
   const span = page.runs.reduce((n, r) => n + (r.skipped?.span ?? 0), 0);
   const skipped = page.runs.reduce((n, r) => n + (r.skipped?.skipped ?? 0), 0);
+  const rafs = page.runs.reduce((n, r) => n + (r.busy?.rafs ?? 0), 0);
+  const busy = page.runs.reduce((n, r) => n + (r.busy?.busy ?? 0), 0);
   return [
     // Spec §14's preview row: both columns are 16 ms.
     { name: "avOffsetGlassP95Ms", unit: "ms", value: value(a.compensated.held.absP95), strict: 16, reference: 16, note: "compensated, held-out half" },
@@ -291,9 +295,12 @@ export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, 
     // Not a viewer's estimate: the capture's audio clock and the canvas lag are in it too (§30.7).
     { name: "avOffsetGlassPanelModelP95Ms", unit: "ms", value: panel?.display === undefined ? null : value(panel.display.compensatedHeld.absP95), note: "light + scan-out + panel response; held-out half" },
     { name: "avOffsetGlassPanelModelP50Ms", unit: "ms", value: panel?.display === undefined ? null : value(panel.display.compensatedHeld.p50) },
-    // Playing frames never drawn fresh (a draw still in flight at the next rAF): at 60 fps content
-    // (`--fps 60`), whether the canvas hold costs frames (spec 6 §30.7). Recorded, not gated.
+    // Playing frames never drawn fresh, for any reason: a draw in flight, a stale stand-in, the
+    // provider skipping ahead, a dropped rAF. Recorded, not gated.
     { name: "glassFramesSkippedFraction", unit: "", value: span === 0 ? null : value(skipped / span, 4), note: `${skipped} of ${span} frames at ${page.timeline?.fps ?? "30"} fps` },
+    // rAFs that wanted a new frame while a draw (held or drawing) was still in flight: the frames
+    // the draw path itself cost, the canvas hold's included (spec 6 §30.7). Recorded, not gated.
+    { name: "glassRafsBusyFraction", unit: "", value: rafs === 0 ? null : value(busy / rafs, 4), note: `${busy} of ${rafs} rAFs` },
     // Half the tightest round trip: a loaded host widens it, so it gates only loosely.
     { name: "clockMappingUncertaintyMs", unit: "ms", value: value(Math.max(page.mapping.before.uncertaintyMs, page.mapping.after.uncertaintyMs), 3), ci: 5 },
     // The two mappings' disagreement beyond both their uncertainties: one clock gives 0.

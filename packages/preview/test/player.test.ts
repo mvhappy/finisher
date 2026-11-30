@@ -539,10 +539,11 @@ describe("late frames", () => {
 describe("the canvas hold (spec 6 §30.7)", () => {
   /**
    * macOS's row: the canvas lags the probe by a refresh, or by none when the worker drew before
-   * the first vsync after rAF. A playing draw waits until just after that vsync, so it is always one.
-   * `drawMs`: how long each provider draw takes on the fake clock.
+   * the first vsync after rAF. A playing draw is sent so it commits just after that vsync.
+   * `work(r)`: the worker's own time for a draw (`Drawn.workMs`); `pickupMs`: the reply's hop back
+   * and main-thread pickup on top of it, which the fake clock also runs through.
    */
-  async function held(drawMs = 0) {
+  async function held(o: { work?: (r: DrawRequest) => number; pickupMs?: number } = {}) {
     const audio = fakeAudio();
     const slept: Array<{ ms: number; go: () => void }> = [];
     let sink: Parameters<NonNullable<CoreOptions["probe"]>>[0] | undefined;
@@ -551,14 +552,21 @@ describe("the canvas hold (spec 6 §30.7)", () => {
     const made: FakeProvider[] = [];
     class Timed extends FakeProvider {
       override async draw(r: DrawRequest): Promise<Drawn> {
-        clock.advance(drawMs);
-        return super.draw(r);
+        const workMs = o.work?.(r) ?? 0;
+        clock.advance(workMs + (o.pickupMs ?? 0));
+        return { ...(await super.draw(r)), workMs };
       }
     }
+    // A session whose plan and state the test can move (`bump`).
+    let version = 0;
+    let emit: ((e: SessionEvent) => void) | undefined;
+    const base = fakeSession();
+    const session = { ...base, current: () => ({ ...base.current(), frameJson: (_tl: string, t: string) => JSON.stringify({ ...planAt(t), version }) }), on: (f: (e: SessionEvent) => void) => ((emit = f), () => undefined) };
     const { p, f } = await core({
       engine: [async () => (made.push(new Timed("compositor")), made.at(-1)!)],
       serverFrames: factory("serverFrames").make,
       audio,
+      session,
       display: displayConstantsFor({ os: "macos", browser: "chromium" }),
       sleep: (ms) => new Promise<void>((go) => slept.push({ ms, go })),
       probe: (s) => ((sink = s), { insert: (id) => void inserted.push([id, clock.now()]), close: () => undefined }),
@@ -568,8 +576,8 @@ describe("the canvas hold (spec 6 §30.7)", () => {
     const events: Array<{ frame: number; raf?: number; holdUntil?: number; due?: number }> = [];
     p.on("frame", (e) => events.push(e as (typeof events)[number]));
     const settle = () => new Promise((r) => setTimeout(r, 0));
-    const tick = async () => {
-      audio.ts.contextTime = 1 + f.now() / 1000;
+    const tick = async (contextTime?: number) => {
+      audio.ts.contextTime = contextTime ?? 1 + f.now() / 1000;
       audio.ts.performanceTime = f.now();
       f.step();
       await settle();
@@ -587,7 +595,11 @@ describe("the canvas hold (spec 6 §30.7)", () => {
       expect(slept).toHaveLength(1);
       return f.now();
     };
-    return { p, f, slept, events, tick, settle, draws, untilHeld };
+    const bump = () => {
+      version++;
+      emit!({ type: "applied", epoch: 1, rev: version + 1 });
+    };
+    return { p, f, slept, events, tick, settle, draws, untilHeld, bump };
   }
   const HOLD = 23 + 0.54 - 1000 / 60 + 1; // rAF + the probe's composite − one refresh + the margin
 
@@ -596,11 +608,9 @@ describe("the canvas hold (spec 6 §30.7)", () => {
     await h.p.seek("1/2");
     expect(h.slept).toEqual([]);
     expect(h.draws()).toHaveLength(1);
-    const before = h.draws().length;
     const raf = await h.untilHeld();
-    // Nothing was sent before the probe was measured and the hold named; whole ms, rounded up.
-    expect(h.draws().length).toBeGreaterThanOrEqual(before);
     const sent = h.draws().length;
+    // Whole ms, rounded up (`setTimeout` truncates).
     expect(h.slept[0]!.ms).toBe(Math.ceil(HOLD));
     h.slept[0]!.go();
     await h.settle();
@@ -613,25 +623,53 @@ describe("the canvas hold (spec 6 §30.7)", () => {
     await h.p.close();
   });
 
-  it("the_send_moves_ahead_by_the_fastest_recent_draw", async () => {
-    // Draws take 5 ms: the worker draws during the rest of the hold, so the reply comes at the
-    // hold, not 5 ms after it (at 60 fps content that is the next rAF's frame).
-    const h = await held(5);
-    await h.untilHeld();
-    expect(h.slept[0]!.ms).toBe(Math.ceil(HOLD - 5));
+  it("the_send_moves_ahead_by_the_workers_fastest_recent_draw_not_the_reply", async () => {
+    // Playing draws take 9, 5, 7 ms in the worker, each reply picked up 6 ms later still (a busy
+    // main thread): the send moves ahead by the worker's fastest, 5 ms, never by 11. A scrub's
+    // 1 ms draw is not a playing one and does not count.
+    const times = [9, 5, 7];
+    let n = 0;
+    const h = await held({ work: (r) => (r.playing ? times[n++ % times.length]! : 1), pickupMs: 6 });
+    await h.p.seek("1/2");
+    // Three unheld playing draws (before the probe is measured) set the estimate.
+    h.p.play();
+    await h.settle();
+    for (let i = 0; i < 8 && n < 3; i++) await h.tick();
+    expect(n).toBe(3);
+    const raf = await h.untilHeld();
+    expect(h.slept[0]!.ms).toBe(Math.ceil(raf + HOLD - 5 - h.f.now()));
     await h.p.close();
   });
 
-  it("a_rAF_during_the_hold_draws_nothing", async () => {
+  it("a_rAF_during_the_hold_draws_nothing_and_is_counted_busy", async () => {
     const h = await held();
     await h.untilHeld();
     const sent = h.draws().length;
+    const busy = h.p.report().frames.busy;
     for (let i = 0; i < 3; i++) await h.tick();
     expect(h.slept).toHaveLength(1);
     expect(h.draws()).toHaveLength(sent);
+    // At 30 fps on 60 Hz, at least one of those rAFs asked a new frame and found the draw held.
+    expect(h.p.report().frames.busy).toBeGreaterThan(busy);
     h.slept[0]!.go();
     await h.settle();
     expect(h.draws()).toHaveLength(sent + 1);
+    await h.p.close();
+  });
+
+  it("the_plan_and_state_are_read_after_the_hold", async () => {
+    const h = await held();
+    await h.untilHeld();
+    const drawn = h.draws().length;
+    // An edit lands during the hold: the held draw carries the new plan and state.
+    h.bump();
+    const state = h.draws().at(-1)!.state ?? 0;
+    h.slept[0]!.go();
+    await h.settle();
+    const d = h.draws().slice(drawn);
+    expect(d).toHaveLength(1);
+    expect(JSON.parse(d[0]!.planJson).version).toBe(1);
+    expect(d[0]!.state).toBe(state + 1);
     await h.p.close();
   });
 
@@ -644,6 +682,19 @@ describe("the canvas hold (spec 6 §30.7)", () => {
     h.slept[0]!.go();
     await h.settle();
     expect(h.draws().slice(drawn).map((d) => d.time)).toEqual(["1"]);
+    await h.p.close();
+  });
+
+  it("the_end_during_the_hold_stands_the_held_one_down", async () => {
+    const h = await held();
+    await h.untilHeld();
+    const drawn = h.draws().length;
+    // The audio clock passes the 2 s timeline's end on a rAF during the hold: the end draws the last frame.
+    await h.tick(10);
+    expect(h.p.report().state).toBe("ended");
+    h.slept[0]!.go();
+    await h.settle();
+    expect(h.draws().slice(drawn).map((d) => [d.frame, d.playing])).toEqual([[59, false]]);
     await h.p.close();
   });
 
@@ -940,7 +991,9 @@ describe("render worker", () => {
       const remote = await client.provider("serverFrames", { projectId: "p1", branch: "main", timeline: "tl1", fps: "30" });
       expect(calls).toEqual([{ projectId: "p1", timeline: "tl1", at: ["0"] }]);
       const d = await remote.draw({ seq: 1, tick: 1, time: "1", frame: 30, planJson: "{}", dragging: false, playing: false });
-      expect(d).toEqual({ seq: 1, time: "1", frame: 30, stale: false, skipped: [] });
+      // The worker times its own draw (the canvas hold's send-ahead).
+      expect(d).toEqual({ seq: 1, time: "1", frame: 30, stale: false, skipped: [], workMs: expect.any(Number) });
+      expect(d.workMs).toBeGreaterThanOrEqual(0);
       expect(made[0]!.p.draws).toHaveLength(1);
       made[0]!.p.lose = true;
       await expect(remote.draw({ seq: 2, tick: 2, time: "2", frame: 60, planJson: "{}", dragging: false, playing: false })).rejects.toMatchObject({ code: "GPU_DEVICE_LOST" });

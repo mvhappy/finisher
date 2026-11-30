@@ -72,7 +72,8 @@ export interface PlayerReport {
   provider: ProviderName;
   remounts: number;
   state: "paused" | "waiting" | "playing" | "stalled" | "ended";
-  frames: { drawn: number; stale: number; late: number };
+  /** `busy`: rAFs that wanted a new frame while a draw was still in flight (the frame they skipped). */
+  frames: { drawn: number; stale: number; late: number; busy: number };
   scheduler?: SchedulerReport;
 }
 
@@ -200,7 +201,7 @@ class Core implements Player {
   #inFlight = false;
   readonly #hold = new DrawHold();
   #shown: number | null = null;
-  #frames = { drawn: 0, stale: 0, late: 0 };
+  #frames = { drawn: 0, stale: 0, late: 0, busy: 0 };
   #raf: number | undefined;
   #stallTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
@@ -356,7 +357,9 @@ class Core implements Player {
     this.#o.audio?.playhead?.(k.seconds);
     if (k.state === "playing" && k.seconds >= seconds(this.#info.end)) return this.#end(frameTime(this.#last, this.#info.rate));
     const frame = Math.min(k.frame, this.#last);
-    if (frame === this.#shown || this.#inFlight) return;
+    if (frame === this.#shown) return;
+    // A new frame due while a draw (held or drawing) is in flight: this rAF shows none.
+    if (this.#inFlight) return void this.#frames.busy++;
     const time = frame === k.frame ? k.time : frameTime(frame, this.#info.rate);
     this.#inFlight = true;
     // The player's state, not the tick's: a `waiting` or `stalled` tick is still playback (never a paused draw's long wait).
@@ -405,9 +408,9 @@ class Core implements Player {
       try {
         // The plan's caption requests, for the compositor that draws captions itself (#860).
         if (p.name === "compositor") captionsJson ??= this.#captionRequests(planJson);
-        const sent = this.#o.now();
         d = await p.draw({ seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
-        if (at !== undefined) this.#hold.drew(this.#o.now() - sent);
+        // The worker's own time, not the reply's: a busy main thread picks a reply up late.
+        if (at !== undefined && d.workMs !== undefined) this.#hold.drew(d.workMs);
       } catch (e) {
         // A draw is sent again on the new provider (a device loss) only while no newer one was
         // asked for since: a newer draw shows its own frame, which an older one must not cover.

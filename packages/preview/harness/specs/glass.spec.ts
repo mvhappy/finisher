@@ -136,6 +136,7 @@ test.describe("A/V on the glass", () => {
         };
       }, MARK);
 
+      let busyBefore = 0;
       for (let k = 0; k < RUNS; k++) {
         const ended = cap.ended();
         if (ended !== undefined) throw new Error(`the capture tool ended before run ${k + 1} of ${RUNS} (${ended}); raw data so far in ${out}`);
@@ -153,12 +154,16 @@ test.describe("A/V on the glass", () => {
           // Each beep's heard time, so the capture's sound is set against the page's (`glassSoundVsHeardMs`).
           beeps: r.beeps.map((b) => ({ frame: b.frame, perfMs: b.perfMs })),
           frames: r.report.frames,
+          // rAFs that wanted a new frame while a draw (held or drawing) was in flight, this run's
+          // (`report.frames.busy` counts from the mount), and every rAF of the run.
+          busy: { rafs: r.rafs.length, busy: r.report.frames.busy - busyBefore },
           // The playing frames never drawn fresh between the first and the last (drops).
           skipped: framesSkipped(r.frames.filter((f) => f.stale !== true && f.due !== undefined).map((f) => f.frame)),
           // The draws around each flash (the frame before, its frames, the frame after) and every
           // stale one (whose `frame` is the stand-in kept up): a slip on the glass is set against these.
           flashDraws: r.frames.filter((f) => f.stale === true || isFlashFrame(p.tl, f.frame) || isFlashFrame(p.tl, f.frame - 1) || isFlashFrame(p.tl, f.frame + 1)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null, rafMs: f.raf ?? null, holdUntilMs: f.holdUntil ?? null })),
         });
+        busyBefore = r.report.frames.busy;
         await page.waitForTimeout(1000);
       }
       marks = await page.evaluate(() => (window as unknown as { __glassStop: () => PageRecord["marks"] }).__glassStop());

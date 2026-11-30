@@ -93,8 +93,11 @@ The detectors are the same on every host:
 
 Options after `--`: `--shell electron` (or `electron-open-codecs`; the window is shown in front
 with `FIN_HARNESS_SHOW=1`), `--runs N`, `--fps 60` (the flash/beep timeline at 60 fps instead of
-30: every rAF then needs a new frame, so `glassFramesSkippedFraction` shows whether a playing
-draw, the canvas hold included, ever costs the next rAF its frame), `--video window` and `--audio window` (the other
+30: every rAF then needs a new frame). Two rows count what is lost: `glassFramesSkippedFraction`,
+the playing frames never drawn fresh for any reason (a draw in flight, a stale stand-in, the
+provider skipping ahead, a dropped rAF); and `glassRafsBusyFraction`, the player's own count of
+rAFs that wanted a new frame while a draw (held or drawing) was still in flight, which is what
+the draw path, the canvas hold included, costs. `--video window` and `--audio window` (the other
 filters, above). 20 runs take about 5 minutes after the server is up; the whole command takes 6–8
 minutes with the builds done. The capture stops by itself (exit 3) if the session locks or the
 display sleeps, holds a display-sleep assertion while it runs, and records a warning for every

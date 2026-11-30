@@ -352,6 +352,23 @@ describe("Scheduler", () => {
     expect(at(23, 2)).toBeUndefined();
   });
 
+  it("the_hold_cap_excludes_both_ends_of_the_first_refresh", () => {
+    // On a 16 ms refresh and no platform offset the hold lands median − 16 + 1 ms after rAF.
+    const after = (median: number) => {
+      const { clock, src } = fakeAudio({ startMs: 1000 });
+      const s = new Scheduler({ fps: "30", audio: src, display: { ...BARE, canvasLagRefreshes: 1 }, displayIntervalMs: 16 });
+      s.presented(s.tick(990).probe!, 990 + median);
+      s.play(0, 1000);
+      clock.now = 1010;
+      const h = s.tick(1010).holdUntilMs;
+      return h === undefined ? undefined : h - 1010;
+    };
+    expect(after(15)).toBeUndefined(); // exactly at rAF
+    expect(after(15.5)).toBe(0.5);
+    expect(after(30.5)).toBe(15.5);
+    expect(after(31)).toBeUndefined(); // exactly a refresh after rAF: the next rAF's
+  });
+
   it("no_hold_on_a_waiting_or_stalled_tick", () => {
     const display: DisplayConstant = { ...BARE, offsetMs: -0.54, canvasLagRefreshes: 1 };
     const { clock, src } = fakeAudio({ startMs: 1000 });
