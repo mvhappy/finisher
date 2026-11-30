@@ -1072,8 +1072,14 @@ mod review_fixes {
         v["schemaVersion"] = serde_json::json!(999);
         v.as_object_mut().unwrap().remove("minSchemaVersion");
         fs::write(&pf, serde_json::to_vec(&v).unwrap()).unwrap();
+        let table = a.lease().unwrap().scheduler().clone();
+        let released = table.released();
         e.poll(&mut a);
         assert_eq!(a.read_only(), Some(ReadOnlyReason::NewerFormat));
+        // The poll let `main` go; the beat thread writes its release (step 5) in its own time.
+        // Until it does, `main`'s record reads held (#988: on a loaded host the write below
+        // came first).
+        table.wait_released(released + 1);
         assert!(matches!(
             a.lease_state_of(&side),
             LeaseState::HeldElsewhere { .. }

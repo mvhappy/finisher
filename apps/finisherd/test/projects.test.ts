@@ -486,13 +486,24 @@ describe("ProjectRegistry", () => {
 
 describe("commit locks per branch (U2 stage 3 Task 10)", () => {
   const settle = (ms = 200) => new Promise((res) => setTimeout(res, ms));
-  async function heldUntil(e: Engine, what: string): Promise<void> {
-    const end = Date.now() + 10_000;
+  /**
+   * Until `write` stops at the step `holdNextWritePhaseForTest` armed. No deadline (the test's
+   * timeout guards a hang): a write that ends without stopping there fails here at once (#1014).
+   */
+  async function heldUntil(e: Engine, write: Promise<unknown>, what: string): Promise<void> {
+    let ended = false;
+    void write.then(
+      () => (ended = true),
+      () => (ended = true),
+    );
     while (!e.writePhaseHeldForTest()) {
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      if (ended) throw new Error(`${what} ended without stopping at its held step`);
       await settle(5);
     }
   }
+
+  type Status = { branches: { branch: string; head: number; exportedThrough: number }[]; leases: Record<string, unknown> };
+  const status = async (e: Engine): Promise<Status> => JSON.parse(await e.status()) as Status;
 
   /** A project with `main` written and a branch `side` whose lease the engine let go. */
   async function twoBranches(r: ProjectRegistryShape): Promise<{ projectId: string; side: string; e: Engine }> {
@@ -501,7 +512,14 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     const made = await run(r.history(projectId, "branchCreate", { projectId, txId: "b1", author: "test", name: "side", from: "main" }));
     const side = made.branchInfo.id;
     const e = r.engineOf(projectId)!;
+    // Every poll takes the lease of a branch with rows to export (an export is a write), and a
+    // write to a branch held already has no acquisition for the hold to stop (#1014): `side`'s
+    // rows are exported (2 s after its write) before its lease goes, so only the write under
+    // test takes it again.
+    const exported = (s: Status) => s.branches.some((b) => b.branch === side && b.exportedThrough === b.head);
+    while (!exported(await status(e))) await settle(50);
     e.releaseLeaseForTest(side);
+    expect((await status(e)).leases[side]).toBeUndefined();
     return { projectId, side, e };
   }
 
@@ -511,7 +529,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     e.holdNextWritePhaseForTest("acquire");
     // By name: it resolves to `side`'s id, whose lock it holds while its phase is held.
     const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
-    await heldUntil(e, "the write on side");
+    await heldUntil(e, held, "the write on side");
     const other = await run(r.commit(projectId, tx("m1", 1, [addAsset("$m1", "media/m1.mov")])));
     expect(other.rev).toBe(2);
     e.releaseWritePhaseForTest();
@@ -524,7 +542,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     const { projectId, side, e } = await twoBranches(r);
     e.holdNextWritePhaseForTest("acquire");
     const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
-    await heldUntil(e, "the first write");
+    await heldUntil(e, first, "the first write");
     let secondDone = false;
     // The same branch by name: the same lock.
     const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: "side" })).then((c) => ((secondDone = true), c));
@@ -546,7 +564,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     // By name, while the engine is busy with the registry's long call.
     const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
     await long;
-    await heldUntil(e, "the write by name");
+    await heldUntil(e, first, "the write by name");
     let secondDone = false;
     // By id: the same branch, so the same lock.
     const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: side })).then((c) => ((secondDone = true), c));
@@ -562,7 +580,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     const { projectId, side, e } = await twoBranches(r);
     e.holdNextWritePhaseForTest("fence");
     const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
-    await heldUntil(e, "the write");
+    await heldUntil(e, held, "the write");
     let closed = false;
     const closing = run(r.close(projectId)).then((c) => ((closed = c.closed), c));
     await settle();
