@@ -1,19 +1,19 @@
 # fu-flaky-rs
 
 ## Goal
-Deterministic host_common deadlines (#1015); #999, #1000, #1001 done here (Mac 10/10 each).
+Deterministic host_common deadlines (#1015); #999, #1000, #1001 fixed here.
 
 ## Status
-- #1015 fix committed but NOT compiled: worker1 fell under 25 GB free before its build ran.
-- `TestQosParams.waitMs` is now optional: generated core types not regenerated yet.
+- Review fixes in progress: regen for optional `TestQosParams.waitMs`, #999 overall alive
+  deadline, #1000 clock read before stamps, hang backstops, hung scale test on the clock.
 
 ## Next step
-On a host with disk: `pnpm regen` (commit the generated core-types change), build, clippy
-`-D warnings` on fin-jobhost, fin-jobs, fin-workers (test-hooks), then 10 loaded runs of the
-whole `host_common` binary.
+Build, clippy `-D warnings` (fin-jobs, fin-library, fin-jobhost, fin-workers), one run of the
+touched test binaries, `node scripts/check-generated-types.mjs`; then 10 loaded runs of the
+whole `host_common` binary on the macOS host.
 
 ## Blockers/questions
-worker1 disk (19 GB free); no build there until it is over 25 GB.
+The build host's disk: no build while under 25 GB free.
 
 ## Last verification
-eac1f6ba0: Mac 10/10 for #999, #1000, #1001's tests; host_common binary 9/10 (#1015).
+eac1f6ba0: macOS host 10/10 for the #999, #1000, #1001 tests; host_common binary 9/10 (#1015).
