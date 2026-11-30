@@ -127,14 +127,19 @@ describe("pause and resume", () => {
   });
 
   test("pause_all_stops_dispatch", async () => {
-    const t = await testEngine({ cores: 3 });
+    // `plain` is not resumable and runs until the test promotes it (`test.qos` at background QoS
+    // waits for a promote): it is running when the pause comes, however slow the host.
+    const t = await testEngine({ cores: 3, testKinds: { overrides: { "test.qos": { defaultPriority: "background", qos: "background" } } } });
     const resumable = await t.submit("test.checkpoint", CHECKPOINTED);
-    const plain = await t.submit("test.sleep", { ms: 300 });
+    const plain = await t.submit("test.qos", { waitMs: 3_600_000 });
     expect([resumable.state, plain.state]).toEqual(["running", "running"]);
     await held(t, resumable.id);
+    await until(() => t.events.some((e) => e.type === "progress" && e.job.id === plain.id));
     await run(t.engine.pause({ all: true }));
     expect(t.jobs.get(resumable.id)?.state).toBe("paused");
-    // A running job that is not resumable finishes.
+    // A running job that is not resumable is left running, and finishes.
+    expect(t.jobs.get(plain.id)?.state).toBe("running");
+    t.engine.promote(plain.id);
     expect((await t.wait(plain.id)).state).toBe("succeeded");
     // Slots are free, but nothing is dispatched while paused.
     const queued = await t.submit("test.echo", { value: 2 });
