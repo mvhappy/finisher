@@ -26,6 +26,7 @@ import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { located } from "./support/located.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");
@@ -548,7 +549,7 @@ describe("the gate (Decision 15)", () => {
     cleanups.push(() => Effect.runPromise(Scope.close(boxScope, Exit.void)));
     cleanups.push(() => Effect.runPromise(Scope.close(scope, Exit.void)));
     const box = await Effect.runPromise(Scope.provide(boxScope)(openSessionSandbox(s, "claudeCode", deps)));
-    const adapter = ClaudeCodeAdapter({ sandbox: deps, sessions: { get: (id) => (id === s.id ? s : undefined) }, models: new ClaudeModelCache(join(tmp, "m")), remaining: () => remaining, enabled: () => true, detect: () => Effect.succeed({ path: binary, version: VERSION, floor: CLAUDE_FLOOR, signedIn: true }) });
+    const adapter = ClaudeCodeAdapter({ sandbox: deps, sessions: { get: (id) => (id === s.id ? s : undefined) }, models: new ClaudeModelCache(join(tmp, "m")), remaining: () => remaining, enabled: () => true, detect: () => Effect.succeed({ ...located(binary), version: VERSION, floor: CLAUDE_FLOOR, signedIn: true }) });
     const spec: SessionSpec = { sessionId: s.id, projectId: s.projectId, model: "default", role: "editor", mode: "draft", system: "You edit.", cwd: box.workspace, env: box.env, providerRef: null, tools: ["Read"], sandbox: box, gate };
     const provider = await Effect.runPromise(Scope.provide(scope)(adapter.open(spec)));
     const events: ProviderEvent[] = [];

@@ -43,12 +43,18 @@ import { agentWarnings } from "./warnings.ts";
 import type { AgentRuntimeParts } from "./wiring.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
+import { stripPaths } from "../plugins/scrub.ts";
+import { personPresent } from "../principal.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 type Options = { readonly headers: unknown; readonly client: { readonly id: number } };
 
-/** The credential kinds whose `agent.providers {fresh}` reads the cache (#474 review). */
-const NO_FRESH: ReadonlySet<string> = new Set(["agent", "mcp"]);
+/** A provider line for anyone but a present person (`agent.providers`): no binary, no absolute path. */
+export function unplaced<P extends { readonly path?: string; readonly problem?: { readonly code: string; readonly message: string; readonly fix?: string }; readonly warnings?: readonly AgentWarning[] }>(p: P): Omit<P, "path"> {
+  const { path: _, ...rest } = p;
+  const words = <T extends { readonly message: string; readonly fix?: string }>(x: T): T => ({ ...x, message: stripPaths(x.message), ...(x.fix === undefined ? {} : { fix: stripPaths(x.fix) }) });
+  return { ...rest, ...(p.problem === undefined ? {} : { problem: words(p.problem) }), ...(p.warnings === undefined ? {} : { warnings: p.warnings.map(words) }) };
+}
 
 export interface AgentRpcDeps {
   /** `handlers.ts`' `guard`: defects become `INTERNAL`, the call is timed into `rpc.stats`. */
@@ -230,17 +236,23 @@ export function agentHandlers(deps: AgentRpcDeps) {
       ).pipe(Stream.catchDefect((defect) => Stream.fail(toFinError(defect)))),
     // `agent.approval.list|wait|answer` (7B Task 5: waits, answers by kind, `remember`).
     ...approvalHandlers({ guard, store, lookup: agents.lookup, runtime, approvals: agents.approvals, principalOf: by }),
-    // `fresh` (#474): the CLIs are asked again, not read from detection's 30 s cache. Not an agent's
-    // or an MCP client's (both read the cache), so neither can make the server run the CLIs at will.
+    // `fresh` (#474) and the CLI binaries' paths (#874) are a present person's (`personPresent`,
+    // with its process-origin check; review of e1c555581): anyone else (an agent, an MCP client,
+    // `fin`'s `local` key, a person's key used from an agent's process) reads detection's cache, so
+    // cannot make the server run the CLIs at will, and gets no binary path and no absolute path in
+    // a problem.
     "agent.providers": (req: { fresh?: boolean }, options: Options) =>
       guard(
         "agent.providers",
         Effect.suspend(() => {
-          if (req.fresh === true && !NO_FRESH.has(by(options).kind)) {
+          const c = chainOf(options);
+          // No chain origin (a call outside the chain): not present, fail closed (#242 review).
+          const present = c?.origin !== undefined && personPresent(by(options), c.origin);
+          if (req.fresh === true && present) {
             invalidateClaudeDetection();
             invalidateCodexDetection();
           }
-          return admin.providers(agents.adapters, inReachOf(by(options)));
+          return admin.providers(agents.adapters, inReachOf(by(options))).pipe(Effect.map((r) => (present ? r : { ...r, providers: r.providers.map(unplaced) })));
         }),
       ),
     // 7G Task 6: where the caller is (`context.ts`); a session sees its own.
