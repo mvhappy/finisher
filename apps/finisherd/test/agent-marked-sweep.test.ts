@@ -166,8 +166,9 @@ describe("the marked sweep", () => {
 
   test("a scan that ends after its deadline is incomplete; the scan yields between reads", async () => {
     const m = marker();
-    // The last read ends past the deadline: no "complete" from a late scan.
-    expect(await scanMarked(m, "linux", { list: () => [90], read: () => (busy(40), ""), start: () => "s", deadline: Date.now() + 20 })).toEqual({ hits: [], complete: false });
+    // The last read ends past the deadline (on the scan's clock, #1026): no "complete" from a late scan.
+    let clock = 0;
+    expect(await scanMarked(m, "linux", { list: () => [90], read: () => ((clock += 40), ""), start: () => "s", deadline: 20, now: () => clock })).toEqual({ hits: [], complete: false });
     // A timer due during a long scan fires before the scan ends: the scan yields to the event loop.
     let fired = false;
     setTimeout(() => (fired = true), 0);
