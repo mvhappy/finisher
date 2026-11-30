@@ -13,6 +13,7 @@
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
+//! - `ui`: the UI contributions and the `preview` key (plan 8K);
 //! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
 //!   refused for bundled plugins (installed with no one to accept them); a model off the
 //!   gate's list refused for bundled plugins (`MODEL_LICENCE_REFUSED`) and a plan warning
@@ -33,6 +34,7 @@ mod kind;
 mod messages;
 pub mod models;
 mod permissions;
+mod ui;
 
 use std::collections::BTreeSet;
 
@@ -199,10 +201,11 @@ pub fn validate(
     // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
     // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
     let manifest: Manifest = serde_json::from_str(text).map_err(|e| {
-        vec![
-            host_api::pre_read(text, ctx)
-                .unwrap_or_else(|| Invalid::manifest("", "schema", e.to_string())),
-        ]
+        vec![host_api::pre_read(text, ctx).unwrap_or_else(|| {
+            let message = e.to_string();
+            let path = ui::schema_path(text, &message).unwrap_or_default();
+            Invalid::manifest(&path, "schema", message)
+        })]
     })?;
     if manifest.manifest_version != 1 {
         return Err(vec![Invalid::manifest(
@@ -223,6 +226,7 @@ pub fn validate(
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
+    ui::check(&manifest, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)
     } else {
