@@ -59,8 +59,8 @@ while read -r _ path; do
   git -c protocol.file.allow=always submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path" </dev/null ||
     echo "land-presubmit-check: git submodule update of $path failed: checking it"
 done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' || true)
-# Each submodule at its pin with a clean index and work tree, repaired where it is not.
-bash scripts/land-submodules.sh --verify
+# Each submodule at its pin with a clean index and work tree, repaired where it is not (a temp tree).
+bash scripts/land-submodules.sh --verify --repair
 # The linked node_modules go (only the links): land-check's install makes this tree's own.
 while IFS= read -r f; do
   d=$(dirname "$f")

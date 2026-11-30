@@ -2,7 +2,8 @@
 # The merge queue's check (land-runner runs it in its clone at the merged commit, as
 # `bash -e -o pipefail scripts/land-check.sh`): the gates, the golden-schema check, and the cargo,
 # wasm and vitest tests of what the range touches and its dependents (scripts/land-plan.mjs says
-# which and why). It never commits, checks out or edits tracked files.
+# which and why). It never commits, checks out or edits tracked files; under land-runner or the
+# presubmit (LAND_HEAD set) it resets a broken submodule to its pin (scripts/land-submodules.sh).
 #
 # Inputs (exported by land-runner): LAND_BASE (the target before), LAND_HEAD (the merged commit,
 # HEAD), LAND_CHANGED_FILES (a file listing `git diff --name-only base head`), LAND_FAILURES_OUT
@@ -73,6 +74,9 @@ preflight() {
 }
 if [ -z "${LAND_CHECK_STEPS:-}" ] || [ "${LAND_CHECK_PREFLIGHT:-0}" = 1 ]; then preflight; fi
 
+# A caller that names the merged commit (land-runner, land-presubmit-check) runs the check in a tree
+# of its own: the submodule step may reset what is wrong there, never in a checkout by hand.
+submodule_repair=${LAND_HEAD:+ --repair}
 LAND_HEAD=${LAND_HEAD:-$(git rev-parse HEAD)}
 if [ -z "${LAND_BASE:-}" ]; then
   # The newest merge base with any remote's copy of the target (remotes can lag behind each other).
@@ -305,7 +309,7 @@ disk() {
 if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   step "disk" disk
   # Each submodule at its pin with a clean tree, repaired where it is not (scripts/land-submodules.sh).
-  step "submodules" "bash scripts/land-submodules.sh"
+  step "submodules" "bash scripts/land-submodules.sh$submodule_repair"
   step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
 fi
 # A list of failed binaries an earlier landing left (or a `run` that died before writing its own)

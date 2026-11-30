@@ -37,7 +37,7 @@ function setup() {
   return { root, up, sub: join(root, "sub"), pin: g(up, "rev-parse", "HEAD") };
 }
 
-const run = (s, ...args) => spawnSync(BASH, ["scripts/land-submodules.sh", ...args], { cwd: s.root, encoding: "utf8", env: baseEnv });
+const run = (s, args = ["--repair"], env = {}) => spawnSync(BASH, ["scripts/land-submodules.sh", ...args], { cwd: s.root, encoding: "utf8", env: { ...baseEnv, ...env } });
 const status = (s) => g(s.sub, "status", "--porcelain");
 const head = (s) => g(s.sub, "rev-parse", "HEAD");
 
@@ -77,7 +77,7 @@ test("a submodule whose clone lacks its pin fetches it from origin and checks it
   g(s.sub, "gc", "-q", "--prune=now");
   assert.notEqual(spawnSync("git", ["cat-file", "-e", `${s.pin}^{commit}`], { cwd: s.sub }).status, 0);
   // --verify: the caller (land-presubmit-check) ran update itself, and it could not fetch the pin.
-  const r = run(s, "--verify");
+  const r = run(s, ["--verify", "--repair"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, new RegExp(`^land-submodules: sub: repaired: fetched ${s.pin}; reset to the pin \\(was: HEAD is [0-9a-f]+, not the pin ${s.pin}\\)$`, "m"));
   assert.equal(head(s), s.pin);
@@ -88,8 +88,9 @@ test("a submodule not checked out at all is checked out, through a file:// URL t
   const s = setup();
   g(s.root, "submodule", "deinit", "-q", "-f", "sub");
   rmSync(join(g(s.root, "rev-parse", "--absolute-git-dir"), "modules"), { recursive: true, force: true });
-  const r = run(s);
+  const r = run(s, ["--verify", "--repair"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^land-submodules: sub: repaired: checked out$/m);
   assert.equal(head(s), s.pin);
   assert.equal(status(s), "");
 });
@@ -101,6 +102,51 @@ test("a pin that is on no origin fails the step, naming the submodule as an infr
   g(s.root, "commit", "-q", "-m", "a pin upstream never had");
   const r = run(s);
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, new RegExp(`^land-submodules: sub: its pin ${gone} is not on its origin \\(file://${s.up}\\)$`, "m"));
+  assert.match(r.stderr, new RegExp(`^land-submodules: sub: its pin ${gone} could not be fetched from file://${s.up} \\(.+\\)$`, "m"));
   assert.match(r.stderr, /infrastructure failure .*not the branch's fault\n$/);
+});
+
+test("a pin the range itself moved and that no origin has is named as the branch's", { skip: SKIP }, () => {
+  const s = setup();
+  const base = g(s.root, "rev-parse", "HEAD");
+  const gone = "0123456789abcdef0123456789abcdef01234567";
+  g(s.root, "update-index", "--cacheinfo", `160000,${gone},sub`);
+  g(s.root, "commit", "-q", "-m", "a bump to an unpushed commit");
+  const r = run(s, ["--repair"], { LAND_BASE: base });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /^land-submodules: sub: its pin \w+ could not be fetched .*\(this range changes the pin: is that commit pushed to the submodule's origin\?\)$/m);
+  assert.doesNotMatch(r.stderr, /infrastructure failure/);
+});
+
+test("a corrupt submodule index is replaced", { skip: SKIP }, () => {
+  const s = setup();
+  writeFileSync(join(g(s.sub, "rev-parse", "--absolute-git-dir"), "index"), "garbage");
+  const r = run(s);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^land-submodules: sub: repaired: reset to the pin \(was: git status fails: .+\)$/m);
+  assert.equal(status(s), "");
+  assert.equal(head(s), s.pin);
+});
+
+test("a repair never moves a branch the submodule has checked out", { skip: SKIP }, () => {
+  const s = setup();
+  g(s.sub, "checkout", "-q", "-b", "work", "HEAD~1");
+  const was = head(s);
+  const r = run(s, ["--verify", "--repair"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(head(s), s.pin);
+  assert.equal(g(s.sub, "rev-parse", "refs/heads/work"), was);
+});
+
+test("without --repair (a check by hand) a local edit and its branch stay, reported", { skip: SKIP }, () => {
+  const s = setup();
+  g(s.sub, "checkout", "-q", "-b", "work");
+  writeFileSync(join(s.sub, "a.txt"), "mine");
+  writeFileSync(join(s.sub, "new.txt"), "mine");
+  const r = run(s, []);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^land-submodules: sub: 2 changed or untracked paths, e\.g\. M a\.txt \(left as it is: no --repair\)$/m);
+  assert.equal(readFileSync(join(s.sub, "a.txt"), "utf8"), "mine");
+  assert.ok(existsSync(join(s.sub, "new.txt")));
+  assert.equal(g(s.sub, "symbolic-ref", "--short", "HEAD"), "work");
 });
