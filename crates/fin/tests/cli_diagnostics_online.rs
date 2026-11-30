@@ -514,8 +514,12 @@ fn diagnostics_export_filters_limit_and_as_upload() {
         marker_edit(&dir, sd, l);
     }
     let all = wait(sd, root, &[], |e| commands(e, "marker.add").len() == 3);
-    let stamps: Vec<u64> = all.iter().map(|e| e["ts"].as_u64().unwrap()).collect();
-    assert!(stamps.windows(2).all(|w| w[0] <= w[1]), "newest last");
+    // Newest last is write order, which the entry ids carry (spec §21.1: write order is the
+    // ULID's, monotonic even when the clock goes back). `ts` is the emitter's clock, not the
+    // order: the writer stamps its own entries (`rpc.stats`, `journal.dropped`) when it writes
+    // them, ahead of entries stamped earlier still queued for it (#1011).
+    let ids: Vec<&str> = all.iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "newest last: {ids:?}");
     let kinds = lines(
         sd,
         root,
@@ -530,9 +534,9 @@ fn diagnostics_export_filters_limit_and_as_upload() {
     let cli = lines(sd, root, &["--kind", "cli.command"]);
     let two = lines(sd, root, &["--kind", "cli.command", "--limit", "2"]);
     assert_eq!(two.len(), 2);
-    // The limit keeps the first entries in order.
+    // The limit keeps the newest entries, still oldest first.
     assert!(cli.len() >= 3);
-    assert!(two[0]["ts"].as_u64() <= two[1]["ts"].as_u64());
+    assert!(two[0]["id"].as_str() < two[1]["id"].as_str(), "{two:?}");
     assert!(lines(sd, root, &["--since", "2999-01-01"]).is_empty());
     assert!(!lines(sd, root, &["--since", "2000-01-01"]).is_empty());
     let mine = lines(sd, root, &["--project", &id]);

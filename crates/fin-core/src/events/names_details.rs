@@ -141,6 +141,7 @@ pub static DETAIL_KEYS: NameTable = NameTable::new(
         "dir",
         "dirIds",
         "direction",
+        "disabledBy",
         "discarded",
         "dropTx",
         "droppedBy",
