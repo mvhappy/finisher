@@ -276,6 +276,33 @@ export interface GlassTerms {
    * prediction, not the run's own median, so it cannot pass with most of them early.
    */
   canvasEarly: { n: number; share: number };
+  /** sound − heard by run: whether it steps between runs (#810: +256 frames at a resume, spec 6 §30.7). */
+  soundVsHeardSteps: RunSteps;
+}
+
+/** A term's per-run medians and how they move from run to run. */
+export interface RunSteps {
+  perRun: Array<{ run: number; n: number; p50: number }>;
+  /** The largest per-run median less the smallest, ms (NaN under two runs). */
+  rangeMs: number;
+  /** The run-to-run change of the median largest in size, signed, ms (NaN under two runs). */
+  maxStepMs: number;
+  /** The last run's median less the first's, ms (NaN under two runs). */
+  firstToLastMs: number;
+}
+
+/** `RunSteps` of values tagged with their run, the runs in order. */
+export function runSteps(xs: ReadonlyArray<{ run: number; value: number }>): RunSteps {
+  const runs = [...new Set(xs.filter((x) => Number.isFinite(x.value)).map((x) => x.run))].sort((a, b) => a - b);
+  const perRun = runs.map((run) => {
+    const v = xs.filter((x) => x.run === run && Number.isFinite(x.value)).map((x) => x.value);
+    return { run, n: v.length, p50: quantile(v, 0.5) };
+  });
+  if (perRun.length < 2) return { perRun, rangeMs: Number.NaN, maxStepMs: Number.NaN, firstToLastMs: Number.NaN };
+  const m = perRun.map((r) => r.p50);
+  let step = 0;
+  for (let k = 1; k < m.length; k++) if (Math.abs(m[k]! - m[k - 1]!) > Math.abs(step)) step = m[k]! - m[k - 1]!;
+  return { perRun, rangeMs: Math.max(...m) - Math.min(...m), maxStepMs: step, firstToLastMs: m.at(-1)! - m[0]! };
 }
 
 /**
@@ -290,6 +317,7 @@ export function glassTerms(events: readonly GlassEvent[], dues: readonly FlashDu
   const window = o.windowMs ?? 100;
   const ld: number[] = [];
   const sh: number[] = [];
+  const byRun: Array<{ run: number; value: number }> = [];
   for (const e of events) {
     const d = dues.find((x) => x.run === e.run && x.index === e.index);
     if (d !== undefined) ld.push(e.lightMs - d.dueMs);
@@ -298,9 +326,12 @@ export function glassTerms(events: readonly GlassEvent[], dues: readonly FlashDu
       if (b.run !== e.run || Math.abs(e.soundMs - b.heardMs) > window) continue;
       if (best === undefined || Math.abs(e.soundMs - b.heardMs) < Math.abs(e.soundMs - best)) best = b.heardMs;
     }
-    if (best !== undefined) sh.push(e.soundMs - best);
+    if (best !== undefined) {
+      sh.push(e.soundMs - best);
+      byRun.push({ run: e.run, value: e.soundMs - best });
+    }
   }
   const composite = ld.map((x) => x + o.panelMs);
   const early = composite.filter((x) => x < -o.refreshMs / 2).length;
-  return { lightVsDue: stats(ld), lightVsComposite: stats(composite), soundVsHeard: stats(sh), canvasEarly: { n: composite.length, share: composite.length === 0 ? Number.NaN : early / composite.length } };
+  return { lightVsDue: stats(ld), lightVsComposite: stats(composite), soundVsHeard: stats(sh), canvasEarly: { n: composite.length, share: composite.length === 0 ? Number.NaN : early / composite.length }, soundVsHeardSteps: runSteps(byRun) };
 }

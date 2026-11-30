@@ -1,10 +1,12 @@
 // The glass run's one command (6F Task 24, #810; README.md here):
 //   pnpm --filter @finisher/preview glass [-- --shell chromium|electron|electron-open-codecs]
 //     [--runs N] [--fps 30|60] [--video display|window] [--audio display|window] [--prepare]
+//     [--resumes N] [--suspend] [--pause-ms MS] [--warmup N] [--power-check]
 // Builds the capture tool and checks Screen Recording access, the session and the display before
 // anything slow; rebuilds fin-node and the wasm unless their stamps name this tree, and the
 // preview always (`--prepare` does only this, ahead of the run); then runs `specs/glass.spec.ts`
-// in one shell with FIN_GLASS=1 and FIN_STRICT_TIMING=1. macOS only.
+// in one shell with FIN_GLASS=1 and FIN_STRICT_TIMING=1. macOS only. `--power-check` runs
+// `specs/power.spec.ts` instead (FIN_POWER=1): no capture tool, Chromium only.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -29,6 +31,11 @@ const { values } = parseArgs({
     audio: { type: "string", default: "display" },
     video: { type: "string", default: "display" },
     prepare: { type: "boolean", default: false },
+    resumes: { type: "string", default: "0" },
+    suspend: { type: "boolean", default: false },
+    "pause-ms": { type: "string", default: "1000" },
+    warmup: { type: "string", default: "0" },
+    "power-check": { type: "boolean", default: false },
   },
 });
 if (process.platform !== "darwin") {
@@ -37,6 +44,11 @@ if (process.platform !== "darwin") {
 }
 if (!["chromium", "electron", "electron-open-codecs"].includes(values.shell)) throw new Error(`--shell ${values.shell}: chromium, electron or electron-open-codecs`);
 if (!/^[1-9]\d*$/.test(values.runs)) throw new Error(`--runs ${values.runs}: a positive count`);
+if (!/^\d+$/.test(values["pause-ms"])) throw new Error(`--pause-ms ${values["pause-ms"]}: milliseconds between runs`);
+if (!/^\d+$/.test(values.warmup)) throw new Error(`--warmup ${values.warmup}: a count`);
+const power = values["power-check"];
+if (power && values.shell !== "chromium") throw new Error("--power-check runs in Chromium only (it hides the page by emulating it in the page; the other shells are not set up for it)");
+if (!/^\d+$/.test(values.resumes)) throw new Error(`--resumes ${values.resumes}: a count`);
 if (!["30", "60"].includes(values.fps)) throw new Error(`--fps ${values.fps}: 30 or 60 (the timeline's frame rate)`);
 
 const step = (what, cmd, args, opts = {}) => {
@@ -50,13 +62,13 @@ const step = (what, cmd, args, opts = {}) => {
   console.log(`glass: ${what} took ${Math.round((Date.now() - t0) / 1000)} s`);
 };
 
-const tool = buildTool(join(checkoutTarget(), "glass"));
+const tool = power ? undefined : buildTool(join(checkoutTarget(), "glass"));
 // The run needs Playwright's full (headed) Chromium, not only the headless shell the other rows use.
 if (values.shell === "chromium" && !existsSync(chromium.executablePath())) {
   console.error(`glass: Playwright's Chromium is missing (${chromium.executablePath()}): run \`pnpm --filter @finisher/preview exec playwright install chromium\``);
   process.exit(2);
 }
-if (!values.prepare) {
+if (!values.prepare && tool !== undefined) {
   const c = check(tool);
   if (!c.ok) {
     console.error(`glass: cannot capture: ${c.problem}`);
@@ -85,5 +97,9 @@ if (values.prepare) {
   console.log(`glass: prepared; the run is: pnpm --filter @finisher/preview glass -- --shell ${values.shell} --runs ${values.runs} --fps ${values.fps}`);
   process.exit(0);
 }
-const env = { ...process.env, FIN_GLASS: "1", FIN_STRICT_TIMING: "1", FIN_GLASS_TOOL: tool, FIN_GLASS_RUNS: values.runs, FIN_GLASS_FPS: values.fps, FIN_GLASS_AUDIO: values.audio, FIN_GLASS_VIDEO: values.video };
+if (power) {
+  step("the power check (about 3 minutes; keep the Mac awake and quiet, no other app playing sound)", "pnpm", ["exec", "playwright", "test", "-c", "harness/playwright.config.ts", "harness/specs/power.spec.ts", "--project", "chromium"], { cwd: pkg, env: { ...process.env, FIN_POWER: "1" } });
+  process.exit(0);
+}
+const env = { ...process.env, FIN_GLASS: "1", FIN_STRICT_TIMING: "1", FIN_GLASS_TOOL: tool, FIN_GLASS_RUNS: values.runs, FIN_GLASS_FPS: values.fps, FIN_GLASS_AUDIO: values.audio, FIN_GLASS_VIDEO: values.video, FIN_GLASS_RESUMES: values.resumes, FIN_GLASS_SUSPEND: values.suspend ? "1" : "0", FIN_GLASS_PAUSE_MS: values["pause-ms"], FIN_GLASS_WARMUP: values.warmup };
 step(`capturing ${values.runs} runs in ${values.shell} (keep the Mac unlocked, the display awake and the window uncovered)`, "pnpm", ["exec", "playwright", "test", "-c", "harness/playwright.config.ts", "harness/specs/glass.spec.ts", "--project", values.shell], { cwd: pkg, env });

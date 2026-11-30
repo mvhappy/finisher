@@ -22,6 +22,14 @@ const RUNS = Number(process.env.FIN_GLASS_RUNS ?? "20");
 /** The flash/beep timeline's frame rate: 60 shows whether a playing draw ever costs the next rAF its frame. */
 const FPS = process.env.FIN_GLASS_FPS ?? "30";
 const AUDIO = process.env.FIN_GLASS_AUDIO ?? "display";
+/** Short plays, each after a pause, before the measured runs (#810's stress: a check after many resumes). */
+const RESUMES = Number(process.env.FIN_GLASS_RESUMES ?? "0");
+/** Each pause suspends the context, so each play resumes it (the long-pause path; the pre-#810 behaviour). */
+const SUSPEND = process.env.FIN_GLASS_SUSPEND === "1";
+/** The pause between measured runs, ms: past `SUSPEND_AFTER_MS` (25 s) the context is suspended and resumed between runs. */
+const PAUSE_MS = Number(process.env.FIN_GLASS_PAUSE_MS ?? "1000");
+/** Whole runs played and not measured before the capture: a long-pause run's first run is the cold start. */
+const WARMUP = Number(process.env.FIN_GLASS_WARMUP ?? "0");
 const VIDEO = process.env.FIN_GLASS_VIDEO ?? "display";
 /** The player's canvas (CSS px, at the page's top-left) and the marker beside it. */
 const W = 640;
@@ -34,7 +42,7 @@ test.describe("A/V on the glass", () => {
   test.skip(!GLASS || process.platform !== "darwin", "the glass capture runs on a macOS host with FIN_GLASS=1 (av-capture/README.md)");
 
   test("av_offset_on_the_glass", async ({ opened, harness }, info) => {
-    test.setTimeout(RUNS * 20_000 + 300_000);
+    test.setTimeout((RUNS + WARMUP) * (20_000 + PAUSE_MS) + RESUMES * 3_000 + 300_000);
     const target = checkoutTarget();
     const tool = process.env.FIN_GLASS_TOOL ?? buildTool(join(target, "glass"));
     const pre = check(tool);
@@ -86,10 +94,19 @@ test.describe("A/V on the glass", () => {
       }
       return clockMapping(s);
     };
+    if (RESUMES > 0) {
+      const c = await page.evaluate((o) => window.__harness.budgets.cycle(o.n, { suspend: o.suspend }), { n: RESUMES, suspend: SUSPEND });
+      console.log(`glass: ${c.cycles} plays after a pause before the runs (${c.suspended} with the context suspended)`);
+    }
     const before = await mapping();
 
     const seconds = rationalSeconds(p.tl.end);
-    const cap = await startCapture(tool, ["--title", title, "--out", out, "--seconds", `${Math.ceil(RUNS * (seconds + 8) + 120)}`, "--audio", AUDIO, "--video", VIDEO, ...regions.flatMap((r) => ["--region", r])]);
+    for (let k = 0; k < WARMUP; k++) {
+      await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
+      await page.waitForTimeout(PAUSE_MS);
+    }
+    if (WARMUP > 0) console.log(`glass: ${WARMUP} warm-up runs before the capture`);
+    const cap = await startCapture(tool, ["--title", title, "--out", out, "--seconds", `${Math.ceil(RUNS * (seconds + 8 + PAUSE_MS / 1000) + 120)}`, "--audio", AUDIO, "--video", VIDEO, ...regions.flatMap((r) => ["--region", r])]);
     let code: number | null;
     const runs: PageRecord["runs"] = [];
     let marks: PageRecord["marks"] | undefined;
@@ -140,7 +157,7 @@ test.describe("A/V on the glass", () => {
       for (let k = 0; k < RUNS; k++) {
         const ended = cap.ended();
         if (ended !== undefined) throw new Error(`the capture tool ended before run ${k + 1} of ${RUNS} (${ended}); raw data so far in ${out}`);
-        const r = await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
+        const r = await page.evaluate((o) => window.__harness.budgets.play(o.seconds, { suspend: o.suspend }), { seconds, suspend: SUSPEND });
         const s = r.report.scheduler;
         if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured, canvasLagRefreshes: s.display.canvasLagRefreshes };
         runs.push({
@@ -161,10 +178,12 @@ test.describe("A/V on the glass", () => {
           skipped: framesSkipped(r.frames.filter((f) => f.stale !== true && f.due !== undefined).map((f) => f.frame)),
           // The draws around each flash (the frame before, its frames, the frame after) and every
           // stale one (whose `frame` is the stand-in kept up): a slip on the glass is set against these.
+          // The context's latencies and its timestamp line's offset this run (#810).
+          audio: r.audio,
           flashDraws: r.frames.filter((f) => f.stale === true || isFlashFrame(p.tl, f.frame) || isFlashFrame(p.tl, f.frame - 1) || isFlashFrame(p.tl, f.frame + 1)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null, rafMs: f.raf ?? null, holdUntilMs: f.holdUntil ?? null })),
         });
         busyBefore = r.report.frames.busy;
-        await page.waitForTimeout(1000);
+        await page.waitForTimeout(PAUSE_MS);
       }
       marks = await page.evaluate(() => (window as unknown as { __glassStop: () => PageRecord["marks"] }).__glassStop());
     } finally {
@@ -207,6 +226,10 @@ test.describe("A/V on the glass", () => {
       page: inner,
       audio: AUDIO,
       video: VIDEO,
+      resumes: RESUMES,
+      suspend: SUSPEND,
+      pauseMs: PAUSE_MS,
+      warmup: WARMUP,
       display,
       capture: res.capture,
       uncompensated: a.uncompensated,
