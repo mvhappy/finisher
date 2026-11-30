@@ -186,8 +186,11 @@ impl Pool {
         stamp(&*self.shared.clock)
     }
 
-    pub(crate) fn since(&self, stamp: u64) -> Duration {
-        Duration::from_nanos(self.now().saturating_sub(stamp))
+    /// How long before `now` (a [`Pool::now`] read first) a task was last stamped. Read the
+    /// clock before the stamp: a stamp a worker set after that read is newer than `now` and
+    /// counts as no time, never as the clock's later reading minus an older stamp.
+    pub(crate) fn since(now: u64, stamp: u64) -> Duration {
+        Duration::from_nanos(now.saturating_sub(stamp))
     }
 
     /// A worker is free and the descriptor budget has a task's room ([`TASKS_MAX`]).
@@ -404,5 +407,17 @@ pub(crate) fn first_stat(
         if let Ok(r) = rx.recv_timeout(left.min(Duration::from_millis(100))) {
             return Some(r);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pool;
+    use std::time::Duration;
+
+    #[test]
+    fn a_stamp_newer_than_the_clock_reading_is_no_time() {
+        assert_eq!(Pool::since(100, 250), Duration::ZERO);
+        assert_eq!(Pool::since(250, 100), Duration::from_nanos(150));
     }
 }
