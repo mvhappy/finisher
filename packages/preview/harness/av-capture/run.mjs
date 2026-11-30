@@ -1,6 +1,7 @@
 // The glass run's one command (6F Task 24, #810; README.md here):
 //   pnpm --filter @finisher/preview glass [-- --shell chromium|electron|electron-open-codecs]
 //     [--runs N] [--fps 30|60] [--video display|window] [--audio display|window] [--prepare]
+//     [--resumes N] [--suspend]
 // Builds the capture tool and checks Screen Recording access, the session and the display before
 // anything slow; rebuilds fin-node and the wasm unless their stamps name this tree, and the
 // preview always (`--prepare` does only this, ahead of the run); then runs `specs/glass.spec.ts`
@@ -29,6 +30,8 @@ const { values } = parseArgs({
     audio: { type: "string", default: "display" },
     video: { type: "string", default: "display" },
     prepare: { type: "boolean", default: false },
+    resumes: { type: "string", default: "0" },
+    suspend: { type: "boolean", default: false },
   },
 });
 if (process.platform !== "darwin") {
@@ -37,6 +40,7 @@ if (process.platform !== "darwin") {
 }
 if (!["chromium", "electron", "electron-open-codecs"].includes(values.shell)) throw new Error(`--shell ${values.shell}: chromium, electron or electron-open-codecs`);
 if (!/^[1-9]\d*$/.test(values.runs)) throw new Error(`--runs ${values.runs}: a positive count`);
+if (!/^\d+$/.test(values.resumes)) throw new Error(`--resumes ${values.resumes}: a count`);
 if (!["30", "60"].includes(values.fps)) throw new Error(`--fps ${values.fps}: 30 or 60 (the timeline's frame rate)`);
 
 const step = (what, cmd, args, opts = {}) => {
@@ -85,5 +89,5 @@ if (values.prepare) {
   console.log(`glass: prepared; the run is: pnpm --filter @finisher/preview glass -- --shell ${values.shell} --runs ${values.runs} --fps ${values.fps}`);
   process.exit(0);
 }
-const env = { ...process.env, FIN_GLASS: "1", FIN_STRICT_TIMING: "1", FIN_GLASS_TOOL: tool, FIN_GLASS_RUNS: values.runs, FIN_GLASS_FPS: values.fps, FIN_GLASS_AUDIO: values.audio, FIN_GLASS_VIDEO: values.video };
+const env = { ...process.env, FIN_GLASS: "1", FIN_STRICT_TIMING: "1", FIN_GLASS_TOOL: tool, FIN_GLASS_RUNS: values.runs, FIN_GLASS_FPS: values.fps, FIN_GLASS_AUDIO: values.audio, FIN_GLASS_VIDEO: values.video, FIN_GLASS_RESUMES: values.resumes, FIN_GLASS_SUSPEND: values.suspend ? "1" : "0" };
 step(`capturing ${values.runs} runs in ${values.shell} (keep the Mac unlocked, the display awake and the window uncovered)`, "pnpm", ["exec", "playwright", "test", "-c", "harness/playwright.config.ts", "harness/specs/glass.spec.ts", "--project", values.shell], { cwd: pkg, env });

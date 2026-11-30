@@ -97,7 +97,11 @@ with `FIN_HARNESS_SHOW=1`), `--runs N`, `--fps 60` (the flash/beep timeline at 6
 the playing frames never drawn fresh for any reason (a draw in flight, a stale stand-in, the
 provider skipping ahead, a dropped rAF); and `glassRafsBusyFraction`, the player's own count of
 rAFs that wanted a new frame while a draw (held or drawing) was still in flight, which is what
-the draw path, the canvas hold included, costs. `--video window` and `--audio window` (the other
+the draw path, the canvas hold included, costs. `--resumes N` plays the timeline from 0 for
+0.6 s, N times, each after a pause, before the measured runs (#810's stress: one glass check
+after many plays after a pause); `--suspend` also suspends the context at every pause, those
+and the measured runs', so every play resumes it (the path a pause past 30 s or a hidden page
+takes, and what every pause did before #810). `--video window` and `--audio window` (the other
 filters, above). 20 runs take about 5 minutes after the server is up; the whole command takes 6–8
 minutes with the builds done. The capture stops by itself (exit 3) if the session locks or the
 display sleeps, holds a display-sleep assertion while it runs, and records a warning for every
@@ -160,6 +164,15 @@ What the rows are (`../glass.ts`, `../glass-run.ts`):
     so most draws early still reads as early. The canvas's lag is a race on macOS (spec 6
     §30.7): with the player's hold it should be 0. `flashDraws` keeps each draw's `rafMs` and
     `holdUntilMs` too.
+- How S − H moves between runs (#810, spec 6 §30.7: Chromium's output stepped 256 frames later
+  than `getOutputTimestamp` said at a resume, for the rest of the session), recorded, not gated:
+  `glassSoundVsHeardRunRangeMs` (max − min of the per-run S − H medians; its note has last −
+  first) and `glassSoundVsHeardMaxStepMs` (the largest run-to-run change, signed; 5.33 ms is
+  256 frames). Each run's `page.json` record keeps `audio`: the context's `outputLatency` and
+  `baseLatency` at its end and the mean `contextTime × 1000 − performanceTime` over its
+  `getOutputTimestamp` pairs; `glassOutputLatencyMs` (the median, its range and `baseLatency` in
+  the note) and `glassTimestampOffsetMaxStepMs` (that offset's largest run-to-run change: a
+  context kept running holds it, a suspend moves it by the time suspended) read them.
 - A run that stops early (the tool exits, the session locks) still writes `page.json` and, when
   the analysis can run, `result.json`, so the folder can be analysed again; the loop stops at the
   next run once the tool has ended.

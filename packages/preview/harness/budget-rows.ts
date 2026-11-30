@@ -46,6 +46,17 @@ export interface Played {
   startedAt: number;
   stoppedAt: number;
   report: PlayerReport;
+  /**
+   * The context's `outputLatency` and `baseLatency` at the run's end, and the mean `contextTime ×
+   * 1000 − performanceTime` over the run's distinct `getOutputTimestamp` pairs (#810), ms; null
+   * where the browser has no such field or no pair came.
+   */
+  audio: { outputLatencyMs: number | null; baseLatencyMs: number | null; timestampOffsetMs: number | null; pairs: number };
+}
+
+/** How a run ends: `suspend` suspends the context after the pause (the long-pause path, #810). */
+export interface PlayOptions {
+  suspend?: boolean;
 }
 
 const RATE = 48_000;
@@ -157,8 +168,27 @@ const seconds = (r: string): number => {
   return Number(n) / Number(d);
 };
 
+const ms = (x: number | undefined): number | null => (typeof x === "number" && Number.isFinite(x) ? x * 1000 : null);
+
+/** Every new `getOutputTimestamp` pair's `contextTime × 1000 − performanceTime` until `stop`. */
+function samplePairs(ctx: AudioContext | undefined): () => { timestampOffsetMs: number | null; pairs: number } {
+  const offsets: number[] = [];
+  let last: number | undefined;
+  const timer = setInterval(() => {
+    const ts = ctx?.getOutputTimestamp();
+    const c = ts?.contextTime ?? 0;
+    if (!(c > 0) || c === last) return;
+    last = c;
+    offsets.push(c * 1000 - (ts?.performanceTime ?? 0));
+  }, 5);
+  return () => {
+    clearInterval(timer);
+    return { timestampOffsetMs: offsets.length === 0 ? null : offsets.reduce((a, x) => a + x, 0) / offsets.length, pairs: offsets.length };
+  };
+}
+
 /** Plays from 0 for `forSeconds` of timeline, recording every rAF, frame event and beep; then pauses. */
-async function play(forSeconds: number): Promise<Played> {
+async function play(forSeconds: number, o: PlayOptions = {}): Promise<Played> {
   const l = need();
   await attachTap(l);
   await l.player.seek("0");
@@ -172,6 +202,7 @@ async function play(forSeconds: number): Promise<Played> {
     requestAnimationFrame(loop);
   };
   const startedAt = performance.now();
+  const pairs = samplePairs(l.mixer?.ctx);
   l.player.play();
   requestAnimationFrame(loop);
   // Until the audio clock has run `forSeconds` (the scheduler's frames say how far it is).
@@ -184,10 +215,37 @@ async function play(forSeconds: number): Promise<Played> {
   }
   const stoppedAt = performance.now();
   on = false;
+  const sampled = pairs();
   l.player.pause();
+  const ctx = l.mixer?.ctx;
+  const audio = { outputLatencyMs: ms(ctx?.outputLatency), baseLatencyMs: ms(ctx?.baseLatency), ...sampled };
+  if (o.suspend === true) await ctx?.suspend();
   const report = l.player.report();
   const lastTime = l.frames.at(-1)?.time;
-  return { rafs, frames: [...l.frames], beeps: [...l.beeps], tapped: l.tap !== undefined, played: lastTime == null ? 0 : seconds(lastTime), startedAt, stoppedAt, report };
+  return { rafs, frames: [...l.frames], beeps: [...l.beeps], tapped: l.tap !== undefined, played: lastTime == null ? 0 : seconds(lastTime), startedAt, stoppedAt, report, audio };
+}
+
+/**
+ * `n` short plays from 0 (`playMs` each, then a pause and `gapMs`), before the measured runs, so
+ * a glass check runs after many plays after a pause (#810); with `suspend` each pause suspends
+ * the context, so each play resumes it (the path a long pause or a hidden page takes).
+ */
+async function cycle(n: number, o: PlayOptions & { playMs?: number; gapMs?: number } = {}): Promise<{ cycles: number; suspended: number }> {
+  const l = need();
+  await attachTap(l);
+  let suspended = 0;
+  for (let k = 0; k < n; k++) {
+    await l.player.seek("0");
+    l.player.play();
+    await sleep(o.playMs ?? 600);
+    l.player.pause();
+    if (o.suspend === true && l.mixer !== undefined) {
+      await l.mixer.ctx.suspend();
+      suspended++;
+    }
+    await sleep(o.gapMs ?? 200);
+  }
+  return { cycles: n, suspended };
 }
 
 /** Seeks each of `times` in turn: the time from the call to the drawn frame (the seek's own promise), ms. */
@@ -239,5 +297,5 @@ async function close(): Promise<void> {
   l.canvas.remove();
 }
 
-export const budgetRows = { mount: mountPlayer, play, scrub, quantum, close };
+export const budgetRows = { mount: mountPlayer, play, cycle, scrub, quantum, close };
 export type BudgetRows = typeof budgetRows;
