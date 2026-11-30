@@ -88,9 +88,11 @@ async function writer(name: string): Promise<{ client: NdjsonClient; author: str
 /** The agent sessions the per-author tests opened, by project and name (`session`). */
 const sessions = new Map<string, { author: string; root: string; file: MintedFile }>();
 
+/** A new project, once its creation's load pass finished: a later one would re-derive the branches a test makes (#1023). */
 async function project(): Promise<string> {
   const { projectId } = await call<{ projectId: string }>("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" });
   ok(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
+  await settled(projectId, 0);
   return projectId;
 }
 const branches = async (projectId: string) => (await call<{ branches: BranchView[] }>("branch.list", { projectId, all: true })).branches;
@@ -111,12 +113,13 @@ const items = async (projectId: string, state?: string) => (await call<{ reviews
 
 /** Loads the project again (a restart or a close) and answers the items once that load's re-derivation finished. */
 async function reload(projectId: string, how: "restart" | "close"): Promise<WireReviewItem[]> {
-  let before = 0; // a restarted server has run no pass yet
+  let before = 0; // a restarted server has begun no pass yet
   if (how === "restart") {
     await stop();
     await start();
   } else {
-    before = running!.reviews.passes(projectId).done;
+    // Begun, not finished: a pass still running now must not count as this load's.
+    before = running!.reviews.passes(projectId).started;
     ok(await local.call("project.close", { projectId }));
   }
   await branches(projectId);
@@ -124,15 +127,15 @@ async function reload(projectId: string, how: "restart" | "close"): Promise<Wire
 }
 
 /**
- * The items once a load pass (re-derivation, then the archive sweep) begun after `before` passes
- * finished and none is still running: the re-derivation runs in the background (#1023).
+ * The items once more than `before` load passes (re-derivation, then the archive sweep) have begun
+ * and every one has finished: the re-derivation runs in the background (#1023).
  */
 async function settled(projectId: string, before: number): Promise<WireReviewItem[]> {
   const end = Date.now() + 60_000;
   for (;;) {
     const p = running!.reviews.passes(projectId);
-    if (p.done > before && p.started === p.done) return items(projectId);
-    if (Date.now() > end) throw new Error(`no load pass of ${projectId} finished (${JSON.stringify(p)}, ${before} before)`);
+    if (p.started > before && p.started === p.done) return items(projectId);
+    if (Date.now() > end) throw new Error(`no load pass of ${projectId} finished (${JSON.stringify(p)}, ${before} begun before)`);
     await new Promise((r) => setTimeout(r, 10));
   }
 }

@@ -1,15 +1,12 @@
 # fu-1023-rederive-flake
 
-Goal: #1023, reviews-rederive tests wait on the re-derivation's own completion, not a 150 ms quiet period.
+Goal: #1023, reviews-rederive tests wait on the load pass's own completion (`startReviews().passes`), not a 150 ms quiet period.
 
-Status: fix committed; unverified: repro + strict loop + typecheck pending.
+Status: fix verified; ready to merge into sp4c-edit-breadth.
 
 Next step:
-- Repro (git-ignored archive/fu-1023: old and new test with rederive delayed 500 ms via vi.mock): old fails, new passes.
-- `FIN_STRICT_TIMING=1` vitest on apps/finisherd/test/reviews-rederive.test.ts 10x (lane C, other host).
-- `pnpm --filter finisherd typecheck`.
-- Comment cause and fix on #1023 (don't close).
+- Merge into sp4c-edit-breadth; close #1023 citing the merge commit.
 
 Blockers/questions: none.
 
-Last verification: none run (worker1 heavy queue; moved to the Mac).
+Last verification: delayed-rederive repro (before fails 64 vs 66 3/3, after passes 3/3), strict 10/10, loaded 20/20, finisherd typecheck, gates.
