@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# land submit's slow phase: the land client runs it after a green land-presubmit.sh, in the same
+# temp worktree of the branch merged with the target, with its own timeout (LAND_CHECK_TIMEOUT).
+# For a code range it runs the merge queue's own check, land-check.sh, so a red test stops at the
+# submitter instead of costing a queue cycle; a docs-only range (land-runner's rule: land-plan.mjs
+# --class) gets the fast gates alone. A green check writes `Check: land-check green at <merged
+# commit> (branch <commit> on <target>)` to LAND_PRESUBMIT_RESULT (land copies it into the entry's
+# metadata), a docs-only range `Check: not needed: a docs-only range`; with
+# LAND_PRESUBMIT_SKIP_CHECK=1 (an older land's --skip-check) it writes `Check: skipped by
+# <submitter> at <UTC time>` and runs nothing.
+# Inputs, from land: LAND_BASE (the target), LAND_HEAD (the merged commit), LAND_BRANCH,
+# LAND_SOURCE_TREE (the submitting checkout), LAND_SUBMITTER, and the host's presubmit.env
+# (CARGO_BUILD_JOBS, the nice level, any land-check.sh setting, LAND_PRESUBMIT_TARGET_ROOT).
+# Builds: in $LAND_PRESUBMIT_TARGET_ROOT/presubmit-<branch>-<hash> (root ~/.cache/fin-targets), the
+# branch's own: kept while its check is red (the fix's resubmit reuses its dependencies), removed
+# once green; one untouched for 7 days goes. Never the submitter's CARGO_TARGET_DIR: cargo judges
+# freshness by mtime, so the merged tree's build there would pass for the checkout's own (AGENTS.md:
+# one target dir per worktree). The node_modules land linked from the submitting checkout resolve
+# workspace packages to that checkout's copies: they are replaced by a real install (land-check's
+# own pnpm install, hard links from the store). The submodules come from the submitting checkout's
+# clones when it has them in full (--reference). Linux only, as CI's Linux job whose GPU settings it uses.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${LAND_BASE:?set LAND_BASE to the target commit (land submit sets it)}"
+head=${LAND_HEAD:-$(git rev-parse HEAD)}
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+record() { if [ -n "${LAND_PRESUBMIT_RESULT:-}" ]; then printf 'Check: %s\n' "$1" >> "$LAND_PRESUBMIT_RESULT"; fi; }
+# An older land runs this script for --skip-check too (a current one records the skip itself).
+if [ "${LAND_PRESUBMIT_SKIP_CHECK:-0}" = 1 ]; then
+  record "skipped by ${LAND_SUBMITTER:-$(id -un)} at $(now)"
+  echo "land-presubmit-check: --skip-check: land-check not run"
+  exit 0
+fi
+# As land-runner: a plan that fails is code. A docs-only range records that, so the runner, which
+# classifies the branch's own range, does not take it for an unchecked code entry.
+class=$(node scripts/land-plan.mjs --class --base "$LAND_BASE" --head "$head") || class=code
+if [ "$class" = docs ]; then
+  record "not needed: a docs-only range"
+  echo "land-presubmit-check: a docs-only range: no land-check"; exit 0
+fi
+if [ "$(uname -s)" != Linux ]; then
+  echo "land-presubmit-check: land-check runs on Linux only (lavapipe, as CI's Linux job): not run here"; exit 0
+fi
+
+src=${LAND_SOURCE_TREE:-}
+src_git=$( [ -n "$src" ] && git -C "$src" rev-parse --absolute-git-dir 2>/dev/null || true)
+while read -r _ path; do
+  ref=()
+  # git refuses a shallow reference repository (a --depth clone): that one is fetched instead.
+  if [ -n "$src_git" ] && gd=$(git -C "$src/$path" rev-parse --absolute-git-dir 2>/dev/null) && [ "$gd" != "$src_git" ] &&
+      [ "$(git -C "$src/$path" rev-parse --is-shallow-repository 2>/dev/null)" = false ]; then
+    ref=(--reference "$gd")
+  fi
+  # protocol.file.allow: a host may point the submodules at local mirrors (file:// URLs in its git
+  # config), which git refuses for submodules by default. The URLs are the submitter's own config and
+  # this tree, so local transport is allowed here (land-check's own submodule step then finds them done).
+  git -c protocol.file.allow=always submodule update -q --init --recommend-shallow ${ref[@]+"${ref[@]}"} -- "$path"
+done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' || true)
+# The linked node_modules go (only the links): land-check's install makes this tree's own.
+while IFS= read -r f; do
+  d=$(dirname "$f")
+  if [ -L "$d/node_modules" ]; then rm "$d/node_modules"; fi
+done < <(git ls-files -- package.json '*/package.json')
+
+raw=${LAND_BRANCH:-$(git rev-parse --short HEAD)}
+branch=$(printf '%s' "$raw" | tr -c 'A-Za-z0-9._-' '-' | tr -s '.-' | sed -e 's/^[.-]*//' -e 's/[.-]*$//' | cut -c1-48)
+# The hash keeps two names that sanitize alike (a/b, a-b) apart.
+root=${LAND_PRESUBMIT_TARGET_ROOT:-$HOME/.cache/fin-targets}
+target_dir=$root/presubmit-${branch:-branch}-$(printf '%s' "$raw" | git hash-object --stdin | cut -c1-8)
+mkdir -p "$target_dir"; touch "$target_dir"
+find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*' -mtime +7 ! -path "$target_dir" -exec rm -rf {} +
+failures=$(mktemp "${TMPDIR:-/tmp}/land-presubmit-failures.XXXXXX")
+trap 'rm -f "$failures"' EXIT
+echo "land-presubmit-check: land-check.sh on $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$head"), CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-all}, nice $(ps -o nice= -p $$ | tr -d ' '), target dir $target_dir"
+rc=0
+LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_FAILURES_OUT=$failures \
+  bash -e -o pipefail scripts/land-check.sh || rc=$?
+if [ "$rc" = 0 ]; then
+  # The merged commit is local to the submitter's temp tree: name the branch commit and the target too.
+  branch_commit=$(git rev-parse -q --verify "$head^2" >/dev/null && git rev-parse "$head^1" || echo "$head")
+  record "land-check green at $head (branch $branch_commit on $(git rev-parse "$LAND_BASE"))"
+  rm -rf "$target_dir"
+  exit 0
+fi
+# What failed, last (land prints the end of this output).
+# shellcheck disable=SC2016 # node code
+if [ -s "$failures" ]; then
+  node -e 'const f = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+const l = (k, xs) => { if (xs && xs.length) console.log(`  ${k}: ${xs.join(", ")}`); };
+console.log("land-presubmit-check: land-check failed:");
+l("steps", f.steps); l("Rust crates", f.rustCrates); l("vitest files", f.vitestFiles);
+if (f.other) console.log("  and a failure no test names (see the steps above)");' "$failures" || true
+fi
+exit "$rc"
