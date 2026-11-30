@@ -325,21 +325,27 @@ fn a_software_fixture_waits_on_a_slow_encoder() {
         at(EncodePurpose::Proxy).hang_deadline(),
         Duration::from_secs(2)
     );
-    let slow = || {
+    let slow = |ms| {
         FakeEncoderBackend::new("mf-ms", false, &[H264])
-            .behaving(EncodeBehaviour::Slow(2_300))
+            .behaving(EncodeBehaviour::Slow(ms))
             .arc()
     };
     let mut s = open_encoder(
         &at(EncodePurpose::TestFixture),
-        &probe(vec![], vec![slow()]),
+        &probe(vec![], vec![slow(2_300)]),
     )
     .unwrap();
     assert_eq!(run(&mut s, 2).unwrap(), [0, 1]);
     assert!(s.fell_back().is_empty());
     s.close();
 
-    let mut s = open_encoder(&at(EncodePurpose::Proxy), &probe(vec![], vec![slow()])).unwrap();
+    // Far past the deadline, so the session sees the call still running whenever it looks; the
+    // abandoned thread sleeps on, detached, as a hung one does.
+    let mut s = open_encoder(
+        &at(EncodePurpose::Proxy),
+        &probe(vec![], vec![slow(600_000)]),
+    )
+    .unwrap();
     assert_eq!(run(&mut s, 2).unwrap_err().code, "ENCODER_HUNG");
 
     // A hardware candidate: the fixture is watched, and its hang falls back as a proxy's does.

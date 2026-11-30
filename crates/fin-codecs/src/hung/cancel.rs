@@ -23,7 +23,7 @@ pub(crate) fn is_set(cancel: Option<&AtomicBool>) -> bool {
 
 /// Waits up to `deadline` (the base: scaled at each slice, so a promotion applies at once) for
 /// `rx`, in slices that look at `cancel`. A deadline no clock reaches
-/// ([`UNWATCHED`](super::UNWATCHED)) waits for `rx` or `cancel` alone.
+/// ([`UNWATCHED`](super::deadline::UNWATCHED)) waits for `rx` or `cancel` alone.
 pub(crate) fn wait<T>(
     rx: &Receiver<T>,
     deadline: Duration,
