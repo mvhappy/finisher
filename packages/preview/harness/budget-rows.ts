@@ -170,7 +170,7 @@ const seconds = (r: string): number => {
 
 const ms = (x: number | undefined): number | null => (typeof x === "number" && Number.isFinite(x) ? x * 1000 : null);
 
-/** Every new `getOutputTimestamp` pair's `contextTime × 1000 − performanceTime` until `stop`. */
+/** Every new `getOutputTimestamp` pair's `contextTime × 1000 − performanceTime` until `stop`, read every 10 ms. */
 function samplePairs(ctx: AudioContext | undefined): () => { timestampOffsetMs: number | null; pairs: number } {
   const offsets: number[] = [];
   let last: number | undefined;
@@ -180,7 +180,7 @@ function samplePairs(ctx: AudioContext | undefined): () => { timestampOffsetMs: 
     if (!(c > 0) || c === last) return;
     last = c;
     offsets.push(c * 1000 - (ts?.performanceTime ?? 0));
-  }, 5);
+  }, 10);
   return () => {
     clearInterval(timer);
     return { timestampOffsetMs: offsets.length === 0 ? null : offsets.reduce((a, x) => a + x, 0) / offsets.length, pairs: offsets.length };

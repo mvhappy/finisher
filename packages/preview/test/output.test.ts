@@ -27,10 +27,12 @@ function target() {
   };
 }
 
-function parts(o: { resumeGate?: Promise<void>; suspendGate?: Promise<void> } = {}) {
+type Device = { kind: string; deviceId: string; groupId: string };
+
+function parts(o: { resumeGate?: Promise<void>; suspendGate?: Promise<void>; state?: AudioContextState; devices?: Device[] } = {}) {
   const ctx = {
     ...target(),
-    state: "suspended" as AudioContextState,
+    state: o.state ?? ("suspended" as AudioContextState),
     resumes: 0,
     suspends: 0,
     currentTime: 10,
@@ -61,7 +63,9 @@ function parts(o: { resumeGate?: Promise<void>; suspendGate?: Promise<void> } = 
     send: () => undefined,
   };
   const doc = { ...target(), visibilityState: "visible" };
-  const devices = target();
+  /** What `enumerateDevices` lists (none given: the page has no `enumerateDevices`). */
+  const list = { now: o.devices };
+  const devices = { ...target(), ...(o.devices === undefined ? {} : { enumerateDevices: async () => list.now ?? [] }) };
   const timers = new Map<number, { f: () => void; ms: number }>();
   let id = 0;
   const page: AudioPage = {
@@ -94,7 +98,7 @@ function parts(o: { resumeGate?: Promise<void>; suspendGate?: Promise<void> } = 
     play(128);
     return s;
   };
-  return { ctx, posted, plans, audio, play, doc, devices, timers, elapse, gates, started };
+  return { ctx, posted, plans, audio, play, doc, devices, list, timers, elapse, gates, started };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -167,7 +171,8 @@ describe("a pause keeps the context running (#810)", () => {
   });
 
   it("the_context_suspends_after_the_grace_period_and_resumes_and_re_anchors_on_play", async () => {
-    expect(SUSPEND_AFTER_MS).toBe(30_000);
+    // Under Chromium's 30 s of silence before its own switch to a fake sink (`SUSPEND_AFTER_MS`).
+    expect(SUSPEND_AFTER_MS).toBe(25_000);
     const p = parts();
     let reanchors = 0;
     p.audio.onReanchor(() => reanchors++);
@@ -226,6 +231,33 @@ describe("a pause keeps the context running (#810)", () => {
 });
 
 describe("page hide and device changes (#810)", () => {
+  it("hiding_the_page_during_a_starts_resume_does_not_suspend_it", async () => {
+    const gate = deferred<void>();
+    const p = parts({ resumeGate: gate.promise });
+    const s = p.audio.start("{}", 48_000);
+    await tick();
+    p.plans[0]!.reply.resolve([]);
+    await tick();
+    expect(p.ctx.resumes).toBe(1);
+    // Hidden while the resume is under way: the start is committed, so the page plays on.
+    p.doc.visibilityState = "hidden";
+    p.doc.fire("visibilitychange");
+    gate.resolve();
+    for (let i = 0; i < 5 && p.gates().at(-1) !== "run"; i++) await tick();
+    p.play(128);
+    expect(await s).toBeCloseTo(10 - 128 / 48_000, 9);
+    expect(p.ctx.suspends).toBe(0);
+    expect(p.ctx.state).toBe("running");
+  });
+
+  it("a_context_given_running_is_suspended_after_the_grace_period_without_a_stop", async () => {
+    const p = parts({ state: "running" });
+    expect([...p.timers.values()].map((t) => t.ms)).toEqual([SUSPEND_AFTER_MS]);
+    p.elapse(SUSPEND_AFTER_MS);
+    await tick();
+    expect(p.ctx.state).toBe("suspended");
+  });
+
   it("hiding_the_page_while_paused_suspends_at_once", async () => {
     const p = parts();
     await p.started();
@@ -258,15 +290,44 @@ describe("page hide and device changes (#810)", () => {
     expect(p.ctx.state).toBe("suspended");
   });
 
-  it("an_output_device_change_re_anchors_the_clock", () => {
+  it("only_a_change_of_the_output_devices_re_anchors", async () => {
+    const out = (id: string, group = id): Device => ({ kind: "audiooutput", deviceId: id, groupId: group });
+    const p = parts({ devices: [out("default", "g1"), out("a", "g1"), { kind: "audioinput", deviceId: "m", groupId: "g3" }] });
+    let n = 0;
+    p.audio.onReanchor(() => n++);
+    await tick();
+    // A microphone plugged in: the outputs are the same.
+    p.list.now = [...p.list.now!, { kind: "audioinput", deviceId: "m2", groupId: "g4" }];
+    p.devices.fire("devicechange");
+    await tick();
+    expect(n).toBe(0);
+    // Headphones become the default output.
+    p.list.now = [out("default", "g2"), out("a", "g1"), out("b", "g2")];
+    p.devices.fire("devicechange");
+    await tick();
+    expect(n).toBe(1);
+    // Without the permission to list devices the ids are empty: every change re-anchors.
+    p.list.now = [out("")];
+    p.devices.fire("devicechange");
+    await tick();
+    expect(n).toBe(2);
+    p.devices.fire("devicechange");
+    await tick();
+    expect(n).toBe(3);
+  });
+
+  it("an_output_device_change_re_anchors_the_clock", async () => {
+    // No `enumerateDevices`: a device change may be an output's, so it re-anchors.
     const p = parts();
     const seen: string[] = [];
     const off = p.audio.onReanchor(() => seen.push("a"));
     p.devices.fire("devicechange");
     p.ctx.fire("sinkchange");
+    await tick();
     expect(seen).toEqual(["a", "a"]);
     off();
     p.devices.fire("devicechange");
+    await tick();
     expect(seen).toEqual(["a", "a"]);
   });
 

@@ -5,14 +5,14 @@
 `AudioContext.resume()` by not suspending on every pause. Stacked on fu-810-canvas-lag.
 
 ## Status
-- Built: pause holds the worklet and keeps the context running; suspend after 30 s held or on
+- Built: pause holds the worklet and keeps the context running; suspend after 25 s held or on
   page hide; re-anchor after a resume and on an output-device change.
 - Harness: per-run latencies and timestamp offset in page.json; S − H step rows; `--resumes N`
   and `--suspend` on the glass run.
 
 ## Next step
-- On the Mac: one Chromium glass capture at 30 fps on this head (`--resumes 60` too), and the
-  `pmset -g assertions` check during and after the grace period; record both in spec 6 §30.7.
+- On the Mac: Chromium glass at 30 fps on this head (plain, `--resumes 60`, and `--runs 4
+  --pause-ms 26000`), and the `pmset -g assertions` check; record them in spec 6 §30.7.
 
 ## Blockers/questions
 - None.

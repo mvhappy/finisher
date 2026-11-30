@@ -100,8 +100,11 @@ rAFs that wanted a new frame while a draw (held or drawing) was still in flight,
 the draw path, the canvas hold included, costs. `--resumes N` plays the timeline from 0 for
 0.6 s, N times, each after a pause, before the measured runs (#810's stress: one glass check
 after many plays after a pause); `--suspend` also suspends the context at every pause, those
-and the measured runs', so every play resumes it (the path a pause past 30 s or a hidden page
-takes, and what every pause did before #810). `--video window` and `--audio window` (the other
+and the measured runs', so every play resumes it (the path a pause past 25 s or a hidden page
+takes, and what every pause did before #810). `--pause-ms MS` is the pause between measured
+runs (default 1000): past 25 000 the player itself suspends the context and resumes it at the
+next run, and near 30 000 Chromium would have moved a running silent context to a fake sink
+(spec 6 §30.7), so a few runs at 26 000 or 35 000 measure the long-pause path. `--video window` and `--audio window` (the other
 filters, above). 20 runs take about 5 minutes after the server is up; the whole command takes 6–8
 minutes with the builds done. The capture stops by itself (exit 3) if the session locks or the
 display sleeps, holds a display-sleep assertion while it runs, and records a warning for every
