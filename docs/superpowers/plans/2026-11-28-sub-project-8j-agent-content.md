@@ -194,6 +194,7 @@
 - `pluginHolds_strict_decode` (an unknown permission is refused).
 - `layer_order_tie_break_default_last`.
 
+- *Decided (lane P5, 2026-11-30):* an agent never turns on a library stage of a non-bundled plugin holding `net` or `secrets`, ticked or not (a stage is standing automation, not one call); stages a person enabled are unaffected. *Decided (judge, 2026-11-30):* nor does it edit a library running one, and each stage runs only while its enabler reaches the library (spec §6.3 M5).
 - [ ] Tests → FAIL; implement Decision 6 for `agent` principals; → PASS. Mutation-check the per-plugin naming (name `analysis.run` without the plugin and `remembered_analysis_run_allow_does_not_lift_egress_for_other_plugin` must fail). **Commit** `feat(agent): a default rule layer for every agent, with default.plugin-egress`.
 
 ### Task 4b: Command rules bind `mcp` principals (§14.0 design addition 5) — tier: opus — A
