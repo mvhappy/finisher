@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use fin_core::CoreError;
 use fin_fetch::{Http, Origins, Target, download_with_retry};
+use fin_plugin_api::provenance::ModelOrigins;
 use serde::Serialize;
 
 use super::store::{FileIdentity, ModelSpec, Store};
@@ -137,10 +138,12 @@ const CDN_HOSTS: [(&str, &[&str]); 2] = [
 /// a registry or dev manifest's, any origin the rest of the policy admits; any other source
 /// (refused by [`ModelSpec::check`]), none.
 pub fn origins_for(spec: &ModelSpec) -> Origins {
-    match spec.source.as_str() {
-        "bundled" => {}
-        "registry" | "dev" => return Origins::Any,
-        _ => return Origins::Listed(Vec::new()),
+    match fin_plugin_api::provenance::parse(&spec.source)
+        .map(fin_plugin_api::provenance::model_origins)
+    {
+        Some(ModelOrigins::Listed) => {}
+        Some(ModelOrigins::Any) => return Origins::Any,
+        None => return Origins::Listed(Vec::new()),
     }
     let mut hosts: Vec<String> = Vec::new();
     for f in &spec.files {

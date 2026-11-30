@@ -7,7 +7,7 @@ pub mod validate;
 
 use std::path::Path;
 
-use fin_plugin_api::{Manifest, SourceClass, ValidateCtx, host_api};
+use fin_plugin_api::{Manifest, ValidateCtx, host_api};
 use fin_registry::package::DirFiles;
 use serde_json::json;
 
@@ -24,7 +24,7 @@ pub fn load_valid(dir: &Path) -> Result<(Manifest, Vec<u8>), CliError> {
         host_api: host_api(),
         features: fin_plugin_api::host_features(),
         platform: None,
-        source: SourceClass::Registry,
+        source: fin_plugin_api::provenance::publishable(),
         node: None,
         content_checks: &checks::HostChecks,
     };

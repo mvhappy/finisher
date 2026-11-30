@@ -74,6 +74,11 @@ export interface Drawn {
   /** The canvas does not show this request's frame. */
   readonly stale: boolean;
   readonly skipped: readonly Skipped[];
+  /**
+   * The render worker's own time for the draw, ms: from taking the request to just before it
+   * posts the reply, so not the reply's way back (the canvas hold's send-ahead, `draw-hold.ts`).
+   */
+  readonly workMs?: number;
 }
 
 export interface Adapter {

@@ -14,11 +14,13 @@ import type {} from "../harness.ts";
 import { flashBeepProject, record } from "../budgets.ts";
 import { isFlashFrame, rationalSeconds } from "../flash-beep.ts";
 import { clockMapping } from "../glass.ts";
-import { analyseRunDir, buildTool, check, type Check, checkClock, type PageRecord, runFolder, startCapture } from "../glass-run.ts";
+import { analyseRunDir, buildTool, check, type Check, checkClock, framesSkipped, type PageRecord, runFolder, startCapture } from "../glass-run.ts";
 import { expect, test } from "../fixtures.ts";
 
 const GLASS = process.env.FIN_GLASS === "1";
 const RUNS = Number(process.env.FIN_GLASS_RUNS ?? "20");
+/** The flash/beep timeline's frame rate: 60 shows whether a playing draw ever costs the next rAF its frame. */
+const FPS = process.env.FIN_GLASS_FPS ?? "30";
 const AUDIO = process.env.FIN_GLASS_AUDIO ?? "display";
 const VIDEO = process.env.FIN_GLASS_VIDEO ?? "display";
 /** The player's canvas (CSS px, at the page's top-left) and the marker beside it. */
@@ -44,7 +46,7 @@ test.describe("A/V on the glass", () => {
     mkdirSync(out, { recursive: true });
     console.log(`glass run: raw data in ${out}`);
 
-    const p = await flashBeepProject(harness);
+    const p = await flashBeepProject(harness, { fps: FPS });
     const page = opened.page;
     const title = `fin-glass-${process.pid}-${Date.now()}`;
     await page.exposeFunction("__finTicket", () => harness.ticket());
@@ -134,12 +136,13 @@ test.describe("A/V on the glass", () => {
         };
       }, MARK);
 
+      let busyBefore = 0;
       for (let k = 0; k < RUNS; k++) {
         const ended = cap.ended();
         if (ended !== undefined) throw new Error(`the capture tool ended before run ${k + 1} of ${RUNS} (${ended}); raw data so far in ${out}`);
         const r = await page.evaluate((s) => window.__harness.budgets.play(s), seconds);
         const s = r.report.scheduler;
-        if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured };
+        if (s !== undefined) display = { os: s.display.os, browser: s.display.browser, offsetMs: s.display.offsetMs, measured: s.display.measured, canvasLagRefreshes: s.display.canvasLagRefreshes };
         runs.push({
           fromPerfMs: r.startedAt,
           toPerfMs: r.stoppedAt,
@@ -148,11 +151,19 @@ test.describe("A/V on the glass", () => {
           probes: s?.probes ?? 0,
           lateFrames: s?.lateFrames ?? 0,
           inPageBeeps: r.beeps.length,
+          // Each beep's heard time, so the capture's sound is set against the page's (`glassSoundVsHeardMs`).
+          beeps: r.beeps.map((b) => ({ frame: b.frame, perfMs: b.perfMs })),
           frames: r.report.frames,
+          // rAFs that wanted a new frame while a draw (held or drawing) was in flight, this run's
+          // (`report.frames.busy` counts from the mount), and every rAF of the run.
+          busy: { rafs: r.rafs.length, busy: r.report.frames.busy - busyBefore },
+          // The playing frames never drawn fresh between the first and the last (drops).
+          skipped: framesSkipped(r.frames.filter((f) => f.stale !== true && f.due !== undefined).map((f) => f.frame)),
           // The draws around each flash (the frame before, its frames, the frame after) and every
           // stale one (whose `frame` is the stand-in kept up): a slip on the glass is set against these.
-          flashDraws: r.frames.filter((f) => f.stale === true || isFlashFrame(p.tl, f.frame) || isFlashFrame(p.tl, f.frame - 1) || isFlashFrame(p.tl, f.frame + 1)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null })),
+          flashDraws: r.frames.filter((f) => f.stale === true || isFlashFrame(p.tl, f.frame) || isFlashFrame(p.tl, f.frame - 1) || isFlashFrame(p.tl, f.frame + 1)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null, rafMs: f.raf ?? null, holdUntilMs: f.holdUntil ?? null })),
         });
+        busyBefore = r.report.frames.busy;
         await page.waitForTimeout(1000);
       }
       marks = await page.evaluate(() => (window as unknown as { __glassStop: () => PageRecord["marks"] }).__glassStop());
@@ -172,7 +183,7 @@ test.describe("A/V on the glass", () => {
         marks: marks ?? [],
         canvasRegion: "canvas",
         markerRegion: "marker",
-        timeline: { firstMs: ev[0]!.seconds * 1000, periodMs: (ev[1]!.seconds - ev[0]!.seconds) * 1000 },
+        timeline: { firstMs: ev[0]!.seconds * 1000, periodMs: (ev[1]!.seconds - ev[0]!.seconds) * 1000, eventFrames: ev.map((e) => e.frame), fps: p.tl.fps },
       };
       writeFileSync(join(out, "page.json"), JSON.stringify(rec, null, 2));
     }

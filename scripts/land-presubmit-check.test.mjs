@@ -29,6 +29,7 @@ function setup() {
     "scripts/land-presubmit-check.sh": here("land-presubmit-check.sh"),
     "scripts/land-plan.mjs": PLAN,
     "scripts/land-check.sh": CHECK,
+    "scripts/land-submodules.sh": here("land-submodules.sh"),
     "package.json": "{}",
   });
   const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" });
@@ -168,4 +169,26 @@ test("a shallow clone of the submodule is not used as a reference", { skip: SKIP
 // transport for submodules by default, and the presubmit must not (it is the submitter's own config).
 test("a submodule at a file:// URL is fetched without the caller allowing file transport", { skip: SKIP }, () => {
   withSubmodule(false, { allowInRun: false });
+});
+
+// update --init can leave a submodule at its pin with its files staged as deleted, which it then
+// reports as done: the presubmit resets it before land-check (scripts/land-submodules.test.mjs has the rest).
+test("a submodule left with its files staged as deleted is reset before land-check", { skip: SKIP }, () => {
+  const s = setup();
+  const allow = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always" };
+  const g = (cwd, ...a) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd, encoding: "utf8", env: { ...baseEnv, ...allow } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const up = fixtureRoot({ "a.txt": "1" });
+  g(up, "init", "-q"); g(up, "add", "-A"); g(up, "commit", "-q", "-m", "one");
+  g(s.root, "submodule", "add", "-q", `file://${up}`, "sub"); g(s.root, "commit", "-q", "-m", "sub");
+  g(join(s.root, "sub"), "rm", "-r", "-q", "--cached", ".");
+  const head = g(s.root, "rev-parse", "HEAD");
+  const r = run(s, { LAND_BASE: head, LAND_HEAD: head });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^land-submodules: sub: repaired: reset to the pin /m);
+  assert.equal(g(join(s.root, "sub"), "status", "--porcelain"), "");
+  assert.ok(existsSync(s.log), "land-check ran after the repair");
 });

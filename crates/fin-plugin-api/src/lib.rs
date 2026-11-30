@@ -27,6 +27,7 @@ pub mod manifest;
 pub mod model_info;
 pub mod permission;
 pub mod protocol;
+pub mod provenance;
 pub mod risk;
 pub mod schema;
 pub mod stage_abi;
