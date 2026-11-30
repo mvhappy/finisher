@@ -26,3 +26,9 @@ export function ingestResume(dir, sessionId, bytes, offset) {
 export function ingestDiscard(dir, sessionId) {
   return call(native.ingestDiscard(dir, sessionId));
 }
+
+/** Test builds only: while closed, a push's task waits before it touches its chunk; see `ingest.d.ts`. */
+export function ingestPushGateForTest(closed) {
+  if (!native.ingestPushGateForTest) throw new Error("fin-node was built without the test-hooks feature");
+  native.ingestPushGateForTest(closed);
+}

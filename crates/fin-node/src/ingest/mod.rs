@@ -3,6 +3,7 @@
 //! [`IngestChunk`] at a time per session), `ingestResume` and `ingestDiscard`. Every call runs on
 //! the libuv pool; the sessions open in this process are one table, keyed by session id.
 
+mod cleanup;
 mod staging;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,17 +15,24 @@ use napi::{Env, Result, Task};
 use napi_derive::napi;
 use serde_json::json;
 
+use self::cleanup::Cleanup;
 use self::staging::{Chunk, MAX_PIECE, Sessions, piece_too_large};
 use super::{guarded, reject};
 
 static SESSIONS: LazyLock<Sessions> = LazyLock::new(Sessions::default);
+/// Unended chunks the JS side dropped, cut back on one worker, never on the JS thread.
+static DROPPED: Cleanup<Chunk> = Cleanup::new("ingest-cleanup");
 
 type Call<T> = Box<dyn FnOnce() -> std::result::Result<T, CoreError> + Send>;
 
 fn run<T>(call: Option<Call<T>>) -> Result<T> {
     guarded(
         || match call {
-            Some(call) => call().map_err(reject),
+            Some(call) => {
+                // On the pool: a chunk parked when no cleanup worker could start is cut back here.
+                DROPPED.here();
+                call().map_err(reject)
+            }
             None => Err(reject(CoreError::new("INTERNAL", "the call already ran"))),
         },
         || {},
@@ -131,7 +139,8 @@ pub fn ingest_discard(dir: String, session_id: String) -> AsyncTask<IngestUnitTa
 /// One chunk being written ([`ingest_write`]). One call on it at a time, reserved on the JS
 /// thread before anything is copied, so unawaited pushes never pile up copies (a second call is
 /// `INGEST_BUSY`); a piece is at most 1 MiB (`INVALID_REQUEST {reason: pieceTooLarge}`, refused
-/// uncopied, ending the chunk). An unended chunk the JS side drops is cut back off the JS thread.
+/// uncopied, ending the chunk). An unended chunk the JS side drops is cut back off the JS thread
+/// ([`cleanup`]).
 #[napi]
 pub struct IngestChunk {
     session: String,
@@ -194,6 +203,8 @@ impl IngestChunk {
         };
         unit_task(move || {
             let reserved = reserved?;
+            #[cfg(feature = "test-hooks")]
+            gate::wait();
             let mut chunk = reserved.chunk()?;
             let chunk = chunk.as_mut().ok_or_else(ended)?;
             if too_large {
@@ -229,17 +240,41 @@ impl IngestChunk {
 
 impl Drop for IngestChunk {
     fn drop(&mut self) {
-        // The JS object was collected (a finalizer, on the JS thread): an unended chunk is cut
-        // back on a thread of its own. A call in flight holds the chunk; its task drops it.
+        // The JS object was collected (a finalizer, on the JS thread): an unended chunk goes to
+        // the cleanup worker, cut back there. A call in flight holds the chunk; its task drops it.
         let Ok(mut held) = self.held.chunk.try_lock() else {
             return;
         };
         if let Some(chunk) = held.take() {
-            let spawned = std::thread::Builder::new()
-                .name("ingest-chunk-drop".into())
-                .spawn(move || drop(chunk));
-            // No thread to be had: the cut back happens here rather than not at all.
-            drop(spawned);
+            DROPPED.later(chunk);
         }
     }
+}
+
+/// Test hooks only: while closed, a push's task waits (at most 10 s) with its reservation held,
+/// before it touches the chunk, so a test's second call meets it deterministically.
+#[cfg(feature = "test-hooks")]
+mod gate {
+    use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
+
+    static CLOSED: Mutex<bool> = Mutex::new(false);
+    static CHANGED: Condvar = Condvar::new();
+
+    pub(super) fn set(closed: bool) {
+        *CLOSED.lock().unwrap_or_else(|p| p.into_inner()) = closed;
+        CHANGED.notify_all();
+    }
+
+    pub(super) fn wait() {
+        let closed = CLOSED.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = CHANGED.wait_timeout_while(closed, Duration::from_secs(10), |closed| *closed);
+    }
+}
+
+/// Closes or opens the push gate ([`gate`]). Test hooks only.
+#[cfg(feature = "test-hooks")]
+#[napi(catch_unwind)]
+pub fn ingest_push_gate_for_test(closed: bool) {
+    gate::set(closed);
 }

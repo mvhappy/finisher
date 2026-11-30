@@ -592,15 +592,25 @@ fn linked_staging_root_refused() {
     fs::create_dir(&real).unwrap();
     std::os::unix::fs::symlink(&real, tmp.path().join("ingest")).unwrap();
     let s = Sessions::default();
-    let e = s.open(&tmp.path().join("ingest"), "s1", 10).unwrap_err();
-    assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
-    assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
-    assert_eq!(
-        s.resume(&tmp.path().join("ingest"), "s1", 10, 0)
-            .unwrap_err()
-            .code,
-        "SERVER_DATA_UNSAFE"
-    );
+    // A trailing `/` (or `/.`) would have the kernel follow the link before `O_NOFOLLOW` applies.
+    for name in ["ingest", "ingest/", "ingest//", "ingest/.", "real/."] {
+        let dir = tmp.path().join(name);
+        let e = s.open(&dir, "s1", 10).unwrap_err();
+        assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{name}: {e:?}");
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 0, "{name}");
+        assert_eq!(
+            s.resume(&dir, "s1", 10, 0).unwrap_err().code,
+            "SERVER_DATA_UNSAFE",
+            "{name}"
+        );
+        assert_eq!(
+            s.discard(&dir, "s1").unwrap_err().code,
+            "SERVER_DATA_UNSAFE"
+        );
+    }
+    // A real folder named with a trailing `/` is that folder.
+    s.open(&tmp.path().join("real/"), "s1", 10).unwrap();
+    assert!(real.join("s1").join("data").is_file());
 }
 
 /// Items 3 and 6: a staging file with a second link is refused.
@@ -678,6 +688,29 @@ fn rollback_failure_is_reported() {
     assert_eq!(s.resume(tmp.path(), "s1", 3000, 2000).unwrap(), 2000);
     assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 2000);
     assert_eq!(s.digest("s1").unwrap().offset, 2000);
+}
+
+/// Re-review item 5: a live session left dirty by a failed cut back resumes only up to what it
+/// committed; the bytes past it were never verified.
+#[test]
+fn dirty_session_resumes_no_further_than_committed() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    s.fail_writes_after_for_test("s1", 1500);
+    s.fail_truncate_for_test("s1");
+    let mut w = s
+        .write("s1", 1000, 1000, &hash_of(&bytes[1000..2000]))
+        .unwrap();
+    w.push(&bytes[1000..2000]).unwrap_err();
+    drop(w);
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1500);
+    let e = s.resume(tmp.path(), "s1", 3000, 1500).unwrap_err();
+    assert_eq!(e.code, "INGEST_OFFSET", "{e:?}");
+    assert_eq!(e.details["expected"], 1000);
+    assert_eq!(s.digest("s1").unwrap_err().details["reason"], "dirty");
+    assert_eq!(s.resume(tmp.path(), "s1", 3000, 1000).unwrap(), 1000);
+    assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
+    assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes[..1000]));
 }
 
 /// Item 8: a piece is at most 1 MiB.

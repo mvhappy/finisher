@@ -27,7 +27,7 @@ export interface IngestChunk {
   /**
    * Ends the chunk without committing it: the file is cut back to the committed offset. Rejects
    * `IO_ERROR {op: truncate}` when that fails (the session is then dirty). A chunk the JS side
-   * drops unended is cut back off the JS thread.
+   * drops unended is cut back off the JS thread, on one cleanup worker.
    */
   abort(): Promise<void>;
 }
@@ -35,7 +35,8 @@ export interface IngestChunk {
 /**
  * Creates `<dir>/<sessionId>/data` for an upload of `bytes` (1 to 2^53) bytes: the folder
  * exclusively and the file exclusively in it, neither through a link, owner-only (0700 and 0600;
- * a protected owner-only DACL on Windows), whatever the umask; `dir` itself must not be a link.
+ * a protected owner-only DACL on Windows), whatever the umask; `dir` itself must not be a link
+ * (trailing separators are dropped first; a `dir` ending in `.` or `..` is refused).
  * `sessionId` is 1 to 64 of `[a-z0-9_-]` (the server's canonical ids). Rejects `INVALID_REQUEST`
  * (`{reason: otherStagingRoot}`: the id is open here under another `dir`), `ALREADY_EXISTS
  * {path}` (a session folder already there, or the id open here and idle), `INGEST_BUSY` (a call
@@ -57,7 +58,9 @@ export declare function ingestWrite(sessionId: string, offset: number, len: numb
 /**
  * Reopens the staging file of `sessionId` (checked as `ingestOpen` makes it) at the committed
  * `offset`: the whole-file hash is rebuilt from `[0, offset)`, read before anything staged past
- * it is cut; resolves to `offset`. A session open here must be under the same `dir`. Rejects `INGEST_OFFSET {expected}` (less is staged; nothing changed),
+ * it is cut; resolves to `offset`. A session open here must be under the same `dir`, and resumes
+ * no further than it committed (bytes a failed cut back left are never adopted). Rejects
+ * `INGEST_OFFSET {expected}` (less is staged or committed; nothing changed),
  * `INGEST_NOT_FOUND {session}` (nothing staged), `INGEST_BUSY`, `SERVER_DATA_UNSAFE`,
  * `INVALID_REQUEST` (`offset` past `bytes`), `IO_ERROR`.
  */
@@ -73,3 +76,9 @@ export declare function ingestResume(dir: string, sessionId: string, bytes: numb
  * open mode or DACL: nothing is deleted), `IO_ERROR`.
  */
 export declare function ingestDiscard(dir: string, sessionId: string): Promise<void>;
+
+/**
+ * @internal Test builds only: while `closed`, each push's task waits on the pool (at most 10 s)
+ * with its reservation held, before it touches its chunk.
+ */
+export declare function ingestPushGateForTest(closed: boolean): void;

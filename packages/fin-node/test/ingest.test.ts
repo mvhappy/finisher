@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
-import { blake3Hex, ingestDiscard, ingestOpen, ingestResume, ingestWrite } from "../index.js";
+import { blake3Hex, ingestDiscard, ingestOpen, ingestPushGateForTest, ingestResume, ingestWrite } from "../index.js";
 
 let dir: string;
 let n = 0;
@@ -79,9 +79,16 @@ test("a push is reserved before its copy and a piece is at most 1 MiB", async ()
   const bytes = media(3 << 20);
   await ingestOpen(dir, id, bytes.length);
   const w = await ingestWrite(id, 0, 2 << 20, hashOf(bytes.subarray(0, 2 << 20)));
-  // Two pushes not awaited: the second is refused at once, uncopied.
-  const first = w.push(bytes.subarray(0, 1 << 20));
-  await expect(w.push(bytes.subarray(1 << 20, 2 << 20))).rejects.toMatchObject({ code: "INGEST_BUSY" });
+  // Two pushes not awaited: the second is refused at once, uncopied. The gate holds the first
+  // push's task on the pool, its reservation taken, so the second always meets it.
+  ingestPushGateForTest(true);
+  let first: Promise<void>;
+  try {
+    first = w.push(bytes.subarray(0, 1 << 20));
+    await expect(w.push(bytes.subarray(1 << 20, 2 << 20))).rejects.toMatchObject({ code: "INGEST_BUSY" });
+  } finally {
+    ingestPushGateForTest(false);
+  }
   await first;
   await w.push(bytes.subarray(1 << 20, 2 << 20));
   expect(await w.end()).toBe(2 << 20);

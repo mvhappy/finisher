@@ -117,6 +117,8 @@ pub use create_beneath::{
 };
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
+#[cfg(feature = "test-hooks")]
+pub use ingest::ingest_push_gate_for_test;
 pub use ingest::{
     IngestChunk, IngestChunkTask, IngestOffsetTask, IngestUnitTask, ingest_discard, ingest_open,
     ingest_resume, ingest_write,

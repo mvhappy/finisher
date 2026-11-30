@@ -18,6 +18,20 @@ use super::err::OpenErr;
 pub(super) static FAIL_DATA_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Test hook: runs once in a create whose umask left the folder unopenable, after the folder was
+/// checked and before its mode is set.
+#[cfg(test)]
+pub(super) static BEFORE_CHMOD_FOR_TEST: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn before_chmod() {
+    let hook = BEFORE_CHMOD_FOR_TEST.lock().unwrap().take();
+    if let Some(f) = hook {
+        f();
+    }
+}
+
 const DIR: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW;
 
 fn c(name: &OsStr) -> io::Result<CString> {
@@ -129,9 +143,19 @@ fn folder_at(dir: &File, name: &str) -> Result<File, OpenErr> {
     }
 }
 
-/// The staging root `dir`, a folder opened without following a link at it.
+/// The staging root `dir`, a folder opened without following a link at it. Trailing `/`s are
+/// dropped first (with one the kernel resolves a link before `O_NOFOLLOW` applies), and a name
+/// ending in `.` or `..` is refused, as that would follow one too.
 pub(super) fn open_root(dir: &Path) -> Result<File, OpenErr> {
-    let path = c(dir.as_os_str()).map_err(|e| OpenErr::Io("open", e))?;
+    let mut name = dir.as_os_str().as_bytes();
+    while name.len() > 1 && name.ends_with(b"/") {
+        name = &name[..name.len() - 1];
+    }
+    let last = name.rsplit(|&b| b == b'/').next().unwrap_or_default();
+    if last == b"." || last == b".." {
+        return Err(OpenErr::Unsafe(vec!["notCanonical".into()]));
+    }
+    let path = c(OsStr::from_bytes(name)).map_err(|e| OpenErr::Io("open", e))?;
     // SAFETY: `path` is a NUL-terminated string that outlives the call.
     match fd(unsafe { libc::open(path.as_ptr(), DIR | libc::O_CLOEXEC) }) {
         Ok(f) => Ok(f),
@@ -144,40 +168,80 @@ pub(super) fn open_root(dir: &Path) -> Result<File, OpenErr> {
 }
 
 /// Opens the folder `session` just made in `root` and gives it mode 0700 on the handle. A umask
-/// that took the owner's own bits leaves it unopenable: then it is made 0700 by name, after
-/// `fstatat` showed a folder of this user there, and the handle opened after must be that folder.
+/// that took the owner's own bits leaves it unopenable for reading: then [`unopenable_folder`].
 fn made_folder(root: &File, session: &str) -> Result<File, OpenErr> {
     let folder = match open_at(root, session, DIR, 0) {
-        Err(e) if e.raw_os_error() == Some(libc::EACCES) => {
-            let before = stat_at(root, session).map_err(|e| OpenErr::Io("inspect", e))?;
-            // SAFETY: geteuid has no preconditions and cannot fail.
-            if before.st_mode & libc::S_IFMT != libc::S_IFDIR
-                || before.st_uid != unsafe { libc::geteuid() }
-            {
-                return Err(unsafe_at(root, session, true));
-            }
-            let name = c(OsStr::new(session)).map_err(|e| OpenErr::Io("create", e))?;
-            // SAFETY: `root` is open and `name` NUL-terminated.
-            if unsafe { libc::fchmodat(root.as_raw_fd(), name.as_ptr(), 0o700, 0) } != 0 {
-                return Err(OpenErr::Io("create", io::Error::last_os_error()));
-            }
-            let f = open_at(root, session, DIR, 0).map_err(|_| unsafe_at(root, session, true))?;
-            let m = f.metadata().map_err(|e| OpenErr::Io("inspect", e))?;
-            // `dev_t` and `ino_t` are not `u64` everywhere.
-            #[allow(clippy::unnecessary_cast)]
-            let was = (before.st_dev as u64, before.st_ino as u64);
-            if (m.dev(), m.ino()) != was {
-                return Err(OpenErr::Unsafe(vec!["changed".into()]));
-            }
-            f
-        }
-        Err(_) => return Err(unsafe_at(root, session, true)),
         Ok(f) => f,
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) => unopenable_folder(root, session)?,
+        Err(_) => return Err(unsafe_at(root, session, true)),
     };
     folder
         .set_permissions(std::fs::Permissions::from_mode(0o700))
         .map_err(|e| OpenErr::Io("create", e))?;
     checked(folder, true)
+}
+
+/// A folder of this user's (`m`) and its identity, else what is wrong with it.
+fn own_folder(m: &std::fs::Metadata) -> Result<(u64, u64), OpenErr> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } {
+        return Err(OpenErr::Unsafe(vec!["changed".into()]));
+    }
+    Ok((m.dev(), m.ino()))
+}
+
+/// Linux: the folder is pinned by an `O_PATH` handle (no read right needed, a link at the name
+/// refused), checked, made 0700 through that handle (`/proc/self/fd`), and reopened readable
+/// through it too, so a name swapped meanwhile is never touched.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn unopenable_folder(root: &File, session: &str) -> Result<File, OpenErr> {
+    let pinned = open_at(root, session, libc::O_PATH | DIR, 0)
+        .map_err(|_| unsafe_at(root, session, true))?;
+    let was = own_folder(&pinned.metadata().map_err(|e| OpenErr::Io("inspect", e))?)?;
+    #[cfg(test)]
+    before_chmod();
+    let at = c(OsStr::new(&format!("/proc/self/fd/{}", pinned.as_raw_fd())))
+        .map_err(|e| OpenErr::Io("create", e))?;
+    // SAFETY: `at` is NUL-terminated; it names the pinned handle's own folder.
+    if unsafe { libc::chmod(at.as_ptr(), 0o700) } != 0 {
+        return Err(OpenErr::Io("create", io::Error::last_os_error()));
+    }
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+    // SAFETY: as above.
+    let f = fd(unsafe { libc::open(at.as_ptr(), flags) }).map_err(|e| OpenErr::Io("open", e))?;
+    if own_folder(&f.metadata().map_err(|e| OpenErr::Io("inspect", e))?)? != was {
+        return Err(OpenErr::Unsafe(vec!["changed".into()]));
+    }
+    Ok(f)
+}
+
+/// Elsewhere (no `O_PATH`): made 0700 by name with `AT_SYMLINK_NOFOLLOW`, after `fstatat` showed
+/// a folder of this user there, so a link swapped in is never followed (at worst the link itself
+/// changes mode); the handle opened after (`O_NOFOLLOW`) must be that same folder.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn unopenable_folder(root: &File, session: &str) -> Result<File, OpenErr> {
+    let before = stat_at(root, session).map_err(|e| OpenErr::Io("inspect", e))?;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if before.st_mode & libc::S_IFMT != libc::S_IFDIR || before.st_uid != unsafe { libc::geteuid() }
+    {
+        return Err(unsafe_at(root, session, true));
+    }
+    #[cfg(test)]
+    before_chmod();
+    let name = c(OsStr::new(session)).map_err(|e| OpenErr::Io("create", e))?;
+    let nofollow = libc::AT_SYMLINK_NOFOLLOW;
+    // SAFETY: `root` is open and `name` NUL-terminated.
+    if unsafe { libc::fchmodat(root.as_raw_fd(), name.as_ptr(), 0o700, nofollow) } != 0 {
+        return Err(OpenErr::Io("create", io::Error::last_os_error()));
+    }
+    let f = open_at(root, session, DIR, 0).map_err(|_| unsafe_at(root, session, true))?;
+    // `dev_t` and `ino_t` are not `u64` everywhere.
+    #[allow(clippy::unnecessary_cast)]
+    let was = (before.st_dev as u64, before.st_ino as u64);
+    if own_folder(&f.metadata().map_err(|e| OpenErr::Io("inspect", e))?)? != was {
+        return Err(OpenErr::Unsafe(vec!["changed".into()]));
+    }
+    Ok(f)
 }
 
 /// Makes `<root>/<session>/data` (module docs of `staging.rs`); a session folder whose `data`

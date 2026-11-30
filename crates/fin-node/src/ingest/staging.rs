@@ -271,8 +271,9 @@ impl Sessions {
 
     /// Reopens the staging file of `session` (after a restart, or open here and idle) at the
     /// committed `offset`: the hasher is rebuilt from `[0, offset)` and only then is anything past
-    /// it cut. `INGEST_OFFSET {expected}` when less than `offset` is staged, `INGEST_NOT_FOUND`
-    /// when nothing is; a refusal or failure before the cut changes nothing.
+    /// it cut. `INGEST_OFFSET {expected}` when less than `offset` is staged (for a session open
+    /// here, committed: a dirty one's tail is not), `INGEST_NOT_FOUND` when nothing is; a refusal
+    /// or failure before the cut changes nothing.
     pub fn resume(&self, dir: &Path, session: &str, bytes: u64, offset: u64) -> Result<u64, Error> {
         check_id(session)?;
         check_bytes(bytes)?;
@@ -295,6 +296,12 @@ impl Sessions {
                 _ => None,
             }
         };
+        // A session open here knows what it committed; past it (bytes a failed cut back left)
+        // nothing was verified.
+        if let Some(committed) = held.as_ref().map(|st| st.committed).filter(|&c| offset > c) {
+            settle(&self.map, session, held);
+            return Err(offset_error(committed));
+        }
         let file = match &held {
             Some(_) => None,
             None => match os::reopen(&root, session) {
@@ -447,4 +454,12 @@ impl Sessions {
 #[allow(dead_code)]
 pub fn fail_next_data_create_for_test() {
     os::FAIL_DATA_FOR_TEST.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// `f` runs once in the next create whose umask left its folder unopenable, between the folder's
+/// check and its chmod (process-wide: `ingest_staging_serial`).
+#[cfg(all(test, unix))]
+#[allow(dead_code)]
+pub fn before_folder_chmod_for_test(f: impl FnOnce() + Send + 'static) {
+    *os::BEFORE_CHMOD_FOR_TEST.lock().unwrap() = Some(Box::new(f));
 }
