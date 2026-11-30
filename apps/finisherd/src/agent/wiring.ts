@@ -12,11 +12,10 @@
 //   harness only in a test-hooks build run with `FIN_TEST_HOOKS=1`.
 // - The runtime gets the core's journal (Task 10) and boots (crash recovery, the outbox, the
 //   credential reconcile, then its timers) before the transports serve; it closes on shutdown.
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness, Node, ProviderInfo, Session } from "@finisher/contracts";
 import { REGISTRY } from "@finisher/contracts/registry";
-import { testHooks } from "@finisher/fin-node";
 import { Context, Effect, type Scope } from "effect";
 import { finError } from "../errors.ts";
 import type { Audit } from "../control/audit.ts";
@@ -51,6 +50,7 @@ import type { AgentCore } from "./core.ts";
 import type { BranchRegistry } from "./credentials.ts";
 import { type RollbackRegistry, Rollbacks } from "./rollback.ts";
 import { FakeAdapter, type FakeScript } from "./fake.ts";
+import { fakeAllowed, fakeScriptsOf } from "./fake-scripts.ts";
 import { sessionPlanner } from "./planner.ts";
 import { BUNDLED_ROLES, type Role } from "./roles.ts";
 import { Runtime } from "./runtime.ts";
@@ -160,36 +160,7 @@ export interface AgentRuntimeParts {
 
 export class AgentRuntimeTag extends Context.Service<AgentRuntimeTag, AgentRuntimeParts>()("finisherd/AgentRuntime") {}
 
-/** The scripted harness exists only in a test-hooks build run with `FIN_TEST_HOOKS=1` (check-test-hooks). */
-export function fakeAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.FIN_TEST_HOOKS === "1" && testHooks !== undefined;
-}
-
-/** A plain turn for the fake when a test names no script: one message, then the end of the turn. */
-const DEFAULT_FAKE: readonly FakeScript[] = [{ name: "echo", turns: [[{ emit: [{ type: "message", role: "assistant", blocks: [{ type: "text", text: "ok" }] }, { type: "turnCompleted", stopReason: "endTurn" }] }]] }];
-
-/** The variable naming a JSON file of fake scripts, for a test that runs `finisherd` as a process (the e2e `sandbox` scenario). */
-export const FAKE_SCRIPTS_ENV = "FIN_TEST_FAKE_SCRIPTS";
-
-/**
- * The fake's scripts: the in-process options', else the file `FIN_TEST_FAKE_SCRIPTS` names, else
- * the default turn. Callers must check `fakeAllowed()` first (the only call site does); a file
- * that is not a non-empty list of scripts stops the boot.
- */
-export function fakeScriptsOf(options: readonly FakeScript[] | undefined, env: NodeJS.ProcessEnv = process.env): readonly FakeScript[] {
-  if (options !== undefined) return options;
-  const file = env[FAKE_SCRIPTS_ENV];
-  if (file === undefined || file === "") return DEFAULT_FAKE;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
-  } catch (e) {
-    throw new Error(`${FAKE_SCRIPTS_ENV}: ${(e as Error).message}`);
-  }
-  const isScript = (x: unknown) => typeof x === "object" && x !== null && Array.isArray((x as { turns?: unknown }).turns);
-  if (!Array.isArray(parsed) || parsed.length === 0 || !parsed.every(isScript)) throw new Error(`${FAKE_SCRIPTS_ENV}: ${file} is not a non-empty list of fake scripts`);
-  return parsed as FakeScript[];
-}
+export { FAKE_SCRIPTS_ENV, fakeAllowed, fakeScriptsOf } from "./fake-scripts.ts";
 
 export interface AgentWiringDeps {
   readonly serverData: string;
