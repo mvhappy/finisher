@@ -526,3 +526,32 @@ pub(crate) fn hardware_decode(codec: u32) -> bool {
     // SAFETY: a plain query.
     unsafe { VTIsHardwareDecodeSupported(codec) }
 }
+
+/// Whether this process runs in a VM (`sysctl kern.hv_vmm_present`), `None` when the sysctl
+/// cannot be read (tests: the AV1 gate's true path is pinned only off a VM).
+#[cfg(feature = "testing")]
+pub(crate) fn vmm_present() -> Option<bool> {
+    use std::ffi::{c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+    let mut value: c_int = 0;
+    let mut len = size_of::<c_int>();
+    // SAFETY: a NUL-terminated name; `value` is writable for `len` bytes; nothing is written.
+    let rc = unsafe {
+        sysctlbyname(
+            c"kern.hv_vmm_present".as_ptr(),
+            (&raw mut value).cast(),
+            &mut len,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0 && len == size_of::<c_int>()).then_some(value != 0)
+}

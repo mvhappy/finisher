@@ -14,9 +14,12 @@ use crate::traits::BackendId;
 
 pub(crate) const BACKEND: BackendId = BackendId("videotoolbox");
 
-/// `kVTCouldNotFindVideoDecoderErr`, `kVTVideoDecoderUnsupportedDataFormatErr`,
-/// `kVTVideoDecoderNotAvailableNowErr`: no decoder for this stream here.
-const NO_DECODER: [Status; 3] = [-12906, -12910, -12913];
+/// `kVTCouldNotFindVideoDecoderErr`, `kVTVideoDecoderUnsupportedDataFormatErr`: this machine
+/// has no decoder for this stream (a definite no, kept by the AV1 gate).
+pub(super) const NO_DECODER: [Status; 2] = [-12906, -12910];
+
+/// `kVTVideoDecoderNotAvailableNowErr`: no decoder for this stream just now (it may be back).
+const NOT_AVAILABLE_NOW: Status = -12913;
 
 /// A status a session the OS tore down gives (`kVTInvalidSessionErr`, or
 /// `kVTVideoDecoderMalfunctionErr`). The decoder rebuilds only on [`Session::lost`], which
@@ -61,7 +64,7 @@ pub(crate) fn unavailable(codec: &str, more: Value) -> CoreError {
 /// A session that could not be made: `CODEC_UNAVAILABLE` when the OS has no decoder for the
 /// stream (the next candidate is tried), else `DECODE_FAILED`.
 pub(crate) fn open_failed(status: Status, codec: &str) -> CoreError {
-    if NO_DECODER.contains(&status) {
+    if NO_DECODER.contains(&status) || status == NOT_AVAILABLE_NOW {
         return unavailable(codec, json!({ "backend": BACKEND.0, "status": status }));
     }
     CoreError::new("DECODE_FAILED", "VideoToolbox could not start a decoder")

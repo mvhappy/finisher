@@ -17,7 +17,7 @@ use fin_media::{Chroma, VideoCodec};
 #[test]
 fn a_session_that_does_not_open_sends_av1_to_dav1d() {
     assert!(
-        testing::fail_av1_session_probe(),
+        testing::fail_av1_session_probe(-12906),
         "the gate was asked first"
     );
     assert!(!av1_decode_available());
