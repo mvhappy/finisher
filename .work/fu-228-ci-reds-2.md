@@ -12,10 +12,13 @@
 
 ## Next step
 - Land; then Windows' list when its job ends.
+- Paravirt GPU (orch c15571: allow the VM's classes): the next macOS run's 'Sandbox IOKit denials' step
+  names them; then add them to sbpl.rs WORKER_IOKIT with a VM test, and record it in spec 7 §25.
 
 ## Blockers/questions
-- Orch: VM paravirtual GPU under the worker profile (skip in a VM vs allow the class).
+- None.
 
 ## Last verification
 - codexo vitest 7/7 with rg, 6+1 skipped without (unfixed: 2 fail without rg); fin-workers cancel_ 12/12;
-  svg_prepass_bounds native 24/24, wasm32-wasip1 builds (no wasmtime here to run it).
+  svg_prepass_bounds native 24/24, wasm32-wasip1 builds (no wasmtime here to run it);
+  e2e eval scenario 8/8 steps; land-plan tests 35/0.
