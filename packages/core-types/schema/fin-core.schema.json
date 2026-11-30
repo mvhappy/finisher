@@ -4873,7 +4873,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds\ninside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`\nand `ui.surfaces.cards` is `contributes.ui.surfaces.cards`. `fileCommands` replaced the cut\n`importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4907,6 +4907,11 @@
         "ui.themes",
         "ui.layouts",
         "ui.panels",
+        "ui.handles",
+        "ui.tools",
+        "ui.overlays.clip",
+        "ui.editors",
+        "ui.surfaces.cards",
         "agentProviders",
         "slots",
         "fileCommands",
@@ -15816,6 +15821,13 @@
           },
           "type": "array"
         },
+        "preview": {
+          "description": "The `preview` contribution kinds it contributes (fc §3.14's stability marks; every\n`ui.*` kind), each once: exactly those, else `PLUGIN_MANIFEST_INVALID {path: /preview,\nreason: previewUndeclared | previewUnused, kinds}`. The install plan warns `previewApi\n{kinds}`, since the host may change such a kind in a minor. Host feature\n`field:preview`; an explicit `null` is refused, as for `requires`.",
+          "items": {
+            "$ref": "#/$defs/ContributionKind"
+          },
+          "type": "array"
+        },
         "publisher": {
           "$ref": "#/$defs/Publisher"
         },
@@ -20784,7 +20796,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14).",
       "properties": {
         "code": {
           "type": "string"
@@ -27202,6 +27214,21 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "Stability": {
+      "description": "A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind\nlists it in its `preview` key, and its install plan warns `previewApi {kinds}`.",
+      "oneOf": [
+        {
+          "const": "stable",
+          "description": "Covered by the one-major-back promise (fc §7.5).",
+          "type": "string"
+        },
+        {
+          "const": "preview",
+          "description": "May change in a minor.",
+          "type": "string"
+        }
+      ]
+    },
     "Stacks": {
       "description": "A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).",
       "properties": {
@@ -28212,9 +28239,15 @@
     },
     "TestCheckpointParams": {
       "additionalProperties": false,
-      "description": "`test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at\n`crashAt`.",
+      "description": "`test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at\n`crashAt`; holds at `holdAt`.",
       "properties": {
         "crashAt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holdAt": {
+          "description": "A run that resumes no checkpoint holds before this step until it is cancelled or\npaused (a pause that always finds the job running, however slow the machine).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -30157,6 +30190,132 @@
       "type": "object"
     },
     "UiAction": {
+      "type": "object"
+    },
+    "UiContributions": {
+      "additionalProperties": false,
+      "description": "`contributes.ui`: the UI contributions by surface.",
+      "properties": {
+        "editors": {
+          "description": "Kind `ui.editors`.",
+          "items": true,
+          "type": "array"
+        },
+        "handles": {
+          "description": "Kind `ui.handles`.",
+          "items": true,
+          "type": "array"
+        },
+        "inspectors": {
+          "description": "Kind `ui.inspectors`.",
+          "items": true,
+          "type": "array"
+        },
+        "keybindings": {
+          "description": "Kind `ui.keybindings`.",
+          "items": true,
+          "type": "array"
+        },
+        "keymaps": {
+          "description": "Kind `ui.keymaps`.",
+          "items": true,
+          "type": "array"
+        },
+        "layouts": {
+          "description": "Kind `ui.layouts`.",
+          "items": true,
+          "type": "array"
+        },
+        "menus": {
+          "description": "Kind `ui.menus`.",
+          "items": true,
+          "type": "array"
+        },
+        "overlays": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiOverlays"
+            }
+          ],
+          "description": "Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind\n`ui.overlays.clip`)."
+        },
+        "panels": {
+          "description": "Kind `ui.panels`.",
+          "items": true,
+          "type": "array"
+        },
+        "railItems": {
+          "description": "Kind `ui.railItems`.",
+          "items": true,
+          "type": "array"
+        },
+        "surfaces": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiSurfaces"
+            }
+          ],
+          "description": "Status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards\n(kind `ui.surfaces.cards`)."
+        },
+        "themes": {
+          "description": "Kind `ui.themes`.",
+          "items": true,
+          "type": "array"
+        },
+        "tools": {
+          "description": "Kind `ui.tools`.",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiOverlays": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.overlays`.",
+      "properties": {
+        "clip": {
+          "description": "Kind `ui.overlays.clip`.",
+          "items": true,
+          "type": "array"
+        },
+        "preview": {
+          "items": true,
+          "type": "array"
+        },
+        "timeline": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiSurfaces": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.surfaces`.",
+      "properties": {
+        "badges": {
+          "items": true,
+          "type": "array"
+        },
+        "cards": {
+          "description": "Kind `ui.surfaces.cards`.",
+          "items": true,
+          "type": "array"
+        },
+        "panes": {
+          "items": true,
+          "type": "array"
+        },
+        "statusItems": {
+          "items": true,
+          "type": "array"
+        },
+        "toasts": {
+          "items": true,
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "Ulid": {

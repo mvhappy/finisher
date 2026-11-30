@@ -1875,8 +1875,10 @@ export type HookEvent =
 export type HookOnTimeout = "allow" | "block";
 /**
  * Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key
- * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`
- * replaced the cut `importers` (§3.11; audit PLUG-6).
+ * per surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds
+ * inside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`
+ * and `ui.surfaces.cards` is `contributes.ui.surfaces.cards`. `fileCommands` replaced the cut
+ * `importers` (§3.11; audit PLUG-6).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ContributionKind".
@@ -1914,6 +1916,11 @@ export type ContributionKind =
   | "ui.themes"
   | "ui.layouts"
   | "ui.panels"
+  | "ui.handles"
+  | "ui.tools"
+  | "ui.overlays.clip"
+  | "ui.editors"
+  | "ui.surfaces.cards"
   | "agentProviders"
   | "slots"
   | "fileCommands"
@@ -3615,6 +3622,14 @@ export type SandboxProfile = "agent" | "hook" | "worker" | "plugin";
  * via the `definition` "SessionTrigger".
  */
 export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
+/**
+ * A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind
+ * lists it in its `preview` key, and its install plan warns `previewApi {kinds}`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Stability".
+ */
+export type Stability = "stable" | "preview";
 /**
  * Where an undo takes a unit's inverse from ([`UnitEntry::source`]).
  *
@@ -11163,7 +11178,9 @@ export interface PlanSource {
  * `modelLicence {model, license}` (a model off pl §18.2's list),
  * `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
  * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
- * {names}` (one the planned version lists as a retired alias: it stops running).
+ * {names}` (one the planned version lists as a retired alias: it stops running), `previewApi
+ * {kinds}` (the preview contribution kinds it contributes, which the host may change in a
+ * minor, fc §3.14).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -12403,6 +12420,14 @@ export interface Manifest {
    * Code plugins only.
    */
   platforms?: Platform[];
+  /**
+   * The `preview` contribution kinds it contributes (fc §3.14's stability marks; every
+   * `ui.*` kind), each once: exactly those, else `PLUGIN_MANIFEST_INVALID {path: /preview,
+   * reason: previewUndeclared | previewUnused, kinds}`. The install plan warns `previewApi
+   * {kinds}`, since the host may change such a kind in a minor. Host feature
+   * `field:preview`; an explicit `null` is refused, as for `requires`.
+   */
+  preview?: ContributionKind[];
   publisher: Publisher;
   /**
    * The host-API feature ids this plugin requires (arch D39, #300): every contribution kind it
@@ -15612,13 +15637,18 @@ export interface TestCallParams {
 }
 /**
  * `test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at
- * `crashAt`.
+ * `crashAt`; holds at `holdAt`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestCheckpointParams".
  */
 export interface TestCheckpointParams {
   crashAt?: number;
+  /**
+   * A run that resumes no checkpoint holds before this step until it is cancelled or
+   * paused (a pause that always finds the job running, however slow the machine).
+   */
+  holdAt?: number;
   stepMs?: number;
   steps: number;
 }
@@ -16215,6 +16245,98 @@ export interface TranscriptWord {
  */
 export interface TxSetAside {
   setAside: SetAside;
+}
+/**
+ * `contributes.ui`: the UI contributions by surface.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiContributions".
+ */
+export interface UiContributions {
+  /**
+   * Kind `ui.editors`.
+   */
+  editors?: unknown[];
+  /**
+   * Kind `ui.handles`.
+   */
+  handles?: unknown[];
+  /**
+   * Kind `ui.inspectors`.
+   */
+  inspectors?: unknown[];
+  /**
+   * Kind `ui.keybindings`.
+   */
+  keybindings?: unknown[];
+  /**
+   * Kind `ui.keymaps`.
+   */
+  keymaps?: unknown[];
+  /**
+   * Kind `ui.layouts`.
+   */
+  layouts?: unknown[];
+  /**
+   * Kind `ui.menus`.
+   */
+  menus?: unknown[];
+  /**
+   * Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind
+   * `ui.overlays.clip`).
+   */
+  overlays?: UiOverlays;
+  /**
+   * Kind `ui.panels`.
+   */
+  panels?: unknown[];
+  /**
+   * Kind `ui.railItems`.
+   */
+  railItems?: unknown[];
+  /**
+   * Status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards
+   * (kind `ui.surfaces.cards`).
+   */
+  surfaces?: UiSurfaces;
+  /**
+   * Kind `ui.themes`.
+   */
+  themes?: unknown[];
+  /**
+   * Kind `ui.tools`.
+   */
+  tools?: unknown[];
+}
+/**
+ * `contributes.ui.overlays`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiOverlays".
+ */
+export interface UiOverlays {
+  /**
+   * Kind `ui.overlays.clip`.
+   */
+  clip?: unknown[];
+  preview?: unknown[];
+  timeline?: unknown[];
+}
+/**
+ * `contributes.ui.surfaces`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiSurfaces".
+ */
+export interface UiSurfaces {
+  badges?: unknown[];
+  /**
+   * Kind `ui.surfaces.cards`.
+   */
+  cards?: unknown[];
+  panes?: unknown[];
+  statusItems?: unknown[];
+  toasts?: unknown[];
 }
 /**
  * `validateManifest`: the manifest when valid, else every violation.

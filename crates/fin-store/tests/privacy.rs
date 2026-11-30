@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use fin_core::{Op, Rational, SCHEMA_VERSION, Tx};
 use fin_store::lease::LeaseState;
 use fin_store::{BranchCreate, MAIN, RecoverReq, RecoverSel, Store, db_path};
-use integration_support::{asset, insert};
+use integration_support::{asset, insert, settle, tables};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -437,7 +437,9 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
     e.advance(5);
     e.poll_try(&mut b);
     assert_eq!(held_epoch(&b), Some(2), "taken over");
-    e.advance(10);
+    // Stepped from here on (#990): B's table beats and idle-releases on the fake clock, not
+    // whenever its thread runs.
+    e.advance_stepped(&tables(&[&b]), 10);
     e.poll(&mut b);
     assert_eq!(b.read_only(), None, "caught up");
     for i in 0..6 {
@@ -447,6 +449,10 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_a_leased_session() {
     e.take_branch(&mut b, &side);
     ins(&mut b, "s2", &side, 0);
     e.flush(&mut b);
+    // An idle release due now (`main`'s, idle while B took `side`) has run before the
+    // compaction looks at its leases: one still pending would release `main` under the run,
+    // which then skips (#990).
+    settle(&tables(&[&b]));
     b.compact(true).unwrap();
     e.flush(&mut b);
     let compaction = files(&e.dir.join(".finisher/compaction"));
@@ -630,7 +636,7 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_idle_releases_and_branch_le
     // Idle release: past the window with everything exported, A lets `side` go (its record
     // stays, released) while `main` is bound; B lets its own branch go.
     let bound = bind_main(&a);
-    e.advance(35);
+    e.advance_stepped(&tables(&[&a, &b]), 35);
     e.poll(&mut a);
     e.poll(&mut b);
     assert!(!held(&a, &side) && !held(&b, &own), "idle-released");
@@ -665,7 +671,8 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_idle_releases_and_branch_le
         waited += 2;
     }
     for _ in 0..3 {
-        e.advance(5);
+        // Stepped (#990): B's new lease beats on the fake clock through the waits.
+        e.advance_stepped(&tables(&[&b]), 5);
         e.poll(&mut b);
         if b.read_only_for(MAIN).is_none() {
             break;
@@ -677,6 +684,10 @@ fn no_raw_server_id_in_any_folder_byte_or_name_after_idle_releases_and_branch_le
     e.take_branch(&mut b, &side);
     ins(&mut b, "s2", &side, 0);
     e.flush(&mut b);
+    // An idle release due now (`main`'s, idle while B took `side`) has run before the
+    // compaction looks at its leases: one still pending would release `main` under the run,
+    // which then skips (#990).
+    settle(&tables(&[&b]));
     b.compact(true).unwrap();
     e.flush(&mut b);
     assert!(
