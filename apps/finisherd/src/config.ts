@@ -1,6 +1,6 @@
 // Server-data location, local socket path and the `finisherd.json` discovery file.
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@finisher/contracts";
@@ -184,6 +184,23 @@ export function ensurePrivateDir(dir: string, platform: NodeJS.Platform = proces
 export function ensureServerData(serverData: string, platform: NodeJS.Platform = process.platform): void {
   checkServerDataLocal(serverData);
   ensurePrivateDir(serverData, platform);
+}
+
+/**
+ * Server data as the file system spells it (#870), taken once at start after it exists. On
+ * Windows the native real path (`GetFinalPathNameByHandleW`: each component in its on-disk case,
+ * the drive letter upper-cased, links resolved); the JS `realpathSync` keeps the typed case. A
+ * contained worker's fin-shm requires a file's final path to be the path it was handed, exactly
+ * past the volume, so every path the host builds under server data (jobs and their `in/`, `out/`
+ * and `tmp/`, warm workers, grants, plugin calls) starts from this one. Elsewhere unchanged: those
+ * names are case-sensitive, and the openers there resolve no final path.
+ */
+export function canonicalServerData(
+  serverData: string,
+  platform: NodeJS.Platform = process.platform,
+  real: (p: string) => string = realpathSync.native,
+): string {
+  return platform === "win32" ? real(serverData) : serverData;
 }
 
 /** Writes the discovery file atomically: a private `<file>.<pid>.tmp` (0600, `wx`) renamed into place. */

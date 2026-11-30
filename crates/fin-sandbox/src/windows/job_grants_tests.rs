@@ -25,6 +25,7 @@ fn g(path: PathBuf, trustee: Trustee, mask: u32, scope: Scope) -> AclGrant {
         trustee,
         mask,
         scope,
+        inherit: true,
     }
 }
 
@@ -63,11 +64,65 @@ fn a_cold_worker_gets_its_jobs_roots_and_the_family_its_program_and_caches() {
             g(job.join("tmp"), own.clone(), MODIFY, Scope::Owner),
             g(job.join("out"), own.clone(), MODIFY, Scope::Owner),
             g(job.join("in"), own.clone(), READ, Scope::Owner),
-            g(r.join("p").join("sources"), own, READ, Scope::Owner),
+            g(r.join("p").join("sources"), own.clone(), READ, Scope::Owner),
             g(data.join("fonts"), family.clone(), READ, Scope::Static),
             g(exe, family, READ_EXECUTE, Scope::Static),
+            // Where `fin-shm`'s walk starts (#870): the directory alone.
+            AclGrant {
+                inherit: false,
+                ..g(job, own, TRAVERSE, Scope::Owner)
+            },
         ])
     );
+}
+
+#[test]
+fn a_cold_job_directory_is_granted_traverse_alone_and_not_inherited() {
+    // #870: the container may open none of server data's ancestors, so `fin-shm` starts its
+    // walk at the job directory. Its entry grants no data, no listing and no write, and no
+    // file or folder below it inherits it (`helpers/` stays out of reach).
+    let r = root();
+    let job = r.join("data").join("jobs").join("j1");
+    let i = WorkerInput {
+        tmp: job.join("tmp"),
+        caches: vec![],
+        gpu_caches: vec![],
+        devices: vec![],
+        server_data: r.join("data"),
+        scope: WorkerScope::Cold {
+            job_dir: job.clone(),
+            sources: vec![],
+        },
+    };
+    let got = worker_in(&i, "media", &r.join("w.exe"), &Empty).unwrap();
+    let on_dir = on(&got, &job);
+    assert_eq!(on_dir.len(), 1, "{got:?}");
+    let a = &on_dir[0];
+    assert!(!a.inherit);
+    assert_eq!(a.scope, Scope::Owner);
+    assert_eq!(a.trustee, sid("finisher-job-j1"));
+    // FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, nothing else.
+    assert_eq!(a.mask, 0x20 | 0x80 | 0x0010_0000);
+    // No FILE_READ_DATA/LIST_DIRECTORY, FILE_WRITE_DATA/ADD_FILE, APPEND/ADD_SUBDIRECTORY,
+    // FILE_READ_EA, FILE_WRITE_EA, FILE_DELETE_CHILD, FILE_WRITE_ATTRIBUTES, DELETE, READ_CONTROL.
+    assert_eq!(a.mask & (0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40 | 0x100), 0);
+    assert_eq!(a.mask & (0x1_0000 | 0x2_0000), 0);
+    assert_eq!(a.mask & !MODIFY, 0, "within what the broker accepts");
+    // Every other entry is inherited, as before.
+    assert!(got.iter().filter(|a| a.path != job).all(|a| a.inherit));
+}
+
+#[test]
+fn a_grant_is_inherited_unless_it_says_otherwise_on_the_wire() {
+    // Older tables (and TS literals) carry no `inherit`: inherited. Only `false` is written.
+    let mut a = g(root().join("x"), sid("s"), READ, Scope::Owner);
+    let v = serde_json::to_value(&a).unwrap();
+    assert!(v.get("inherit").is_none(), "{v}");
+    assert_eq!(serde_json::from_value::<AclGrant>(v).unwrap(), a);
+    a.inherit = false;
+    let v = serde_json::to_value(&a).unwrap();
+    assert_eq!(v["inherit"], false);
+    assert_eq!(serde_json::from_value::<AclGrant>(v).unwrap(), a);
 }
 
 #[test]
@@ -95,6 +150,7 @@ fn a_warm_worker_gets_its_own_directory_never_the_jobs_root() {
         sorted(vec![
             // Not its `jobs/`: each visiting job is granted alone (`visit`).
             g(w.join("tmp"), own.clone(), MODIFY, Scope::Owner),
+            // Nor its visiting job's directory: that has its `visit` grant.
             g(r.join("p").join("sources"), own, READ, Scope::Owner),
             g(exe, family, READ_EXECUTE, Scope::Static),
         ])

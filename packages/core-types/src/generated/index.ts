@@ -3747,12 +3747,17 @@ export interface Accept {
   thirdPartyCode?: boolean;
 }
 /**
- * One allow ACE, inherited by the subtree.
+ * One allow ACE, inherited by the subtree unless `inherit` is false (the path alone).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "AclGrant".
  */
 export interface AclGrant {
+  /**
+   * Whether the subtree inherits the ACE (absent: true). False only for a job directory's
+   * [`TRAVERSE`] entry (#870), so nothing below it gains access from it.
+   */
+  inherit?: boolean;
   mask: number;
   path: string;
   scope: AclScope;
