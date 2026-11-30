@@ -92,7 +92,9 @@ while IFS= read -r f; do
   if [ -L "$d/node_modules" ]; then rm "$d/node_modules"; fi
 done < <(git ls-files -- package.json '*/package.json')
 
-root=${LAND_PRESUBMIT_TARGET_ROOT:-$HOME/.cache/fin-targets}
+# shellcheck source=scripts/land-target-root.sh
+. scripts/land-target-root.sh
+root=$(land_target_root)
 target_dir=$root/presubmit-warm
 mkdir -p "$target_dir"; touch "$target_dir"
 # The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).

@@ -35,6 +35,7 @@ function setup() {
     "scripts/land-plan.mjs": PLAN,
     "scripts/land-check.sh": CHECK,
     "scripts/land-submodules.sh": here("land-submodules.sh"),
+    "scripts/land-target-root.sh": here("land-target-root.sh"),
     "package.json": "{}",
   });
   const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" });

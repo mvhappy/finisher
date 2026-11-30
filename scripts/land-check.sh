@@ -14,8 +14,10 @@
 # (default sp4c-edit-breadth), LAND_HEAD to HEAD, the changed files to that diff:
 #   LAND_CHECK_PLAN=1 bash scripts/land-check.sh               # print the plan and exit
 #   LAND_BASE=<rev> bash scripts/land-check.sh                 # run it
-# Settings: LAND_CARGO_TARGET_DIR (default ~/.cache/fin-targets/land-check-<hash of this checkout's
-# path>: kept between landings, so builds are incremental, and never shared with another checkout),
+# Settings: LAND_CARGO_TARGET_DIR (default <root>/land-check-<hash of this checkout's path>: kept
+# between landings, so builds are incremental, and never shared with another checkout; the root is
+# the host's LAND_PRESUBMIT_TARGET_ROOT, from presubmit.env too, else ~/.cache/fin-targets:
+# scripts/land-target-root.sh),
 # LAND_TARGET_MAX_GB (default 60: above it the incremental caches go, then the whole target dir),
 # LAND_CACHE_DIR (default ~/.cache/fin-land: the warmed font cache, one per font catalog, unused
 # ones pruned after 30 days, and the wasm-bindgen CLI of the locked version), LAND_MIN_FREE_GB
@@ -89,7 +91,9 @@ fi
 export LAND_BASE LAND_HEAD
 cache=${LAND_CACHE_DIR:-$HOME/.cache/fin-land}
 checkout_key=$(pwd -P | git hash-object --stdin | cut -c1-12)
-export CARGO_TARGET_DIR=${LAND_CARGO_TARGET_DIR:-$HOME/.cache/fin-targets/land-check-$checkout_key}
+# shellcheck source=scripts/land-target-root.sh
+. scripts/land-target-root.sh
+export CARGO_TARGET_DIR=${LAND_CARGO_TARGET_DIR:-$(land_target_root)/land-check-$checkout_key}
 # As CI's Linux job (.github/workflows/ci.yml matrix): GPU tests on lavapipe, failing rather than skipping.
 export FIN_GPU=software FIN_REQUIRE_GPU=1 FIN_REQUIRE_PLATFORM_CODECS=0
 # As GitHub Actions: CI=true (vitest's fresh-bins setup then builds nothing: the rust build step

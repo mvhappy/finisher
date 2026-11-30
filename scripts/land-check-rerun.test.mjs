@@ -18,6 +18,7 @@ const here = (f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
 function setup() {
   const root = fixtureRoot({
     "scripts/land-check.sh": here("land-check.sh"),
+    "scripts/land-target-root.sh": here("land-target-root.sh"),
     "scripts/land-rust-tests.mjs": here("land-rust-tests.mjs"),
     "scripts/land-vitest.mjs": here("land-vitest.mjs"),
     "scripts/land-nextest.mjs": here("land-nextest.mjs"),
