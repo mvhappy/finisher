@@ -21,6 +21,7 @@ pub mod contribution;
 pub mod customise;
 pub mod effect_kinds;
 pub mod features;
+pub mod handbook;
 pub mod lenient;
 pub mod licence;
 pub mod manifest;
@@ -44,9 +45,9 @@ pub use lenient::Lenient;
 pub use licence::{LicenceClass, classify};
 pub use manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
-    CommandContribution, Contributes, FontCatalogContribution, HookContribution, IdError,
-    MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginId,
-    PluginKind, Publisher, Runtime,
+    CommandContribution, Contributes, FontCatalogContribution, FormatTemplateContribution,
+    HookContribution, IdError, MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef,
+    Platform, PluginId, PluginKind, Publisher, Runtime,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{
