@@ -167,6 +167,12 @@ impl Writer {
             }
             PurgeSelector::Before(ts) => {
                 let ts = *ts;
+                // An open stats window begun before the cutoff may hold samples from before it,
+                // and its entry, written when it closes, would come after the purge (#995): it
+                // goes too (a histogram cannot be split at the cutoff).
+                if self.windows.started_before(ts) {
+                    self.windows = Default::default();
+                }
                 self.rewrite_each(|f| (f.end_ts < ts, &[], f.start_ts < ts), |e| e.ts < ts)?
             }
         };

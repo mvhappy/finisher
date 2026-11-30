@@ -64,10 +64,14 @@ fn raw(sd: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, Stri
     )
 }
 
+/// The journal as `export` prints it. The read records nothing (`FIN_DIAGNOSTICS=off`): its
+/// `cli.command` would be sent after the answer, fire and forget, so one would still be on its
+/// way when the caller acts on what it read, and land after a purge that should leave nothing
+/// (#995).
 fn lines(sd: &Path, cwd: &Path, args: &[&str]) -> Vec<Value> {
     let mut a = vec!["diagnostics", "export"];
     a.extend_from_slice(args);
-    let (code, out) = raw(sd, cwd, &a, &[]);
+    let (code, out) = raw(sd, cwd, &a, &[("FIN_DIAGNOSTICS", "off")]);
     assert_eq!(code, 0, "{out}");
     out.lines()
         .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
@@ -615,7 +619,8 @@ fn diagnostics_purge_selectors() {
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let before = purge(&mut console, json!({ "before": 32_503_680_000_000_u64 }));
     assert!(before["removedTotal"].as_u64().unwrap() >= 1, "{before}");
-    assert!(lines(sd, root, &[]).is_empty());
+    let left = lines(sd, root, &[]);
+    assert!(left.is_empty(), "{left:?}");
     marker_edit(&dir, sd, "c");
     wait(sd, root, &[], |e| !commands(e, "marker.add").is_empty());
     let all = purge(&mut console, json!("all"));

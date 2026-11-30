@@ -317,6 +317,35 @@ fn purge_all_drops_the_open_stats_window() {
     assert_eq!(of_kind(&read_all(&j), "rpc.stats").len(), 1);
 }
 
+/// A purge of what came before a time the open stats window started before takes the window
+/// too (#995): its `rpc.stats`, written when the window closes, would hold samples from before
+/// the cutoff (and, for a cutoff still ahead, be stamped before it). A window that opened at
+/// or after the cutoff stays.
+#[test]
+fn purge_before_drops_an_open_stats_window_it_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let j = Journal::open(&events(&dir), diagnostics(), opts(&c));
+    let open = RPC_METHODS.get_or_other("project.open");
+    j.observe(Metric::Rpc, open, 5, None);
+    j.flush().unwrap();
+    // The cutoff of everything (year 3000), as `diagnostics.purge { before }` takes it.
+    j.purge(PurgeSelector::Before(32_503_680_000_000)).unwrap();
+    c.advance(Duration::from_secs(60));
+    j.flush().unwrap();
+    assert!(read_all(&j).is_empty(), "{:?}", read_all(&j));
+    // A window that opened after the cutoff is not the purge's.
+    j.observe(Metric::Rpc, open, 7, None);
+    j.flush().unwrap();
+    j.purge(PurgeSelector::Before(T0)).unwrap();
+    c.advance(Duration::from_secs(60));
+    j.flush().unwrap();
+    let rpc = read_all(&j);
+    let rpc = of_kind(&rpc, "rpc.stats");
+    assert_eq!(rpc.len(), 1);
+    assert_eq!(rpc[0].payload["histogram"]["maxMicros"], 7);
+}
+
 /// A purge of all zeroes the drops not yet reported, so no `journal.dropped` about entries
 /// from before the purge is written after it; the process's total stays (`status().dropped`).
 #[test]

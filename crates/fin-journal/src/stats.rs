@@ -37,6 +37,11 @@ impl Windows {
         self.start.map(|s| s + window_ms)
     }
 
+    /// Whether the open window began before `ts` (so it may hold samples from before it).
+    pub fn started_before(&self, ts: u64) -> bool {
+        self.start.is_some_and(|s| s < ts)
+    }
+
     pub fn add(&mut self, s: &Sample, window_ms: u64) {
         let at = s.ts.max(self.closed_until);
         let start = *self.start.get_or_insert(at - at % window_ms.max(1));
