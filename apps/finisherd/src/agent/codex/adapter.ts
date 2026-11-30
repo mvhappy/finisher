@@ -272,7 +272,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       pid = child.pid;
       const notices: ProviderEvent[] = [
         ...codexInstanceNotices({ mode, codexSandbox: plan.codexSandbox }),
-        ...(d.untested === true ? untested(d.version, d.pinned) : []),
+        ...(d.untested === true ? untested(d.version, d.pinned, d.added) : []),
         ...(frames.send ? [] : [{ type: "notice", name: "framesWithheld", details: { harness: "codex", reason: frames.reason } } satisfies ProviderEvent]),
         ...(toolRules > 0 ? [{ type: "notice", name: "rulesAdvisory", details: { harness: "codex", count: toolRules, message: "in auto mode, tool rules apply only to calls Codex escalates" } } satisfies ProviderEvent] : []),
         ...(advise ? [execPolicyAdvisory(allows)] : []),

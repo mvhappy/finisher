@@ -106,31 +106,59 @@ describe("detection", () => {
     expect(info).toMatchObject({ harness: "codex", detected: false, enabled: true, problem: { code: "PROVIDER_UNAVAILABLE", fix: expect.stringContaining("install Codex") } });
   });
 
-  test.skipIf(NO_FAKE)("drift_policy: the pin runs quietly, a newer one with a warning, an older one is refused naming both (#874)", async () => {
+  test.skipIf(NO_FAKE)("drift_policy: the schema decides, not the version: identical runs quietly whatever version it reports (#874, 2026-11-30)", async () => {
     expect(parseCodexVersion("codex-cli 0.167.0\n")).toBe("0.167.0");
-    const ok = await Effect.runPromise(detectCodex(deps(installFake("ok").bin)));
-    expect(ok).toMatchObject({ version: PIN, pinned: PIN });
-    expect(ok.untested).toBeUndefined();
-    expect((await Effect.runPromise(codexProviderInfo(deps(installFake("ok2").bin)))).warnings).toBeUndefined();
     const [maj, min, pat] = PIN.split(".").map(Number) as [number, number, number];
-    for (const v of [`${maj}.${min + 1}.0`, `${maj}.${min}.${pat + 1}`, `${maj + 1}.0.0`]) {
+    // The fake writes the pin's own bundle (its `generate-json-schema`, run in the detect sandbox).
+    for (const v of [PIN, `${maj}.${min + 1}.0`, `${maj}.${min}.${pat + 1}`, `${maj + 1}.0.0`, `${maj}.${min - 1}.0`, "0.0.1"]) {
       invalidateCodexDetection();
       const bin = installFake(`v${v}`, { version: v }).bin;
       const d = await Effect.runPromise(detectCodex(deps(bin)));
-      expect(d, v).toMatchObject({ version: v, pinned: PIN, untested: true });
+      expect(d, v).toMatchObject({ version: v, pinned: PIN });
+      expect(d.untested, v).toBeUndefined();
       const info = await Effect.runPromise(codexProviderInfo(deps(bin)));
-      expect(info, v).toMatchObject({ detected: true, version: v, supported: true, warnings: [{ code: "untestedVersion", message: `untested Codex version ${v}, tested with ${PIN}` }] });
-      expect(info.problem?.code, v).not.toBe("PROVIDER_VERSION");
+      expect(info, v).toMatchObject({ detected: true, version: v, supported: true });
+      expect(info.warnings, v).toBeUndefined();
     }
-    for (const v of [`${maj}.${min - 1}.0`, ...(pat > 0 ? [`${maj}.${min}.${pat - 1}`] : []), "0.0.1"]) {
+  });
+
+  test.skipIf(NO_FAKE)("drift_policy: additive runs with the warning naming what was added; approval, sandbox, removed and no schema are refused (#874)", async () => {
+    const reference = JSON.parse(readFileSync(join(import.meta.dirname, "../../../vendor/codex", PIN, "schema-experimental/codex_app_server_protocol.schemas.json"), "utf8")) as { definitions: Record<string, Record<string, unknown>> };
+    const v2 = reference.definitions.v2 as unknown as Record<string, { enum?: string[]; properties?: Record<string, unknown> }>;
+    const variant = (change: (b: typeof reference) => void) => {
+      const b = structuredClone(reference);
+      change(b);
+      return b;
+    };
+    const additive = variant((b) => (b.definitions.v2 as unknown as typeof v2).ThreadSortKey!.enum!.push("ultra"));
+    const v = "0.168.0";
+    // Through the fake's own `generate-json-schema` (the production source): the additive bundle as a file.
+    writeFileSync(join(tmp, "additive.json"), JSON.stringify(additive));
+    const fake = installFake("additive", { version: v });
+    writeFileSync(join(fake.bin, "..", "fake-codex.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(fake.bin, "..", "fake-codex.json"), "utf8")), schema: "../additive.json" }));
+    const d = await Effect.runPromise(detectCodex(deps(fake.bin)));
+    expect(d).toMatchObject({ version: v, untested: true, added: ["v2/ThreadSortKey: ultra"] });
+    const info = await Effect.runPromise(codexProviderInfo(deps(fake.bin)));
+    expect(info).toMatchObject({ supported: true, warnings: [{ code: "untestedVersion", message: `untested Codex version ${v}, tested with ${PIN}: its protocol adds v2/ThreadSortKey: ultra`, details: { added: ["v2/ThreadSortKey: ultra"] } }] });
+    // A CLI without the command: refused, naming why.
+    invalidateCodexDetection();
+    const none = installFake("none", { version: v });
+    writeFileSync(join(none.bin, "..", "fake-codex.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(none.bin, "..", "fake-codex.json"), "utf8")), schema: "none" }));
+    expect(await failure(detectCodex(deps(none.bin)))).toMatchObject({ code: "PROVIDER_VERSION", details: { reason: "noSchema", version: v, pinned: PIN } });
+    expect(await Effect.runPromise(codexProviderInfo(deps(none.bin)))).toMatchObject({ detected: true, version: v, supported: false, problem: { code: "PROVIDER_VERSION", message: expect.stringMatching(/protocol schema/) } });
+    // The injected source: approval, sandbox and removed are refused before the account read.
+    for (const [name, schema, reason, changed] of [
+      ["approval", variant((b) => (b.definitions.ReviewDecision as unknown as { oneOf: unknown[] }).oneOf.push({ type: "string", enum: ["maybe"] })), "approvalOrSandbox", ["ReviewDecision"]],
+      ["sandbox", variant((b) => (b.definitions.v2 as unknown as typeof v2).SandboxMode!.enum!.push("anything")), "approvalOrSandbox", ["v2/SandboxMode"]],
+      ["removed", variant((b) => delete (b.definitions.v2 as unknown as Record<string, unknown>).Turn), "incompatible", ["v2/Turn"]],
+      ["no schema", undefined, "noSchema", undefined],
+    ] as const) {
       invalidateCodexDetection();
-      const bin = installFake(`old${v}`, { version: v }).bin;
-      const e = await failure(detectCodex(deps(bin)));
-      expect(e, v).toMatchObject({ code: "PROVIDER_VERSION", details: { version: v, pinned: PIN, reason: "older" } });
-      expect(e.message).toContain(v);
-      expect(e.message).toContain(PIN);
-      const info = await Effect.runPromise(codexProviderInfo(deps(bin)));
-      expect(info).toMatchObject({ detected: true, version: v, supported: false, problem: { code: "PROVIDER_VERSION" } });
+      const f = installFake(`inj-${name.replace(" ", "-")}`, { version: v });
+      const e = await failure(detectCodex(deps(f.bin, { schema: async () => schema })));
+      expect(e, name).toMatchObject({ code: "PROVIDER_VERSION", details: { reason, version: v, pinned: PIN, ...(changed === undefined ? {} : { changed }) } });
+      // Refused before the account read: no app server ran.
+      expect(existsSync(f.observed) ? received(f.observed).map((m) => m.method) : [], name).not.toContain("account/read");
     }
   });
 
@@ -157,13 +185,17 @@ describe("detection", () => {
     expect(init("codex_cli_rs/0.168.00 (Linux)")).toMatchObject({ code: "PROVIDER_VERSION" });
   });
 
-  test.skipIf(NO_FAKE)("drift_policy: a newer Codex whose handshake fails is refused naming both versions (#874)", async () => {
+  test.skipIf(NO_FAKE)("drift_policy: a Codex whose protocol adds to the pin's and whose handshake fails is refused naming both versions (#874)", async () => {
     const [maj, min] = PIN.split(".").map(Number) as [number, number];
     const v = `${maj}.${min + 1}.0`;
+    // A protocol that adds to the pin's: the handshake decides (an identical one is the pin's case below).
+    const reference = JSON.parse(readFileSync(join(import.meta.dirname, "../../../vendor/codex", PIN, "schema-experimental/codex_app_server_protocol.schemas.json"), "utf8")) as { definitions: Record<string, unknown> };
+    const additive = structuredClone(reference);
+    (additive.definitions.v2 as Record<string, unknown>).BrandNewThing = { type: "string" };
     for (const [name, script, ms] of [["hang", { accountRead: "hang" }, 500], ["crash", { accountRead: "crash" }, undefined]] as const) {
       invalidateCodexDetection();
       const fake = installFake(name, { version: v, script });
-      const d = deps(fake.bin, ms === undefined ? {} : { timeoutMs: ms });
+      const d = deps(fake.bin, { schema: async () => additive, ...(ms === undefined ? {} : { timeoutMs: ms }) });
       signIn(d.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
       // Reported as the pin's failed read is (review of e1c555581): `signedIn: null` and the problem, drift here.
       const got = await Effect.runPromise(detectCodex(d));

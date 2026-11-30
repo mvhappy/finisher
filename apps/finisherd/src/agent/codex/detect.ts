@@ -7,12 +7,15 @@
 //   is `PROVIDER_UNAVAILABLE {reason: notOnPath}` with the install hint. Detection resolves it and
 //   takes its identity; a launch runs that file and refuses another (`cli/locate.ts` `checkProbed`).
 // - **The version**: `codex --version` must print `codex-cli <x.y.z>` within 10 s (anything else is
-//   `PROVIDER_PROTOCOL`). **Drift against the pin** (`pin.ts`, the tested version): the same runs;
-//   a newer one runs with the line's `untestedVersion` warning and a session's `notice
-//   {untestedVersion}` once per version per server (`notices.ts`); an older one is
-//   `PROVIDER_VERSION {version, pinned, reason: "older"}`, and a newer one whose handshake below
-//   (`initialize`, then `account/read`) fails (exits, times out) or does not decode through `rpc.ts` is
-//   `PROVIDER_VERSION {version, pinned, reason: "handshake"}`, both naming the two versions.
+//   `PROVIDER_PROTOCOL`). It is reported, and decides nothing.
+// - **Drift against the vendored protocol** (`drift.ts`, judge decisions of 2026-11-30): the
+//   Codex's own schema, kept per binary identity, diffed with `vendor/codex/<pin>/`. Identical runs
+//   silently; only additive changes run with the line's `untestedVersion` warning and a session's
+//   `notice {untestedVersion}` once per version per server (`notices.ts`), both naming what was
+//   added; an approval or sandbox change, a removal or incompatible change, or no schema is refused
+//   `PROVIDER_VERSION {reason: approvalOrSandbox | incompatible | noSchema}` before anything else
+//   runs. An additive one whose handshake below (`initialize`, then `account/read`) fails (exits,
+//   times out) or does not decode through `rpc.ts` is `PROVIDER_VERSION {reason: "handshake"}`.
 // - **Signed in**: a short app-server (`initialize`, `initialized`, `account/read`, then stdin
 //   closed) with the launch plan's session-independent `-c` flags and the `--disable`s of a role
 //   without commands in manual mode (`launch.ts` `DETECT_CONFIG`, `DETECT_FEATURES`: Decision 6's
@@ -47,7 +50,8 @@ import { codexInstallRead } from "./install.ts";
 import { codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
-import { compareCodexVersions, SEMVER } from "./version.ts";
+import { SEMVER } from "./version.ts";
+import { codexSchemaVerdict, invalidateSchemaCache, listed, referenceSchema, runSchema, schemaArgs, schemaDir, schemaFor, schemaKnown } from "./drift.ts";
 
 export { compareCodexVersions } from "./version.ts";
 import type { ResultOf } from "./rpc.ts";
@@ -84,8 +88,10 @@ export interface CodexDetection {
   readonly version: string;
   /** The tested version (the drift reference, `pin.ts`). */
   readonly pinned: string;
-  /** Newer than `pinned`: it runs, with the `untestedVersion` warning and notice. */
+  /** Its protocol adds to the pin's (`drift.ts`): it runs, with the `untestedVersion` warning and notice. */
   readonly untested?: true;
+  /** What its protocol adds, when `untested`. */
+  readonly added?: readonly string[];
   /** `null` when `account/read` gave no usable answer (`problem` says why). */
   readonly signedIn: boolean | null;
   /** `chatgpt`, `apiKey`, `amazonBedrock` or `gcp`. */
@@ -115,6 +121,8 @@ export interface CodexDetectDeps {
   readonly isFile?: (p: string) => boolean;
   readonly trust?: (p: string) => string | undefined;
   readonly timeoutMs?: number;
+  /** The Codex's protocol schema bundle, `undefined` when it gives none (default: its own `generate-json-schema`; tests). */
+  readonly schema?: (real: string) => Promise<unknown>;
   /** The clock for the account cache (default `Date.now`; tests). */
   readonly now?: () => number;
 }
@@ -123,11 +131,7 @@ const sync = <A>(f: () => A): Effect.Effect<A, FinError> => Effect.try({ try: f,
 const problemOf = (e: FinError) => ({ code: e.code, message: e.message, ...(e.fix === undefined ? {} : { fix: e.fix }) });
 const reinstall = "reinstall Codex (`npm install -g @openai/codex`)";
 
-/** An older Codex than the tested one (module docs). */
-export const codexTooOld = (version: string, pinned: string) =>
-  finError("PROVIDER_VERSION", `Codex ${version} is older than ${pinned}, the version this Finisher is tested with`, { harness: HARNESS, version, pinned, reason: "older" }, `update Codex to ${pinned} or later (\`npm install -g @openai/codex\`)`);
-
-/** A newer Codex whose handshake failed or did not decode (module docs). */
+/** A Codex whose protocol adds to the pin's, and whose handshake failed or did not decode (module docs). */
 export const codexDrifted = (version: string, pinned: string, cause: FinError) =>
   finError(
     "PROVIDER_VERSION",
@@ -136,11 +140,11 @@ export const codexDrifted = (version: string, pinned: string, cause: FinError) =
     `install Codex ${pinned} (\`npm install -g @openai/codex@${pinned}\`), or a Finisher tested with ${version}`,
   );
 
-/** The line's warning for a newer Codex than the tested one. */
-export const untestedWarning = (version: string, pinned: string) => ({
+/** The line's warning for a Codex whose protocol adds to the tested one's (`added`). */
+export const untestedWarning = (version: string, pinned: string, added: readonly string[] = []) => ({
   code: "untestedVersion",
-  message: `untested Codex version ${version}, tested with ${pinned}`,
-  details: { harness: HARNESS, version, pinned },
+  message: `untested Codex version ${version}, tested with ${pinned}${added.length === 0 ? "" : `: its protocol adds ${listed(added)}`}`,
+  details: { harness: HARNESS, version, pinned, added: [...added] },
   fix: `install Codex ${pinned} to run the tested version`,
 });
 
@@ -285,6 +289,7 @@ const flights = new Map<string, Promise<Exit.Exit<Answer, FinError>>>();
 export function invalidateCodexDetection(): void {
   generation++;
   invalidateCliSearch();
+  invalidateSchemaCache();
   versions.clear();
   accounts.clear();
   flights.clear();
@@ -307,39 +312,51 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
       let answer = hit !== undefined && now() - hit.at < AUTH_TTL_MS ? hit.answer : undefined;
       // Only the callers of the run that asked see the answer fresh; the cache's copy is not.
       let fresh = false;
-      if (version === undefined || answer === undefined) {
-        const box = yield* openHostSandbox("detect", HARNESS, deps.sandbox);
-        if (version === undefined) {
-          const child = yield* spawn(box, ["--version"]);
-          const out = yield* Effect.tryPromise({ try: () => runVersion(child, ms), catch: (e) => e as FinError });
-          version = yield* sync(() => parseCodexVersion(out));
-          if (key !== undefined && gen === generation) versions.set(key, version);
-        }
-        // An older one is refused before anything else runs.
-        if (compareCodexVersions(version, pinned) >= 0 && answer === undefined) {
-          const readAt = Date.now();
-          const read = yield* Effect.result(
-            sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
-              Effect.flatMap((argv) => spawn(box, argv, true)),
-              Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
-              Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),
-            ),
-          );
-          const got = read._tag === "Failure" ? { signedIn: null, problem: read.failure } : read.success;
-          answer = { ...got, readAt };
-          if (accountKeyOf !== undefined && gen === generation) accounts.set(accountKeyOf, { at: now(), answer });
-          fresh = true;
-        }
+      let box: SessionSandbox | undefined;
+      const opened = Effect.suspend(() => (box !== undefined ? Effect.succeed(box) : openHostSandbox("detect", HARNESS, deps.sandbox).pipe(Effect.tap((b) => Effect.sync(() => (box = b))))));
+      if (version === undefined) {
+        const child = yield* spawn(yield* opened, ["--version"]);
+        const out = yield* Effect.tryPromise({ try: () => runVersion(child, ms), catch: (e) => e as FinError });
+        version = yield* sync(() => parseCodexVersion(out));
+        if (key !== undefined && gen === generation) versions.set(key, version);
       }
-      const drift = compareCodexVersions(version, pinned);
-      if (drift < 0) return yield* Effect.fail(codexTooOld(version, pinned));
-      // A newer Codex is trusted only as far as its handshake decodes (module docs).
+      // The protocol against the pin's (`drift.ts`): a refusal before anything else runs.
+      // Its own schema runs in this run's sandbox, opened here (in this scope) when it is not kept.
+      const ownBox = deps.schema === undefined && !schemaKnown(key) ? yield* opened : undefined;
+      const own = (b: SessionSandbox) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const dir = yield* sync(() => schemaDir(b.workspace));
+            const child = yield* spawn(b, schemaArgs(dir));
+            return yield* Effect.promise(() => runSchema(child, dir, ms));
+          }),
+        );
+      const schema = yield* Effect.promise(() => schemaFor(key, () => (deps.schema !== undefined ? deps.schema(real) : ownBox !== undefined ? own(ownBox) : Promise.resolve(undefined))));
+      const verdict = yield* sync(() => codexSchemaVerdict(referenceSchema(pinned), schema, version, pinned));
+      if ("problem" in verdict) return yield* Effect.fail(verdict.problem);
+      const added = verdict.added;
+      if (answer === undefined) {
+        const readAt = Date.now();
+        const read = yield* Effect.result(
+          sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
+            Effect.flatMap((argv) => Effect.flatMap(opened, (b) => spawn(b, argv, true))),
+            Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
+            Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),
+          ),
+        );
+        const got = read._tag === "Failure" ? { signedIn: null, problem: read.failure } : read.success;
+        answer = { ...got, readAt };
+        if (accountKeyOf !== undefined && gen === generation) accounts.set(accountKeyOf, { at: now(), answer });
+        fresh = true;
+      }
+      const drift = added.length > 0;
+      // A Codex whose protocol adds to the pin's is trusted only as far as its handshake decodes (module docs).
       // A sign-in Finisher refuses (an unsupported account, one naming no e-mail) is an answer, not drift.
       const failed = answer!.signedIn === null && answer!.problem !== undefined ? answer!.problem : undefined;
       // Reported as the pin's failed read is (review of e1c555581): an answer with `signedIn: null`
-      // and the problem, which refuses every session (`detectionRefusal`); a newer one's is drift.
-      const read = drift > 0 && failed !== undefined ? { ...answer!, problem: codexDrifted(version, pinned, failed) } : answer!;
-      return { version, ...read, ...(drift > 0 ? { untested: true as const } : {}), ...(fresh ? { fresh } : {}) };
+      // and the problem, which refuses every session (`detectionRefusal`); an additive one's is drift.
+      const read = drift && failed !== undefined ? { ...answer!, problem: codexDrifted(version, pinned, failed) } : answer!;
+      return { version, ...read, ...(drift ? { untested: true as const, added } : {}), ...(fresh ? { fresh } : {}) };
     }),
   );
 }
@@ -454,7 +471,7 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
           ...(d.authMethod === undefined ? {} : { authMethod: d.authMethod }),
           ...(d.planType === undefined ? {} : { planType: d.planType }),
           ...(accountHash === undefined ? {} : { accountHash }),
-          ...(d.warnings === undefined && d.untested !== true ? {} : { warnings: [...(d.warnings ?? []), ...(d.untested === true ? [untestedWarning(d.version, d.pinned)] : [])] }),
+          ...(d.warnings === undefined && d.untested !== true ? {} : { warnings: [...(d.warnings ?? []), ...(d.untested === true ? [untestedWarning(d.version, d.pinned, d.added)] : [])] }),
           ...(problem === undefined ? {} : { problem: problemOf(problem) }),
         };
       }),

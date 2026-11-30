@@ -1,12 +1,14 @@
 // The Codex version Finisher is tested with (sub-project 7E plan Decision 1, as #874 amended it,
 // owner decision A of 2026-11-29; spec 7 §4.6).
 //
-// Finisher runs the user's own `codex` (`locate.ts`), not a bundled one: the pin
+// Finisher runs the user's own `codex` (`locate.ts`), and bundles none: the pin
 // (`vendor/codex/pin.json`, its schema and feature list under `vendor/codex/<version>/`) is the
-// **drift reference**. Detection compares the user's version with it (`detect.ts`: the same runs,
-// a newer one runs with an `untestedVersion` notice once per version per server, an older one or
-// an app server whose handshake does not decode is refused), and the CI gates check Finisher's
-// own code against it (`scripts/check-codex-protocol.mjs`, `scripts/check-codex-pin.mjs`).
+// **drift reference**. Detection diffs the user's Codex's own protocol schema with the pinned one
+// (`drift.ts`, judge decisions of 2026-11-30: identical runs, additive runs with an
+// `untestedVersion` notice naming what was added, an approval or sandbox change, a removal or no
+// schema is refused), and the CI gates check Finisher's own code against it
+// (`scripts/check-codex-protocol.mjs`, `scripts/check-codex-pin.mjs`). The pinned binary itself is
+// a dev/CI tool (`pnpm codex:pin`).
 //
 // `FIN_CODEX_BIN` (absolute) replaces the search **only in a `test-hooks` build of fin-node** (so
 // `fake-codex` or a fetched real binary can stand in); a release build never reads it. That rests

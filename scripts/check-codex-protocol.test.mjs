@@ -104,3 +104,16 @@ test("a schema keyword the generator does not understand fails the generation", 
     }
   }
 });
+
+test("the drift classifier finds the pinned schema's approval and sandbox types (#874), else the gate fails", () => {
+  const version = readPinVersion(ROOT);
+  const bundle = `vendor/codex/${version}/schema-experimental/codex_app_server_protocol.schemas.json`;
+  // A pin whose sandbox type is renamed: detection would no longer refuse a change to it.
+  const tmp = copyRoot([bundle, (t) => t.replaceAll('"SandboxPolicy"', '"RunPolicy"').replaceAll("/SandboxPolicy\"", "/RunPolicy\"")]);
+  try {
+    const f = findings(tmp);
+    assert.ok(f.some((x) => x.startsWith("CODEX_PROTOCOL_SENSITIVE") && x.includes("v2/SandboxPolicy")), f.join("\n"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

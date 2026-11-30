@@ -57,8 +57,8 @@ export interface CliSpec {
   readonly installFix: string;
   /** Windows: the native build an npm shim `shim` stands for (its own package's), else `undefined`. */
   readonly shimNative?: (shim: string, isFile: (p: string) => boolean) => string | undefined;
-  /** POSIX: the native build `real` (a found file, resolved) stands for; `undefined` is not native. Default: itself. */
-  readonly posixNative?: (real: string, isFile: (p: string) => boolean) => string | undefined;
+  /** POSIX (`platform`, the search's): the native build `real` (a found file, resolved) stands for; `undefined` is not native. Default: itself. */
+  readonly posixNative?: (real: string, isFile: (p: string) => boolean, platform: NodeJS.Platform) => string | undefined;
 }
 
 export interface CliResolveInput {
@@ -359,7 +359,7 @@ function posixHit(c: Ctx, found: string): Hit {
     } catch {
       return undefined;
     }
-    const n = c.spec.posixNative(real, c.isFile);
+    const n = c.spec.posixNative(real, c.isFile, c.platform);
     if (n === undefined) return "notNative";
     native = n === real ? found : n;
   }

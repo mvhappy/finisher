@@ -3,15 +3,27 @@
 //   gives the committed file (CODEX_PROTOCOL_DRIFT);
 // - `ALLOWED_METHODS` in `codex/rpc.ts` is exactly the generator's `CLIENT_METHODS`, and
 //   `PROBE_METHODS` exactly its `PROBE_METHODS` (Task 9S: the probe's alone), each a method of the
-//   pinned schema's `ClientRequest` union (CODEX_PROTOCOL_METHODS).
+//   pinned schema's `ClientRequest` union (CODEX_PROTOCOL_METHODS);
+// - the drift classifier detection uses on the user's Codex (`agent/codex/schema-diff.ts`, #874)
+//   finds the pinned experimental schema's approval and sandbox types (`SENSITIVE_TYPES`), so a
+//   pin bump that renames one is reviewed before a change to it could pass as additive
+//   (CODEX_PROTOCOL_SENSITIVE).
 // Needs no network and runs no Codex.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLIENT_METHODS, OUT, PROBE_METHODS, generate, readPinVersion } from "./gen-codex-protocol.mjs";
 import { report, rootArg } from "./walk.mjs";
+import { sensitiveTypes } from "../apps/finisherd/src/agent/codex/schema-diff.ts";
 
 export const RPC = "apps/finisherd/src/agent/codex/rpc.ts";
+
+/** Approval and sandbox types the classifier must find in the pinned schema (CODEX_PROTOCOL_SENSITIVE). */
+export const SENSITIVE_TYPES = [
+  "CommandExecutionRequestApprovalParams", "CommandExecutionRequestApprovalResponse", "FileChangeRequestApprovalParams",
+  "FileChangeRequestApprovalResponse", "PermissionsRequestApprovalParams", "ReviewDecision",
+  "v2/AskForApproval", "v2/ApprovalsReviewer", "v2/SandboxMode", "v2/SandboxPolicy",
+];
 
 /** The string literals of `export const <name> … = new Set…([ … ])` in `text`, or null. */
 export function methodSet(text, name) {
@@ -36,6 +48,13 @@ export function schemaMethods(root) {
 
 export function findings(root) {
   const out = [];
+  try {
+    const bundle = JSON.parse(readFileSync(join(root, "vendor/codex", readPinVersion(root), "schema-experimental", "codex_app_server_protocol.schemas.json"), "utf8"));
+    const found = sensitiveTypes(bundle);
+    for (const t of SENSITIVE_TYPES) if (!found.has(t)) out.push(`CODEX_PROTOCOL_SENSITIVE the drift classifier does not find ${t} in the pinned schema as an approval or sandbox type; review schema-diff.ts's SENSITIVE before this pin`);
+  } catch (e) {
+    out.push(`CODEX_PROTOCOL_SENSITIVE the pinned experimental schema cannot be read: ${e.message}`);
+  }
   let fresh;
   try {
     fresh = generate(root);

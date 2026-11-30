@@ -115,8 +115,8 @@ export const CI_STEPS = {
   "Eval, text and audio": "skip: wasm32-wasip1 determinism needs wasmtime; CI runs it",
   "Preview wasm builds and their checks": "plan: wasm build + wasm checks + vitest with FIN_REQUIRE_WASM=1",
   "Cross-host harness builds": "skip: a build of a member no test runs; CI builds it",
-  "Restore the pinned Codex download": "plan: .cache/codex survives between landings",
-  "Fetch the pinned Codex": "plan: codex pin",
+  "Restore the pinned Codex download": "skip: the pinned Codex is a dev/CI tool (#874): no landing fetches it",
+  "Fetch the pinned Codex": "skip: a dev/CI tool (pnpm codex:pin, #874); CI checks the schema snapshot and runs the real-binary tests",
   "TypeScript tests": "plan: vitest",
   "Gate tests": "plan: gate tests",
   "End-to-end": "skip: pnpm e2e builds and drives whole servers (minutes per scenario); CI runs it",
@@ -321,7 +321,6 @@ export function steps(sel, { crates, packages }) {
     add("wasm checks", "node crates/fin-wasm/tests/node/t0.mjs && FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs");
     if (sel.gateTests) add("gate tests", "pnpm test:gates");
   }
-  if (sel.packages.includes(SERVER_PACKAGE)) add("codex pin", "pnpm codex:pin --check");
   // The test binaries take no cargo lock, so vitest (whose setup's builds are no-ops by now) runs beside them.
   // Each test step names its rerun: only what failed, once, serially, after the group (land-check.sh).
   if (defaultPicked.length > 0) {

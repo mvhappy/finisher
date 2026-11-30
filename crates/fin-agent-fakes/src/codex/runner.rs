@@ -166,6 +166,34 @@ fn read_stdin(tx: std::sync::mpsc::Sender<Option<String>>) {
     let _ = tx.send(None);
 }
 
+/// `app-server generate-json-schema --out <out>`: the bundle (`config::Setup::schema`) into `out`.
+fn write_schema(out: &str, schema: Option<&Option<std::path::PathBuf>>) -> i32 {
+    let text = match schema {
+        None => config::SCHEMA_BUNDLE.to_string(),
+        Some(None) => {
+            eprintln!("error: unrecognized subcommand 'generate-json-schema'");
+            return 2;
+        }
+        Some(Some(f)) => match std::fs::read_to_string(f) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("fake-codex: schema {}: {e}", f.display());
+                return 1;
+            }
+        },
+    };
+    let dir = std::path::Path::new(out);
+    match std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(dir.join("codex_app_server_protocol.schemas.json"), text))
+    {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("fake-codex: {out}: {e}");
+            1
+        }
+    }
+}
+
 pub fn main(args: Vec<String>) -> i32 {
     let argv = match argv::parse(&args) {
         Ok(a) => a,
@@ -202,6 +230,9 @@ pub fn main(args: Vec<String>) -> i32 {
     if argv.version {
         println!("codex-cli {version}");
         return 0;
+    }
+    if let Some(out) = &argv.schema_out {
+        return write_schema(out, setup.schema.as_ref());
     }
     // Everything below reads files: only inside the fixture root (`fixture.rs`).
     let fixture = match Fixture::new(setup.root.as_deref()) {
