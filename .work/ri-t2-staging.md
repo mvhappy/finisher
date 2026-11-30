@@ -27,6 +27,6 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
 - 2026-11-29, a7dc83987: ingest_staging 25/25, ingest_staging_serial 1/1; clippy -p fin-node
   -p fin-registry --all-targets -D warnings clean; fmt clean; `pnpm regen` x2 no change;
   vitest packages/fin-node + contracts ingest: 31 files, 263 passed, 1 skipped; gates --fast 32.
-- land-check (heavy) on 0af606cc8: all ok but `rust tests` (fin-store
-  `newer_format_then_readable_again_is_writable_by_plain_polls`, PROJECT_READ_ONLY; no fin-store
-  change here) and `tree clean` (this file, edited mid-run). Checking the fin-store test alone.
+- land-check (heavy) on 0af606cc8: every step ok except `rust tests` (fin-store
+  `newer_format_then_readable_again_is_writable_by_plain_polls`: a release flake, 1 of 3 alone, no
+  fin-store change here, filed #988) and `tree clean` (this file edited mid-run; dc095ad28).
