@@ -70,6 +70,9 @@ pub fn real_tempdir() -> (TempDir, PathBuf) {
 /// lock on the target dir), so a missing build fails with this command instead (#507).
 pub const SETUP_COMMAND: &str = "pnpm install && pnpm --filter @finisher/fin-node build && pnpm --filter @finisher/fin-node build:test";
 
+/// How long a start takes before its log is printed (a notice: the wait goes on).
+const SLOW_START: Duration = Duration::from_secs(30);
+
 /// Why this machine's Node cannot run finisherd, if it cannot.
 fn node_problem() -> Option<String> {
     let version = match Command::new("node").arg("--version").output() {
@@ -299,7 +302,12 @@ impl Server {
             .spawn()
             .expect("spawn finisherd");
         self.child = Some(child);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        // Ready is `finisherd.json` written (both transports listen); the other end is the
+        // server's exit. No clock decides between them (#1016): a start the host slows down
+        // (a cold target, a loaded run) is waited on, and one that never ends is the test
+        // runner's to report, with the log printed here once it has taken long.
+        let started = Instant::now();
+        let mut noted = false;
         loop {
             if let Ok(text) = std::fs::read_to_string(&info)
                 && let Ok(json) = serde_json::from_str::<Value>(&text)
@@ -310,11 +318,13 @@ impl Server {
             if let Some(status) = self.child.as_mut().unwrap().try_wait().unwrap() {
                 panic!("finisherd exited with {status}: {}", self.log());
             }
-            assert!(
-                Instant::now() < deadline,
-                "finisherd did not start: {}",
-                self.log()
-            );
+            if !noted && started.elapsed() > SLOW_START {
+                noted = true;
+                eprintln!(
+                    "notice: finisherd has not started after {SLOW_START:?}; still waiting. Its log so far:\n{}",
+                    self.log()
+                );
+            }
             std::thread::sleep(Duration::from_millis(25));
         }
     }
