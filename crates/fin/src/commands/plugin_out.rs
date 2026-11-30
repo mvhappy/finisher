@@ -239,7 +239,7 @@ pub enum Integrity {
 /// A bundled plugin: whether its files match the hashes built into the app (else `code:
 /// PLUGIN_BUNDLED_MISMATCH`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BundledPlugin {
     pub id: String,
     pub version: String,

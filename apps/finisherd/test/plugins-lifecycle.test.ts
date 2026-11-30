@@ -678,7 +678,11 @@ describe("updates", () => {
     publish(s.reg, { packages: [code("@acme/tool", "1.1.0", [{ perm: "project:read" }, NET])] });
     // A person's refresh installs nothing that widens; the old version keeps running.
     const refreshed = await run(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revocations: [], updates: [] });
+    expect(refreshed.applied).toMatchObject({ revocations: [], updates: [] });
+    // It waits for a person, with the diff (owner decision 2026-11-30, #877).
+    expect(refreshed.applied.pending).toEqual([
+      { id: "@acme/tool", from: "1.0.0", version: "1.1.0", registryId: "team", added: [NET], widened: [], riskUp: true, foundAt: expect.any(Number) },
+    ]);
     expect(s.tables.installedOne("@acme/tool")?.version).toBe("1.0.0");
     const plan = await run(s.h["plugin.plan"]({ id: "@acme/tool", update: true }, as(CONSOLE)));
     expect([plan.action, plan.from]).toEqual(["update", "1.0.0"]);
@@ -792,7 +796,7 @@ describe("updates", () => {
     expect(await codeOf(s.h["registry.refresh"]({ id: "team" }, as(CONSOLE)))).toMatch(/^(TUF_|REGISTRY_)/);
     const all = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
     expect(all.results[0]?.kind).toBe("failed");
-    expect(all.applied).toEqual({ revocations: [], updates: [] });
+    expect(all.applied).toEqual({ revocations: [], updates: [], pending: [] });
     expect(snapshot()).toEqual(before);
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: true, state: "active" });
     // A plan from it fails with the refresh's error.

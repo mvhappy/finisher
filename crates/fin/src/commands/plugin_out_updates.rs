@@ -4,9 +4,18 @@
 //! plugin's `asksMore`, the notice of an app update that replaced it with a version asking for more.
 
 use crate::registry_output::UnixMs;
-use fin_plugin_api::permission::{Permission, Widening};
+use fin_plugin_api::permission::Permission;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+/// One permission an update widens: the same `perm`, granting more (fin-plugin-api's
+/// `Widening`, closed here as every output object is).
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Widening {
+    pub from: Permission,
+    pub to: Permission,
+}
 
 /// An update a person's refresh found and did not install (`PendingUpdateSchema`).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

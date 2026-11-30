@@ -102,13 +102,17 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable" | "plugin.agents", details: Record<string, unknown>, code?: string) =>
     audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", ...(code === undefined ? {} : { code }), details: code === undefined ? details : { ...details, code } });
 
-  /** The audit rows of an install or update: the permission count, and the diff it counts. */
+  /**
+   * The audit rows of an install or update: the permission count. The diff itself is not
+   * audited (net origins are links, which the audit log never holds, 5A Decision 4); the
+   * bundled status carries it (`asksMore`).
+   */
   const audited = (done: Installed): void => {
     const p = done.plan;
     const added = p.diff.added.length + p.diff.widened.length;
     const base = { pluginId: p.plugin.id, version: p.plugin.version };
     record(done.action === "install" ? "plugin.install" : "plugin.update", { ...base, permissionsAdded: added, risk: p.risk, auto: true });
-    if (added > 0) record("plugin.grant", { ...base, permissionsAdded: added, added: p.diff.added, widened: p.diff.widened, auto: true });
+    if (added > 0) record("plugin.grant", { ...base, permissionsAdded: added, auto: true });
     // The preset of a first install, or the reset of a widening replacement (8J Task 2).
     if (done.agents !== undefined) record("plugin.agents", { ...base, ...done.agents, auto: true });
   };
@@ -116,7 +120,7 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   /**
    * A bundled replacement that asks for more (owner decision 2026-11-30, option (a), Gitea #877):
    * the app update is the acceptance, so it was installed, and this is the person's notice, once
-   * (the status of this start; the audit row keeps the diff). This is the one place that decides it.
+   * (the status of this start; the audit row keeps its count). This is the one place that decides it.
    */
   const appUpdateAsksMore = (done: Installed): BundledAsksMore | undefined =>
     done.action === "install" || !asksMore(done.plan) ? undefined : { from: done.plan.from ?? "", ...asksMoreOf(done.plan) };

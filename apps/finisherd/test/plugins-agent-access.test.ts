@@ -282,8 +282,8 @@ describe("bundled and developer plugins", () => {
     const asksMore = { from: "1.0.0", added: [secrets(["api-key"])], widened: [{ from: NET, to: wider }], riskUp: expect.any(Boolean) };
     const listed = (await run(s.h["plugin.list"]())).bundled?.plugins.find((p) => p.id === PROBE);
     expect(listed).toEqual({ id: PROBE, version: "1.1.0", ok: true, asksMore });
-    // The audit log keeps the diff itself, not only its count.
-    expect(s.rows().filter((r) => r.kind === "plugin.grant").at(-1)?.details).toMatchObject({ pluginId: PROBE, version: "1.1.0", permissionsAdded: 2, added: [secrets(["api-key"])], widened: [{ from: NET, to: wider }], auto: true });
+    // The audit log keeps its count; never the origins, which are links (5A Decision 4).
+    expect(s.rows().filter((r) => r.kind === "plugin.grant").at(-1)?.details).toEqual({ pluginId: PROBE, version: "1.1.0", permissionsAdded: 2, auto: true });
     // Once: the next start finds it installed and says nothing more.
     await run(s.plugins.syncBundled());
     expect(s.plugins.bundled().plugins.find((p) => p.id === PROBE)).not.toHaveProperty("asksMore");
