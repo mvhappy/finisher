@@ -55,7 +55,8 @@ enum Step {
     Export { s: usize },
     /// Server `s` polls.
     Poll { s: usize },
-    /// The clock runs past the idle window (30 s) with nothing bound; then everyone polls.
+    /// The clock runs past the idle window (30 s) with nothing bound, every server's table
+    /// judging each second ([`Run::advance_stepped`]); then everyone polls.
     Idle,
     /// Another holder takes branch `b`'s record over at the next epoch, in place.
     Lose { b: usize },
@@ -212,7 +213,9 @@ impl Run<'_> {
     }
 
     /// One write of server `i` to `branch`; a `CATCHING_UP` after its acquisition is retried
-    /// once the directory-cache wait is over, as a client retries.
+    /// once the directory-cache wait is over, as a client retries. The wait is stepped
+    /// ([`Run::advance_stepped`]): the other servers' tables beat through it on the fake clock,
+    /// so a starved thread never self-fences a lease the opening asserts held (#990).
     fn commit(&mut self, i: usize, branch: &str) -> Result<(), TestCaseError> {
         self.write(i, branch).map(|_| ())
     }
@@ -225,7 +228,7 @@ impl Run<'_> {
         if let Err(err) = &r
             && is::waits_out(err)
         {
-            self.e.advance(11);
+            self.advance_stepped(11);
             self.e.poll(&mut self.stores[i]);
             r = try_once(&mut self.stores[i], &id, branch);
         }
@@ -279,7 +282,7 @@ impl Run<'_> {
                 self.e.poll(&mut self.stores[s]);
             }
             Step::Idle => {
-                self.e.advance(35);
+                self.advance_stepped(35);
                 self.poll_all();
             }
             Step::Lose { b } => {
@@ -362,6 +365,13 @@ impl Run<'_> {
             }
         }
         self.observe()
+    }
+
+    /// [`is::Env::advance_stepped`] over every server's lease table: each judges every second
+    /// on the fake clock (#990).
+    fn advance_stepped(&self, secs: u64) {
+        let stores: Vec<&Store> = self.stores.iter().collect();
+        self.e.advance_stepped(&is::tables(&stores), secs);
     }
 
     fn n_servers(&self) -> usize {
