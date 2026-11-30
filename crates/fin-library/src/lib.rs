@@ -70,7 +70,7 @@ pub use open::{AbsoluteOpenError, open_absolute, open_for_read, split_absolute};
 pub use probe::{FileRef, ProbeOutcome, probe_file};
 pub use raw::RawRel;
 pub use source::{Attrs, DirHandle, Listing, RawEntry, RootStat, Source, file_identity, same_file};
-pub use timing::Timing;
+pub use timing::{SystemWalkClock, Timing, WalkClock};
 pub use types::{
     DirDone, EntryType, Expect, KnownDir, OpenError, Placeholder, RootState, SampleEntry,
     ScanBatch, ScanEntry, VolumeIdentity,

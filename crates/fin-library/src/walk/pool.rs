@@ -11,6 +11,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::timing::WalkClock;
+
 use super::code;
 use super::poll::{MountCheck, Work};
 use crate::exclude::Excludes;
@@ -67,7 +69,7 @@ impl Drop for Held {
     }
 }
 
-/// A task's progress clock (nanoseconds since the pool started, [`Pool::now`]) and whether
+/// A task's progress clock (nanoseconds on the walk's [`WalkClock`], [`Pool::now`]) and whether
 /// its worker has finished it. A finished task is never overdue: its answer may sit in the
 /// channel while the coordinator is busy in the sink.
 #[derive(Default)]
@@ -131,7 +133,7 @@ struct Shared {
     excludes: Excludes,
     tasks: Mutex<Receiver<Task>>,
     done: Sender<(u64, Outcome)>,
-    start: Instant,
+    clock: Arc<dyn WalkClock>,
     held: Arc<AtomicUsize>,
     /// Tasks handed out whose `run` has not returned (stuck ones included); the worker
     /// releases its task's slot when the read returns, whether or not it was abandoned.
@@ -151,7 +153,12 @@ pub(crate) struct Pool {
 }
 
 impl Pool {
-    pub(crate) fn new(src: Arc<dyn Source>, excludes: Excludes, threads: usize) -> Pool {
+    pub(crate) fn new(
+        src: Arc<dyn Source>,
+        excludes: Excludes,
+        threads: usize,
+        clock: Arc<dyn WalkClock>,
+    ) -> Pool {
         let (tasks, rx) = mpsc::channel();
         let (done, done_rx) = mpsc::channel();
         Pool {
@@ -160,7 +167,7 @@ impl Pool {
                 excludes,
                 tasks: Mutex::new(rx),
                 done,
-                start: Instant::now(),
+                clock,
                 held: Arc::new(AtomicUsize::new(0)),
                 inflight: AtomicUsize::new(0),
             }),
@@ -172,9 +179,11 @@ impl Pool {
         }
     }
 
-    /// The walk's clock (progress stamps are nanoseconds since the pool started).
+    /// The walk's clock (progress stamps are nanoseconds on [`WalkOpts::clock`]).
+    ///
+    /// [`WalkOpts::clock`]: super::WalkOpts::clock
     pub(crate) fn now(&self) -> u64 {
-        stamp(self.shared.start)
+        stamp(&*self.shared.clock)
     }
 
     pub(crate) fn since(&self, stamp: u64) -> Duration {
@@ -230,8 +239,8 @@ impl Pool {
     }
 }
 
-fn stamp(start: Instant) -> u64 {
-    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+fn stamp(clock: &dyn WalkClock) -> u64 {
+    u64::try_from(clock.now().as_nanos()).unwrap_or(u64::MAX)
 }
 
 fn worker(shared: &Shared) {
@@ -260,7 +269,7 @@ fn failed(e: &io::Error) -> Outcome {
 }
 
 fn run(sh: &Shared, t: &Task) -> Outcome {
-    let tick = || t.progress.tick(stamp(sh.start));
+    let tick = || t.progress.tick(stamp(&*sh.clock));
     let src = &*sh.src;
     let opened = match (&t.parent, t.rel.name()) {
         (Some(p), Some(name)) => src.open_child(&p.dir, name),

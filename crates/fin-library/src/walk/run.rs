@@ -61,7 +61,7 @@ impl<'a> Walker<'a> {
         let threads = opts.threads.clamp(1, super::pool::TASKS_MAX);
         Walker {
             plan,
-            pool: Pool::new(src, opts.excludes.clone(), threads),
+            pool: Pool::new(src, opts.excludes.clone(), threads, Arc::clone(&opts.clock)),
             batch: Batcher::new(
                 sink,
                 cancel,

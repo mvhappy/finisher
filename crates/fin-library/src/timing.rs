@@ -1,7 +1,8 @@
 //! The walker's deadlines (Decision 18), injected so tests scale them instead of sleeping
 //! through them (plan: "worker timeouts are scaled through test-hooks params, never slept").
 
-use std::time::Duration;
+use std::fmt;
+use std::time::{Duration, Instant};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,36 @@ impl Timing {
             entry: d.entry / factor,
             flush: d.flush / factor,
         }
+    }
+}
+
+/// The monotonic clock a walk's read deadlines (`Timing::entry`) are measured on: real time
+/// ([`SystemWalkClock`]) unless a test drives it, so whether a read is overdue never depends
+/// on how the host scheduled the test's threads.
+pub trait WalkClock: Send + Sync + fmt::Debug {
+    /// Time since the clock's origin; it never goes back.
+    fn now(&self) -> Duration;
+}
+
+/// Real time since the clock was made.
+#[derive(Debug, Clone, Copy)]
+pub struct SystemWalkClock(Instant);
+
+impl SystemWalkClock {
+    pub fn new() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl Default for SystemWalkClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl WalkClock for SystemWalkClock {
+    fn now(&self) -> Duration {
+        self.0.elapsed()
     }
 }
 
