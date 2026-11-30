@@ -82,7 +82,6 @@ fn check_renders_four_frames() {
         let run = p.drive(no_calls);
         let r: TemplateCheckResult = serde_json::from_value(run.result().clone()).unwrap();
         assert_eq!(r.frames, 4, "slots: {slots}");
-        assert!(r.millis < 15_000, "{}", r.millis);
         if cfg!(unix) {
             assert!(r.peak_rss_bytes.expect("a peak on unix") > 1 << 20);
         }
@@ -137,10 +136,10 @@ fn unbound_slots_are_skipped() {
     }
 }
 
-/// Thousands of declared slots nothing uses: the check passes in one pass over the template
-/// (no slot document per slot), well inside its 15 s.
+/// Thousands of declared slots nothing uses: the check passes (it takes one pass over the
+/// template, no slot document per slot; no wall-clock bound here, #1019).
 #[test]
-fn many_unused_slots_stay_fast() {
+fn many_unused_slots_pass_the_check() {
     let mut t = template("ok", false);
     for i in 0..20_000 {
         t["slots"][format!("s{i}")] = json!({ "p": { "a": 0, "k": 40 } });

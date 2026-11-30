@@ -48,8 +48,7 @@ fn a_cancelled_look_is_the_jobs_error_and_leaves_no_source_behind() {
     start(&mut p, &fx, &first);
     // The fake reports its session's `send` hanging: the look waits on the decode.
     stderr.wait_for(HANG_NOTICE);
-    p.cancel("j1");
-    let run = p.drive(no_calls);
+    let run = p.cancel_and_drive("j1");
     assert_eq!(run.error().code, "JOB_CANCELLED", "{:?}", run.end);
     // The next look opens its source again (the fake's later sessions fail to open, so the
     // session takes the software decoder, which draws it).

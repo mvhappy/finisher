@@ -263,7 +263,6 @@ fn a_cancel_ends_a_probe_stuck_on_a_hardware_decoder() {
     w.send(&HostMsg::Start(start));
     // The fake reports its session's `send` hanging: the probe waits on the decode.
     stderr.wait_for(fin_codecs::testing::fake::HANG_NOTICE);
-    w.cancel("j1");
-    let run = w.drive(no_calls);
+    let run = w.cancel_and_drive("j1");
     assert_eq!(run.error().code, "JOB_CANCELLED", "{:?}", run.end);
 }

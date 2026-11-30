@@ -358,8 +358,8 @@ const THROTTLED_PRIORITY: i32 = 4;
 /// lowers itself after `hello` (fin_jobs::qos), so it is polled for. Each is measured against
 /// this test process's own priority (#1030): a niced caller (`heavy`, `nice -n 15`) gives its
 /// workers a lower base, and a QoS tier only caps the priority, so normal is the caller's own,
-/// utility and background are no higher than the one above them, and strictly lower wherever the
-/// tier's cap is below it (un-niced, all three differ).
+/// utility is exactly the caller's priority capped at utility's, and background is throttled
+/// below both (un-niced, all three differ).
 #[cfg(target_os = "macos")]
 #[test]
 fn qos_nice_applied() {
@@ -373,15 +373,15 @@ fn qos_nice_applied() {
         let p = h.spawn(g, req).unwrap();
         pids.push(h.hello(p).pid);
     }
-    let lowered = |above: i32, at: i32, cap: i32| at <= above && (above <= cap || at < above);
     let until = Instant::now() + Duration::from_secs(20);
     loop {
         let prio: Vec<i32> = pids.iter().map(|&p| task_priority(p)).collect();
+        // A niced caller's priority is at least 11, above the throttle ceiling, so utility
+        // (the caller's priority capped at utility's) always stays above background.
         if prio[0] == base
-            && lowered(prio[0], prio[1], UTILITY_PRIORITY)
-            && prio[1] <= UTILITY_PRIORITY
-            && lowered(prio[1], prio[2], THROTTLED_PRIORITY)
+            && prio[1] == base.min(UTILITY_PRIORITY)
             && prio[2] <= THROTTLED_PRIORITY
+            && prio[2] < prio[1]
         {
             break;
         }

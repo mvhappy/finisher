@@ -211,13 +211,14 @@ mod hooks {
 
     const MARK: &[u8] = b"<!--fin-test:svgCheck:";
 
-    /// The marker's action: `crash` aborts, `hang` sleeps for good, `grow` touches 8 MiB every
-    /// 10 ms up to 2 GiB (the host's memory limit ends it), `burst` lowers the address-space
-    /// limit to 512 MiB and allocates past it at once, `peak<N>` touches N MiB, holds it for
-    /// 300 ms and frees it, then the check goes on (a brief peak near the resident cap).
+    /// The most re-touch passes `all_resident` makes before it gives up on `mincore`.
+    #[cfg(unix)]
+    const PASSES: usize = 50;
+
     /// Makes every page of `buf` resident at the same time: `mlock` pins them where the
-    /// memlock limit allows it; otherwise each pass touches every page again until `mincore`
-    /// finds them all in memory.
+    /// memlock limit allows it; otherwise up to `PASSES` passes touch every page again until
+    /// `mincore` finds them all in memory, then it goes on (the peak assertion reports the
+    /// measured value, rather than the worker spinning).
     #[cfg(unix)]
     fn all_resident(buf: &mut [u8]) {
         let page = page_size();
@@ -226,7 +227,7 @@ mod hooks {
         if unsafe { libc::mlock(buf.as_ptr().cast(), buf.len()) } == 0 {
             return;
         }
-        loop {
+        for _ in 0..PASSES {
             for i in (0..buf.len()).step_by(page) {
                 // SAFETY: `i` is inside `buf`; a volatile read-write keeps the touch.
                 unsafe {
@@ -263,6 +264,10 @@ mod hooks {
         usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096)
     }
 
+    /// The marker's action: `crash` aborts, `hang` sleeps for good, `grow` touches 8 MiB every
+    /// 10 ms up to 2 GiB (the host's memory limit ends it), `burst` lowers the address-space
+    /// limit to 512 MiB and allocates past it at once, `peak<N>` touches N MiB, holds it for
+    /// 300 ms and frees it, then the check goes on (a brief peak near the resident cap).
     pub fn run(bytes: &[u8]) -> Result<(), JobError> {
         let Some(at) = bytes.windows(MARK.len()).position(|w| w == MARK) else {
             return Ok(());

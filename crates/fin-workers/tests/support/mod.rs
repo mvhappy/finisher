@@ -120,6 +120,9 @@ pub struct Proc {
     lines: Receiver<Vec<u8>>,
     host_seq: u64,
     worker_seq: u64,
+    /// Set while a cancelled job is awaited ([`Proc::cancel_and_drive`]): `alive` messages do
+    /// not extend it.
+    end_by: Option<Instant>,
 }
 
 pub fn spawn(family: &str) -> Proc {
@@ -196,6 +199,7 @@ fn spawn_inner(args: &[&str], env: &[(&str, String)], stderr: Stdio) -> Proc {
         lines,
         host_seq: 0,
         worker_seq: 0,
+        end_by: None,
     }
 }
 
@@ -217,7 +221,13 @@ impl Proc {
         loop {
             match self.lines.recv_timeout(WAIT) {
                 Ok(line) => match self.decode(&line) {
-                    WorkerMsg::Alive {} => continue,
+                    WorkerMsg::Alive {} => {
+                        // A worker that is only alive has not ended its job.
+                        assert!(
+                            self.end_by.is_none_or(|t| Instant::now() < t),
+                            "the cancelled job did not end within {WAIT:?}"
+                        );
+                    }
                     m => return Some(m),
                 },
                 Err(RecvTimeoutError::Disconnected) => return None,
@@ -244,6 +254,18 @@ impl Proc {
             job: job.into(),
             reason: CancelReason::Cancel,
         });
+    }
+
+    /// Sends a `cancel` for `job` and reads until the job ends, failing if it takes longer than
+    /// `WAIT` even while the worker keeps sending `alive`: a hang guard (a broken cancel fails
+    /// here, not at the test hang scale's ten-minute deadline), not a timing assertion.
+    #[allow(dead_code, reason = "not every test binary cancels")]
+    pub fn cancel_and_drive(&mut self, job: &str) -> Run {
+        self.end_by = Some(Instant::now() + WAIT);
+        self.cancel(job);
+        let run = self.drive(no_calls);
+        self.end_by = None;
+        run
     }
 
     /// Reads until the job ends, answering each call with `reply(method, params)`. Messages
