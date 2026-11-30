@@ -5,6 +5,9 @@
 // and a folder is never asked again while its first ask is pending. A resolution still running
 // holds one of libuv's pool threads, which Node joins at exit: it is reported to the exit guard
 // (`exit-guard.ts`), so finisherd then exits by `SIGKILL` rather than hang on a dead mount.
+// The wait and the reuse are timed on `FolderClock` (the system's by default): a test that decides
+// on live paths holds it (`useFolderClock`, #983), so a resolution that answers late under load
+// is waited for, never cut by time; a test of the wait itself keeps the system's.
 import type { PathEnv } from "./cli-kernel.ts";
 import { stuckSource } from "./exit-guard.ts";
 
@@ -14,6 +17,30 @@ export const RESOLVE_TTL_MS = 5_000;
 export const RESOLVE_WAIT_MS = 100;
 /** The folders remembered per file system; the oldest settled one goes first past it. */
 const RESOLVE_MAX = 4_096;
+
+/** The clock the wait and the reuse are timed on (module docs): milliseconds and a timer. */
+export interface FolderClock {
+  now(): number;
+  /** Calls `fire` after `ms`; the function returned cancels it. */
+  after(ms: number, fire: () => void): () => void;
+}
+const SYSTEM: FolderClock = {
+  now: () => Date.now(),
+  after: (ms, fire) => {
+    const timer = setTimeout(fire, ms);
+    return () => clearTimeout(timer);
+  },
+};
+let clock: FolderClock = SYSTEM;
+
+/** Replaces the clock (a test's, module docs); the function returned restores the one before. */
+export function useFolderClock(c: FolderClock): () => void {
+  const before = clock;
+  clock = c;
+  return () => {
+    clock = before;
+  };
+}
 
 /** `kernelPath` (`cli-kernel.ts`) off the event loop: `realpath` of the longest existing prefix, the rest as written; null where it cannot be resolved. */
 export async function kernelPathAsync(p: string, env: PathEnv): Promise<string | null> {
@@ -62,7 +89,7 @@ const resolutions = new WeakMap<PathEnv, Map<string, Resolution>>();
 export async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv): Promise<ReadonlyMap<string, string | null | undefined>> {
   let cache = resolutions.get(env);
   if (cache === undefined) resolutions.set(env, (cache = new Map()));
-  const now = Date.now();
+  const now = clock.now();
   const waits: Promise<void>[] = [];
   let deadline = now;
   for (const f of folders) {
@@ -98,7 +125,7 @@ export async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv)
         )
         .finally(() => {
           running--;
-          entry.at = Date.now();
+          entry.at = clock.now();
           entry.pending = undefined;
         });
     }
@@ -108,9 +135,9 @@ export async function resolveFolders(folders: ReadonlySet<string>, env: PathEnv)
     }
   }
   if (waits.length > 0) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.all(waits), new Promise<void>((done) => (timer = setTimeout(done, deadline - now)))]);
-    clearTimeout(timer);
+    let cancel: (() => void) | undefined;
+    await Promise.race([Promise.all(waits), new Promise<void>((done) => (cancel = clock.after(deadline - now, done)))]);
+    cancel?.();
   }
   return new Map([...folders].map((f) => [f, cache.get(f)?.value]));
 }
