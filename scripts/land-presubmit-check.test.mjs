@@ -11,7 +11,7 @@ import { fixtureRoot } from "./gate-helpers.mjs";
 // This node's own dir first: a dir dropped for its heavy may be where node is.
 const hostPath = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter).filter((d) => d && !existsSync(join(d, "heavy")))].join(delimiter);
 const baseEnv = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_") && !k.startsWith("HEAVY_") && k !== "CARGO_TARGET_DIR")),
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_") && !k.startsWith("HEAVY_") && k !== "CARGO_TARGET_DIR" && k !== "XDG_CONFIG_HOME")),
   PATH: hostPath,
 };
 const SKIP = process.platform === "win32" && "bash runner";

@@ -32,6 +32,12 @@ test("unset, the host's presubmit.env names it: quotes, export, comments, ~/ and
   assert.equal(root({ LAND_PRESUBMIT_ENV_FILE: other }, "LAND_PRESUBMIT_TARGET_ROOT=/not-this\n").out, "/other");
 });
 
+test("as land reads the file: the first line of the key wins; a caller's empty value stands (the default then)", { skip: SKIP }, () => {
+  assert.equal(root({}, "LAND_PRESUBMIT_TARGET_ROOT=/first\nLAND_PRESUBMIT_TARGET_ROOT=/second\n").out, "/first");
+  const r = root({ LAND_PRESUBMIT_TARGET_ROOT: "" }, "LAND_PRESUBMIT_TARGET_ROOT=/from-file\n");
+  assert.equal(r.out, `${r.home}/.cache/fin-targets`);
+});
+
 test("with neither, ~/.cache/fin-targets", { skip: SKIP }, () => {
   const r = root({});
   assert.equal(r.out, `${r.home}/.cache/fin-targets`);

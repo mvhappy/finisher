@@ -8,7 +8,8 @@
 # its other settings are land's to apply, not this script's.
 land_target_root() {
   local f=${LAND_PRESUBMIT_ENV_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/lanes/presubmit.env} line v=""
-  if [ -n "${LAND_PRESUBMIT_TARGET_ROOT:-}" ]; then v=$LAND_PRESUBMIT_TARGET_ROOT
+  # As land: a variable the caller set wins, even empty; in the file the first line of the key does.
+  if [ -n "${LAND_PRESUBMIT_TARGET_ROOT+x}" ]; then v=$LAND_PRESUBMIT_TARGET_ROOT
   elif [ -r "$f" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       line=${line%$'\r'}
@@ -16,6 +17,7 @@ land_target_root() {
       v=${BASH_REMATCH[2]}; v=${v%"${v##*[![:space:]]}"}
       if [[ $v =~ ^\"(.*)\"$ ]] || [[ $v =~ ^\'(.*)\'$ ]]; then v=${BASH_REMATCH[1]}
       else v=${v%%[[:space:]]#*}; v=${v%"${v##*[![:space:]]}"}; fi
+      break
     done < "$f"
     # shellcheck disable=SC2088 # a literal ~ in the file
     case $v in "~") v=$HOME ;; "~/"*) v=$HOME/${v#"~/"} ;; esac
