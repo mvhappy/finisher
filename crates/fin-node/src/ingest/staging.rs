@@ -367,7 +367,8 @@ impl Sessions {
     }
 
     /// Ends `session` here and removes its staging folder (a link there is removed, never
-    /// followed); done already when nothing is there. The session is held until the folder is
+    /// followed; the folder and its `data` are checked as a resume checks them before anything
+    /// goes, `SERVER_DATA_UNSAFE` else); done already when nothing is there. The session is held until the folder is
     /// gone, so nothing reopens it meanwhile: `INGEST_BUSY` while another call has it.
     pub fn discard(&self, dir: &Path, session: &str) -> Result<(), Error> {
         check_id(session)?;
@@ -389,7 +390,7 @@ impl Sessions {
         if let Some(f) = self.hooks.before_remove.lock().unwrap().take() {
             f(self);
         }
-        let removed = os::remove(&root, session).map_err(|e| io_error("remove", &e));
+        let removed = os::remove(&root, session).map_err(|e| open_error(e, dir, session, false));
         settle(&self.map, session, None);
         removed
     }

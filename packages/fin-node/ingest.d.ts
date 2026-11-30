@@ -66,7 +66,10 @@ export declare function ingestResume(dir: string, sessionId: string, bytes: numb
 /**
  * Ends `sessionId` in this process and removes its staging folder (a link there is removed,
  * never followed); resolves when nothing is there. The session is held until the folder is gone,
- * so no resume reopens it meanwhile. Rejects `INGEST_BUSY` while another call has it,
- * `INVALID_REQUEST {reason: otherStagingRoot}` for a session open here under another `dir`.
+ * so no resume reopens it meanwhile. The folder and its `data` are checked as `ingestResume`
+ * checks them before anything is deleted. Rejects `INGEST_BUSY` while another call has it,
+ * `INVALID_REQUEST {reason: otherStagingRoot}` for a session open here under another `dir`,
+ * `SERVER_DATA_UNSAFE {path, problems}` (a second link or a folder at `data`, another owner, an
+ * open mode or DACL: nothing is deleted), `IO_ERROR`.
  */
 export declare function ingestDiscard(dir: string, sessionId: string): Promise<void>;

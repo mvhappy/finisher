@@ -620,6 +620,29 @@ fn hard_linked_staging_refused() {
     assert_eq!(e.details["problems"], serde_json::json!(["links 2"]));
 }
 
+/// Re-review item 4: a discard checks the session folder and its `data` as an open does before
+/// deleting anything: a second link or a folder at `data` is refused and nothing goes.
+#[test]
+fn discard_refuses_a_tampered_staging_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let s = Sessions::default();
+        s.open(tmp.path(), "s1", 10).unwrap();
+        s.open(tmp.path(), "s2", 10).unwrap();
+    }
+    let other = tmp.path().join("other");
+    fs::hard_link(data(tmp.path(), "s1"), &other).unwrap();
+    fs::remove_file(data(tmp.path(), "s2")).unwrap();
+    fs::create_dir(data(tmp.path(), "s2")).unwrap();
+    let s = Sessions::default();
+    for id in ["s1", "s2"] {
+        let e = s.discard(tmp.path(), id).unwrap_err();
+        assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{id}: {e:?}");
+    }
+    assert!(data(tmp.path(), "s1").is_file() && other.is_file());
+    assert!(data(tmp.path(), "s2").is_dir());
+}
+
 /// Item 7: a cut back that fails is reported, and the session says so until it recovers.
 #[test]
 fn rollback_failure_is_reported() {

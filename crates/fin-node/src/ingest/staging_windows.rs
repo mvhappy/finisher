@@ -26,6 +26,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
 use windows_sys::Win32::Foundation::{
     ERROR_DIRECTORY, HANDLE, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
 };
+use windows_sys::Win32::Security::SECURITY_DESCRIPTOR;
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
@@ -77,7 +78,9 @@ fn nt_at(
         RootDirectory: dir.as_raw_handle() as HANDLE,
         ObjectName: &us,
         Attributes: OBJ_CASE_INSENSITIVE,
-        SecurityDescriptor: sd.map_or(ptr::null(), |d| d.as_ptr().cast_const()),
+        SecurityDescriptor: sd.map_or(ptr::null(), |d| {
+            d.as_ptr().cast::<SECURITY_DESCRIPTOR>().cast_const()
+        }),
         SecurityQualityOfService: ptr::null(),
     };
     let mut h: HANDLE = ptr::null_mut();
@@ -155,9 +158,7 @@ fn validate(f: &File, folder: bool, path: &Path) -> Result<(), OpenErr> {
 
 /// Deletes what the handle holds when its last handle closes (a link is deleted itself).
 fn delete_on_close(f: &File) -> io::Result<()> {
-    let disposition = FILE_DISPOSITION_INFO {
-        DeleteFile: true.into(),
-    };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: a live handle opened with DELETE, and a valid FILE_DISPOSITION_INFO of the size given.
     let ok = unsafe {
         SetFileInformationByHandle(
@@ -288,37 +289,44 @@ pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
     Ok(file)
 }
 
-/// Deletes `data` and the session folder through handles opened relative to their parents; a
-/// link or file at the session's name is deleted itself, never followed.
-pub(super) fn remove(root: &File, session: &str) -> io::Result<()> {
-    let access = DELETE | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_TRAVERSE;
+/// Deletes `data` and the session folder through handles opened relative to their parents, after
+/// [`validate`] passed each (a second link, a folder at `data`, a reparse point there, another
+/// owner or DACL are refused before any delete); a link or file at the session's name is deleted
+/// itself, never followed.
+pub(super) fn remove(root: &File, session: &str) -> Result<(), OpenErr> {
+    let io = |e| OpenErr::Io("remove", e);
     let entry = match nt_at(
         root,
         session,
-        access,
+        DIR_ACCESS,
         FILE_OPEN,
         FILE_OPEN_FOR_BACKUP_INTENT,
         None,
     ) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
+        Err(e) => return Err(io(e)),
     };
-    let i = info(&entry)?;
+    let i = info(&entry).map_err(|e| OpenErr::Io("inspect", e))?;
     let plain_folder = i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0
         && i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
     if plain_folder {
-        let access = DELETE | FILE_READ_ATTRIBUTES;
-        match nt_at(&entry, DATA, access, FILE_OPEN, 0, None) {
+        let path = Path::new(session);
+        validate(&entry, true, path)?;
+        // No FILE_NON_DIRECTORY_FILE: a folder at `data` opens, and `validate` refuses it.
+        let access = DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL;
+        let options = FILE_OPEN_FOR_BACKUP_INTENT;
+        match nt_at(&entry, DATA, access, FILE_OPEN, options, None) {
             Ok(data) => {
-                delete_on_close(&data)?;
+                validate(&data, false, &path.join(DATA))?;
+                delete_on_close(&data).map_err(io)?;
                 drop(data);
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+            Err(e) => return Err(io(e)),
         }
     }
-    delete_on_close(&entry)
+    delete_on_close(&entry).map_err(io)
 }
 
 pub(super) fn write_all_at(f: &File, mut buf: &[u8], mut at: u64) -> io::Result<()> {

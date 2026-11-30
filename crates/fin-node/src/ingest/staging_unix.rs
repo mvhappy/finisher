@@ -233,10 +233,12 @@ pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
     checked(file, false)
 }
 
-/// Removes `data` and the session folder, each through its folder's descriptor; a link or file
-/// at the session's name is removed itself, never followed.
-pub(super) fn remove(root: &File, session: &str) -> io::Result<()> {
-    let name = c(OsStr::new(session))?;
+/// Removes `data` and the session folder, each through its folder's descriptor, after both were
+/// checked as an open checks them (a second link, a folder at `data`, another owner, an open
+/// mode are refused); a link or file at the session's name is removed itself, never followed.
+pub(super) fn remove(root: &File, session: &str) -> Result<(), OpenErr> {
+    let io = |e| OpenErr::Io("remove", e);
+    let name = c(OsStr::new(session)).map_err(io)?;
     let unlink = |at: &File, name: &CString, flags: libc::c_int| {
         // SAFETY: `at` is open and `name` NUL-terminated.
         if unsafe { libc::unlinkat(at.as_raw_fd(), name.as_ptr(), flags) } == 0 {
@@ -246,12 +248,23 @@ pub(super) fn remove(root: &File, session: &str) -> io::Result<()> {
         if e.kind() == io::ErrorKind::NotFound {
             Ok(())
         } else {
-            Err(e)
+            Err(OpenErr::Io("remove", e))
         }
     };
     match open_at(root, session, DIR, 0) {
         Ok(folder) => {
-            unlink(&folder, &c(OsStr::new(DATA))?, 0)?;
+            let folder = checked(folder, true)?;
+            // O_NONBLOCK: a FIFO planted at the name never holds the call.
+            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+            match open_at(&folder, DATA, flags, 0) {
+                Ok(f) => drop(checked(f, false)?),
+                Err(e) if e.raw_os_error() == Some(libc::ENOENT) => {}
+                Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+                    return Err(unsafe_at(&folder, DATA, false));
+                }
+                Err(e) => return Err(io(e)),
+            }
+            unlink(&folder, &c(OsStr::new(DATA)).map_err(io)?, 0)?;
             drop(folder);
             unlink(root, &name, libc::AT_REMOVEDIR)
         }
@@ -262,7 +275,7 @@ pub(super) fn remove(root: &File, session: &str) -> io::Result<()> {
         Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
             unlink(root, &name, 0)
         }
-        Err(e) => Err(e),
+        Err(e) => Err(io(e)),
     }
 }
 
