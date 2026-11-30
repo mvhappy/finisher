@@ -1,0 +1,308 @@
+//! A `plugin.file` v1 job's params and answer (fc §3.11; plan 8L Decisions 3, 6 and 7): one cold
+//! kind for the three directions of a file command.
+//!
+//! The host builds [`FileRun`] and the engine validates every submit with it and
+//! [`FileRun::check`] (fin-node's `plugin_params.rs`), so it refuses unknown fields (a new field
+//! is a new kind version) and carries, per direction, exactly what that direction reads: an
+//! import its `input` (staged in `in/<name>`) and the `snapshot` held at submit, an export the
+//! `snapshot` only, a publish the `input` only. The plugin answers [`FileResult`], which the host
+//! decodes (refusing unknown fields) and checks with [`FileResult::check`] against the run and
+//! the command's `produces` before it commits, places or reports anything.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::command::CommandOut;
+use super::errors::{PluginError, codes};
+use crate::manifest::{FileDirection, RESERVED_DEVICE_NAMES};
+use crate::media_types;
+
+/// The job kind of a file command (`<family>.<kind>`, as `plugin.analyze`).
+pub const FILE_KIND: &str = "plugin.file";
+/// The version of [`FILE_KIND`]'s params and answer.
+pub const FILE_KIND_VERSION: u32 = 1;
+/// The longest input or output file name, in bytes ([`file_name_ok`]).
+pub const MAX_FILE_NAME_BYTES: usize = 128;
+/// The largest input an import or a publish stages (Decision 4: 2 GiB; the host refuses a
+/// larger source `FILE_INPUT_TOO_LARGE {max}` before it builds the run).
+pub const MAX_FILE_INPUT_BYTES: u64 = 2 << 30;
+/// The most files one export answers (Decision 6).
+pub const MAX_EXPORT_FILES: usize = 16;
+/// The most bytes one export's files hold together (Decision 6: 1 GiB).
+pub const MAX_EXPORT_BYTES: u64 = 1 << 30;
+/// The most bytes a publish receipt's text holds, `url`, `id` and `message` together (4 KiB).
+pub const MAX_RECEIPT_TEXT_BYTES: usize = 4096;
+
+/// The file the host staged in this job's `in/` before the process started.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileInput {
+    /// The file's name in `in/` ([`file_name_ok`]); its extension is `mediaType`'s.
+    pub name: String,
+    /// Its type, a row of the host's table that the command `accepts`.
+    pub media_type: String,
+    /// Its size as staged, at most [`MAX_FILE_INPUT_BYTES`].
+    pub bytes: u64,
+    /// BLAKE3 of its bytes as staged, 64 lower-case hex digits.
+    pub blake3: String,
+}
+
+/// The branch state the run reads, held by the host from submit to the job's end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileSnapshot {
+    pub project: String,
+    pub branch: String,
+    pub rev: u64,
+    /// The host's handle on the snapshot it held at submit (opaque to plugins, as
+    /// `CommandRun.snapshot`): every `project.snapshot` page of this job is that snapshot's.
+    pub held: String,
+}
+
+/// A `plugin.file` v1 job's params.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileRun {
+    /// The file command's name in the manifest (not the `plugin:<id>/` registry name).
+    pub command: String,
+    pub direction: FileDirection,
+    /// The arguments, checked by the host against the command's `args` schema.
+    pub args: Value,
+    /// Import and publish only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<FileInput>,
+    /// Import and export only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<FileSnapshot>,
+}
+
+impl FileRun {
+    /// The fields match the direction and the input is well formed; `Err` says which rule
+    /// failed (the engine's submit error; the host built the params, so no plugin text).
+    pub fn check(&self) -> Result<(), String> {
+        let (needs_input, needs_snapshot) = match self.direction {
+            FileDirection::Import => (true, true),
+            FileDirection::Export => (false, true),
+            FileDirection::Publish => (true, false),
+        };
+        let d = direction_name(self.direction);
+        match (needs_input, &self.input) {
+            (true, None) => return Err(format!("a {d} run needs input")),
+            (false, Some(_)) => return Err(format!("a {d} run carries no input")),
+            _ => {}
+        }
+        match (needs_snapshot, &self.snapshot) {
+            (true, None) => return Err(format!("a {d} run needs snapshot")),
+            (false, Some(_)) => return Err(format!("a {d} run carries no snapshot")),
+            _ => {}
+        }
+        if let Some(i) = &self.input {
+            if !file_name_ok(&i.name) {
+                return Err("input.name is not [A-Za-z0-9._-]{1,128}".into());
+            }
+            if !media_types::is_media_type(&i.media_type) {
+                return Err("input.mediaType is not in the host's table".into());
+            }
+            if type_of_name(&i.name) != Some(i.media_type.as_str()) {
+                return Err("input.name's extension is not input.mediaType's".into());
+            }
+            if i.bytes > MAX_FILE_INPUT_BYTES {
+                return Err(format!("input.bytes is over {MAX_FILE_INPUT_BYTES}"));
+            }
+            if !hex64(&i.blake3) {
+                return Err("input.blake3 is not 64 lower-case hex digits".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An import's transaction: fin-core ops, read and committed exactly as a command's
+/// `CommandOut::Tx` (Decision 5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileTx {
+    pub ops: Vec<fin_core::Op>,
+    /// As `CommandOut::Tx.schemaVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
+    /// As `CommandOut::Tx.minSchemaVersion`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_schema_version: Option<u32>,
+}
+
+impl FileTx {
+    /// This transaction as the command result the host's commit path reads.
+    pub fn into_command_out(self) -> CommandOut {
+        CommandOut::Tx {
+            ops: self.ops,
+            schema_version: self.schema_version,
+            min_schema_version: self.min_schema_version,
+        }
+    }
+}
+
+/// One file an export wrote to its `out/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileOutput {
+    /// A plain name in `out/` ([`file_name_ok`]) with an extension of `mediaType`.
+    pub name: String,
+    /// One of the command's `produces`.
+    pub media_type: String,
+    /// The file's size, as written through the SDK's declared-size writer.
+    pub bytes: u64,
+}
+
+/// What a publish target answered: data shown to the invoker (scrubbed for agents, M2).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// A `plugin.file` v1 job's answer, one per direction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(
+    tag = "direction",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum FileResult {
+    Import { tx: FileTx },
+    Export { files: Vec<FileOutput> },
+    Publish { receipt: FileReceipt },
+}
+
+impl FileResult {
+    /// The answer fits `run` (its direction) and, for an export, the command's `produces` (each
+    /// file's type is one of them and its name's extension that type's) and Decision 6's
+    /// limits; a receipt is at most [`MAX_RECEIPT_TEXT_BYTES`]. `Err` is the host's refusal:
+    /// `FILE_OUTPUT_INVALID {file, reason}` for an export's file, otherwise
+    /// `PLUGIN_OUTPUT_INVALID {reason: schema, rule}`; no message repeats the plugin's text.
+    pub fn check(&self, run: &FileRun, produces: &[String]) -> Result<(), PluginError> {
+        if self.direction() != run.direction {
+            return Err(schema(
+                "direction",
+                "the file command answered a result of another direction than its run's",
+            ));
+        }
+        match self {
+            FileResult::Import { .. } => Ok(()),
+            FileResult::Export { files } => check_export(files, produces),
+            FileResult::Publish { receipt } => {
+                let text = [&receipt.url, &receipt.id, &receipt.message]
+                    .iter()
+                    .filter_map(|t| t.as_ref())
+                    .map(|t| t.len())
+                    .sum::<usize>();
+                if text > MAX_RECEIPT_TEXT_BYTES {
+                    return Err(schema(
+                        "receipt",
+                        "the publish target's receipt is over 4 KiB of text",
+                    ));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The direction this answer is of.
+    pub fn direction(&self) -> FileDirection {
+        match self {
+            FileResult::Import { .. } => FileDirection::Import,
+            FileResult::Export { .. } => FileDirection::Export,
+            FileResult::Publish { .. } => FileDirection::Publish,
+        }
+    }
+}
+
+/// Decision 6 over an export's declared files, in order: the first refused names the rule.
+fn check_export(files: &[FileOutput], produces: &[String]) -> Result<(), PluginError> {
+    if files.is_empty() {
+        return Err(schema("files", "the export answered no file"));
+    }
+    let mut seen: Vec<String> = Vec::with_capacity(files.len());
+    let mut total: u64 = 0;
+    for (i, f) in files.iter().enumerate() {
+        if !file_name_ok(&f.name) {
+            // Not a plain name: named by its place, never echoed.
+            return Err(output(&format!("#{i}"), "name"));
+        }
+        if i >= MAX_EXPORT_FILES {
+            return Err(output(&f.name, "tooMany"));
+        }
+        let declared = produces.contains(&f.media_type);
+        if !declared || type_of_name(&f.name) != Some(f.media_type.as_str()) {
+            return Err(output(&f.name, "extension"));
+        }
+        let folded = f.name.to_ascii_lowercase();
+        if seen.contains(&folded) {
+            return Err(output(&f.name, "duplicate"));
+        }
+        seen.push(folded);
+        total = match total.checked_add(f.bytes) {
+            Some(t) if t <= MAX_EXPORT_BYTES => t,
+            _ => return Err(output(&f.name, "tooLarge")),
+        };
+    }
+    Ok(())
+}
+
+/// `PLUGIN_OUTPUT_INVALID {reason: schema, rule}`.
+fn schema(rule: &str, message: &str) -> PluginError {
+    PluginError::new(codes::PLUGIN_OUTPUT_INVALID, message)
+        .with("reason", "schema")
+        .with("rule", rule)
+}
+
+/// `FILE_OUTPUT_INVALID {file, reason}` (`file` a plain name or `#<index>`).
+fn output(file: &str, reason: &str) -> PluginError {
+    PluginError::new(
+        codes::FILE_OUTPUT_INVALID,
+        "an output of the export is not what the host accepts",
+    )
+    .with("file", file)
+    .with("reason", reason)
+}
+
+fn direction_name(d: FileDirection) -> &'static str {
+    match d {
+        FileDirection::Import => "import",
+        FileDirection::Export => "export",
+        FileDirection::Publish => "publish",
+    }
+}
+
+/// The media type of `name`'s extension (compared lower-case), when the table has it.
+fn type_of_name(name: &str) -> Option<&'static str> {
+    let (_, ext) = name.rsplit_once('.')?;
+    media_types::type_of_extension(&ext.to_ascii_lowercase())
+}
+
+fn hex64(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// An input or output file name: `[A-Za-z0-9._-]{1,128}`, not `.` or `..`, not ending in `.`,
+/// and not a Windows device name with or without an extension.
+pub fn file_name_ok(s: &str) -> bool {
+    let stem = s.split('.').next().unwrap_or("");
+    !s.is_empty()
+        && s.len() <= MAX_FILE_NAME_BYTES
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+        && !s.ends_with('.')
+        && !RESERVED_DEVICE_NAMES
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(stem))
+}

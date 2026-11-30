@@ -8040,6 +8040,37 @@
       ],
       "type": "object"
     },
+    "FileInput": {
+      "additionalProperties": false,
+      "description": "The file the host staged in this job's `in/` before the process started.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of its bytes as staged, 64 lower-case hex digits.",
+          "type": "string"
+        },
+        "bytes": {
+          "description": "Its size as staged, at most [`MAX_FILE_INPUT_BYTES`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "Its type, a row of the host's table that the command `accepts`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The file's name in `in/` ([`file_name_ok`]); its extension is `mediaType`'s.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes",
+        "blake3"
+      ],
+      "type": "object"
+    },
     "FileMode": {
       "description": "How a mapped file may be used.",
       "enum": [
@@ -8048,6 +8079,48 @@
         "readWrite"
       ],
       "type": "string"
+    },
+    "FileOutput": {
+      "additionalProperties": false,
+      "description": "One file an export wrote to its `out/`.",
+      "properties": {
+        "bytes": {
+          "description": "The file's size, as written through the SDK's declared-size writer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "One of the command's `produces`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A plain name in `out/` ([`file_name_ok`]) with an extension of `mediaType`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "FileReceipt": {
+      "additionalProperties": false,
+      "description": "What a publish target answered: data shown to the invoker (scrubbed for agents, M2).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "FileRef": {
       "description": "A file under a handle: `path` relative to its root (the relative-path rule,\n[`relative_path_ok`]).",
@@ -8062,6 +8135,131 @@
       "required": [
         "handle",
         "path"
+      ],
+      "type": "object"
+    },
+    "FileResult": {
+      "description": "A `plugin.file` v1 job's answer, one per direction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "import",
+              "type": "string"
+            },
+            "tx": {
+              "$ref": "#/$defs/FileTx"
+            }
+          },
+          "required": [
+            "direction",
+            "tx"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "export",
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/FileOutput"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "direction",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "publish",
+              "type": "string"
+            },
+            "receipt": {
+              "$ref": "#/$defs/FileReceipt"
+            }
+          },
+          "required": [
+            "direction",
+            "receipt"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FileRun": {
+      "additionalProperties": false,
+      "description": "A `plugin.file` v1 job's params.",
+      "properties": {
+        "args": {
+          "description": "The arguments, checked by the host against the command's `args` schema."
+        },
+        "command": {
+          "description": "The file command's name in the manifest (not the `plugin:<id>/` registry name).",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileInput"
+            }
+          ],
+          "description": "Import and publish only."
+        },
+        "snapshot": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileSnapshot"
+            }
+          ],
+          "description": "Import and export only."
+        }
+      },
+      "required": [
+        "command",
+        "direction",
+        "args"
+      ],
+      "type": "object"
+    },
+    "FileSnapshot": {
+      "additionalProperties": false,
+      "description": "The branch state the run reads, held by the host from submit to the job's end.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "held": {
+          "description": "The host's handle on the snapshot it held at submit (opaque to plugins, as\n`CommandRun.snapshot`): every `project.snapshot` page of this job is that snapshot's.",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project",
+        "branch",
+        "rev",
+        "held"
       ],
       "type": "object"
     },
@@ -8152,6 +8350,34 @@
           "type": "object"
         }
       ]
+    },
+    "FileTx": {
+      "additionalProperties": false,
+      "description": "An import's transaction: fin-core ops, read and committed exactly as a command's\n`CommandOut::Tx` (Decision 5).",
+      "properties": {
+        "minSchemaVersion": {
+          "description": "As `CommandOut::Tx.minSchemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/$defs/Op"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "description": "As `CommandOut::Tx.schemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ops"
+      ],
+      "type": "object"
     },
     "Filter": {
       "description": "Which entries to read. Empty fields match everything.",

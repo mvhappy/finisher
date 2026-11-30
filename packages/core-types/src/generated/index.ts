@@ -2392,6 +2392,25 @@ export type FeedFormat = "rgb8" | "gray8";
  */
 export type Handle = string;
 /**
+ * A `plugin.file` v1 job's answer, one per direction.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileResult".
+ */
+export type FileResult =
+  | {
+      direction: "import";
+      tx: FileTx;
+    }
+  | {
+      direction: "export";
+      files: FileOutput[];
+    }
+  | {
+      direction: "publish";
+      receipt: FileReceipt;
+    };
+/**
  * A catalog file's state in this server (Decision 34); `kind` says which.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -9736,6 +9755,61 @@ export interface FeedMeta {
   width: number;
 }
 /**
+ * The file the host staged in this job's `in/` before the process started.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileInput".
+ */
+export interface FileInput {
+  /**
+   * BLAKE3 of its bytes as staged, 64 lower-case hex digits.
+   */
+  blake3: string;
+  /**
+   * Its size as staged, at most [`MAX_FILE_INPUT_BYTES`].
+   */
+  bytes: number;
+  /**
+   * Its type, a row of the host's table that the command `accepts`.
+   */
+  mediaType: string;
+  /**
+   * The file's name in `in/` ([`file_name_ok`]); its extension is `mediaType`'s.
+   */
+  name: string;
+}
+/**
+ * One file an export wrote to its `out/`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileOutput".
+ */
+export interface FileOutput {
+  /**
+   * The file's size, as written through the SDK's declared-size writer.
+   */
+  bytes: number;
+  /**
+   * One of the command's `produces`.
+   */
+  mediaType: string;
+  /**
+   * A plain name in `out/` ([`file_name_ok`]) with an extension of `mediaType`.
+   */
+  name: string;
+}
+/**
+ * What a publish target answered: data shown to the invoker (scrubbed for agents, M2).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileReceipt".
+ */
+export interface FileReceipt {
+  id?: string;
+  message?: string;
+  url?: string;
+}
+/**
  * A file under a handle: `path` relative to its root (the relative-path rule,
  * [`relative_path_ok`]).
  *
@@ -9745,6 +9819,65 @@ export interface FeedMeta {
 export interface FileRef {
   handle: Handle;
   path: string;
+}
+/**
+ * An import's transaction: fin-core ops, read and committed exactly as a command's
+ * `CommandOut::Tx` (Decision 5).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileTx".
+ */
+export interface FileTx {
+  /**
+   * As `CommandOut::Tx.minSchemaVersion`.
+   */
+  minSchemaVersion?: number;
+  ops: Op[];
+  /**
+   * As `CommandOut::Tx.schemaVersion`.
+   */
+  schemaVersion?: number;
+}
+/**
+ * A `plugin.file` v1 job's params.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileRun".
+ */
+export interface FileRun {
+  /**
+   * The arguments, checked by the host against the command's `args` schema.
+   */
+  args: unknown;
+  /**
+   * The file command's name in the manifest (not the `plugin:<id>/` registry name).
+   */
+  command: string;
+  direction: FileDirection;
+  /**
+   * Import and publish only.
+   */
+  input?: FileInput;
+  /**
+   * Import and export only.
+   */
+  snapshot?: FileSnapshot;
+}
+/**
+ * The branch state the run reads, held by the host from submit to the job's end.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FileSnapshot".
+ */
+export interface FileSnapshot {
+  branch: string;
+  /**
+   * The host's handle on the snapshot it held at submit (opaque to plugins, as
+   * `CommandRun.snapshot`): every `project.snapshot` page of this job is that snapshot's.
+   */
+  held: string;
+  project: string;
+  rev: number;
 }
 /**
  * Which entries to read. Empty fields match everything.
