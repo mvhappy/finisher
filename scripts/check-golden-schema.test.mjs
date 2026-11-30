@@ -5,6 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { carriesVersion, check, exemption, modelVersionOf, staleGoldens } from "./check-golden-schema.mjs";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
+import { fileURLToPath } from "node:url";
 
 const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
 
@@ -93,11 +94,11 @@ test("re-blessing (or removing) the golden passes; so does a range without a bum
 test("LAND_BASE and LAND_HEAD are the defaults; without a base it refuses", () => {
   const { root, base } = repo();
   const head = commit(root, { [SCHEMA]: { "x-schemaVersion": 12 } });
-  const r = spawnSync(process.execPath, [new URL("./check-golden-schema.mjs", import.meta.url).pathname, "--root", root], {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL("./check-golden-schema.mjs", import.meta.url)), "--root", root], {
     encoding: "utf8", env: { ...process.env, LAND_BASE: base, LAND_HEAD: head },
   });
   assert.equal(r.status, 1, r.stdout);
-  const none = spawnSync(process.execPath, [new URL("./check-golden-schema.mjs", import.meta.url).pathname, "--root", root], {
+  const none = spawnSync(process.execPath, [fileURLToPath(new URL("./check-golden-schema.mjs", import.meta.url)), "--root", root], {
     encoding: "utf8", env: { ...process.env, LAND_BASE: "", LAND_HEAD: "" },
   });
   assert.equal(none.status, 2);

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
+import { fileURLToPath } from "node:url";
 import {
   changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, isDocs, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
@@ -289,7 +290,7 @@ test("changedFiles unions the runner's list with the diff without rename detecti
 
 test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exits", { skip: process.platform === "win32" && "bash runner" }, () => {
   const changed = fixtureRoot({ "changed.txt": "docs/specs/x.md\ncrates/fin-wasm/tests/golden/fonts.json\n" });
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const r = spawnSync("bash", ["scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
     env: { ...baseEnv, LAND_CHECK_PLAN: "1", LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHANGED_FILES: join(changed, "changed.txt") },
@@ -410,7 +411,7 @@ test("land-check.sh fails when a step changed a tracked file", { skip: process.p
 });
 
 test("the real tree's plan: a script only imported indirectly selects the tests that reach it", () => {
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const planOf = (f) => {
     const changed = join(fixtureRoot({ "c.txt": `${f}\n` }), "c.txt");
     const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });

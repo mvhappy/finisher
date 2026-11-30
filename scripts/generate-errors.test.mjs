@@ -4,7 +4,7 @@
 // package's compiler options with a consumer of its types and schemas.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -46,7 +46,9 @@ export const used = [ERROR_CLASS[code], SampleDetailsSchema, same, open, bySchem
 `;
 
 test("a typed details row generates valid TypeScript: imports first, no self-import, typechecked", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "fin-generate-errors-"));
+  // Its long form: from a hosted runner's 8.3 TEMP (`RUNNER~1`) tsc did not find `effect`
+  // through the junction below (#228).
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-generate-errors-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "export.json"), `${JSON.stringify(exported, null, 2)}\n`);
   const gen = spawnSync(process.execPath, [generator, "--export", join(dir, "export.json"), "--out", join(dir, "out")], { encoding: "utf8" });

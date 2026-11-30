@@ -95,7 +95,8 @@ test(
     const out = forkTree(src, dest, { from: FROM, to: TO });
     for (const f of ["bin/linux-x64/tool", "bin/run.sh"]) {
       assert.deepEqual(readFileSync(join(dest, f)), readFileSync(join(src, f)), f);
-      assert.equal(statSync(join(dest, f)).mode & 0o777, 0o755, `${f} keeps its mode`);
+      // Windows has no execute bit to keep (#228).
+      if (process.platform !== "win32") assert.equal(statSync(join(dest, f)).mode & 0o777, 0o755, `${f} keeps its mode`);
       assert.ok(!out.changed.includes(f), `${f} is not reported changed`);
     }
   }),

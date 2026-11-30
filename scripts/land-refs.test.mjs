@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bindingsOf, closeOverImports, compiledIn, existsIn, importsOf, refsInLine, refsOf, scanRefs } from "./land-refs.mjs";
+import { fileURLToPath } from "node:url";
 
 const FILES = [
   "resources/linux/apparmor/finisher-sandbox-exec",
@@ -89,7 +90,7 @@ test("closeOverImports: a reference to a script brings what it imports, transiti
 });
 
 test("the real tree: scripts imported only indirectly select the tests that reach them", () => {
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const owners = (refs, path) => refs.filter((r) => r.path === path).map((r) => r.owner.name).sort();
   const crates = [];
   const packages = [
