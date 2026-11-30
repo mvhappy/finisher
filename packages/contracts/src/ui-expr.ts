@@ -30,8 +30,8 @@ const isObject = (v: ExprJson): v is { [key: string]: ExprJson } => typeof v ===
 
 /** The one `[key, value]` of a node object; `undefined` unless it has exactly one. */
 function single(o: { [key: string]: ExprJson }): [string, ExprJson] | undefined {
-  const keys = Object.keys(o);
-  return keys.length === 1 ? [keys[0], o[keys[0]]] : undefined;
+  const entries = Object.entries(o);
+  return entries.length === 1 ? entries[0] : undefined;
 }
 
 const esc = (k: string) => k.replaceAll("~", "~0").replaceAll("/", "~1");
@@ -57,8 +57,8 @@ export function checkExpr(expr: ExprJson): ExprCheck | null {
     if (!Array.isArray(arg) || (pair ? arg.length !== 2 : arg.length === 0)) {
       return fail("shape", here, pair ? `${key} takes a list of two` : `${key} takes a non-empty list`);
     }
-    for (let i = 0; i < arg.length; i++) {
-      const p = walk(arg[i], `${here}/${i}`, depth + 1);
+    for (const [i, e] of arg.entries()) {
+      const p = walk(e, `${here}/${i}`, depth + 1);
       if (p) return p;
     }
     return null;
@@ -79,12 +79,12 @@ export function truthy(v: ExprJson): boolean {
 /** JSON equality with numbers compared by value. */
 function same(a: ExprJson, b: ExprJson): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
-    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]));
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i] as ExprJson));
   }
   if (isObject(a) || isObject(b)) {
     if (!isObject(a) || !isObject(b)) return false;
     const ka = Object.keys(a);
-    return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && same(a[k], b[k]));
+    return ka.length === Object.keys(b).length && ka.every((k) => Object.hasOwn(b, k) && same(a[k] as ExprJson, b[k] as ExprJson));
   }
   return a === b;
 }
@@ -102,7 +102,10 @@ export function evalExpr(expr: ExprJson, ctx: ExprHostContext): ExprJson {
     if (!one || !OPS.has(one[0])) return null;
     const [op, arg] = one;
     const list = Array.isArray(arg) ? arg : [];
-    const pair = (): [ExprJson, ExprJson] | undefined => (list.length === 2 ? [value(list[0]), value(list[1])] : undefined);
+    const pair = (): [ExprJson, ExprJson] | undefined => {
+      const [a, b] = list;
+      return list.length === 2 && a !== undefined && b !== undefined ? [value(a), value(b)] : undefined;
+    };
     const order = (f: (a: number, b: number) => boolean): ExprJson => {
       const p = pair();
       if (!p) return null;
