@@ -320,6 +320,8 @@ pub struct FakeEncoderBackend {
     pub script: Option<Arc<H264Script>>,
     /// Sessions still to hang at their first frame ([`Self::hanging_first`]).
     pub hang_first: AtomicU32,
+    /// Sessions still to open, if limited ([`Self::opening_at_most`]).
+    pub opens_left: Option<AtomicU32>,
 }
 
 impl FakeEncoderBackend {
@@ -341,7 +343,14 @@ impl FakeEncoderBackend {
             held: None,
             script: None,
             hang_first: AtomicU32::new(0),
+            opens_left: None,
         }
+    }
+
+    /// Only `n` more sessions ever open: another process takes the encoder's sessions after.
+    pub fn opening_at_most(mut self, n: u32) -> Self {
+        self.opens_left = Some(AtomicU32::new(n));
+        self
     }
 
     /// Its next `n` sessions hang at their first frame, the later ones behave (an encoder a
@@ -444,7 +453,11 @@ impl EncoderBackend for FakeEncoderBackend {
         if self.behaviour == EncodeBehaviour::HangOpen {
             block_forever();
         }
-        if self.behaviour == EncodeBehaviour::FailOpen {
+        let taken = (self.opens_left.as_ref()).is_some_and(|n| {
+            n.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_err()
+        });
+        if self.behaviour == EncodeBehaviour::FailOpen || taken {
             return Err(
                 CoreError::new("ENCODE_FAILED", "the fake encoder did not open")
                     .with_details(json!({ "backend": self.name })),

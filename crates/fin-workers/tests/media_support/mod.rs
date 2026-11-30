@@ -53,7 +53,8 @@ pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_js
             .filter(|x| x["reason"] == "hung")
             .map(|x| x["codec"].clone());
         for codec in hung {
-            for row in (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == codec)
+            for row in
+                (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == codec)
             {
                 assert_ne!(row["encode"], "none", "a timeout said `none`: {row}");
             }

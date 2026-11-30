@@ -284,6 +284,18 @@ fn a_clip_late_once_passes_on_its_retry() {
 }
 
 #[test]
+fn a_passed_clip_counts_one_session_at_least() {
+    // Another process takes every session once the clip's has passed (a busy machine): the
+    // intra-only clip and the count open none, but the clip's own session proves one.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .session_limit(1)
+        .opening_at_most(1)
+        .arc();
+    let r = probe_of(vec![vt]);
+    assert_eq!(r.encoders[0].session_limit, Some(1), "{:?}", r.encoders);
+}
+
+#[test]
 fn a_clip_late_twice_is_unknown_until_a_later_probe() {
     // Late on its retry too: left out as hung, and the row says `unknown`, never `none`; the
     // report is provisional (not kept), so the next probe asks again and finds the encoder.
@@ -298,10 +310,19 @@ fn a_clip_late_twice_is_unknown_until_a_later_probe() {
     let out: Vec<_> = (r.excluded.iter())
         .map(|x| (x.backend.as_str(), x.reason, x.code.as_str()))
         .collect();
-    assert_eq!(out, [("videotoolbox", ExclusionReason::Hung, "ENCODER_HUNG")]);
+    assert_eq!(
+        out,
+        [("videotoolbox", ExclusionReason::Hung, "ENCODER_HUNG")]
+    );
     let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
-    assert!(fixes.contains(&guidance::row(Gap::EncoderHungClip).fix), "{h264:?}");
-    assert!(!fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix), "{h264:?}");
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderHungClip).fix),
+        "{h264:?}"
+    );
+    assert!(
+        !fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix),
+        "{h264:?}"
+    );
     assert_eq!(serde_json::to_value(h264.encode).unwrap(), "unknown");
     let r = probe::probe_within(&backends, quick(Duration::from_secs(60)));
     assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);

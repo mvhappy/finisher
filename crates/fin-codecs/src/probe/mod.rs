@@ -306,7 +306,9 @@ fn test_encoder(
             (false, None)
         }
     };
-    let session_limit = clip::count_sessions(e, codec, held, wedged);
+    // The clip's own session proves one, even when another process has taken every session
+    // since (a busy machine: the intra-only clip and the count then open none, #1018).
+    let session_limit = clip::count_sessions(e, codec, held, wedged).max(1);
     let caps = EncoderCaps {
         backend: e.entry().name.to_string(),
         class: e.entry().class,
@@ -441,8 +443,8 @@ fn row(
         });
     }
     // A row a timeout alone left without a backend is `unknown`, never `none` (#1018).
-    let timed_out = (dropped.decoders.iter())
-        .any(|x| x.codec == codec && x.reason == ExclusionReason::Hung);
+    let timed_out =
+        (dropped.decoders.iter()).any(|x| x.codec == codec && x.reason == ExclusionReason::Hung);
     let decode = known(level(backends.iter().map(|b| b.hw).max()), timed_out);
     let mut enc_hw = None;
     for e in f.backends.encoder_candidates(codec, Some(profile), None) {
