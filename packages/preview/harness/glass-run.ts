@@ -9,8 +9,8 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PANEL_RESPONSE_MS, SCAN_OUT_FRACTION } from "../src/clock/display-constants.ts";
-import { round, type Row } from "./budgets.ts";
-import { analyseGlass, type FlashDue, type GlassAnalysis, type GlassTerms, glassTerms, lightOnsets, parseCapture, soundOnsets, type Stats } from "./glass.ts";
+import { quantile, round, type Row } from "./budgets.ts";
+import { analyseGlass, type FlashDue, type GlassAnalysis, type GlassTerms, glassTerms, lightOnsets, parseCapture, runSteps, soundOnsets, type Stats } from "./glass.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const TOOL_SOURCE = join(here, "av-capture", "GlassCapture.swift");
@@ -183,6 +183,11 @@ export interface PageRecord {
     busy?: { rafs: number; busy: number };
     /** The frame events around each flash and every stale one (an older picture kept up; its `frame` is that picture's), and which were late. */
     flashDraws?: Array<{ frame: number; shown: string | null; stale: boolean; late: boolean; atMs: number; dueMs: number | null; rafMs?: number | null; holdUntilMs?: number | null }>;
+    /**
+     * The context's latencies at the run's end and the mean `contextTime × 1000 − performanceTime`
+     * over the run's `getOutputTimestamp` pairs (#810; `budget-rows.ts` `play`), ms.
+     */
+    audio?: { outputLatencyMs: number | null; baseLatencyMs: number | null; timestampOffsetMs: number | null; pairs: number };
   }>;
   /** The Element Timing markers' entries. */
   marks: Array<{ id: number; presentationTime: number; renderTime: number }>;
@@ -265,6 +270,12 @@ export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, 
   const skipped = page.runs.reduce((n, r) => n + (r.skipped?.skipped ?? 0), 0);
   const rafs = page.runs.reduce((n, r) => n + (r.busy?.rafs ?? 0), 0);
   const busy = page.runs.reduce((n, r) => n + (r.busy?.busy ?? 0), 0);
+  const steps = terms?.soundVsHeardSteps;
+  const perRun = (f: (a: NonNullable<PageRecord["runs"][number]["audio"]>) => number | null) => runSteps(page.runs.map((r, run) => ({ run, value: r.audio === undefined ? Number.NaN : (f(r.audio) ?? Number.NaN) })));
+  const latency = perRun((a) => a.outputLatencyMs);
+  const base = perRun((a) => a.baseLatencyMs);
+  const offset = perRun((a) => a.timestampOffsetMs);
+  const median = (r: typeof latency): number => quantile(r.perRun.map((x) => x.p50), 0.5);
   return [
     // Spec §14's preview row: both columns are 16 ms.
     { name: "avOffsetGlassP95Ms", unit: "ms", value: value(a.compensated.held.absP95), strict: 16, reference: 16, note: "compensated, held-out half" },
@@ -286,6 +297,15 @@ export function glassRows(a: GlassAnalysis, page: PageRecord, warnings: number, 
     { name: "glassLightVsDueMs", unit: "ms", value: term(terms?.lightVsDue), note: `light − due (the first draw's displayAtMs), ${terms?.lightVsDue.n ?? 0} events` },
     { name: "glassSoundVsHeardMs", unit: "ms", value: term(terms?.soundVsHeard), note: `sound − the page's heard time, ${terms?.soundVsHeard.n ?? 0} events` },
     { name: "glassCanvasEarlyShare", unit: "", value: terms === undefined || terms.canvasEarly.n === 0 ? null : value(terms.canvasEarly.share, 3), note: `first draws lit a refresh before the predicted composite, of ${terms?.canvasEarly.n ?? 0}` },
+    // How S − H moves between runs (#810, spec 6 §30.7): Chromium's output stepped 256 frames
+    // (+5.33 ms) later than `getOutputTimestamp` said at a resume, for the rest of the session.
+    // Per-run medians; recorded, not gated.
+    { name: "glassSoundVsHeardRunRangeMs", unit: "ms", value: steps === undefined ? null : value(steps.rangeMs), note: `max − min of the per-run S − H medians over ${steps?.perRun.length ?? 0} runs; last − first ${steps === undefined ? "—" : (value(steps.firstToLastMs) ?? "—")} ms` },
+    { name: "glassSoundVsHeardMaxStepMs", unit: "ms", value: steps === undefined ? null : value(steps.maxStepMs), note: "the largest run-to-run change of the per-run S − H median, signed (256 frames at 48 kHz: 5.33 ms)" },
+    // What the context said of itself, per run: its latencies, and its timestamp line's offset
+    // (a context kept running holds it; a suspend moves it by the time suspended).
+    { name: "glassOutputLatencyMs", unit: "ms", value: latency.perRun.length === 0 ? null : value(median(latency), 3), note: `median of ${latency.perRun.length} runs, range ${value(latency.rangeMs, 3) ?? "—"} ms; baseLatency ${base.perRun.length === 0 ? "—" : value(median(base), 3)} ms` },
+    { name: "glassTimestampOffsetMaxStepMs", unit: "ms", value: offset.perRun.length < 2 ? null : value(offset.maxStepMs, 3), note: `run-to-run change of the mean contextTime × 1000 − performanceTime, largest in size, over ${offset.perRun.length} runs` },
     // Element Timing `presentationTime − glass time` of the DOM markers (the definition of `offsetMs`).
     d === undefined || d.offsetsMs.length === 0
       ? { name: "displayConstantMeasuredMs", unit: "ms", value: null, note: "no Element Timing marker paired with its glass onset" }

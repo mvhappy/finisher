@@ -58,6 +58,36 @@ describe("AudioClock", () => {
       expect(new Set(naive).size).toBe(1);
     }
   });
+
+  it("a_reanchor_follows_the_next_pair_at_once_and_never_runs_backwards", () => {
+    // A device change (#810): the output's latency moves by 5 ms, under the 15 ms that restarts
+    // the average by itself, so without a re-anchor the clock would creep there over 32 pairs.
+    let shiftMs = 0;
+    let now = 1000;
+    const src: AudioClockSource = { getOutputTimestamp: () => ({ contextTime: (now - 1000 - shiftMs) / 1000 + 5, performanceTime: now }) };
+    const read = (reanchor: boolean): number => {
+      shiftMs = 0;
+      const ac = new AudioClock(src);
+      for (now = 1000; now <= 1320; now += 10) ac.at(now);
+      shiftMs = -5;
+      if (reanchor) ac.reanchor();
+      now = 1340;
+      return ac.at(now)!;
+    };
+    expect(read(true)).toBeCloseTo(5.345, 9);
+    expect(Math.abs(read(false) - 5.345)).toBeGreaterThan(0.004);
+    // A shift the other way is followed too, but the clock holds rather than step back.
+    const ac = new AudioClock(src);
+    shiftMs = 0;
+    for (now = 1000; now <= 1100; now += 10) ac.at(now);
+    now = 1100;
+    const before = ac.at(now)!;
+    shiftMs = 5;
+    ac.reanchor();
+    expect(ac.at(now)).toBe(before);
+    now = 1110;
+    expect(ac.at(now)!).toBeCloseTo(5.105, 9);
+  });
 });
 
 describe("AudioClock on uneven timestamp pairs (6F Task 25)", () => {

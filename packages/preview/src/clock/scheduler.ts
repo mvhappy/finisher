@@ -92,6 +92,15 @@ export class AudioClock {
     this.#last = undefined;
   }
 
+  /**
+   * Forgets the pairs but not the last value (a resume, an output-device change, #810): the next
+   * pair is the clock at once, and it still never runs backwards.
+   */
+  reanchor(): void {
+    this.#offsets = [];
+    this.#lastCtx = undefined;
+  }
+
   /** The context time heard at performance time `atMs`, or undefined before output has started. */
   at(atMs: number): number | undefined {
     const ts = this.source.getOutputTimestamp();
@@ -309,6 +318,11 @@ export class Scheduler {
     this.#playing = false;
     this.#startCtx = undefined;
     this.#audio.reset();
+  }
+
+  /** The audio side's context resumed or its output device changed: the clock restarts its average (`AudioClock.reanchor`). */
+  reanchor(): void {
+    this.#audio.reanchor();
   }
 
   /** An exact position. While playing, the scheduler waits for the audio side's next `play`. */
