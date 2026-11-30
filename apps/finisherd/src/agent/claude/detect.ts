@@ -516,6 +516,15 @@ export async function signinLines(
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? claudeCodeSettings(serverData);
   const search = o.search ?? claudeSearch(platform, { loginPath: () => resolveLoginPath({ platform }) });
-  const path = await locateClaude({ setting: settings.path, ownPath: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, search, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
+  // The login-PATH reader unrefs its shell, pipe and timer (a daemon's loop stays alive anyway);
+  // this console command has nothing else alive while it waits, so a held timer keeps Node from
+  // exiting before it prints (#831, as `finReach` in the eval CLI).
+  const alive = setInterval(() => {}, 1 << 30);
+  let path: Awaited<ReturnType<typeof locateClaude>>;
+  try {
+    path = await locateClaude({ setting: settings.path, ownPath: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, search, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
+  } finally {
+    clearInterval(alive);
+  }
   return signinCommands(verb, { path, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting" });
 }
