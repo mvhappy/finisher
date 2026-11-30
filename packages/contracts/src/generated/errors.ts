@@ -5980,6 +5980,10 @@ export interface PluginManifestInvalid {
    * An analyzer's artifact kind.
    */
   kind?: string | null;
+  /**
+   * `previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).
+   */
+  kinds?: string[] | null;
   license?: string | null;
   max?: number | null;
   model?: string | null;
@@ -11601,6 +11605,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kinds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),

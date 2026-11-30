@@ -234,6 +234,21 @@ pub(super) fn command_warnings(m: &Manifest, installed: &[String]) -> Vec<PlanWa
         .collect()
 }
 
+/// `previewApi {kinds}` (fc §3.14, §9; plan 8K Task 1): the preview kinds `m` contributes,
+/// which the host may change in a minor, sorted; absent when there is none.
+pub(super) fn preview_warning(m: &Manifest) -> Option<PlanWarning> {
+    let mut kinds: Vec<&str> = m
+        .contributes
+        .kinds()
+        .into_iter()
+        .filter(|k| k.stability() == fin_plugin_api::Stability::Preview)
+        .map(|k| k.key())
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    (!kinds.is_empty()).then(|| PlanWarning::new("previewApi", json!({ "kinds": kinds })))
+}
+
 pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
     let code = match l.class {
         LicenceClass::Copyleft | LicenceClass::WeakCopyleft => "copyleft",

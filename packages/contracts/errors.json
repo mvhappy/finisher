@@ -15094,6 +15094,16 @@
             "null"
           ]
         },
+        "kinds": {
+          "description": "`previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "license": {
           "type": [
             "string",

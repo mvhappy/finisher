@@ -3,11 +3,12 @@
 
 use schemars::SchemaGenerator;
 
-use crate::contribution::ContributionKind;
+use crate::contribution::{ContributionKind, Stability};
 use crate::customise;
 use crate::licence::LicenceClass;
 use crate::manifest::{
     AnalyzerContribution, CommandContribution, HookContribution, Manifest, ModelFile,
+    UiContributions, UiOverlays, UiSurfaces,
 };
 use crate::permission::{Permission, PermissionDiff};
 use crate::protocol::{self, calls, calls_analysis};
@@ -102,4 +103,10 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<customise::AliasKindRow>();
     g.subschema_for::<customise::CapabilityPattern>();
     g.subschema_for::<customise::Modality>();
+    // 8K Task 1: the stability marks and `contributes.ui` by surface (not yet in `Contributes`'
+    // schema, which lists the kinds this host consumes).
+    g.subschema_for::<Stability>();
+    g.subschema_for::<UiContributions>();
+    g.subschema_for::<UiSurfaces>();
+    g.subschema_for::<UiOverlays>();
 }

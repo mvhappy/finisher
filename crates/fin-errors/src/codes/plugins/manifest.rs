@@ -83,6 +83,9 @@ pub struct PluginManifestInvalid {
     pub feature: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
+    /// `previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<Vec<String>>,
     /// `hostApiTooLow`: the host API the features need and the lowest one the range admits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
