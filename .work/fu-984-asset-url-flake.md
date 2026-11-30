@@ -14,4 +14,5 @@ Fix the flaky `asset_url_copies_merged_and_limited` (apps/finisherd/test/asset-u
 - None.
 
 ## Last verification
-- See the commit message.
+- finisherd typecheck ok; asset-url.test.ts 10/10 with FIN_STRICT_TIMING=1 (28/28 each).
+- 10 full apps/finisherd runs: asset-url passed 10/10; other flakes: media-matte-sweep 3x (#986), agent-cowriter rollback per author, plugins-cold cold_job_never_warm, verdict-store miss-read (no issues yet) 1x each.
