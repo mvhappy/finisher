@@ -40,16 +40,19 @@ export function refsIn(v, out = new Set()) {
   return out;
 }
 
-/** Property `name` of member `m`, read through `allOf`, `oneOf` and `anyOf` at any depth (the first found). */
-export function findProp(m, name, depth = 0) {
-  if (m === null || typeof m !== "object" || depth > 16) return undefined;
-  if (m.properties?.[name] !== undefined) return m.properties[name];
-  for (const k of ["allOf", "oneOf", "anyOf"]) for (const x of Array.isArray(m[k]) ? m[k] : []) {
-    const r = findProp(x, name, depth + 1);
-    if (r !== undefined) return r;
-  }
-  return undefined;
+/** Every schema of property `name` in member `m`, read through `allOf`, `oneOf` and `anyOf` at any depth (review of 8f5231eb5). */
+export function findProps(m, name, depth = 0, out = []) {
+  if (m === null || typeof m !== "object" || depth > 16) return out;
+  if (m.properties?.[name] !== undefined) out.push(m.properties[name]);
+  for (const k of ["allOf", "oneOf", "anyOf"]) for (const x of Array.isArray(m[k]) ? m[k] : []) findProps(x, name, depth + 1, out);
+  return out;
 }
+
+/** Member `m`'s method (its `method` property's `enum[0]` or `const`, however composed), else undefined. */
+export const methodOf = (m) => findProps(m, "method").map((t) => t?.enum?.[0] ?? t?.const).find((x) => typeof x === "string");
+
+/** The methods of `bundle`'s `ClientRequest` union. */
+export const clientMethods = (bundle) => new Set((bundle.definitions?.ClientRequest?.oneOf ?? bundle.definitions?.ClientRequest?.anyOf ?? []).map(methodOf).filter((x) => x !== undefined));
 
 /** The protocol's variant unions: each member a request, notification or response. */
 export const VARIANT_UNIONS = ["ServerRequest", "ServerNotification", "ClientRequest", "ClientNotification"];
@@ -66,10 +69,11 @@ export function neutralVariantFindings(bundle, diff = diffCodexSchema) {
     const members = bundle.definitions?.[union]?.oneOf ?? bundle.definitions?.[union]?.anyOf ?? [];
     for (const m of members) {
       // Its method and params, also when the member itself is composed (review of 61e61238c).
-      const tag = findProp(m, "method");
-      const method = tag?.enum?.[0] ?? tag?.const ?? m?.title ?? "?";
-      // The payload: its params however composed ($ref, allOf, oneOf, anyOf, nested), else the member (review of ec8451e37).
-      const payload = findProp(m, "params") ?? m;
+      const method = methodOf(m) ?? m?.title ?? "?";
+      // The payload: every params schema however composed ($ref, allOf, oneOf, anyOf, nested), else
+      // the member (reviews of ec8451e37, 8f5231eb5).
+      const params = findProps(m, "params");
+      const payload = params.length === 0 ? m : params.length === 1 ? params[0] : { allOf: params };
       const hits = [...refsIn(payload)].filter((r) => reach.has(r));
       const ref = hits.join(", ");
       const reaches = hits.length > 0;
@@ -100,7 +104,7 @@ export function schemaMethods(root) {
   const out = new Set();
   for (const dir of ["schema", "schema-experimental"]) {
     const b = JSON.parse(readFileSync(join(root, "vendor/codex", version, dir, "codex_app_server_protocol.schemas.json"), "utf8"));
-    for (const member of b.definitions.ClientRequest.oneOf) out.add(member.properties.method.enum[0]);
+    for (const m of clientMethods(b)) out.add(m);
   }
   return out;
 }

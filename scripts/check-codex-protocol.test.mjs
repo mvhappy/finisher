@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { RPC, allowedMethods, findings, neutralVariantFindings } from "./check-codex-protocol.mjs";
+import { RPC, allowedMethods, clientMethods, findings, neutralVariantFindings } from "./check-codex-protocol.mjs";
 import { OUT, readPinVersion } from "./gen-codex-protocol.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -166,4 +166,33 @@ test("the self-check reads a method and params declared inside a composed member
   assert.ok(!real.some((x) => x.includes("item/composed")), real.join("\n"));
   const blind = neutralVariantFindings(bundle, () => ({ added: ["x"], sensitive: [], incompatible: [] }));
   assert.ok(blind.some((x) => x.includes("carrying item/composed's params")), blind.join("\n"));
+});
+
+test("the method inventory reads a ClientRequest method declared inside allOf (review of 8f5231eb5)", () => {
+  const bundle = {
+    definitions: {
+      ClientRequest: {
+        oneOf: [
+          { type: "object", properties: { method: { enum: ["initialize"], type: "string" } } },
+          { allOf: [{ properties: { id: { type: "integer" } } }, { properties: { method: { const: "thread/start" } } }] },
+        ],
+      },
+    },
+  };
+  assert.deepEqual([...clientMethods(bundle)].sort(), ["initialize", "thread/start"]);
+});
+
+test("the self-check reads every params schema of a composed member: a plain one first, an approval $ref later (review of 8f5231eb5)", () => {
+  const ref = (n) => ({ $ref: `#/definitions/${n}` });
+  const member = { allOf: [{ properties: { method: { enum: ["item/split"], type: "string" }, params: ref("Plain") } }, { properties: { params: ref("CommandExecutionRequestApprovalParams") } }] };
+  const bundle = {
+    definitions: {
+      ServerRequest: { oneOf: [member] },
+      CommandExecutionRequestApprovalParams: { type: "object", properties: { command: { type: "string" } } },
+      Plain: { type: "object", properties: { x: { type: "string" } } },
+    },
+  };
+  assert.deepEqual(neutralVariantFindings(bundle), []);
+  const blind = neutralVariantFindings(bundle, () => ({ added: ["x"], sensitive: [], incompatible: [] }));
+  assert.ok(blind.some((x) => x.includes("carrying item/split's params") && x.includes("CommandExecutionRequestApprovalParams")), blind.join("\n"));
 });

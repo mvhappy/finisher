@@ -132,8 +132,8 @@ export interface ReadBundleRace {
  * On Windows (review of 61e61238c) a folder cannot be opened and its mode bits only mirror the
  * read-only attribute, so the folder is checked by its status instead (a folder, the one
  * `schemaDir` made under the sandbox's own workspace) with no mode or owner check, and the rest
- * holds: a regular file within the cap, and the path proven to name the same folder and file
- * after the open.
+ * holds: a regular file with one link (NTFS counts them) within the cap, and the path proven to
+ * name the same folder and file after the open.
  * Anything else (missing, a link, a FIFO or device, another folder, too large, not JSON) is no schema.
  */
 export function readBundle(dir: string, made?: { readonly dev: number; readonly ino: number }, cap: number = BUNDLE_CAP, race?: ReadBundleRace): unknown {
@@ -153,7 +153,8 @@ export function readBundle(dir: string, made?: { readonly dev: number; readonly 
     fd = openSync(name, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > cap) return undefined;
-    if (posix && (st.nlink !== 1 || (uid !== undefined && st.uid !== uid))) return undefined;
+    // One link on every OS (review of 8f5231eb5): libuv reads NTFS's link count on Windows too.
+    if (st.nlink !== 1 || (posix && uid !== undefined && st.uid !== uid)) return undefined;
     // The path again: still the held folder, and the name in it still the opened file.
     const again = lstatSync(dir);
     const there = lstatSync(name);
@@ -195,19 +196,23 @@ export interface SchemaChild {
   kill(signal?: NodeJS.Signals): void;
 }
 
+/** Calls `fire` after `ms`; the function returned cancels it (detection's steps; a test fires it itself). */
+export type DeadlineTimer = (ms: number, fire: () => void) => () => void;
+export const systemTimer: DeadlineTimer = (ms, fire) => clearTimeout.bind(undefined, setTimeout(fire, ms));
+
 /**
  * The schema the started `codex app-server generate-json-schema … --out <made.dir>` wrote, once it
- * exits 0 within `ms` (`readBundle`); else `undefined` (no such command, a failure, a timeout: the
- * child is killed).
+ * exits 0 within `ms` on `after` (`readBundle`); else `undefined` (no such command, a failure, a
+ * timeout: the child is killed).
  */
-export async function runSchema(child: SchemaChild, made: { readonly dir: string; readonly dev: number; readonly ino: number }, ms: number): Promise<unknown> {
+export async function runSchema(child: SchemaChild, made: { readonly dir: string; readonly dev: number; readonly ino: number }, ms: number, after: DeadlineTimer = systemTimer): Promise<unknown> {
   child.stdin.end();
   child.stdout.resume();
   child.stderr.resume();
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), ms)));
+  let cancel = () => {};
+  const late = new Promise<"timeout">((resolve) => (cancel = after(ms, () => resolve("timeout"))));
   const r = await Promise.race([child.exited.catch(() => ({ code: null })), late]);
-  clearTimeout(timer);
+  cancel();
   if (r === "timeout") {
     child.kill("SIGKILL");
     await child.exited.catch(() => undefined);

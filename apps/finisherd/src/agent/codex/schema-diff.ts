@@ -4,48 +4,50 @@
 // `vendor/codex/<pin>/`) and the pin tool (`scripts/codex-pin.mjs --check`). Pure, with no imports,
 // in erasable TypeScript so a `.mjs` script loads it as it is.
 //
-// Each definition (`definitions.X`, and the `v2` namespace's as `v2/X`, their `$ref` paths) is
-// compared with its namesake. Annotations (`description`, `title`, `$schema`, `examples`,
-// `default`) are not protocol, as keywords of a schema; as names in a map of schemas
-// (`properties`, `patternProperties`, `definitions`, `$defs`) they are (review of f8ae69812). A
-// change is:
-// - **added**: a new definition, a new optional property, a new union member (a method, a
-//   notification, a tagged variant; matched by `title`, else the `method` or `type` tag, else
-//   its `$ref`), a new enum value;
-// - **incompatible**: a definition, property, union member or enum value removed; a new required
-//   property; a property required or optional now that was not; any other keyword changed (a
-//   type, a `$ref`, a format, nullable now);
-// - **sensitive**: any change, additive or not, in an approval or sandbox type: a definition
-//   whose name says so (`SENSITIVE`) or one such a definition reaches through its `$ref`s, or a
-//   property or union member of any message whose name says so (`ThreadStartParams.sandbox`, a
-//   new `…/requestApproval` request); and any added, removed or changed part (a definition, a
-//   property, a request, notification or response variant, a keyword's value) that carries one:
-//   whose payload reaches a named approval or sandbox definition through `$ref`s under any
-//   composition (`allOf`, `oneOf`, `anyOf`, nested at any depth: `reachingTypes`), or names one in
-//   a property, a title or a method tag (review of f8ae69812: a new `item/confirm` request whose
-//   params are `allOf` an approval's). Sensitive changes are reported by definition name.
+// An allowlist (review of 8f5231eb5): each definition (`definitions.X`, the `v2` namespace's as
+// `v2/X`, their `$ref` paths) is compared with its namesake, and a change is **added** only when
+// it is one of these, which tighten nothing:
+// - a new definition, or a new entry of a `$defs` or `definitions` map inside one;
+// - a new member of a method union (`VARIANT_UNIONS`: the request and notification unions), with
+//   a method no member had;
+// - an annotation (`description`, `title`, `examples`) changed where a schema sits (a schema, a
+//   map's values, `items` and the other one-schema keywords, a list's members), never as a name
+//   in a map or a value in data (`const`, `enum`).
+// Every other difference is **incompatible**: a removal, a new property (optional too), a new
+// `required` entry, a `type`, `const` or `enum` changed, a new branch of a `oneOf` inside a
+// payload, a keyword present now that was absent. Uncertainty refuses (the judge's rule).
+// A change is **sensitive** instead, whatever its kind, when it touches an approval or sandbox
+// type: a definition whose name says so (`SENSITIVE`) or one such a definition reaches through
+// its `$ref`s; a property or member named so (`ThreadStartParams.sandbox`, a `…/requestApproval`
+// request); or a part (a definition, a member, a changed value) that carries one: whose payload
+// reaches a named approval or sandbox definition through `$ref`s under any composition
+// (`reachingTypes`), or names one in a property, a title or a method tag (review of f8ae69812: a
+// new `item/confirm` request whose params are `allOf` an approval's). Reported by definition name.
 
 /** Names of approval and sandbox types, fields and members. */
 export const SENSITIVE = /approv|sandbox|permission/i;
 
-const ANNOTATIONS = new Set(["description", "title", "$schema", "examples", "default"]);
+/** Keywords that tighten nothing, where a schema sits (module docs). */
+const ANNOTATIONS = new Set(["description", "title", "examples"]);
+/** The protocol's method unions: a new member with a new method is additive (module docs). */
+export const VARIANT_UNIONS: ReadonlySet<string> = new Set(["ServerRequest", "ServerNotification", "ClientRequest", "ClientNotification"]);
 /** Keywords whose value maps names to schemas: its keys are names, never annotations. */
 const MAPS = new Set(["properties", "patternProperties", "definitions", "$defs", "dependentSchemas"]);
 /** Keywords whose value is one schema (`items` may also be a list of them, an older draft's). */
 const ONE = new Set(["items", "additionalItems", "additionalProperties", "unevaluatedItems", "unevaluatedProperties", "propertyNames", "contains", "not", "if", "then", "else"]);
 /** Keywords whose value is a list of schemas. */
 const LISTS = new Set(["allOf", "anyOf", "oneOf", "prefixItems"]);
-const KEYWORDS = new Set(["type", "properties", "required", "oneOf", "anyOf", "allOf", "enum", "const", "$ref", "items", "additionalProperties", "format", "minimum", "maximum", "minItems", "maxItems", "pattern", ...ANNOTATIONS]);
+const KEYWORDS = new Set(["type", "properties", "required", "oneOf", "anyOf", "allOf", "enum", "const", "$ref", "items", "additionalProperties", "format", "minimum", "maximum", "minItems", "maxItems", "pattern", "$schema", "default", ...ANNOTATIONS]);
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type Obj = { [k: string]: Json };
 
 export interface SchemaDrift {
-  /** Additive changes outside approval and sandbox types, as paths (`Type.field`, `Type[member]`, `Type: value`). */
+  /** Allowed changes outside approval and sandbox types (module docs), as paths (`Type`, `Type[method]`, `Type.$defs.X`). */
   readonly added: string[];
   /** The approval and sandbox types any change touched. */
   readonly sensitive: string[];
-  /** Removals and incompatible changes outside approval and sandbox types, as paths. */
+  /** Every other change outside approval and sandbox types, as paths (`Type.properties.x.type`). */
   readonly incompatible: string[];
 }
 
@@ -185,8 +187,7 @@ function canon(v: Json): Json {
 }
 
 /** `v` as compared when it is keyword `k`'s value of a schema (`""`: a schema itself). */
-function canonAt(k: string, v: Json | undefined): Json {
-  if (v === undefined) return null;
+function canonAt(k: string, v: Json): Json {
   if (k === "") return canon(v);
   if (MAPS.has(k) && isObj(v)) {
     const o = bare();
@@ -197,7 +198,7 @@ function canonAt(k: string, v: Json | undefined): Json {
   if (LISTS.has(k) && Array.isArray(v)) return v.map(canon);
   return sorted(v);
 }
-const same = (a: Json | undefined, b: Json | undefined, k = ""): boolean => JSON.stringify(canonAt(k, a)) === JSON.stringify(canonAt(k, b));
+const text = (v: Json | undefined): string | undefined => (v === undefined ? undefined : JSON.stringify(v));
 
 /** A variant's `method` (else `type`) tag: a one-value `enum` or a `const`, read through `allOf`, `oneOf` and `anyOf`. */
 function tagOf(m: Json, depth = 0): string | undefined {
@@ -220,21 +221,11 @@ function tagOf(m: Json, depth = 0): string | undefined {
   return undefined;
 }
 
-/** A union member's name (module docs). */
-function memberKey(m: Json): string {
-  if (!isObj(m)) return JSON.stringify(m);
-  if (typeof m.title === "string") return m.title;
-  const tag = tagOf(m);
-  if (tag !== undefined) return tag;
-  if (typeof m.$ref === "string") return refName(m.$ref);
-  return JSON.stringify(canon(m));
-}
-
 interface Change {
   readonly kind: "added" | "incompatible";
   readonly path: string;
-  /** A name on the way (a property, a member) is an approval or sandbox one. */
-  readonly sensitiveName: boolean;
+  /** It touches an approval or sandbox type (module docs). */
+  readonly sensitive: boolean;
 }
 
 /** What a diff knows of both bundles: the definitions that carry an approval or sandbox type. */
@@ -247,91 +238,63 @@ interface Ctx {
 function carries(ctx: Ctx, ...vs: (Json | undefined)[]): boolean {
   for (const v of vs) {
     if (v === undefined) continue;
+    if (typeof v === "string" && v.startsWith("#/") && ctx.reach.has(refName(v))) return true;
     for (const r of refsOf(v)) if (ctx.reach.has(r)) return true;
     if (namesSensitive(v)) return true;
   }
   return false;
 }
 
-function diffNode(a: Json, b: Json, path: string, sens: boolean, ctx: Ctx): void {
-  if (same(a, b)) return;
-  const push = (kind: Change["kind"], p: string, s: boolean): void => {
-    ctx.out.push({ kind, path: p, sensitiveName: s });
-  };
-  if (!isObj(a) || !isObj(b)) return push("incompatible", path, sens || carries(ctx, a, b));
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)].filter((k) => !ANNOTATIONS.has(k)));
-  for (const k of keys) {
-    const x = a[k];
-    const y = b[k];
-    if (same(x, y, k)) continue;
-    if (MAPS.has(k) && isObj(x) && isObj(y)) {
-      // A new name is additive only as an optional property, or a named schema (`$defs`) nothing
-      // used before; a new `patternProperties` pattern or `dependentSchemas` entry constrains what
-      // was valid (review of 61e61238c), so it is incompatible, as is any name removed.
-      const additive = k === "properties" || k === "definitions" || k === "$defs";
-      const reqB = new Set(k === "properties" && Array.isArray(b.required) ? b.required : []);
-      for (const p of Object.keys(x)) {
-        const s = sens || SENSITIVE.test(p);
-        if (!has(y, p)) push("incompatible", `${path}.${p}`, s || carries(ctx, x[p]));
-        // A changed constraint (a pattern's or a dependency's schema) is incompatible as a whole.
-        else if (!additive) {
-          if (!same(x[p], y[p])) push("incompatible", `${path}.${p}`, s || carries(ctx, x[p], y[p]));
-        } else diffNode(x[p]!, y[p]!, `${path}.${p}`, s, ctx);
-      }
-      for (const p of Object.keys(y)) if (!has(x, p)) push(additive && !reqB.has(p) ? "added" : "incompatible", `${path}.${p}`, sens || SENSITIVE.test(p) || carries(ctx, y[p]));
-    } else if (k === "required" && (Array.isArray(x) || x === undefined) && (Array.isArray(y) || y === undefined)) {
-      // Only properties both sides have: a removed or added one is reported as such above.
-      const pa = isObj(a.properties) ? a.properties : {};
-      const pb = isObj(b.properties) ? b.properties : {};
-      const ra = new Set((x ?? []) as Json[]);
-      const rb = new Set((y ?? []) as Json[]);
-      for (const p of Object.keys(pa)) {
-        if (!has(pb, p)) continue;
-        if (ra.has(p) !== rb.has(p)) push("incompatible", `${path}.${p}`, sens || SENSITIVE.test(p) || carries(ctx, pa[p], pb[p]));
-      }
-    } else if (k === "enum" && Array.isArray(x) && Array.isArray(y)) {
-      const sa = new Set(x.map((v) => JSON.stringify(v)));
-      const sb = new Set(y.map((v) => JSON.stringify(v)));
-      const show = (v: string) => (v.startsWith('"') ? (JSON.parse(v) as string) : v);
-      for (const v of sa) if (!sb.has(v)) push("incompatible", `${path}: ${show(v)}`, sens);
-      for (const v of sb) if (!sa.has(v)) push("added", `${path}: ${show(v)}`, sens);
-    } else if ((k === "oneOf" || k === "anyOf") && Array.isArray(x) && Array.isArray(y)) {
-      // A variant (a request, a notification, a response) is classified by its name, its method
-      // tag and what its payload carries, through every composition (module docs).
-      // Members that share a key (a title twice) are compared as one group, in order: a change
-      // among them is incompatible, never hidden behind the first of them (review of ec8451e37).
-      const group = (xs: Json[]) => {
-        const g = new Map<string, Json[]>();
-        for (const m of xs) g.set(memberKey(m), [...(g.get(memberKey(m)) ?? []), m]);
-        return g;
-      };
-      const ga = group(x);
-      const gb = group(y);
-      const ma = new Map<string, Json>();
-      const mb = new Map<string, Json>();
-      for (const key of new Set([...ga.keys(), ...gb.keys()])) {
-        const xa = ga.get(key) ?? [];
-        const xb = gb.get(key) ?? [];
-        if (xa.length > 1 || xb.length > 1) {
-          if (!same(xa, xb, "allOf")) push("incompatible", `${path}[${key}]`, sens || SENSITIVE.test(key) || carries(ctx, xa, xb));
-          continue;
-        }
-        if (xa[0] !== undefined) ma.set(key, xa[0]);
-        if (xb[0] !== undefined) mb.set(key, xb[0]);
-      }
-      for (const [key, m] of ma) {
-        const n = mb.get(key);
-        const s = sens || SENSITIVE.test(key) || carries(ctx, m, n);
-        if (n === undefined) push("incompatible", `${path}[${key}]`, s);
-        else diffNode(m, n, `${path}[${key}]`, s, ctx);
-      }
-      for (const [key, m] of mb) if (!ma.has(key)) push("added", `${path}[${key}]`, sens || SENSITIVE.test(key) || carries(ctx, m));
-    } else if (k === "items" && x !== undefined && y !== undefined) {
-      diffNode(x, y, `${path}[]`, sens, ctx);
-    } else {
-      // Any other keyword (`$ref`, `allOf`, a type): what it held and holds now.
-      push("incompatible", path, sens || carries(ctx, x, y));
+/**
+ * Every difference of canonical `a` and `b` (`canon`) under `path`, each incompatible but a new
+ * entry of a `$defs` or `definitions` map (module docs). `map` is the keyword `a` and `b` are the
+ * value of, when it maps names to schemas.
+ */
+function differences(a: Json | undefined, b: Json | undefined, path: string, sens: boolean, ctx: Ctx, map?: string): void {
+  if (text(a) === text(b)) return;
+  if (isObj(a) && isObj(b)) {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const x = has(a, k) ? a[k] : undefined;
+      const y = has(b, k) ? b[k] : undefined;
+      const s = sens || (map !== undefined && SENSITIVE.test(k));
+      if (x === undefined && (map === "$defs" || map === "definitions")) ctx.out.push({ kind: "added", path: `${path}.${k}`, sensitive: s || carries(ctx, y) });
+      else differences(x, y, `${path}.${k}`, s, ctx, map === undefined && MAPS.has(k) ? k : undefined);
     }
+    return;
+  }
+  ctx.out.push({ kind: "incompatible", path, sensitive: sens || carries(ctx, a, b) });
+}
+
+/** A method union (`VARIANT_UNIONS`) compared member by member, by method (module docs). */
+function unionChanges(a: Obj, b: Obj, name: string, ctx: Ctx): void {
+  const list = Array.isArray(a.oneOf) ? "oneOf" : "anyOf";
+  const xs = a[list];
+  const ys = b[list];
+  const rest = (o: Obj) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== list)) as Obj;
+  if (!Array.isArray(xs) || !Array.isArray(ys)) return differences(a, b, name, false, ctx);
+  differences(rest(a), rest(b), name, false, ctx);
+  const group = (ms: Json[]) => {
+    const g = new Map<string, Json[]>();
+    for (const m of ms) {
+      const key = tagOf(m) ?? `?${JSON.stringify(m)}`;
+      g.set(key, [...(g.get(key) ?? []), m]);
+    }
+    return g;
+  };
+  const ga = group(xs);
+  const gb = group(ys);
+  for (const [key, ma] of ga) {
+    const mb = gb.get(key) ?? [];
+    const s = SENSITIVE.test(key);
+    // Members that share a method are compared as one list (review of ec8451e37).
+    if (ma.length === 1 && mb.length === 1) differences(ma[0], mb[0], `${name}[${key}]`, s, ctx);
+    else if (text(ma) !== text(mb)) ctx.out.push({ kind: "incompatible", path: `${name}[${key}]`, sensitive: s || carries(ctx, ma, mb) });
+  }
+  for (const [key, mb] of gb) {
+    if (ga.has(key)) continue;
+    // A new method is allowed; a member with no method, or two of one, is not.
+    const kind = key.startsWith("?") || mb.length > 1 ? "incompatible" : "added";
+    ctx.out.push({ kind, path: `${name}[${key.startsWith("?") ? "member" : key}]`, sensitive: SENSITIVE.test(key) || carries(ctx, mb) });
   }
 }
 
@@ -349,11 +312,16 @@ export function diffCodexSchema(reference: unknown, candidate: unknown): SchemaD
   const touched = new Set<string>();
   for (const [name, def] of a) {
     const other = b.get(name);
-    const changes: Change[] = [];
-    if (other === undefined) changes.push({ kind: "incompatible", path: name, sensitiveName: reach.has(name) || namesSensitive(def) });
-    else diffNode(def, other, name, false, { reach, out: changes });
-    for (const c of changes) {
-      if (sensitive.has(name) || c.sensitiveName) touched.add(name);
+    const ctx: Ctx = { reach, out: [] };
+    if (other === undefined) ctx.out.push({ kind: "incompatible", path: name, sensitive: reach.has(name) || namesSensitive(def) });
+    else {
+      const x = canon(def);
+      const y = canon(other);
+      if (VARIANT_UNIONS.has(name) && isObj(x) && isObj(y)) unionChanges(x, y, name, ctx);
+      else differences(x, y, name, false, ctx);
+    }
+    for (const c of ctx.out) {
+      if (sensitive.has(name) || c.sensitive) touched.add(name);
       else (c.kind === "added" ? added : incompatible).add(c.path);
     }
   }

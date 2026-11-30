@@ -51,7 +51,7 @@ import { CODEX_SPEC, codexNotInstalled, codexSearch, locateCodex } from "./locat
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import { SEMVER } from "./version.ts";
-import { codexSchemaVerdict, forgetSchema, invalidateSchemaCache, listed, referenceSchema, runSchema, schemaArgs, schemaDir, schemaFor, schemaKnown } from "./drift.ts";
+import { codexSchemaVerdict, type DeadlineTimer, forgetSchema, invalidateSchemaCache, listed, referenceSchema, runSchema, schemaArgs, schemaDir, schemaFor, schemaKnown, systemTimer } from "./drift.ts";
 
 export { compareCodexVersions } from "./version.ts";
 import type { ResultOf } from "./rpc.ts";
@@ -121,6 +121,8 @@ export interface CodexDetectDeps {
   readonly isFile?: (p: string) => boolean;
   readonly trust?: (p: string) => string | undefined;
   readonly timeoutMs?: number;
+  /** The steps' deadline timer (default: the system's; a test fires it itself, so a slow sandbox open never counts against it). */
+  readonly after?: DeadlineTimer;
   /** The Codex's protocol schema bundle, `undefined` when it gives none (default: its own `generate-json-schema`; tests). */
   readonly schema?: (real: string) => Promise<unknown>;
   /** The clock for the account cache (default `Date.now`; tests). */
@@ -157,12 +159,14 @@ export function parseCodexVersion(stdout: string): string {
 
 const timedOut = (step: string, ms: number) => finError("PROVIDER_PROTOCOL", `codex ${step} did not answer within ${Math.round(ms / 1000)} s`, { harness: HARNESS, reason: "timeout", step }, reinstall);
 
-/** `work` against a clock; on the timeout the child is killed. */
-async function within<A>(child: SandboxedChild, ms: number, step: string, work: Promise<A>): Promise<A> {
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<"timeout">((resolve) => (timer = setTimeout(() => resolve("timeout"), ms)));
+type Deadline = { readonly ms: number; readonly after: DeadlineTimer };
+
+/** `work` against the deadline; on the timeout the child is killed. */
+async function within<A>(child: SandboxedChild, { ms, after }: Deadline, step: string, work: Promise<A>): Promise<A> {
+  let cancel = () => {};
+  const late = new Promise<"timeout">((resolve) => (cancel = after(ms, () => resolve("timeout"))));
   const r = await Promise.race([work, late]);
-  clearTimeout(timer);
+  cancel();
   if (r === "timeout") {
     child.kill("SIGKILL");
     await child.exited.catch(() => undefined);
@@ -172,7 +176,7 @@ async function within<A>(child: SandboxedChild, ms: number, step: string, work: 
 }
 
 /** `codex --version`'s stdout (at most `OUTPUT_CAP`); a non-zero exit is `PROVIDER_PROTOCOL`. */
-async function runVersion(child: SandboxedChild, ms: number): Promise<string> {
+async function runVersion(child: SandboxedChild, deadline: Deadline): Promise<string> {
   child.stdin.end();
   let stdout = "";
   child.stdout.on("data", (b: Buffer) => {
@@ -183,7 +187,7 @@ async function runVersion(child: SandboxedChild, ms: number): Promise<string> {
     child.stdout.once("close", resolve);
     child.stdout.once("end", resolve);
   });
-  const exit = await within(child, ms, "--version", Promise.all([child.exited, drained]).then(([e]) => e));
+  const exit = await within(child, deadline, "--version", Promise.all([child.exited, drained]).then(([e]) => e));
   if (exit.code !== 0) throw finError("PROVIDER_PROTOCOL", "codex --version failed", { harness: HARNESS, reason: "version", exitCode: exit.code }, reinstall);
   return stdout.slice(0, OUTPUT_CAP);
 }
@@ -191,7 +195,7 @@ async function runVersion(child: SandboxedChild, ms: number): Promise<string> {
 type Account = NonNullable<ResultOf<"account/read">["account"]>;
 
 /** `initialize`, `initialized`, `account/read` (no `refreshToken`), then stdin closed and the exit awaited. */
-async function readAccount(child: SandboxedChild, ms: number): Promise<ResultOf<"account/read">> {
+async function readAccount(child: SandboxedChild, deadline: Deadline): Promise<ResultOf<"account/read">> {
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout });
   child.stderr.resume();
   const exchange = Effect.runPromiseExit(
@@ -203,7 +207,7 @@ async function readAccount(child: SandboxedChild, ms: number): Promise<ResultOf<
       return r;
     }),
   );
-  const exit = await within(child, ms, "account/read", exchange);
+  const exit = await within(child, deadline, "account/read", exchange);
   if (Exit.isFailure(exit)) {
     const e = Cause.findErrorOption(exit.cause);
     throw e._tag === "Some" ? e.value : finError("INTERNAL", "the Codex account read failed", { harness: HARNESS });
@@ -303,6 +307,7 @@ export function codexDetectionKept(real: string, identity: CliIdentity | undefin
 
 function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | undefined, pinned: string, home: string): Effect.Effect<Answer, FinError> {
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
+  const deadline: Deadline = { ms, after: deps.after ?? systemTimer };
   const now = deps.now ?? Date.now;
   const key = identityKey(real, identity);
   // Per home too (review of e1c555581): another home is another account.
@@ -341,7 +346,7 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
       const opened = Effect.suspend(() => (box !== undefined ? Effect.succeed(box) : openHostSandbox("detect", HARNESS, deps.sandbox).pipe(Effect.tap((b) => Effect.sync(() => (box = b))))));
       if (version === undefined) {
         const child = yield* spawn(yield* opened, ["--version"]);
-        const out = yield* Effect.tryPromise({ try: () => runVersion(child, ms), catch: (e) => e as FinError });
+        const out = yield* Effect.tryPromise({ try: () => runVersion(child, deadline), catch: (e) => e as FinError });
         version = yield* sync(() => parseCodexVersion(out));
       }
       // The protocol against the pin's (`drift.ts`): a refusal before anything else runs.
@@ -352,7 +357,7 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
           Effect.gen(function* () {
             const made = yield* sync(() => schemaDir(b.workspace));
             const child = yield* spawn(b, schemaArgs(made.dir));
-            return yield* Effect.promise(() => runSchema(child, made, ms));
+            return yield* Effect.promise(() => runSchema(child, made, ms, deadline.after));
           }),
         );
       const schema = yield* Effect.promise(() => schemaFor(key, () => (deps.schema !== undefined ? deps.schema(real) : ownBox !== undefined ? own(ownBox) : Promise.resolve(undefined))));
@@ -366,7 +371,7 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
         const read = yield* Effect.result(
           sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
             Effect.flatMap((argv) => Effect.flatMap(opened, (b) => spawn(b, argv, true))),
-            Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
+            Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, deadline), catch: (e) => e as FinError })),
             Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),
           ),
         );

@@ -43,50 +43,134 @@ const SMALL = (): Bundle => ({
 });
 
 describe("diffCodexSchema (the shared schema-diff module)", () => {
+  type Defs = Record<string, Record<string, unknown>>;
+  const defs = (b: Bundle) => b.definitions as Defs;
+  const v2 = (b: Bundle) => b.definitions.v2 as Defs;
+  const props = (o: Record<string, unknown>) => o.properties as Record<string, unknown>;
+  const refTo = (n: string) => ({ $ref: `#/definitions/${n}` });
+  const NONE = { added: [], sensitive: [], incompatible: [] };
+
   test("identical: no change, the vendored schema against itself included", () => {
-    expect(diffCodexSchema(SMALL(), SMALL())).toEqual({ added: [], sensitive: [], incompatible: [] });
-    expect(diffCodexSchema(VENDORED, clone(VENDORED))).toEqual({ added: [], sensitive: [], incompatible: [] });
-    // Annotations are not protocol: a reworded description is no change.
-    const b = SMALL();
-    (b.definitions.DynamicToolCallParams as { properties: { tool: { description: string } } }).properties.tool.description = "Reworded.";
-    expect(diffCodexSchema(SMALL(), b)).toEqual({ added: [], sensitive: [], incompatible: [] });
+    expect(diffCodexSchema(SMALL(), SMALL())).toEqual(NONE);
+    expect(diffCodexSchema(VENDORED, clone(VENDORED))).toEqual(NONE);
   });
 
-  test("additive: a new method, a new optional field, a new enum value outside approval and sandbox types", () => {
+  // The allowlist (review of 8f5231eb5): one test per kind of change allowed.
+  test("allowed: a new definition, and a new $defs or definitions entry inside one", () => {
     const b = SMALL();
-    (b.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push({ title: "Item/tool/requestUserInputRequest", type: "object", properties: { method: { enum: ["item/tool/requestUserInput"], type: "string" } } });
-    (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.namespace = { type: ["string", "null"] };
-    (b.definitions.v2 as Record<string, { enum: string[] }>).ReasoningEffort!.enum.push("xhigh");
-    (b.definitions.v2 as Record<string, unknown>).GoalStatus = { enum: ["open"], type: "string" };
-    const d = diffCodexSchema(SMALL(), b);
-    expect(d.sensitive).toEqual([]);
-    expect(d.incompatible).toEqual([]);
-    expect(d.added).toEqual(["DynamicToolCallParams.namespace", "ServerRequest[Item/tool/requestUserInputRequest]", "v2/GoalStatus", "v2/ReasoningEffort: xhigh"]);
+    v2(b).GoalStatus = { enum: ["open"], type: "string" };
+    defs(b).Plain = { type: "object", properties: { x: { type: "string" } } };
+    expect(diffCodexSchema(SMALL(), b)).toEqual({ added: ["Plain", "v2/GoalStatus"], sensitive: [], incompatible: [] });
+    for (const k of ["$defs", "definitions"]) {
+      const before = SMALL();
+      defs(before).DynamicToolCallParams![k] = { a: { type: "string" } };
+      const after = clone(before);
+      (defs(after).DynamicToolCallParams![k] as Record<string, unknown>).b = { type: "integer" };
+      expect(diffCodexSchema(before, after), k).toEqual({ added: [`DynamicToolCallParams.${k}.b`], sensitive: [], incompatible: [] });
+      // A changed one is not.
+      (defs(after).DynamicToolCallParams![k] as Record<string, unknown>).a = { type: "integer" };
+      expect(diffCodexSchema(before, after).incompatible, k).toEqual([`DynamicToolCallParams.${k}.a.type`]);
+    }
+  });
+
+  test("allowed: a new member of a method union, with a method no member had", () => {
+    const b = SMALL();
+    (defs(b).ServerRequest!.oneOf as unknown[]).push({ title: "Item/ping", type: "object", properties: { method: { enum: ["item/ping"], type: "string" }, params: refTo("DynamicToolCallParams") } });
+    expect(diffCodexSchema(SMALL(), b)).toEqual({ added: ["ServerRequest[item/ping]"], sensitive: [], incompatible: [] });
+    // A method tag under allOf names it too.
+    const composed = SMALL();
+    (defs(composed).ServerRequest!.oneOf as unknown[]).push({ allOf: [{ properties: { method: { const: "item/ping" } } }, { properties: { params: refTo("DynamicToolCallParams") } }] });
+    expect(diffCodexSchema(SMALL(), composed).added).toEqual(["ServerRequest[item/ping]"]);
+    // One with no method, or a second member of an existing method, is not.
+    const untagged = SMALL();
+    (defs(untagged).ServerRequest!.oneOf as unknown[]).push({ type: "object" });
+    expect(diffCodexSchema(SMALL(), untagged)).toEqual({ added: [], sensitive: [], incompatible: ["ServerRequest[member]"] });
+    // A union that is not a method union (a variant of a payload) allows no new member.
+    const payload = SMALL();
+    props(v2(payload).ThreadStartParams!).model = { oneOf: [{ type: "string" }, { type: "null" }] };
+    const wider = clone(payload);
+    (props(v2(wider).ThreadStartParams!).model as { oneOf: unknown[] }).oneOf.push({ type: "integer" });
+    expect(diffCodexSchema(payload, wider).incompatible).toEqual(["v2/ThreadStartParams.properties.model.oneOf"]);
+  });
+
+  test("allowed: description, title and examples changed where a schema sits", () => {
+    const b = SMALL();
+    Object.assign(props(defs(b).DynamicToolCallParams!).tool as object, { description: "Reworded.", title: "Tool", examples: ["x"] });
+    Object.assign(defs(b).DynamicToolCallParams!, { title: "Renamed", description: "New." });
+    (defs(b).ServerRequest!.oneOf as { title: string }[])[1]!.title = "Renamed";
+    expect(diffCodexSchema(SMALL(), b)).toEqual(NONE);
+    // `default` is not an annotation here: it is incompatible.
+    const d = SMALL();
+    Object.assign(props(defs(d).DynamicToolCallParams!).tool as object, { default: "x" });
+    expect(diffCodexSchema(SMALL(), d).incompatible).toEqual(["DynamicToolCallParams.properties.tool.default"]);
+  });
+
+  test("everything else is incompatible (review of 8f5231eb5 and the earlier ones)", () => {
+    const withTool = (extra: Record<string, unknown>) => (b: Bundle) => Object.assign(defs(b).DynamicToolCallParams!, extra);
+    const cases: [string, (b: Bundle) => unknown, string][] = [
+      // The reviewer's four cases of 8f5231eb5.
+      ["required without a property", (b) => (defs(b).DynamicToolCallParams!.required as string[]).push("ghost"), "DynamicToolCallParams.required"],
+      ["const: null added", (b) => Object.assign(props(v2(b).Turn!).id as object, { const: null }), "v2/Turn.properties.id.const"],
+      ["an optional typed property on an open object", (b) => (props(defs(b).DynamicToolCallParams!).namespace = { type: "string" }), "DynamicToolCallParams.properties.namespace"],
+      ["an integer branch in oneOf [number, string]", (b) => (props(v2(b).Turn!).id as { oneOf: unknown[] }).oneOf.push({ type: "integer" }), "v2/Turn.properties.id.oneOf"],
+      // Earlier ones.
+      ["a removed method", (b) => (defs(b).ServerRequest!.oneOf as unknown[]).pop(), "ServerRequest[item/tool/call]"],
+      ["a removed property", (b) => delete props(defs(b).DynamicToolCallParams!).tool, "DynamicToolCallParams.properties.tool"],
+      ["a removed enum value", (b) => (v2(b).ReasoningEffort!.enum = ["low"]), "v2/ReasoningEffort.enum"],
+      ["a new enum value", (b) => (v2(b).ReasoningEffort!.enum as string[]).push("xhigh"), "v2/ReasoningEffort.enum"],
+      ["a removed type", (b) => delete v2(b).Turn, "v2/Turn"],
+      ["nullable now", (b) => (props(v2(b).Turn!).id = { oneOf: [{ type: "number" }, { type: "string" }, { type: "null" }] }), "v2/Turn.properties.id.oneOf"],
+      ["a new required property", (b) => {
+        props(v2(b).Turn!).status = { type: "string" };
+        (v2(b).Turn!.required as string[]).push("status");
+      }, "v2/Turn."],
+      ["a new patternProperties entry", withTool({ patternProperties: { y: { required: ["z"] } } }), "DynamicToolCallParams.patternProperties"],
+      ["a new dependentSchemas entry", withTool({ dependentSchemas: { y: { required: ["z"] } } }), "DynamicToolCallParams.dependentSchemas"],
+      ["dependentRequired added", withTool({ dependentRequired: { y: ["z"] } }), "DynamicToolCallParams.dependentRequired"],
+      ["a property named title", (b) => (props(defs(b).DynamicToolCallParams!).title = { type: "string" }), "DynamicToolCallParams.properties.title"],
+      ["a $ref retargeted", (b) => (props((defs(b).ServerRequest!.oneOf as Record<string, unknown>[])[1]!).params = refTo("v2/Turn")), "ServerRequest[item/tool/call].properties.params.$ref"],
+    ];
+    // Turn's id is `oneOf [number, string]` in this table's base.
+    const base = () => {
+      const b = SMALL();
+      props(v2(b).Turn!).id = { oneOf: [{ type: "number" }, { type: "string" }] };
+      return b;
+    };
+    for (const [name, change, path] of cases) {
+      const b = base();
+      change(b);
+      const d = diffCodexSchema(base(), b);
+      expect(d.added, name).toEqual([]);
+      expect(d.sensitive, name).toEqual([]);
+      expect(d.incompatible.length, name).toBeGreaterThan(0);
+      expect(d.incompatible.every((p) => p.startsWith(path)), `${name}: ${d.incompatible.join(", ")}`).toBe(true);
+    }
   });
 
   test("approval_changed: any change to an approval message refuses, an added optional field or enum member included", () => {
     for (const [name, change] of [
-      ["new optional field", (b: Bundle) => ((b.definitions.CommandExecutionRequestApprovalParams as { properties: Record<string, unknown> }).properties.cwd = { type: ["string", "null"] })],
-      ["new decision", (b: Bundle) => (b.definitions.ReviewDecision as { enum: string[] }).enum.push("approved_for_session")],
-      ["field retyped", (b: Bundle) => ((b.definitions.CommandExecutionRequestApprovalParams as { properties: Record<string, unknown> }).properties.command = { type: "array", items: { type: "string" } })],
-      ["new approval request", (b: Bundle) => (b.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push({ title: "Item/network/requestApprovalRequest", type: "object", properties: { method: { enum: ["item/network/requestApproval"], type: "string" } } })],
+      ["new optional field", (b: Bundle) => (props(defs(b).CommandExecutionRequestApprovalParams!).cwd = { type: ["string", "null"] })],
+      ["new decision", (b: Bundle) => (defs(b).ReviewDecision!.enum as string[]).push("approved_for_session")],
+      ["field retyped", (b: Bundle) => (props(defs(b).CommandExecutionRequestApprovalParams!).command = { type: "array", items: { type: "string" } })],
+      ["a description reworded", (b: Bundle) => Object.assign(defs(b).CommandExecutionRequestApprovalParams!, { description: "x" })],
+      ["new approval request", (b: Bundle) => (defs(b).ServerRequest!.oneOf as unknown[]).push({ type: "object", properties: { method: { enum: ["item/network/requestApproval"], type: "string" } } })],
     ] as const) {
       const b = SMALL();
       change(b);
-      const d = diffCodexSchema(SMALL(), b);
-      expect(d.sensitive.length, name).toBeGreaterThan(0);
+      if (name === "a description reworded") expect(diffCodexSchema(SMALL(), b), name).toEqual(NONE);
+      else expect(diffCodexSchema(SMALL(), b).sensitive.length, name).toBeGreaterThan(0);
     }
     const b = SMALL();
-    (b.definitions.ReviewDecision as { enum: string[] }).enum.push("abort");
+    (defs(b).ReviewDecision!.enum as string[]).push("abort");
     expect(diffCodexSchema(SMALL(), b).sensitive).toEqual(["ReviewDecision"]);
   });
 
   test("sandbox_changed: a sandbox type or a sandbox field of another message refuses", () => {
     const mode = SMALL();
-    (mode.definitions.v2 as Record<string, { enum: string[] }>).SandboxMode!.enum.push("danger-full-access");
+    (v2(mode).SandboxMode!.enum as string[]).push("danger-full-access");
     expect(diffCodexSchema(SMALL(), mode)).toMatchObject({ sensitive: ["v2/SandboxMode"], added: [] });
     const field = SMALL();
-    (field.definitions.v2 as Record<string, { properties: Record<string, unknown> }>).ThreadStartParams!.properties.sandbox = { type: ["string", "null"] };
+    props(v2(field).ThreadStartParams!).sandbox = { type: ["string", "null"] };
     expect(diffCodexSchema(SMALL(), field).sensitive).toEqual(["v2/ThreadStartParams"]);
     // The vendored schema's own approval and sandbox types are found (the classifier is not empty).
     const names = sensitiveTypes(VENDORED);
@@ -94,29 +178,7 @@ describe("diffCodexSchema (the shared schema-diff module)", () => {
     expect(names.has("v2/Turn")).toBe(false);
   });
 
-  test("removed: a removed method, field, enum value or type, a new required field and a narrowed type refuse", () => {
-    for (const [name, change, want] of [
-      ["method", (b: Bundle) => (b.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.pop(), "ServerRequest[Item/tool/callRequest]"],
-      ["field", (b: Bundle) => delete (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.tool, "DynamicToolCallParams.tool"],
-      ["enum value", (b: Bundle) => ((b.definitions.v2 as Record<string, { enum: string[] }>).ReasoningEffort!.enum = ["low"]), "v2/ReasoningEffort: high"],
-      ["type", (b: Bundle) => delete (b.definitions.v2 as Record<string, unknown>).Turn, "v2/Turn"],
-      ["new required field", (b: Bundle) => {
-        const t = (b.definitions.v2 as Record<string, { properties: Record<string, unknown>; required: string[] }>).Turn!;
-        t.properties.status = { type: "string" };
-        t.required.push("status");
-      }, "v2/Turn.status"],
-      ["nullable now", (b: Bundle) => ((b.definitions.v2 as Record<string, { properties: Record<string, unknown> }>).Turn!.properties.id = { type: ["string", "null"] }), "v2/Turn.id"],
-    ] as const) {
-      const b = SMALL();
-      change(b);
-      const d = diffCodexSchema(SMALL(), b);
-      expect(d.sensitive, name).toEqual([]);
-      expect(d.incompatible, name).toEqual([want]);
-    }
-  });
-
   test("a neutral request carrying an approval through allOf, oneOf, anyOf or a nested $ref refuses (review of f8ae69812)", () => {
-    const refTo = (n: string) => ({ $ref: `#/definitions/${n}` });
     const request = (method: string, params: unknown) => ({ title: `${method}Request`, type: "object", required: ["id", "method", "params"], properties: { id: { type: "integer" }, method: { enum: [method], type: "string" }, params } });
     // The reviewer's example: `item/confirm` whose params are allOf an approval's.
     for (const [name, params] of [
@@ -126,131 +188,73 @@ describe("diffCodexSchema (the shared schema-diff module)", () => {
       ["through a neutral definition", refTo("ConfirmParams")],
     ] as const) {
       const b = SMALL();
-      (b.definitions as Record<string, unknown>).ConfirmParams = { type: "object", properties: { what: { allOf: [refTo("ReviewDecision")] } } };
-      (b.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push(request("item/confirm", params));
+      defs(b).ConfirmParams = { type: "object", properties: { what: { allOf: [refTo("ReviewDecision")] } } };
+      (defs(b).ServerRequest!.oneOf as unknown[]).push(request("item/confirm", params));
       const d = diffCodexSchema(SMALL(), b);
       expect(d.sensitive, name).toContain("ServerRequest");
-      expect(d.added, name).not.toContain("ServerRequest[item/confirmRequest]");
+      expect(d.added, name).not.toContain("ServerRequest[item/confirm]");
       expect(codexSchemaVerdict(SMALL(), b, "0.168.0", PIN), name).toMatchObject({ problem: { code: "PROVIDER_VERSION", details: { reason: "approvalOrSandbox" } } });
     }
-    // A variant whose method tag sits under allOf, untitled, is named by it.
-    const tagged = SMALL();
-    (tagged.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push({ allOf: [{ properties: { method: { const: "item/confirm" } } }, { properties: { params: refTo("CommandExecutionRequestApprovalParams") } }] });
-    expect(diffCodexSchema(SMALL(), tagged).sensitive).toEqual(["ServerRequest"]);
     // A changed variant whose payload now reaches an approval type refuses too.
     const changed = SMALL();
-    (changed.definitions.ServerRequest as { oneOf: { properties: Record<string, unknown> }[] }).oneOf[1]!.properties.params = { allOf: [refTo("DynamicToolCallParams"), refTo("CommandExecutionRequestApprovalParams")] };
+    props((defs(changed).ServerRequest!.oneOf as Record<string, unknown>[])[1]!).params = { allOf: [refTo("DynamicToolCallParams"), refTo("CommandExecutionRequestApprovalParams")] };
     expect(diffCodexSchema(SMALL(), changed).sensitive).toEqual(["ServerRequest"]);
-    // A neutral one carrying nothing of the kind stays additive.
-    const neutral = SMALL();
-    (neutral.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push(request("item/ping", { allOf: [refTo("DynamicToolCallParams")] }));
-    expect(diffCodexSchema(SMALL(), neutral)).toEqual({ added: ["ServerRequest[item/pingRequest]"], sensitive: [], incompatible: [] });
     // In the vendored schema: the approval requests reach an approval type; a plain turn does not.
     const reach = reachingTypes(VENDORED);
     for (const n of ["ServerRequest", "CommandExecutionRequestApprovalParams", "v2/ThreadStartParams"]) expect(reach.has(n), n).toBe(true);
     expect(reach.has("v2/Turn")).toBe(false);
   });
 
-  test("a new or changed patternProperties or dependentSchemas entry constrains: incompatible, never additive (review of 61e61238c)", () => {
-    const withMap = (k: string, map: Record<string, unknown>) => {
-      const b = SMALL();
-      (b.definitions.DynamicToolCallParams as Record<string, unknown>)[k] = map;
-      return b;
-    };
-    // An existing `{"x": true}` plus `"y": {"required": ["z"]}`: objects with y and no z are invalid now.
-    for (const k of ["dependentSchemas", "patternProperties"]) {
-      expect(diffCodexSchema(withMap(k, { x: true }), withMap(k, { x: true, y: { required: ["z"] } })), k).toEqual({ added: [], sensitive: [], incompatible: [`DynamicToolCallParams.y`] });
-      expect(diffCodexSchema(withMap(k, { x: true, y: true }), withMap(k, { x: true })).incompatible, k).toEqual([`DynamicToolCallParams.y`]);
-      // A changed entry, even by a new optional property inside it, is incompatible as a whole.
-      expect(diffCodexSchema(withMap(k, { y: { properties: {} } }), withMap(k, { y: { properties: { z: { type: "string" } } } })), k).toEqual({ added: [], sensitive: [], incompatible: [`DynamicToolCallParams.y`] });
-      // The keyword new to the node: incompatible too.
-      expect(diffCodexSchema(SMALL(), withMap(k, { y: true })).incompatible, k).toEqual(["DynamicToolCallParams"]);
-    }
-    // dependentRequired, added, removed or changed: incompatible.
-    expect(diffCodexSchema(withMap("dependentRequired", { x: ["a"] }), withMap("dependentRequired", { x: ["a"], y: ["z"] })).incompatible).toEqual(["DynamicToolCallParams"]);
-    expect(diffCodexSchema(SMALL(), withMap("dependentRequired", { y: ["z"] })).incompatible).toEqual(["DynamicToolCallParams"]);
-    // A new optional property, and a new named schema, stay additive.
-    expect(diffCodexSchema(withMap("$defs", { a: true }), withMap("$defs", { a: true, b: { type: "string" } }))).toEqual({ added: ["DynamicToolCallParams.b"], sensitive: [], incompatible: [] });
-  });
-
   test("a key named __proto__ in data or a map is compared like any other (review of 61e61238c)", () => {
     const constant = (v: unknown) => {
       const b = SMALL();
-      (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.mode = { const: v };
+      props(defs(b).DynamicToolCallParams!).mode = { const: v };
       return b;
     };
     // As JSON.parse makes it: an own property named __proto__.
     const proto = (n: number) => JSON.parse(`{"__proto__": ${n}}`) as unknown;
-    expect(diffCodexSchema(constant(proto(1)), constant(proto(2))).incompatible).toEqual(["DynamicToolCallParams.mode"]);
-    expect(diffCodexSchema(constant(proto(1)), constant(proto(1)))).toEqual({ added: [], sensitive: [], incompatible: [] });
-    // A property named __proto__: removed, retyped and added are each seen.
+    expect(diffCodexSchema(constant(proto(1)), constant(proto(2))).incompatible).toEqual(["DynamicToolCallParams.properties.mode.const.__proto__"]);
+    expect(diffCodexSchema(constant(proto(1)), constant(proto(1)))).toEqual(NONE);
     const prop = (json: string) => {
       const b = SMALL();
-      (b.definitions.DynamicToolCallParams as { properties: unknown }).properties = JSON.parse(json) as unknown;
+      defs(b).DynamicToolCallParams!.properties = JSON.parse(json) as unknown;
       return b;
     };
-    expect(diffCodexSchema(prop(`{"tool": {"type": "string"}, "__proto__": {"type": "string"}}`), prop(`{"tool": {"type": "string"}}`)).incompatible).toEqual(["DynamicToolCallParams.__proto__"]);
-    expect(diffCodexSchema(prop(`{"tool": {"type": "string"}, "__proto__": {"type": "string"}}`), prop(`{"tool": {"type": "string"}, "__proto__": {"type": "integer"}}`)).incompatible).toEqual(["DynamicToolCallParams.__proto__"]);
-    expect(diffCodexSchema(prop(`{"tool": {"type": "string"}}`), prop(`{"tool": {"type": "string"}, "__proto__": {"type": "string"}}`)).added).toEqual(["DynamicToolCallParams.__proto__"]);
+    const one = `{"tool": {"type": "string"}, "__proto__": {"type": "string"}}`;
+    expect(diffCodexSchema(prop(one), prop(`{"tool": {"type": "string"}}`)).incompatible).toEqual(["DynamicToolCallParams.properties.__proto__"]);
+    expect(diffCodexSchema(prop(one), prop(`{"tool": {"type": "string"}, "__proto__": {"type": "integer"}}`)).incompatible).toEqual(["DynamicToolCallParams.properties.__proto__.type"]);
+    expect(diffCodexSchema(prop(`{"tool": {"type": "string"}}`), prop(one)).incompatible).toEqual(["DynamicToolCallParams.properties.__proto__"]);
   });
 
-  test("union members sharing a key are all compared: one hidden behind another's title is caught (review of ec8451e37)", () => {
-    const refTo = (n: string) => ({ $ref: `#/definitions/${n}` });
+  test("union members sharing a method are all compared: one hidden behind another is caught (review of ec8451e37)", () => {
     const twin = (params: unknown) => ({ title: "Item/tool/callRequest", type: "object", properties: { method: { enum: ["item/tool/call"], type: "string" }, params } });
     const withTwin = (params: unknown) => {
       const b = SMALL();
-      (b.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push(twin(params));
+      (defs(b).ServerRequest!.oneOf as unknown[]).push(twin(params));
       return b;
     };
-    // A second member under the same title, its payload an approval's: refused.
     expect(diffCodexSchema(SMALL(), withTwin(refTo("CommandExecutionRequestApprovalParams"))).sensitive).toEqual(["ServerRequest"]);
-    // Twins in both, the second changed to reach an approval type: refused, not hidden.
     expect(diffCodexSchema(withTwin(refTo("DynamicToolCallParams")), withTwin({ allOf: [refTo("ReviewDecision")] })).sensitive).toEqual(["ServerRequest"]);
-    // A neutral twin added: incompatible (the members cannot be told apart), never additive.
-    expect(diffCodexSchema(SMALL(), withTwin(refTo("DynamicToolCallParams")))).toEqual({ added: [], sensitive: [], incompatible: ["ServerRequest[Item/tool/callRequest]"] });
-    // The same twins on both sides: no change.
-    expect(diffCodexSchema(withTwin(refTo("DynamicToolCallParams")), withTwin(refTo("DynamicToolCallParams")))).toEqual({ added: [], sensitive: [], incompatible: [] });
+    expect(diffCodexSchema(SMALL(), withTwin(refTo("DynamicToolCallParams")))).toEqual({ added: [], sensitive: [], incompatible: ["ServerRequest[item/tool/call]"] });
+    expect(diffCodexSchema(withTwin(refTo("DynamicToolCallParams")), withTwin(refTo("DynamicToolCallParams")))).toEqual(NONE);
   });
 
-  test("annotation names are protocol inside properties, definitions and patternProperties (review of f8ae69812)", () => {
-    // An optional property named `title` on an approval type: refused, not ignored.
+  test("annotation names are protocol inside maps, and annotation values inside data (review of f8ae69812)", () => {
     const titled = SMALL();
-    (titled.definitions.CommandExecutionRequestApprovalParams as { properties: Record<string, unknown> }).properties.title = { type: ["string", "null"] };
+    props(defs(titled).CommandExecutionRequestApprovalParams!).title = { type: ["string", "null"] };
     expect(diffCodexSchema(SMALL(), titled).sensitive).toEqual(["CommandExecutionRequestApprovalParams"]);
-    // A property named `default` retyped: detected.
-    const withDefault = (t: string) => {
-      const b = SMALL();
-      (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.default = { type: t };
-      return b;
-    };
-    expect(diffCodexSchema(withDefault("string"), withDefault("integer")).incompatible).toEqual(["DynamicToolCallParams.default"]);
-    // `description`, `examples` in a patternProperties map and a nested definitions map are names too.
-    const mapped = (k: string, t: string) => {
-      const b = SMALL();
-      (b.definitions.DynamicToolCallParams as Record<string, unknown>).patternProperties = { [k]: { type: t } };
-      return b;
-    };
-    expect(diffCodexSchema(mapped("description", "string"), mapped("description", "integer")).incompatible).toEqual(["DynamicToolCallParams.description"]);
-    expect(diffCodexSchema(mapped("examples", "string"), mapped("other", "string")).incompatible).toEqual(["DynamicToolCallParams.examples", "DynamicToolCallParams.other"]);
-    // Only schema positions lose annotations: a `dependentRequired` key named `title` is data (review of ec8451e37).
     const dependent = (need: string[]) => {
       const b = SMALL();
-      (b.definitions.DynamicToolCallParams as Record<string, unknown>).dependentRequired = { title: need, default: ["x"] };
+      defs(b).DynamicToolCallParams!.dependentRequired = { title: need };
       return b;
     };
-    expect(diffCodexSchema(dependent(["a"]), dependent(["b"])).incompatible).toEqual(["DynamicToolCallParams"]);
-    expect(diffCodexSchema(dependent(["a"]), dependent(["a"]))).toEqual({ added: [], sensitive: [], incompatible: [] });
-    // `const` and `enum` values are data too, objects in them included.
+    expect(diffCodexSchema(dependent(["a"]), dependent(["b"])).incompatible).toEqual(["DynamicToolCallParams.dependentRequired.title"]);
     const constant = (v: unknown) => {
       const b = SMALL();
-      (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.mode = { const: v };
+      props(defs(b).DynamicToolCallParams!).mode = { const: v };
       return b;
     };
-    expect(diffCodexSchema(constant({ title: "a" }), constant({ title: "b" })).incompatible).toEqual(["DynamicToolCallParams.mode"]);
-    // As keywords of a schema they are still annotations.
-    const annotated = SMALL();
-    Object.assign(annotated.definitions.DynamicToolCallParams as object, { title: "Renamed", default: {}, examples: [1] });
-    expect(diffCodexSchema(SMALL(), annotated)).toEqual({ added: [], sensitive: [], incompatible: [] });
+    expect(diffCodexSchema(constant({ title: "a" }), constant({ title: "b" })).incompatible).toEqual(["DynamicToolCallParams.properties.mode.const.title"]);
   });
 
   test("the bundle's v2 namespace is flattened by its ref path", () => {
@@ -272,8 +276,8 @@ describe("the verdict at detection (identical, additive, approval, sandbox, remo
 
   test("additive runs, naming what was added", () => {
     const b = SMALL();
-    (b.definitions.v2 as Record<string, { enum: string[] }>).ReasoningEffort!.enum.push("xhigh");
-    expect(verdict(b)).toEqual({ added: ["v2/ReasoningEffort: xhigh"] });
+    (b.definitions.v2 as Record<string, unknown>).GoalStatus = { enum: ["open"], type: "string" };
+    expect(verdict(b)).toEqual({ added: ["v2/GoalStatus"] });
   });
 
   test("approval_changed and sandbox_changed are refused PROVIDER_VERSION naming the changed types", () => {
@@ -335,6 +339,9 @@ describe("the schema reader (review of f8ae69812)", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   const made = () => schemaDir(dir);
+  // Every read names its OS (review of 8f5231eb5): this host's, or a simulated Windows.
+  const HOST = { platform: process.platform };
+  const POSIX_HOST = process.platform !== "win32";
   const bundle = JSON.stringify(SMALL());
 
   test("a regular bundle in the folder it made is read; the folder is new, private and its own", () => {
@@ -342,7 +349,7 @@ describe("the schema reader (review of f8ae69812)", () => {
     expect(statSync(m.dir).mode & 0o777).toBe(0o700);
     expect(made().dir).not.toBe(m.dir);
     writeFileSync(join(m.dir, SCHEMA_BUNDLE), bundle);
-    expect(readBundle(m.dir, m)).toEqual(SMALL());
+    expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toEqual(SMALL());
     expect(BUNDLE_CAP).toBeGreaterThanOrEqual(8 * 1024 * 1024);
   });
 
@@ -351,7 +358,7 @@ describe("the schema reader (review of f8ae69812)", () => {
     const outside = join(dir, "outside.json");
     writeFileSync(outside, bundle);
     symlinkSync(outside, join(m.dir, SCHEMA_BUNDLE));
-    expect(readBundle(m.dir, m)).toBeUndefined();
+    expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toBeUndefined();
   });
 
   test("a folder swapped for a link, or for another folder, is refused", () => {
@@ -361,10 +368,10 @@ describe("the schema reader (review of f8ae69812)", () => {
     writeFileSync(join(other, SCHEMA_BUNDLE), bundle);
     rmSync(m.dir, { recursive: true });
     symlinkSync(other, m.dir);
-    expect(readBundle(m.dir, m)).toBeUndefined();
+    expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toBeUndefined();
     rmSync(m.dir);
     renameSync(other, m.dir);
-    expect(readBundle(m.dir, m)).toBeUndefined();
+    expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toBeUndefined();
   });
 
   test("a folder swapped between its check and the bundle's open is refused (review of ec8451e37)", () => {
@@ -375,23 +382,31 @@ describe("the schema reader (review of f8ae69812)", () => {
     writeFileSync(join(other, SCHEMA_BUNDLE), bundle);
     // The held folder moves away and another takes its name before the bundle is opened.
     const swap = { beforeOpen: () => (renameSync(m.dir, `${m.dir}.held`), renameSync(other, m.dir)) };
-    expect(readBundle(m.dir, m, BUNDLE_CAP, swap)).toBeUndefined();
+    expect(readBundle(m.dir, m, BUNDLE_CAP, { ...HOST, ...swap })).toBeUndefined();
     // Unraced, the same folder reads.
     const n = made();
     writeFileSync(join(n.dir, SCHEMA_BUNDLE), bundle);
-    expect(readBundle(n.dir, n, BUNDLE_CAP, { beforeOpen: () => undefined })).toEqual(SMALL());
+    expect(readBundle(n.dir, n, BUNDLE_CAP, { ...HOST, beforeOpen: () => undefined })).toEqual(SMALL());
   });
 
-  test("a bundle linked in from elsewhere, or a folder that is not private, is refused", () => {
+  test("a bundle hard-linked in from elsewhere is refused on every OS (review of 8f5231eb5)", () => {
     const m = made();
     const outside = join(dir, "outside.json");
     writeFileSync(outside, bundle);
     linkSync(outside, join(m.dir, SCHEMA_BUNDLE));
-    expect(readBundle(m.dir, m)).toBeUndefined();
+    expect(statSync(join(m.dir, SCHEMA_BUNDLE)).nlink).toBe(2);
+    expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toBeUndefined();
+    expect(readBundle(m.dir, m, BUNDLE_CAP, { platform: "win32" })).toBeUndefined();
+    // Its other name gone, the same file reads.
+    rmSync(outside);
+    expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toEqual(SMALL());
+  });
+
+  test.skipIf(!POSIX_HOST)("POSIX: a folder that is not private is refused", () => {
     const n = made();
     writeFileSync(join(n.dir, SCHEMA_BUNDLE), bundle);
     chmodSync(n.dir, 0o755);
-    expect(readBundle(n.dir, n)).toBeUndefined();
+    expect(readBundle(n.dir, n, BUNDLE_CAP, HOST)).toBeUndefined();
   });
 
   test("Windows (simulated): a valid bundle reads without the POSIX mode and owner checks; a swapped folder is still refused (review of 61e61238c)", () => {
@@ -400,7 +415,7 @@ describe("the schema reader (review of f8ae69812)", () => {
     const m = made();
     writeFileSync(join(m.dir, SCHEMA_BUNDLE), bundle);
     chmodSync(m.dir, 0o755);
-    expect(readBundle(m.dir, m)).toBeUndefined();
+    if (POSIX_HOST) expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toBeUndefined();
     expect(readBundle(m.dir, m, BUNDLE_CAP, win)).toEqual(SMALL());
     // Still: the folder it made, a regular file, the cap, the path proven after the open.
     expect(readBundle(m.dir, { dev: m.dev, ino: m.ino + 1 }, BUNDLE_CAP, win)).toBeUndefined();
@@ -417,7 +432,7 @@ describe("the schema reader (review of f8ae69812)", () => {
   test.skipIf(process.platform === "win32")("a FIFO is refused without blocking", { timeout: 3000 }, () => {
     const m = made();
     execFileSync("mkfifo", [join(m.dir, SCHEMA_BUNDLE)]);
-    expect(readBundle(m.dir, m)).toBeUndefined();
+    expect(readBundle(m.dir, m, BUNDLE_CAP, HOST)).toBeUndefined();
   });
 
   test("an oversize bundle is refused, and so is the verdict (noSchema)", { timeout: 3000 }, () => {
@@ -425,11 +440,11 @@ describe("the schema reader (review of f8ae69812)", () => {
     const f = join(m.dir, SCHEMA_BUNDLE);
     writeFileSync(f, bundle);
     // Within a small cap it reads; one byte over, it is refused.
-    expect(readBundle(m.dir, m, bundle.length)).toEqual(SMALL());
-    expect(readBundle(m.dir, m, bundle.length - 1)).toBeUndefined();
+    expect(readBundle(m.dir, m, bundle.length, HOST)).toEqual(SMALL());
+    expect(readBundle(m.dir, m, bundle.length - 1, HOST)).toBeUndefined();
     // The real cap, sparse.
     truncateSync(f, BUNDLE_CAP + 1);
-    const got = readBundle(m.dir, m);
+    const got = readBundle(m.dir, m, BUNDLE_CAP, HOST);
     expect(got).toBeUndefined();
     expect(codexSchemaVerdict(SMALL(), got, "0.168.0", PIN)).toMatchObject({ problem: { details: { reason: "noSchema" } } });
   });

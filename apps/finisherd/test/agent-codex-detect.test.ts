@@ -23,6 +23,7 @@ import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 import { detectionRefusal } from "../src/agent/codex/adapter.ts";
 import { checkInitialize } from "../src/agent/codex/probe-check.ts";
+import type { DeadlineTimer } from "../src/agent/codex/drift.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = FAKE_CODEX;
@@ -95,6 +96,17 @@ async function failure(e: Effect.Effect<unknown, FinError>): Promise<FinError> {
   return err;
 }
 
+/** The detection steps' deadlines held: each fires only when the test calls its `fire`. */
+function heldDeadlines(): { after: DeadlineTimer; live: () => { ms: number; fire: () => void }[] } {
+  const armed: { ms: number; fire: () => void; live: boolean }[] = [];
+  const after: DeadlineTimer = (ms, fire) => {
+    const d = { ms, fire, live: true };
+    armed.push(d);
+    return () => void (d.live = false);
+  };
+  return { after, live: () => armed.filter((d) => d.live) };
+}
+
 const received = (observed: string): { method: string; params?: Record<string, unknown> }[] =>
   (JSON.parse(readFileSync(observed, "utf8")) as { received: { method: string; params?: Record<string, unknown> }[] }[]).flatMap((p) => p.received ?? []);
 
@@ -131,16 +143,17 @@ describe("detection", () => {
       change(b);
       return b;
     };
-    const additive = variant((b) => (b.definitions.v2 as unknown as typeof v2).ThreadSortKey!.enum!.push("ultra"));
+    // Additive only as the allowlist says (review of 8f5231eb5): a new definition.
+    const additive = variant((b) => ((b.definitions.v2 as unknown as Record<string, unknown>).BrandNewThing = { type: "string" }));
     const v = "0.168.0";
     // Through the fake's own `generate-json-schema` (the production source): the additive bundle as a file.
     writeFileSync(join(tmp, "additive.json"), JSON.stringify(additive));
     const fake = installFake("additive", { version: v });
     writeFileSync(join(fake.bin, "..", "fake-codex.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(fake.bin, "..", "fake-codex.json"), "utf8")), schema: "../additive.json" }));
     const d = await Effect.runPromise(detectCodex(deps(fake.bin)));
-    expect(d).toMatchObject({ version: v, untested: true, added: ["v2/ThreadSortKey: ultra"] });
+    expect(d).toMatchObject({ version: v, untested: true, added: ["v2/BrandNewThing"] });
     const info = await Effect.runPromise(codexProviderInfo(deps(fake.bin)));
-    expect(info).toMatchObject({ supported: true, warnings: [{ code: "untestedVersion", message: `untested Codex version ${v}, tested with ${PIN}: its protocol adds v2/ThreadSortKey: ultra`, details: { added: ["v2/ThreadSortKey: ultra"] } }] });
+    expect(info).toMatchObject({ supported: true, warnings: [{ code: "untestedVersion", message: `untested Codex version ${v}, tested with ${PIN}: its protocol adds v2/BrandNewThing`, details: { added: ["v2/BrandNewThing"] } }] });
     // A CLI without the command: refused, naming why.
     invalidateCodexDetection();
     const none = installFake("none", { version: v });
@@ -298,10 +311,13 @@ describe("detection", () => {
     const slow = join(tmp, "slow");
     mkdirSync(slow);
     writeFileSync(join(slow, "codex"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
-    const started = Date.now();
-    const t = await failure(detectCodex(deps(join(slow, "codex"), { timeoutMs: 300 })));
-    expect(t).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "--version" } });
-    expect(Date.now() - started).toBeLessThan(10_000);
+    // Its deadline held (`heldDeadlines`): fired once armed, so the sandbox's open is never timed.
+    const deadlines = heldDeadlines();
+    const pending = failure(detectCodex(deps(join(slow, "codex"), { timeoutMs: 300, after: deadlines.after })));
+    while (deadlines.live().length === 0) await new Promise((r) => setTimeout(r, 20));
+    expect(deadlines.live().map((d) => d.ms)).toEqual([300]);
+    deadlines.live()[0]!.fire();
+    expect(await pending).toMatchObject({ code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "--version" } });
   });
 
   test.skipIf(NO_FAKE)("signed_in_from_account_read", async () => {
@@ -409,13 +425,29 @@ describe("detection", () => {
     expect(info).toMatchObject({ detected: true, signedIn: null, problem: { code: "PROVIDER_EXITED" } });
     expect(existsSync(join(d.sandbox.serverData, "agents", "codex-account.json"))).toBe(false);
     invalidateCodexDetection();
-    // `accountRead: "hang"` never answers: the timeout kills the process.
+    // `accountRead: "hang"` never answers: the deadline kills the process. Held (`heldDeadlines`),
+    // it fires once `account/read` is asked and unanswered, never by wall time: the sandbox's open
+    // (the user's toolchains, the CLI home) takes seconds under load.
     const hang = installFake("hang", { script: { accountRead: "hang" } });
-    const h = deps(hang.bin, { timeoutMs: 500 });
+    const deadlines = heldDeadlines();
+    const h = deps(hang.bin, { timeoutMs: 500, after: deadlines.after });
     signIn(h.sandbox, { type: "chatgpt", email: "a@example.invalid", planType: "plus" });
-    const started = Date.now();
-    const hung = await Effect.runPromise(detectCodex(h));
-    expect(Date.now() - started).toBeLessThan(5_000);
+    let done = false;
+    const running = Effect.runPromise(detectCodex(h)).finally(() => (done = true));
+    const asked = () => {
+      try {
+        return existsSync(hang.observed) && received(hang.observed).some((r) => r.method === "account/read");
+      } catch {
+        return false; // The fake may be mid-write.
+      }
+    };
+    while (!asked() || deadlines.live().length === 0) await new Promise((r) => setTimeout(r, 20));
+    // Asked, unanswered, and nothing but its deadline (the configured 500 ms) ends it.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(done).toBe(false);
+    expect(deadlines.live().map((d) => d.ms)).toEqual([500]);
+    deadlines.live()[0]!.fire();
+    const hung = await running;
     expect(hung).toMatchObject({ signedIn: null, problem: { code: "PROVIDER_PROTOCOL", details: { reason: "timeout", step: "account/read" } } });
     const runs = JSON.parse(readFileSync(hang.observed, "utf8")) as { pid: number; argv: string[]; exit?: unknown }[];
     const server = runs.find((r) => r.argv.includes("app-server"))!;

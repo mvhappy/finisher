@@ -1010,6 +1010,25 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
       expect(claudeDetectionKept(real, before), name).toBe(false);
     }
   });
+
+  test.skipIf(WIN)("an identity that cannot be taken refuses detection before anything runs (#874, review of 8f5231eb5)", async () => {
+    // The Windows locator, or any check, may find a file whose identity it cannot read: unverifiable, so refused.
+    const { dir, marker } = installMarker("no-identity");
+    const e = await failure(detectClaude(deps(dir, { trust: () => undefined, identity: () => undefined })));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "binaryChanged" } });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test.skipIf(WIN)("a Claude changed after `--version` never has `auth status` started (#874, review of 8f5231eb5)", async () => {
+    // It answers `--version`, then changes itself (`touch`: a new mtime and ctime) before the next step.
+    const dir = join(tmp, "self-change");
+    mkdirSync(dir);
+    const marker = join(dir, "ran");
+    writeFileSync(join(dir, "claude"), `#!/bin/sh\necho "$@" >> '${marker}'\nif [ "$1" = "--version" ]; then echo "9.9.9 (Claude Code)"; sleep 1; touch "$0"; exit 0; fi\necho '{"loggedIn": false}'\n`, { mode: 0o755 });
+    const e = await failure(detectClaude(deps(dir)));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "binaryChanged" } });
+    expect(readFileSync(marker, "utf8").trim().split("\n")).toEqual(["--version"]);
+  });
 });
 
 describe("the sign-in lines name the server's binary (#874, review of 014e68664)", () => {

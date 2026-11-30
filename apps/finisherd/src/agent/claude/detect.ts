@@ -126,6 +126,8 @@ export interface ClaudeDetectDeps {
   readonly realpath?: (p: string) => string;
   /** Why a candidate must not run (default the trust check, `cli/locate.ts`; tests). */
   readonly trust?: (p: string) => string | undefined;
+  /** A resolved file's identity under a test's `trust` (default `cliIdentity`; `undefined`: unreadable, refused). */
+  readonly identity?: (real: string) => CliIdentity | undefined;
   readonly timeoutMs?: number;
   /** The clock for the `auth status` cache (default `Date.now`; tests). */
   readonly now?: () => number;
@@ -292,9 +294,9 @@ function probe(deps: ClaudeDetectDeps, real: string, identity: CliIdentity | und
   const authKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
   // The file the search checked (review of 61e61238c, as Codex's): still the same as each spawn's
   // last step before the exec and before anything is kept, else everything of it is forgotten and
-  // detection refuses `binaryChanged`. An identity it could not take keeps nothing anyway.
+  // detection refuses `binaryChanged`. An identity it could not take refuses before any spawn:
+  // unverifiable (review of 8f5231eb5).
   const checkNow = (): void => {
-    if (identity === undefined) return;
     try {
       checkProbed(CLAUDE_SPEC, real, identity);
     } catch (e) {
@@ -353,6 +355,7 @@ const locateInput = (deps: ClaudeDetectDeps, settings: ClaudeCodeSettings, platf
   ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }),
   ...(deps.trust === undefined ? {} : { trust: deps.trust }),
   ...(deps.realpath === undefined ? {} : { realpath: deps.realpath }),
+  ...(deps.identity === undefined ? {} : { identity: deps.identity }),
   ...(deps.search === undefined ? {} : { search: deps.search }),
 });
 
