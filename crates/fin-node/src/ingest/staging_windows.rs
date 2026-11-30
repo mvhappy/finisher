@@ -335,7 +335,15 @@ pub(super) fn remove(root: &File, session: &str) -> Result<(), OpenErr> {
         let options = FILE_OPEN_FOR_BACKUP_INTENT;
         match nt_at(&entry, DATA, access, FILE_OPEN, options, None) {
             Ok(data) => {
-                validate(&data, false, &path.join(DATA))?;
+                // A link (opened as itself) is deleted itself, never followed or validated.
+                let link = info(&data)
+                    .map_err(|e| OpenErr::Io("inspect", e))?
+                    .dwFileAttributes
+                    & FILE_ATTRIBUTE_REPARSE_POINT
+                    != 0;
+                if !link {
+                    validate(&data, false, &path.join(DATA))?;
+                }
                 delete_on_close(&data).map_err(io)?;
                 drop(data);
             }

@@ -147,6 +147,8 @@ pub struct Sessions {
 struct SessionHooks {
     fail_read: std::sync::atomic::AtomicBool,
     fail_sync: std::sync::atomic::AtomicBool,
+    fail_root: std::sync::atomic::AtomicBool,
+    fail_reopen: std::sync::atomic::AtomicBool,
     #[allow(clippy::type_complexity)]
     before_remove: Mutex<Option<Box<dyn FnOnce(&Sessions) + Send>>>,
 }
@@ -160,6 +162,12 @@ pub struct Digest {
     pub hash: blake3::Hash,
 }
 
+/// Takes a one-shot failure hook.
+#[cfg(test)]
+fn injected(hook: &std::sync::atomic::AtomicBool) -> bool {
+    hook.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
 fn lock(map: &Map) -> MutexGuard<'_, HashMap<String, State>> {
     // No call under the map can panic but an allocation.
     map.lock().unwrap_or_else(|p| p.into_inner())
@@ -167,9 +175,14 @@ fn lock(map: &Map) -> MutexGuard<'_, HashMap<String, State>> {
 
 /// Ends a `Busy` hold of `session`: back to idle with `staging`, or gone without.
 fn settle(map: &Map, session: &str, staging: Option<Box<Staging>>) {
+    put(map, session, staging.map(State::Idle));
+}
+
+/// Leaves `session` in `state`, or gone without.
+fn put(map: &Map, session: &str, state: Option<State>) {
     let mut map = lock(map);
-    match staging {
-        Some(st) => map.insert(session.to_string(), State::Idle(st)),
+    match state {
+        Some(s) => map.insert(session.to_string(), s),
         None => map.remove(session),
     };
 }
@@ -317,8 +330,8 @@ impl Sessions {
     /// committed `offset`: the file is cut to `offset`, synced and `[0, offset)` rehashed from it,
     /// and only then do the offset and hasher change, together. `INGEST_OFFSET {expected}` when
     /// less than `offset` is staged (nothing changed), `INGEST_NOT_FOUND` when nothing is; a
-    /// failed cut, sync or rehash poisons the session (`IO_ERROR`); a poisoned session's resume
-    /// is refused (`IO_ERROR {reason: poisoned}`).
+    /// failed cut, sync, rehash or reopen (an I/O error) poisons the session (`IO_ERROR`); a
+    /// poisoned session's resume is refused (`IO_ERROR {reason: poisoned}`).
     pub fn resume(&self, dir: &Path, session: &str, bytes: u64, offset: u64) -> Result<u64, Error> {
         check_id(session)?;
         check_bytes(bytes)?;
@@ -336,13 +349,14 @@ impl Sessions {
         })?;
         let (mut st, live) = match held {
             Some(State::Idle(st)) => (st, true),
-            _ => match os::reopen(&root, session) {
+            _ => match self.reopen(&root, session) {
                 Ok(file) => (
                     Box::new(Staging::new(file, id, bytes, 0, blake3::Hasher::new())),
                     false,
                 ),
                 Err(e) => {
-                    settle(&self.map, session, None);
+                    let state = matches!(e, OpenErr::Io(..)).then_some(State::Pending(id));
+                    put(&self.map, session, state);
                     return Err(open_error(e, dir, session, false));
                 }
             },
@@ -379,28 +393,23 @@ impl Sessions {
     /// from the file.
     fn recut(&self, st: &mut Staging, staged: u64, offset: u64) -> Result<blake3::Hasher, Error> {
         #[cfg(test)]
-        let (fail_cut, fail_sync, fail_read) = {
-            use std::sync::atomic::Ordering::SeqCst;
-            let take = |b: &std::sync::atomic::AtomicBool| b.swap(false, SeqCst);
-            let cut = std::mem::take(&mut st.hooks.fail_truncate);
-            (
-                cut,
-                take(&self.hooks.fail_sync),
-                take(&self.hooks.fail_read),
-            )
-        };
+        let (fail_cut, fail_sync, fail_read) = (
+            std::mem::take(&mut st.hooks.fail_truncate),
+            injected(&self.hooks.fail_sync),
+            injected(&self.hooks.fail_read),
+        );
         #[cfg(not(test))]
         let (fail_cut, fail_sync, fail_read) = (false, false, false);
-        let injected = |what: &str| io::Error::other(format!("injected {what} failure"));
+        let fail = |what: &str| io::Error::other(format!("injected {what} failure"));
         if staged > offset {
             let cut = if fail_cut {
-                Err(injected("truncate"))
+                Err(fail("truncate"))
             } else {
                 st.file.set_len(offset)
             };
             cut.map_err(|e| truncate_error(&e, None))?;
             let synced = if fail_sync {
-                Err(injected("sync"))
+                Err(fail("sync"))
             } else {
                 fin_store::fsio::sync_file(&st.file)
             };
@@ -412,7 +421,7 @@ impl Sessions {
         while at < offset {
             let n = usize::try_from(offset - at).map_or(READ_PIECE, |left| left.min(READ_PIECE));
             let read = if fail_read && at == 0 {
-                Err(injected("read"))
+                Err(fail("read"))
             } else {
                 os::read_exact_at(&st.file, &mut buf[..n], at)
             };
@@ -424,21 +433,31 @@ impl Sessions {
     }
 
     /// Ends `session` here and removes `data` and its folder by name, never following a link
-    /// (module docs); done already when nothing is there. The session is held through the
-    /// deletion; a failure leaves it poisoned and discard-pending, and a retry repeats the same
-    /// removals until the folder is gone. `INGEST_BUSY` while another call has it.
+    /// (module docs); done already when nothing is there, the root included. The session is held
+    /// from before the root's open through the deletion; a failure leaves it poisoned and
+    /// discard-pending, and a retry repeats it until the folder is gone. `INGEST_BUSY` while
+    /// another call has it.
     pub fn discard(&self, dir: &Path, session: &str) -> Result<(), Error> {
         check_id(session)?;
-        let (root, id) = match root_of(dir, session) {
-            Err(e) if e.code == "INGEST_NOT_FOUND" => return Ok(()),
-            r => r?,
-        };
-        let held = hold(&self.map, session, |state| {
-            match state.and_then(State::root) {
-                Some(r) if r != id => Err(other_root(dir)),
-                _ => Ok(()),
+        let mut held = hold(&self.map, session, |_| Ok(()))?;
+        let (root, id) = match self.discard_root(dir, session) {
+            Err(e) if e.code == "INGEST_NOT_FOUND" => {
+                settle(&self.map, session, None);
+                return Ok(());
             }
-        })?;
+            Err(e) => {
+                if let Some(State::Idle(st)) = &mut held {
+                    st.poisoned = true;
+                }
+                put(&self.map, session, held);
+                return Err(e);
+            }
+            Ok(r) => r,
+        };
+        if held.as_ref().and_then(State::root).is_some_and(|r| r != id) {
+            put(&self.map, session, held);
+            return Err(other_root(dir));
+        }
         let mut held = match held {
             Some(State::Idle(st)) => Some(st),
             _ => None,
@@ -470,6 +489,27 @@ impl Sessions {
                 Err(open_error(e, dir, session, false))
             }
         }
+    }
+
+    /// A discard's open of the staging root (with its test hook).
+    fn discard_root(&self, dir: &Path, session: &str) -> Result<(File, FolderId), Error> {
+        #[cfg(test)]
+        if injected(&self.hooks.fail_root) {
+            return Err(io_error("open", &io::Error::other("injected open failure")));
+        }
+        root_of(dir, session)
+    }
+
+    /// A resume's reopen of `session`'s file after a restart (with its test hook).
+    fn reopen(&self, root: &File, session: &str) -> Result<File, OpenErr> {
+        #[cfg(test)]
+        if injected(&self.hooks.fail_reopen) {
+            return Err(OpenErr::Io(
+                "open",
+                io::Error::other("injected open failure"),
+            ));
+        }
+        os::reopen(root, session)
     }
 
     /// The committed offset, declared size and BLAKE3 of what is committed of `session`;
@@ -517,6 +557,20 @@ impl Sessions {
     pub fn fail_next_sync_for_test(&self) {
         self.hooks
             .fail_sync
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The next discard's open of the staging root fails.
+    pub fn fail_next_root_open_for_test(&self) {
+        self.hooks
+            .fail_root
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The next resume's reopen of a staging file fails (an I/O error).
+    pub fn fail_next_reopen_for_test(&self) {
+        self.hooks
+            .fail_reopen
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 

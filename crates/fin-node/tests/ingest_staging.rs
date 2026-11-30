@@ -814,6 +814,108 @@ fn failed_resume_after_truncate_poisons() {
     assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
 }
 
+/// An owner-only folder at `p` (a staging root of its own).
+fn private_dir(p: &Path) {
+    fs::create_dir(p).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+/// Re-review 5, item 1: a discard holds the session before it opens the root: a root that
+/// cannot be opened leaves the session poisoned and discard-pending, and the retry removes it.
+#[test]
+fn discard_whose_root_open_fails_stays_pending() {
+    let (tmp, s, bytes) = setup(3000);
+    chunk(&s, "s1", &bytes, 0, 1000, 1000);
+    s.fail_next_root_open_for_test();
+    let e = s.discard(tmp.path(), "s1").unwrap_err();
+    assert_eq!(e.code, "IO_ERROR", "{e:?}");
+    assert_poisoned(&s, tmp.path(), 1000);
+    assert!(data(tmp.path(), "s1").is_file());
+    s.discard(tmp.path(), "s1").unwrap();
+    assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
+    assert_eq!(s.digest("s1").unwrap_err().code, "INGEST_NOT_FOUND");
+}
+
+/// Re-review 5, item 1: a discard whose root is gone succeeds by ending the session here too,
+/// a discard-pending one or (Unix, where an open file does not keep its folder) a live one.
+#[test]
+fn discard_with_the_root_gone_ends_the_session() {
+    let tmp = root();
+    let dir = tmp.path().join("ingest");
+    private_dir(&dir);
+    {
+        let s = Sessions::default();
+        s.open(&dir, "s1", 3000).unwrap();
+    }
+    fs::write(dir.join("s1").join("extra"), b"x").unwrap();
+    let s = Sessions::default();
+    s.discard(&dir, "s1").unwrap_err();
+    fs::remove_dir_all(&dir).unwrap();
+    s.discard(&dir, "s1").unwrap();
+    assert_eq!(s.digest("s1").unwrap_err().code, "INGEST_NOT_FOUND");
+    if cfg!(unix) {
+        private_dir(&dir);
+        s.open(&dir, "s2", 3000).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        s.discard(&dir, "s2").unwrap();
+        let e = s.write("s2", 0, 512, &hash_of(b"x")).unwrap_err();
+        assert_eq!(e.code, "INGEST_NOT_FOUND", "{e:?}");
+    }
+}
+
+/// Re-review 5, item 2: an I/O failure reopening a staging file after a restart leaves a
+/// discard-only record, so a second resume cannot reopen it and make the session writable.
+#[test]
+fn failed_reopen_poisons() {
+    let tmp = root();
+    {
+        let s = Sessions::default();
+        s.open(tmp.path(), "s1", 3000).unwrap();
+    }
+    let s = Sessions::default();
+    s.fail_next_reopen_for_test();
+    let e = s.resume(tmp.path(), "s1", 3000, 0).unwrap_err();
+    assert_eq!(e.code, "IO_ERROR", "{e:?}");
+    assert_poisoned(&s, tmp.path(), 0);
+    s.discard(tmp.path(), "s1").unwrap();
+    assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
+}
+
+/// Re-review 5, item 3: a link planted at `data` (a symlink; a junction on Windows) is removed
+/// itself by a discard, never followed: what it leads to stays.
+#[test]
+fn discard_removes_a_link_at_data_not_its_target() {
+    let tmp = root();
+    {
+        let s = Sessions::default();
+        s.open(tmp.path(), "s1", 10).unwrap();
+    }
+    let target = tmp.path().join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("keep"), b"keep").unwrap();
+    let at = data(tmp.path(), "s1");
+    fs::remove_file(&at).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &at).unwrap();
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&at)
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    Sessions::default().discard(tmp.path(), "s1").unwrap();
+    assert!(fs::symlink_metadata(tmp.path().join("s1")).is_err());
+    assert_eq!(fs::read(target.join("keep")).unwrap(), b"keep");
+}
+
 /// Item 8: a piece is at most 1 MiB.
 #[test]
 fn piece_over_1mib_refused() {
@@ -847,4 +949,77 @@ fn resume_of_a_session_opened_here_reads_its_own_handle() {
     assert_eq!(fs::metadata(data(tmp.path(), "s1")).unwrap().len(), 1000);
     assert_eq!(chunk(&s, "s1", &bytes, 1000, 2000, 1000), 3000);
     assert_eq!(s.digest("s1").unwrap().hash, blake3::hash(&bytes));
+}
+
+/// The staging root on Windows: an owner-only DACL and no reparse point (the Unix rows are
+/// `staging_is_owner_only` and the link tests above). Needs a Windows run (`icacls`, `mklink`).
+#[cfg(windows)]
+mod windows_root {
+    use super::*;
+
+    fn cmd(line: &str) {
+        use std::os::windows::process::CommandExt;
+        let out = std::process::Command::new("cmd")
+            .arg("/C")
+            .raw_arg(line)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{line}: {out:?}");
+    }
+
+    /// An owner-only staging root, made the way the registry makes its private folders.
+    fn owner_only(tmp: &Path) -> PathBuf {
+        let d = tmp.join("ingest");
+        fin_registry::private::create_dir(&d).unwrap();
+        d
+    }
+
+    fn refused(dir: &Path) {
+        let e = Sessions::default().open(dir, "s1", 10).unwrap_err();
+        assert_eq!(e.code, "SERVER_DATA_UNSAFE", "{e:?}");
+        assert!(fs::symlink_metadata(dir.join("s1")).is_err());
+    }
+
+    #[test]
+    fn an_owner_only_root_is_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = owner_only(tmp.path());
+        Sessions::default().open(&d, "s1", 10).unwrap();
+        assert!(data(&d, "s1").is_file());
+    }
+
+    #[test]
+    fn a_root_others_may_read_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = owner_only(tmp.path());
+        // Users (S-1-5-32-545) read, Everyone (S-1-1-0) read: each alone makes it unsafe.
+        for sid in ["S-1-5-32-545", "S-1-1-0"] {
+            cmd(&format!(
+                "icacls \"{}\" /grant *{sid}:(OI)(CI)R",
+                d.display()
+            ));
+            refused(&d);
+            cmd(&format!("icacls \"{}\" /remove:g *{sid}", d.display()));
+        }
+        Sessions::default().open(&d, "s1", 10).unwrap();
+    }
+
+    #[test]
+    fn a_root_that_is_a_link_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = owner_only(tmp.path());
+        let junction = tmp.path().join("junction");
+        cmd(&format!(
+            "mklink /J \"{}\" \"{}\"",
+            junction.display(),
+            target.display()
+        ));
+        refused(&junction);
+        let symlink = tmp.path().join("symlink");
+        // A directory symlink needs Developer Mode or the privilege; skip the row without it.
+        if std::os::windows::fs::symlink_dir(&target, &symlink).is_ok() {
+            refused(&symlink);
+        }
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+    }
 }
