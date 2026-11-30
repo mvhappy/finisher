@@ -150,7 +150,6 @@ fn many_unused_slots_stay_fast() {
     let run = p.drive(no_calls);
     let r: TemplateCheckResult = serde_json::from_value(run.result().clone()).unwrap();
     assert_eq!(r.frames, 4);
-    assert!(r.millis < 5_000, "{}", r.millis);
     assert!(p.wait().success());
 }
 
@@ -209,10 +208,11 @@ fn a_slot_thorvg_skips_fails_the_check() {
     }
 }
 
-/// Every bound slot set alone (#239) stays well inside the check's 15 s: 2,000 layers, each
-/// fill its own slot.
+/// Every bound slot set alone (#239) in a real worker: 2,000 layers, each fill its own slot.
+/// The check's cost is measured where it is made, not timed here (#1019: a loaded host took
+/// 13.7 s): `media::template_check`'s unit tests count one slot document per bound slot.
 #[test]
-fn many_bound_slots_stay_fast() {
+fn many_bound_slots_pass_the_check() {
     let mut t = template("ok", false);
     let layers: Vec<Value> = (0..2_000)
         .map(|i| square(60, 50, &format!(r#","sid":"s{i}""#)))
@@ -226,7 +226,6 @@ fn many_bound_slots_stay_fast() {
     let run = p.drive(no_calls);
     let r: TemplateCheckResult = serde_json::from_value(run.result().clone()).unwrap();
     assert_eq!(r.frames, 4);
-    assert!(r.millis < 5_000, "{}", r.millis);
     assert!(p.wait().success());
 }
 

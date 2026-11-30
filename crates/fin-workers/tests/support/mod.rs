@@ -128,6 +128,42 @@ pub fn spawn(family: &str) -> Proc {
 
 /// `fin-workers <args…>` with a cleared environment plus `env`.
 pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
+    spawn_inner(args, env, Stdio::null())
+}
+
+/// The worker's stderr, line by line: what a test hook in the worker reports.
+pub struct Stderr(Receiver<String>);
+
+impl Stderr {
+    /// Blocks until the worker writes `line` (other lines are skipped).
+    pub fn wait_for(&self, line: &str) {
+        loop {
+            match self.0.recv_timeout(WAIT) {
+                Ok(l) if l.trim_end() == line => return,
+                Ok(_) => {}
+                Err(e) => panic!("no {line:?} on the worker's stderr: {e:?}"),
+            }
+        }
+    }
+}
+
+/// [`spawn_with`], reading the worker's stderr ([`Stderr::wait_for`]).
+pub fn spawn_watching_stderr(args: &[&str], env: &[(&str, String)]) -> (Proc, Stderr) {
+    let mut p = spawn_inner(args, env, Stdio::piped());
+    let stderr = p.child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    (p, Stderr(rx))
+}
+
+fn spawn_inner(args: &[&str], env: &[(&str, String)], stderr: Stdio) -> Proc {
     let mut child = Command::new(BIN)
         .args(args)
         .env_clear()
@@ -135,7 +171,7 @@ pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .spawn()
         .unwrap();
     let stdout = child.stdout.take().unwrap();
