@@ -128,6 +128,22 @@ export async function codexAccess(
   };
 }
 
+/**
+ * The capability probe shared by planners (#834): each planner takes its seed before it reads the
+ * cache; a seed called while a probe runs joins it, and one taken before a probe that has since
+ * succeeded runs none (#1025: that probe has written the list it reads next). A failed probe is
+ * shared by the seeds that joined it only; the next one probes again.
+ */
+export function sharedSeed(probe: () => Promise<void>): () => () => Promise<void> {
+  let flight: Promise<void> | undefined;
+  let succeeded = 0;
+  const run = () => (flight ??= probe().then(() => void (succeeded += 1)).finally(() => (flight = undefined)));
+  return () => {
+    const since = succeeded;
+    return () => (succeeded > since ? Promise.resolve() : run());
+  };
+}
+
 /** `PROVIDER_AUTH {reason: unsupportedAccount}`: Bedrock, GCP or anything but a plan or an API key. */
 export const unsupportedAccount = (authMethod: string): ReturnType<typeof finError> =>
   finError(
