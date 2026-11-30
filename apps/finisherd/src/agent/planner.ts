@@ -179,8 +179,8 @@ async function codexModel(deps: PlannerDeps, named: string | undefined): Promise
   const access = await deps.codex?.();
   if (access === undefined) harnessUnknown("codex");
   if ("versionMismatch" in access) {
-    const { version } = access.versionMismatch;
-    throw finError("PROVIDER_VERSION", `Codex${version === undefined ? "" : ` ${version}`} is not the version this Finisher bundles`, { harness: "codex", ...(version === undefined ? {} : { version }) }, "reinstall Finisher to restore the bundled Codex");
+    const { version, message, fix } = access.versionMismatch;
+    throw finError("PROVIDER_VERSION", message ?? `Codex${version === undefined ? "" : ` ${version}`} is not a version this Finisher runs`, { harness: "codex", ...(version === undefined ? {} : { version }) }, fix ?? "update Codex to the version this Finisher is tested with (`npm install -g @openai/codex`)");
   }
   if ("accountChanged" in access) throw accountChanged(access.accountChanged.accountHash, "codex");
   if ("refused" in access) throw finErrorRaw(access.refused.code, access.refused.message, { harness: "codex" }, access.refused.fix);

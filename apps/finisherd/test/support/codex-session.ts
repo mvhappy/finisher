@@ -18,6 +18,7 @@ import { resolveFinPath } from "../../src/agent/settings.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../../src/sandbox/status.ts";
 import { AgentServer } from "./agent-server.ts";
 import { installFakeCodex } from "./fake-codex.ts";
+import { located } from "./located.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./ndjson-client.ts";
 
 export const PIN = pinnedCodexVersion();
@@ -193,6 +194,8 @@ export interface WatchOptions {
   /** The runtime's budget gate (`SessionSpec.gate`). */
   readonly gate?: CallGate;
   readonly mayFail?: true;
+  /** Told the rig before the adapter opens (a test's own probe needs its sandbox). */
+  readonly onRig?: (rig: Rig) => void;
 }
 
 export async function rigFor(ctx: Ctx, script: Record<string, unknown>): Promise<Rig> {
@@ -217,6 +220,7 @@ export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opt
 export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opts: WatchOptions = {}): Promise<Watched | { failure?: { code: string; details: Record<string, unknown> }; error?: unknown; spawns: Watched["spawns"] }> {
   const rig = opts.rig ?? (await rigFor(ctx, script));
   if (opts.rig !== undefined) rig.fake.script(script);
+  opts.onRig?.(rig);
   const kills: Watched["kills"] = [];
   const stdinEnds: number[] = [];
   const spawns: Watched["spawns"] = [];
@@ -249,7 +253,7 @@ export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opt
         };
       }),
   };
-  const detection: CodexDetection = { path: rig.fake.bin, version: PIN, pinned: PIN, signedIn: true, authMethod: "chatgpt", planType: "plus", ...opts.detection };
+  const detection: CodexDetection = { ...located(rig.fake.bin), version: PIN, pinned: PIN, signedIn: true, authMethod: "chatgpt", planType: "plus", ...opts.detection };
   const adapter = CodexAdapter({
     sandbox: rig.sandboxDeps,
     sessions: { get: (id) => (id === rig.session.id ? rig.session : undefined) },

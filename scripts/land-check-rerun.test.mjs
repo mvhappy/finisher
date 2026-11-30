@@ -1,8 +1,8 @@
 // land-check.sh's reruns of failed test steps, with fake test binaries and a fake vitest.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
@@ -18,6 +18,7 @@ const here = (f) => readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
 function setup() {
   const root = fixtureRoot({
     "scripts/land-check.sh": here("land-check.sh"),
+    "scripts/land-target-root.sh": here("land-target-root.sh"),
     "scripts/land-rust-tests.mjs": here("land-rust-tests.mjs"),
     "scripts/land-vitest.mjs": here("land-vitest.mjs"),
     "scripts/land-nextest.mjs": here("land-nextest.mjs"),
@@ -48,9 +49,12 @@ function testsList(root, target, exes) {
   writeFileSync(join(target, "land-tests.json"), JSON.stringify({ tests, linked: [] }));
 }
 
+// LAND_TEST_BASH: the bash to run the check with, e.g. macOS's /bin/bash 3.2 (an empty array is unbound under set -u there).
+const CHECK_BASH = process.env.LAND_TEST_BASH || "bash";
+
 function check({ root, target }, steps, env = {}) {
   const file = join(fixtureRoot({ "steps.tsv": `${steps.map((s) => s.join("\t")).join("\n")}\n` }), "steps.tsv");
-  return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
+  return spawnSync(CHECK_BASH, ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
     env: { ...baseEnv, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: target, CARGO_TARGET_DIR: target, LAND_RUST_RUNNER: "cargo", ...env },
   });
@@ -438,4 +442,44 @@ test("LAND_FAILURES_OUT names the vitest files that failed twice", { skip: SKIP 
   const { r, f } = failuresAfter(s, [step], env);
   assert.equal(r.status, 1);
   assert.deepEqual(f, { steps: ["vitest"], rustCrates: [], vitestFiles: [A], other: false });
+});
+
+test("a step of a parallel group killed by a signal, its row never written, fails the check and is named", { skip: SKIP }, () => {
+  const s = setup();
+  // Kills the group's job that runs the step (the parent of the step's own subshell), as a signal would.
+  // sh's $PPID is the step's subshell (its parent is the group's job). Not $BASHPID: bash 3.2 (macOS) lacks it,
+  // and not $(...) in the step, which would name a subshell that has already exited.
+  const kill = `sh -c 'kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d " ")"'; sleep 1`;
+  const r = check(s, [["slow", "tests", kill, "-"], ["fast", "tests", "true", "-"]]);
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(summary(r), /slow +FAILED: killed before it finished/);
+  assert.match(summary(r), /fast +ok/);
+  assert.match(summary(r), /land-check: FAILED/);
+  assert.doesNotMatch(r.stdout, /land-check: passed/);
+});
+
+test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, naming the steps it cut short", { skip: SKIP }, async () => {
+  const s = setup();
+  const started = join(fixtureRoot({}), "started");
+  const file = join(fixtureRoot({ "steps.tsv": `slow\ttests\ttouch ${started}; sleep 30\t-\nfast\ttests\ttrue\t-\n` }), "steps.tsv");
+  const child = spawn("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
+    cwd: s.root, detached: true,
+    env: { ...baseEnv, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: s.target, CARGO_TARGET_DIR: s.target },
+  });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  const done = new Promise((resolve) => child.on("close", (code) => resolve(code)));
+  for (let i = 0; i < 200 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(existsSync(started), out);
+  await new Promise((r) => setTimeout(r, 300)); // the fast step's row is written by now
+  process.kill(-child.pid, "SIGTERM");
+  assert.equal(await done, 143, out);
+  const tail = out.slice(out.indexOf("land-check summary"));
+  assert.match(tail, /slow +FAILED: killed before it finished/);
+  assert.match(tail, /fast +ok/);
+  assert.match(out, /killed by SIGTERM/);
+  assert.match(out, /=== land-check: cut short, the log so far:\n\n=== land-check: slow: touch /, "the killed group's logs are printed");
+  assert.match(tail, /land-check: FAILED \(exit 143\)/);
+  assert.doesNotMatch(out, /land-check: passed/);
 });

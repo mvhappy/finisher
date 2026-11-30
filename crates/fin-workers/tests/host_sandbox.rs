@@ -1,9 +1,10 @@
 //! The job host with `SandboxSpawner` (plan 7C Task 7) over the real `fin-workers` binary: a
 //! worker spawned from a cold job's grants applies the `worker` profile itself (Landlock and
-//! the seccomp filter, plan Task 4) and says so in `hello`, reads what it was granted, is
+//! the seccomp filter, plan Task 4, on Linux; Seatbelt on macOS, the macOS `worker` row, #189)
+//! and says so in `hello`, reads what it was granted, is
 //! refused what it was not, and cannot start a process (the `setsid` + `fork` escape of
 //! sp5 §6.2). A helper (plan 7C Task 19) takes the same profile from its own grants.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::disallowed_methods)]
 
 mod host_support;
@@ -14,12 +15,31 @@ use std::sync::Arc;
 
 use fin_jobhost::*;
 use fin_jobs::{FileGrant, FileMode, HostMsg, WorkerMsg};
-use fin_sandbox::linux::landlock::{Support, query};
 use fin_sandbox::spawner::{Decision, SandboxSpawner};
 use host_support::{TestHost, host_with};
 use serde_json::json;
 
+/// What a denied read says: Landlock's `EACCES`, Seatbelt's `EPERM`.
+const DENIED: &str = if cfg!(target_os = "macos") {
+    "Operation not permitted"
+} else {
+    "Permission denied"
+};
+
+/// Whether the mechanism is here: Landlock (else skipped, or a failure under
+/// `FIN_REQUIRE_LANDLOCK=1`); Seatbelt is on every supported Mac.
+#[cfg(target_os = "macos")]
+fn landlock(_test: &str) -> bool {
+    assert!(
+        Path::new("/usr/bin/sandbox-exec").is_file(),
+        "Seatbelt is missing"
+    );
+    true
+}
+
+#[cfg(target_os = "linux")]
 fn landlock(test: &str) -> bool {
+    use fin_sandbox::linux::landlock::{Support, query};
     match query() {
         Support::Abi(_) => true,
         other => {
@@ -218,7 +238,7 @@ fn a_worker_is_refused_what_its_grants_do_not_hold() {
         denied["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("Permission denied"),
+            .contains(DENIED),
         "{denied}"
     );
 }
@@ -303,7 +323,8 @@ fn a_worker_cannot_start_a_process() {
     // SAFETY: a process this test's worker started, by pid.
     unsafe { libc::kill(grandchild as i32, libc::SIGKILL) };
     drop(h);
-    // Under the profile the first `clone` is refused (`EPERM`, seccomp, plan 7C Decision 8).
+    // Under the profile the first `clone` is refused (`EPERM`: seccomp on Linux, plan 7C
+    // Decision 8; Seatbelt's `process-fork` on macOS).
     let mut h = s.host(Decision::Apply);
     let g = h.group();
     let p = h.spawn(g, s.req()).expect("spawns");
@@ -319,9 +340,12 @@ fn a_worker_cannot_start_a_process() {
 }
 
 /// A spawner whose child-side step fails, as `landlock_restrict_self` or the seccomp install
-/// can after `prepare` succeeded (#443).
+/// can after `prepare` succeeded (#443). Linux only: macOS spawns with `posix_spawn`, no
+/// child-side step (the worker applies Seatbelt itself, `self_sandbox_macos.rs`).
+#[cfg(target_os = "linux")]
 struct FailingStep;
 
+#[cfg(target_os = "linux")]
 impl Spawner for FailingStep {
     fn name(&self) -> &'static str {
         "failing-step"
@@ -337,6 +361,7 @@ impl Spawner for FailingStep {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_profile_step_that_fails_in_the_child_is_a_sandbox_refusal() {
     let s = Server::new();

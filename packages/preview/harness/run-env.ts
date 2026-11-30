@@ -12,7 +12,7 @@ export interface RunRoot {
   readonly projectRoot: string;
 }
 
-/** The longest Unix socket path in bytes, as finisherd's `maxSocketPathBytes` (`transport.ts`). */
+/** The longest Unix socket path in bytes, as finisherd's `maxSocketPathBytes` (`socket-path.ts`). */
 const maxSocketPathBytes = (platform: NodeJS.Platform): number => (platform === "linux" ? 107 : 103);
 
 /**

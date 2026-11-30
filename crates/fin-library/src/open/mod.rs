@@ -44,6 +44,11 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
+/// Test hooks: [`open_for_read`] acts as in an AppContainer refused the root, and a callback
+/// runs between its two opens of the file (#870).
+#[cfg(all(windows, feature = "test-hooks"))]
+pub use windows::leaf::{between_leaf_opens, pretend_contained};
+
 #[cfg(target_os = "linux")]
 use linux as os;
 #[cfg(target_os = "macos")]

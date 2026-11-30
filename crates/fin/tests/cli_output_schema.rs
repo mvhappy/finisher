@@ -1070,6 +1070,18 @@ fn exercised_invocations_pass_their_check() {
             eprintln!("SKIPPED look: no GPU adapter here (set FIN_REQUIRE_GPU=1 to fail)");
             continue;
         }
+        // VP9 decodes with the platform's decoder off Linux (VideoToolbox on macOS), which a VM
+        // runner may lack: `fin media caps` says so, and the row is the host's, not fin's.
+        if run.code != 0
+            && run.json["error"]["code"] == "CODEC_UNAVAILABLE"
+            && !cfg!(target_os = "linux")
+            && std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1")
+        {
+            eprintln!(
+                "SKIPPED {id}: no platform decoder here (set FIN_REQUIRE_PLATFORM_CODECS=1 to fail)"
+            );
+            continue;
+        }
         assert_eq!(run.code, 0, "{id} {args:?}: {}", run.stdout);
         if let Some(b) = run.json.get("bindings").and_then(Value::as_object) {
             bound.extend(b.clone());

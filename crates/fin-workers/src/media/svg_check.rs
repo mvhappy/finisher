@@ -255,9 +255,17 @@ mod hooks {
                         .ok()
                         .and_then(|n| n.parse().ok())
                         .unwrap_or(0);
+                    // Every word distinct (xorshift): a page holding one byte compresses to
+                    // nearly nothing, and under memory pressure macOS's compressor can take it
+                    // out of the resident set while it is held, so a fresh worker's `ru_maxrss`
+                    // would read below the peak (#189: seen with cold checks under load).
                     let mut held = vec![0u8; mib << 20];
-                    for i in (0..held.len()).step_by(4096) {
-                        held[i] = 1;
+                    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+                    for w in held.as_chunks_mut::<8>().0 {
+                        x ^= x << 13;
+                        x ^= x >> 7;
+                        x ^= x << 17;
+                        *w = x.to_ne_bytes();
                     }
                     std::hint::black_box(&mut held);
                     std::thread::sleep(Duration::from_millis(300));

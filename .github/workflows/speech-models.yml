@@ -181,4 +181,4 @@ jobs:
         run: |
           node scripts/bundle-native-plugins.mjs --out "$RUNNER_TEMP/bundled-native" --exec target/release/fin-analyze
           FIN_RELEASE_BUILD=1 FIN_BUNDLED_NATIVE_DIR="$RUNNER_TEMP/bundled-native" pnpm --filter @finisher/fin-node build
-          FIN_BUNDLED_NATIVE_DIR="$RUNNER_TEMP/bundled-native" node scripts/check-bundled-native.mjs --artifact target/release/libfin_node.so
+          FIN_BUNDLED_NATIVE_DIR="$RUNNER_TEMP/bundled-native" node scripts/check-bundled-native.mjs --artifact packages/fin-node/fin-node.linux-x64-gnu.node

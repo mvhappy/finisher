@@ -4,8 +4,10 @@
 //! as tight NV12 or P010 planes (`copyPath` stays `cpu`; zero-copy is 6G).
 //!
 //! The mapped texture has the array's size: its luma rows, each `pitch` bytes, then the
-//! interleaved chroma rows from `pitch × array height`. Only the picture's samples are copied;
-//! P010's low 6 bits are cleared (P010 is MSB-aligned: the value is in the top 10 bits).
+//! interleaved chroma rows from `pitch × array height`. The device hands out only the rows its
+//! completed copy wrote, each without its padding ([`super::StagedLayout`], #979); only the
+//! picture's samples are copied out. P010's low 6 bits are cleared (P010 is MSB-aligned: the
+//! value is in the top 10 bits).
 //!
 //! The download deadline is shorter than the session's ([`download_deadline`]), so a GPU that
 //! never finishes is answered here, `GPU_UNAVAILABLE {reason: stalled}` (the session's hang
@@ -30,27 +32,52 @@ pub fn download_deadline(session: Duration) -> Duration {
 }
 
 /// Polls `done` until it answers `true`, at most `deadline` long: busy at first (the bench's
-/// events complete in under a millisecond), then sleeping up to 1 ms between polls.
+/// events complete in under a millisecond), then sleeping up to 1 ms between polls. No retry
+/// starts at or past the deadline (#979).
 pub(crate) fn wait(
     deadline: Duration,
-    mut done: impl FnMut() -> Result<bool, CoreError>,
+    done: impl FnMut() -> Result<bool, CoreError>,
 ) -> Result<(), CoreError> {
     let start = Instant::now();
+    poll(
+        deadline,
+        || start.elapsed(),
+        |d| {
+            if d.is_zero() {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(d);
+            }
+        },
+        done,
+    )
+}
+
+/// [`wait`] over a clock (`now`: the time since the wait began) and a pause (zero: yield).
+fn poll(
+    deadline: Duration,
+    mut now: impl FnMut() -> Duration,
+    mut pause: impl FnMut(Duration),
+    mut done: impl FnMut() -> Result<bool, CoreError>,
+) -> Result<(), CoreError> {
     let mut polls = 0u32;
     loop {
         if done()? {
             return Ok(());
         }
-        let waited = start.elapsed();
+        polls += 1;
+        let waited = now();
+        if waited < deadline {
+            pause(if polls < 64 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(1).min(deadline - waited)
+            });
+        }
+        // Checked again after the pause: the next poll starts only inside the deadline.
+        let waited = now();
         if waited >= deadline {
             return Err(stalled(BACKEND, waited));
-        }
-        polls += 1;
-        if polls < 64 {
-            std::thread::yield_now();
-        } else {
-            let left = deadline.saturating_sub(waited);
-            std::thread::sleep(Duration::from_millis(1).min(left));
         }
     }
 }
@@ -111,7 +138,7 @@ pub(crate) fn download<D: VideoDevice + ?Sized>(
     dev.copy_out(slice)?;
     wait(deadline, || dev.copy_done())?;
     let mut planes = None;
-    dev.read_staging(&mut |m| planes = Some(copy_planes(m, format, size)))?;
+    dev.read_staging(slice, &mut |m| planes = Some(copy_planes(m, format, size)))?;
     let [y, uv] = planes.ok_or_else(|| {
         CoreError::new("DECODE_FAILED", "the staging texture was not read")
             .with_details(json!({ "backend": BACKEND }))
@@ -139,7 +166,7 @@ pub(crate) fn download<D: VideoDevice + ?Sized>(
     })
 }
 
-/// The picture's luma and chroma planes out of a mapping, tight.
+/// The picture's luma and chroma planes out of a mapping's rows, tight.
 pub(crate) fn copy_planes(
     m: &Mapped<'_>,
     format: SurfaceFormat,
@@ -152,27 +179,24 @@ pub(crate) fn copy_planes(
     let (w, h) = (size.0 as usize, size.1 as usize);
     let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
     let (y_row, uv_row) = (w * bps, 2 * cw * bps);
-    // The rows the mapping must hold (checked: `mapped_extent`).
-    let need = mapped_extent(format, size.0, m.height, m.pitch).ok();
-    if y_row.max(uv_row) > m.pitch
-        || h > m.height as usize
-        || need.is_none_or(|n| m.bytes.len() < n)
-    {
+    let fits = |rows: &[&[u8]], n: usize, len: usize| {
+        rows.len() >= n && rows[..n].iter().all(|r| r.len() >= len)
+    };
+    if !fits(m.luma(), h, y_row) || !fits(m.chroma(), ch, uv_row) {
         return Err(CoreError::new(
             "DECODE_FAILED",
             "the staging texture is smaller than the picture",
         )
         .with_details(json!({
-            "backend": BACKEND, "width": size.0, "height": size.1, "pitch": m.pitch,
-            "rows": m.height, "bytes": m.bytes.len(),
+            "backend": BACKEND, "width": size.0, "height": size.1,
+            "lumaRows": m.luma().len(), "chromaRows": m.chroma().len(),
+            "row": m.luma().first().map_or(0, |r| r.len()),
         })));
     }
-    // Inside `need`, which did not overflow.
-    let uv_at = m.pitch * m.height as usize;
-    let rows = |at: usize, n: usize, len: usize| -> Vec<u8> {
+    let rows = |src: &[&[u8]], n: usize, len: usize| -> Vec<u8> {
         let mut out = Vec::with_capacity(len * n);
-        for r in 0..n {
-            out.extend_from_slice(&m.bytes[at + r * m.pitch..][..len]);
+        for r in &src[..n] {
+            out.extend_from_slice(&r[..len]);
         }
         if bps == 2 {
             for s in out.as_chunks_mut::<2>().0 {
@@ -188,13 +212,14 @@ pub(crate) fn copy_planes(
         height,
     };
     Ok([
-        plane(rows(0, h, y_row), y_row, size.0, size.1),
-        plane(rows(uv_at, ch, uv_row), uv_row, cw as u32, ch as u32),
+        plane(rows(m.luma(), h, y_row), y_row, size.0, size.1),
+        plane(rows(m.chroma(), ch, uv_row), uv_row, cw as u32, ch as u32),
     ])
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::StagedLayout;
     use super::*;
 
     #[test]
@@ -206,6 +231,74 @@ mod tests {
             assert_eq!(e.code, "DECODE_FAILED", "{slice}/{count}");
             assert_eq!(e.details["surface"], slice);
         }
+    }
+
+    /// A clock and pause driven by the test: every `done` takes `step`, every pause its length.
+    fn scripted(deadline: Duration, step: Duration) -> (Result<(), CoreError>, Vec<Duration>) {
+        let t = std::cell::Cell::new(Duration::ZERO);
+        let mut starts = Vec::new();
+        let r = poll(
+            deadline,
+            || t.get(),
+            |d| t.set(t.get() + d),
+            || {
+                starts.push(t.get());
+                t.set(t.get() + step);
+                Ok(false)
+            },
+        );
+        (r, starts)
+    }
+
+    #[test]
+    fn no_retry_starts_past_the_deadline() {
+        // A busy answer is retried while time is left; a pause that reaches the deadline ends
+        // the wait (stalled) instead of polling once more at it.
+        for (deadline, step) in [
+            (Duration::from_millis(5), Duration::from_micros(10)),
+            (Duration::from_millis(3), Duration::from_micros(333)),
+            (Duration::from_micros(700), Duration::ZERO),
+        ] {
+            let (r, starts) = scripted(deadline, step);
+            let e = r.unwrap_err();
+            assert_eq!(e.details["reason"], "stalled", "{e:?}");
+            assert!(starts.len() > 1, "{deadline:?}");
+            assert!(
+                starts.iter().all(|&s| s < deadline),
+                "{deadline:?}/{step:?}: a poll at {:?}",
+                starts.last()
+            );
+        }
+        // A first answer that takes the whole deadline gets no retry.
+        let (r, starts) = scripted(Duration::from_millis(1), Duration::from_millis(2));
+        assert!(r.is_err());
+        assert_eq!(starts, [Duration::ZERO]);
+    }
+
+    #[test]
+    fn copy_planes_reads_the_rows_only() {
+        // 6 × 4 NV12 inside an 8 × 4 array at pitch 16: rows of 8 samples, the picture's 6.
+        let layout = StagedLayout::new(SurfaceFormat::Nv12, 8, 4, 16).unwrap();
+        let mut bytes = vec![0xEE; layout.extent];
+        for (i, r) in layout.rows().enumerate() {
+            for (x, b) in bytes[r].iter_mut().enumerate() {
+                *b = (i * 16 + x) as u8;
+            }
+        }
+        let m = Mapped::from_bytes(&bytes, &layout).unwrap();
+        assert_eq!((m.luma().len(), m.chroma().len()), (4, 2));
+        assert!(m.luma().iter().chain(m.chroma()).all(|r| r.len() == 8));
+        let [y, uv] = copy_planes(&m, SurfaceFormat::Nv12, (6, 3)).unwrap();
+        assert_eq!((y.stride, y.data.len()), (6, 18));
+        assert_eq!(&y.data[6..12], &[16, 17, 18, 19, 20, 21]);
+        assert_eq!((uv.stride, uv.data.len()), (6, 12));
+        assert_eq!(&uv.data[..6], &[64, 65, 66, 67, 68, 69]);
+        assert!(!y.data.contains(&0xEE) && !uv.data.contains(&0xEE));
+        // A picture past the rows the mapping holds.
+        assert!(copy_planes(&m, SurfaceFormat::Nv12, (10, 4)).is_err());
+        assert!(copy_planes(&m, SurfaceFormat::Nv12, (8, 6)).is_err());
+        // A buffer shorter than its layout.
+        assert!(Mapped::from_bytes(&bytes[..layout.extent - 1], &layout).is_err());
     }
 
     #[test]

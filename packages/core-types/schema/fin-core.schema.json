@@ -16,8 +16,12 @@
       "type": "object"
     },
     "AclGrant": {
-      "description": "One allow ACE, inherited by the subtree.",
+      "description": "One allow ACE, inherited by the subtree unless `inherit` is false (the path alone).",
       "properties": {
+        "inherit": {
+          "description": "Whether the subtree inherits the ACE (absent: true). False only for a job directory's\n[`TRAVERSE`] entry (#870), so nothing below it gains access from it.",
+          "type": "boolean"
+        },
         "mask": {
           "format": "uint32",
           "minimum": 0,
@@ -764,6 +768,50 @@
       ],
       "type": "object"
     },
+    "AliasKind": {
+      "description": "The kinds of named definitions an alias may point at (`names.<kind>.<short>`, §4.3). Each\ncarries the flags of its kind: aliases of kinds that steer an agent, cost money or authorise\n(roles, prompts, skills, rubrics, QA profiles, keymaps, providers, profiles) are guarded and\nnever project-settable; the presentation kinds are project-settable.",
+      "enum": [
+        "captionStyle",
+        "formatTemplate",
+        "exportPreset",
+        "editPreset",
+        "theme",
+        "layout",
+        "role",
+        "prompt",
+        "skill",
+        "rubric",
+        "qaProfile",
+        "keymap",
+        "provider",
+        "profile"
+      ],
+      "type": "string"
+    },
+    "AliasKindRow": {
+      "description": "One alias kind as the TypeScript mirror and the reference page list it.",
+      "properties": {
+        "agentVisible": {
+          "type": "boolean"
+        },
+        "guarded": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/AliasKind"
+        },
+        "projectSettable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "projectSettable",
+        "agentVisible",
+        "guarded"
+      ],
+      "type": "object"
+    },
     "Align": {
       "description": "Horizontal alignment of each line inside the layout box.",
       "enum": [
@@ -1224,7 +1272,7 @@
     },
     "AnalyzerContribution": {
       "additionalProperties": false,
-      "description": "One analyzer.",
+      "description": "An analyzer: code a plugin runs in a cold `analyze` job over a media or project input to make\none artifact (a built-in kind such as a transcript, or a kind the pack defines), with its\nparameters, resources and the models it needs declared up front.",
       "properties": {
         "appliesTo": {
           "$ref": "#/$defs/AppliesTo"
@@ -3235,6 +3283,22 @@
       "description": "`media.capabilities` takes no params (v1 and v2 alike).",
       "type": "object"
     },
+    "CapabilityPattern": {
+      "description": "One entry of the closed capability list: its spec spelling and the pattern [`Capability::parse`]\naccepts, for the TypeScript mirror.",
+      "properties": {
+        "pattern": {
+          "type": "string"
+        },
+        "regex": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern",
+        "regex"
+      ],
+      "type": "object"
+    },
     "CaptionAnimation": {
       "description": "How a caption's words animate (schema 7, plan 6D Decision 19): `none`, `pop` (the spoken\nword bumps in scale), `karaoke` (spoken words take the highlight), `fade` (each word fades\nin as it is spoken) or `slideUp` (the block rises in). A style stores `none` as absent.",
       "enum": [
@@ -3574,9 +3638,10 @@
     },
     "CaptionStyleContribution": {
       "additionalProperties": false,
-      "description": "A caption style (`fin_core::CaptionStyle` JSON) that `fin style add --from\n@pub/pack:<name>` copies into a project.",
+      "description": "A caption style: a JSON file (`fin_core::CaptionStyle`) in the package that\n`fin style add --from @pub/pack:<name>` copies into a project.",
       "properties": {
         "file": {
+          "description": "The package path of the style file.",
           "type": "string"
         },
         "name": {
@@ -4164,7 +4229,7 @@
     },
     "CommandContribution": {
       "additionalProperties": false,
-      "description": "A plugin command (spec §3.8, 8B Task 2), run as `plugin:<id>/<name>` through a\n`plugin.command` job.",
+      "description": "A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes\narguments checked against its `args` schema, and may return a transaction.",
       "properties": {
         "aliases": {
           "description": "Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.",
@@ -4774,6 +4839,14 @@
           },
           "type": "array"
         },
+        "fileCommands": {
+          "default": [],
+          "description": "File commands, once the host announces `kind:fileCommands`.",
+          "items": {
+            "$ref": "#/$defs/FileCommandContribution"
+          },
+          "type": "array"
+        },
         "fontCatalogs": {
           "default": [],
           "items": {
@@ -4800,7 +4873,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds\ninside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`\nand `ui.surfaces.cards` is `contributes.ui.surfaces.cards`. `fileCommands` replaced the cut\n`importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4834,6 +4907,11 @@
         "ui.themes",
         "ui.layouts",
         "ui.panels",
+        "ui.handles",
+        "ui.tools",
+        "ui.overlays.clip",
+        "ui.editors",
+        "ui.surfaces.cards",
         "agentProviders",
         "slots",
         "fileCommands",
@@ -4983,6 +5061,52 @@
         "v",
         "interp",
         "u"
+      ],
+      "type": "object"
+    },
+    "CustomiseExport": {
+      "description": "Everything the TypeScript mirror and the reference page are generated from.",
+      "properties": {
+        "aliasKinds": {
+          "items": {
+            "$ref": "#/$defs/AliasKindRow"
+          },
+          "type": "array"
+        },
+        "capabilities": {
+          "items": {
+            "$ref": "#/$defs/CapabilityPattern"
+          },
+          "type": "array"
+        },
+        "keyNamePattern": {
+          "type": "string"
+        },
+        "keys": {
+          "items": {
+            "$ref": "#/$defs/KernelKey"
+          },
+          "type": "array"
+        },
+        "modalities": {
+          "items": {
+            "$ref": "#/$defs/Modality"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "keyNamePattern",
+        "capabilities",
+        "modalities",
+        "keys",
+        "aliasKinds"
       ],
       "type": "object"
     },
@@ -7827,6 +7951,74 @@
       ],
       "type": "string"
     },
+    "FileCommandContribution": {
+      "additionalProperties": false,
+      "description": "One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.",
+      "properties": {
+        "accepts": {
+          "description": "The input's media types (`import`, `publish`: at least one, at most 16, each once, from the\nhost's table); refused for `export`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "args": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin among file commands and the names and\naliases of its `commands`.",
+          "type": "string"
+        },
+        "produces": {
+          "description": "The outputs' media types (`export`: at least one, at most 16, each once, from the host's\ntable); refused for `import` and `publish`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeoutS": {
+          "description": "Seconds, 1 to 3,600; 600 when absent.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "direction",
+        "args"
+      ],
+      "type": "object"
+    },
+    "FileDirection": {
+      "description": "Which way the file goes.",
+      "oneOf": [
+        {
+          "const": "import",
+          "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:read` and `project:write`; lists `accepts`.",
+          "type": "string"
+        },
+        {
+          "const": "export",
+          "description": "The plugin reads a snapshot and writes files to `out/`, placed under the shared exports\nfolder. Needs `project:read`; lists `produces`.",
+          "type": "string"
+        },
+        {
+          "const": "publish",
+          "description": "A finished export is placed in `in/` and the plugin sends it through brokered egress;\nfor an agent it always asks. Needs `net`; lists `accepts`.",
+          "type": "string"
+        }
+      ]
+    },
     "FileGrant": {
       "description": "One mapped file (or directory, `name` ending in `/`) of the job directory.",
       "properties": {
@@ -7853,6 +8045,37 @@
       ],
       "type": "object"
     },
+    "FileInput": {
+      "additionalProperties": false,
+      "description": "The file the host staged in this job's `in/` before the process started.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of its bytes as staged, 64 lower-case hex digits.",
+          "type": "string"
+        },
+        "bytes": {
+          "description": "Its size as staged, at most [`MAX_FILE_INPUT_BYTES`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "Its type, a row of the host's table that the command `accepts`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The file's name in `in/` ([`file_name_ok`]); its extension is `mediaType`'s.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes",
+        "blake3"
+      ],
+      "type": "object"
+    },
     "FileMode": {
       "description": "How a mapped file may be used.",
       "enum": [
@@ -7861,6 +8084,48 @@
         "readWrite"
       ],
       "type": "string"
+    },
+    "FileOutput": {
+      "additionalProperties": false,
+      "description": "One file an export wrote to its `out/`.",
+      "properties": {
+        "bytes": {
+          "description": "The file's size, as written through the SDK's declared-size writer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "One of the command's `produces`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A plain name in `out/` ([`file_name_ok`]) with an extension of `mediaType`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "FileReceipt": {
+      "additionalProperties": false,
+      "description": "What a publish target answered: data shown to the invoker (scrubbed for agents, M2).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "FileRef": {
       "description": "A file under a handle: `path` relative to its root (the relative-path rule,\n[`relative_path_ok`]).",
@@ -7875,6 +8140,131 @@
       "required": [
         "handle",
         "path"
+      ],
+      "type": "object"
+    },
+    "FileResult": {
+      "description": "A `plugin.file` v1 job's answer, one per direction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "import",
+              "type": "string"
+            },
+            "tx": {
+              "$ref": "#/$defs/FileTx"
+            }
+          },
+          "required": [
+            "direction",
+            "tx"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "export",
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/FileOutput"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "direction",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "publish",
+              "type": "string"
+            },
+            "receipt": {
+              "$ref": "#/$defs/FileReceipt"
+            }
+          },
+          "required": [
+            "direction",
+            "receipt"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FileRun": {
+      "additionalProperties": false,
+      "description": "A `plugin.file` v1 job's params.",
+      "properties": {
+        "args": {
+          "description": "The arguments, checked by the host against the command's `args` schema."
+        },
+        "command": {
+          "description": "The file command's name in the manifest (not the `plugin:<id>/` registry name).",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileInput"
+            }
+          ],
+          "description": "Import and publish only."
+        },
+        "snapshot": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileSnapshot"
+            }
+          ],
+          "description": "Import and export only."
+        }
+      },
+      "required": [
+        "command",
+        "direction",
+        "args"
+      ],
+      "type": "object"
+    },
+    "FileSnapshot": {
+      "additionalProperties": false,
+      "description": "The branch state the run reads, held by the host from submit to the job's end.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "held": {
+          "description": "The host's handle on the snapshot it held at submit (opaque to plugins, as\n`CommandRun.snapshot`): every `project.snapshot` page of this job is that snapshot's.",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project",
+        "branch",
+        "rev",
+        "held"
       ],
       "type": "object"
     },
@@ -7965,6 +8355,34 @@
           "type": "object"
         }
       ]
+    },
+    "FileTx": {
+      "additionalProperties": false,
+      "description": "An import's transaction: fin-core ops, read and committed exactly as a command's\n`CommandOut::Tx` (Decision 5).",
+      "properties": {
+        "minSchemaVersion": {
+          "description": "As `CommandOut::Tx.minSchemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/$defs/Op"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "description": "As `CommandOut::Tx.schemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ops"
+      ],
+      "type": "object"
     },
     "Filter": {
       "description": "Which entries to read. Empty fields match everything.",
@@ -8123,9 +8541,10 @@
     },
     "FontCatalogContribution": {
       "additionalProperties": false,
-      "description": "A font catalog file (`fin_fonts::FontCatalog` JSON) whose entries join the server's\ncatalog by entry id (8A Decision 22).",
+      "description": "A font catalog: a JSON file (`fin_fonts::FontCatalog`) in the package whose entries join the\nserver's font catalog by entry id.",
       "properties": {
         "file": {
+          "description": "The package path of the catalog file.",
           "type": "string"
         }
       },
@@ -9936,7 +10355,7 @@
     },
     "HookContribution": {
       "additionalProperties": false,
-      "description": "A hook handler (agent §9; 7F Decision 20), run through a `plugin.hook` v1 job in the\nhook engine's `plugin` layer. Consumed from host API 1.2; `onTimeout` needs host API 1.3.",
+      "description": "A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its\n`event` fires. `onTimeout` needs the host feature `field:hooks[].onTimeout`.",
       "properties": {
         "event": {
           "allOf": [
@@ -12980,6 +13399,74 @@
       ],
       "type": "object"
     },
+    "KernelKey": {
+      "description": "One kernel key.",
+      "properties": {
+        "agentVisible": {
+          "description": "Whether a non-human caller of `customise.get` sees it (§4.8).",
+          "type": "boolean"
+        },
+        "class": {
+          "$ref": "#/$defs/PrecedenceClass"
+        },
+        "consumer": {
+          "description": "The batch that reads it.",
+          "type": "string"
+        },
+        "default": {
+          "$ref": "#/$defs/KeyDefault"
+        },
+        "guarded": {
+          "description": "Whether it is guarded (§4.3): never project-settable, watched for edits outside\n`customise.set` (§4.2) and pinned where §4.7 says.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Its name; a parameterised row ends with its parameter's placeholder (`.<capability>`).",
+          "type": "string"
+        },
+        "param": {
+          "$ref": "#/$defs/KeyParam"
+        },
+        "projectSettable": {
+          "description": "Whether a trusted project file may set it (§4.3).",
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/$defs/KeyValueType"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "class",
+        "projectSettable",
+        "agentVisible",
+        "guarded",
+        "default",
+        "consumer"
+      ],
+      "type": "object"
+    },
+    "KeyDefault": {
+      "anyOf": [
+        {
+          "description": "No kernel value: the consumer makes its built-in choice (for `defaults.export.template`,\n`fin render`'s pick by shape; for a provider, the bundled one, §4.5).",
+          "type": "null"
+        },
+        {
+          "description": "One name.",
+          "type": "string"
+        },
+        {
+          "description": "A list of names.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "A key's default in the `kernel` layer."
+    },
     "KeyInput": {
       "additionalProperties": false,
       "description": "What a cache key is computed from (Decision 11).",
@@ -13022,6 +13509,68 @@
         "decoderClass"
       ],
       "type": "object"
+    },
+    "KeyParam": {
+      "description": "A parameter of a key name: the row stands for one key per value of it.",
+      "oneOf": [
+        {
+          "const": "capability",
+          "description": "`<capability>`, from the closed list [`super::CAPABILITY_PATTERNS`].",
+          "type": "string"
+        }
+      ]
+    },
+    "KeyValueType": {
+      "description": "What a key's value is.",
+      "oneOf": [
+        {
+          "description": "One definition of a kind, by qualified id or bare name ([`check_ref`]).",
+          "properties": {
+            "of": {
+              "$ref": "#/$defs/AliasKind"
+            },
+            "shape": {
+              "const": "ref",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An ordered list of definitions of a kind, each once.",
+          "properties": {
+            "of": {
+              "$ref": "#/$defs/AliasKind"
+            },
+            "shape": {
+              "const": "refList",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape",
+            "of"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A provider for the key's capability: a ref of kind `provider`, or for `generate:<modality>`\na `{provider, model}` pair, since a call names a model from the provider's catalogue (§4.5).",
+          "properties": {
+            "shape": {
+              "const": "provider",
+              "type": "string"
+            }
+          },
+          "required": [
+            "shape"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Keyframe": {
       "description": "A keyframe; `at` is relative to the item's start (plan 4C Decision 13). `id` (`kf<n>`) is\nstable (spec §5.12): unique within the item, kept by trims, moves and splits.",
@@ -15272,6 +15821,13 @@
           },
           "type": "array"
         },
+        "preview": {
+          "description": "The `preview` contribution kinds it contributes (fc §3.14's stability marks; every\n`ui.*` kind), each once: exactly those, else `PLUGIN_MANIFEST_INVALID {path: /preview,\nreason: previewUndeclared | previewUnused, kinds}`. The install plan warns `previewApi\n{kinds}`, since the host may change such a kind in a minor. Host feature\n`field:preview`; an explicit `null` is refused, as for `requires`.",
+          "items": {
+            "$ref": "#/$defs/ContributionKind"
+          },
+          "type": "array"
+        },
         "publisher": {
           "$ref": "#/$defs/Publisher"
         },
@@ -16561,6 +17117,18 @@
         "dryRun"
       ],
       "type": "object"
+    },
+    "Modality": {
+      "description": "A generation modality (sub-project 8 spec §9.1's `providers[].modalities`).",
+      "enum": [
+        "image",
+        "video",
+        "voice",
+        "music",
+        "sfx",
+        "dubbing"
+      ],
+      "type": "string"
     },
     "ModelChoiceEvent": {
       "additionalProperties": false,
@@ -20228,7 +20796,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14).",
       "properties": {
         "code": {
           "type": "string"
@@ -21380,6 +21948,26 @@
         "from"
       ],
       "type": "object"
+    },
+    "PrecedenceClass": {
+      "description": "The three kinds of precedence (§4.3). A kernel key is a value; named definitions and\nauthority are not keys, but the class is part of every customisable thing's schema.",
+      "oneOf": [
+        {
+          "const": "V",
+          "description": "Values and presentation: the strongest layer that sets it wins, key by key; `managed` may lock.",
+          "type": "string"
+        },
+        {
+          "const": "N",
+          "description": "Named definitions: never overridden; only an unqualified name is resolved (§4.4).",
+          "type": "string"
+        },
+        {
+          "const": "A",
+          "description": "Authority: no precedence; the most restrictive applies.",
+          "type": "string"
+        }
+      ]
     },
     "PreflightFacts": {
       "additionalProperties": false,
@@ -26626,6 +27214,21 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "Stability": {
+      "description": "A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind\nlists it in its `preview` key, and its install plan warns `previewApi {kinds}`.",
+      "oneOf": [
+        {
+          "const": "stable",
+          "description": "Covered by the one-major-back promise (fc §7.5).",
+          "type": "string"
+        },
+        {
+          "const": "preview",
+          "description": "May change in a minor.",
+          "type": "string"
+        }
+      ]
+    },
     "Stacks": {
       "description": "A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).",
       "properties": {
@@ -29586,6 +30189,132 @@
     "UiAction": {
       "type": "object"
     },
+    "UiContributions": {
+      "additionalProperties": false,
+      "description": "`contributes.ui`: the UI contributions by surface.",
+      "properties": {
+        "editors": {
+          "description": "Kind `ui.editors`.",
+          "items": true,
+          "type": "array"
+        },
+        "handles": {
+          "description": "Kind `ui.handles`.",
+          "items": true,
+          "type": "array"
+        },
+        "inspectors": {
+          "description": "Kind `ui.inspectors`.",
+          "items": true,
+          "type": "array"
+        },
+        "keybindings": {
+          "description": "Kind `ui.keybindings`.",
+          "items": true,
+          "type": "array"
+        },
+        "keymaps": {
+          "description": "Kind `ui.keymaps`.",
+          "items": true,
+          "type": "array"
+        },
+        "layouts": {
+          "description": "Kind `ui.layouts`.",
+          "items": true,
+          "type": "array"
+        },
+        "menus": {
+          "description": "Kind `ui.menus`.",
+          "items": true,
+          "type": "array"
+        },
+        "overlays": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiOverlays"
+            }
+          ],
+          "description": "Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind\n`ui.overlays.clip`)."
+        },
+        "panels": {
+          "description": "Kind `ui.panels`.",
+          "items": true,
+          "type": "array"
+        },
+        "railItems": {
+          "description": "Kind `ui.railItems`.",
+          "items": true,
+          "type": "array"
+        },
+        "surfaces": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiSurfaces"
+            }
+          ],
+          "description": "Status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards\n(kind `ui.surfaces.cards`)."
+        },
+        "themes": {
+          "description": "Kind `ui.themes`.",
+          "items": true,
+          "type": "array"
+        },
+        "tools": {
+          "description": "Kind `ui.tools`.",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiOverlays": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.overlays`.",
+      "properties": {
+        "clip": {
+          "description": "Kind `ui.overlays.clip`.",
+          "items": true,
+          "type": "array"
+        },
+        "preview": {
+          "items": true,
+          "type": "array"
+        },
+        "timeline": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiSurfaces": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.surfaces`.",
+      "properties": {
+        "badges": {
+          "items": true,
+          "type": "array"
+        },
+        "cards": {
+          "description": "Kind `ui.surfaces.cards`.",
+          "items": true,
+          "type": "array"
+        },
+        "panes": {
+          "items": true,
+          "type": "array"
+        },
+        "statusItems": {
+          "items": true,
+          "type": "array"
+        },
+        "toasts": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Ulid": {
       "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string",
@@ -30811,6 +31540,13 @@
           },
           "type": "array"
         },
+        "gpuCaches": {
+          "description": "macOS only: the user's Metal shader cache folders a media worker reads and writes\n(`com.apple.metal`, `com.apple.metalfe`, `com.apple.gpuarchiver` under\n`$DARWIN_USER_CACHE_DIR`; owner option (b), 2026-11-29, #189), so it does not compile every\npipeline from scratch. Residual: it can write the caches the user's other apps read.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "scope": {
           "$ref": "#/$defs/WorkerScope"
         },
@@ -31204,6 +31940,237 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "FinCore",
+  "x-customise": {
+    "aliasKinds": [
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "captionStyle",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "formatTemplate",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "exportPreset",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": true,
+        "guarded": false,
+        "kind": "editPreset",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": false,
+        "guarded": false,
+        "kind": "theme",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": false,
+        "guarded": false,
+        "kind": "layout",
+        "projectSettable": true
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "role",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "prompt",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "skill",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "rubric",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "qaProfile",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "keymap",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "provider",
+        "projectSettable": false
+      },
+      {
+        "agentVisible": false,
+        "guarded": true,
+        "kind": "profile",
+        "projectSettable": false
+      }
+    ],
+    "capabilities": [
+      {
+        "pattern": "transcribe:<bcp47 primary>",
+        "regex": "^transcribe:[a-z]{2,8}$"
+      },
+      {
+        "pattern": "matte",
+        "regex": "^matte$"
+      },
+      {
+        "pattern": "generate:<modality>",
+        "regex": "^generate:(image|video|voice|music|sfx|dubbing)$"
+      }
+    ],
+    "keyNamePattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9:-]*)+$",
+    "keys": [
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8J",
+        "default": null,
+        "guarded": true,
+        "name": "defaults.agent.role",
+        "projectSettable": false,
+        "type": {
+          "of": "role",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "8I (Task 16)",
+        "default": null,
+        "guarded": false,
+        "name": "defaults.captions.style",
+        "projectSettable": true,
+        "type": {
+          "of": "captionStyle",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "8I (Task 16)",
+        "default": null,
+        "guarded": false,
+        "name": "defaults.export.template",
+        "projectSettable": true,
+        "type": {
+          "of": "formatTemplate",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "8I for transcribe:<language> (Task 16); 8G for generate:<modality>",
+        "default": null,
+        "guarded": true,
+        "name": "defaults.provider.<capability>",
+        "param": "capability",
+        "projectSettable": false,
+        "type": {
+          "shape": "provider"
+        }
+      },
+      {
+        "agentVisible": true,
+        "class": "V",
+        "consumer": "sub-project 10",
+        "default": null,
+        "guarded": true,
+        "name": "defaults.qa.profile",
+        "projectSettable": false,
+        "type": {
+          "of": "qaProfile",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8I (Task 13)",
+        "default": [],
+        "guarded": true,
+        "name": "profiles.active",
+        "projectSettable": false,
+        "type": {
+          "of": "profile",
+          "shape": "refList"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8K (pinned by 8I Task 13)",
+        "default": null,
+        "guarded": true,
+        "name": "ui.keymap",
+        "projectSettable": false,
+        "type": {
+          "of": "keymap",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8K / sub-project 9",
+        "default": null,
+        "guarded": false,
+        "name": "ui.layout",
+        "projectSettable": true,
+        "type": {
+          "of": "layout",
+          "shape": "ref"
+        }
+      },
+      {
+        "agentVisible": false,
+        "class": "V",
+        "consumer": "8K / sub-project 9",
+        "default": null,
+        "guarded": false,
+        "name": "ui.theme",
+        "projectSettable": true,
+        "type": {
+          "of": "theme",
+          "shape": "ref"
+        }
+      }
+    ],
+    "modalities": [
+      "image",
+      "video",
+      "voice",
+      "music",
+      "sfx",
+      "dubbing"
+    ],
+    "version": 1
+  },
   "x-minReaderSchema": 14,
   "x-schemaVersion": 14
 }

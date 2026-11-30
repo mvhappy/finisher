@@ -55,6 +55,8 @@ function setup(o: SetupOptions = {}) {
     adapterJson: () => "{}",
     warm: async () => 1,
     free: () => undefined,
+    setCaptionFonts: () => undefined,
+    setCaptions: () => undefined,
   } as unknown as WasmCompositor;
   const asked: string[] = [];
   const read: string[] = [];

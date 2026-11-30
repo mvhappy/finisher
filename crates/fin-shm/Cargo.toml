@@ -9,7 +9,7 @@ description = "The mapped-file channel for job directories: rings and open and m
 
 [features]
 # Test hooks (`fin_shm::hooks`): count `mmap` calls, force the copy path of `commit_output`,
-# run a callback between its checks and its rename. Never enabled by a shipped build
+# run a callback between its checks and its rename, act as in an AppContainer (Windows). Never enabled by a shipped build
 # (`scripts/check-test-hooks.mjs`).
 test-hooks = []
 
@@ -27,13 +27,15 @@ libc = "0.2.191"
 [target.'cfg(windows)'.dependencies]
 # The no-reparse-point walk (`CreateFileW(FILE_FLAG_OPEN_REPARSE_POINT)` per segment), handle
 # facts and the handle-based rename of `commit_output` (a relative one through
-# `NtSetInformationFile`, #489).
+# `NtSetInformationFile`, #489); whether the process is in an AppContainer (the job-directory
+# anchor, #870: `OpenProcessToken`).
 windows-sys = { version = "0.61", features = [
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_Threading",
 ] }
 
 [dev-dependencies]

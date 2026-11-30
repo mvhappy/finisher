@@ -25,11 +25,11 @@
 // **Finisher opens nothing in the CLI's home**: only the CLI reads it; the sign-in commands
 // below are printed for a person to run, and are the plain CLI's own.
 import { homeOverlapProblem } from "../cli-overlap.ts";
-import { realpathSync, statSync } from "node:fs";
 import type { FinError, ProviderInfo } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { safe } from "../../console/safe.ts";
-import { finError } from "../../errors.ts";
+import { finError, toFinError } from "../../errors.ts";
+import { chosenHome, cliHomeKey } from "../cli-home-choice.ts";
 import type { Capabilities } from "../adapter.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type ClaudeCodeSettings, claudeBashSandbox, claudeCodeSettings } from "../settings.ts";
@@ -39,8 +39,9 @@ import { labelOfOutput } from "./account.ts";
 import { readProbeCache } from "./probe.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, residualsOffFix, residualsWarning } from "./residuals.ts";
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
-import { resolveLoginPath } from "../../sandbox/login-path.ts";
+import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
+import { type CliIdentity, cliIdentity } from "../cli/locate.ts";
 
 export { type ClaudeSearch, type ResolveInput, resolveClaudePath } from "./locate.ts";
 
@@ -88,6 +89,10 @@ export const CLAUDE_CAPABILITIES: Capabilities = {
 export interface ClaudeDetection {
   /** The CLI as found (a `PATH` entry or the setting), links not resolved: what a person runs. */
   readonly path: string;
+  /** `path` resolved: the file detection probed, and the one a launch runs (review of 014e68664). */
+  readonly real?: string;
+  /** `real`'s identity when probed (`cli/locate.ts`): a launch refuses another (`checkProbed`). */
+  readonly identity?: CliIdentity;
   readonly version: string;
   readonly floor: string;
   /** `null` when `auth status` gave no usable answer (`problem` says why). */
@@ -117,8 +122,10 @@ export interface ClaudeDetectDeps {
   readonly search?: ClaudeSearch;
   readonly platform?: NodeJS.Platform;
   readonly isFile?: (p: string) => boolean;
-  /** Resolves links of the found path (default `realpathSync`; tests). */
+  /** Resolves links of the found path (default the trust check's own; tests). */
   readonly realpath?: (p: string) => string;
+  /** Why a candidate must not run (default the trust check, `cli/locate.ts`; tests). */
+  readonly trust?: (p: string) => string | undefined;
   readonly timeoutMs?: number;
   /** The clock for the `auth status` cache (default `Date.now`; tests). */
   readonly now?: () => number;
@@ -268,10 +275,11 @@ export function invalidateClaudeDetection(): void {
 }
 
 /** Runs the CLI (version unless known, `auth status` unless fresh) and keeps the answers. */
-function probe(deps: ClaudeDetectDeps, real: string, key: string | undefined, platform: NodeJS.Platform): Effect.Effect<AuthAnswer & { version: string }, FinError> {
+function probe(deps: ClaudeDetectDeps, real: string, key: string | undefined, platform: NodeJS.Platform, home: string): Effect.Effect<AuthAnswer & { version: string }, FinError> {
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
   const now = deps.now ?? Date.now;
-  const authKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
+  // Per home too (review of e1c555581): another home is another account.
+  const authKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
@@ -315,6 +323,8 @@ const locateInput = (deps: ClaudeDetectDeps, settings: ClaudeCodeSettings, platf
   ownPath: deps.pathEnv ?? process.env.PATH ?? process.env.Path,
   platform,
   ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }),
+  ...(deps.trust === undefined ? {} : { trust: deps.trust }),
+  ...(deps.realpath === undefined ? {} : { realpath: deps.realpath }),
   ...(deps.search === undefined ? {} : { search: deps.search }),
 });
 
@@ -327,25 +337,15 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
   const platform = deps.platform ?? deps.sandbox.platform ?? process.platform;
   return Effect.gen(function* () {
     const settings = (deps.settings ?? (() => claudeCodeSettings(deps.sandbox.serverData)))();
-    const path = yield* Effect.tryPromise({ try: () => locateClaude(locateInput(deps, settings, platform)), catch: (e) => e as FinError });
-    const real = yield* sync(() => {
-      try {
-        return (deps.realpath ?? realpathSync)(path);
-      } catch {
-        throw notInstalled("pathMissing");
-      }
-    });
-    let key: string | undefined;
-    try {
-      const st = statSync(real);
-      key = `${real}\0${st.mtimeMs}\0${st.size}`;
-    } catch {
-      key = undefined; // Unreadable here (a fake path): run it every time.
-    }
-    const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${key}`;
+    // The file the search checked, and its identity then (review of e1c555581): never resolved afresh.
+    const { path, real, identity } = yield* Effect.tryPromise({ try: () => locateClaude(locateInput(deps, settings, platform)), catch: (e) => e as FinError });
+    // Unreadable here (a fake path): run it every time.
+    const key = identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
+    const home = yield* Effect.tryPromise({ try: () => cliHomeKey(HARNESS, deps.sandbox.serverData, platform, deps.sandbox.parent ?? process.env), catch: (e) => toFinError(e) });
+    const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
-      const started = Effect.runPromiseExit(probe(deps, real, key, platform));
+      const started = Effect.runPromiseExit(probe(deps, real, key, platform, home));
       flight = started;
       if (flightKey !== undefined) {
         flights.set(flightKey, started);
@@ -358,12 +358,13 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
     const r = yield* Effect.promise(() => flight);
     const d = yield* r;
     const { version, ...auth } = d;
-    if (platform !== "win32") return { path, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
+    const probed = { path, real, ...(identity === undefined ? {} : { identity }) };
+    if (platform !== "win32") return { ...probed, version, floor: CLAUDE_FLOOR, ...auth } satisfies ClaudeDetection;
     // Windows (AM-14): the CLI's `Bash` needs Git Bash; none is a problem that refuses sessions.
     const env = { ...(deps.env ?? process.env), ...(deps.pathEnv === undefined ? {} : { PATH: deps.pathEnv }) };
     const gitBash = findGitBash({ env, isFile: deps.isFile ?? defaultIsFile(platform) });
     const problem = auth.problem ?? (gitBash === null ? gitBashMissing() : undefined);
-    return { path, version, floor: CLAUDE_FLOOR, ...auth, gitBash, ...(problem === undefined ? {} : { problem }) } satisfies ClaudeDetection;
+    return { ...probed, version, floor: CLAUDE_FLOOR, ...auth, gitBash, ...(problem === undefined ? {} : { problem }) } satisfies ClaudeDetection;
   });
 }
 
@@ -421,6 +422,7 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
         return {
           ...base,
           detected: true,
+          path: d.real ?? d.path,
           version: d.version,
           supported: true,
           signedIn: d.signedIn,
@@ -473,6 +475,9 @@ export function claudeProviderInfo(deps: ClaudeDetectDeps): Effect.Effect<Provid
 
 // The sign-in commands -------------------------------------------------------------------------
 
+/** Printed when no server answered (#874): the lines are this console's own lookup. */
+export const LOCAL_NOTE = "# finisherd is not running, so this is the CLI this console finds, looking as the server does.";
+
 const shQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 /** PowerShell treats `'` and U+2018 to U+201B alike as a single quote: each is doubled. */
 const psQuote = (s: string) => `'${s.replace(/['\u2018-\u201b]/g, (c) => c + c)}'`;
@@ -484,9 +489,12 @@ const psQuote = (s: string) => `'${s.replace(/['\u2018-\u201b]/g, (c) => c + c)}
  * (or `CLAUDE_CONFIG_DIR` when set in its environment), as the plain CLI does. Lines starting
  * with `#` are comments in both shells.
  */
-export function signinCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean; source?: "setting" | "path" }): string[] {
+export function signinCommands(verb: "login" | "logout", i: { path: string; platform: NodeJS.Platform; enabled?: boolean; source?: "setting" | "path" | "server"; local?: boolean; home?: string | undefined }): string[] {
   // Printed text never carries a control character (a path could hold an escape sequence).
   const exe = safe(i.path);
+  // A home other than the default is named on the command (review of e1c555581), quoted.
+  const chosen = i.home === undefined ? undefined : safe(i.home);
+  const local = i.local === true ? [LOCAL_NOTE] : [];
   const off = i.enabled === false ? ["# Claude Code is off on this server: sessions start on it once agents.claudeCode.enabled is true in settings.json."] : [];
   const where =
     i.source === undefined
@@ -494,14 +502,16 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
       : [
           i.source === "setting"
             ? "# The CLI is the one agents.claudeCode.path names."
-            : "# The CLI was found on your login shell's PATH, then this console's, then the usual install folders, as the server looks; agents.claudeCode.path in settings.json overrides the search.",
+            : i.source === "server"
+              ? "# The CLI is the one the running finisherd uses; agents.claudeCode.path in settings.json overrides its search."
+              : "# The CLI was found on your login shell's PATH, then this console's, then the usual install folders, as the server looks; agents.claudeCode.path in settings.json overrides the search.",
         ];
-  const home = "# finisherd uses Claude Code's own home (~/.claude, or CLAUDE_CONFIG_DIR when finisherd's environment sets it): sign in there as you would for the plain CLI.";
+  const home = "# finisherd uses Claude Code's own home (agents.claudeCode.home, else CLAUDE_CONFIG_DIR from finisherd's or your login shell's environment, else ~/.claude): sign in there as you would for the plain CLI.";
   const alt = `# Or run /${verb} inside an interactive claude.`;
   if (i.platform === "win32") {
-    return [`# Run in PowerShell on this server, as the account that runs finisherd.`, ...off, ...where, home, `& ${psQuote(exe)} auth ${verb}`, alt];
+    return [`# Run in PowerShell on this server, as the account that runs finisherd.`, ...local, ...off, ...where, home, ...(chosen === undefined ? [] : [`$env:CLAUDE_CONFIG_DIR = ${psQuote(chosen)}`]), `& ${psQuote(exe)} auth ${verb}`, alt];
   }
-  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...off, ...where, home, `${shQuote(exe)} auth ${verb}`, alt];
+  return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...local, ...off, ...where, home, `${chosen === undefined ? "" : `CLAUDE_CONFIG_DIR=${shQuote(chosen)} `}${shQuote(exe)} auth ${verb}`, alt];
 }
 
 /**
@@ -511,11 +521,15 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
 export async function signinLines(
   serverData: string,
   verb: "login" | "logout",
-  o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings; search?: ClaudeSearch } = {},
+  o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings; search?: ClaudeSearch; path?: string; local?: true; home?: string | null } = {},
 ): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? claudeCodeSettings(serverData);
+  // The home as the server chooses it (`null`: the default; tests), read the way it reads it.
+  const chosen = o.home === null ? undefined : (o.home ?? (await chosenHome(HARNESS, serverData, platform, process.env, () => resolveLoginEnv({ platform }).then((e) => e?.homes ?? {}))));
+  // The running server's own answer (#874, review of 014e68664), else this console's lookup.
+  if (o.path !== undefined) return signinCommands(verb, { path: o.path, platform, enabled: settings.enabled, source: settings.path === undefined ? "server" : "setting", home: chosen });
   const search = o.search ?? claudeSearch(platform, { loginPath: () => resolveLoginPath({ platform }) });
-  const path = await locateClaude({ setting: settings.path, ownPath: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, search, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
-  return signinCommands(verb, { path, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting" });
+  const { real: path } = await locateClaude({ setting: settings.path, ownPath: o.pathEnv ?? process.env.PATH ?? process.env.Path, platform, search, ...(o.isFile === undefined ? {} : { isFile: o.isFile }) });
+  return signinCommands(verb, { path, platform, enabled: settings.enabled, source: settings.path === undefined ? "path" : "setting", home: chosen, ...(o.local === true ? { local: true } : {}) });
 }

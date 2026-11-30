@@ -1,25 +1,17 @@
-// Where the bundled Codex binary is (sub-project 7E plan Decision 1; spec §4.6).
+// The Codex version Finisher is tested with (sub-project 7E plan Decision 1, as #874 amended it,
+// owner decision A of 2026-11-29; spec 7 §4.6).
 //
-// Finisher runs only the Codex it pins (`vendor/codex/pin.json`, fetched by `pnpm codex:pin`);
-// there is no `agents.codex.path`. In order:
-//  1. `FIN_CODEX_BIN`, **only in a `test-hooks` build of fin-node** (so `fake-codex` or a
-//     fetched real binary can stand in); a release build never reads it;
-//  2. `<resources>/codex/<target>/codex[.exe]`, where `<resources>` is the installation's
-//     `resources/`, found from this module's own location (never the working directory, never the
-//     environment; sub-project 9 packages the binary there);
-//  3. the dev cache `.cache/codex/<version>/<target>/codex[.exe]` (beside the module tree too).
-// None of them: `PROVIDER_UNAVAILABLE {provider: "codex", reason: "notBundled"}`.
+// Finisher runs the user's own `codex` (`locate.ts`), not a bundled one: the pin
+// (`vendor/codex/pin.json`, its schema and feature list under `vendor/codex/<version>/`) is the
+// **drift reference**. Detection compares the user's version with it (`detect.ts`: the same runs,
+// a newer one runs with an `untestedVersion` notice once per version per server, an older one or
+// an app server whose handshake does not decode is refused), and the CI gates check Finisher's
+// own code against it (`scripts/check-codex-protocol.mjs`, `scripts/check-codex-pin.mjs`).
 //
-// **What an installed build trusts** (review of Task 2): only (2). `FIN_RESOURCES_DIR` (which
-// replaces (2)'s directory, and must be absolute) and the dev cache (3) are read only when the
-// run is a development one: fin-node is a `test-hooks` build, or the module tree is a repository
-// checkout (a `.git` entry at its root, which an installation never has). So neither variable
-// redirects an installed build — but this rests on fin-node's own `testHooks`, and fin-node
-// loads its native binding from `FIN_NODE_BINARY_DIR` in any build (a `test-hooks` binding
-// there turns (1) on). That variable, like `NODE_OPTIONS`, already means arbitrary native code
-// in finisherd; gating it is a follow-up (Gitea issue #36). `REPO` below assumes the installed tree
-// keeps this module five levels under the root that holds `resources/` and `vendor/codex/`
-// (sub-project 9's packaging must keep it, or pass the root in).
+// `FIN_CODEX_BIN` (absolute) replaces the search **only in a `test-hooks` build of fin-node** (so
+// `fake-codex` or a fetched real binary can stand in); a release build never reads it. That rests
+// on fin-node's own `testHooks`, and fin-node loads its native binding from `FIN_NODE_BINARY_DIR`
+// in any build (Gitea issue #36).
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,14 +22,6 @@ export interface PinDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** Whether fin-node is a `test-hooks` build. */
   readonly testHooks: boolean;
-  /** Whether the module tree is a repository checkout (not an installation). */
-  readonly devCheckout: boolean;
-  readonly platform: string;
-  readonly arch: string;
-  /** The installation's `resources/`, beside this module tree (never cwd- or env-derived). */
-  readonly resourcesDir: string;
-  /** The dev cache's root (`.cache/codex`). */
-  readonly cacheRoot: string;
   /** The pinned version (`vendor/codex/pin.json`). */
   readonly version: string;
   readonly exists: (path: string) => boolean;
@@ -45,7 +29,7 @@ export interface PinDeps {
 
 const TARGETS = new Set(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"]);
 
-/** The npm suffix of a platform's package (`linux-x64`), or `undefined` where Codex is not bundled. */
+/** The npm suffix of a platform's package (`linux-x64`), or `undefined` where Codex has none. */
 export function codexTarget(platform: string, arch: string): string | undefined {
   const t = `${platform}-${arch}`;
   return TARGETS.has(t) ? t : undefined;
@@ -59,48 +43,19 @@ export function pinnedCodexVersion(): string {
 }
 
 export function defaultPinDeps(): PinDeps {
-  return {
-    env: process.env,
-    testHooks: testHooks !== undefined,
-    devCheckout: existsSync(join(REPO, ".git")),
-    platform: process.platform,
-    arch: process.arch,
-    resourcesDir: join(REPO, "resources"),
-    cacheRoot: join(REPO, ".cache/codex"),
-    version: pinnedCodexVersion(),
-    exists: existsSync,
-  };
+  return { env: process.env, testHooks: testHooks !== undefined, version: pinnedCodexVersion(), exists: existsSync };
 }
 
-const notBundled = (why: string) =>
-  finError(
-    "PROVIDER_UNAVAILABLE",
-    `Codex is not bundled with this build: ${why}`,
-    { provider: "codex", reason: "notBundled" },
-    "install a Finisher build that includes Codex (a development checkout runs `pnpm codex:pin`)",
-  );
+const badDevBinary = (why: string) => finError("PROVIDER_UNAVAILABLE", `Codex cannot be used: ${why}`, { harness: "codex", provider: "codex", reason: "devBinary" }, "set FIN_CODEX_BIN to an absolute path that exists, or unset it");
 
-/** The path of the bundled `codex` executable; throws `PROVIDER_UNAVAILABLE {reason: notBundled}`. */
-export function codexBinary(deps: PinDeps = defaultPinDeps()): string {
+/**
+ * `FIN_CODEX_BIN` in a `test-hooks` build (module docs), else `undefined` (the user's Codex is
+ * searched for). Throws `PROVIDER_UNAVAILABLE {reason: devBinary}` for a relative or missing one.
+ */
+export function devCodexBinary(deps: PinDeps = defaultPinDeps()): string | undefined {
   const override = deps.testHooks ? deps.env.FIN_CODEX_BIN : undefined;
-  if (override !== undefined && override !== "") {
-    if (!isAbsolute(override)) throw notBundled(`FIN_CODEX_BIN must be an absolute path, not ${override}`);
-    if (!deps.exists(override)) throw notBundled(`FIN_CODEX_BIN names ${override}, which does not exist`);
-    return override;
-  }
-  const target = codexTarget(deps.platform, deps.arch);
-  if (target === undefined) throw notBundled(`no Codex build for ${deps.platform}-${deps.arch}`);
-  const exe = deps.platform === "win32" ? "codex.exe" : "codex";
-  const dev = deps.testHooks || deps.devCheckout;
-  let resources = deps.resourcesDir;
-  const named = dev ? deps.env.FIN_RESOURCES_DIR : undefined;
-  if (named !== undefined && named !== "") {
-    if (!isAbsolute(named)) throw notBundled(`FIN_RESOURCES_DIR must be an absolute path, not ${named}`);
-    resources = named;
-  }
-  const paths = [join(resources, "codex", target, exe), ...(dev ? [join(deps.cacheRoot, deps.version, target, exe)] : [])];
-  for (const path of paths) {
-    if (deps.exists(path)) return path;
-  }
-  throw notBundled(`no ${exe} for ${target}`);
+  if (override === undefined || override === "") return undefined;
+  if (!isAbsolute(override)) throw badDevBinary(`FIN_CODEX_BIN must be an absolute path, not ${override}`);
+  if (!deps.exists(override)) throw badDevBinary(`FIN_CODEX_BIN names ${override}, which does not exist`);
+  return override;
 }

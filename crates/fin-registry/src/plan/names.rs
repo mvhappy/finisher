@@ -44,7 +44,7 @@ pub(super) fn check(
     if !moved.is_empty() {
         return Err(refused(repointed_refusal(&id, &version, &moved)));
     }
-    let windowed = action == PlanAction::Update && source == SourceKind::Registry;
+    let windowed = action == PlanAction::Update && crate::provenance::registry_update(source);
     let Some(installed) = req.installed.as_ref().filter(|_| windowed) else {
         return Ok(());
     };

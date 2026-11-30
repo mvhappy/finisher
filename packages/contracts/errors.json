@@ -4053,6 +4053,91 @@
       },
       "type": "object"
     },
+    "CustomiseEdited": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_EDITED` (a status warning, fc §4.2): guarded `keys` of `layer` (or its `@local`\nagent-facing definitions) changed other than through `customise.set`; it clears when a person\nacknowledges it (`customise.ack`).",
+      "properties": {
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layer": {
+          "$ref": "#/$defs/CustomiseLayer"
+        }
+      },
+      "required": [
+        "layer",
+        "keys"
+      ],
+      "type": "object"
+    },
+    "CustomiseKeyUnknown": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_KEY_UNKNOWN` (fc §4.3): `customise.set` named a `key` the kernel key table does not\nhold (on read, a newer server's key is listed `ignored` instead).",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "CustomiseLayer": {
+      "description": "A customisation layer (owner answer 3): the value order `kernel < bundled < plugin < server <\nuser < folder < project < local`, with `managed` as the ceiling; `folder` is reserved (in the\norder, never read). The spec body's `workspace` is `server`.",
+      "enum": [
+        "kernel",
+        "bundled",
+        "plugin",
+        "server",
+        "user",
+        "folder",
+        "project",
+        "local",
+        "managed"
+      ],
+      "type": "string"
+    },
+    "CustomiseLocked": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_LOCKED` (fc §4.3): `managed` fixes `key`, so no layer below it may set it.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/CustomiseLockedBy"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "by"
+      ],
+      "type": "object"
+    },
+    "CustomiseLockedBy": {
+      "description": "Who holds a locked key: only the `managed` ceiling does.",
+      "enum": [
+        "managed"
+      ],
+      "type": "string"
+    },
+    "CustomiseNotProjectSettable": {
+      "additionalProperties": false,
+      "description": "`CUSTOMISE_NOT_PROJECT_SETTABLE` (fc §4.3): `key` is not `projectSettable`, so neither the\n`project` nor the `local` layer may set it.",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
     "DbCorrupt": {
       "additionalProperties": false,
       "description": "`DB_CORRUPT`: the database at `path` is damaged (`problem`) and nothing rebuilds it.",
@@ -6115,6 +6200,22 @@
       },
       "type": "object"
     },
+    "FileInputTooLarge": {
+      "additionalProperties": false,
+      "description": "`FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).",
+      "properties": {
+        "max": {
+          "description": "The limit, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "type": "object"
+    },
     "FileNotFound": {
       "additionalProperties": false,
       "description": "`FILE_NOT_FOUND`: a library file that is gone (`reason`: `gone`, a binding's why, `unmapped` with the worker's `fix`), with its `library`; the catalog's `fp` or `dir` (`null` when the request named none).",
@@ -6165,6 +6266,25 @@
       },
       "type": "object"
     },
+    "FileOutputInvalid": {
+      "additionalProperties": false,
+      "description": "`FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses\nafter the plugin exited; nothing of the export is placed.",
+      "properties": {
+        "file": {
+          "description": "The output's name as the plugin declared it (a plain name, never a server path), or\n`#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar\n(reason `name`): such a name is never echoed.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`\ntype has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a\nregular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16\nfiles), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "reason"
+      ],
+      "type": "object"
+    },
     "FileTooLarge": {
       "additionalProperties": false,
       "description": "`FILE_TOO_LARGE`: the file at `path` passes its `limit` (bytes); `size`, its size when known.\n`fin-probe`'s read is linked by the workers, so the job relays' `job`, `asset` and `fix` too.",
@@ -6207,6 +6327,23 @@
       "required": [
         "path",
         "limit"
+      ],
+      "type": "object"
+    },
+    "FileTypeRefused": {
+      "additionalProperties": false,
+      "description": "`FILE_TYPE_REFUSED` (8L Decision 4): an import's or a publish's input whose extension maps to\nnone of the command's `accepts` (the host's media-type table, `fin-plugin-api::media_types`).",
+      "properties": {
+        "accepts": {
+          "description": "The command's `accepts`, as declared.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "accepts"
       ],
       "type": "object"
     },
@@ -7637,6 +7774,179 @@
       },
       "required": [
         "reason"
+      ],
+      "type": "object"
+    },
+    "IngestBusy": {
+      "additionalProperties": false,
+      "description": "`INGEST_BUSY`: another request for the session is still running (one at a time per session).",
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "IngestChunkHash": {
+      "additionalProperties": false,
+      "description": "`INGEST_CHUNK_HASH`: the chunk at `offset` did not hash to its `Ingest-Chunk-Hash`; nothing advanced.",
+      "properties": {
+        "offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "offset"
+      ],
+      "type": "object"
+    },
+    "IngestExpired": {
+      "additionalProperties": false,
+      "description": "`INGEST_EXPIRED`: the session the caller named, ended by its idle or absolute expiry.",
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "IngestHashMismatch": {
+      "additionalProperties": false,
+      "description": "`INGEST_HASH_MISMATCH`: the declared `blake3:` hash and the one the staged bytes have; the\nsession fails and its staging is deleted.",
+      "properties": {
+        "actual": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expected",
+        "actual"
+      ],
+      "type": "object"
+    },
+    "IngestNotFound": {
+      "additionalProperties": false,
+      "description": "`INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).",
+      "properties": {
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
+    "IngestOffset": {
+      "additionalProperties": false,
+      "description": "`INGEST_OFFSET`: the offset the session is at (`expected`); the client resumes from it.",
+      "properties": {
+        "expected": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expected"
+      ],
+      "type": "object"
+    },
+    "IngestPaused": {
+      "additionalProperties": false,
+      "description": "`INGEST_PAUSED`: the session's project is closed here; reopen it and the upload goes on.",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "type": "object"
+    },
+    "IngestPlaceReason": {
+      "description": "Why `INGEST_PLACE_REFUSED`: `symlink` (`sources` or an ancestor is a link, junction or\nreparse point), `notAFolder` (`sources` is a file), `outsideRoot` (the project folder is\noutside the device's roots), `rootMoved` (its identity changed since begin), `name` (the\nname sanitises to nothing, or both content names are held by other bytes).",
+      "enum": [
+        "symlink",
+        "notAFolder",
+        "outsideRoot",
+        "rootMoved",
+        "name"
+      ],
+      "type": "string"
+    },
+    "IngestPlaceRefused": {
+      "additionalProperties": false,
+      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/IngestPlaceReason"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "IngestQuota": {
+      "additionalProperties": false,
+      "description": "`INGEST_QUOTA`: the `limit` (bytes) and what the session `needed`.",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "needed": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/IngestQuotaReason"
+        }
+      },
+      "required": [
+        "reason",
+        "limit",
+        "needed"
+      ],
+      "type": "object"
+    },
+    "IngestQuotaReason": {
+      "description": "Which limit `INGEST_QUOTA` hit: `file`, `device` and `server` are byte caps (none are set by\ndefault, owner decision 3: headroom only); `disk` is the free-space headroom of the staging\nor the destination volume.",
+      "enum": [
+        "file",
+        "device",
+        "server",
+        "disk"
+      ],
+      "type": "string"
+    },
+    "IngestTooMany": {
+      "additionalProperties": false,
+      "description": "`INGEST_TOO_MANY`: open sessions at the `limit` (per device or per server).",
+      "properties": {
+        "limit": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
       ],
       "type": "object"
     },
@@ -11345,7 +11655,7 @@
     },
     "MediaLimit": {
       "additionalProperties": false,
-      "description": "`MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s\n`maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,\n`captionRaster`, `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,\n`memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under\nthe in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's\n`fingerprint` and `size`); a worker probe or export check that ran out of memory names its\n`job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and\n`allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).\nThe mask list's (arch D47): `masks` (a layer's list past 16 entries, its `count`) and\n`matteTracks` (a frame past 4 track matte composites; the preflight's peak `count`), the\npreflight's grouped as a layer verdict (the first's `item`, every entry as `items`, the\nreport as an export's first refusal); a matte track's layer reported on the layer it masks\nnames that layer's `mask`, the `track`, the `source` layer and `via`.",
+      "description": "`MEDIA_LIMIT` (spec §17): past one of Finisher's limits, named by `limit` (`fin-container`'s\n`maxSamples` and the others, with `value` and `max`; `imagePixels`, `svgBytes`, `lottieBytes`,\n`captionRaster`, `captionInput` (the render worker's caption input caps: `what`, `value`, `max`,\none caption's `item`), `surfaces`, `gpuMemory`, `gpuTexture` (with `max`), `groupMemory`, `matteBytes`, `maxSeconds`, `rate`,\n`memory` …), with that limit's own numbers (a caption raster's are fractions). A probe under\nthe in-process sample limit is marked for a worker probe (`inProcessLimit`, the file's\n`fingerprint` and `size`); a worker probe or export check that ran out of memory names its\n`job` and that end's code as `cause`; the table-memory preflight the bytes `needed` and\n`allowed`. Relayed as the module docs say (a compositor skip of a quad names its `quad`).\nThe mask list's (arch D47): `masks` (a layer's list past 16 entries, its `count`) and\n`matteTracks` (a frame past 4 track matte composites; the preflight's peak `count`), the\npreflight's grouped as a layer verdict (the first's `item`, every entry as `items`, the\nreport as an export's first refusal); a matte track's layer reported on the layer it masks\nnames that layer's `mask`, the `track`, the `source` layer and `via`.",
       "properties": {
         "allowed": {
           "format": "double",
@@ -12231,6 +12541,51 @@
         "branch"
       ],
       "type": "object"
+    },
+    "NameUnqualified": {
+      "additionalProperties": false,
+      "description": "`NAME_UNQUALIFIED` (fc §4.4, §9): the short `name` of alias kind `kind` has no alias and no\n`@local`, trusted-project, kernel or bundled definition; `candidates` are installed plugins'\nqualified ids (the `fix` spells them). Without a `name`, `reason: noDefault`: nothing was\nnamed and no default resolves, for instance `fin render` with `@finisher/formats` disabled.\nThe fields are flat optionals, as the plan types them: the resolver (Task 6) sends one of the\ntwo shapes, and the catalogue does not refuse a mix of them.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NameUnqualifiedReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "NameUnqualifiedReason": {
+      "description": "Why `NAME_UNQUALIFIED` has no `name`: a command that needs a definition was given none and\nno default resolves (fc §2.5).",
+      "enum": [
+        "noDefault"
+      ],
+      "type": "string"
     },
     "NestedCycle": {
       "additionalProperties": false,
@@ -14921,6 +15276,16 @@
             "null"
           ]
         },
+        "kinds": {
+          "description": "`previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "license": {
           "type": [
             "string",
@@ -14935,6 +15300,13 @@
             "null"
           ]
         },
+        "mediaType": {
+          "description": "A file command's media type that is not in the host's table (`mediaType`) or is listed\ntwice (`duplicateMediaType`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -14942,21 +15314,21 @@
           ]
         },
         "name": {
-          "description": "A template, alias or command name.",
+          "description": "A template, alias, command or file command name.",
           "type": [
             "string",
             "null"
           ]
         },
         "needs": {
-          "description": "`hostApiTooLow`: the host API the features need and the lowest one the range admits.",
+          "description": "`hostApiTooLow`: the host API the features need (the lowest one the range admits is\n`admits`); a file command's `permissionMissing`: the permission its direction needs\n(`project:write`, `project:read` or `net`).",
           "type": [
             "string",
             "null"
           ]
         },
         "owner": {
-          "description": "The pointer of the name an alias collides with.",
+          "description": "The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)\ncollides with.",
           "type": [
             "string",
             "null"
@@ -15063,6 +15435,38 @@
       "required": [
         "wanted",
         "node"
+      ],
+      "type": "object"
+    },
+    "PluginNotEnabledBy": {
+      "description": "Which term of per-project enablement (fc §4.6) keeps plugin `plugin` out of a project, in the\norder they are checked: the server's switch, `managed`, the active profile's lists,\n`finisher.customise.json`, the person's own `plugin.project.set`.",
+      "enum": [
+        "server",
+        "managed",
+        "profile",
+        "projectFile",
+        "person"
+      ],
+      "type": "string"
+    },
+    "PluginNotEnabledForProject": {
+      "additionalProperties": false,
+      "description": "`PLUGIN_NOT_ENABLED_FOR_PROJECT` (fc §4.6, 8I Task 4): a call to a command, surface or content\nof `plugin` in project `projectId`, where `by` does not enable it (the first term, in the\norder of [`PluginNotEnabledBy`], that narrows it out); pins and renders are untouched.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/PluginNotEnabledBy"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin",
+        "projectId",
+        "by"
       ],
       "type": "object"
     },
@@ -15628,6 +16032,36 @@
       "required": [
         "path",
         "problems"
+      ],
+      "type": "object"
+    },
+    "ProfileChanged": {
+      "additionalProperties": false,
+      "description": "`PROFILE_CHANGED` (a status warning, fc §4.7): the active profile `id` that `layer` switched on\nno longer matches its pin, so it stopped applying until the person switches it on again.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "layer": {
+          "$ref": "#/$defs/CustomiseLayer"
+        }
+      },
+      "required": [
+        "id",
+        "layer"
+      ],
+      "type": "object"
+    },
+    "ProfileUnknown": {
+      "additionalProperties": false,
+      "description": "`PROFILE_UNKNOWN` (fc §4.7): no installed pack or `@local` pack defines the profile `id`.",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },
@@ -16245,6 +16679,26 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ProviderAmbiguous": {
+      "additionalProperties": false,
+      "description": "`PROVIDER_AMBIGUOUS` (fc §4.5): several plugins provide `capability`, no layer sets\n`defaults.provider.<capability>` and no bundled one decides; `candidates` are their ids.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "capability": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "capability",
+        "candidates"
+      ],
       "type": "object"
     },
     "ProviderAuth": {
@@ -23269,6 +23723,38 @@
       "feature": "library"
     },
     {
+      "class": "unavailable",
+      "code": "CUSTOMISE_EDITED",
+      "details": {
+        "$ref": "#/$defs/CustomiseEdited"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "CUSTOMISE_KEY_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/CustomiseKeyUnknown"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "denied",
+      "code": "CUSTOMISE_LOCKED",
+      "details": {
+        "$ref": "#/$defs/CustomiseLocked"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "CUSTOMISE_NOT_PROJECT_SETTABLE",
+      "details": {
+        "$ref": "#/$defs/CustomiseNotProjectSettable"
+      },
+      "feature": "customise"
+    },
+    {
       "class": "validation",
       "code": "DB_CORRUPT",
       "details": {
@@ -23613,6 +24099,14 @@
     },
     {
       "class": "validation",
+      "code": "FILE_INPUT_TOO_LARGE",
+      "details": {
+        "$ref": "#/$defs/FileInputTooLarge"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
       "code": "FILE_NOT_FOUND",
       "details": {
         "$ref": "#/$defs/FileNotFound"
@@ -23629,12 +24123,28 @@
       "feature": "library"
     },
     {
+      "class": "conflict",
+      "code": "FILE_OUTPUT_INVALID",
+      "details": {
+        "$ref": "#/$defs/FileOutputInvalid"
+      },
+      "feature": "plugins"
+    },
+    {
       "class": "validation",
       "code": "FILE_TOO_LARGE",
       "details": {
         "$ref": "#/$defs/FileTooLarge"
       },
       "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "FILE_TYPE_REFUSED",
+      "details": {
+        "$ref": "#/$defs/FileTypeRefused"
+      },
+      "feature": "plugins"
     },
     {
       "class": "unavailable",
@@ -23863,6 +24373,86 @@
         "type": "object"
       },
       "feature": "store"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_BUSY",
+      "details": {
+        "$ref": "#/$defs/IngestBusy"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "validation",
+      "code": "INGEST_CHUNK_HASH",
+      "details": {
+        "$ref": "#/$defs/IngestChunkHash"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "validation",
+      "code": "INGEST_EXPIRED",
+      "details": {
+        "$ref": "#/$defs/IngestExpired"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "conflict",
+      "code": "INGEST_HASH_MISMATCH",
+      "details": {
+        "$ref": "#/$defs/IngestHashMismatch"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "validation",
+      "code": "INGEST_NOT_FOUND",
+      "details": {
+        "$ref": "#/$defs/IngestNotFound"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "conflict",
+      "code": "INGEST_OFFSET",
+      "details": {
+        "$ref": "#/$defs/IngestOffset"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_PAUSED",
+      "details": {
+        "$ref": "#/$defs/IngestPaused"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "denied",
+      "code": "INGEST_PLACE_REFUSED",
+      "details": {
+        "$ref": "#/$defs/IngestPlaceRefused"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_QUOTA",
+      "details": {
+        "$ref": "#/$defs/IngestQuota"
+      },
+      "feature": "ingest"
+    },
+    {
+      "class": "unavailable",
+      "code": "INGEST_TOO_MANY",
+      "details": {
+        "$ref": "#/$defs/IngestTooMany"
+      },
+      "feature": "ingest"
     },
     {
       "class": "validation",
@@ -24550,6 +25140,14 @@
       "feature": "store"
     },
     {
+      "class": "validation",
+      "code": "NAME_UNQUALIFIED",
+      "details": {
+        "$ref": "#/$defs/NameUnqualified"
+      },
+      "feature": "customise"
+    },
+    {
       "class": "conflict",
       "code": "NEIGHBOURS_GONE",
       "details": {
@@ -24959,6 +25557,14 @@
       "feature": "plugins"
     },
     {
+      "class": "unavailable",
+      "code": "PLUGIN_NOT_ENABLED_FOR_PROJECT",
+      "details": {
+        "$ref": "#/$defs/PluginNotEnabledForProject"
+      },
+      "feature": "plugins"
+    },
+    {
       "class": "validation",
       "code": "PLUGIN_NOT_FOUND",
       "details": {
@@ -25099,6 +25705,22 @@
       "feature": "server"
     },
     {
+      "class": "unavailable",
+      "code": "PROFILE_CHANGED",
+      "details": {
+        "$ref": "#/$defs/ProfileChanged"
+      },
+      "feature": "customise"
+    },
+    {
+      "class": "validation",
+      "code": "PROFILE_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/ProfileUnknown"
+      },
+      "feature": "customise"
+    },
+    {
       "class": "validation",
       "code": "PROJECT_COPY",
       "details": {
@@ -25210,6 +25832,14 @@
         "$ref": "#/$defs/ProviderAccountChanged"
       },
       "feature": "agent"
+    },
+    {
+      "class": "conflict",
+      "code": "PROVIDER_AMBIGUOUS",
+      "details": {
+        "$ref": "#/$defs/ProviderAmbiguous"
+      },
+      "feature": "customise"
     },
     {
       "class": "unavailable",

@@ -351,6 +351,12 @@ pub fn run() {
                     });
                     if !quad_hashes.is_empty() {
                         entry["quadHashes"] = json!(quad_hashes);
+                        // Each quad's word, placement and size: the Node run checks them too.
+                        entry["quadMeta"] = json!(want
+                            .quads
+                            .iter()
+                            .map(|q| json!({ "word": q.word, "rect": q.rect, "centre": q.centre, "width": q.size.width, "height": q.size.height }))
+                            .collect::<Vec<_>>());
                     }
                     if let Some((s, _)) = v {
                         // The variant's layer scale (the Node run computes the raster scale).
@@ -601,4 +607,98 @@ pub fn requests_forget_the_last_layer() {
         }
     }
     assert!(seen, "a frame draws word quads");
+}
+
+/// The caption input limits (#860 review, `core/caption_limits.rs`): an oversized payload, request
+/// map or single caption is `MEDIA_LIMIT {limit: captionInput}` before it is decoded or shaped.
+pub fn input_limits() {
+    use fin_wasm::core::caption_limits as limits;
+    let (project_json, _, files) = pinned("17-captions");
+    let mut fetched = FetchedFonts::new();
+    for (sha, b) in &files {
+        fetched.insert(sha, b.clone()).unwrap();
+    }
+    let mut s =
+        Session::from_snapshot(&serde_json::to_string(&project_json).unwrap(), 1, None).unwrap();
+    s.set_fonts(fetched.clone());
+    let plan = s.frame("tl1", "1/4".parse().unwrap()).unwrap();
+    let l = plan.layers.iter().find(|l| l.caption.is_some()).unwrap();
+    let requests = captions::requests(s.drawn(), &plan);
+    let req = requests[&l.item].clone();
+    let what = |e: &CoreError| {
+        (
+            e.code.clone(),
+            e.details["limit"].clone(),
+            e.details["what"].clone(),
+        )
+    };
+    let limit = |w: &str| ("MEDIA_LIMIT".to_string(), json!("captionInput"), json!(w));
+
+    // The real requests pass.
+    captions::parse_requests(&serde_json::to_string(&requests).unwrap()).unwrap();
+    // A payload past its bytes, refused before it is parsed (not JSON at all here).
+    let e = captions::parse_requests(&"x".repeat(limits::MAX_REQUESTS_JSON_BYTES + 1)).unwrap_err();
+    assert_eq!(what(&e), limit("requestsJson"));
+    assert_eq!(
+        e.details["max"],
+        json!(limits::MAX_REQUESTS_JSON_BYTES as f64)
+    );
+    // A request map past its count.
+    let many: std::collections::BTreeMap<String, _> = (0..=limits::MAX_REQUESTS)
+        .map(|i| (format!("cap{i}"), req.clone()))
+        .collect();
+    let e = captions::parse_requests(&serde_json::to_string(&many).unwrap()).unwrap_err();
+    assert_eq!(what(&e), limit("requests"));
+    assert_eq!(e.details["value"], json!((limits::MAX_REQUESTS + 1) as f64));
+    // One caption past its words, its text or its faces.
+    let one = |r: &fin_core::layout::TextRequest| {
+        let m: std::collections::BTreeMap<_, _> = [(l.item.clone(), r.clone())].into();
+        captions::parse_requests(&serde_json::to_string(&m).unwrap()).unwrap_err()
+    };
+    let mut words = req.clone();
+    words.words = vec!["w".into(); limits::MAX_WORDS + 1];
+    let e = one(&words);
+    assert_eq!(what(&e), limit("words"));
+    assert_eq!(e.details["item"], json!(l.item));
+    let mut text = req.clone();
+    text.words = vec!["w".repeat(limits::MAX_TEXT_BYTES + 1)];
+    assert_eq!(what(&one(&text)), limit("textBytes"));
+    let mut faces = req.clone();
+    faces.faces = vec![req.faces[0].clone(); limits::MAX_FACES + 1];
+    assert_eq!(what(&one(&faces)), limit("faces"));
+
+    // A plan's caption past its words: the layer's skip, before its request is shaped.
+    let mut big = l.clone();
+    let c = big.caption.as_mut().unwrap();
+    let w = c.words[0].clone();
+    c.words = vec![w; limits::MAX_WORDS + 1];
+    let mut src = Captions::default();
+    src.set_fonts(fetched.clone());
+    src.set_requests(requests.clone());
+    src.nest(plan.resolution, Size::new(1080, 1920));
+    let e = src.picture(&big).err().unwrap();
+    assert_eq!(
+        (e.code.as_str(), &e.details["what"], &e.details["item"]),
+        ("MEDIA_LIMIT", &json!("words"), &json!(l.item))
+    );
+    assert!(src.picture(l).is_ok());
+    // `rasterCaption`'s core: the plan and the request checked before shaping.
+    let e = captions::raster(
+        big.caption.as_ref().unwrap(),
+        &req,
+        &fetched,
+        1.0,
+        Scaled::Inline,
+    )
+    .unwrap_err();
+    assert_eq!(what(&e), limit("words"));
+    let e = captions::raster(
+        l.caption.as_ref().unwrap(),
+        &text,
+        &fetched,
+        1.0,
+        Scaled::Inline,
+    )
+    .unwrap_err();
+    assert_eq!(what(&e), limit("textBytes"));
 }

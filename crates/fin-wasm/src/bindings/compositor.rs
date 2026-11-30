@@ -16,6 +16,9 @@
 //! failure rejects with `{code, message, details, fix?}`; the argument checks and refusals are
 //! [`crate::core::compositor`]'s.
 //!
+//! Composite GPU time (#860): `setGpuTiming(true)` where the adapter offers `timestamp-query`,
+//! then `takeGpuTimes()` (fin-compositor `timing.rs`).
+//!
 //! Captions (#860): `setCaptionFonts(fonts)` gives the compositor the render worker's fetched
 //! fonts, `setCaptions(requestsJson)` the drawn plan's caption requests (the session's
 //! `captionRequestsJson(planJson)`); each measured caption layer is then drawn from them
@@ -386,6 +389,29 @@ impl Compositor {
         let inner = held.as_mut().ok_or_else(busy)?;
         inner.pictures.captions.set_requests(requests);
         Ok(())
+    }
+
+    /// Times each frame's composite on the GPU from now on (`on`), or none (#860, spec §14):
+    /// `undefined` once on, else why it cannot be (`noTimestampQuery`: the adapter offers no
+    /// `timestamp-query`). Off by default: an untimed frame costs nothing more.
+    #[wasm_bindgen(js_name = setGpuTiming)]
+    pub fn set_gpu_timing(&self, on: bool) -> Result<Option<String>, JsValue> {
+        let mut held = self.0.borrow_mut();
+        let inner = held.as_mut().ok_or_else(busy)?;
+        Ok(inner
+            .compositor
+            .set_gpu_timing(&inner.gpu, on)
+            .err()
+            .map(String::from))
+    }
+
+    /// The composite GPU times (ms) landed since the last call, as a `Float64Array`; the frames
+    /// done since are resolved, their times landing for a later call.
+    #[wasm_bindgen(js_name = takeGpuTimes)]
+    pub fn take_gpu_times(&self) -> Result<Vec<f64>, JsValue> {
+        let mut held = self.0.borrow_mut();
+        let inner = held.as_mut().ok_or_else(busy)?;
+        Ok(inner.compositor.take_gpu_times(&inner.gpu))
     }
 
     /// Forgets every picture set (and destroys the textures made for external copies).
