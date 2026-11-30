@@ -10,12 +10,11 @@ Fix #994: verdict-store "a miss read while a store of its key runs" flaked in lo
   lookup has ended; assertions and production code unchanged.
 
 ## Next step
-- Repro (readFile delayed 100 ms) before/after, file 10x FIN_STRICT_TIMING=1, 10 full
-  apps/finisherd runs (--maxWorkers=3): lane C runs them on another host.
-- Then comment cause and proof on #994.
-
+- Land through the queue; the issue closes on landing.
 ## Blockers/questions
 - None.
 
 ## Last verification
-- None yet on this branch (runs moved off this host before they started).
+- Repro (lookup readFile delayed 100 ms): before 3/3 failed, after 3/3 passed.
+- verdict-store file 10x FIN_STRICT_TIMING=1: 10/10 passed.
+- 10 full apps/finisherd runs (--maxWorkers=3): verdict-store passed in all 10.
