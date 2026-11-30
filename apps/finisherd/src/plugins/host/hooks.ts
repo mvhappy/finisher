@@ -73,7 +73,7 @@ import { hostRoots } from "./log.ts";
 import { grantsOf } from "../store-sync.ts";
 import { MANIFEST_FILE, storeDirOf } from "./program.ts";
 import { type Invoker, reaches, type SessionReach, sessionReach } from "./rights.ts";
-import { treeHashOf } from "./tree-hash.ts";
+import { type PackageTree, treeOf } from "./tree-hash.ts";
 
 /** A handler's timeout without one in its manifest, and the most it may give (`DEFAULT_HOOK_TIMEOUT_S`, `MAX_HOOK_TIMEOUT_S`). */
 export const DEFAULT_HOOK_TIMEOUT_S = 10;
@@ -98,6 +98,8 @@ export interface PluginHooksDeps {
   readonly rootsOf?: (projectId: string | undefined) => readonly string[];
   /** Whether the plugin is in a crash loop in a project's scope (`CrashLoops.looped`, 8J Task 1). */
   readonly looped?: (id: string, scope: string) => boolean;
+  /** Tests only: reads a store folder's tree and one file's hashed bytes (default `treeOf`). */
+  readonly readTree?: (root: string, keep: string) => Promise<PackageTree | undefined>;
 }
 
 export interface PluginHooks extends PluginHookSource {
@@ -257,31 +259,44 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
 
   /**
    * The manifest as installed now, for a lapse (#980 review): read again, never the cache, and
-   * for a store plugin its folder's tree hash the one the store recorded at install (read first,
-   * so an edit after the read changes the hash too). `undefined`: it no longer reads or matches.
+   * for a store plugin its folder's tree hash the one the store recorded at install, the manifest
+   * parsed from the very bytes that hash covers (one read, `treeOf`). `undefined`: it no longer
+   * reads or matches.
    */
   const installedHooks = async (row: InstalledFull): Promise<readonly HookContribution[] | undefined> => {
     try {
       const dir = storeDirOf(d.serverData, row);
-      const hooks = hooksOfManifest(JSON.parse(await readFile(join(dir, MANIFEST_FILE), "utf8")));
-      if (whatItIs.hasStoreFolder(row) && (await treeHashOf(dir)) !== row.treeHash) return undefined;
-      return hooks;
+      if (!whatItIs.hasStoreFolder(row)) return hooksOfManifest(JSON.parse(await readFile(join(dir, MANIFEST_FILE), "utf8")));
+      const tree = await (d.readTree ?? treeOf)(dir, MANIFEST_FILE);
+      if (tree?.kept === undefined || tree.hash !== row.treeHash) return undefined;
+      return hooksOfManifest(JSON.parse(tree.kept.toString("utf8")));
     } catch {
       return undefined;
     }
   };
+  /**
+   * Whether `row` may lapse an advisory handler: enabled, or revoked whether enabled or not (a
+   * registry revocation also sets `enabled: false`, `lifecycle.ts` `revoke`; a person's disable
+   * leaves the state `disabled`, a single failure, never a lapse).
+   */
+  const lapsable = (row: InstalledFull | undefined): row is InstalledFull => row !== undefined && row.kind === "code" && (row.enabled === true || row.state === "revoked");
+  /** An install's identity: an update commits a new one before the old folder goes. */
+  const installOf = (row: InstalledFull): string => `${row.version}\0${row.dir}\0${row.treeHash}`;
 
   /**
    * An inactive plugin's `closed` answer `r` for `h`, as a lapse is granted now (OD1, #980 review):
    * `advisory` only when the engine listed `h` with `onTimeout: allow` and the plugin's installed
    * manifest (`installedHooks`, its row as it is now) still declares it so; the folder gone is
-   * `storeMissing`, a manifest that no longer reads or matches `unreadable`; else `r` (it blocks).
+   * `storeMissing`, a manifest that no longer reads or matches `unreadable`; else `r` (it blocks),
+   * also when the row moved to another install while its tree was read (#980 review).
    */
   const closedNow = async (h: ConfiguredHook, r: HookFailure): Promise<HookFailure> => {
     if (r.closed === undefined || !LAPSES_WHEN_ADVISORY.has(r.closed) || h.onTimeout !== "allow" || PLUGIN_ALWAYS_CLOSED.has(h.event)) return r;
     const row = h.plugin === undefined ? undefined : d.tables.installedFull(h.plugin);
-    if (row === undefined || row.kind !== "code" || row.enabled !== true) return r;
+    if (!lapsable(row)) return r;
     const hooks = await installedHooks(row);
+    const now = d.tables.installedFull(row.id);
+    if (!lapsable(now) || installOf(now) !== installOf(row)) return r;
     if (filesGone(row)) return { ...failure(r.kind, r.detail), closed: "storeMissing", closedInstall: installedBy.facts(row) };
     if (hooks === undefined) return { ...failure(r.kind, "the plugin's manifest does not match its install"), closed: "unreadable" };
     return hooks.some((c) => c.event === h.event && c.handler === h.id && c.onTimeout === "allow") ? { ...r, advisory: true } : r;
