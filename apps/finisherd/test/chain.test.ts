@@ -964,7 +964,7 @@ describe("mayCall (arch D53, #309)", () => {
   // The real stage 2 (`authorize`) over every tag × kind × `human` × scope set, with nothing to
   // resolve but each resolved fact a rule reads (no paths, every project): `mayCall` answers
   // as the chain does, and cannot ignore what was resolved. One test per tag keeps each well
-  // inside the test budget as RPCs are added (#998); the totals are asserted last.
+  // inside the test budget as RPCs are added (#998); the totals are asserted after them.
   const resolvedOf = (payload: unknown, facts: RuleFacts) => ({ payload, projects: [], paths: [], probePaths: [], facts });
   const FACTS: ReadonlyArray<RuleFacts> = [
     {},
@@ -1015,9 +1015,10 @@ describe("mayCall (arch D53, #309)", () => {
     counts.tags += 1;
   });
 
-  // Tests in a file run in order: this one sees every tag's sweep.
-  test("mayCall_agrees_with_the_chain: the sweep accepts, refuses and refuses device-only", () => {
-    expect(counts.tags).toBe(tags.length);
+  // Once every tag's sweep has run (not under a name filter that picks some), the sweep as a
+  // whole must have accepted, refused, and refused device-only.
+  afterAll(() => {
+    if (counts.tags < tags.length) return;
     expect(counts.accepted).toBeGreaterThan(0);
     expect(counts.refused).toBeGreaterThan(0);
     expect(counts.deviceOnlyRefused).toBeGreaterThan(0);
