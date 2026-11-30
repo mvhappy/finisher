@@ -4,7 +4,7 @@
 // for `loggedIn` and a one-word method only, `auth status` on the CLI's own home (plan 7D Task
 // 19) with nothing opened in it by finisherd, and the plain CLI's sign-in commands printed, never
 // run. Everything runs `fake-claude` (no real CLI).
-import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, renameSync, truncateSync, symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
@@ -25,10 +25,11 @@ import {
   resolveClaudePath,
   signinCommands,
   signinLines,
+  claudeDetectionKept,
 } from "../src/agent/claude/detect.ts";
 import { accountCheck, accountKey } from "../src/agent/cli/account.ts";
 import { CLAUDE_SPEC, claudeFallbacks, claudeSearch, locateClaude } from "../src/agent/claude/locate.ts";
-import { checkProbed, trustProblem } from "../src/agent/cli/locate.ts";
+import { checkProbed, cliIdentity, trustProblem } from "../src/agent/cli/locate.ts";
 import { registryPathOf } from "../src/sandbox/registry-path.ts";
 import { loginPathResolver } from "../src/sandbox/login-path.ts";
 import type { ClaudeCodeResidual } from "../src/agent/claude/residuals.ts";
@@ -964,6 +965,50 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     expect(checkProbed(CLAUDE_SPEC, d.real!, d.identity)).toBe(d.real);
     utimesSync(d.real!, new Date(), new Date(Date.now() - 60_000));
     expect(thrown(() => checkProbed(CLAUDE_SPEC, d.real!, d.identity))).toMatchObject({ details: { reason: "binaryChanged" } });
+  });
+
+  test.skipIf(NO_FAKE || WIN)("binary_changed: a Claude replaced, or changed in place with its mtime put back, between two detect steps is refused and nothing is kept under its old identity (#874, review of 61e61238c)", async () => {
+    needFake();
+    // Replaced (a new file renamed over it), or changed in place with its mtime put back, as the
+    // detect sandbox opens: the `--version` spawn's last check before the exec refuses it.
+    const swap = (bin: string) => {
+      copyFileSync(bin, `${bin}.next`);
+      appendFileSync(`${bin}.next`, "\n");
+      renameSync(`${bin}.next`, bin);
+    };
+    const inPlace = (bin: string) => {
+      const st = statSync(bin);
+      appendFileSync(bin, "x");
+      truncateSync(bin, st.size);
+      utimesSync(bin, st.atime, st.mtime);
+    };
+    for (const [name, change] of [["replaced", swap], ["inPlace", inPlace]] as const) {
+      invalidateClaudeDetection();
+      const dir = installFake(`swap-${name}`, { auth: { email: "swap.7d2@example.invalid" } });
+      const real = realpathSync(join(dir, "claude"));
+      const before = cliIdentity(real);
+      let changed = false;
+      const sandbox = sandboxDeps();
+      const d = deps(dir, {
+        sandbox: {
+          ...sandbox,
+          status: () => {
+            if (!changed) change(real);
+            changed = true;
+            return NOT_READY();
+          },
+        },
+      });
+      const e = await failure(detectClaude(d));
+      expect(changed, name).toBe(true);
+      expect(e, name).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "claudeCode", reason: "binaryChanged" } });
+      expect(claudeDetectionKept(real, before), name).toBe(false);
+      // The new file is checked afresh: detected, and kept under its own identity alone.
+      const again = await Effect.runPromise(detectClaude(deps(dir)));
+      expect(again.identity, name).not.toEqual(before);
+      expect(claudeDetectionKept(real, again.identity), name).toBe(true);
+      expect(claudeDetectionKept(real, before), name).toBe(false);
+    }
   });
 });
 

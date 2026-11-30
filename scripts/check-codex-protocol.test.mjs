@@ -149,3 +149,21 @@ test("the self-check resolves composed payloads: allOf, oneOf, anyOf and nested 
   for (const m of ["item/viaAllOf", "item/viaOneOf", "item/nested"]) assert.ok(blind.some((x) => x.includes(`carrying ${m}'s params`)), `${m}: ${blind.join("\n")}`);
   assert.ok(!blind.some((x) => x.includes("item/plain")), blind.join("\n"));
 });
+
+test("the self-check reads a method and params declared inside a composed member (review of 61e61238c)", () => {
+  const ref = (n) => ({ $ref: `#/definitions/${n}` });
+  const composed = (method, params) => ({ allOf: [{ properties: { method: { enum: [method], type: "string" } } }, { oneOf: [{ properties: { params } }] }] });
+  const bundle = {
+    definitions: {
+      ServerRequest: { oneOf: [composed("item/composed", ref("CommandExecutionRequestApprovalParams")), composed("item/other/requestApproval", ref("Plain"))] },
+      CommandExecutionRequestApprovalParams: { type: "object", properties: { command: { type: "string" } } },
+      Plain: { type: "object", properties: { x: { type: "string" } } },
+    },
+  };
+  const real = neutralVariantFindings(bundle);
+  // An approval request (by its composed method) whose params reach no approval type is named.
+  assert.ok(real.some((x) => x.includes("item/other/requestApproval is an approval request")), real.join("\n"));
+  assert.ok(!real.some((x) => x.includes("item/composed")), real.join("\n"));
+  const blind = neutralVariantFindings(bundle, () => ({ added: ["x"], sensitive: [], incompatible: [] }));
+  assert.ok(blind.some((x) => x.includes("carrying item/composed's params")), blind.join("\n"));
+});

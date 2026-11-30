@@ -151,6 +151,49 @@ describe("diffCodexSchema (the shared schema-diff module)", () => {
     expect(reach.has("v2/Turn")).toBe(false);
   });
 
+  test("a new or changed patternProperties or dependentSchemas entry constrains: incompatible, never additive (review of 61e61238c)", () => {
+    const withMap = (k: string, map: Record<string, unknown>) => {
+      const b = SMALL();
+      (b.definitions.DynamicToolCallParams as Record<string, unknown>)[k] = map;
+      return b;
+    };
+    // An existing `{"x": true}` plus `"y": {"required": ["z"]}`: objects with y and no z are invalid now.
+    for (const k of ["dependentSchemas", "patternProperties"]) {
+      expect(diffCodexSchema(withMap(k, { x: true }), withMap(k, { x: true, y: { required: ["z"] } })), k).toEqual({ added: [], sensitive: [], incompatible: [`DynamicToolCallParams.y`] });
+      expect(diffCodexSchema(withMap(k, { x: true, y: true }), withMap(k, { x: true })).incompatible, k).toEqual([`DynamicToolCallParams.y`]);
+      // A changed entry, even by a new optional property inside it, is incompatible as a whole.
+      expect(diffCodexSchema(withMap(k, { y: { properties: {} } }), withMap(k, { y: { properties: { z: { type: "string" } } } })), k).toEqual({ added: [], sensitive: [], incompatible: [`DynamicToolCallParams.y`] });
+      // The keyword new to the node: incompatible too.
+      expect(diffCodexSchema(SMALL(), withMap(k, { y: true })).incompatible, k).toEqual(["DynamicToolCallParams"]);
+    }
+    // dependentRequired, added, removed or changed: incompatible.
+    expect(diffCodexSchema(withMap("dependentRequired", { x: ["a"] }), withMap("dependentRequired", { x: ["a"], y: ["z"] })).incompatible).toEqual(["DynamicToolCallParams"]);
+    expect(diffCodexSchema(SMALL(), withMap("dependentRequired", { y: ["z"] })).incompatible).toEqual(["DynamicToolCallParams"]);
+    // A new optional property, and a new named schema, stay additive.
+    expect(diffCodexSchema(withMap("$defs", { a: true }), withMap("$defs", { a: true, b: { type: "string" } }))).toEqual({ added: ["DynamicToolCallParams.b"], sensitive: [], incompatible: [] });
+  });
+
+  test("a key named __proto__ in data or a map is compared like any other (review of 61e61238c)", () => {
+    const constant = (v: unknown) => {
+      const b = SMALL();
+      (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.mode = { const: v };
+      return b;
+    };
+    // As JSON.parse makes it: an own property named __proto__.
+    const proto = (n: number) => JSON.parse(`{"__proto__": ${n}}`) as unknown;
+    expect(diffCodexSchema(constant(proto(1)), constant(proto(2))).incompatible).toEqual(["DynamicToolCallParams.mode"]);
+    expect(diffCodexSchema(constant(proto(1)), constant(proto(1)))).toEqual({ added: [], sensitive: [], incompatible: [] });
+    // A property named __proto__: removed, retyped and added are each seen.
+    const prop = (json: string) => {
+      const b = SMALL();
+      (b.definitions.DynamicToolCallParams as { properties: unknown }).properties = JSON.parse(json) as unknown;
+      return b;
+    };
+    expect(diffCodexSchema(prop(`{"tool": {"type": "string"}, "__proto__": {"type": "string"}}`), prop(`{"tool": {"type": "string"}}`)).incompatible).toEqual(["DynamicToolCallParams.__proto__"]);
+    expect(diffCodexSchema(prop(`{"tool": {"type": "string"}, "__proto__": {"type": "string"}}`), prop(`{"tool": {"type": "string"}, "__proto__": {"type": "integer"}}`)).incompatible).toEqual(["DynamicToolCallParams.__proto__"]);
+    expect(diffCodexSchema(prop(`{"tool": {"type": "string"}}`), prop(`{"tool": {"type": "string"}, "__proto__": {"type": "string"}}`)).added).toEqual(["DynamicToolCallParams.__proto__"]);
+  });
+
   test("union members sharing a key are all compared: one hidden behind another's title is caught (review of ec8451e37)", () => {
     const refTo = (n: string) => ({ $ref: `#/definitions/${n}` });
     const twin = (params: unknown) => ({ title: "Item/tool/callRequest", type: "object", properties: { method: { enum: ["item/tool/call"], type: "string" }, params } });
@@ -188,7 +231,7 @@ describe("diffCodexSchema (the shared schema-diff module)", () => {
       return b;
     };
     expect(diffCodexSchema(mapped("description", "string"), mapped("description", "integer")).incompatible).toEqual(["DynamicToolCallParams.description"]);
-    expect(diffCodexSchema(mapped("examples", "string"), mapped("other", "string")).incompatible).toEqual(["DynamicToolCallParams.examples"]);
+    expect(diffCodexSchema(mapped("examples", "string"), mapped("other", "string")).incompatible).toEqual(["DynamicToolCallParams.examples", "DynamicToolCallParams.other"]);
     // Only schema positions lose annotations: a `dependentRequired` key named `title` is data (review of ec8451e37).
     const dependent = (need: string[]) => {
       const b = SMALL();
@@ -349,6 +392,26 @@ describe("the schema reader (review of f8ae69812)", () => {
     writeFileSync(join(n.dir, SCHEMA_BUNDLE), bundle);
     chmodSync(n.dir, 0o755);
     expect(readBundle(n.dir, n)).toBeUndefined();
+  });
+
+  test("Windows (simulated): a valid bundle reads without the POSIX mode and owner checks; a swapped folder is still refused (review of 61e61238c)", () => {
+    const win = { platform: "win32" as const };
+    // libuv derives Windows mode bits from the read-only attribute: never 0700.
+    const m = made();
+    writeFileSync(join(m.dir, SCHEMA_BUNDLE), bundle);
+    chmodSync(m.dir, 0o755);
+    expect(readBundle(m.dir, m)).toBeUndefined();
+    expect(readBundle(m.dir, m, BUNDLE_CAP, win)).toEqual(SMALL());
+    // Still: the folder it made, a regular file, the cap, the path proven after the open.
+    expect(readBundle(m.dir, { dev: m.dev, ino: m.ino + 1 }, BUNDLE_CAP, win)).toBeUndefined();
+    expect(readBundle(m.dir, m, bundle.length - 1, win)).toBeUndefined();
+    const other = join(dir, "other-win");
+    mkdirSync(other);
+    writeFileSync(join(other, SCHEMA_BUNDLE), bundle);
+    expect(readBundle(m.dir, m, BUNDLE_CAP, { ...win, beforeOpen: () => (renameSync(m.dir, `${m.dir}.held`), renameSync(other, m.dir)) })).toBeUndefined();
+    const n = made();
+    mkdirSync(join(n.dir, SCHEMA_BUNDLE));
+    expect(readBundle(n.dir, n, BUNDLE_CAP, win)).toBeUndefined();
   });
 
   test.skipIf(process.platform === "win32")("a FIFO is refused without blocking", { timeout: 3000 }, () => {

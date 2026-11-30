@@ -40,8 +40,8 @@ import { readProbeCache } from "./probe.ts";
 import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, residualsOffFix, residualsWarning } from "./residuals.ts";
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
-import { type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
-import { type CliIdentity, cliIdentity, identityKey } from "../cli/locate.ts";
+import { CLAUDE_SPEC, type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
+import { checkProbed, type CliIdentity, cliIdentity, identityKey } from "../cli/locate.ts";
 
 export { type ClaudeSearch, type ResolveInput, resolveClaudePath } from "./locate.ts";
 
@@ -202,10 +202,13 @@ async function finish(child: SandboxedChild, ms: number, step: string): Promise<
   return { code: r.code, stdout: stdout.slice(0, OUTPUT_CAP) };
 }
 
-/** Runs the CLI once in `box` (its folder readable), to its end; on the user's own home with `cliHome`. */
-function run(box: SessionSandbox, real: string, args: readonly string[], ms: number, platform: NodeJS.Platform, cliHome = false): Effect.Effect<Ran, FinError> {
+/**
+ * Runs the CLI once in `box` (its folder readable), to its end; on the user's own home with
+ * `cliHome`. `beforeExec` is the spawn's last step before the exec (the identity check).
+ */
+function run(box: SessionSandbox, real: string, args: readonly string[], ms: number, platform: NodeJS.Platform, beforeExec: () => void, cliHome = false): Effect.Effect<Ran, FinError> {
   const env = { DISABLE_AUTOUPDATER: "1" };
-  return box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", env, extraRead: installTreeRead(real, platform), ...(cliHome ? { cliHome: true as const } : {}) }).pipe(
+  return box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", env, extraRead: installTreeRead(real, platform), beforeExec, ...(cliHome ? { cliHome: true as const } : {}) }).pipe(
     Effect.flatMap((child) => Effect.tryPromise({ try: () => finish(child, ms, args.join(" ")), catch: (e) => e as FinError })),
   );
 }
@@ -274,16 +277,37 @@ export function invalidateClaudeDetection(): void {
   flights.clear();
 }
 
+/** Whether detection keeps anything (version, account) of the file `real` with `identity` (tests). */
+export function claudeDetectionKept(real: string, identity: CliIdentity | undefined): boolean {
+  const key = identityKey(real, identity);
+  return key !== undefined && (versions.has(key) || [...auths.keys()].some((k) => k.endsWith(`\0${key}`)));
+}
+
 /** Runs the CLI (version unless known, `auth status` unless fresh) and keeps the answers. */
-function probe(deps: ClaudeDetectDeps, real: string, key: string | undefined, platform: NodeJS.Platform, home: string): Effect.Effect<AuthAnswer & { version: string }, FinError> {
+function probe(deps: ClaudeDetectDeps, real: string, identity: CliIdentity | undefined, platform: NodeJS.Platform, home: string): Effect.Effect<AuthAnswer & { version: string }, FinError> {
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
   const now = deps.now ?? Date.now;
+  const key = identityKey(real, identity);
   // Per home too (review of e1c555581): another home is another account.
   const authKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
+  // The file the search checked (review of 61e61238c, as Codex's): still the same as each spawn's
+  // last step before the exec and before anything is kept, else everything of it is forgotten and
+  // detection refuses `binaryChanged`. An identity it could not take keeps nothing anyway.
+  const checkNow = (): void => {
+    if (identity === undefined) return;
+    try {
+      checkProbed(CLAUDE_SPEC, real, identity);
+    } catch (e) {
+      if (key !== undefined) versions.delete(key);
+      if (authKey !== undefined) auths.delete(authKey);
+      throw e;
+    }
+  };
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
-      let version = key === undefined ? undefined : versions.get(key);
+      const kept = key === undefined ? undefined : versions.get(key);
+      let version = kept;
       const hit = authKey === undefined ? undefined : auths.get(authKey);
       let auth = hit !== undefined && now() - hit.at < AUTH_TTL_MS ? hit.answer : undefined;
       // Only the callers of the run that asked see the answer fresh; the cache's copy is not.
@@ -291,22 +315,26 @@ function probe(deps: ClaudeDetectDeps, real: string, key: string | undefined, pl
       if (version === undefined || auth === undefined) {
         const box = yield* openHostSandbox("detect", HARNESS, deps.sandbox);
         if (version === undefined) {
-          const v = yield* run(box, real, ["--version"], ms, platform);
+          const v = yield* run(box, real, ["--version"], ms, platform, checkNow);
           if (v.code !== 0) {
             return yield* Effect.fail(finError("PROVIDER_PROTOCOL", "claude --version failed", { harness: HARNESS, reason: "version", exitCode: v.code }, "reinstall Claude Code's native build"));
           }
           version = yield* sync(() => parseVersion(v.stdout));
-          if (key !== undefined && gen === generation) versions.set(key, version);
         }
         if (compareVersions(version, CLAUDE_FLOOR) >= 0 && auth === undefined) {
           const readAt = Date.now();
           // On the user's own home (`cliHome`): the CLI process alone is granted it.
-          const a = yield* Effect.result(run(box, real, ["auth", "status", "--json"], ms, platform, true).pipe(Effect.flatMap((r) => sync(() => authAnswer(deps.sandbox.serverData, r)))));
+          const a = yield* Effect.result(run(box, real, ["auth", "status", "--json"], ms, platform, checkNow, true).pipe(Effect.flatMap((r) => sync(() => authAnswer(deps.sandbox.serverData, r)))));
+          // A spawn refused as another file refuses detection, never an answer.
+          if (a._tag === "Failure" && (a.failure.details as { reason?: unknown } | null)?.reason === "binaryChanged") return yield* Effect.fail(a.failure);
           auth = { ...(a._tag === "Failure" ? { signedIn: null, problem: a.failure } : a.success), readAt };
-          if (authKey !== undefined && gen === generation) auths.set(authKey, { at: now(), answer: auth });
           fresh = true;
         }
       }
+      // Kept only while the file is still the one checked.
+      yield* sync(checkNow);
+      if (key !== undefined && gen === generation && kept === undefined) versions.set(key, version);
+      if (fresh && authKey !== undefined && gen === generation) auths.set(authKey, { at: now(), answer: auth! });
       if (compareVersions(version, CLAUDE_FLOOR) < 0) {
         return yield* Effect.fail(
           finError("PROVIDER_VERSION", `Claude Code ${version} is older than ${CLAUDE_FLOOR}, the oldest this Finisher supports`, { harness: HARNESS, version, floor: CLAUDE_FLOOR }, `update Claude Code to ${CLAUDE_FLOOR} or later`),
@@ -345,7 +373,7 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
-      const started = Effect.runPromiseExit(probe(deps, real, key, platform, home));
+      const started = Effect.runPromiseExit(probe(deps, real, identity, platform, home));
       flight = started;
       if (flightKey !== undefined) {
         flights.set(flightKey, started);

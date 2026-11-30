@@ -40,6 +40,17 @@ export function refsIn(v, out = new Set()) {
   return out;
 }
 
+/** Property `name` of member `m`, read through `allOf`, `oneOf` and `anyOf` at any depth (the first found). */
+export function findProp(m, name, depth = 0) {
+  if (m === null || typeof m !== "object" || depth > 16) return undefined;
+  if (m.properties?.[name] !== undefined) return m.properties[name];
+  for (const k of ["allOf", "oneOf", "anyOf"]) for (const x of Array.isArray(m[k]) ? m[k] : []) {
+    const r = findProp(x, name, depth + 1);
+    if (r !== undefined) return r;
+  }
+  return undefined;
+}
+
 /** The protocol's variant unions: each member a request, notification or response. */
 export const VARIANT_UNIONS = ["ServerRequest", "ServerNotification", "ClientRequest", "ClientNotification"];
 
@@ -54,9 +65,11 @@ export function neutralVariantFindings(bundle, diff = diffCodexSchema) {
   for (const union of VARIANT_UNIONS) {
     const members = bundle.definitions?.[union]?.oneOf ?? bundle.definitions?.[union]?.anyOf ?? [];
     for (const m of members) {
-      const method = m?.properties?.method?.enum?.[0] ?? m?.properties?.method?.const ?? m?.title ?? "?";
+      // Its method and params, also when the member itself is composed (review of 61e61238c).
+      const tag = findProp(m, "method");
+      const method = tag?.enum?.[0] ?? tag?.const ?? m?.title ?? "?";
       // The payload: its params however composed ($ref, allOf, oneOf, anyOf, nested), else the member (review of ec8451e37).
-      const payload = m?.properties?.params ?? m;
+      const payload = findProp(m, "params") ?? m;
       const hits = [...refsIn(payload)].filter((r) => reach.has(r));
       const ref = hits.join(", ");
       const reaches = hits.length > 0;

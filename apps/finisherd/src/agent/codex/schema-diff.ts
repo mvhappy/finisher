@@ -159,10 +159,18 @@ function namesSensitive(v: Json): boolean {
 function sorted(v: Json): Json {
   if (Array.isArray(v)) return v.map(sorted);
   if (!isObj(v)) return v;
-  const o: Obj = {};
-  for (const k of Object.keys(v).sort()) o[k] = sorted(v[k]!);
+  const o = bare();
+  for (const k of Object.keys(v).sort()) put(o, k, sorted(v[k]!));
   return o;
 }
+
+/** An object with no prototype: a key named `__proto__` is a key like any other (review of 61e61238c). */
+const bare = (): Obj => Object.create(null) as Obj;
+/** Sets `k` as an own property, never through a setter (`__proto__`). */
+const put = (o: Obj, k: string, v: Json): void => {
+  Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+};
+const has = (o: Obj, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 
 /**
  * Schema `v` as two schemas are compared (module docs, review of ec8451e37): annotations dropped
@@ -171,8 +179,8 @@ function sorted(v: Json): Json {
  */
 function canon(v: Json): Json {
   if (!isObj(v)) return sorted(v);
-  const o: Obj = {};
-  for (const k of Object.keys(v).sort()) if (!ANNOTATIONS.has(k)) o[k] = canonAt(k, v[k]!);
+  const o = bare();
+  for (const k of Object.keys(v).sort()) if (!ANNOTATIONS.has(k)) put(o, k, canonAt(k, v[k]!));
   return o;
 }
 
@@ -180,7 +188,11 @@ function canon(v: Json): Json {
 function canonAt(k: string, v: Json | undefined): Json {
   if (v === undefined) return null;
   if (k === "") return canon(v);
-  if (MAPS.has(k) && isObj(v)) return Object.fromEntries(Object.keys(v).sort().map((n) => [n, canon(v[n]!)]));
+  if (MAPS.has(k) && isObj(v)) {
+    const o = bare();
+    for (const n of Object.keys(v).sort()) put(o, n, canon(v[n]!));
+    return o;
+  }
   if (ONE.has(k)) return Array.isArray(v) ? v.map(canon) : canon(v);
   if (LISTS.has(k) && Array.isArray(v)) return v.map(canon);
   return sorted(v);
@@ -253,14 +265,20 @@ function diffNode(a: Json, b: Json, path: string, sens: boolean, ctx: Ctx): void
     const y = b[k];
     if (same(x, y, k)) continue;
     if (MAPS.has(k) && isObj(x) && isObj(y)) {
-      // A new name is additive unless required (`properties`); a removed one never is.
+      // A new name is additive only as an optional property, or a named schema (`$defs`) nothing
+      // used before; a new `patternProperties` pattern or `dependentSchemas` entry constrains what
+      // was valid (review of 61e61238c), so it is incompatible, as is any name removed.
+      const additive = k === "properties" || k === "definitions" || k === "$defs";
       const reqB = new Set(k === "properties" && Array.isArray(b.required) ? b.required : []);
       for (const p of Object.keys(x)) {
         const s = sens || SENSITIVE.test(p);
-        if (!(p in y)) push("incompatible", `${path}.${p}`, s || carries(ctx, x[p]));
-        else diffNode(x[p]!, y[p]!, `${path}.${p}`, s, ctx);
+        if (!has(y, p)) push("incompatible", `${path}.${p}`, s || carries(ctx, x[p]));
+        // A changed constraint (a pattern's or a dependency's schema) is incompatible as a whole.
+        else if (!additive) {
+          if (!same(x[p], y[p])) push("incompatible", `${path}.${p}`, s || carries(ctx, x[p], y[p]));
+        } else diffNode(x[p]!, y[p]!, `${path}.${p}`, s, ctx);
       }
-      for (const p of Object.keys(y)) if (!(p in x)) push(reqB.has(p) ? "incompatible" : "added", `${path}.${p}`, sens || SENSITIVE.test(p) || carries(ctx, y[p]));
+      for (const p of Object.keys(y)) if (!has(x, p)) push(additive && !reqB.has(p) ? "added" : "incompatible", `${path}.${p}`, sens || SENSITIVE.test(p) || carries(ctx, y[p]));
     } else if (k === "required" && (Array.isArray(x) || x === undefined) && (Array.isArray(y) || y === undefined)) {
       // Only properties both sides have: a removed or added one is reported as such above.
       const pa = isObj(a.properties) ? a.properties : {};
@@ -268,7 +286,7 @@ function diffNode(a: Json, b: Json, path: string, sens: boolean, ctx: Ctx): void
       const ra = new Set((x ?? []) as Json[]);
       const rb = new Set((y ?? []) as Json[]);
       for (const p of Object.keys(pa)) {
-        if (!(p in pb)) continue;
+        if (!has(pb, p)) continue;
         if (ra.has(p) !== rb.has(p)) push("incompatible", `${path}.${p}`, sens || SENSITIVE.test(p) || carries(ctx, pa[p], pb[p]));
       }
     } else if (k === "enum" && Array.isArray(x) && Array.isArray(y)) {

@@ -112,9 +112,10 @@ export function schemaFor(key: string | undefined, source: () => Promise<unknown
   return r;
 }
 
-/** A test's hook inside `readBundle`, between the folder's check and the bundle's open (a race). */
+/** A test's seams inside `readBundle`: a hook between the folder's check and the bundle's open (a race), and the OS. */
 export interface ReadBundleRace {
   readonly beforeOpen?: () => void;
+  readonly platform?: NodeJS.Platform;
 }
 
 /**
@@ -128,22 +129,31 @@ export interface ReadBundleRace {
  * - then the path is looked up again: the folder there must still be the held one and the name in
  *   it must still be the opened file, so a folder swapped in between is caught;
  * - the bundle is read through its descriptor with a bounded read.
+ * On Windows (review of 61e61238c) a folder cannot be opened and its mode bits only mirror the
+ * read-only attribute, so the folder is checked by its status instead (a folder, the one
+ * `schemaDir` made under the sandbox's own workspace) with no mode or owner check, and the rest
+ * holds: a regular file within the cap, and the path proven to name the same folder and file
+ * after the open.
  * Anything else (missing, a link, a FIFO or device, another folder, too large, not JSON) is no schema.
  */
 export function readBundle(dir: string, made?: { readonly dev: number; readonly ino: number }, cap: number = BUNDLE_CAP, race?: ReadBundleRace): unknown {
-  const uid = process.getuid?.();
+  const posix = (race?.platform ?? process.platform) !== "win32";
+  const uid = posix ? process.getuid?.() : undefined;
   let dfd: number | undefined;
   let fd: number | undefined;
   try {
-    dfd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    const d = fstatSync(dfd);
-    if (!d.isDirectory() || (d.mode & 0o777) !== 0o700 || (uid !== undefined && d.uid !== uid)) return undefined;
+    // POSIX: the folder held open; Windows: its status (no folder descriptor there).
+    if (posix) dfd = openSync(dir, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0));
+    const d = dfd !== undefined ? fstatSync(dfd) : lstatSync(dir);
+    if (!d.isDirectory()) return undefined;
+    if (posix && ((d.mode & 0o777) !== 0o700 || (uid !== undefined && d.uid !== uid))) return undefined;
     if (made !== undefined && (d.dev !== made.dev || d.ino !== made.ino)) return undefined;
     race?.beforeOpen?.();
     const name = join(dir, SCHEMA_BUNDLE);
-    fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(name, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || (uid !== undefined && st.uid !== uid) || st.size > cap) return undefined;
+    if (!st.isFile() || st.size > cap) return undefined;
+    if (posix && (st.nlink !== 1 || (uid !== undefined && st.uid !== uid))) return undefined;
     // The path again: still the held folder, and the name in it still the opened file.
     const again = lstatSync(dir);
     const there = lstatSync(name);
