@@ -45,7 +45,7 @@ function session(over: Partial<NewIngestSession> = {}): NewIngestSession {
     name: "clip.mp4",
     bytes: 1000,
     contentHash: hash("a"),
-    chunkBytes: 100,
+    chunkBytes: 1000,
     rootIdentity: "root-1",
     ...over,
   };
@@ -88,7 +88,7 @@ describe("ingest session store", () => {
 
   test("a new session starts open at offset 0, created and touched now", () => {
     const store = new IngestStore(control().db, clock);
-    const s = session({ kind: "media" });
+    const s = session({ kind: "media", mtimeMs: 1_699_999_999_000 });
     store.insert(s);
     expect(store.get(s.id)).toEqual({ ...s, offset: 0, tempName: null, state: "open", result: null, error: null, createdAt: now, touchedAt: now });
     expect(store.get("nope")).toBeUndefined();
@@ -111,7 +111,7 @@ describe("ingest session store", () => {
     expect(() => store.insert(session())).toThrow(/UNIQUE/);
     expect(store.openFor("dev-a", "p1", hash("a"))?.state).toBe("placing");
     // Once it has ended, the same triple may open again.
-    expect(store.end(first.id, "failed", { error: { code: "INGEST_HASH_MISMATCH" } })).toBe(true);
+    expect(store.end(first.id, "failed", { error: { code: "INGEST_HASH_MISMATCH", message: "the bytes do not match the declared hash" } })).toBe(true);
     expect(store.openFor("dev-a", "p1", hash("a"))).toBeUndefined();
     const again = session();
     store.insert(again);
@@ -120,7 +120,7 @@ describe("ingest session store", () => {
 
   test("offset_only_grows", () => {
     const store = new IngestStore(control().db, clock);
-    const s = session();
+    const s = session({ chunkBytes: 100 });
     store.insert(s);
     now += 5;
     expect(store.advance(s.id, 0, 100)).toBe(true);
@@ -131,11 +131,12 @@ describe("ingest session store", () => {
     expect(store.advance(s.id, 100, 50)).toBe(false);
     expect(store.advance(s.id, 100, 100)).toBe(false);
     expect(store.advance(s.id, 100, 1001)).toBe(false);
-    expect(store.get(s.id)?.offset).toBe(100);
-    expect(store.advance(s.id, 100, 1000)).toBe(true);
-    // Placing needs every byte; then no chunk moves it again.
+    // Not more than one chunk at a time.
+    expect(store.advance(s.id, 100, 201)).toBe(false);
+    expect(store.advance(s.id, 100, 200)).toBe(true);
+    for (let at = 200; at < 1000; at += 100) expect(store.advance(s.id, at, at + 100)).toBe(true);
+    expect(store.get(s.id)?.offset).toBe(1000);
     expect(store.toPlacing(s.id)).toBe(true);
-    expect(store.advance(s.id, 1000, 1000)).toBe(false);
     // An ended session never advances (revocation racing a chunk writer: plan Task 8).
     const t = session({ contentHash: hash("c") });
     store.insert(t);
@@ -164,15 +165,15 @@ describe("ingest session store", () => {
     expect(store.end(s.id, "done", { result })).toBe(true);
     expect(store.get(s.id)).toMatchObject({ state: "done", result, error: null, tempName: ".~fin-01jdq000000000000000000000.tmp", touchedAt: now });
     // An ended session stays as it ended.
-    expect(store.end(s.id, "failed", { error: { code: "INTERNAL" } })).toBe(false);
+    expect(store.end(s.id, "failed", { error: { code: "INTERNAL", message: "x" } })).toBe(false);
     expect(store.end(s.id, "expired")).toBe(false);
     expect(store.get(s.id)?.state).toBe("done");
     // `done` is reached only from `placing`.
     const t = session({ contentHash: hash("c") });
     store.insert(t);
     expect(store.end(t.id, "done", { result })).toBe(false);
-    expect(store.end(t.id, "failed", { error: { code: "ASSET_TYPE_UNSUPPORTED", details: { kind: "elf" } } })).toBe(true);
-    expect(store.get(t.id)).toMatchObject({ state: "failed", error: { code: "ASSET_TYPE_UNSUPPORTED", details: { kind: "elf" } } });
+    expect(store.end(t.id, "failed", { error: { code: "ASSET_TYPE_UNSUPPORTED", message: "not a media file", details: { kind: "elf" } } })).toBe(true);
+    expect(store.get(t.id)).toMatchObject({ state: "failed", error: { code: "ASSET_TYPE_UNSUPPORTED", message: "not a media file", details: { kind: "elf" } } });
   });
 
   test("sums_reserved_by_device_and_server", () => {
@@ -215,36 +216,44 @@ describe("ingest session store", () => {
     const idleMs = 48 * HOUR;
     const maxAgeMs = 30 * 24 * HOUR;
     const t0 = now;
+    const ids = (): string[] => store.expired(now, idleMs, maxAgeMs).map((r) => r.id).sort();
+    // Idle: untouched since t0; expires at exactly `idleMs`, not a millisecond before.
     const idle = session();
-    const active = session({ contentHash: hash("c") });
-    const fresh = session({ contentHash: hash("d") });
     store.insert(idle);
-    store.insert(active);
-    // Chunks keep `active` touched; `idle` sits since t0.
     now = t0 + idleMs - 1;
-    store.insert(fresh);
-    store.advance(active.id, 0, 100);
-    expect(store.expired(now, idleMs, maxAgeMs)).toEqual([]);
+    expect(ids()).toEqual([]);
     now = t0 + idleMs;
-    expect(store.expired(now, idleMs, maxAgeMs).map((r) => r.id)).toEqual([idle.id]);
-    // Absolute age: still active (touched an hour ago), but 30 days old.
-    for (let at = t0 + 2 * HOUR; at < t0 + maxAgeMs; at += 24 * HOUR) {
-      now = at;
-      store.advance(active.id, store.get(active.id)!.offset, store.get(active.id)!.offset + 1);
-      store.advance(fresh.id, store.get(fresh.id)!.offset, store.get(fresh.id)!.offset + 1);
-    }
-    now = t0 + maxAgeMs;
-    expect(now - store.get(active.id)!.touchedAt).toBeLessThan(idleMs);
-    expect(store.expired(now, idleMs, maxAgeMs).map((r) => r.id).sort()).toEqual([idle.id, active.id].sort());
-    // Ended sessions are not "expired" again.
+    expect(ids()).toEqual([idle.id]);
     store.end(idle.id, "expired");
-    expect(store.expired(now, idleMs, maxAgeMs).map((r) => r.id)).toEqual([active.id]);
-    // A placing session expires too (its project left closed: Owner question 8).
-    store.end(active.id, "expired");
-    store.advance(fresh.id, store.get(fresh.id)!.offset, 1000);
-    store.toPlacing(fresh.id);
-    now += idleMs;
-    expect(store.expired(now, idleMs, maxAgeMs).map((r) => r.id)).toEqual([fresh.id]);
+    // Absolute: a chunk every day keeps it touched, but it expires at `maxAgeMs` of age.
+    now = t0;
+    const busy = session({ bytes: 100_000, contentHash: hash("c") });
+    store.insert(busy);
+    for (let day = 1; day < 30; day += 1) {
+      now = t0 + day * 24 * HOUR;
+      const at = store.get(busy.id)!.offset;
+      expect(store.advance(busy.id, at, at + 100)).toBe(true);
+    }
+    now = t0 + maxAgeMs - 1;
+    expect(now - store.get(busy.id)!.touchedAt).toBeLessThan(idleMs);
+    expect(ids()).toEqual([]);
+    now = t0 + maxAgeMs;
+    expect(ids()).toEqual([busy.id]);
+    // Ended sessions are not "expired" again.
+    store.end(busy.id, "expired");
+    expect(ids()).toEqual([]);
+    // A placing session expires by idleness too (its project left closed: Owner question 8),
+    // well before its absolute age.
+    const placing = session({ contentHash: hash("d") });
+    store.insert(placing);
+    for (let at = 0; at < 1000; at += 100) store.advance(placing.id, at, at + 100);
+    expect(store.toPlacing(placing.id)).toBe(true);
+    const placedAt = now;
+    now = placedAt + idleMs - 1;
+    expect(ids()).toEqual([]);
+    now = placedAt + idleMs;
+    expect(ids()).toEqual([placing.id]);
+    expect(now - store.get(placing.id)!.createdAt).toBeLessThan(maxAgeMs);
   });
 
   test("list_only_own", () => {
@@ -266,15 +275,72 @@ describe("ingest session store", () => {
 
   test("ended rows are pruned after the keep window; open and placing ones never", () => {
     const store = new IngestStore(control().db, clock);
-    const done = session();
-    const live = session({ contentHash: hash("c") });
-    store.insert(done);
-    store.insert(live);
-    store.end(done.id, "cancelled");
-    now += 7 * 24 * HOUR;
-    expect(store.prune(now - 7 * 24 * HOUR + 1)).toBe(1);
+    const KEEP = 7 * 24 * HOUR;
+    const result = {
+      location: { root: { kind: "project" as const }, path: "sources/clip-aaaaaaaaaaaaaaaa.mp4" },
+      path: "/srv/p1/sources/clip-aaaaaaaaaaaaaaaa.mp4",
+      fingerprint: `fp2:${"b".repeat(64)}`,
+      contentHash: hash("a"),
+      bytes: 100,
+      displayName: "clip.mp4",
+    };
+    const done = session({ bytes: 100 });
+    const failed = session({ contentHash: hash("c") });
+    const live = session({ contentHash: hash("d") });
+    const recent = session({ contentHash: hash("e") });
+    for (const s of [done, failed, live, recent]) store.insert(s);
+    store.advance(done.id, 0, 100);
+    store.toPlacing(done.id);
+    store.end(done.id, "done", { result });
+    store.end(failed.id, "failed", { error: { code: "INGEST_HASH_MISMATCH", message: "x" } });
+    const endedAt = now;
+    now += 1;
+    store.end(recent.id, "cancelled");
+    now = endedAt + KEEP;
+    // `before` = now − 7 days: the two ended at `endedAt` go, the one ended 1 ms later stays.
+    expect(store.prune(now - KEEP + 1)).toBe(2);
     expect(store.get(done.id)).toBeUndefined();
+    expect(store.get(failed.id)).toBeUndefined();
+    expect(store.get(recent.id)?.state).toBe("cancelled");
     expect(store.get(live.id)?.state).toBe("open");
+  });
+
+  test("live sessions of every device, of one project, and ending a device's at once", () => {
+    const store = new IngestStore(control().db, clock);
+    const a1 = session();
+    const a2 = session({ projectId: "p2" });
+    const b1 = session({ device: "dev-b" });
+    const ended = session({ contentHash: hash("c") });
+    for (const s of [a1, a2, b1, ended]) store.insert(s);
+    store.end(ended.id, "cancelled");
+    expect(store.live().map((r) => r.id)).toEqual([a1.id, a2.id, b1.id]);
+    expect(store.live("p1").map((r) => r.id)).toEqual([a1.id, b1.id]);
+    expect(store.live("p9")).toEqual([]);
+    // Revocation: every live session of the device ends in one call, and only those.
+    const why = { code: "INGEST_NOT_FOUND", message: "the device was revoked" };
+    expect(store.endDevice("dev-a", "failed", why)).toEqual([a1.id, a2.id]);
+    expect(store.get(a1.id)).toMatchObject({ state: "failed", error: why });
+    expect(store.get(ended.id)?.state).toBe("cancelled");
+    expect(store.live().map((r) => r.id)).toEqual([b1.id]);
+    expect(store.endDevice("dev-a", "failed", why)).toEqual([]);
+  });
+
+  test("the table refuses what no writer may store", () => {
+    const { db } = control();
+    const store = new IngestStore(db, clock);
+    const s = session();
+    store.insert(s);
+    const set = (sql: string): void => {
+      db.prepare(`UPDATE ingest_sessions SET ${sql} WHERE id = ?`).run(s.id);
+    };
+    expect(() => set("state = 'canceled'")).toThrow(/CHECK/);
+    expect(() => set('"offset" = -1')).toThrow(/CHECK/);
+    expect(() => set('"offset" = 1001')).toThrow(/CHECK/);
+    expect(() => set("state = 'done'")).toThrow(/CHECK/);
+    expect(() => set("state = 'failed'")).toThrow(/CHECK/);
+    expect(() => store.insert(session({ bytes: 0, contentHash: hash("c") }))).toThrow(/CHECK/);
+    expect(() => store.insert(session({ chunkBytes: 0, contentHash: hash("d") }))).toThrow(/CHECK/);
+    expect(store.get(s.id)).toMatchObject({ state: "open", offset: 0 });
   });
 
   test("placed_keeps_display_name", () => {

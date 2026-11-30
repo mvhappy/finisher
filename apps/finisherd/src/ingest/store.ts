@@ -27,9 +27,10 @@ export type IngestRowState = "open" | "placing" | "done" | "failed" | "cancelled
 /** The states a session ends in. */
 export type IngestEnd = Exclude<IngestRowState, "open" | "placing">;
 
-/** A failed session's error: a `FinError` code and its details. */
+/** Why a session ended other than `done`: a `FinError` code, its message (never a file name) and details. */
 export interface IngestRowError {
   readonly code: string;
+  readonly message: string;
   readonly details?: Record<string, unknown>;
 }
 
@@ -45,6 +46,8 @@ export interface NewIngestSession {
   readonly bytes: number;
   /** `blake3:` + 64 lower-case hex. */
   readonly contentHash: string;
+  /** The file's modification time on the device, ms since the epoch (for display). */
+  readonly mtimeMs?: number | null;
   /** The sniffed kind, once the first chunk's head is read. */
   readonly kind?: string | null;
   readonly chunkBytes: number;
@@ -82,7 +85,7 @@ export interface IngestUse {
   readonly bytes: number;
 }
 
-const COLUMNS = `id, device, projectId, name, bytes, contentHash, kind, chunkBytes, "offset", rootIdentity, tempName, state, result, error, createdAt, touchedAt`;
+const COLUMNS = `id, device, projectId, name, bytes, contentHash, mtimeMs, kind, chunkBytes, "offset", rootIdentity, tempName, state, result, error, createdAt, touchedAt`;
 const PLACED = "projectId, path, contentHash, fingerprint, bytes, mtimeNs, dev, ino, displayName";
 const LIVE = "state IN ('open', 'placing')";
 
@@ -107,6 +110,9 @@ export class IngestStore {
   readonly #own: StatementSync;
   readonly #openFor: StatementSync;
   readonly #list: StatementSync;
+  readonly #live: StatementSync;
+  readonly #liveProject: StatementSync;
+  readonly #liveDevice: StatementSync;
   readonly #listProject: StatementSync;
   readonly #advance: StatementSync;
   readonly #toPlacing: StatementSync;
@@ -126,13 +132,18 @@ export class IngestStore {
 
   constructor(db: DatabaseSync, clock: () => number = Date.now) {
     this.#clock = clock;
-    this.#insert = db.prepare(`INSERT INTO ingest_sessions (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, 'open', NULL, NULL, ?, ?)`);
+    this.#insert = db.prepare(`INSERT INTO ingest_sessions (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, 'open', NULL, NULL, ?, ?)`);
     this.#get = db.prepare(`SELECT ${COLUMNS} FROM ingest_sessions WHERE id = ?`);
     this.#own = db.prepare(`SELECT ${COLUMNS} FROM ingest_sessions WHERE id = ? AND device = ?`);
     this.#openFor = db.prepare(`SELECT ${COLUMNS} FROM ingest_sessions WHERE device = ? AND projectId = ? AND contentHash = ? AND ${LIVE}`);
     this.#list = db.prepare(`SELECT ${COLUMNS} FROM ingest_sessions WHERE device = ? ORDER BY createdAt, id`);
     this.#listProject = db.prepare(`SELECT ${COLUMNS} FROM ingest_sessions WHERE device = ? AND projectId = ? ORDER BY createdAt, id`);
-    this.#advance = db.prepare(`UPDATE ingest_sessions SET "offset" = ?, touchedAt = ? WHERE id = ? AND state = 'open' AND "offset" = ? AND ? > "offset" AND ? <= bytes`);
+    this.#live = db.prepare(`SELECT ${COLUMNS} FROM ingest_sessions WHERE ${LIVE} ORDER BY createdAt, id`);
+    this.#liveProject = db.prepare(`SELECT ${COLUMNS} FROM ingest_sessions WHERE projectId = ? AND ${LIVE} ORDER BY createdAt, id`);
+    this.#liveDevice = db.prepare(`SELECT id FROM ingest_sessions WHERE device = ? AND ${LIVE} ORDER BY createdAt, id`);
+    this.#advance = db.prepare(
+      `UPDATE ingest_sessions SET "offset" = ?, touchedAt = ? WHERE id = ? AND state = 'open' AND "offset" = ? AND ? > "offset" AND ? <= bytes AND ? - "offset" <= chunkBytes`,
+    );
     this.#toPlacing = db.prepare(`UPDATE ingest_sessions SET state = 'placing', touchedAt = ? WHERE id = ? AND state = 'open' AND "offset" = bytes`);
     this.#tempName = db.prepare(`UPDATE ingest_sessions SET tempName = ? WHERE id = ? AND ${LIVE}`);
     this.#kind = db.prepare(`UPDATE ingest_sessions SET kind = ? WHERE id = ? AND ${LIVE}`);
@@ -160,7 +171,7 @@ export class IngestStore {
    */
   insert(s: NewIngestSession): void {
     const at = this.#clock();
-    this.#insert.run(s.id, s.device, s.projectId, s.name, s.bytes, s.contentHash, s.kind ?? null, s.chunkBytes, s.rootIdentity, at, at);
+    this.#insert.run(s.id, s.device, s.projectId, s.name, s.bytes, s.contentHash, s.mtimeMs ?? null, s.kind ?? null, s.chunkBytes, s.rootIdentity, at, at);
   }
 
   get(id: string): IngestSessionRow | undefined {
@@ -187,12 +198,31 @@ export class IngestStore {
   }
 
   /**
+   * Every open and placing session, of all devices (the restart's `placing` re-run, the start
+   * sweep, `env.reset`), or of one project, of all devices (closing it pauses them, an unknown
+   * project fails them), oldest first.
+   */
+  live(projectId?: string): IngestSessionRow[] {
+    const rows = projectId === undefined ? this.#live.all() : this.#liveProject.all(projectId);
+    return rows.map((r) => toRow(plain<Raw>(r)));
+  }
+
+  /**
+   * Ends every open and placing session of `device` (its revocation, synchronously inside the
+   * revoke path) and answers the ids it ended, so the caller drops their tokens and sockets.
+   */
+  endDevice(device: string, state: Exclude<IngestEnd, "done">, error: IngestRowError): string[] {
+    const ids = this.#liveDevice.all(device).map((r) => (r as { id: string }).id);
+    return ids.filter((id) => this.#endLive(id, state, error));
+  }
+
+  /**
    * Moves an open session's acknowledged offset from `from` to `to` (a chunk was written and
    * fsynced) and touches it. False, and nothing written, unless the row is `open`, its offset is
-   * `from`, and `from < to ≤ bytes`.
+   * `from`, `from < to ≤ bytes` and the step is at most `chunkBytes`.
    */
   advance(id: string, from: number, to: number): boolean {
-    return Number(this.#advance.run(to, this.#clock(), id, from, to, to).changes) === 1;
+    return Number(this.#advance.run(to, this.#clock(), id, from, to, to, to).changes) === 1;
   }
 
   /** `open` → `placing` once every declared byte is acknowledged. */
@@ -212,15 +242,20 @@ export class IngestStore {
 
   /**
    * Ends an open or placing session: `done` (from `placing` only) with its result, `failed` with
-   * its error, `cancelled` or `expired`. False when the row is gone or already ended: an ended
-   * session never changes again.
+   * its error, `cancelled` or `expired` with one optionally (`ingest.status` shows them as
+   * `failed`, so Task 5 answers a code for each). False when the row is gone or already ended:
+   * an ended session never changes again.
    */
   end(id: string, state: "done", extra: { readonly result: IngestResultValue }): boolean;
-  end(id: string, state: Exclude<IngestEnd, "done">, extra?: { readonly error?: IngestRowError }): boolean;
+  end(id: string, state: "failed", extra: { readonly error: IngestRowError }): boolean;
+  end(id: string, state: "cancelled" | "expired", extra?: { readonly error?: IngestRowError }): boolean;
   end(id: string, state: IngestEnd, extra: { readonly result?: IngestResultValue; readonly error?: IngestRowError } = {}): boolean {
-    const at = this.#clock();
-    const run = state === "done" ? this.#endDone.run(JSON.stringify(extra.result), at, id) : this.#end.run(state, extra.error === undefined ? null : JSON.stringify(extra.error), at, id);
-    return Number(run.changes) === 1;
+    if (state === "done") return Number(this.#endDone.run(JSON.stringify(extra.result), this.#clock(), id).changes) === 1;
+    return this.#endLive(id, state, extra.error);
+  }
+
+  #endLive(id: string, state: Exclude<IngestEnd, "done">, error: IngestRowError | undefined): boolean {
+    return Number(this.#end.run(state, error === undefined ? null : JSON.stringify(error), this.#clock(), id).changes) === 1;
   }
 
   /** The open and placing sessions of `device` and of the whole server, and their declared bytes. */
