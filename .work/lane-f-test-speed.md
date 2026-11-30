@@ -10,8 +10,7 @@ Status:
 - Done: #858 measurement script (Claude + Codex), #853 gates parallel (lane b), #854 (landed).
 
 Next step:
-- f-harness-waits (656c6847e): land check re-running (claude-m switch); submit if green, tell lane e (#1003-#1007 build on it).
-- f-987-crash-loop: message amended locally (bf6790ac0, hardening not cause); force-push awaits owner OK.
+- f-harness-waits: land check green (69m); submitted (presubmit, 150m timeout). f-987-crash-loop pushed bf6790ac0, submitted.
 - Option A on every machine (dotfiles e70680a); orch to have each machine run chezmoi update.
 - Real-work pilot comparison: b's first cut (06:56-13:04) has 17 cargo runs, too thin; b reruns
   its driver after a busy afternoon, then the table goes into plan Task 7.
@@ -21,4 +20,4 @@ Next step:
 
 Blockers/questions: none (waiting on L4's runner-log summary).
 
-Last verification: node --test check-typecheck + gate-runner 20/20; typecheck gate 17 s / 23 s single.
+Last verification: f-harness-waits land-check passed 69m15s (pc-worker, 30 Nov). Heavy builds now go to t3code or the Mac (orch c16803).
