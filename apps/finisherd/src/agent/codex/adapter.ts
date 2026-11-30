@@ -267,7 +267,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
       // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
       yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true });
+      // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true, beforeExec: () => void checkProbed(CODEX_SPEC, binary, d.identity) });
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [

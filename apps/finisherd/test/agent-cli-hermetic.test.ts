@@ -83,7 +83,7 @@ describe("test servers find no CLI of the machine's", () => {
     writeFileSync(join(data, "settings.json"), JSON.stringify({ agents: { codex: { path: fake } } }));
     invalidateCodexDetection();
     const codex = (await lines()).find((l) => l.harness === "codex");
-    // The line names the file detection checked, resolved (macOS's `/tmp` is `/private/tmp`).
+    // The line names the file detection checked, resolved (macOS's temp folder is a link).
     expect(codex).toMatchObject({ detected: true, path: realpathSync(fake) });
   });
 });

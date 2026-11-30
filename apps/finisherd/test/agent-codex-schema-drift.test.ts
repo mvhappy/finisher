@@ -4,7 +4,7 @@
 // approval or sandbox message, and any removal or incompatible change, is refused; no schema is
 // refused. Every case here goes through an injected schema source.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -151,6 +151,24 @@ describe("diffCodexSchema (the shared schema-diff module)", () => {
     expect(reach.has("v2/Turn")).toBe(false);
   });
 
+  test("union members sharing a key are all compared: one hidden behind another's title is caught (review of ec8451e37)", () => {
+    const refTo = (n: string) => ({ $ref: `#/definitions/${n}` });
+    const twin = (params: unknown) => ({ title: "Item/tool/callRequest", type: "object", properties: { method: { enum: ["item/tool/call"], type: "string" }, params } });
+    const withTwin = (params: unknown) => {
+      const b = SMALL();
+      (b.definitions.ServerRequest as { oneOf: unknown[] }).oneOf.push(twin(params));
+      return b;
+    };
+    // A second member under the same title, its payload an approval's: refused.
+    expect(diffCodexSchema(SMALL(), withTwin(refTo("CommandExecutionRequestApprovalParams"))).sensitive).toEqual(["ServerRequest"]);
+    // Twins in both, the second changed to reach an approval type: refused, not hidden.
+    expect(diffCodexSchema(withTwin(refTo("DynamicToolCallParams")), withTwin({ allOf: [refTo("ReviewDecision")] })).sensitive).toEqual(["ServerRequest"]);
+    // A neutral twin added: incompatible (the members cannot be told apart), never additive.
+    expect(diffCodexSchema(SMALL(), withTwin(refTo("DynamicToolCallParams")))).toEqual({ added: [], sensitive: [], incompatible: ["ServerRequest[Item/tool/callRequest]"] });
+    // The same twins on both sides: no change.
+    expect(diffCodexSchema(withTwin(refTo("DynamicToolCallParams")), withTwin(refTo("DynamicToolCallParams")))).toEqual({ added: [], sensitive: [], incompatible: [] });
+  });
+
   test("annotation names are protocol inside properties, definitions and patternProperties (review of f8ae69812)", () => {
     // An optional property named `title` on an approval type: refused, not ignored.
     const titled = SMALL();
@@ -171,6 +189,21 @@ describe("diffCodexSchema (the shared schema-diff module)", () => {
     };
     expect(diffCodexSchema(mapped("description", "string"), mapped("description", "integer")).incompatible).toEqual(["DynamicToolCallParams.description"]);
     expect(diffCodexSchema(mapped("examples", "string"), mapped("other", "string")).incompatible).toEqual(["DynamicToolCallParams.examples"]);
+    // Only schema positions lose annotations: a `dependentRequired` key named `title` is data (review of ec8451e37).
+    const dependent = (need: string[]) => {
+      const b = SMALL();
+      (b.definitions.DynamicToolCallParams as Record<string, unknown>).dependentRequired = { title: need, default: ["x"] };
+      return b;
+    };
+    expect(diffCodexSchema(dependent(["a"]), dependent(["b"])).incompatible).toEqual(["DynamicToolCallParams"]);
+    expect(diffCodexSchema(dependent(["a"]), dependent(["a"]))).toEqual({ added: [], sensitive: [], incompatible: [] });
+    // `const` and `enum` values are data too, objects in them included.
+    const constant = (v: unknown) => {
+      const b = SMALL();
+      (b.definitions.DynamicToolCallParams as { properties: Record<string, unknown> }).properties.mode = { const: v };
+      return b;
+    };
+    expect(diffCodexSchema(constant({ title: "a" }), constant({ title: "b" })).incompatible).toEqual(["DynamicToolCallParams.mode"]);
     // As keywords of a schema they are still annotations.
     const annotated = SMALL();
     Object.assign(annotated.definitions.DynamicToolCallParams as object, { title: "Renamed", default: {}, examples: [1] });
@@ -289,6 +322,33 @@ describe("the schema reader (review of f8ae69812)", () => {
     rmSync(m.dir);
     renameSync(other, m.dir);
     expect(readBundle(m.dir, m)).toBeUndefined();
+  });
+
+  test("a folder swapped between its check and the bundle's open is refused (review of ec8451e37)", () => {
+    const m = made();
+    writeFileSync(join(m.dir, SCHEMA_BUNDLE), bundle);
+    const other = join(dir, "other");
+    mkdirSync(other, { mode: 0o700 });
+    writeFileSync(join(other, SCHEMA_BUNDLE), bundle);
+    // The held folder moves away and another takes its name before the bundle is opened.
+    const swap = { beforeOpen: () => (renameSync(m.dir, `${m.dir}.held`), renameSync(other, m.dir)) };
+    expect(readBundle(m.dir, m, BUNDLE_CAP, swap)).toBeUndefined();
+    // Unraced, the same folder reads.
+    const n = made();
+    writeFileSync(join(n.dir, SCHEMA_BUNDLE), bundle);
+    expect(readBundle(n.dir, n, BUNDLE_CAP, { beforeOpen: () => undefined })).toEqual(SMALL());
+  });
+
+  test("a bundle linked in from elsewhere, or a folder that is not private, is refused", () => {
+    const m = made();
+    const outside = join(dir, "outside.json");
+    writeFileSync(outside, bundle);
+    linkSync(outside, join(m.dir, SCHEMA_BUNDLE));
+    expect(readBundle(m.dir, m)).toBeUndefined();
+    const n = made();
+    writeFileSync(join(n.dir, SCHEMA_BUNDLE), bundle);
+    chmodSync(n.dir, 0o755);
+    expect(readBundle(n.dir, n)).toBeUndefined();
   });
 
   test.skipIf(process.platform === "win32")("a FIFO is refused without blocking", { timeout: 3000 }, () => {

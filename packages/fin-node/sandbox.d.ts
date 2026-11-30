@@ -40,15 +40,23 @@ export interface PathAclEntry {
   readonly tag: number;
   /** The principal's UUID (upper case), `null` when the entry names none. */
   readonly qualifier: string | null;
-  /** `acl_perm_t` bits: 1<<2 write/add a file, 1<<4 delete, 1<<5 append/add a folder, 1<<6 delete a child, 1<<12 write the ACL, 1<<13 change the owner, … */
+  /** The entry's whole `acl_permset_mask_t`: 1<<2 write/add a file, 1<<4 delete, 1<<5 append/add a folder, 1<<6 delete a child, 1<<12 write the ACL, 1<<13 change the owner, … */
   readonly perms: number;
 }
 
+/** A path's own node and its extended ACL, read from one open descriptor. */
+export interface PathAclRead {
+  readonly dev: number;
+  readonly ino: number;
+  readonly entries: PathAclEntry[];
+}
+
 /**
- * The extended ACL of `path` itself (a link's own, `acl_get_link_np`): empty only when it has
- * none; throws when it cannot be read. macOS only: throws elsewhere.
+ * The node `path` names itself (a link's own) and its extended ACL, both from one descriptor
+ * (`O_EVTONLY|O_SYMLINK`, `fstat`, `acl_get_fd_np`): no entries only when it has none; throws
+ * when it cannot be opened or its ACL read. macOS only: throws elsewhere.
  */
-export declare function pathAcl(path: string): PathAclEntry[];
+export declare function pathAcl(path: string): PathAclRead;
 
 /**
  * Every mount point of this host (macOS: `getfsstat(MNT_NOWAIT)`'s `f_mntonname`), for the

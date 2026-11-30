@@ -28,6 +28,18 @@ export const SENSITIVE_TYPES = [
   "v2/AskForApproval", "v2/ApprovalsReviewer", "v2/SandboxMode", "v2/SandboxPolicy",
 ];
 
+/** Every `$ref` target under `v` (below `#/definitions/` or `#/$defs/`), through every keyword. */
+export function refsIn(v, out = new Set()) {
+  if (Array.isArray(v)) for (const x of v) refsIn(x, out);
+  else if (v !== null && typeof v === "object") {
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "$ref" && typeof x === "string") out.add(x.replace(/^#\/(?:definitions|\$defs)\//, ""));
+      else refsIn(x, out);
+    }
+  }
+  return out;
+}
+
 /** The protocol's variant unions: each member a request, notification or response. */
 export const VARIANT_UNIONS = ["ServerRequest", "ServerNotification", "ClientRequest", "ClientNotification"];
 
@@ -42,14 +54,17 @@ export function neutralVariantFindings(bundle, diff = diffCodexSchema) {
   for (const union of VARIANT_UNIONS) {
     const members = bundle.definitions?.[union]?.oneOf ?? bundle.definitions?.[union]?.anyOf ?? [];
     for (const m of members) {
-      const method = m?.properties?.method?.enum?.[0] ?? m?.title ?? "?";
-      const ref = m?.properties?.params?.$ref?.replace(/^#\/definitions\//, "");
-      const reaches = ref !== undefined && reach.has(ref);
+      const method = m?.properties?.method?.enum?.[0] ?? m?.properties?.method?.const ?? m?.title ?? "?";
+      // The payload: its params however composed ($ref, allOf, oneOf, anyOf, nested), else the member (review of ec8451e37).
+      const payload = m?.properties?.params ?? m;
+      const hits = [...refsIn(payload)].filter((r) => reach.has(r));
+      const ref = hits.join(", ");
+      const reaches = hits.length > 0;
       if (union === "ServerRequest" && /approval/i.test(method) && !reaches) out.push(`CODEX_PROTOCOL_SENSITIVE ${union} ${method} is an approval request whose params the drift classifier does not see reach an approval type`);
       if (!reaches) continue;
       const cand = structuredClone(bundle);
       const list = cand.definitions[union].oneOf ?? cand.definitions[union].anyOf;
-      list.push({ title: "FinisherNeutralProbe", type: "object", required: ["method", "params"], properties: { method: { enum: ["finisher/neutral-probe"], type: "string" }, params: { allOf: [m.properties.params] } } });
+      list.push({ title: "FinisherNeutralProbe", type: "object", required: ["method", "params"], properties: { method: { enum: ["finisher/neutral-probe"], type: "string" }, params: { allOf: [payload] } } });
       if (diff(bundle, cand).sensitive.length === 0) out.push(`CODEX_PROTOCOL_SENSITIVE the drift classifier lets a neutral ${union} variant carrying ${method}'s params (${ref}) pass as additive`);
     }
   }

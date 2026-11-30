@@ -960,7 +960,7 @@ describe("the shared locator's review fixes (#874, review of 014e68664)", () => 
     expect(d.path).toBe(join(links, "claude"));
     expect(d.real).toBe(join(dir, "claude"));
     const st = statSync(join(dir, "claude"));
-    expect(d.identity).toEqual({ dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs });
+    expect(d.identity).toEqual({ dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs });
     expect(checkProbed(CLAUDE_SPEC, d.real!, d.identity)).toBe(d.real);
     utimesSync(d.real!, new Date(), new Date(Date.now() - 60_000));
     expect(thrown(() => checkProbed(CLAUDE_SPEC, d.real!, d.identity))).toMatchObject({ details: { reason: "binaryChanged" } });

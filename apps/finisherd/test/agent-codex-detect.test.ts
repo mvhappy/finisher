@@ -1,6 +1,6 @@
 // Codex's detection, its `agent.providers` line and the sign-in commands (plan 7E Task 6,
 // Decisions 1, 8, 11, 20, 21; Owner Q7(a)). Everything runs `fake-codex` (no real CLI, no sign-in).
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, statSync, truncateSync, utimesSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { AgentProvidersSuccess, type FinError, type ProviderInfo } from "@finisher/contracts";
@@ -221,7 +221,14 @@ describe("detection", () => {
       appendFileSync(next, "\n");
       renameSync(next, bin);
     };
-    for (const step of ["version", "schema"] as const) {
+    // And changed in place with its mtime put back (review of ec8451e37): its ctime tells.
+    const inPlace = (bin: string) => {
+      const st = statSync(bin);
+      appendFileSync(bin, "x");
+      truncateSync(bin, st.size);
+      utimesSync(bin, st.atime, st.mtime);
+    };
+    for (const step of ["version", "schema", "inPlace"] as const) {
       invalidateCodexDetection();
       const fake = installFake(`swap-${step}`);
       const real = realpathSync(fake.bin);
@@ -229,7 +236,7 @@ describe("detection", () => {
       let asked = 0;
       let swapped = false;
       const once = () => {
-        if (!swapped) swap(real);
+        if (!swapped) (step === "inPlace" ? inPlace : swap)(real);
         swapped = true;
       };
       const sandbox = sandboxDeps();
@@ -237,7 +244,7 @@ describe("detection", () => {
         sandbox: step === "version" ? { ...sandbox, status: () => (once(), NOT_READY()) } : sandbox,
         schema: async () => {
           asked++;
-          if (step === "schema") once();
+          if (step !== "version") once();
           return reference;
         },
       });
@@ -245,7 +252,7 @@ describe("detection", () => {
       const e = await failure(detectCodex(d));
       expect(e, step).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
       expect(swapped, step).toBe(true);
-      expect(asked, step).toBe(step === "schema" ? 1 : 0);
+      expect(asked, step).toBe(step === "version" ? 0 : 1);
       expect(codexDetectionKept(real, before), step).toBe(false);
       // The new file is checked afresh: detected, and kept under its own identity alone.
       const again = await Effect.runPromise(detectCodex(deps(fake.bin, { schema: async () => reference })));

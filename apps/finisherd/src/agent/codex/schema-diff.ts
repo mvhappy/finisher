@@ -30,9 +30,11 @@ export const SENSITIVE = /approv|sandbox|permission/i;
 
 const ANNOTATIONS = new Set(["description", "title", "$schema", "examples", "default"]);
 /** Keywords whose value maps names to schemas: its keys are names, never annotations. */
-const MAPS = new Set(["properties", "patternProperties", "definitions", "$defs"]);
-/** Keywords whose value is data (compared as it is). */
-const DATA = new Set(["enum", "const", "required"]);
+const MAPS = new Set(["properties", "patternProperties", "definitions", "$defs", "dependentSchemas"]);
+/** Keywords whose value is one schema (`items` may also be a list of them, an older draft's). */
+const ONE = new Set(["items", "additionalItems", "additionalProperties", "unevaluatedItems", "unevaluatedProperties", "propertyNames", "contains", "not", "if", "then", "else"]);
+/** Keywords whose value is a list of schemas. */
+const LISTS = new Set(["allOf", "anyOf", "oneOf", "prefixItems"]);
 const KEYWORDS = new Set(["type", "properties", "required", "oneOf", "anyOf", "allOf", "enum", "const", "$ref", "items", "additionalProperties", "format", "minimum", "maximum", "minItems", "maxItems", "pattern", ...ANNOTATIONS]);
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
@@ -148,25 +150,41 @@ function namesSensitive(v: Json): boolean {
   if (tag !== undefined && SENSITIVE.test(tag)) return true;
   for (const [k, x] of Object.entries(v)) {
     if (MAPS.has(k) && isObj(x) && Object.keys(x).some((n) => SENSITIVE.test(n))) return true;
-    if (!DATA.has(k) && namesSensitive(x)) return true;
+    if ((MAPS.has(k) || ONE.has(k) || LISTS.has(k)) && namesSensitive(isObj(x) && MAPS.has(k) ? Object.values(x) : x)) return true;
   }
   return false;
 }
 
-/** `v` without annotations (as keywords, not as names: module docs), keys sorted: what two schemas are compared by. */
-function canon(v: Json, names = false): Json {
-  if (Array.isArray(v)) return v.map((x) => canon(x));
+/** `v` verbatim, its object keys sorted: data compared as it is. */
+function sorted(v: Json): Json {
+  if (Array.isArray(v)) return v.map(sorted);
   if (!isObj(v)) return v;
   const o: Obj = {};
-  for (const k of Object.keys(v).sort()) {
-    if (names) o[k] = canon(v[k]!);
-    else if (DATA.has(k)) o[k] = v[k]!;
-    else if (!ANNOTATIONS.has(k)) o[k] = canon(v[k]!, MAPS.has(k));
-  }
+  for (const k of Object.keys(v).sort()) o[k] = sorted(v[k]!);
   return o;
 }
-/** `v` as compared when it is keyword `k`'s value (`""`: a schema). */
-const canonAt = (k: string, v: Json | undefined): Json => (v === undefined ? null : DATA.has(k) ? v : canon(v, MAPS.has(k)));
+
+/**
+ * Schema `v` as two schemas are compared (module docs, review of ec8451e37): annotations dropped
+ * only where a schema is known to sit (this node, a map's values, `items` and the other one-schema
+ * keywords, a list's members), every other value copied as it is, keys sorted.
+ */
+function canon(v: Json): Json {
+  if (!isObj(v)) return sorted(v);
+  const o: Obj = {};
+  for (const k of Object.keys(v).sort()) if (!ANNOTATIONS.has(k)) o[k] = canonAt(k, v[k]!);
+  return o;
+}
+
+/** `v` as compared when it is keyword `k`'s value of a schema (`""`: a schema itself). */
+function canonAt(k: string, v: Json | undefined): Json {
+  if (v === undefined) return null;
+  if (k === "") return canon(v);
+  if (MAPS.has(k) && isObj(v)) return Object.fromEntries(Object.keys(v).sort().map((n) => [n, canon(v[n]!)]));
+  if (ONE.has(k)) return Array.isArray(v) ? v.map(canon) : canon(v);
+  if (LISTS.has(k) && Array.isArray(v)) return v.map(canon);
+  return sorted(v);
+}
 const same = (a: Json | undefined, b: Json | undefined, k = ""): boolean => JSON.stringify(canonAt(k, a)) === JSON.stringify(canonAt(k, b));
 
 /** A variant's `method` (else `type`) tag: a one-value `enum` or a `const`, read through `allOf`, `oneOf` and `anyOf`. */
@@ -262,8 +280,27 @@ function diffNode(a: Json, b: Json, path: string, sens: boolean, ctx: Ctx): void
     } else if ((k === "oneOf" || k === "anyOf") && Array.isArray(x) && Array.isArray(y)) {
       // A variant (a request, a notification, a response) is classified by its name, its method
       // tag and what its payload carries, through every composition (module docs).
-      const ma = new Map(x.map((m) => [memberKey(m), m] as const));
-      const mb = new Map(y.map((m) => [memberKey(m), m] as const));
+      // Members that share a key (a title twice) are compared as one group, in order: a change
+      // among them is incompatible, never hidden behind the first of them (review of ec8451e37).
+      const group = (xs: Json[]) => {
+        const g = new Map<string, Json[]>();
+        for (const m of xs) g.set(memberKey(m), [...(g.get(memberKey(m)) ?? []), m]);
+        return g;
+      };
+      const ga = group(x);
+      const gb = group(y);
+      const ma = new Map<string, Json>();
+      const mb = new Map<string, Json>();
+      for (const key of new Set([...ga.keys(), ...gb.keys()])) {
+        const xa = ga.get(key) ?? [];
+        const xb = gb.get(key) ?? [];
+        if (xa.length > 1 || xb.length > 1) {
+          if (!same(xa, xb, "allOf")) push("incompatible", `${path}[${key}]`, sens || SENSITIVE.test(key) || carries(ctx, xa, xb));
+          continue;
+        }
+        if (xa[0] !== undefined) ma.set(key, xa[0]);
+        if (xb[0] !== undefined) mb.set(key, xb[0]);
+      }
       for (const [key, m] of ma) {
         const n = mb.get(key);
         const s = sens || SENSITIVE.test(key) || carries(ctx, m, n);

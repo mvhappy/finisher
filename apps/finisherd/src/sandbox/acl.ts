@@ -3,8 +3,10 @@
 // (gid 80, `dsmemberutil`). Answers are kept per path and status. See `trust.ts`'s module docs for
 // what each entry means to the check. Every reader fails closed (review of f8ae69812): an ACL that
 // cannot be read, or an entry that does not parse, is `undefined` (refused), never skipped.
-// - **macOS**: fin-node's `pathAcl` (`acl_get_link_np`), which tells a path with no ACL from one
-//   whose ACL cannot be read (`ls -le` prints nothing either way). Each entry's principal is its
+// - **macOS**: fin-node's `pathAcl`, which opens the path's own node once and reads both its device
+//   and inode and its ACL from that descriptor (`acl_get_fd_np`): it tells a node with no ACL from
+//   one whose ACL cannot be read (`ls -le` prints nothing either way), and the node must be the one
+//   the check stat'ed (review of ec8451e37), else the ACL is unread. Each entry's principal is its
 //   UUID, placed by number and record type: the compatibility UUIDs carry the uid or gid, the
 //   server user's own is its `GeneratedUID`, any other is asked of the directory
 //   (`dsmemberutil getid -X`, which answers `uid: N` or `gid: N`); one it cannot place is unknown
@@ -13,7 +15,7 @@
 //   `default:` entries only shape new files); a line that does not parse refuses. Without
 //   `getfacl`, a path `ls` marks with an ACL (`+`) is refused.
 import { execFileSync } from "node:child_process";
-import { pathAcl, type PathAclEntry } from "@finisher/fin-node";
+import { pathAcl, type PathAclEntry, type PathAclRead } from "@finisher/fin-node";
 
 /** macOS's admin group. */
 export const ADMIN_GID = 80;
@@ -67,7 +69,9 @@ const DENY = 2;
 export function macAclEntries(records: readonly PathAclEntry[], place: (uuid: string) => Principal): AclEntry[] | undefined {
   const out: AclEntry[] = [];
   for (const r of records) {
-    if ((r.tag !== ALLOW && r.tag !== DENY) || r.qualifier === null || !UUID.test(r.qualifier) || !Number.isInteger(r.perms) || (r.perms & ~KNOWN_BITS) !== 0) return undefined;
+    // The whole mask: a bit past 32 is unknown too (JS's bitwise operators would drop it).
+    const unknownBits = !Number.isSafeInteger(r.perms) || r.perms < 0 || r.perms > 0xffff_ffff || ((r.perms >>> 0) & ~KNOWN_BITS) !== 0;
+    if ((r.tag !== ALLOW && r.tag !== DENY) || r.qualifier === null || !UUID.test(r.qualifier) || unknownBits) return undefined;
     const perms = MAC_PERMS.filter(([b]) => (r.perms & b) !== 0).map(([, n]) => n);
     const who = place(r.qualifier.toUpperCase());
     out.push({ ...(who ?? { kind: "unknown" as const }), allow: r.tag === ALLOW, perms, raw: `${r.qualifier} ${r.tag === ALLOW ? "allow" : "deny"} ${perms.join(",")}` });
@@ -115,8 +119,8 @@ export function parseGetfacl(text: string, gid: number | undefined): AclEntry[] 
 }
 
 type Exec = (cmd: string, args: readonly string[]) => string | undefined;
-/** A path's own macOS ACL as read (fin-node's `pathAcl`); throws when it cannot be read. */
-type ReadMacAcl = (p: string) => readonly PathAclEntry[];
+/** A path's own macOS node and ACL as read (fin-node's `pathAcl`); throws when it cannot be read. */
+type ReadMacAcl = (p: string) => PathAclRead;
 const exec: Exec = (cmd, args) => {
   try {
     return execFileSync(cmd, args, { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1024 * 1024 });
@@ -158,14 +162,16 @@ export function hostTrust(platform: NodeJS.Platform, uid: number, run: Exec = ex
       if (!placed.has(uuid)) placed.set(uuid, macPrincipal(uuid, self, uid, (u) => run("dsmemberutil", ["getid", "-X", u])));
       return placed.get(uuid);
     };
-    const acl = keptReader((p) => {
-      let records: readonly PathAclEntry[];
+    const acl = keptReader((p, st) => {
+      let read: PathAclRead;
       try {
-        records = readMacAcl(p);
+        read = readMacAcl(p);
       } catch {
         return undefined;
       }
-      return macAclEntries(records, place);
+      // The ACL of the node the check stat'ed, or none read.
+      if (st.dev === undefined || st.ino === undefined || read.dev !== st.dev || read.ino !== st.ino) return undefined;
+      return macAclEntries(read.entries, place);
     });
     return { acl, admin: { member } };
   }

@@ -260,7 +260,7 @@ describe("a turn through the runtime", () => {
 
 describe("the launch runs what detection probed (#874, review of 014e68664)", () => {
   withFake("a_changed_binary_is_refused_before_any_spawn: the identity detection probed is checked at the launch", async () => {
-    const changed = await openWatched({}, { detection: { identity: { dev: 0, ino: 0, size: 0, mtimeMs: 0 } }, mayFail: true });
+    const changed = await openWatched({}, { detection: { identity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0 } }, mayFail: true });
     expect(changed.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
     expect(changed.spawns).toEqual([]);
   });

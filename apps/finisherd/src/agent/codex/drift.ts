@@ -112,21 +112,42 @@ export function schemaFor(key: string | undefined, source: () => Promise<unknown
   return r;
 }
 
+/** A test's hook inside `readBundle`, between the folder's check and the bundle's open (a race). */
+export interface ReadBundleRace {
+  readonly beforeOpen?: () => void;
+}
+
 /**
- * The bundle `dir` holds, parsed, or `undefined` (review of f8ae69812): `dir` must still be the
- * folder `schemaDir` made (`made`: its device and inode; not a link), and the bundle a regular file
- * of at most `cap` bytes, opened without following a link and without blocking (a FIFO is refused
- * by its status, never read), and read through that descriptor with a bounded read. Anything else
- * (missing, a link, a FIFO or device, too large, not JSON) is no schema.
+ * The bundle `dir` holds, parsed, or `undefined` (reviews of f8ae69812 and ec8451e37). Node has no
+ * `openat`, so the folder is held open and the file is proven to be in it:
+ * - the folder is opened itself (`O_DIRECTORY|O_NOFOLLOW`) and its descriptor's status must be a
+ *   folder this user owns, mode 0700, and (`made`) the one `schemaDir` made;
+ * - the bundle is opened by its path without following a link and without blocking, and its
+ *   descriptor's status must be a regular file this user owns, with one link (never another file
+ *   linked in), of at most `cap` bytes;
+ * - then the path is looked up again: the folder there must still be the held one and the name in
+ *   it must still be the opened file, so a folder swapped in between is caught;
+ * - the bundle is read through its descriptor with a bounded read.
+ * Anything else (missing, a link, a FIFO or device, another folder, too large, not JSON) is no schema.
  */
-export function readBundle(dir: string, made?: { readonly dev: number; readonly ino: number }, cap: number = BUNDLE_CAP): unknown {
+export function readBundle(dir: string, made?: { readonly dev: number; readonly ino: number }, cap: number = BUNDLE_CAP, race?: ReadBundleRace): unknown {
+  const uid = process.getuid?.();
+  let dfd: number | undefined;
   let fd: number | undefined;
   try {
-    const d = lstatSync(dir);
-    if (!d.isDirectory() || (made !== undefined && (d.dev !== made.dev || d.ino !== made.ino))) return undefined;
-    fd = openSync(join(dir, SCHEMA_BUNDLE), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    dfd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    const d = fstatSync(dfd);
+    if (!d.isDirectory() || (d.mode & 0o777) !== 0o700 || (uid !== undefined && d.uid !== uid)) return undefined;
+    if (made !== undefined && (d.dev !== made.dev || d.ino !== made.ino)) return undefined;
+    race?.beforeOpen?.();
+    const name = join(dir, SCHEMA_BUNDLE);
+    fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const st = fstatSync(fd);
-    if (!st.isFile() || st.size > cap) return undefined;
+    if (!st.isFile() || st.nlink !== 1 || (uid !== undefined && st.uid !== uid) || st.size > cap) return undefined;
+    // The path again: still the held folder, and the name in it still the opened file.
+    const again = lstatSync(dir);
+    const there = lstatSync(name);
+    if (!again.isDirectory() || again.dev !== d.dev || again.ino !== d.ino || there.dev !== st.dev || there.ino !== st.ino) return undefined;
     // One byte past the cap tells a file that grew since its status.
     const buf = Buffer.alloc(Math.min(st.size, cap) + 1);
     let n = 0;
@@ -141,6 +162,7 @@ export function readBundle(dir: string, made?: { readonly dev: number; readonly 
     return undefined;
   } finally {
     if (fd !== undefined) closeSync(fd);
+    if (dfd !== undefined) closeSync(dfd);
   }
 }
 

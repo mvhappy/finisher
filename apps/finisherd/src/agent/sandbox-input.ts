@@ -45,6 +45,12 @@ export interface SpawnOptions {
    * A sandbox without a CLI home (the probe's, a built-in harness) refuses it.
    */
   readonly cliHome?: true;
+  /**
+   * Called as the last step before the process is started, after every await of the spawn (the
+   * cwd, the extra reads and their grants): a throw refuses the start (review of ec8451e37, #874:
+   * the CLI file is the one detection checked; `checkProbed`).
+   */
+  readonly beforeExec?: () => void;
 }
 
 export interface SessionSandbox {

@@ -1,11 +1,13 @@
-//! A path's own extended ACL on macOS (`acl_get_link_np`; review of f8ae69812 on #874): the CLI
-//! trust check (`apps/finisherd/src/sandbox/acl.ts`) must tell a path with no ACL from one whose
-//! ACL cannot be read, which `ls -le` does not (it prints nothing when the read fails). Each entry
-//! is returned as read: its tag (`ACL_EXTENDED_ALLOW` 1, `ACL_EXTENDED_DENY` 2, anything else as
-//! it is), its qualifier's UUID (`None` when it has none) and its permission bits (`acl_perm_t`).
-//! A link's own ACL is read, never its target's. `Ok(empty)` only for a path that is there with no
-//! extended ACL (`ENOENT` and the path's own status read); any other failure, a missing path, and
-//! more entries than macOS allows, is an error.
+//! A path's own extended ACL on macOS (reviews of f8ae69812 and ec8451e37 on #874): the CLI trust
+//! check (`apps/finisherd/src/sandbox/acl.ts`) must tell a path with no ACL from one whose ACL
+//! cannot be read, which `ls -le` does not (it prints nothing when the read fails), and must know
+//! the ACL is the one of the file it checked. So the path is opened once, without following a link
+//! and without needing read access (`O_EVTONLY|O_SYMLINK`: a link's own node), and that descriptor
+//! gives both its status (device and inode, which the caller compares with its own) and its ACL
+//! (`acl_get_fd_np`; `ENOENT` there can only mean none). Each entry is returned as read: its tag
+//! (`ACL_EXTENDED_ALLOW` 1, `ACL_EXTENDED_DENY` 2, anything else as it is), its qualifier's UUID
+//! (`None` when it has none) and its whole permission mask (`acl_get_permset_mask_np`, so a bit
+//! the caller does not know is seen). Any failure, and more entries than macOS allows, is an error.
 //!
 //! napi-free; `lib.rs` binds it.
 
@@ -16,29 +18,16 @@
 pub struct AclRecord {
     pub tag: u32,
     pub qualifier: Option<String>,
-    pub perms: u32,
+    pub perms: u64,
 }
 
-/// The permission bits read (`sys/acl.h`'s `acl_perm_t`, `KAUTH_VNODE_*`): read or list (1),
-/// write or add a file (2), execute or search (3), delete (4), append or add a folder (5), delete
-/// a child (6), read and write attributes (7, 8) and extended attributes (9, 10), read and write
-/// the ACL (11, 12), change the owner (13), synchronize (20).
-pub const PERM_BITS: [u32; 14] = [
-    1 << 1,
-    1 << 2,
-    1 << 3,
-    1 << 4,
-    1 << 5,
-    1 << 6,
-    1 << 7,
-    1 << 8,
-    1 << 9,
-    1 << 10,
-    1 << 11,
-    1 << 12,
-    1 << 13,
-    1 << 20,
-];
+/// A path's own node and its extended ACL, from one open descriptor (module docs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathAcl {
+    pub dev: u64,
+    pub ino: u64,
+    pub entries: Vec<AclRecord>,
+}
 
 /// More entries than any ACL holds (macOS's `ACL_MAX_ENTRIES` is 128).
 const MAX_ENTRIES: usize = 1024;
@@ -58,7 +47,7 @@ pub fn uuid_text(bytes: &[u8; 16]) -> String {
 
 #[cfg(target_os = "macos")]
 mod sys {
-    use std::ffi::{c_char, c_int, c_void};
+    use std::ffi::{c_int, c_void};
 
     pub type Acl = *mut c_void;
     pub type AclEntry = *mut c_void;
@@ -68,12 +57,12 @@ mod sys {
     pub const ACL_NEXT_ENTRY: c_int = -1;
 
     unsafe extern "C" {
-        pub fn acl_get_link_np(path: *const c_char, ty: u32) -> Acl;
+        pub fn acl_get_fd_np(fd: c_int, ty: u32) -> Acl;
         pub fn acl_get_entry(acl: Acl, entry_id: c_int, entry: *mut AclEntry) -> c_int;
         pub fn acl_get_tag_type(entry: AclEntry, tag: *mut u32) -> c_int;
         pub fn acl_get_qualifier(entry: AclEntry) -> *mut c_void;
         pub fn acl_get_permset(entry: AclEntry, permset: *mut AclPermset) -> c_int;
-        pub fn acl_get_perm_np(permset: AclPermset, perm: u32) -> c_int;
+        pub fn acl_get_permset_mask_np(entry: AclEntry, mask: *mut u64) -> c_int;
         pub fn acl_free(obj: *mut c_void) -> c_int;
     }
 
@@ -82,33 +71,57 @@ mod sys {
     impl Drop for Freed {
         fn drop(&mut self) {
             if !self.0.is_null() {
-                // SAFETY: a non-null object `acl_get_link_np` or `acl_get_qualifier` returned, freed once.
+                // SAFETY: a non-null object `acl_get_fd_np` or `acl_get_qualifier` returned, freed once.
                 unsafe { acl_free(self.0) };
             }
         }
     }
+
+    /// Closes a descriptor when dropped.
+    pub struct Fd(pub c_int);
+    impl Drop for Fd {
+        fn drop(&mut self) {
+            // SAFETY: a descriptor this module opened, closed once.
+            unsafe { libc::close(self.0) };
+        }
+    }
 }
 
-/// `path`'s own extended ACL (module docs).
+/// `path`'s own node and extended ACL (module docs).
 #[cfg(target_os = "macos")]
-pub fn path_acl(path: &str) -> std::io::Result<Vec<AclRecord>> {
+pub fn path_acl(path: &str) -> std::io::Result<PathAcl> {
     use std::io::{Error, ErrorKind};
     let c = std::ffi::CString::new(path)
         .map_err(|_| Error::new(ErrorKind::InvalidInput, "the path holds a NUL"))?;
-    // SAFETY: `c` is a NUL-terminated path; the ACL returned is freed by `_acl`.
-    let acl = unsafe { sys::acl_get_link_np(c.as_ptr(), sys::ACL_TYPE_EXTENDED) };
+    let flags = libc::O_EVTONLY | libc::O_SYMLINK | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: `c` is a NUL-terminated path; the descriptor is closed by `_fd`.
+    let fd = unsafe { libc::open(c.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(Error::last_os_error());
+    }
+    let _fd = sys::Fd(fd);
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `fd` is open and `st` has room for one `stat`.
+    if unsafe { libc::fstat(fd, st.as_mut_ptr()) } != 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: `fstat` succeeded, so `st` is written.
+    let st = unsafe { st.assume_init() };
+    let node = |entries| PathAcl {
+        dev: u64::try_from(st.st_dev).unwrap_or(u64::MAX),
+        ino: st.st_ino,
+        entries,
+    };
+    // SAFETY: `fd` is open; the ACL returned is freed by `_acl`.
+    let acl = unsafe { sys::acl_get_fd_np(fd, sys::ACL_TYPE_EXTENDED) };
     if acl.is_null() {
         let e = Error::last_os_error();
-        // `ENOENT` is both "no extended ACL" and "no such file": only a path still there has none.
-        if e.raw_os_error() != Some(libc::ENOENT) {
-            return Err(e);
-        }
-        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: `c` is a NUL-terminated path and `st` has room for one `stat`.
-        if unsafe { libc::lstat(c.as_ptr(), st.as_mut_ptr()) } != 0 {
-            return Err(Error::last_os_error());
-        }
-        return Ok(Vec::new());
+        // The node is there (its descriptor is open): `ENOENT` is "no extended ACL".
+        return if e.raw_os_error() == Some(libc::ENOENT) {
+            Ok(node(Vec::new()))
+        } else {
+            Err(e)
+        };
     }
     let _acl = sys::Freed(acl);
     let mut out = Vec::new();
@@ -123,6 +136,9 @@ pub fn path_acl(path: &str) -> std::io::Result<Vec<AclRecord>> {
                 break;
             }
             return Err(e);
+        }
+        if entry.is_null() {
+            return Err(Error::other("the ACL gave an entry that is not there"));
         }
         which = sys::ACL_NEXT_ENTRY;
         if out.len() >= MAX_ENTRIES {
@@ -146,17 +162,13 @@ pub fn path_acl(path: &str) -> std::io::Result<Vec<AclRecord>> {
         };
         let mut set: sys::AclPermset = std::ptr::null_mut();
         // SAFETY: as above.
-        if unsafe { sys::acl_get_permset(entry, &mut set) } != 0 {
-            return Err(Error::last_os_error());
+        if unsafe { sys::acl_get_permset(entry, &mut set) } != 0 || set.is_null() {
+            return Err(Error::other("the ACL entry's permissions cannot be read"));
         }
-        let mut perms = 0u32;
-        for bit in PERM_BITS {
-            // SAFETY: `set` is the live entry's permission set.
-            match unsafe { sys::acl_get_perm_np(set, bit) } {
-                1 => perms |= bit,
-                0 => {}
-                _ => return Err(Error::last_os_error()),
-            }
+        let mut perms = 0u64;
+        // SAFETY: as above; `perms` receives the entry's whole mask.
+        if unsafe { sys::acl_get_permset_mask_np(entry, &mut perms) } != 0 {
+            return Err(Error::last_os_error());
         }
         out.push(AclRecord {
             tag,
@@ -164,12 +176,12 @@ pub fn path_acl(path: &str) -> std::io::Result<Vec<AclRecord>> {
             perms,
         });
     }
-    Ok(out)
+    Ok(node(out))
 }
 
 /// macOS only.
 #[cfg(not(target_os = "macos"))]
-pub fn path_acl(_path: &str) -> std::io::Result<Vec<AclRecord>> {
+pub fn path_acl(_path: &str) -> std::io::Result<PathAcl> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "a path's ACL is read here on macOS only",

@@ -475,6 +475,8 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               if (closed.v) throw finError("SESSION_INTERRUPTED", "the session's sandbox is closed", { sessionId: b.id });
               // Any process of the session not in the container (per spawn, #189 review).
               const run = !launched && restricted ? [launcher, "--restricted", "--", ...argv] : argv;
+              // Nothing is awaited from here to the exec.
+              opts.beforeExec?.();
               const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, run, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });

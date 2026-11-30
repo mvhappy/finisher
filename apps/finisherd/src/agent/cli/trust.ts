@@ -5,7 +5,7 @@
 // folder passed through, every link followed and the file reached are each checked, so every hop
 // of a link chain is, not only the canonical path. Each must be:
 // - **owned** by root, the server's user or (macOS) a member of the admin group;
-// - **not writable by other**, but for a folder with the sticky bit (`/tmp`: only an entry's owner
+// - **not writable by other**, but for a folder with the sticky bit (the system temp folder: only an entry's owner
 //   can rename or remove it);
 // - **not writable by its group**, unless the group is trusted: the user's own private group (its
 //   gid is the user's primary one, its member list names no one else and no other account has it
@@ -59,7 +59,7 @@ export interface TrustFs {
 /** A candidate checked: the file it resolves to, and that file's identity then. */
 export interface Checked {
   readonly real: string;
-  readonly identity?: { readonly dev: number; readonly ino: number; readonly size: number; readonly mtimeMs: number };
+  readonly identity?: { readonly dev: number; readonly ino: number; readonly size: number; readonly mtimeMs: number; readonly ctimeMs: number };
 }
 
 const STICKY = 0o1000;
@@ -154,7 +154,10 @@ export function checkedTarget(p: string, fs: TrustFs): Checked | { readonly prob
     last = st;
   }
   if (last.isDirectory()) return { problem: `${p} cannot be resolved` };
-  const id = last.dev !== undefined && last.ino !== undefined && last.size !== undefined && last.mtimeMs !== undefined ? { dev: last.dev, ino: last.ino, size: last.size, mtimeMs: last.mtimeMs } : undefined;
+  const id =
+    last.dev !== undefined && last.ino !== undefined && last.size !== undefined && last.mtimeMs !== undefined && last.ctimeMs !== undefined
+      ? { dev: last.dev, ino: last.ino, size: last.size, mtimeMs: last.mtimeMs, ctimeMs: last.ctimeMs }
+      : undefined;
   return { real: cur, ...(id === undefined ? {} : { identity: id }) };
 }
 

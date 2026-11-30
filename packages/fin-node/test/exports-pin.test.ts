@@ -336,6 +336,7 @@ export type TypeOnlyExports = [
   finNode.ModelStoreOptions,
   finNode.PatchesPage,
   finNode.PathAclEntry,
+  finNode.PathAclRead,
   finNode.PipeEvent,
   finNode.PipeOptions,
   finNode.PrepareMediaOptions,

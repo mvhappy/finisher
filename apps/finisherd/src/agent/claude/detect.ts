@@ -41,7 +41,7 @@ import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, instanceResiduals, resi
 import { findGitBash, type GitBash, gitBashMissing } from "./git-bash.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { type ClaudeSearch, claudeSearch, defaultIsFile, invalidateClaudeSearch, locateClaude, notInstalled } from "./locate.ts";
-import { type CliIdentity, cliIdentity } from "../cli/locate.ts";
+import { type CliIdentity, cliIdentity, identityKey } from "../cli/locate.ts";
 
 export { type ClaudeSearch, type ResolveInput, resolveClaudePath } from "./locate.ts";
 
@@ -340,7 +340,7 @@ export function detectClaude(deps: ClaudeDetectDeps): Effect.Effect<ClaudeDetect
     // The file the search checked, and its identity then (review of e1c555581): never resolved afresh.
     const { path, real, identity } = yield* Effect.tryPromise({ try: () => locateClaude(locateInput(deps, settings, platform)), catch: (e) => e as FinError });
     // Unreadable here (a fake path): run it every time.
-    const key = identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
+    const key = identityKey(real, identity);
     const home = yield* Effect.tryPromise({ try: () => cliHomeKey(HARNESS, deps.sandbox.serverData, platform, deps.sandbox.parent ?? process.env), catch: (e) => toFinError(e) });
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);

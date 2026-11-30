@@ -125,3 +125,27 @@ test("the classifier self-check: a neutral variant carrying an approval payload 
   const blind = neutralVariantFindings(bundle, () => ({ added: ["x"], sensitive: [], incompatible: [] }));
   assert.ok(blind.some((x) => x.startsWith("CODEX_PROTOCOL_SENSITIVE") && x.includes("item/commandExecution/requestApproval")), blind.join("\n"));
 });
+
+test("the self-check resolves composed payloads: allOf, oneOf, anyOf and nested refs (review of ec8451e37)", () => {
+  const ref = (n) => ({ $ref: `#/definitions/${n}` });
+  const request = (method, params) => ({ title: `${method}Request`, type: "object", properties: { method: { enum: [method], type: "string" }, params } });
+  const bundle = {
+    definitions: {
+      ServerRequest: {
+        oneOf: [
+          request("item/viaAllOf", { allOf: [ref("CommandExecutionRequestApprovalParams")] }),
+          request("item/viaOneOf", { oneOf: [{ type: "null" }, ref("CommandExecutionRequestApprovalParams")] }),
+          request("item/nested", { anyOf: [{ type: "object", properties: { x: { allOf: [ref("SandboxMode")] } } }] }),
+          request("item/plain", ref("Plain")),
+        ],
+      },
+      CommandExecutionRequestApprovalParams: { type: "object", properties: { command: { type: "string" } } },
+      SandboxMode: { enum: ["read-only"], type: "string" },
+      Plain: { type: "object", properties: { x: { type: "string" } } },
+    },
+  };
+  assert.deepEqual(neutralVariantFindings(bundle), []);
+  const blind = neutralVariantFindings(bundle, () => ({ added: ["x"], sensitive: [], incompatible: [] }));
+  for (const m of ["item/viaAllOf", "item/viaOneOf", "item/nested"]) assert.ok(blind.some((x) => x.includes(`carrying ${m}'s params`)), `${m}: ${blind.join("\n")}`);
+  assert.ok(!blind.some((x) => x.includes("item/plain")), blind.join("\n"));
+});

@@ -23,7 +23,7 @@
 //   link followed and the file reached owned by the server's user, root or (macOS) an admin,
 //   writable by no other user, by its group only when the group is trusted (the user's own private
 //   group, a umask of 002 with user private groups; on macOS gid 80 while the server's user is an
-//   admin), with no extended ACL entry letting anyone else write, and a sticky folder (`/tmp`)
+//   admin), with no extended ACL entry letting anyone else write, and a sticky folder (the system temp folder)
 //   exempt from the mode rules. A rejected candidate is skipped with its reason and the search goes
 //   on; a setting is checked too (its file can be swapped all the same), and refused. Not on
 //   Windows (ACLs, not modes).
@@ -166,25 +166,34 @@ export function defaultCheck(platform: NodeJS.Platform, db: AccountDb = accountD
   return (p) => checkedTarget(p, fs);
 }
 
-/** A file's identity: what a launch compares with what detection probed. */
+/**
+ * A file's identity: what a launch compares with what detection probed. `ctimeMs` catches a change
+ * in place whose `mtime` was put back (review of ec8451e37).
+ */
 export interface CliIdentity {
   readonly dev: number;
   readonly ino: number;
   readonly size: number;
   readonly mtimeMs: number;
+  readonly ctimeMs: number;
 }
 
 /** `real`'s identity, or `undefined` when it cannot be read (a fake path in a test). */
 export function cliIdentity(real: string, stat: (p: string) => CliIdentity = statSync): CliIdentity | undefined {
   try {
     const st = stat(real);
-    return { dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs };
+    return { dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs };
   } catch {
     return undefined;
   }
 }
 
-export const sameIdentity = (a: CliIdentity, b: CliIdentity | undefined): boolean => b !== undefined && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
+export const sameIdentity = (a: CliIdentity, b: CliIdentity | undefined): boolean =>
+  b !== undefined && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+
+/** What detection keeps of the file `real` with `identity` (`undefined`: unreadable, nothing is kept). */
+export const identityKey = (real: string, identity: CliIdentity | undefined): string | undefined =>
+  identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.size}\0${identity.mtimeMs}\0${identity.ctimeMs}`;
 
 /**
  * Before a launch (reviews of 014e68664 and e1c555581), and again just before the spawn: the file

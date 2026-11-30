@@ -380,24 +380,37 @@ pub struct PathAclEntry {
     pub tag: u32,
     /// The principal's UUID (upper case), `null` when the entry names none.
     pub qualifier: Option<String>,
-    /// `acl_perm_t` bits.
-    pub perms: u32,
+    /// The whole `acl_get_permset_mask_np` mask (a JS number: exact to 2^53).
+    pub perms: f64,
 }
 
-/// A path's own extended ACL (`acl_get_link_np`, a link's own; review of f8ae69812 on #874):
-/// empty only for a path with none; an error when it cannot be read. macOS only: an error
-/// elsewhere.
+/// A path's own node (device, inode) and its extended ACL, from one open descriptor.
+#[napi(object)]
+pub struct PathAclRead {
+    pub dev: f64,
+    pub ino: f64,
+    pub entries: Vec<PathAclEntry>,
+}
+
+/// A path's own node and extended ACL (`path_acl`: opened once, a link's own node, then `fstat`
+/// and `acl_get_fd_np` on that descriptor; reviews of f8ae69812 and ec8451e37 on #874): no
+/// entries only for a node with none; an error when it cannot be opened or its ACL read. macOS
+/// only: an error elsewhere.
 #[napi]
-pub fn path_acl(path: String) -> Result<Vec<PathAclEntry>> {
+pub fn path_acl(path: String) -> Result<PathAclRead> {
     path_acl::path_acl(&path)
-        .map(|v| {
-            v.into_iter()
-                .map(|r| PathAclEntry {
-                    tag: r.tag,
-                    qualifier: r.qualifier,
-                    perms: r.perms,
+        .map(|r| PathAclRead {
+            dev: r.dev as f64,
+            ino: r.ino as f64,
+            entries: r
+                .entries
+                .into_iter()
+                .map(|e| PathAclEntry {
+                    tag: e.tag,
+                    qualifier: e.qualifier,
+                    perms: e.perms as f64,
                 })
-                .collect()
+                .collect(),
         })
         .map_err(|e| {
             Error::new(

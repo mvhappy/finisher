@@ -5,11 +5,11 @@
 // write, append, delete or chown refuses the path. Every folder up to `/`, every link hop and the
 // file reached are checked. Everything runs through injected stat, ACL and group seams.
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { PathAclEntry } from "@finisher/fin-node";
+import { pathAcl, type PathAclEntry, type PathAclRead } from "@finisher/fin-node";
 import { ADMIN_GID, type AclEntry, checkedTarget, hostTrust, macAclEntries, macPrincipal, parseGetfacl, type TrustFs, type TrustStat } from "../src/agent/cli/trust.ts";
 
 type Entry = [uid: number, gid: number, mode: number, kind: "d" | "f" | "l", target?: string];
@@ -38,48 +38,48 @@ function fsOf(entries: Record<string, Entry>, o: { acls?: Record<string, AclEntr
   };
 }
 
-// Homebrew's layout on Apple silicon: `/opt/homebrew/bin` is `user:admin 775`, links into the Cellar.
+// Homebrew's layout on Apple silicon: `/x/brew/bin` is `user:admin 775`, links into the Cellar.
 const BREW: Record<string, Entry> = {
   "/": [0, 0, 0o755, "d"],
-  "/opt": [0, 0, 0o755, "d"],
-  "/opt/homebrew": [UID, ADMIN_GID, 0o755, "d"],
-  "/opt/homebrew/bin": [UID, ADMIN_GID, 0o775, "d"],
-  "/opt/homebrew/bin/codex": [UID, ADMIN_GID, 0o755, "l", "../Cellar/codex/1.0/bin/codex"],
-  "/opt/homebrew/Cellar": [UID, ADMIN_GID, 0o775, "d"],
-  "/opt/homebrew/Cellar/codex": [UID, ADMIN_GID, 0o755, "d"],
-  "/opt/homebrew/Cellar/codex/1.0": [UID, ADMIN_GID, 0o755, "d"],
-  "/opt/homebrew/Cellar/codex/1.0/bin": [UID, ADMIN_GID, 0o755, "d"],
-  "/opt/homebrew/Cellar/codex/1.0/bin/codex": [UID, ADMIN_GID, 0o755, "f"],
+  "/x": [0, 0, 0o755, "d"],
+  "/x/brew": [UID, ADMIN_GID, 0o755, "d"],
+  "/x/brew/bin": [UID, ADMIN_GID, 0o775, "d"],
+  "/x/brew/bin/codex": [UID, ADMIN_GID, 0o755, "l", "../Cellar/codex/1.0/bin/codex"],
+  "/x/brew/Cellar": [UID, ADMIN_GID, 0o775, "d"],
+  "/x/brew/Cellar/codex": [UID, ADMIN_GID, 0o755, "d"],
+  "/x/brew/Cellar/codex/1.0": [UID, ADMIN_GID, 0o755, "d"],
+  "/x/brew/Cellar/codex/1.0/bin": [UID, ADMIN_GID, 0o755, "d"],
+  "/x/brew/Cellar/codex/1.0/bin/codex": [UID, ADMIN_GID, 0o755, "f"],
 };
-const REAL = "/opt/homebrew/Cellar/codex/1.0/bin/codex";
+const REAL = "/x/brew/Cellar/codex/1.0/bin/codex";
 
 describe("the macOS admin exception (gid 80, by number)", () => {
   test("gid_80_group_write_is_trusted_when_the_server_user_is_an_admin", () => {
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW))).toMatchObject({ real: REAL });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW))).toMatchObject({ real: REAL });
     // Not a member: the same tree is refused at its first group-writable folder.
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { admins: [OTHER_ADMIN] }))).toEqual({ problem: "/opt/homebrew/bin is writable by its group" });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW, { admins: [OTHER_ADMIN] }))).toEqual({ problem: "/x/brew/bin is writable by its group" });
     // No admin seam (Linux): gid 80 is an ordinary group.
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { adminSeam: false }))).toEqual({ problem: "/opt/homebrew/bin is writable by its group" });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW, { adminSeam: false }))).toEqual({ problem: "/x/brew/bin is writable by its group" });
   });
 
   test("a_group_named_admin_with_another_gid_is_not_the_admin_group", () => {
     // A directory service may name another group `admin`: only the number counts.
     const renamed = Object.fromEntries(Object.entries(BREW).map(([p, e]) => [p, e[1] === ADMIN_GID ? ([e[0], 1080, e[2], e[3], e[4]] as Entry) : e]));
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(renamed))).toEqual({ problem: "/opt/homebrew/bin is writable by its group" });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(renamed))).toEqual({ problem: "/x/brew/bin is writable by its group" });
   });
 
   test("an_owner_is_root_the_server_user_or_an_admin, never another user", () => {
     const by = (uid: number) => ({ ...BREW, [REAL]: [uid, ADMIN_GID, 0o755, "f"] as Entry });
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(by(0)))).toMatchObject({ real: REAL });
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(by(OTHER_ADMIN), { admins: [UID, OTHER_ADMIN] }))).toMatchObject({ real: REAL });
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(by(STRANGER), { admins: [UID, OTHER_ADMIN] }))).toEqual({ problem: `${REAL} is owned by another user (uid ${STRANGER})` });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(by(0)))).toMatchObject({ real: REAL });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(by(OTHER_ADMIN), { admins: [UID, OTHER_ADMIN] }))).toMatchObject({ real: REAL });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(by(STRANGER), { admins: [UID, OTHER_ADMIN] }))).toEqual({ problem: `${REAL} is owned by another user (uid ${STRANGER})` });
     // Without the admin seam another admin is just another user (folders not group-writable here).
-    const closed = { ...by(OTHER_ADMIN), "/opt/homebrew/bin": [UID, ADMIN_GID, 0o755, "d"] as Entry, "/opt/homebrew/Cellar": [UID, ADMIN_GID, 0o755, "d"] as Entry };
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(closed, { adminSeam: false }))).toEqual({ problem: `${REAL} is owned by another user (uid ${OTHER_ADMIN})` });
+    const closed = { ...by(OTHER_ADMIN), "/x/brew/bin": [UID, ADMIN_GID, 0o755, "d"] as Entry, "/x/brew/Cellar": [UID, ADMIN_GID, 0o755, "d"] as Entry };
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(closed, { adminSeam: false }))).toEqual({ problem: `${REAL} is owned by another user (uid ${OTHER_ADMIN})` });
   });
 
   test("other_write_is_never_trusted_even_for_an_admin_folder", () => {
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf({ ...BREW, "/opt/homebrew/bin": [UID, ADMIN_GID, 0o777, "d"] }))).toEqual({ problem: "/opt/homebrew/bin is writable by other users" });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf({ ...BREW, "/x/brew/bin": [UID, ADMIN_GID, 0o777, "d"] }))).toEqual({ problem: "/x/brew/bin is writable by other users" });
   });
 });
 
@@ -88,35 +88,35 @@ describe("extended ACLs", () => {
 
   test("an_acl_write_grant_to_anyone_outside_root_the_user_and_admin_is_refused", () => {
     for (const perms of [["write"], ["append"], ["delete"], ["chown"], ["add_file"], ["delete_child"], ["add_subdirectory"], ["writesecurity"]]) {
-      const r = checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { acls: { "/opt/homebrew/bin": [grant("group", 20, perms)] } }));
-      expect(r, perms[0]).toMatchObject({ problem: expect.stringMatching(/^\/opt\/homebrew\/bin has an access control entry that lets group 20 /) });
+      const r = checkedTarget("/x/brew/bin/codex", fsOf(BREW, { acls: { "/x/brew/bin": [grant("group", 20, perms)] } }));
+      expect(r, perms[0]).toMatchObject({ problem: expect.stringMatching(/^\/x\/brew\/bin has an access control entry that lets group 20 /) });
     }
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { acls: { [REAL]: [grant("user", STRANGER, ["write"])] } }))).toMatchObject({ problem: expect.stringMatching(/lets user 503/) });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW, { acls: { [REAL]: [grant("user", STRANGER, ["write"])] } }))).toMatchObject({ problem: expect.stringMatching(/lets user 503/) });
     // An entry naming no known account (another user's UUID) is someone else.
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { acls: { [REAL]: [grant("unknown", undefined, ["write"])] } }))).toMatchObject({ problem: expect.stringMatching(/has an access control entry/) });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW, { acls: { [REAL]: [grant("unknown", undefined, ["write"])] } }))).toMatchObject({ problem: expect.stringMatching(/has an access control entry/) });
   });
 
   test("acl_entries_that_grant_no_write, deny, or name root, the user or admin are fine", () => {
     const fine = [grant("group", 20, ["read", "execute"]), grant("group", 12, ["delete"], false), grant("user", 0, ["write"]), grant("user", UID, ["write", "chown"]), grant("group", ADMIN_GID, ["add_file", "delete_child"])];
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { acls: { "/opt/homebrew/bin": fine } }))).toMatchObject({ real: REAL });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW, { acls: { "/x/brew/bin": fine } }))).toMatchObject({ real: REAL });
     // The admin group is trusted only while the server's user is an admin.
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf({ ...BREW, "/opt/homebrew/bin": [UID, ADMIN_GID, 0o755, "d"] }, { admins: [], acls: { "/opt/homebrew/bin": [grant("group", ADMIN_GID, ["add_file"])] } }))).toMatchObject({ problem: expect.stringMatching(/lets group 80/) });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf({ ...BREW, "/x/brew/bin": [UID, ADMIN_GID, 0o755, "d"] }, { admins: [], acls: { "/x/brew/bin": [grant("group", ADMIN_GID, ["add_file"])] } }))).toMatchObject({ problem: expect.stringMatching(/lets group 80/) });
   });
 
   test("an_unreadable_acl_is_refused", () => {
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { acls: { "/opt": undefined } }))).toEqual({ problem: "/opt: its access control list cannot be read" });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW, { acls: { "/x": undefined } }))).toEqual({ problem: "/x: its access control list cannot be read" });
   });
 
   test("the_parent_chain: every folder up to /, each link hop and the target are checked", () => {
     const fs = fsOf(BREW);
-    expect(checkedTarget("/opt/homebrew/bin/codex", fs)).toMatchObject({ real: REAL });
-    expect(fs.aclAsked).toEqual(["/", "/opt", "/opt/homebrew", "/opt/homebrew/bin", "/opt/homebrew/bin/codex", "/opt/homebrew/Cellar", "/opt/homebrew/Cellar/codex", "/opt/homebrew/Cellar/codex/1.0", "/opt/homebrew/Cellar/codex/1.0/bin", REAL]);
+    expect(checkedTarget("/x/brew/bin/codex", fs)).toMatchObject({ real: REAL });
+    expect(fs.aclAsked).toEqual(["/", "/x", "/x/brew", "/x/brew/bin", "/x/brew/bin/codex", "/x/brew/Cellar", "/x/brew/Cellar/codex", "/x/brew/Cellar/codex/1.0", "/x/brew/Cellar/codex/1.0/bin", REAL]);
     // A grant on any of them refuses: `/` itself, the link hop, a folder only the target's path passes.
-    for (const p of ["/", "/opt/homebrew/bin/codex", "/opt/homebrew/Cellar/codex", REAL]) {
-      expect(checkedTarget("/opt/homebrew/bin/codex", fsOf(BREW, { acls: { [p]: [grant("group", 20, ["write"])] } })), p).toMatchObject({ problem: expect.stringContaining(`${p} has an access control entry`) });
+    for (const p of ["/", "/x/brew/bin/codex", "/x/brew/Cellar/codex", REAL]) {
+      expect(checkedTarget("/x/brew/bin/codex", fsOf(BREW, { acls: { [p]: [grant("group", 20, ["write"])] } })), p).toMatchObject({ problem: expect.stringContaining(`${p} has an access control entry`) });
     }
     // A writable folder holding a middle hop: refused as before.
-    expect(checkedTarget("/opt/homebrew/bin/codex", fsOf({ ...BREW, "/opt/homebrew/Cellar": [STRANGER, 20, 0o755, "d"] }, { admins: [UID] }))).toEqual({ problem: `/opt/homebrew/Cellar is owned by another user (uid ${STRANGER})` });
+    expect(checkedTarget("/x/brew/bin/codex", fsOf({ ...BREW, "/x/brew/Cellar": [STRANGER, 20, 0o755, "d"] }, { admins: [UID] }))).toEqual({ problem: `/x/brew/Cellar is owned by another user (uid ${STRANGER})` });
   });
 });
 
@@ -150,8 +150,8 @@ describe("ACL readers", () => {
     ]);
     expect(macAclEntries([], place)).toEqual([]);
     // The real gid 80 group by a UUID other than the compatibility one: trusted as admin.
-    const fs = fsOf(BREW, { acls: { "/opt/homebrew/bin": macAclEntries([rec("AAAAAAAA-0000-0000-0000-000000000050", W)], place)! } });
-    expect(checkedTarget("/opt/homebrew/bin/codex", fs)).toMatchObject({ real: REAL });
+    const fs = fsOf(BREW, { acls: { "/x/brew/bin": macAclEntries([rec("AAAAAAAA-0000-0000-0000-000000000050", W)], place)! } });
+    expect(checkedTarget("/x/brew/bin/codex", fs)).toMatchObject({ real: REAL });
     // A lookup that answers nothing usable is someone else.
     for (const answer of [undefined, "", "There was an unknown error.", "gid: x", "uid: 1 2"]) expect(macPrincipal("CCCCCCCC-0000-0000-0000-000000000000", ME, UID, () => answer), String(answer)).toBeUndefined();
   });
@@ -162,11 +162,15 @@ describe("ACL readers", () => {
       ["no qualifier", rec(null, W)],
       ["not a UUID", rec("admin", W)],
       ["unknown bit", rec("ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050", 1 << 30)],
+      // Past 32 bits (the whole mask, review of ec8451e37): JS's bitwise operators would drop it.
+      ["unknown high bit", rec("ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050", 2 ** 40 + W)],
+      ["not a mask", rec("ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000050", -1)],
     ] as const) {
       expect(macAclEntries([rec("FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000", W), r], place), name).toBeUndefined();
-      const h = hostTrust("darwin", UID, () => undefined, () => [r]);
+      // fsOf's `/`: device 1, inode 1.
+      const h = hostTrust("darwin", UID, () => undefined, () => ({ dev: 1, ino: 1, entries: [r] }));
       const fs: TrustFs = { ...fsOf(BREW), acl: (p, st) => h.acl!(p, st) };
-      expect(checkedTarget("/opt/homebrew/bin/codex", fs), name).toEqual({ problem: "/: its access control list cannot be read" });
+      expect(checkedTarget("/x/brew/bin/codex", fs), name).toEqual({ problem: "/: its access control list cannot be read" });
     }
   });
 
@@ -196,12 +200,12 @@ describe("ACL readers", () => {
   });
 
   test("Linux: a named group's write follows the private-group rule", () => {
-    const linux: Record<string, Entry> = { "/": [0, 0, 0o755, "d"], "/home": [0, 0, 0o755, "d"], "/home/u": [1000, 1000, 0o755, "d"], "/home/u/codex": [1000, 1000, 0o755, "f"] };
-    const fs = (privateGroup: (g: number) => boolean, acl: AclEntry[]): TrustFs => ({ ...fsOf(linux, { adminSeam: false, acls: { "/home/u": acl } }), uid: 1000, privateGroup });
+    const linux: Record<string, Entry> = { "/": [0, 0, 0o755, "d"], "/x": [0, 0, 0o755, "d"], "/x/u": [1000, 1000, 0o755, "d"], "/x/u/codex": [1000, 1000, 0o755, "f"] };
+    const fs = (privateGroup: (g: number) => boolean, acl: AclEntry[]): TrustFs => ({ ...fsOf(linux, { adminSeam: false, acls: { "/x/u": acl } }), uid: 1000, privateGroup });
     const named = parseGetfacl("group:1000:rwx\n", 1000)!;
-    expect(checkedTarget("/home/u/codex", fs((g) => g === 1000, named))).toMatchObject({ real: "/home/u/codex" });
-    expect(checkedTarget("/home/u/codex", fs(() => false, named))).toMatchObject({ problem: expect.stringMatching(/lets group 1000/) });
-    expect(checkedTarget("/home/u/codex", fs(() => true, parseGetfacl("user:1001:-w-\n", 1000)!))).toMatchObject({ problem: expect.stringMatching(/lets user 1001/) });
+    expect(checkedTarget("/x/u/codex", fs((g) => g === 1000, named))).toMatchObject({ real: "/x/u/codex" });
+    expect(checkedTarget("/x/u/codex", fs(() => false, named))).toMatchObject({ problem: expect.stringMatching(/lets group 1000/) });
+    expect(checkedTarget("/x/u/codex", fs(() => true, parseGetfacl("user:1001:-w-\n", 1000)!))).toMatchObject({ problem: expect.stringMatching(/lets user 1001/) });
   });
 });
 
@@ -217,7 +221,8 @@ describe("the host seams (hostTrust)", () => {
       return undefined;
     };
     const reads: string[] = [];
-    const read = (p: string): PathAclEntry[] => {
+    const read = (p: string): PathAclRead => ({ dev: 1, ino: p === "/x" ? 7 : p.length, entries: entriesOf(p) });
+    const entriesOf = (p: string): PathAclEntry[] => {
       reads.push(p);
       if (p === "/unreadable") throw new Error("the ACL of /unreadable cannot be read: Permission denied");
       return [{ tag: 1, qualifier: "4143C2DD-54A3-428A-AEBD-D59CD5BD63EE", perms: 1 << 2 }, { tag: 1, qualifier: "DDDDDDDD-0000-0000-0000-000000000050", perms: 1 << 2 }];
@@ -239,6 +244,9 @@ describe("the host seams (hostTrust)", () => {
     expect(reads.filter((p) => p === "/unreadable").length).toBe(2);
     const fs: TrustFs = { ...fsOf({ "/": [0, 0, 0o755, "d"], "/unreadable": [0, 0, 0o755, "f"] }), acl: (p, s) => h.acl!(p, s) };
     expect(checkedTarget("/unreadable", fs)).toEqual({ problem: "/unreadable: its access control list cannot be read" });
+    // The ACL of another node than the one stat'ed (the path swapped in between): unread, refused.
+    expect(h.acl!("/x", st({ ino: 70 }))).toBeUndefined();
+    expect(hostTrust("darwin", UID, run, () => ({ dev: 2, ino: 7, entries: [] })).acl!("/y", st())).toBeUndefined();
   });
 
   test.skipIf(process.platform !== "darwin")("macOS, for real: no ACL is empty, a real grant is read and placed, a missing path is unreadable", () => {
@@ -250,8 +258,20 @@ describe("the host seams (hostTrust)", () => {
       const stOf = (p: string) => lstatSync(p);
       expect(h.acl!(f, stOf(f))).toEqual([]);
       execFileSync("chmod", ["+a", "group:staff allow write,append", f]);
-      expect(h.acl!(f, stOf(f))).toMatchObject([{ kind: "group", id: 20, allow: true, perms: expect.arrayContaining(["write", "append"]) }]);
+      expect(h.acl!(f, stOf(f))).toMatchObject([{ kind: "group", id: 20, allow: true, perms: ["write", "append"] }]);
+      // The whole mask, exactly the bits granted; the node's own device and inode.
+      const read = pathAcl(f);
+      expect(read).toMatchObject({ dev: stOf(f).dev, ino: stOf(f).ino, entries: [{ tag: 1, perms: (1 << 2) | (1 << 5) }] });
+      // A missing path, and a path that is another node than the one stat'ed: unread.
+      expect(() => pathAcl(join(dir, "missing"))).toThrow();
       expect(h.acl!(join(dir, "missing"), { ...stOf(f), ino: 1 })).toBeUndefined();
+      const g = join(dir, "g");
+      writeFileSync(g, "");
+      expect(h.acl!(g, { ...stOf(g), ino: stOf(f).ino })).toBeUndefined();
+      // A link's own node, not its target's.
+      const l = join(dir, "l");
+      symlinkSync(f, l);
+      expect(pathAcl(l)).toMatchObject({ ino: lstatSync(l).ino, entries: [] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

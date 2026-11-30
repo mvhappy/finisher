@@ -45,7 +45,7 @@ import { openHostSandbox, type SandboxedChild, type SessionSandbox, type Session
 import { type CodexSettings, codexSettings } from "../settings.ts";
 import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
-import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, invalidateCliSearch, type Located } from "../cli/locate.ts";
+import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, identityKey, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
 import { CODEX_SPEC, codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
@@ -295,10 +295,6 @@ export function invalidateCodexDetection(): void {
   flights.clear();
 }
 
-/** What detection keeps of the file `real` with `identity` (`undefined`: unreadable, nothing is kept). */
-const identityKey = (real: string, identity: CliIdentity | undefined): string | undefined =>
-  identity === undefined ? undefined : `${real}\0${identity.dev}\0${identity.ino}\0${identity.mtimeMs}\0${identity.size}`;
-
 /** Whether detection keeps anything (version, schema, account) of the file `real` with `identity` (tests). */
 export function codexDetectionKept(real: string, identity: CliIdentity | undefined): boolean {
   const key = identityKey(real, identity);
@@ -311,24 +307,27 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
   const key = identityKey(real, identity);
   // Per home too (review of e1c555581): another home is another account.
   const accountKeyOf = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
-  // The file the search checked (review of f8ae69812): still the same just before each spawn and
-  // before anything is kept, else everything of it is forgotten and detection refuses `binaryChanged`.
-  const unchanged = Effect.try({
-    try: () => void checkProbed(CODEX_SPEC, real, identity),
-    catch: (e) => {
+  // The file the search checked (reviews of f8ae69812, ec8451e37): still the same as each spawn's
+  // last step before the exec, after the schema is read and before anything is kept; else
+  // everything of it is forgotten and detection refuses `binaryChanged`.
+  const checkNow = (): void => {
+    try {
+      checkProbed(CODEX_SPEC, real, identity);
+    } catch (e) {
       if (key !== undefined) {
         versions.delete(key);
         forgetSchema(key);
       }
       if (accountKeyOf !== undefined) accounts.delete(accountKeyOf);
-      return e as FinError;
-    },
-  });
+      throw e;
+    }
+  };
+  const unchanged = Effect.try({ try: checkNow, catch: (e) => e as FinError });
   // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
   // Its install is read, as for a session (`install.ts`).
   const extraRead = codexInstallRead(real, deps.platform ?? deps.sandbox.platform ?? process.platform);
   const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) =>
-    Effect.flatMap(unchanged, () => box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, ...(cliHome ? { cliHome: true as const } : {}) }));
+    box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, beforeExec: checkNow, ...(cliHome ? { cliHome: true as const } : {}) });
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
