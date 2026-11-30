@@ -9,7 +9,7 @@
 // - `control.db`'s `registries` rows and fin-registry's folders are reconciled at start (a
 //   crash between the two writes leaves one without the other).
 import { Registry } from "@finisher/fin-node";
-import type { FinError, InstalledRow, PluginInfoResult, PluginSearchRequest, RefreshResult, RegistryAddRequest, RegistryEntry, RegistryListResult, RegistryRefreshResult } from "@finisher/contracts";
+import type { FinError, InstalledRow, PendingFound, PluginInfoResult, PluginSearchRequest, RefreshResult, RegistryAddRequest, RegistryEntry, RegistryListResult, RegistryRefreshResult } from "@finisher/contracts";
 import type { Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus } from "@finisher/core-types";
 import { Context, Effect, Layer } from "effect";
 import { type Audit, AuditTag } from "../control/audit.ts";
@@ -27,6 +27,7 @@ import type { PluginHostHooks } from "./host/processes.ts";
 import { ReviewStore } from "../reviews/store.ts";
 import { type PluginSuggestions, pluginSuggestions } from "../reviews/suggestions.ts";
 import { whatItIs } from "./provenance.ts";
+import { pendingOfRow, pendingUpdates } from "./pending-updates.ts";
 
 export { actorOf, PluginTables } from "./tables.ts";
 
@@ -52,7 +53,8 @@ export interface PluginsShape {
   /**
    * One registry (its failure fails the call) or every added one (failures are results). A
    * refresh that succeeds applies the registry's `disable` advisories; a person's also updates
-   * content packs with automatic updates on (`updates`: what they did, for the audit log).
+   * content packs with automatic updates on (`updates`: what they did, for the audit log) and
+   * reports the updates that wait because they ask for more (`applied.pending`, #877).
    */
   readonly refresh: (id: string | undefined, by: Asker) => Effect.Effect<RegistryRefreshResult & { readonly updates: ReadonlyArray<Installed> }, FinError>;
   /** Plans, approvals and the lifecycle (Task 9b). */
@@ -170,13 +172,26 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
 
   const bundled: Bundled = makeBundled({ native, tables, lifecycle, audit: options.audit ?? NO_AUDIT, root: options.bundledRoot ?? defaultBundledRoot() });
 
+  const pending = pendingUpdates(tables);
+  /**
+   * `row` with the update that waits for a person (#877), while its record still holds against
+   * the registry's index (`infos`, read here when not given) and the installed row.
+   */
+  const withPending = (row: InstalledRow, infos?: ReadonlyArray<PluginInfo>): Effect.Effect<InstalledRow> =>
+    Effect.gen(function* () {
+      if (!pending.has(row.id)) return row;
+      const listed = infos ?? (yield* Effect.orElseSucceed(attemptJson<PluginInfo[]>(() => native.info(row.id)), () => [] as PluginInfo[]));
+      const found = pending.current(row.id, listed);
+      return found === undefined ? row : { ...row, pendingUpdate: pendingOfRow(found) };
+    });
+
   /** One registry's refresh and what it changed in the installed plugins. */
   const refreshApplying = (id: string, by: Asker) =>
     Effect.gen(function* () {
       const result = yield* refreshOne(id, by);
-      if (result.kind === "failed") return { result, revoked: [], updates: [] };
+      if (result.kind === "failed") return { result, revoked: [], updates: [], pending: [] };
       const applied = yield* lifecycle.afterRefresh(id, by);
-      return { result, revoked: applied.revoked, updates: applied.updated };
+      return { result, revoked: applied.revoked, updates: applied.updated, pending: applied.pending };
     });
 
   return {
@@ -207,14 +222,17 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         const results: RefreshResult[] = [];
         const revoked: Array<RegistryRefreshResult["applied"]["revocations"][number]> = [];
         const updates: Installed[] = [];
+        const pending: PendingFound[] = [];
         for (const rid of ids) {
           const one = yield* refreshApplying(rid, by);
           if (id !== undefined && one.result.kind === "failed") return yield* Effect.fail(failed(one.result)!);
           results.push(one.result);
           revoked.push(...one.revoked);
           updates.push(...one.updates);
+          pending.push(...one.pending);
         }
-        return { byHuman: by.present, results, applied: { revocations: revoked, updates: updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version })) }, updates };
+        const applied = { revocations: revoked, updates: updates.map((u) => ({ id: u.plugin.id, from: u.plan.from ?? "", to: u.plugin.version })), pending: pending.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)) };
+        return { byHuman: by.present, results, applied, updates };
       }),
     problems: () => [...problems, ...content.problems()],
     content,
@@ -243,10 +261,12 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         const stale = new Map((yield* list()).registries.flatMap((r) => (r.staleDays === undefined ? [] : [[r.id, r.staleDays] as const])));
         // A code plugin says whether its processes are confined (7C's `plugin` profile enforced).
         const confined = options.host?.confined() ?? false;
-        return tables.installed().map((p) => {
+        const rows: InstalledRow[] = [];
+        for (const p of tables.installed()) {
           const days = p.registryId === undefined ? undefined : stale.get(p.registryId);
-          return withLoops(tables, { ...p, ...(days === undefined ? {} : { registryStaleDays: days }), ...(p.kind === "code" ? { confined } : {}) });
-        });
+          rows.push(yield* withPending({ ...withLoops(tables, p), ...(days === undefined ? {} : { registryStaleDays: days }), ...(p.kind === "code" ? { confined } : {}) }));
+        }
+        return rows;
       }),
     search: (q) => attemptJson<Listing[]>(() => native.search(JSON.stringify(q))),
     info: (id) =>
@@ -256,7 +276,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         if (registries.length === 0 && installed === undefined) {
           return yield* Effect.fail(finError("PLUGIN_NOT_FOUND", `no registry lists ${id} and it is not installed`, { id }, "Check the plugin's id, or add the registry that offers it."));
         }
-        return { id, ...(installed === undefined ? {} : { installed: withLoops(tables, installed) }), registries };
+        return { id, ...(installed === undefined ? {} : { installed: yield* withPending(withLoops(tables, installed), registries) }), registries };
       }),
   };
 }

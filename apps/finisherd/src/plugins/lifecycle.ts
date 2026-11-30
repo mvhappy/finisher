@@ -1,7 +1,7 @@
 // The plugin lifecycle (8A Task 9b, spec §5.3; Decisions 19–23, 26): approve and install a
 // plan, update, enable, disable, remove, suggest, and what a refresh changes in the installed
-// plugins (signed `disable` advisories for anyone's refresh, automatic content updates for a
-// person's only).
+// plugins (signed `disable` advisories for anyone's refresh; automatic content updates and the
+// pending updates that ask for more for a person's only, `refresh-updates.ts`).
 //
 // Every change to the installed plugins runs under one lock, so `control.db`'s plugin rows
 // cannot change between an approval's re-check and its write (review M2). An approval:
@@ -19,12 +19,14 @@
 // The Rust commit runs on fin-node's worker thread; holding a SQLite transaction open across
 // it would sweep unrelated writers on the connection into it, so the lock stands in for the
 // transaction's isolation between steps 2 and 4.
-import { type FinError, type InstalledRow, type PluginInstallRequest, type PluginPlanRequest, type RefreshApplied, samePrincipal } from "@finisher/contracts";
+import { type FinError, type InstalledRow, type PendingFound, type PluginInstallRequest, type PluginPlanRequest, type RefreshApplied, samePrincipal } from "@finisher/contracts";
 import type { InstallPlan, InstalledPlugin } from "@finisher/core-types";
 import { Effect, Semaphore } from "effect";
 import { ulid } from "../control/ulid.ts";
 import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
-import { agentsBase, autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
+import { agentsBase, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
+import { pendingUpdates } from "./pending-updates.ts";
+import { refreshUpdates } from "./refresh-updates.ts";
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
@@ -111,6 +113,7 @@ export function projectEnableRefusal(row: InstalledRow, project: ProjectEnable, 
 export function makeLifecycle(deps: LifecycleDeps) {
   const { native, tables, clock } = deps;
   const names = commandNamesOf(tables.store);
+  const pending = pendingUpdates(tables);
   const lock = Semaphore.makeUnsafe(1);
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
@@ -265,6 +268,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
             tables.setGrants(placed.id, placed.version, grants, actorOf(by), now);
             names.record(placed.id, commands, placed.version);
             tables.deletePlan(row.id);
+            // Whatever was pending for it is installed or replaced now.
+            pending.clear(placed.id);
           }),
         catch: toFinError,
       }).pipe(Effect.tapError(() => Effect.ignore(attempt(() => native.removePlugin(placed.id, placed.version, false)))));
@@ -286,30 +291,20 @@ export function makeLifecycle(deps: LifecycleDeps) {
       };
     });
 
-  /** A person's refresh: content packs with automatic updates on take a newer version that widens nothing. */
-  const autoUpdate = (id: string, by: Asker): Effect.Effect<Installed[], never> =>
-    Effect.gen(function* () {
-      const out: Installed[] = [];
-      if (!by.present) return out;
-      // Only what was verified under the root `id` has now updates by itself (review M1).
-      const rows = tables
-        .installed()
-        .filter((p) => p.registryId === id && installedBy.byRegistry(p) && p.kind === "content" && p.autoUpdate && p.state !== "revoked")
-        .filter((p) => tables.installedRootMatches(p.id));
-      for (const p of rows) {
-        const staged = yield* Effect.option(stagedHere(stagePlan(deps, { id: p.id, update: true, registry: id }, by, id, true)));
-        if (staged._tag === "None") continue;
-        const plan = staged.value;
-        if (!autoUpdatable(plan)) {
-          tables.deletePlan(plan.planId);
-          yield* Effect.ignore(attempt(() => native.discardPlan(plan.planId)));
-          continue;
-        }
-        const done = yield* Effect.option(commit({ planId: plan.planId, digest: plan.digest }, by));
-        if (done._tag === "Some") out.push(done.value);
-      }
-      return out;
-    });
+  /** A person's refresh: automatic content updates, and the updates that wait because they ask for more. */
+  const autoUpdate = (id: string, by: Asker) =>
+    refreshUpdates(
+      {
+        native,
+        tables,
+        clock,
+        pending,
+        stage: (pluginId, registry, asker) => stagedHere(stagePlan(deps, { id: pluginId, update: true, registry }, asker, registry, true)),
+        commit: (p, asker) => commit({ planId: p.planId, digest: p.digest }, asker),
+      },
+      id,
+      by,
+    );
 
   const changeState = (id: string, enable: boolean, project?: ProjectEnable): Effect.Effect<InstalledRow, FinError> =>
     Effect.gen(function* () {
@@ -376,7 +371,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
       // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
       // Its per-project crash loops go with it (8J Task 1); an update keeps them.
-      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id))), catch: toFinError });
+      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id), pending.clear(id))), catch: toFinError });
       return row;
     });
 
@@ -490,11 +485,11 @@ export function makeLifecycle(deps: LifecycleDeps) {
     enable: (id: string, project?: ProjectEnable) => locked(changeState(id, true, project)),
     disable: (id: string) => locked(changeState(id, false)),
     setAgents: (id: string, unasked: boolean) => locked(setAgents(id, unasked)),
-    /** After a successful refresh of `id`: revocations for anyone, automatic updates for a person. */
-    afterRefresh: (id: string, by: Asker): Effect.Effect<{ revoked: Revoked[]; updated: Installed[] }, FinError> =>
+    /** After a successful refresh of `id`: revocations for anyone; automatic and pending updates for a person. */
+    afterRefresh: (id: string, by: Asker): Effect.Effect<{ revoked: Revoked[]; updated: Installed[]; pending: PendingFound[] }, FinError> =>
       locked(Effect.gen(function* () {
         const revoked = yield* revoke(id);
-        return { revoked, updated: yield* autoUpdate(id, by) };
+        return { revoked, ...(yield* autoUpdate(id, by)) };
       })),
     suggest: (req: { readonly id: string; readonly reason: string; readonly projectId: string }, by: Asker): Effect.Effect<{ suggestionId: string }, FinError> =>
       Effect.try({

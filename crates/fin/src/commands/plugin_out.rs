@@ -196,6 +196,9 @@ pub struct InstalledRow {
     pub agents_unasked: Option<bool>,
     /// `plugin.list`, `plugin.info`: its loops in one project or library (8J Task 1).
     pub problems: Option<Vec<CrashLoopProblem>>,
+    /// An update that waits for a person because it asks for more (#877).
+    #[serde(default)]
+    pub pending_update: Option<PendingUpdate>,
 }
 
 /// Where an installed plugin came from (`PluginSourceSchema`).
@@ -243,6 +246,9 @@ pub struct BundledPlugin {
     pub ok: bool,
     #[serde(default)]
     pub code: Option<String>,
+    /// This start's app update replaced it with a version that asks for more (#877).
+    #[serde(default)]
+    pub asks_more: Option<BundledAsksMore>,
 }
 
 /// An installed plugin whose contributions are not in use, and why.
@@ -549,32 +555,6 @@ pub struct RefreshWarning {
     pub details: BTreeMap<String, Value>,
 }
 
-/// What the refreshes changed in the installed plugins (`RefreshApplied`).
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RefreshApplied {
-    /// Versions a signed `disable` advisory revoked (#571: `revoked` is a yes/no elsewhere).
-    pub revocations: Vec<Revoked>,
-    /// Content packs updated automatically (a person's refresh only).
-    pub updates: Vec<Updated>,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Revoked {
-    pub id: String,
-    pub version: String,
-    pub advisory: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Updated {
-    pub id: String,
-    pub from: String,
-    pub to: String,
-}
-
 /// `fin registry forget`, a person's only (`registry.forget`'s answer).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -585,6 +565,10 @@ pub struct ForgetOutput {
 #[path = "plugin_out_loops.rs"]
 mod loops;
 pub use loops::CrashLoopProblem;
+
+#[path = "plugin_out_updates.rs"]
+mod updates;
+pub use updates::{BundledAsksMore, PendingFound, PendingUpdate, RefreshApplied, Revoked, Updated};
 
 #[cfg(test)]
 #[path = "plugin_out_tests.rs"]

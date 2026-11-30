@@ -265,6 +265,34 @@ describe("bundled and developer plugins", () => {
     expect(column(PROBE)).toBe(0);
   });
 
+  test("bundled_widening_installs_with_one_time_notice", async () => {
+    // Owner decision 2026-11-30, option (a) (Gitea #877): the app update counts as the
+    // person's acceptance, so it installs; the person gets a notice with the permission diff once,
+    // and agents ask again (8J Decision 4).
+    const root = bundledRoot();
+    const s = f.service({ bundledRoot: root });
+    standIn(s, [codeTree(root, "probe-net", "1.0.0", [NET])]);
+    await run(s.plugins.syncBundled());
+    expect(column(PROBE)).toBe(1);
+    expect(s.plugins.bundled().plugins.find((p) => p.id === PROBE)).not.toHaveProperty("asksMore");
+    const wider = net(...NET.origins, ORIGIN_B);
+    standIn(s, [codeTree(root, "probe-net", "1.1.0", [wider, secrets(["api-key"])])]);
+    await run(s.plugins.syncBundled());
+    expect([s.tables.installedOne(PROBE)?.version, column(PROBE)]).toEqual(["1.1.0", 0]);
+    const asksMore = { from: "1.0.0", added: [secrets(["api-key"])], widened: [{ from: NET, to: wider }], riskUp: expect.any(Boolean) };
+    const listed = (await run(s.h["plugin.list"]())).bundled?.plugins.find((p) => p.id === PROBE);
+    expect(listed).toEqual({ id: PROBE, version: "1.1.0", ok: true, asksMore });
+    // The audit log keeps the diff itself, not only its count.
+    expect(s.rows().filter((r) => r.kind === "plugin.grant").at(-1)?.details).toMatchObject({ pluginId: PROBE, version: "1.1.0", permissionsAdded: 2, added: [secrets(["api-key"])], widened: [{ from: NET, to: wider }], auto: true });
+    // Once: the next start finds it installed and says nothing more.
+    await run(s.plugins.syncBundled());
+    expect(s.plugins.bundled().plugins.find((p) => p.id === PROBE)).not.toHaveProperty("asksMore");
+    // An app update that asks for nothing more carries no notice either.
+    standIn(s, [codeTree(root, "probe-net", "1.2.0", [wider])]);
+    await run(s.plugins.syncBundled());
+    expect(s.plugins.bundled().plugins.find((p) => p.id === PROBE)).toEqual({ id: PROBE, version: "1.2.0", ok: true });
+  });
+
   test("dev_net_plugin_asked", async () => {
     const s = f.service();
     const manifest = (id: string, permissions: object[]) =>

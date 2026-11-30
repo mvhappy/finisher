@@ -3,8 +3,11 @@
 // and tree hashes (`fin-node`'s `build.rs`). At start each tree is re-hashed:
 //   - it matches and nothing is installed: installed, enabled (content packs), no approval;
 //   - it matches a newer version than the installed one (the app was updated): replaced in
-//     place by the same lock, plan and rows as an approval; a widening is applied (the app
-//     update was the approval) and audited with its permission count;
+//     place by the same lock, plan and rows as an approval. A version that asks for more is
+//     installed too, the app update counting as the person's acceptance (owner decision
+//     2026-11-30, option (a), Gitea #877; `appUpdateAsksMore`): the person gets a
+//     one-time notice with the permission diff, and "agents may call this plugin unasked" resets
+//     to ask (8J Decision 4);
 //   - it matches what is installed: nothing changes (a revoked one is restored);
 //   - it does not match (a changed, added, missing or unreadable file): never installed; an
 //     installed one is revoked and disabled with `PLUGIN_BUNDLED_MISMATCH` in the status.
@@ -23,11 +26,12 @@
 // detect corruption and partial updates, not someone who rewrites both the resources and the
 // binary (Decision 25). The status says so: `integrity: "hashesOnly"`.
 import { fileURLToPath } from "node:url";
-import type { FinError } from "@finisher/contracts";
+import type { BundledAsksMore, FinError } from "@finisher/contracts";
 import type { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { attemptJson } from "../errors.ts";
+import { asksMore, asksMoreOf } from "./pending-updates.ts";
 import type { Installed, Lifecycle } from "./lifecycle.ts";
 import { installedBy, verifiedBy } from "./provenance.ts";
 import { actorOf } from "./tables.ts";
@@ -49,6 +53,8 @@ export interface BundledItem {
   readonly ok: boolean;
   /** `PLUGIN_BUNDLED_MISMATCH` when the resources do not match the app. */
   readonly code?: string;
+  /** This start replaced it with a version that asks for more (`appUpdateAsksMore`): the notice. */
+  readonly asksMore?: BundledAsksMore;
 }
 
 export interface BundledStatus {
@@ -96,16 +102,24 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable" | "plugin.agents", details: Record<string, unknown>, code?: string) =>
     audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", ...(code === undefined ? {} : { code }), details: code === undefined ? details : { ...details, code } });
 
-  /** The audit rows of an install or update: the permission count is the diff. */
+  /** The audit rows of an install or update: the permission count, and the diff it counts. */
   const audited = (done: Installed): void => {
     const p = done.plan;
     const added = p.diff.added.length + p.diff.widened.length;
     const base = { pluginId: p.plugin.id, version: p.plugin.version };
     record(done.action === "install" ? "plugin.install" : "plugin.update", { ...base, permissionsAdded: added, risk: p.risk, auto: true });
-    if (added > 0) record("plugin.grant", { ...base, permissionsAdded: added, auto: true });
+    if (added > 0) record("plugin.grant", { ...base, permissionsAdded: added, added: p.diff.added, widened: p.diff.widened, auto: true });
     // The preset of a first install, or the reset of a widening replacement (8J Task 2).
     if (done.agents !== undefined) record("plugin.agents", { ...base, ...done.agents, auto: true });
   };
+
+  /**
+   * A bundled replacement that asks for more (owner decision 2026-11-30, option (a), Gitea #877):
+   * the app update is the acceptance, so it was installed, and this is the person's notice, once
+   * (the status of this start; the audit row keeps the diff). This is the one place that decides it.
+   */
+  const appUpdateAsksMore = (done: Installed): BundledAsksMore | undefined =>
+    done.action === "install" || !asksMore(done.plan) ? undefined : { from: done.plan.from ?? "", ...asksMoreOf(done.plan) };
 
   const one = (v: Verified, folders: ReadonlySet<string>): Effect.Effect<BundledItem, FinError> =>
     Effect.gen(function* () {
@@ -125,8 +139,12 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
         return item;
       }
       const done = yield* lifecycle.installBundled(root, v);
-      if (done !== undefined) audited(done);
-      return item;
+      if (done === undefined) return item;
+      audited(done);
+      const notice = appUpdateAsksMore(done);
+      if (notice === undefined) return item;
+      yield* Effect.logWarning(`finisherd: the app update replaced bundled plugin ${v.id} ${notice.from} with ${v.version}, which asks for more permissions (finisherd plugin ls shows them); agents ask again before calling it`);
+      return { ...item, asksMore: notice };
     });
 
   /** Checks and installs every bundled plugin; one failing does not stop the others. */
