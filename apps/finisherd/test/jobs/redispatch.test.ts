@@ -10,7 +10,7 @@ import type { Hello, HostMsg, TestCrashParams } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { FakeHost } from "../support/fake-host.ts";
-import { closeTestEngines, run, testEngine, until } from "../support/jobs.ts";
+import { closeTestEngines, run, type TestEngine, testEngine, until } from "../support/jobs.ts";
 
 afterEach(closeTestEngines);
 
@@ -98,6 +98,13 @@ describe("a run dispatched again in the same turn (CTRL-J1)", () => {
 });
 
 describe("a stop during the post-failure resourceHealthy hook (CTRL-J2)", () => {
+  /**
+   * The stop asked of `id`'s run, read from the engine's run control (the engine's own record,
+   * so the hook is released only once the stop has reached the run, however slow the machine).
+   */
+  const stopOf = (t: TestEngine, id: string): { requested?: string; pauseRequested?: boolean } | undefined =>
+    (t.engine as unknown as { runs: ReadonlyMap<string, { requested?: string; pauseRequested?: boolean }> }).runs.get(id);
+
   /** An engine whose `test.crash` `resourceHealthy` waits for `release`; `asked` resolves once it runs. */
   async function gated() {
     let release!: () => void;
@@ -119,7 +126,7 @@ describe("a stop during the post-failure resourceHealthy hook (CTRL-J2)", () => 
   test("cancel_during_resource_healthy_is_not_dropped", async () => {
     const { t, runs, id, release } = await gated();
     const cancelled = run(t.engine.cancel(id));
-    await new Promise((r) => setTimeout(r, 50));
+    await until(() => stopOf(t, id)?.requested === "cancel");
     release();
     expect(await cancelled).toMatchObject({ state: "cancelled", error: { code: "JOB_CANCELLED" } });
     expect(runs()).toHaveLength(1); // never re-queued
@@ -128,7 +135,7 @@ describe("a stop during the post-failure resourceHealthy hook (CTRL-J2)", () => 
   test("pause_during_resource_healthy_pauses_the_requeued_job", async () => {
     const { t, runs, id, release } = await gated();
     const paused = run(t.engine.pause({ job: id }));
-    await new Promise((r) => setTimeout(r, 50));
+    await until(() => stopOf(t, id)?.pauseRequested === true);
     release();
     await paused;
     expect(t.jobs.row(id)?.state).toBe("paused");
