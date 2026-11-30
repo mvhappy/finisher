@@ -14,11 +14,13 @@ import type {} from "../harness.ts";
 import { flashBeepProject, record } from "../budgets.ts";
 import { isFlashFrame, rationalSeconds } from "../flash-beep.ts";
 import { clockMapping } from "../glass.ts";
-import { analyseRunDir, buildTool, check, type Check, checkClock, type PageRecord, runFolder, startCapture } from "../glass-run.ts";
+import { analyseRunDir, buildTool, check, type Check, checkClock, framesSkipped, type PageRecord, runFolder, startCapture } from "../glass-run.ts";
 import { expect, test } from "../fixtures.ts";
 
 const GLASS = process.env.FIN_GLASS === "1";
 const RUNS = Number(process.env.FIN_GLASS_RUNS ?? "20");
+/** The flash/beep timeline's frame rate: 60 shows whether a playing draw ever costs the next rAF its frame. */
+const FPS = process.env.FIN_GLASS_FPS ?? "30";
 const AUDIO = process.env.FIN_GLASS_AUDIO ?? "display";
 const VIDEO = process.env.FIN_GLASS_VIDEO ?? "display";
 /** The player's canvas (CSS px, at the page's top-left) and the marker beside it. */
@@ -44,7 +46,7 @@ test.describe("A/V on the glass", () => {
     mkdirSync(out, { recursive: true });
     console.log(`glass run: raw data in ${out}`);
 
-    const p = await flashBeepProject(harness);
+    const p = await flashBeepProject(harness, { fps: FPS });
     const page = opened.page;
     const title = `fin-glass-${process.pid}-${Date.now()}`;
     await page.exposeFunction("__finTicket", () => harness.ticket());
@@ -151,6 +153,8 @@ test.describe("A/V on the glass", () => {
           // Each beep's heard time, so the capture's sound is set against the page's (`glassSoundVsHeardMs`).
           beeps: r.beeps.map((b) => ({ frame: b.frame, perfMs: b.perfMs })),
           frames: r.report.frames,
+          // The playing frames never drawn fresh between the first and the last (drops).
+          skipped: framesSkipped(r.frames.filter((f) => f.stale !== true && f.due !== undefined).map((f) => f.frame)),
           // The draws around each flash (the frame before, its frames, the frame after) and every
           // stale one (whose `frame` is the stand-in kept up): a slip on the glass is set against these.
           flashDraws: r.frames.filter((f) => f.stale === true || isFlashFrame(p.tl, f.frame) || isFlashFrame(p.tl, f.frame - 1) || isFlashFrame(p.tl, f.frame + 1)).map((f) => ({ frame: f.frame, shown: f.shown ?? null, stale: f.stale === true, late: f.late === true, atMs: f.at, dueMs: f.due ?? null, rafMs: f.raf ?? null, holdUntilMs: f.holdUntil ?? null })),
@@ -174,7 +178,7 @@ test.describe("A/V on the glass", () => {
         marks: marks ?? [],
         canvasRegion: "canvas",
         markerRegion: "marker",
-        timeline: { firstMs: ev[0]!.seconds * 1000, periodMs: (ev[1]!.seconds - ev[0]!.seconds) * 1000, eventFrames: ev.map((e) => e.frame) },
+        timeline: { firstMs: ev[0]!.seconds * 1000, periodMs: (ev[1]!.seconds - ev[0]!.seconds) * 1000, eventFrames: ev.map((e) => e.frame), fps: p.tl.fps },
       };
       writeFileSync(join(out, "page.json"), JSON.stringify(rec, null, 2));
     }

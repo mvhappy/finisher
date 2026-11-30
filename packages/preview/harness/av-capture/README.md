@@ -92,7 +92,9 @@ The detectors are the same on every host:
    of the 12 s timeline from 0, a second apart, and the analysis.
 
 Options after `--`: `--shell electron` (or `electron-open-codecs`; the window is shown in front
-with `FIN_HARNESS_SHOW=1`), `--runs N`, `--video window` and `--audio window` (the other
+with `FIN_HARNESS_SHOW=1`), `--runs N`, `--fps 60` (the flash/beep timeline at 60 fps instead of
+30: every rAF then needs a new frame, so `glassFramesSkippedFraction` shows whether a playing
+draw, the canvas hold included, ever costs the next rAF its frame), `--video window` and `--audio window` (the other
 filters, above). 20 runs take about 5 minutes after the server is up; the whole command takes 6–8
 minutes with the builds done. The capture stops by itself (exit 3) if the session locks or the
 display sleeps, holds a display-sleep assertion while it runs, and records a warning for every
@@ -149,10 +151,12 @@ What the rows are (`../glass.ts`, `../glass-run.ts`):
     −12.7 ms if the capture times the system mixer's tap (§30.7's inference); near 0 if it times
     the device's output, and then a −12.7 ms left in the uncompensated median is the player's own
     audio clock.
-  - `glassCanvasEarlyShare`: the share of first flash draws whose light − rAF is more than half
-    a refresh below the median, i.e. on the probe's refresh instead of the one after (each draw's
-    `rafMs` in `flashDraws`; due less the run's `displayDelayMs` in older records). The canvas's
-    lag is a race on macOS (spec 6 §30.7): with the player's hold it should be about 0.
+  - `glassCanvasEarlyShare`: the share of first flash draws whose light is more than half a
+    refresh before the predicted composite (`glassLightVsCompositeMs`' per-event value), i.e. on
+    the probe's refresh instead of the one after. Against the prediction, not the run's median,
+    so most draws early still reads as early. The canvas's lag is a race on macOS (spec 6
+    §30.7): with the player's hold it should be 0. `flashDraws` keeps each draw's `rafMs` and
+    `holdUntilMs` too.
 - A run that stops early (the tool exits, the session locks) still writes `page.json` and, when
   the analysis can run, `result.json`, so the folder can be analysed again; the loop stops at the
   next run once the tool has ended.

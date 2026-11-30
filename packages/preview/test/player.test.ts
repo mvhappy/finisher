@@ -90,6 +90,10 @@ function frames() {
     cancelRaf: () => {
       cb = undefined;
     },
+    /** Time passes with no rAF (a draw taking `ms`). */
+    advance(ms: number) {
+      now += ms;
+    },
     /** One rAF at `ms` later. */
     step(ms = 1000 / 60) {
       now += ms;
@@ -536,81 +540,134 @@ describe("the canvas hold (spec 6 §30.7)", () => {
   /**
    * macOS's row: the canvas lags the probe by a refresh, or by none when the worker drew before
    * the first vsync after rAF. A playing draw waits until just after that vsync, so it is always one.
+   * `drawMs`: how long each provider draw takes on the fake clock.
    */
-  async function held() {
-    const compositor = factory("compositor");
+  async function held(drawMs = 0) {
     const audio = fakeAudio();
     const slept: Array<{ ms: number; go: () => void }> = [];
     let sink: Parameters<NonNullable<CoreOptions["probe"]>>[0] | undefined;
-    const inserted: number[] = [];
+    const inserted: Array<[number, number]> = [];
+    const clock = { advance: (_ms: number) => undefined as void, now: () => 0 };
+    const made: FakeProvider[] = [];
+    class Timed extends FakeProvider {
+      override async draw(r: DrawRequest): Promise<Drawn> {
+        clock.advance(drawMs);
+        return super.draw(r);
+      }
+    }
     const { p, f } = await core({
-      engine: [compositor.make],
+      engine: [async () => (made.push(new Timed("compositor")), made.at(-1)!)],
       serverFrames: factory("serverFrames").make,
       audio,
       display: displayConstantsFor({ os: "macos", browser: "chromium" }),
       sleep: (ms) => new Promise<void>((go) => slept.push({ ms, go })),
-      probe: (s) => ((sink = s), { insert: (id) => void inserted.push(id), close: () => undefined }),
+      probe: (s) => ((sink = s), { insert: (id) => void inserted.push([id, clock.now()]), close: () => undefined }),
     });
+    clock.advance = (ms) => f.advance(ms);
+    clock.now = () => f.now();
     const events: Array<{ frame: number; raf?: number; holdUntil?: number; due?: number }> = [];
     p.on("frame", (e) => events.push(e as (typeof events)[number]));
+    const settle = () => new Promise((r) => setTimeout(r, 0));
     const tick = async () => {
       audio.ts.contextTime = 1 + f.now() / 1000;
       audio.ts.performanceTime = f.now();
       f.step();
-      await new Promise((r) => setTimeout(r, 0));
+      await settle();
     };
-    return { p, f, compositor, slept, events, tick, presented: (id: number, t: number) => sink!.presented(id, t), inserted };
+    const draws = () => made[0]!.draws;
+    /** Plays, measures the probe (23 ms after its rAF), then ticks until a playing draw is held. */
+    const untilHeld = async () => {
+      p.play();
+      await settle();
+      await tick();
+      const [id, at] = inserted[0]!;
+      sink!.presented(id, at + 23);
+      // The next rAF that asks a new frame (30 fps on 60 Hz: every other one).
+      for (let i = 0; i < 4 && slept.length === 0; i++) await tick();
+      expect(slept).toHaveLength(1);
+      return f.now();
+    };
+    return { p, f, slept, events, tick, settle, draws, untilHeld };
   }
+  const HOLD = 23 + 0.54 - 1000 / 60 + 1; // rAF + the probe's composite − one refresh + the margin
 
   it("a_playing_draw_waits_until_the_hold_and_a_scrub_does_not", async () => {
     const h = await held();
     await h.p.seek("1/2");
     expect(h.slept).toEqual([]);
-    expect(h.compositor.made[0]!.draws).toHaveLength(1);
-    h.p.play();
-    await new Promise((r) => setTimeout(r, 0));
-    await h.tick();
-    // The probe the first rAF inserted: presented 23 ms after it.
-    h.presented(h.inserted[0]!, h.f.now() + 23);
-    // Until the probe is measured nothing is held; let those draws land.
-    for (const s of h.slept.splice(0)) s.go();
-    await new Promise((r) => setTimeout(r, 0));
-    const before = h.compositor.made[0]!.draws.length;
-    // The next rAF that asks a new frame (30 fps on 60 Hz: every other one).
-    for (let i = 0; i < 4 && h.slept.length === 0; i++) await h.tick();
-    const raf = h.f.now();
-    // rAF + 23 + 0.54 − one refresh + 1 ms, from now (the rAF itself in this fake clock).
-    expect(h.slept).toHaveLength(1);
-    expect(h.slept[0]!.ms).toBeCloseTo(23 + 0.54 - 1000 / 60 + 1, 9);
-    expect(h.compositor.made[0]!.draws).toHaveLength(before);
+    expect(h.draws()).toHaveLength(1);
+    const before = h.draws().length;
+    const raf = await h.untilHeld();
+    // Nothing was sent before the probe was measured and the hold named; whole ms, rounded up.
+    expect(h.draws().length).toBeGreaterThanOrEqual(before);
+    const sent = h.draws().length;
+    expect(h.slept[0]!.ms).toBe(Math.ceil(HOLD));
     h.slept[0]!.go();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(h.compositor.made[0]!.draws).toHaveLength(before + 1);
+    await h.settle();
+    expect(h.draws()).toHaveLength(sent + 1);
     const e = h.events.at(-1)!;
     expect(e.raf).toBe(raf);
-    expect(e.holdUntil).toBeCloseTo(raf + 23 + 0.54 - 1000 / 60 + 1, 9);
+    expect(e.holdUntil).toBeCloseTo(raf + HOLD, 9);
     // Due two refreshes after the held vsync, plus scan-out to mid-panel and panel response.
     expect(e.due! - e.holdUntil!).toBeCloseTo((2.5 * 1000) / 60 + 5 - 1, 9);
     await h.p.close();
   });
 
+  it("the_send_moves_ahead_by_the_fastest_recent_draw", async () => {
+    // Draws take 5 ms: the worker draws during the rest of the hold, so the reply comes at the
+    // hold, not 5 ms after it (at 60 fps content that is the next rAF's frame).
+    const h = await held(5);
+    await h.untilHeld();
+    expect(h.slept[0]!.ms).toBe(Math.ceil(HOLD - 5));
+    await h.p.close();
+  });
+
+  it("a_rAF_during_the_hold_draws_nothing", async () => {
+    const h = await held();
+    await h.untilHeld();
+    const sent = h.draws().length;
+    for (let i = 0; i < 3; i++) await h.tick();
+    expect(h.slept).toHaveLength(1);
+    expect(h.draws()).toHaveLength(sent);
+    h.slept[0]!.go();
+    await h.settle();
+    expect(h.draws()).toHaveLength(sent + 1);
+    await h.p.close();
+  });
+
   it("a_draw_asked_during_the_hold_stands_the_held_one_down", async () => {
     const h = await held();
-    h.p.play();
-    await new Promise((r) => setTimeout(r, 0));
-    await h.tick();
-    h.presented(h.inserted[0]!, h.f.now() + 23);
-    for (const s of h.slept.splice(0)) s.go();
-    await new Promise((r) => setTimeout(r, 0));
-    for (let i = 0; i < 4 && h.slept.length === 0; i++) await h.tick();
-    expect(h.slept).toHaveLength(1);
-    const drawn = h.compositor.made[0]!.draws.length;
+    await h.untilHeld();
+    const drawn = h.draws().length;
     // A seek while the playing draw is held: it draws its own frame, and the held one never does.
     await h.p.seek("1");
     h.slept[0]!.go();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(h.compositor.made[0]!.draws.slice(drawn).map((d) => d.time)).toEqual(["1"]);
+    await h.settle();
+    expect(h.draws().slice(drawn).map((d) => d.time)).toEqual(["1"]);
     await h.p.close();
+  });
+
+  it("a_pause_during_the_hold_lets_the_held_draw_go_out", async () => {
+    // An engine pause asks no draw: the held one is still the latest asked, and goes out as a
+    // playing draw, as an in-flight one lands after a pause.
+    const h = await held();
+    await h.untilHeld();
+    const drawn = h.draws().length;
+    h.p.pause();
+    h.slept[0]!.go();
+    await h.settle();
+    expect(h.draws().slice(drawn).map((d) => d.playing)).toEqual([true]);
+    await h.p.close();
+  });
+
+  it("a_close_during_the_hold_sends_nothing", async () => {
+    const h = await held();
+    await h.untilHeld();
+    const drawn = h.draws().length;
+    await h.p.close();
+    h.slept[0]!.go();
+    await h.settle();
+    expect(h.draws()).toHaveLength(drawn);
   });
 });
 

@@ -329,6 +329,50 @@ describe("Scheduler", () => {
     expect(unprobed.holdUntilMs).toBeUndefined();
   });
 
+  it("the_hold_is_skipped_when_the_probe_puts_it_outside_the_first_refresh", () => {
+    // Under load or on the first probes the median can be far off: a hold a refresh or more after
+    // rAF (or before it) is not the first vsync after rAF, and would cost the next rAF its frame.
+    const R = 1000 / 60;
+    const at = (presentedAfterMs: number, canvasLagRefreshes = 1) => {
+      const { clock, src } = fakeAudio({ startMs: 1000 });
+      const s = new Scheduler({ fps: "30", audio: src, display: { ...BARE, offsetMs: -0.54, canvasLagRefreshes }, displayIntervalMs: R });
+      s.presented(s.tick(990).probe!, 990 + presentedAfterMs);
+      s.play(0, 1000);
+      clock.now = 1010;
+      const t = s.tick(1010);
+      expect(t.state).toBe("playing");
+      return t.holdUntilMs === undefined ? undefined : t.holdUntilMs - 1010;
+    };
+    expect(at(23)).toBeCloseTo(23 + 0.54 - R + HOLD_MARGIN_MS, 9);
+    // 60 ms: the hold would land 44.9 ms after rAF, past the next one.
+    expect(at(60)).toBeUndefined();
+    expect(at(R - 0.54 - HOLD_MARGIN_MS - 0.1)).toBeUndefined(); // before rAF
+    expect(at(R - 0.54 + R - HOLD_MARGIN_MS - 0.01)).toBeLessThan(R);
+    // Only a lag of one refresh is measured (macOS); the hold is defined for it alone.
+    expect(at(23, 2)).toBeUndefined();
+  });
+
+  it("no_hold_on_a_waiting_or_stalled_tick", () => {
+    const display: DisplayConstant = { ...BARE, offsetMs: -0.54, canvasLagRefreshes: 1 };
+    const { clock, src } = fakeAudio({ startMs: 1000 });
+    const s = new Scheduler({ fps: "30", audio: src, display, displayIntervalMs: 1000 / 60 });
+    s.presented(s.tick(990).probe!, 990 + 23);
+    // Waiting: playing, the audio not started yet.
+    s.play(5, 1000);
+    clock.now = 1010;
+    const waiting = s.tick(1010);
+    expect(waiting.state).toBe("waiting");
+    expect(waiting.holdUntilMs).toBeUndefined();
+    s.play(0, 1000);
+    clock.now = 1020;
+    expect(s.tick(1020).holdUntilMs).toBeDefined();
+    s.setAudioStalled(true, 1025);
+    clock.now = 1030;
+    const stalled = s.tick(1030);
+    expect(stalled.state).toBe("stalled");
+    expect(stalled.holdUntilMs).toBeUndefined();
+  });
+
   it("nearest_frame_half_display_interval", () => {
     const hz144 = 1000 / 144;
     expect(hz144 / 2).toBeCloseTo(3.47, 2);

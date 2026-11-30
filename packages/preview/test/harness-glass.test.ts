@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyseGlass, type AudioBuf, clockMapping, glassTerms, lightOnsets, parseCapture, soundOnsets, type VideoSample } from "../harness/glass.ts";
 import { judge } from "../harness/budgets.ts";
-import { analyseRunDir, buildKey, clockAgreement, glassRows, type PageRecord, runFolder, staleBuild } from "../harness/glass-run.ts";
+import { analyseRunDir, buildKey, clockAgreement, framesSkipped, glassRows, type PageRecord, runFolder, staleBuild } from "../harness/glass-run.ts";
 import { beepPlane, flashBeep } from "../harness/flash-beep.ts";
 
 const MS = 1e6; // ns per ms
@@ -173,9 +173,9 @@ describe("analysing a glass capture", () => {
   it("the_terms_set_light_against_due_and_the_composite_and_sound_against_the_heard_time", () => {
     const { light, sound, runs } = twoRuns([0, 0, -10, -12, -14, 0, 0, -10, -12, -14]);
     const a = analyseGlass({ light, sound, runs, constantMs: 0 });
-    // Each kept event's first draw was due 3 ms before its light, its rAF 40.2 ms before it but for
-    // one, 23.5 ms (a refresh early: the canvas split); the page heard each beep 12.7 ms after the capture's sound.
-    const dues = a.events.map((e, k) => ({ run: e.run, index: e.index, dueMs: e.lightMs - 3, rafMs: e.lightMs - (k === 2 ? 23.5 : 40.2) }));
+    // Each kept event's first draw was due 3 ms before its light (its light 16.33 ms after the
+    // predicted composite); the page heard each beep 12.7 ms after the capture's sound.
+    const dues = a.events.map((e) => ({ run: e.run, index: e.index, dueMs: e.lightMs - 3 }));
     const beeps = a.events.map((e) => ({ run: e.run, heardMs: e.soundMs + 12.7 }));
     // A beep of the other run at the same time and one too far away are never paired; of two in
     // the window, the nearer is.
@@ -187,7 +187,11 @@ describe("analysing a glass capture", () => {
     expect(t.soundVsHeard.n).toBe(6);
     expect(t.soundVsHeard.p50).toBeCloseTo(-12.7, 9);
     expect(t.soundVsHeard.max).toBeCloseTo(-12.7, 9);
-    expect(t.canvasEarly).toEqual({ n: 5, share: 0.2 });
+    expect(t.canvasEarly).toEqual({ n: 5, share: 0 });
+    // Light 13.33 ms before due is on the composite; 30 ms before is a refresh early. Most early
+    // is still counted early: the split is against the prediction, not the median.
+    const split = glassTerms(a.events, a.events.map((e, k) => ({ run: e.run, index: e.index, dueMs: e.lightMs + (k < 4 ? 30 : 13.33) })), [], { panelMs: 13.33, refreshMs: 1000 / 60 });
+    expect(split.canvasEarly).toEqual({ n: 6, share: 4 / 6 });
     // Nothing to set them against: empty terms, not a throw.
     const none = glassTerms(a.events, [], [], { panelMs: 13.33, refreshMs: 1000 / 60 });
     expect(none.lightVsComposite.n).toBe(0);
@@ -291,7 +295,7 @@ describe("a kept run folder", () => {
       // at; the sound 12.7 ms before the page's heard time.
       expect(row("glassLightVsDueMs").value).toBe(3);
       expect(row("glassLightVsCompositeMs").value).toBeCloseTo(3 + 1000 / 120 + 5, 2);
-      // No rAF kept in the draws: due less the run's delay (30 ms), all on one refresh.
+      // Light after the predicted composite: none early.
       expect(row("glassCanvasEarlyShare").value).toBe(0);
       expect(row("glassSoundVsHeardMs").value).toBe(-12.7);
       expect(r.terms.lightVsDue.n).toBe(5);
@@ -326,6 +330,19 @@ describe("the glass rows", () => {
     const row = (n: string) => rows.find((x) => x.name === n)!;
     for (const n of ["avOffsetGlassP95Ms", "avOffsetGlassP50Ms", "displayConstantMeasuredMs", "avOffsetGlassP95MsMeasuredConstant", "avOffsetGlassPanelModelP95Ms", "glassLightVsCompositeMs", "glassLightVsDueMs", "glassSoundVsHeardMs", "glassCanvasEarlyShare"]) expect(row(n).value, n).toBeNull();
     expect(judge(rows, true).failures).toEqual([]);
+  });
+
+  it("skipped_frames_are_the_playing_frames_never_drawn_fresh_between_the_first_and_the_last", () => {
+    expect(framesSkipped([])).toEqual({ span: 0, skipped: 0 });
+    expect(framesSkipped([3, 4, 5, 6])).toEqual({ span: 4, skipped: 0 });
+    // 60 fps: 7 and 9 never drawn; a frame drawn twice counts once.
+    expect(framesSkipped([5, 6, 8, 8, 10])).toEqual({ span: 6, skipped: 2 });
+    const a = analyseGlass({ light: [], sound: [], runs: [], constantMs: 0 });
+    const p = { ...page(0, 0, 0.2), runs: [{ fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, skipped: { span: 6, skipped: 2 } }, { fromPerfMs: 0, toPerfMs: 1, played: 1, displayDelayMs: 0, probes: 0, lateFrames: 0, inPageBeeps: 0, skipped: { span: 4, skipped: 0 } }], timeline: { firstMs: 500, periodMs: 1000, fps: "60" } };
+    const row = glassRows(a, p, 0).find((x) => x.name === "glassFramesSkippedFraction")!;
+    expect(row.value).toBe(0.2);
+    expect(row.note).toBe("2 of 10 frames at 60 fps");
+    expect(glassRows(a, page(0, 0, 0.2), 0).find((x) => x.name === "glassFramesSkippedFraction")!.value).toBeNull();
   });
 
   it("drift_is_what_lies_beyond_both_mappings_uncertainty", () => {

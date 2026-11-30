@@ -30,7 +30,8 @@
  * (spec 6 §30.7), so the platform row's `canvasLagRefreshes` adds it to the delay. That lag is a
  * race, though: a draw the worker finished before the first vsync after rAF often makes the
  * probe's refresh instead. So on such a platform a playing tick names `holdUntilMs`, just after
- * that vsync, and the player sends no playing draw before it: the lag is then always the row's.
+ * that vsync, and the player sends a playing draw so it commits after it (`draw-hold.ts`): the
+ * lag is then always the row's.
  * The player passes the worker the `Tick` it computed here (Task 16).
  */
 import type { Rational } from "@finisher/core-types";
@@ -239,9 +240,10 @@ export interface Tick {
   /** A probe id to insert with this frame, or null. */
   probe: number | null;
   /**
-   * A playing draw is not sent before this (performance ms): just after the first vsync after
-   * rAF, so the canvas's lag is always `canvasLagRefreshes` (spec 6 §30.7). Only while playing,
-   * on a platform with a canvas lag, once the probe is measured.
+   * A playing draw's canvas commit comes no earlier than this (performance ms): just after the
+   * first vsync after rAF, so the canvas's lag is always `canvasLagRefreshes` (spec 6 §30.7).
+   * Only while playing, on a platform with a lag of one refresh, once the probe is measured, and
+   * only inside the first refresh after rAF.
    */
   holdUntilMs?: number;
 }
@@ -373,7 +375,9 @@ export class Scheduler {
     if (!running) {
       tick = { ...this.#atPosition(), state: this.#playing ? "waiting" : "paused", ...base };
     } else if (this.#stalledSince !== undefined) {
-      tick = { ...(this.#last ?? this.#atPosition()), state: "stalled", ...base };
+      // The last tick's frame, not its hold: a stalled tick draws nothing new.
+      const { frame, time, seconds } = this.#last ?? this.#atPosition();
+      tick = { frame, time, seconds, state: "stalled", ...base };
     } else {
       // §27.2: "samples the audio clock at rAF + the running median … + scan-out + panel response".
       const ctx = this.#audio.at(base.displayAtMs);
@@ -418,15 +422,18 @@ export class Scheduler {
   }
 
   /**
-   * The probe's composite (rAF + its median − the platform offset) less the canvas lag, on the
-   * same nominal refresh as `#delayMs`: the vsync a draw must miss to always lag by the row's
-   * refreshes; plus `HOLD_MARGIN_MS`.
+   * The probe's composite P (rAF + its median − the platform offset) less one refresh T, on the
+   * same nominal refresh as `#delayMs`: the vsync a canvas draw must miss not to share P, plus
+   * `HOLD_MARGIN_MS`. Defined for a lag of one refresh only, the one measured (macOS). Skipped
+   * when it falls outside the first refresh after rAF: a probe median far off (load, the first
+   * probes) would put it past the next rAF, which would then find the draw still held.
    */
   #holdUntilMs(rafTs: number): number | undefined {
     const d = this.#display;
     const median = this.#probe.medianMs();
-    if (d.canvasLagRefreshes < 1 || median === undefined) return undefined;
-    return rafTs + median - d.offsetMs - d.canvasLagRefreshes * this.#nominalMs + HOLD_MARGIN_MS;
+    if (d.canvasLagRefreshes !== 1 || median === undefined) return undefined;
+    const after = median - d.offsetMs - this.#nominalMs + HOLD_MARGIN_MS;
+    return after > 0 && after < this.#nominalMs ? rafTs + after : undefined;
   }
 
   #atPosition(): Pick<Tick, "frame" | "time" | "seconds"> {

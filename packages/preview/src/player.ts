@@ -9,8 +9,8 @@
  *   frame drawn after its rAF's `displayAtMs` counts as late. The worker's canvas reaches the
  *   glass a refresh after the probe's DOM paint on macOS (spec 6 §30.7), or on the probe's own
  *   refresh when drawn before the first vsync after rAF: the scheduler's delay adds the lag
- *   (`DisplayConstant.canvasLagRefreshes`), and a playing draw waits for `Tick.holdUntilMs`, just
- *   after that vsync, so the lag is always the row's.
+ *   (`DisplayConstant.canvasLagRefreshes`), and a playing draw is sent so its commit comes after
+ *   `Tick.holdUntilMs`, just after that vsync (`clock/draw-hold.ts`), so the lag is always the row's.
  * - **`GPU_DEVICE_LOST`** remounts the provider once (a new device), then the fallback.
  * - **The fallback** (Decision 23): scrub through server frames; playback of the `540` proxy in a
  *   `<video>` element with no compositing (`fallback/video-element.ts`); every layer it cannot
@@ -23,6 +23,7 @@ import type { Rational } from "@finisher/core-types";
 import type { AudioPath } from "./audio/mix-ahead.ts";
 import { type AudioClockSource, Scheduler, type SchedulerReport } from "./clock/scheduler.ts";
 import type { DisplayConstant } from "./clock/display-constants.ts";
+import { DrawHold } from "./clock/draw-hold.ts";
 import { frameTime } from "./fallback/server-frames.ts";
 import { absentLayers, type FramePlanLike, type Notice, NoticeLog } from "./notices.ts";
 import type { GpuTimeReport } from "./gpu-time.ts";
@@ -197,6 +198,7 @@ class Core implements Player {
   /** The last caption requests asked of the session: by its handle, state and plan (a paused or held frame asks once). */
   #captions: { handle: object; state: number; plan: string; json: string | undefined } | undefined;
   #inFlight = false;
+  readonly #hold = new DrawHold();
   #shown: number | null = null;
   #frames = { drawn: 0, stale: 0, late: 0 };
   #raf: number | undefined;
@@ -372,18 +374,19 @@ class Core implements Player {
   }
 
   async #draw(time: string, frame: number, dragging: boolean, playing: boolean, at?: DrawAt): Promise<void> {
+    // A playing draw's hold (spec 6 §30.7), before the plan is read, so the plan and the state it
+    // is drawn with are of one moment. A draw asked meanwhile (a seek) or a close stands it down.
+    const waitMs = at?.holdUntilMs === undefined ? 0 : this.#hold.waitMs(at.holdUntilMs, this.#o.now());
+    if (waitMs > 0) {
+      const asked = this.#seq;
+      await (this.#o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(waitMs);
+      if (this.#closed || this.#seq !== asked) return;
+    }
     let planJson: string;
     try {
       planJson = this.#o.session.current().frameJson(this.#o.timeline, time);
     } catch (e) {
       return this.#notice(e);
-    }
-    // A playing draw's hold (spec 6 §30.7): none is sent before it; one asked meanwhile stands it down.
-    const waitMs = at?.holdUntilMs === undefined ? 0 : at.holdUntilMs - this.#o.now();
-    if (waitMs > 0) {
-      const asked = this.#seq;
-      await (this.#o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(waitMs);
-      if (this.#closed || this.#seq !== asked) return;
     }
     let captionsJson: string | undefined;
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -402,7 +405,9 @@ class Core implements Player {
       try {
         // The plan's caption requests, for the compositor that draws captions itself (#860).
         if (p.name === "compositor") captionsJson ??= this.#captionRequests(planJson);
+        const sent = this.#o.now();
         d = await p.draw({ seq, tick: this.#tick, time, frame, planJson, dragging, playing, state: this.#stateN, ...(captionsJson === undefined ? {} : { captionsJson }) });
+        if (at !== undefined) this.#hold.drew(this.#o.now() - sent);
       } catch (e) {
         // A draw is sent again on the new provider (a device loss) only while no newer one was
         // asked for since: a newer draw shows its own frame, which an older one must not cover.
