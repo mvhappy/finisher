@@ -140,7 +140,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
       testKinds: false,
       cgroups: "off",
       cores: 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(analyzeKind(deps) as unknown as KindSpec);
