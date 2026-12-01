@@ -2,8 +2,8 @@
 //! limited, under the names of `fin_media::backend::BACKENDS`.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use fin_container::CodecConfig;
@@ -147,6 +147,63 @@ pub struct FakeEncoderBackend {
     pub hang_first: AtomicU32,
     /// Sessions still to open, if limited ([`Self::opening_at_most`]).
     pub opens_left: Option<AtomicU32>,
+    /// The session late on its first frame ([`Self::late_first`]).
+    pub late: Arc<Late>,
+}
+
+/// Where [`FakeEncoderBackend::late_first`]'s session is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LatePhase {
+    /// No session is to be late.
+    #[default]
+    Off,
+    /// The next session to open is late.
+    Pending,
+    /// It is open, held at its first frame until another opens.
+    Held,
+    /// Another opened: it goes on.
+    Released,
+    /// It was dropped (its slot is free).
+    Gone,
+}
+
+/// The late session's phase, and the wait on it.
+#[derive(Debug, Default)]
+pub struct Late {
+    pub phase: Mutex<LatePhase>,
+    changed: Condvar,
+}
+
+impl Late {
+    fn set(&self, p: LatePhase) {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = p;
+        self.changed.notify_all();
+    }
+
+    /// Waits while the phase is `p`.
+    fn wait_while(&self, p: LatePhase) {
+        let g = self.phase.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.changed.wait_while(g, |now| *now == p));
+    }
+
+    /// At an open: whether this session is the late one; a later open releases the held one
+    /// and waits until it was dropped (it was only late: it ends, and frees its slot, first).
+    fn at_open(&self) -> bool {
+        let mut g = self.phase.lock().unwrap_or_else(|e| e.into_inner());
+        match *g {
+            LatePhase::Pending => {
+                *g = LatePhase::Held;
+                true
+            }
+            LatePhase::Held => {
+                *g = LatePhase::Released;
+                self.changed.notify_all();
+                drop(self.changed.wait_while(g, |now| *now != LatePhase::Gone));
+                false
+            }
+            _ => false,
+        }
+    }
 }
 
 impl FakeEncoderBackend {
@@ -169,7 +226,16 @@ impl FakeEncoderBackend {
             script: None,
             hang_first: AtomicU32::new(0),
             opens_left: None,
+            late: Arc::default(),
         }
+    }
+
+    /// Its next session is late, not stuck: held at its first frame until another session
+    /// opens, then it goes on, and that open waits until it was dropped (a slow session under
+    /// load whose slot is free again by the next count, #1018 review S2).
+    pub fn late_first(self) -> Self {
+        self.late.set(LatePhase::Pending);
+        self
     }
 
     /// Only `n` more sessions ever open: another process takes the encoder's sessions after.
@@ -302,6 +368,7 @@ impl EncoderBackend for FakeEncoderBackend {
             );
         }
         self.opened.fetch_add(1, Ordering::SeqCst);
+        let late = self.late.at_open().then(|| self.late.clone());
         let intra = cfg.gop.intra_only;
         let starved = (self.hang_first)
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -322,6 +389,7 @@ impl EncoderBackend for FakeEncoderBackend {
             release: self.release,
             held: None,
             script: self.script.clone(),
+            late,
         }))
     }
 }
@@ -340,6 +408,8 @@ struct FakeEncoder {
     /// `Reorder`'s even frame, waiting for the odd one.
     held: Option<EncodedPacket>,
     script: Option<Arc<H264Script>>,
+    /// Set for the late session ([`FakeEncoderBackend::late_first`]).
+    late: Option<Arc<Late>>,
 }
 
 impl Drop for FakeEncoder {
@@ -348,12 +418,20 @@ impl Drop for FakeEncoder {
             std::thread::sleep(self.release);
             l.fetch_sub(1, Ordering::SeqCst);
         }
+        if let Some(l) = &self.late {
+            l.set(LatePhase::Gone);
+        }
     }
 }
 
 impl VideoEncoder for FakeEncoder {
     fn send(&mut self, _frame: &RawFrame, pts: i64, force_key: bool) -> Result<(), CoreError> {
         let n = self.sent;
+        if n == 0
+            && let Some(l) = &self.late
+        {
+            l.wait_while(LatePhase::Held);
+        }
         self.sent += 1;
         self.frames.fetch_add(1, Ordering::SeqCst);
         let mut data = pts.to_le_bytes().to_vec();

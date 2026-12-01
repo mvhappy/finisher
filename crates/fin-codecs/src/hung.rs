@@ -42,6 +42,7 @@ use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
 
+pub(crate) mod abandoned;
 pub(crate) mod cancel;
 pub(crate) mod scale;
 use cancel::{cancelled, is_set, wait};

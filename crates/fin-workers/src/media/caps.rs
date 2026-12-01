@@ -15,7 +15,7 @@
 
 use fin_codecs::probe::{self, Report};
 use fin_jobs::worker::JobCtx;
-use fin_jobs::{JobError, StartJob};
+use fin_jobs::{JobError, Progress, ProgressUnit, StartJob};
 use fin_media::RENDER_VERSION;
 use fin_media::backend::VendorClass;
 use fin_media::jobs::{
@@ -76,10 +76,15 @@ pub fn run(job: &StartJob, ctx: &mut JobCtx<'_>, warm: &mut Warm) -> Result<Valu
     let gpu = probe_gpu(warm)?;
     // The probe runs once per worker (the server asks once per run, again after a provisional
     // answer): its encoders' test clips and session counts take a few hundred milliseconds.
+    // Each backend tested is progress (#1018 review B1): a probe slowed by a busy host, its
+    // retries within `probe::RETRY_BUDGET`, is not ended as stalled while it still moves.
     let report = kept_live(
         &mut warm.report,
         &warm.probe,
-        || probe::probe(&warm.probe),
+        || {
+            let mut tested = |n: u32| ctx.progress(Progress::new(n.into(), ProgressUnit::Items));
+            probe::probe_with(&warm.probe, probe::Deadlines::default(), &mut tested)
+        },
         fin_codecs::quality_env,
     );
     let result = answer(&report, gpu, sandbox());

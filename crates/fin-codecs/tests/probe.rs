@@ -4,6 +4,7 @@
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` fails them instead.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use fin_codecs::probe::{
@@ -258,12 +259,15 @@ fn encoders_only(encoders: Vec<Arc<dyn EncoderBackend>>) -> ProbeResult {
 }
 
 /// A clip's deadline of a second (the fakes hang for good or answer at once), its retry's
-/// `retry`.
+/// `retry`; the intra-only clip, which has no retry, a minute (it answers at once, and is not
+/// to miss its deadline on a loaded host).
 fn quick(retry: Duration) -> Deadlines {
     Deadlines {
         clip: Some(Duration::from_secs(1)),
+        intra: Some(Duration::from_secs(60)),
         decode: DECODE_DEADLINE,
         retry,
+        budget: probe::RETRY_BUDGET.max(retry),
     }
 }
 
@@ -286,13 +290,90 @@ fn a_clip_late_once_passes_on_its_retry() {
 #[test]
 fn a_passed_clip_counts_one_session_at_least() {
     // Another process takes every session once the clip's has passed (a busy machine): the
-    // intra-only clip and the count open none, but the clip's own session proves one.
+    // intra-only clip and the count open none, but the clip's own session proves one. The count
+    // measured nothing, so the report is provisional (review S1): the re-probe counts again.
     let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
         .session_limit(1)
         .opening_at_most(1)
         .arc();
     let r = probe_of(vec![vt]);
     assert_eq!(r.encoders[0].session_limit, Some(1), "{:?}", r.encoders);
+    assert!(r.provisional && r.excluded.is_empty(), "{r:?}");
+}
+
+#[test]
+fn a_first_session_only_late_is_not_counted_once_it_ended() {
+    // Review S2: the clip's first session was late, not stuck: it went on once the retry
+    // opened, and ended (its slot free) before the count, which does not count it again.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .late_first()
+        .session_limit(3)
+        .arc();
+    let mut d = quick(Duration::from_secs(60));
+    d.clip = Some(Duration::from_millis(200));
+    let r = probe::probe_within(&encoders_only(vec![vt]), d);
+    assert!(r.excluded.is_empty() && !r.provisional, "{r:?}");
+    assert_eq!(r.encoders[0].session_limit, Some(3), "{:?}", r.encoders);
+}
+
+#[test]
+fn retries_stop_once_the_budget_is_spent() {
+    // Review B1: every backend misses both its deadlines (a host busy for the whole probe).
+    // Retrying adds at most the budget, however many miss: the product's 4 s, 12 s and 12 s
+    // scaled to 100, 300 and 300 ms here. The first hung retry takes its whole deadline, which
+    // is the whole budget, so one of the four backends is retried and the others are left out
+    // at once. Every row they serve says `unknown`, and the report is provisional.
+    let names = ["videotoolbox", "mf-ms", "mf-hw", "mf-dx12"];
+    let fakes: Vec<_> = (names.iter())
+        .map(|n| {
+            (FakeEncoderBackend::new(n, true, &[H264]))
+                .hanging_first(2)
+                .arc()
+        })
+        .collect();
+    let ms = Duration::from_millis;
+    let d = Deadlines {
+        clip: Some(ms(100)),
+        intra: None,
+        decode: ms(100),
+        retry: ms(300),
+        budget: ms(300),
+    };
+    let all = (fakes.iter()).map(|f| f.clone() as Arc<dyn EncoderBackend>);
+    let r = probe::probe_within(&encoders_only(all.collect()), d);
+    let retried: u32 = (fakes.iter())
+        .map(|f| f.opened.load(Ordering::SeqCst) - 1)
+        .sum();
+    assert_eq!(retried, 1, "retries");
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Unknown);
+    assert!(r.provisional && r.encoders.is_empty(), "{r:?}");
+    let hung = (r.excluded.iter()).filter(|x| x.reason == ExclusionReason::Hung);
+    assert_eq!(hung.count(), names.len(), "{:?}", r.excluded);
+}
+
+#[test]
+fn a_timeout_leaves_unknown_only_the_rows_its_backend_serves() {
+    // Review N1: an 8-bit-only platform AV1 decoder times out on its fixture. The 8-bit row it
+    // serves is `unknown`; the 10-bit row, which it never served, is `none`.
+    let vt = (FakeDecoderBackend::new("videotoolbox", true, &[Av1]))
+        .behaving(DecodeBehaviour::Hang)
+        .max_depth(8);
+    let backends = ProbeResult::new(vec![vt.arc()], vec![Arc::new(fin_codecs::av1::SvtBackend)]);
+    let ms = Duration::from_millis;
+    let d = Deadlines {
+        decode: ms(200),
+        retry: ms(200),
+        ..Deadlines::default()
+    };
+    let r = probe::probe_within(&backends, d);
+    let av1: Vec<_> = (rows(&r, Av1).iter())
+        .map(|row| (row.bit_depth, row.decode))
+        .collect();
+    assert_eq!(
+        av1,
+        [(Some(8), CapLevel::Unknown), (Some(10), CapLevel::None)]
+    );
+    assert!(r.provisional);
 }
 
 #[test]
