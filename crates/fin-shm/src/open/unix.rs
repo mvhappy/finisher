@@ -236,6 +236,13 @@ pub(crate) fn create_dir(path: &Path) -> Result<(), Fail> {
     }
 }
 
+/// Discards a file `create` made and the caller still holds: closed, then unlinked relative to
+/// its folder reached by a no-follow walk (`remove`), never by a path a link could redirect.
+pub(crate) fn discard(created: Opened, path: &Path) {
+    drop(created);
+    let _ = remove(path);
+}
+
 /// Unlinks the entry `path` names (a file or a link, never followed), below a no-follow walk.
 pub(crate) fn remove(path: &Path) -> Result<(), Fail> {
     let (parent, name) = walk(path)?;

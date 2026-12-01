@@ -132,8 +132,8 @@ async function cold(job, v) {
  * A `plugin.file` job (8L Task 4), driven by `params.args.probe`: writes `observed-<job>.json`
  * into the key's temp with what `in/` holds, the staged input's length and SHA-256, its
  * context's `limits`, and each of `calls` (`{rev}` of an answer, or `{error: {code, details}}`;
- * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `sleepMs`
- * waits, `crash` exits 3, else it answers `answer` (a `FileResult`), by default an empty answer
+ * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `gate` (a
+ * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), by default an empty answer
  * of the run's direction.
  */
 async function file(job, v) {
@@ -156,6 +156,8 @@ async function file(job, v) {
     seen.calls.push(r.error === undefined ? { rev: r.value?.rev ?? null } : { error: { code: r.error.code, details: r.error.details } });
   }
   fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
+  // A gate the test opens (a file beside the probe): the run is held until then, however slow the runner.
+  if (v.gate) await held(600_000, v.gate);
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
   if (v.crash) process.exit(3);
   if (v.answer !== undefined) return v.answer;

@@ -137,6 +137,17 @@ async function personSource(f: FileRig, rel: string, accepts: ReadonlyArray<stri
   return { source, input: await run(measureFileInput(source, accepts)) };
 }
 
+/** `job` once its worker has recorded what it saw (it is then held on its gate), and what it saw. */
+async function runningHeld(f: FileRig, job: JobView): Promise<NonNullable<ReturnType<typeof seen>>> {
+  const until = Date.now() + LONG;
+  for (;;) {
+    const got = seen(f, job);
+    if (got !== undefined) return got;
+    if (Date.now() > until) throw new Error(`job ${job.id} never ran`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 /** What the probe saw of `job` (its `observed-<job>.json`), or `undefined` when it never ran. */
 function seen(f: FileRig, job: JobView): { pid: number; entries: string[]; input: { bytes: number; sha256: string } | null; limits: { timeoutS?: number } | null; calls: Array<{ rev?: number; error?: { code: string; details?: Record<string, unknown> } }> } | undefined {
   try {
@@ -453,11 +464,10 @@ describe("plugin.file v1", () => {
     "command_timeout_is_the_job_s",
     async () => {
       const f = await fileRig();
-      const started = Date.now();
-      const quick = await f.wait(await f.submit({ command: "quick", direction: "export", args: { probe: { sleepMs: 20_000 } }, snapshot: await f.hold(3) }));
+      // Held on a gate never opened: only its time limit ends it.
+      const quick = await f.wait(await f.submit({ command: "quick", direction: "export", args: { probe: { gate: "gate-quick-937" } }, snapshot: await f.hold(3) }));
       // The plugin family's word for the engine's `JOB_TIMEOUT`.
       expect(errorOf(quick), JSON.stringify(quick.error)).toMatchObject({ code: "PLUGIN_TIMEOUT", details: { cause: "JOB_TIMEOUT" } });
-      expect(Date.now() - started).toBeLessThan(15_000);
       expect(quick.attempts).toBe(1);
       expect(seen(f, quick)?.limits?.timeoutS).toBe(1);
       // A stored limit that is not whole seconds is not the job's (the host's watch is integral).
@@ -505,7 +515,7 @@ describe("plugin.file v1", () => {
           r.registerKind(coldPluginKind({ kind: "test.echo", version: 1, timeoutS: 1, stallS: 1, maxAttempts: 1, defaultPriority: "normal", jobsRoot: join(serverData, "jobs"), contextOf: (job, o) => host.contextOf(job, o), onOutput: ({ result }) => Effect.succeed(result) }) as unknown as KindSpec),
       });
       // It sends `alive`, never progress, for longer than both.
-      const job = await rig.wait((await rig.submit("test.echo", { value: { op: "cold", sleepMs: 5000 } })).id, LONG);
+      const job = await rig.wait((await rig.submit("test.echo", { value: { op: "cold", sleepMs: 600_000 } })).id, LONG);
       expect(errorOf(job), JSON.stringify(job.error)).toMatchObject({ code: "PLUGIN_TIMEOUT", details: { cause: "JOB_TIMEOUT" } });
     },
     LONG,
@@ -517,10 +527,9 @@ describe("plugin.file v1", () => {
     "graceful_stop_with_the_run_outstanding_ends_it",
     async () => {
       const f = await fileRig();
-      const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { sleepMs: 20_000 } }, snapshot: await f.hold(3) });
-      const until = Date.now() + LONG;
-      while (seen(f, job) === undefined && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
-      expect(seen(f, job)).toBeDefined();
+      // Held on a gate never opened: the stop finds it running, whatever the runner's speed.
+      const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { gate: "gate-close-937" } }, snapshot: await f.hold(3) });
+      await runningHeld(f, job);
       await Effect.runPromise(f.rig.engine.close());
       // Not queued for the next server: it ended.
       const after = await Effect.runPromise(f.rig.engine.get(job.id));
@@ -534,15 +543,14 @@ describe("plugin.file v1", () => {
     "pause_lets_a_running_file_job_finish_once",
     async () => {
       const f = await fileRig();
-      // Longer than a pause's grace (`PAUSE_GRACE_MS`, 10 s), after which a resumable run is stopped.
-      const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { sleepMs: 12_000 } }, snapshot: await f.hold(3) });
-      const until = Date.now() + LONG;
-      while (seen(f, job) === undefined && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
-      const first = seen(f, job)?.pid;
+      const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { gate: "gate-pause-937" } }, snapshot: await f.hold(3) });
+      const first = (await runningHeld(f, job)).pid;
+      // The pause returns while the worker is still held, and the job is still running (a
+      // resumable run would be stopped after `PAUSE_GRACE_MS` and left paused for a second run).
       await Effect.runPromise(f.rig.engine.pause({ job: job.id }));
-      // Not stopped to be run again: still running, its one process.
       expect((await Effect.runPromise(f.rig.engine.get(job.id))).state).toBe("running");
       await Effect.runPromise(f.rig.engine.resume({ job: job.id }));
+      writeFileSync(join(probeDir(f.rig.serverData), "gate-pause-937"), "");
       const done = await f.wait(job);
       // One run, to its end (the probe's empty export is refused), never a second process.
       expect(errorOf(done)?.code, JSON.stringify(done.error)).toBe("PLUGIN_OUTPUT_INVALID");

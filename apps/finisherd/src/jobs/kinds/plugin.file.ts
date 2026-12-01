@@ -3,11 +3,12 @@
 // (`plugins/host/cold.ts`). Never submittable by RPC (a plugin family's kind cannot opt in):
 // `plugin.file.run` (Task 7) submits it in process, through `fileSubmit`.
 // - Params `FileRun`, validated by fin-node (`jobhost/plugin_params.rs`) at every submit, its
-//   fields by direction. One run, never repeated: `maxAttempts: 1`, no batch and not resumable
-//   (an import commits, a publish sends): a crash fails it `PLUGIN_CRASHED`, a server stop while
-//   it runs ends it `interrupted` (`JOB_INTERRUPTED`), a pause lets it finish (#937, deviating
-//   from Decision 3's "batch of one", whose outstanding item made it resumable). Pool `cpu`,
-//   the plugin family's memory.
+//   fields by direction. A single execution (Decision 3 as amended 2026-12-01, #937 review):
+//   `maxAttempts: 1`, no batch and not resumable (an import commits, a publish sends): a worker
+//   crash is `PLUGIN_CRASHED` after the one attempt, a graceful server stop while it runs ends it
+//   `interrupted` (`JOB_INTERRUPTED`), a pause lets a running job finish. The persisted
+//   `onSucceeded` hook and its restart replay (`rerun: true`) remain. Pool `cpu`, the plugin
+//   family's memory.
 //   Its time limit is the command's own `timeoutS` (default 600 s), given to the process and
 //   enforced on the job (`ColdKindSpec.timeoutOf`), under the kind's ceiling of 3,600 s.
 // - `fileSubmit` builds the submit: the job's rights are the invoker's ∩ the plugin's grants,

@@ -471,30 +471,46 @@ fn a_folder_swapped_for_a_junction_before_its_removal_removes_nothing_outside() 
 fn remove_name_in_removes_only_beneath_its_folder_handle() {
     use std::ffi::OsStr;
     let (_t, r) = root();
-    write(&r, "in/a.srt", b"a");
-    assert!(remove_name_in(&r.join("in"), OsStr::new("a.srt")).unwrap());
-    assert!(!r.join("in/a.srt").exists());
-    // Nothing of that name: `false`; a name that is not one plain component: refused.
-    assert!(!remove_name_in(&r.join("in"), OsStr::new("a.srt")).unwrap());
-    write(&r, "keep.srt", b"keep");
-    let e = remove_name_in(&r.join("in"), OsStr::new("../keep.srt")).unwrap_err();
-    assert_eq!(e.code, "PATH_NOT_ALLOWED");
-    assert!(r.join("keep.srt").exists());
+    let at = |rel: &str, name: &str| remove_name_in(&r, Path::new(rel), OsStr::new(name));
+    write(&r, "job/in/a.srt", b"a");
+    assert!(at("job/in", "a.srt").unwrap());
+    assert!(!r.join("job/in/a.srt").exists());
+    // Nothing of that name: `false`; a name or folder that is not plain: refused.
+    assert!(!at("job/in", "a.srt").unwrap());
+    write(&r, "job/keep.srt", b"keep");
+    assert_eq!(
+        at("job/in", "../keep.srt").unwrap_err().code,
+        "PATH_NOT_ALLOWED"
+    );
+    assert_eq!(
+        at("job/in/..", "keep.srt").unwrap_err().code,
+        "PATH_NOT_ALLOWED"
+    );
+    assert!(r.join("job/keep.srt").exists());
     // A folder of that name is refused, never removed.
-    std::fs::create_dir(r.join("in/sub")).unwrap();
-    assert!(remove_name_in(&r.join("in"), OsStr::new("sub")).is_err());
-    assert!(r.join("in/sub").is_dir());
+    std::fs::create_dir(r.join("job/in/sub")).unwrap();
+    assert!(at("job/in", "sub").is_err());
+    assert!(r.join("job/in/sub").is_dir());
     #[cfg(unix)]
     {
-        // A link at the name is removed itself, its target kept.
-        write(&r, "other/t.srt", b"t");
-        std::os::unix::fs::symlink(r.join("other/t.srt"), r.join("in/l.srt")).unwrap();
-        assert!(remove_name_in(&r.join("in"), OsStr::new("l.srt")).unwrap());
-        assert!(r.join("other/t.srt").exists());
-        // A linked folder is refused: the file behind it stays.
-        std::os::unix::fs::symlink(r.join("other"), r.join("linked")).unwrap();
-        let e = remove_name_in(&r.join("linked"), OsStr::new("t.srt")).unwrap_err();
-        assert_eq!(e.code, "PATH_NOT_ALLOWED");
-        assert!(r.join("other/t.srt").exists());
+        // A link to a file at the name is removed itself, its target kept.
+        write(&r, "other/in/t.srt", b"t");
+        std::os::unix::fs::symlink(r.join("other/in/t.srt"), r.join("job/in/l.srt")).unwrap();
+        assert!(at("job/in", "l.srt").unwrap());
+        assert!(r.join("other/in/t.srt").exists());
+        // A link to a folder at the name is refused and kept.
+        std::os::unix::fs::symlink(r.join("other"), r.join("job/in/d")).unwrap();
+        assert!(at("job/in", "d").is_err());
+        assert!(std::fs::symlink_metadata(r.join("job/in/d")).is_ok());
+        // A link at any component on the way, the folder or an ancestor, is refused: the file
+        // behind it stays.
+        std::os::unix::fs::symlink(r.join("other/in"), r.join("linked")).unwrap();
+        assert_eq!(at("linked", "t.srt").unwrap_err().code, "PATH_NOT_ALLOWED");
+        std::os::unix::fs::symlink(r.join("other"), r.join("swapped")).unwrap();
+        assert_eq!(
+            at("swapped/in", "t.srt").unwrap_err().code,
+            "PATH_NOT_ALLOWED"
+        );
+        assert!(r.join("other/in/t.srt").exists());
     }
 }

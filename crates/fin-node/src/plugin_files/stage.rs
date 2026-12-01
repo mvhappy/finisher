@@ -13,8 +13,9 @@
 //!   no link at any segment, synced) through a hashing reader; a source whose size or hash is
 //!   no longer the run's is `JOB_INPUT_INVALID {file: in/<name>, reason: changed}` and leaves no
 //!   file. An earlier attempt's copy of the same name is replaced. Every removal in `in/` is
-//!   relative to a handle on `in/` opened without following a link, so a link at `in/`, there
-//!   or swapped in meanwhile, never redirects it.
+//!   relative to a handle on `in/` reached from the trusted `jobs/` folder without following a
+//!   link at any component, so a link at `in/` or at the job directory, there or swapped in
+//!   meanwhile, never redirects it.
 //!
 //! No refusal's message names a server path; `PATH_NOT_ALLOWED` and `ASSET_UNREADABLE` carry
 //! the path the caller named in their details, as `asset.probe`'s do.
@@ -160,22 +161,45 @@ pub fn measure_input(root: &Path, path: &Path, accepts: &[String]) -> Result<Fil
     })
 }
 
-/// `dir` with its parent canonicalised once (the host's own links above the job directory, as
-/// `JobDir::resolve` does; a link at `in/` itself is still refused by the copy).
-fn resolved(dir: &Path) -> Result<PathBuf, CoreError> {
-    match (dir.parent(), dir.file_name()) {
-        (Some(job), Some(last)) => Ok(fin_shm::JobDir::resolve(job)?.root.join(last)),
-        _ => Ok(dir.to_path_buf()),
-    }
+/// The job's `in/` as a trusted root and the path below it: `jobs/` canonicalised once (the
+/// host's own links above the job directory, as `JobDir::resolve` does) and `<job>/in` below it,
+/// in which a link at any component is refused by every open.
+struct InDir {
+    root: PathBuf,
+    rel: PathBuf,
 }
 
-/// Removes `in/<name>` (an earlier attempt's copy, or a copy refused below): `in/` is opened
-/// once without following a link and the name unlinked relative to that handle (fin-probe's
-/// `remove_name_in`), so neither a link already at `in/` nor one swapped in for it later
-/// redirects the removal; a link at the name is removed itself. `name` is a plain file name
-/// (the caller checked it).
-fn remove(dir: &Path, name: &str) -> Result<(), CoreError> {
-    fin_probe::tree::remove_name_in(dir, std::ffi::OsStr::new(name)).map(|_| ())
+impl InDir {
+    fn of(in_dir: &Path) -> Result<InDir, CoreError> {
+        let (Some(job), Some(last)) = (in_dir.parent(), in_dir.file_name()) else {
+            return Err(CoreError::new(
+                "INTERNAL",
+                "a job's in/ has a job directory",
+            ));
+        };
+        let job = fin_shm::JobDir::resolve(job)?.root;
+        let (Some(root), Some(id)) = (job.parent(), job.file_name()) else {
+            return Err(CoreError::new("INTERNAL", "a job directory has a parent"));
+        };
+        Ok(InDir {
+            root: root.to_path_buf(),
+            rel: Path::new(id).join(last),
+        })
+    }
+
+    fn path(&self) -> PathBuf {
+        self.root.join(&self.rel)
+    }
+
+    /// Removes `in/<name>` (an earlier attempt's copy, or a copy refused below) through
+    /// fin-probe's `remove_name_in`: `jobs/` opened without following a link at it, `<job>/in`
+    /// reached from its handle one folder at a time with no link anywhere, and the name unlinked
+    /// relative to that folder's handle, so no link, at `in/` or above it, there already or
+    /// swapped in meanwhile, redirects it. `name` is a plain file name (the caller checked it).
+    fn remove(&self, name: &str) -> Result<(), CoreError> {
+        fin_probe::tree::remove_name_in(&self.root, &self.rel, std::ffi::OsStr::new(name))
+            .map(|_| ())
+    }
 }
 
 /// A test's hook: run once at a point of [`stage_input`] (`open`: right after the source at the
@@ -264,8 +288,9 @@ pub fn stage_input(
     if size != input.bytes {
         return Err(changed(&input.name));
     }
-    let dir = resolved(in_dir)?;
-    remove(&dir, &input.name)?;
+    let at = InDir::of(in_dir)?;
+    at.remove(&input.name)?;
+    let dir = at.path();
     let mut hashing = Hashing::new(file);
     fin_shm::write_input_from(&dir, &input.name, input.bytes, &mut hashing).map_err(|e| {
         // The source shrank while it was copied (the copy is gone).
@@ -281,7 +306,7 @@ pub fn stage_input(
     let hash = hashing.hex();
     let mut file = hashing.inner;
     if hash != input.blake3 || !at_end(&mut file, input.bytes) {
-        remove(&dir, &input.name)?;
+        at.remove(&input.name)?;
         return Err(changed(&input.name));
     }
     Ok(())

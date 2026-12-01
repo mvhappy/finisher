@@ -16,7 +16,8 @@ const CHUNK: usize = 1 << 20;
 /// name, the file is made new (`O_EXCL`, no segment a link, mode 0600; an entry of that name,
 /// a link included, is `SHM_REFUSED {reason: exists}`), filled from `src` and synced. A source
 /// that ends before `len` bytes is `truncated`, one that fails `io`; either way the file is
-/// removed, so nothing is left. Bytes of `src` past `len` are not read.
+/// removed (through the still-open handle on Windows, by a no-follow walk on Unix), so nothing
+/// is left. Bytes of `src` past `len` are not read.
 pub fn write_input_from(
     dir: &Path,
     name: &str,
@@ -35,10 +36,10 @@ pub fn write_input_from(
     let path = dir.join(name);
     let mut opened = create_new(&path)?;
     let done = fill(&mut opened.file, len, src).map_err(|f| to_error(&path, f));
-    drop(opened);
     if done.is_err() {
-        // Never followed: the walk refuses a link at any segment.
-        let _ = os::remove(&path);
+        // Through the file's own handle where the system allows it (Windows), else by a
+        // no-follow walk: never by a path that a link swapped in meanwhile could redirect.
+        os::discard(opened, &path);
     }
     done
 }

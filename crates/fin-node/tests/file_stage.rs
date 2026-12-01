@@ -318,3 +318,31 @@ fn in_dir_swapped_for_a_link_after_the_copy_keeps_the_target() {
         "theirs"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn job_dir_swapped_for_a_link_before_the_removal_keeps_the_target() {
+    let f = fx();
+    let src = f.root.join("subs.srt");
+    fs::write(&src, SRT).unwrap();
+    // A run whose hash is not the source's: the copy is removed again after it is written.
+    let input = FileInput {
+        blake3: "0".repeat(64),
+        ..measure_input(&f.root, &src, &subrip()).unwrap()
+    };
+    // Another job directory whose `in/` holds a file of the same name.
+    let other = f.root.parent().unwrap().join("other");
+    fs::create_dir_all(other.join("in")).unwrap();
+    fs::write(other.join("in").join(&input.name), "theirs").unwrap();
+    // Between the copy and its removal, the job directory becomes a link to the other one.
+    let (job, target) = (f.input.parent().unwrap().to_path_buf(), other.clone());
+    after_copy_for_test(&f.input, move || {
+        fs::rename(&job, job.with_file_name("job.moved")).unwrap();
+        std::os::unix::fs::symlink(&target, &job).unwrap();
+    });
+    assert!(stage_input(&f.root, &src, &f.input, &input, &subrip()).is_err());
+    assert_eq!(
+        fs::read_to_string(other.join("in").join(&input.name)).unwrap(),
+        "theirs"
+    );
+}

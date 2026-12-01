@@ -364,14 +364,23 @@ pub(crate) fn create(path: &Path) -> Result<Opened, Fail> {
     let (held, full) = walk_anchored(path).1?;
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     let flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
+    // `DELETE` too: a created file a caller refuses is discarded through this handle (`discard`).
     let h = create_file(
         &full,
-        GENERIC_READ | GENERIC_WRITE,
+        GENERIC_READ | GENERIC_WRITE | DELETE,
         share,
         CREATE_NEW,
         flags,
     )?;
     finish(h, &full, held)
+}
+
+/// Discards a file `create` made and the caller still holds: marked for deletion on its own
+/// handle, gone when the handle closes, never removed by path (a junction swapped in above it
+/// meanwhile cannot redirect the removal).
+pub(crate) fn discard(created: Opened, _path: &Path) {
+    delete_on_close(&created.file);
+    drop(created);
 }
 
 /// Makes the directory `path` names below the checked walk; one already there is kept when it
