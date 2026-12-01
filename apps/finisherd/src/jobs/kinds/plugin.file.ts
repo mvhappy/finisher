@@ -59,6 +59,13 @@ export const FILE_DEFAULT_TIMEOUT_S = 600;
 export interface FileOutputCtx {
   readonly job: JobView & { params: FileRun };
   readonly result: FileResult;
+  /**
+   * The answer as the plugin sent it: `result` is its typed decoding, which drops a key a type
+   * does not know, so an import's ops are read strictly from this (Task 5, #938 review).
+   */
+  readonly sent: unknown;
+  /** The submitter's state persisted with the job (`SubmitSpec.host`): its input's location, and what an import must find committed. */
+  readonly host?: unknown;
   readonly outDir: string;
   readonly command: FileCommandContribution;
   /**
@@ -128,7 +135,7 @@ function prepareFile(d: FileKindDeps, jobsRoot: string, job: JobView & { params:
 }
 
 /** The checked answer handed to its direction's handler (module docs). */
-function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string, rerun: boolean) {
+function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string, rerun: boolean, host: unknown) {
   return Effect.gen(function* () {
     const command = commandOf(d, job, job.params.command);
     if (command === undefined) return yield* Effect.fail(finError("PLUGIN_NOT_FOUND", `${job.via?.plugin ?? "the plugin"} has no file command ${job.params.command}`, { plugin: job.via?.plugin ?? "", name: job.params.command }));
@@ -137,7 +144,7 @@ function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: u
     if (handler === undefined) {
       return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", `this server does not ${checked.direction} through file commands yet`, { kind: FILE_KIND, reason: `${checked.direction}NotServed` }));
     }
-    return yield* handler({ job, result: checked, outDir, command, rerun });
+    return yield* handler({ job, result: checked, sent: result, outDir, command, rerun, ...(host === undefined ? {} : { host }) });
   });
 }
 
@@ -159,7 +166,7 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     jobsRoot,
     contextOf: (job, o) => d.host.contextOf(job, o),
     prepareCold: (job, ctx) => prepareFile(d, jobsRoot, job, ctx.host),
-    onOutput: ({ job, result, outDir, rerun }) => outputOf(d, job, result, outDir, rerun),
+    onOutput: ({ job, result, outDir, rerun, host }) => outputOf(d, job, result, outDir, rerun, host),
   });
 }
 

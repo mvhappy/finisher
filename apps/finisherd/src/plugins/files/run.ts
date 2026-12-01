@@ -7,25 +7,35 @@
 //    checked against an agent's reach, and its snapshot read **now** and held for the run
 //    (`HostCalls.hold`), as `plugin.command.run` holds a command's: the plugin reads it by
 //    `project.snapshot`, and it is the transaction's base;
-// 3. a `plugin.file` job owned by the invoker runs the command (`fileSubmit`); the run waits for it
-//    and cancels it at the command's own timeout (`PLUGIN_TIMEOUT`, counted from the submit) or
-//    when the caller goes away;
-// 4. the kind's import handler (`directions.import`, after the process exited) commits the answer's
-//    `Import.tx` exactly as a command's `CommandOut::Tx` (`commit-tx.ts`): checked by fin-core
-//    against the held snapshot (`PLUGIN_TX_INVALID`), committed through the chain's `tx.commit`
-//    as the live invoker, rebased by fin-core, an empty transaction a no-op, a dry run planned
-//    only. The handler finds its run by the hold the job's `FileRun.snapshot.held` names (known
-//    before the submit, so a job that ends at once still finds it); the job's answer is the run's.
-// The import's txId is its job's id: a restart's re-run of the handler (`rerun`, its run and hold
-// gone) never commits; it answers the commit that txId names (`tx.get`), an empty transaction's
-// no-op, or refuses (`JOB_PARAMS_INVALID {field: snapshot}`: run the import again). A handler with
-// no live run (the caller went away as the job ended) does the same.
+// 3. a `plugin.file` job owned by the invoker runs the command (`fileSubmit`), its host state
+//    holding what its commit must be (`ImportExpected`: the author, the branch id, `via`); the
+//    run waits for it and cancels it at the command's own timeout (counted from the submit) or
+//    when the caller goes away. A cancel that comes too late (the job is in its hooks: the
+//    commit may be in flight, jobs Decision 40) does not answer `PLUGIN_TIMEOUT`: the run waits
+//    for the hook, bounded by the engine (`DEFAULT_HOOK_TIMEOUT_S`), and answers what it did;
+// 4. the kind's import handler (`directions.import`, after the process exited) commits the
+//    answer's `Import.tx` exactly as a command's `CommandOut::Tx` (`commit-tx.ts`): read from the
+//    answer as the plugin sent it (`FileOutputCtx.sent`), so an op key fin-core does not know is
+//    refused as for a command, checked by fin-core against the held snapshot
+//    (`PLUGIN_TX_INVALID`), committed through the chain's `tx.commit` as the live invoker,
+//    rebased by fin-core, an empty transaction a no-op, a dry run planned only. The handler finds
+//    its run by the hold the job's `FileRun.snapshot.held` names (known before the submit, so a
+//    job that ends at once still finds it); the job's answer is the run's.
+// The import's txId is its job's id. The store answers a txId already committed with that record,
+// so a record is the import's only when its author, branch and `via` are the expected ones;
+// any other is `IDEM_KEY_REUSED {txId, rev}`, never the import's success. A restart's re-run of
+// the handler (`rerun`, its run and hold gone) never commits: it answers only from a commit
+// record that is the import's (`tx.get`); anything else (no record, an empty or dry run, whose
+// checked answer was never kept) is refused as a lost hold (`JOB_PARAMS_INVALID {field:
+// snapshot}`: run the import again). A handler with no live run (the caller went away as the job
+// ended) does the same.
 import { type FinError, isAgentSession, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
-import type { FileCommandContribution, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
+import type { CommittedTx, FileCommandContribution, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { branchNotAllowed } from "../../chain/fixes.ts";
-import { finError } from "../../errors.ts";
+import { finError, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
+import { DEFAULT_HOOK_TIMEOUT_S } from "../../jobs/hooks.ts";
 import { FILE_DEFAULT_TIMEOUT_S, type FileDirectionHandler, type FileOutputCtx, fileGrants, fileSubmit } from "../../jobs/kinds/plugin.file.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { type HostCalls, type Pinned, pinOf } from "../host/calls.ts";
@@ -73,6 +83,28 @@ export interface FileImportRequest {
   readonly commit: CommitAsInvoker;
 }
 
+/** What an import's commit must be, kept in its job's host state (`SubmitSpec.host.import`). */
+interface ImportExpected {
+  readonly author: string;
+  /** The branch's id. */
+  readonly branch: string;
+  readonly via: { readonly plugin: string; readonly command: string };
+}
+
+/** The expected commit a job's host state holds, if it holds one. */
+function expectedOf(host: unknown): ImportExpected | undefined {
+  const e = (host as { import?: Partial<ImportExpected> } | null | undefined)?.import;
+  return typeof e?.author === "string" && typeof e.branch === "string" && typeof e.via?.plugin === "string" && typeof e.via.command === "string" ? (e as ImportExpected) : undefined;
+}
+
+/** Whether `c` is the commit `want` describes, under `txId`. */
+const isOurs = (c: CommittedTx, want: ImportExpected, txId: string): boolean =>
+  c.tx.txId === txId && c.tx.author === want.author && c.tx.branch === want.branch && c.tx.via?.plugin === want.via.plugin && c.tx.via.command === want.via.command;
+
+/** A record under the import's txId that is not its commit. */
+const notOurs = (c: CommittedTx, want: ImportExpected): FinError =>
+  finError("IDEM_KEY_REUSED", `txId ${c.tx.txId} names a commit this import did not make`, { txId: c.tx.txId, rev: c.rev, author: c.tx.author, requestedAuthor: want.author }, "Run the import again.");
+
 /** A run waiting for its job's answer, by the hold its job names. */
 interface Live {
   readonly owner: { readonly kind: string; readonly id: string };
@@ -81,8 +113,7 @@ interface Live {
   readonly branch: string;
   readonly pin: Pinned;
   readonly rights: JobRights;
-  readonly via: { readonly plugin: string; readonly command: string };
-  readonly author: string;
+  readonly expected: ImportExpected;
   readonly dryRun: boolean;
   readonly seenAt?: HostCommit["seen"];
   readonly commit: CommitAsInvoker;
@@ -90,6 +121,11 @@ interface Live {
 
 const fileTimeout = (name: string, timeoutS: number): FinError =>
   finError("PLUGIN_TIMEOUT", `${name} did not finish within ${timeoutS} s`, { name, timeoutS }, "Run it again; if it keeps timing out, its plugin is too slow for this file.");
+
+/** How long a run waits for a job whose cancel came too late: its hook's bound, and a margin. */
+const HOOK_WAIT_MS = (DEFAULT_HOOK_TIMEOUT_S + 30) * 1000;
+
+const lostHold = (): FinError => finError("JOB_PARAMS_INVALID", "params.snapshot: is no longer held (run the file command again)", { field: "snapshot" }, "file commands are started by the host; report it if it repeats");
 
 export function makeFileRun(d: FileRunDeps) {
   const live = new Map<string, Live>();
@@ -100,7 +136,7 @@ export function makeFileRun(d: FileRunDeps) {
       d.engine.submit({ kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, submit),
       (job) =>
         Effect.gen(function* () {
-          const ended = yield* d.engine.wait([job.id], { timeoutMs: timeoutS * 1000 }).pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => Effect.fail(fileTimeout(name, timeoutS))));
+          const ended = yield* d.engine.wait([job.id], { timeoutMs: timeoutS * 1000 }).pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => late(job.id, name, timeoutS)));
           const done = ended[0];
           if (done === undefined) return yield* Effect.fail(finError("INTERNAL", "the file command's job vanished", { job: job.id }));
           if (done.state === "succeeded") return done.result as unknown;
@@ -109,6 +145,18 @@ export function makeFileRun(d: FileRunDeps) {
         }),
       (job, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(d.engine.cancel(job.id))),
     );
+
+  /**
+   * The command's time is up: the job is cancelled. Too late to cancel (the job is in its hooks,
+   * its commit may be in flight), the run waits for the hook's end and answers it (module docs).
+   */
+  const late = (id: string, name: string, timeoutS: number): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
+    Effect.gen(function* () {
+      const v = yield* d.engine.cancel(id);
+      if (v.state === "cancelled") return yield* Effect.fail(fileTimeout(name, timeoutS));
+      if (v.state !== "running") return [v];
+      return yield* d.engine.wait([id], { timeoutMs: HOOK_WAIT_MS }).pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => Effect.fail(fileTimeout(name, timeoutS))));
+    });
 
   /** An import of `r.command` as `principal` (module docs). */
   const runImport = (principal: Principal, r: FileImportRequest): Effect.Effect<PluginCommandRunResult, FinError> =>
@@ -133,17 +181,20 @@ export function makeFileRun(d: FileRunDeps) {
       const pin = d.host.rootsOf === undefined ? pinOf(snap) : pinOf(snap, d.host.rootsOf(r.projectId));
       const seenAt = d.seenOf?.(principal, r.projectId, branch);
       const via = { plugin: `${r.plugin.id}@${r.plugin.version}`, command: r.command.name };
+      // Before the hold: nothing between taking it and the release's install may throw.
+      const expected: ImportExpected = { author: yield* Effect.try({ try: () => d.authorOf(principal), catch: toFinError }), branch, via };
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
           const held = d.host.calls.hold(r.projectId, branch, pin);
-          live.set(held.id, { owner: { kind: principal.kind, id: principal.id }, name, projectId: r.projectId, branch, pin, rights, via, author: d.authorOf(principal), dryRun: r.dryRun === true, ...(seenAt === undefined ? {} : { seenAt }), commit: r.commit });
+          live.set(held.id, { owner: { kind: principal.kind, id: principal.id }, name, projectId: r.projectId, branch, pin, rights, expected, dryRun: r.dryRun === true, ...(seenAt === undefined ? {} : { seenAt }), commit: r.commit });
           return held;
         }),
         (held) =>
           Effect.gen(function* () {
             const run: FileRun = { command: r.command.name, direction: "import", args: r.args as FileRun["args"], input, snapshot: { project: r.projectId, branch, rev: pin.rev, held: held.id } };
             const submit = fileSubmit(d.host, { owner: { kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, invoker, ...(sessionRoot === undefined ? {} : { sessionRoot }), plugin: r.plugin, run, location: r.source, project: r.projectId });
-            const answer = yield* runJob(principal, name, r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S, { ...submit, priority: "interactive" });
+            const host = { ...(submit.host as Record<string, unknown> | undefined), import: expected };
+            const answer = yield* runJob(principal, name, r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S, { ...submit, host, priority: "interactive" });
             return answer as PluginCommandRunResult;
           }),
         (held) =>
@@ -154,29 +205,36 @@ export function makeFileRun(d: FileRunDeps) {
       );
     });
 
-  /** The answer of an import whose run is gone: the commit its txId names, or a refusal. */
-  const answered = (ctx: FileOutputCtx, ops: ReadonlyArray<unknown>): Effect.Effect<PluginCommandRunResult, FinError> =>
+  /** The answer of an import whose run is gone: only its own commit record, else a refusal (module docs). */
+  const answered = (ctx: FileOutputCtx): Effect.Effect<PluginCommandRunResult, FinError> =>
     Effect.gen(function* () {
+      const want = expectedOf(ctx.host);
+      const project = ctx.job.project;
+      const got = want === undefined || project === undefined ? null : yield* d.projects.txGet(project, ctx.job.id);
+      if (want === undefined || got === null || !("tx" in got)) return yield* Effect.fail(lostHold());
+      if (!isOurs(got, want, ctx.job.id)) return yield* Effect.fail(notOurs(got, want));
       const rev = ctx.job.params.snapshot?.rev ?? 0;
-      if (ops.length === 0) return { outcome: "data", rev, ops: [] } satisfies PluginCommandRunResult;
-      const project = ctx.job.project ?? "";
-      const got = project === "" ? null : yield* d.projects.txGet(project, ctx.job.id);
-      if (got !== null && "tx" in got && got.tx.txId === ctx.job.id) return { outcome: got.rev === rev + 1 ? "accepted" : "rebased", txId: got.tx.txId, rev: got.rev } satisfies PluginCommandRunResult;
-      return yield* Effect.fail(finError("JOB_PARAMS_INVALID", "params.snapshot: is no longer held (run the file command again)", { field: "snapshot" }, "file commands are started by the host; report it if it repeats"));
+      return { outcome: got.rev === rev + 1 ? "accepted" : "rebased", txId: got.tx.txId, rev: got.rev } satisfies PluginCommandRunResult;
     });
 
   /** The kind's import handler (module docs, step 4). */
   const importDirection: FileDirectionHandler = (ctx) =>
     Effect.gen(function* () {
       if (ctx.result.direction !== "import") return yield* Effect.fail(finError("INTERNAL", "an import handler got another direction's answer", { direction: ctx.result.direction }));
-      const tx = ctx.result.tx;
       const held = ctx.job.params.snapshot?.held;
       const run = held === undefined ? undefined : live.get(held);
       const owner = ctx.job.owner;
-      if (ctx.rerun || run === undefined || !samePrincipal(run.owner, owner) || run.projectId !== ctx.job.project) return yield* answered(ctx, tx.ops);
-      const checked = yield* checkOutcome(run.name, run.pin, { kind: "tx", ...tx }, { txId: ctx.job.id, author: run.author, branch: run.branch, baseRev: run.pin.rev, via: run.via });
+      if (ctx.rerun || run === undefined || !samePrincipal(run.owner, owner) || run.projectId !== ctx.job.project) return yield* answered(ctx);
+      // The transaction as the plugin sent it (its typed decoding drops unknown keys), checked
+      // strictly as a command's.
+      const sent = (ctx.sent as { tx?: unknown } | null)?.tx;
+      if (sent === null || typeof sent !== "object" || Array.isArray(sent)) return yield* Effect.fail(finError("INTERNAL", "an import's answer has no transaction", {}));
+      const { expected } = run;
+      const checked = yield* checkOutcome(run.name, run.pin, { kind: "tx", ...sent }, { txId: ctx.job.id, author: expected.author, branch: run.branch, baseRev: run.pin.rev, via: expected.via });
       if (checked.kind !== "tx") return yield* Effect.fail(finError("INTERNAL", "an import's answer is not a transaction", {}));
-      const committed = yield* commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: run.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }) });
+      const committed = yield* commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: expected.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }) });
+      // The store answers a txId already committed with that record: only the import's own is its success.
+      if (committed.record !== undefined && !isOurs(committed.record, expected, ctx.job.id)) return yield* Effect.fail(notOurs(committed.record, expected));
       return committed.result;
     });
 

@@ -21,6 +21,7 @@ import { chainOf, writeGuardOf } from "../src/chain/chain.ts";
 import { authorOf } from "../src/chain/policy.ts";
 import { Connections } from "../src/connections.ts";
 import { actorFor } from "../src/diagnostics.ts";
+import { finError } from "../src/errors.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
@@ -68,9 +69,20 @@ interface Rig {
   open(name: string): void;
   /** Writes the answer the probe reads from `name` once its gate opened. */
   answer(name: string, ops: unknown[]): void;
+  /** A restart's re-run of the kind's `onSucceeded` for `job` (its run and hold gone), with its persisted host state. */
+  rerun(job: JobView, result: unknown): Promise<Exit.Exit<unknown, FinError>>;
 }
 
-async function rig(o: { protectedBranches?: ReadonlyArray<string> } = {}): Promise<Rig> {
+interface RigOptions {
+  readonly protectedBranches?: ReadonlyArray<string>;
+  readonly authorOf?: (p: Principal) => string;
+  /** The engine the run submits to, waits on and cancels with. */
+  readonly engine?: (e: ColdRig["engine"]) => Pick<ColdRig["engine"], "submit" | "wait" | "cancel">;
+  /** The invoker's `tx.commit` as the run gets it. */
+  readonly commit?: (c: CommitAsInvoker) => CommitAsInvoker;
+}
+
+async function rig(o: RigOptions = {}): Promise<Rig> {
   let files: ReturnType<typeof makeFileRun> | undefined;
   let tables: ColdRig["tables"] | undefined;
   let kind: KindSpec | undefined;
@@ -123,9 +135,10 @@ async function rig(o: { protectedBranches?: ReadonlyArray<string> } = {}): Promi
   };
   const chained = withChain(handlers, { connections, projects: chainProjects, reviews: { item: () => undefined, protectedBranches: () => o.protectedBranches ?? [] } }) as unknown as Record<string, Handler>;
   // The invoker's own `tx.commit`, on its connection, as `command-rpc.ts` builds it.
-  const commit: CommitAsInvoker = (p, t, generation, opts) =>
+  const own: CommitAsInvoker = (p, t, generation, opts) =>
     chained["tx.commit"]!({ projectId: p, tx: t, ...(generation === undefined ? {} : { generation }) }, withHostCommit({ client: { id: 1 }, headers: {} }, opts)) as Effect.Effect<never, FinError>;
-  files = makeFileRun({ host: cold.host, engine: cold.engine, projects, authorOf });
+  const commit = o.commit?.(own) ?? own;
+  files = makeFileRun({ host: cold.host, engine: o.engine?.(cold.engine) ?? cold.engine, projects, authorOf: o.authorOf ?? authorOf });
 
   const src = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-import-")));
   cleanups.push(() => rmSync(src, { recursive: true, force: true }));
@@ -158,6 +171,12 @@ async function rig(o: { protectedBranches?: ReadonlyArray<string> } = {}): Promi
     jobs: () => cold.engine.list({ limit: 50 }).jobs.filter((j) => j.kind === FILE_KIND).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)),
     open: (name) => writeFileSync(join(probeDir(cold.serverData), name), ""),
     answer: (name, ops) => writeFileSync(join(probeDir(cold.serverData), name), JSON.stringify({ direction: "import", tx: { ops } })),
+    rerun(job, result) {
+      const row = cold.control.db.prepare("SELECT host FROM jobs WHERE id = ?").get(job.id) as { host: string | null } | undefined;
+      const host = row?.host == null ? undefined : (JSON.parse(row.host) as unknown);
+      const ctx = { job, result, items: new Map(), rerun: true, extra: {}, attempt: 1, ...(host === undefined ? {} : { host }), open: () => Promise.reject(new Error("unused")) };
+      return Effect.runPromiseExit(kind!.onSucceeded!(ctx as never) as Effect.Effect<unknown, FinError>);
+    },
   };
 }
 
@@ -169,8 +188,8 @@ const errorOf = (e: Exit.Exit<unknown, FinError>): FinError | undefined => (Exit
 const answer = (ops: unknown[]) => ({ answer: { direction: "import", tx: { ops } } });
 
 /** Forks `r.run(probe)` held on gate `gate`, and resolves once its snapshot is held. */
-async function heldRun(r: Rig, probe: Record<string, unknown>): Promise<Fiber.Fiber<Exit.Exit<PluginCommandRunResult, FinError>>> {
-  const fiber = Effect.runFork(Effect.promise(() => r.run(probe)));
+async function heldRun(r: Rig, probe: Record<string, unknown>, o: { dryRun?: boolean } = {}): Promise<Fiber.Fiber<Exit.Exit<PluginCommandRunResult, FinError>>> {
+  const fiber = Effect.runFork(Effect.promise(() => r.run(probe, o)));
   await expect.poll(() => r.cold.host.calls.heldSnapshots(), { timeout: LONG / 2, interval: 20 }).toBe(1);
   return fiber;
 }
@@ -278,6 +297,16 @@ describe("plugin.file import", () => {
       expect(await Effect.runPromise(r.projects.txGet(r.projectId, r.jobs().at(-1)!.id))).toBeNull();
       // A dry run of an invalid transaction is refused as the commit would be.
       expect(errorOf(await r.run(answer([{ op: "clip.delete", clip: "c99" }]), { dryRun: true }))?.code).toBe("PLUGIN_TX_INVALID");
+      // The store plans it: an op that applies to the held snapshot but conflicts with a commit
+      // since is the plan's conflict, and nothing is written.
+      const del = [{ op: "clip.delete", clip: r.ids["$c"] }];
+      const fiber = await heldRun(r, { gate: "gate-plan-938", ...answer(del) }, { dryRun: true });
+      await r.commit(tx("t-del", base, del));
+      r.open("gate-plan-938");
+      const planned = value(await Effect.runPromise(Fiber.join(fiber)));
+      expect(planned).toMatchObject({ outcome: "conflict", rev: base, ops: del });
+      expect(await r.head()).toBe(base + 1);
+      expect(r.commits.at(-1)?.host).toMatchObject({ dryRun: true });
     },
     LONG,
   );
@@ -311,19 +340,130 @@ describe("plugin.file import", () => {
       const commits = r.commits.length;
       // A restart re-runs `onSucceeded` for the job (its hold gone, its run gone): it finds the
       // commit keyed by the job's id and answers it, never committing again.
-      const rerun = (j: JobView, res: unknown) => Effect.runPromiseExit(r.kind.onSucceeded!({ job: j, result: res, items: new Map(), rerun: true, extra: {}, attempt: 1, open: () => Promise.reject(new Error("unused")) } as never) as Effect.Effect<unknown, FinError>);
-      expect(value(await rerun(job, result))).toEqual({ outcome: "accepted", txId: job.id, rev: base + 1 });
+      expect(value(await r.rerun(job, result))).toEqual({ outcome: "accepted", txId: job.id, rev: base + 1 });
       expect(await r.head()).toBe(base + 1);
       expect(r.commits).toHaveLength(commits);
-      // An empty import re-run is the same no-op.
-      value(await r.run({}));
-      expect(value(await rerun(r.jobs().at(-1)!, { direction: "import", tx: { ops: [] } }))).toEqual({ outcome: "data", rev: base + 1, ops: [] });
       // A run that committed nothing (a dry run) is refused on a re-run: it never commits without its run.
       value(await r.run({ answer: result }, { dryRun: true }));
-      const e = errorOf(await rerun(r.jobs().at(-1)!, result));
+      const e = errorOf(await r.rerun(r.jobs().at(-1)!, result));
       expect(e).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "snapshot" } });
       expect(await r.head()).toBe(base + 1);
-      expect(r.commits).toHaveLength(commits + 2);
+      expect(r.commits).toHaveLength(commits + 1);
+    },
+    LONG,
+  );
+
+  // Review of #938, finding 1 (replay): a record under the job's txId that is not this import's
+  // (another author's, or one with no plugin provenance) is never answered as its commit.
+  test(
+    "import_replay_refuses_a_record_it_did_not_make",
+    async () => {
+      const r = await rig();
+      const result = { direction: "import", tx: { ops: [insert(5, 5, r.ids["$a"])] } };
+      for (const author of ["test", "local:local"]) {
+        // The run stopped before it committed (here: a dry run, which writes nothing).
+        value(await r.run({ answer: result }, { dryRun: true }));
+        const job = r.jobs().at(-1)!;
+        const foreign = await r.commit({ ...tx(job.id, await r.head(), [insert(7, 1, r.ids["$a"])]), author });
+        const e = errorOf(await r.rerun(job, result));
+        expect(e, author).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: job.id, rev: foreign.rev } });
+      }
+    },
+    LONG,
+  );
+
+  // Review of #938, finding 1 (live): the store answers a txId already committed with that
+  // record, so a same-author commit under the job's id is not answered as the import's.
+  test(
+    "import_refuses_a_record_under_its_txid_it_did_not_make",
+    async () => {
+      const r = await rig();
+      const base = await r.head();
+      const fiber = await heldRun(r, { gate: "gate-idem-938", ...answer([insert(5, 5, r.ids["$a"])]) });
+      await expect.poll(() => r.jobs().length, { timeout: LONG / 2, interval: 20 }).toBe(1);
+      const job = r.jobs()[0]!;
+      await r.commit({ ...tx(job.id, base, [insert(9, 1, r.ids["$a"])]), author: "local:local" });
+      r.open("gate-idem-938");
+      const e = errorOf(await Effect.runPromise(Fiber.join(fiber)));
+      expect(e, JSON.stringify(e)).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: job.id } });
+      expect(await r.head()).toBe(base + 1);
+    },
+    LONG,
+  );
+
+  // Review of #938, finding 2: an op with a key fin-core does not know is refused, as a command's is.
+  test(
+    "import_ops_with_unknown_fields_refused",
+    async () => {
+      const r = await rig();
+      const base = await r.head();
+      const e = errorOf(await r.run(answer([{ ...insert(5, 5, r.ids["$a"]), unexpected: 1 }])));
+      expect(e?.code, JSON.stringify(e)).toBe("PLUGIN_TX_INVALID");
+      expect(await r.head()).toBe(base);
+      expect(r.commits).toHaveLength(0);
+    },
+    LONG,
+  );
+
+  // Review of #938, finding 3: the caller's timer fires while the commit is in flight; the cancel
+  // is too late (the job is in its hooks), so the run answers the commit, never PLUGIN_TIMEOUT.
+  test(
+    "import_answers_its_commit_after_the_caller_timeout",
+    async () => {
+      const latch = () => {
+        let open!: () => void;
+        const p = new Promise<void>((r) => (open = r));
+        return { p, open };
+      };
+      const [inCommit, release, cancelled] = [latch(), latch(), latch()];
+      let waits = 0;
+      const r = await rig({
+        // The first wait "times out" once the commit is in flight (the caller's timer).
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
+          cancel: (id) => Effect.sync(() => cancelled.open()).pipe(Effect.andThen(e.cancel(id))),
+        }),
+        // The commit is held until the test lets it go, after the cancel.
+        commit: (c) => (p, t, g, opts) => Effect.promise(async () => (inCommit.open(), await release.p)).pipe(Effect.andThen(c(p, t, g, opts))),
+      });
+      const base = await r.head();
+      const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
+      await cancelled.p;
+      release.open();
+      const done = value(await Effect.runPromise(Fiber.join(fiber)));
+      expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: r.jobs()[0]!.id });
+      expect(await r.head()).toBe(base + 1);
+    },
+    LONG,
+  );
+
+  // Review of #938, finding 4: an empty import's answer was never judged by `tx.commit` (here
+  // refused: an MCP client on a protected branch); a re-run does not turn it into a success.
+  test(
+    "import_replay_of_an_unchecked_empty_import_refused",
+    async () => {
+      const r = await rig({ protectedBranches: ["main"] });
+      r.as(mcp());
+      expect(errorOf(await r.run({}))?.code).toBe("BRANCH_PROTECTED");
+      const e = errorOf(await r.rerun(r.jobs().at(-1)!, { direction: "import", tx: { ops: [] } }));
+      expect(e).toMatchObject({ code: "JOB_PARAMS_INVALID", details: { field: "snapshot" } });
+    },
+    LONG,
+  );
+
+  // Review of #938, optional 5: an author that cannot be resolved never leaves the snapshot held.
+  test(
+    "import_author_resolved_before_the_hold",
+    async () => {
+      const r = await rig({
+        authorOf: () => {
+          throw new Error("no author");
+        },
+      });
+      expect(Exit.isFailure(await r.run({}))).toBe(true);
+      expect(r.cold.host.calls.heldSnapshots()).toBe(0);
+      expect(r.jobs()).toHaveLength(0);
     },
     LONG,
   );
