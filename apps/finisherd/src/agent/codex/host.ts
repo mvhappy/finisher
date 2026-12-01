@@ -17,7 +17,8 @@
 //   spawn's last step before the exec (`codexLaunchGuard`): resolved again (the same path), the
 //   path checked again hop by hop (`checkedTarget`: a repointed link is seen), to the same file
 //   with the same identity; else `{reason: binaryChanged}`. At the exec it is resolved with the
-//   child's own Codex home too (`codeModeHostHome` when Codex would pick another host there). Codex
+//   child's own `CODEX_HOME` too, which Finisher always sets (`childCodexHome`: none, or one with
+//   which Codex would pick another host, is `codeModeHostHome`). Codex
 //   starts the host lazily, at the first code-mode call, after Finisher's last check: a file
 //   swapped in between is a residual.
 // - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none);
@@ -148,14 +149,19 @@ export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" 
 export const codeModeHostRefusal = (e: FinError): boolean => e.code === "PROVIDER_UNAVAILABLE" && /^codeModeHost/.test(String((e.details as { reason?: unknown } | null)?.reason));
 
 /**
- * The `CODEX_HOME` Codex uses in a process with environment `env` (`find_codex_home`): the
- * variable when set and not empty, else `.codex` in the home (`HOME`; Windows `USERPROFILE`).
+ * The `CODEX_HOME` of a Codex process with environment `env`, as Codex reads it when set
+ * (`find_codex_home`: not empty, an existing folder, canonicalized; no `~` expansion). Finisher
+ * sets it on every Codex process it starts (the sandbox: the session's chosen home, the probe's
+ * throwaway `.codex`), so Codex's own fallbacks (the account database, Windows' Profile known
+ * folder) are never used and never guessed here: unset, empty, relative or not a folder is
+ * `{problem}`.
  */
-export function childCodexHome(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform): string | undefined {
+export function childCodexHome(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): { readonly home: string } | { readonly problem: string } {
   const set = env.CODEX_HOME;
-  if (set !== undefined && set !== "") return set;
-  const home = platform === "win32" ? env.USERPROFILE : env.HOME;
-  return home === undefined || home === "" ? undefined : (platform === "win32" ? win32 : posix).join(home, ".codex");
+  if (set === undefined || set === "") return { problem: "Finisher started it without CODEX_HOME (a Finisher bug: it sets one on every Codex process)" };
+  if (!(platform === "win32" ? win32 : posix).isAbsolute(set)) return { problem: `its CODEX_HOME ${set} is not an absolute path (a Finisher bug)` };
+  if (!fs.isDir(set)) return { problem: `its CODEX_HOME ${set} is not a folder (sign Codex in on it first, or set agents.codex.home to one)` };
+  return { home: fs.realpath(set) ?? set };
 }
 
 /**
@@ -174,12 +180,16 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
     finError("PROVIDER_UNAVAILABLE", `Codex's code-mode host changed since Finisher checked it (${host.path}: ${why})`, { harness: HARNESS, reason: "binaryChanged", at: host.path }, repair(host.codex, host.path));
   if (resolveCodeModeHost(host.codex, platform, host.codexHome, fs).path !== host.path) throw changed("Codex would now start another file");
   if (child !== undefined) {
-    const home = childCodexHome(child, platform);
+    const own = childCodexHome(child, platform, fs);
+    if ("problem" in own) {
+      throw finError("PROVIDER_UNAVAILABLE", `Finisher does not start this Codex process: ${own.problem}, so which code-mode host it starts is not known`, { harness: HARNESS, reason: "codeModeHostHome" }, "try again; if it persists, report it: Finisher sets CODEX_HOME on every Codex process");
+    }
+    const home = own.home;
     const there = resolveCodeModeHost(host.codex, platform, home, fs).path;
     if (there !== host.path) {
       throw finError(
         "PROVIDER_UNAVAILABLE",
-        `with this process's Codex home (${home ?? "none"}) Codex would start the code-mode host ${there}, not ${host.path}, which Finisher checked for the home ${host.codexHome ?? "none"}`,
+        `with this process's Codex home (${home}) Codex would start the code-mode host ${there}, not ${host.path}, which Finisher checked for the home ${host.codexHome ?? "none"}`,
         { harness: HARNESS, reason: "codeModeHostHome", at: there },
         `reinstall Codex so that its package names its own host (${codexRepair(host.codex)}), or run finisherd on the Codex home the install belongs to; then try again`,
       );

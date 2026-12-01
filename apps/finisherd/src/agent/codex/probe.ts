@@ -294,7 +294,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
   // The user's Codex install is read, as for a session (`adapter.ts`, `install.ts`).
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), ...(deps.guard?.extraRead ?? []), node], ...(deps.guard === undefined ? {} : { beforeExec: deps.guard.beforeExec }) }));
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), ...(deps.guard?.extraRead ?? []), node], ownCodexHome: true, ...(deps.guard === undefined ? {} : { beforeExec: deps.guard.beforeExec }) }));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).

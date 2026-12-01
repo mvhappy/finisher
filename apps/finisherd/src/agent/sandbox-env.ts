@@ -269,6 +269,8 @@ export interface AssertOptions {
    * Without it the home variable is refused and `HOME` is `tmp/home`.
    */
   readonly cli?: Readonly<Record<string, string>>;
+  /** A host sandbox's Codex process (the probe, #831): `CODEX_HOME` must be its throwaway home's `.codex`. */
+  readonly hostCodexHome?: boolean;
   readonly platform?: NodeJS.Platform;
 }
 
@@ -307,13 +309,15 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
   if (cli !== undefined && homeVar !== undefined && cli[homeVar] !== undefined) keys.add(homeVar);
   // Every harness's CLI process has `finisherd`'s own `HOME` and `SHELL`, the fake's too.
   for (const k of cliNames) if (cli?.[k] !== undefined) keys.add(k);
+  const hostCodex = host && opts.hostCodexHome === true && s.harness === "codex" && cli === undefined;
+  if (hostCodex) keys.add("CODEX_HOME");
   const extra = new Set(opts.extra ?? []);
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
     if (neverInSession(k)) fail("a variable that never passes", k);
     if (isKey(k)) fail("a secret", k);
     if (host && hasFolded(SESSION_ONLY, k)) fail("a session variable in a host sandbox", k);
-    if (homeVar !== undefined && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar)) fail("a CLI home variable outside the CLI process", k);
+    if (homeVar !== undefined && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar) && !(hostCodex && k === "CODEX_HOME")) fail("a CLI home variable outside the CLI process", k);
     const value = EXTRA_VALUES[k];
     // `FIN_CALL` for every harness but Claude Code, whose calls no process of Finisher's runs (7D Task 20).
     const callId = k === "FIN_CALL" && s.harness !== "claudeCode";
@@ -349,6 +353,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
   under("TMPDIR", "tmp");
   under("GIT_CONFIG_GLOBAL", "git", "config");
   under("GNUPGHOME", "tmp", "gnupg");
+  if (hostCodex && env.CODEX_HOME !== path.join(base, "tmp", "home", ".codex")) fail("not the host sandbox's own Codex home", "CODEX_HOME");
   if (cli !== undefined) {
     // The CLI process (plan 7D Task 19): `finisherd`'s own home names, exactly.
     if (need("HOME") !== cli.HOME) fail("not finisherd's own home", "HOME");

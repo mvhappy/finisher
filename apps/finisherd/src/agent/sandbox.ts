@@ -71,9 +71,9 @@
 // project, no credential; the CLI's home for detection only (its spawn is the CLI's), never for
 // the probe. Non-spawning parts live in `sandbox-input.ts`.
 import { randomBytes } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
@@ -449,11 +449,24 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               const s = { id: b.id, harness: b.harness };
               if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform);
               // The CLI process: `finisherd`'s own home names over the session's (`cliEnv`).
-              const cli = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
+              const cliOwn = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
+              // #831: a Codex process always gets its `CODEX_HOME` from Finisher, never Codex's own
+              // fallback (the account database, Windows' Profile folder): the CLI process the chosen
+              // home, the default one included, once it is a folder (Codex refuses a missing one).
+              const chosen = cliOwn !== undefined && b.harness === "codex" && cliOwn.CODEX_HOME === undefined && home !== undefined ? home.dir : undefined;
+              const isFolder = chosen !== undefined && (await stat(chosen).then((st) => st.isDirectory(), () => false));
+              const cli = cliOwn === undefined || !isFolder ? cliOwn : { ...cliOwn, CODEX_HOME: chosen! };
+              // A host sandbox's Codex (the probe): its throwaway home's `.codex`.
+              let codexHome: string | undefined;
+              if (opts.ownCodexHome === true) {
+                if (b.host !== true || b.harness !== "codex" || cli !== undefined) throw finError("USAGE", "only a Codex process of a host sandbox runs on its own Codex home", { sessionId: b.id, reason: "ownCodexHome" });
+                codexHome = (platform === "win32" ? win32 : posix).join((env as Readonly<Record<string, string | undefined>>).HOME ?? "", ".codex");
+                await mkdir(codexHome, { recursive: true, mode: 0o700 });
+              }
               let childEnv = env;
-              if (opts.env !== undefined || cli !== undefined) {
-                childEnv = { ...env, ...opts.env, ...cli };
-                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }) });
+              if (opts.env !== undefined || cli !== undefined || codexHome !== undefined) {
+                childEnv = { ...env, ...opts.env, ...cli, ...(codexHome === undefined ? {} : { CODEX_HOME: codexHome }) };
+                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }), ...(codexHome === undefined ? {} : { hostCodexHome: true }) });
               }
               let input = base;
               // The CLI process without a grant it can have (O5) starts `direct`, it alone.

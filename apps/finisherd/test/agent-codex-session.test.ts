@@ -286,7 +286,7 @@ describe("the launch runs what detection probed (#874, review of 014e68664)", ()
     // The probe never starts the host: no grant of it, only the last checks (with its throwaway home).
     expect(bin).not.toBe("");
     expect(guards[0]?.extraRead).toEqual([]);
-    expect(() => guards[0]?.beforeExec({ HOME: join(dirname(realpathSync(bin)), "throwaway") })).not.toThrow();
+    expect(() => guards[0]?.beforeExec({ CODEX_HOME: dirname(realpathSync(bin)) })).not.toThrow();
   });
 
   withFake("an_absent_identity_is_refused (review of e1c555581): never a pass", async () => {

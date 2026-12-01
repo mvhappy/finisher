@@ -52,6 +52,11 @@ export interface SpawnOptions {
    * starts with (#831: the Codex home that decides which code-mode host Codex starts).
    */
   readonly beforeExec?: (env: Readonly<Record<string, string | undefined>>) => void;
+  /**
+   * A Codex process of a host sandbox (the probe, #831): `CODEX_HOME` is the throwaway home's
+   * `.codex`, made, so Codex never falls back to a home of its own choosing.
+   */
+  readonly ownCodexHome?: true;
 }
 
 export interface SessionSandbox {

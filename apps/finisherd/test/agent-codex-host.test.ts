@@ -251,8 +251,11 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     const guard = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: false });
     expect(guard.extraRead).toEqual([]);
     // Not a standalone install: any child's home resolves the same host.
-    expect(() => guard.beforeExec({ HOME: join(tmp, "throwaway") })).not.toThrow();
-    expect(() => guard.beforeExec({ CODEX_HOME: join(tmp, "codex-home") })).not.toThrow();
+    for (const d of ["throwaway", "codex-home"]) mkdirSync(join(tmp, d, ".codex"), { recursive: true });
+    expect(() => guard.beforeExec({ CODEX_HOME: join(tmp, "throwaway", ".codex") })).not.toThrow();
+    expect(() => guard.beforeExec({ CODEX_HOME: join(tmp, "codex-home", ".codex") })).not.toThrow();
+    // No CODEX_HOME (Finisher always sets one) is never guessed from HOME.
+    expect(() => guard.beforeExec({ HOME: join(tmp, "throwaway") })).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostHome" }), message: expect.stringContaining("without CODEX_HOME") }));
     // The probe runs it as its spawn's last step: a host changed by then stops the probe before Codex runs.
     appendFileSync(join(fake.dir, HOST), "swapped");
     const exit = await Effect.runPromiseExit(probeCodex({ sandbox: sandboxDeps(), binary: real, timeoutMs: 15_000, mode: "auto", guard }));
@@ -361,11 +364,29 @@ test("standalone_containment_is_by_component_and_case_as_written", () => {
 });
 
 describe("the host is resolved with the Codex home of the process about to start (#831, second review)", () => {
-  test("the_child's_codex_home: CODEX_HOME when set, else the home's .codex", () => {
-    expect(childCodexHome({ CODEX_HOME: "/c", HOME: "/h" }, "linux")).toBe("/c");
-    expect(childCodexHome({ CODEX_HOME: "", HOME: "/h" }, "linux")).toBe("/h/.codex");
-    expect(childCodexHome({ USERPROFILE: "C:\\U" }, "win32")).toBe("C:\\U\\.codex");
-    expect(childCodexHome({}, "linux")).toBeUndefined();
+  test("the_child's_codex_home: only CODEX_HOME, as Codex reads it, never a fallback (#831, third review)", () => {
+    const fs = fakeFs({}, ["/c", "C:\\c"]);
+    expect(childCodexHome({ CODEX_HOME: "/c", HOME: "/h" }, "linux", fs)).toEqual({ home: "/c" });
+    // Never a fallback: unset or empty is Finisher's bug, whatever HOME or USERPROFILE say.
+    for (const env of [{ CODEX_HOME: "", HOME: "/h" }, { HOME: "/h" }, {}]) expect(childCodexHome(env, "linux", fs)).toMatchObject({ problem: expect.stringContaining("without CODEX_HOME") });
+    expect(childCodexHome({ USERPROFILE: "C:\\U" }, "win32", fs)).toMatchObject({ problem: expect.stringContaining("without CODEX_HOME") });
+    // As Codex reads one: no `~` expansion (relative), an existing folder.
+    expect(childCodexHome({ CODEX_HOME: "~/.codex" }, "linux", fs)).toMatchObject({ problem: expect.stringContaining("not an absolute path") });
+    expect(childCodexHome({ CODEX_HOME: "/missing" }, "linux", fs)).toMatchObject({ problem: expect.stringContaining("not a folder") });
+  });
+
+  test("windows: USERPROFILE does not decide (Codex reads the Profile known folder; Finisher sets CODEX_HOME)", () => {
+    const rel = "C:\\U\\.codex\\packages\\standalone\\releases\\0.167.0";
+    const H = "codex-code-mode-host.exe";
+    const fs = fakeFs({ [`${rel}\\codex.exe`]: "", [`${rel}\\codex-resources\\${H}`]: "", [`${rel}\\${H}`]: "" }, ["C:\\U\\.codex", rel, `${rel}\\codex-resources`]);
+    const picked = (env: Record<string, string>) => {
+      const h = childCodexHome(env, "win32", fs);
+      return "problem" in h ? h.problem : resolveCodeModeHost(`${rel}\\codex.exe`, "win32", h.home, fs).path;
+    };
+    const home = "C:\\U\\.codex";
+    expect(picked({ CODEX_HOME: home, USERPROFILE: "C:\\U" })).toBe(`${rel}\\codex-resources\\${H}`);
+    expect(picked({ CODEX_HOME: home, USERPROFILE: "C:\\fin\\agents\\host-x\\tmp\\home" })).toBe(`${rel}\\codex-resources\\${H}`);
+    expect(picked({ USERPROFILE: "C:\\U" })).toContain("without CODEX_HOME");
   });
 
   test.skipIf(NO_FAKE || WIN)("a_legacy_standalone_release: the session on its home passes; another home, and the probe's throwaway one, are refused", async () => {
@@ -379,7 +400,8 @@ describe("the host is resolved with the Codex home of the process about to start
     expect(host.path).toBe(join(rel, "codex-resources", HOST));
     const session = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: true });
     expect(() => session.beforeExec({ CODEX_HOME: home })).not.toThrow();
-    expect(() => session.beforeExec({ HOME: join(tmp, "home") })).not.toThrow();
+    expect(() => session.beforeExec({ HOME: join(tmp, "home") })).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostHome" }) }));
+    mkdirSync(join(tmp, "elsewhere"));
     const other = (() => {
       try {
         session.beforeExec({ CODEX_HOME: join(tmp, "elsewhere") });
@@ -470,4 +492,51 @@ describe("a host under a path the agent profile denies, confined (#831, second r
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
   }, 60_000);
+});
+
+describe("every Codex process Finisher starts carries CODEX_HOME (#831, third review)", () => {
+  test.skipIf(NO_FAKE || WIN)("the_probe: its throwaway home's .codex, made", async () => {
+    const fake = installFake("probe-env");
+    const real = realpathSync(fake.bin);
+    const host = checkCodeModeHost(real, { platform: process.platform, dev: true });
+    const inner = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: false });
+    const seen: Readonly<Record<string, string | undefined>>[] = [];
+    const guard = { ...inner, beforeExec: (env: Readonly<Record<string, string | undefined>>) => (seen.push(env), inner.beforeExec(env)) };
+    const r = await Effect.runPromise(probeCodex({ sandbox: sandboxDeps(), binary: real, timeoutMs: 15_000, mode: "auto", guard }));
+    expect(r.version).toBe(PIN);
+    expect(seen).toHaveLength(1);
+    const env = seen[0]!;
+    expect(env.CODEX_HOME).toBe(join(env.HOME!, ".codex"));
+    expect(env.HOME).toMatch(/[/\\]tmp[/\\]home$/);
+    expect(existsSync(env.CODEX_HOME!)).toBe(true);
+  });
+
+  test.skipIf(WIN)("a_session's_cli_process: the chosen home (the default ~/.codex included); a host sandbox's other processes none", async () => {
+    const data = join(tmp, "sdata");
+    const project = join(tmp, "P");
+    const home = join(tmp, "uhome");
+    for (const d of [data, project, join(home, ".codex")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    const session = { id: "01S0000000000000000000000C", projectId: "01P0000000000000000000000C", harness: "codex", mode: "draft" } as unknown as Session;
+    const scope = await Effect.runPromise(Scope.make());
+    try {
+      const deps: SessionSandboxDeps = { ...sandboxDeps(), serverData: data, projectDirOf: () => project, parent: { PATH: "/usr/bin:/bin", HOME: home, LANG: "C.UTF-8" } };
+      const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(session, "codex", deps)));
+      const run = async (o: { cliHome?: true }) => {
+        const c = await Effect.runPromise(box.spawn(["/bin/sh", "-c", 'printf %s "${CODEX_HOME-unset}"'], { cwd: box.workspace, stdio: "pipe", ...o }));
+        c.stdin.end();
+        let text = "";
+        c.stdout.on("data", (b: Buffer) => (text += b.toString()));
+        await c.exited;
+        return text;
+      };
+      expect(await run({ cliHome: true })).toBe(join(home, ".codex"));
+      // The session's own processes (the agent's commands) never get it.
+      expect(await run({})).toBe("unset");
+      // A session's spawn asking for a host sandbox's own Codex home is refused.
+      const bad = await Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", ownCodexHome: true }));
+      expect(JSON.stringify(bad)).toContain("ownCodexHome");
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  });
 });
