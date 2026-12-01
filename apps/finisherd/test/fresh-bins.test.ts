@@ -48,8 +48,9 @@ describe("freshBuilds", () => {
       ["target", "build --release -p fin-eval"],
       ["target", "build -p fin-agent-fakes --bin fake-claude"],
       ["target", "build -p fin-agent-fakes --bin fake-codex"],
+      ["target", "build -p fin-codecs --features testing --example make_fixture"],
     ]);
-    expect(got.map((b) => b.anew)).toEqual([false, false, false, true]);
+    expect(got.map((b) => b.anew)).toEqual([false, false, false, true, true]);
   });
 
   test("a release fin and fake-claude under CARGO_TARGET_DIR: rebuilt there, one call per package", () => {
@@ -78,6 +79,13 @@ describe("freshBuilds", () => {
     expect(got.map(args)).toEqual(["build --release -p fin", "build -p fin-eval", "build -p fin-agent-fakes --bin fake-codex"]);
   });
 
+  test("the make_fixture example (#1034): rebuilt in the profile dir the tests would run it from, `examples/` below it", () => {
+    touch(join(repo, "ct", "release", "examples"), "make_fixture");
+    touch(join(repo, "ct", "debug", "examples"), "make_fixture");
+    const got = rebuilt(freshBuilds(repo, { CARGO_TARGET_DIR: join(repo, "ct") }));
+    expect(got.map((b) => [relative(repo, b.targetDir), args(b)])).toEqual([["ct", "build --release -p fin-codecs --features testing --example make_fixture"]]);
+  });
+
   test("CARGO_TARGET_DIR without the binary (#762): built anew there, never in the checkout's target", () => {
     for (const custom of [join(repo, "ct"), "ct"]) {
       mkdirSync(join(repo, "ct", "release"), { recursive: true });
@@ -90,6 +98,7 @@ describe("freshBuilds", () => {
         ["ct", "build -p fin-eval", true],
         ["ct", "build -p fin-agent-fakes --bin fake-claude", true],
         ["ct", "build -p fin-agent-fakes --bin fake-codex", true],
+        ["ct", "build -p fin-codecs --features testing --example make_fixture", true],
       ]);
       rmSync(join(repo, "ct"), { recursive: true, force: true });
       rmSync(join(repo, "target"), { recursive: true, force: true });

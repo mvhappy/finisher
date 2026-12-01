@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseArtifacts, runnerOf, testEnv } from "./land-rust-tests.mjs";
+import { builtExamples, parseArtifacts, runnerOf, testEnv } from "./land-rust-tests.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
 // setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
@@ -22,6 +22,34 @@ test("parseArtifacts keeps the test executables (unit and integration), with the
   const r = parseArtifacts(lines, packages);
   assert.deepEqual(r.tests.map((t) => [t.crate, t.version, t.target, t.exe]), [["fin-a", "0.1.0", "fin_a", "/t/release/deps/fin_a-1"], ["fin-a", "0.1.0", "golden", "/t/release/deps/golden-2"]]);
   assert.deepEqual(r.linked, ["/t/release/build/x/out/lib", "/t/release/build/y/out"]);
+});
+
+test("builtExamples names the built examples the TypeScript tests run (#1034)", () => {
+  const ex = (name, executable) => art({ target: { name, kind: ["example"], src_path: `/w/crates/fin-a/examples/${name}.rs` }, executable, profile: { test: false } });
+  const lines = [ex("make_fixture", "/t/release/examples/make_fixture"), ex("demo", "/t/release/examples/demo"), art({ target: { name: "make_fixture", kind: ["lib"], src_path: "/x" }, executable: "/t/x" }), "   Compiling", "{not json"];
+  assert.deepEqual([...builtExamples(lines)], [["make_fixture", "/t/release/examples/make_fixture"]]);
+  assert.deepEqual([...builtExamples([ex("make_fixture", null)])], []);
+  assert.deepEqual([...builtExamples([])], []);
+});
+
+test("a build that built no make_fixture example fails, naming it (#1034)", { skip: process.platform === "win32" && "sh fake cargo" }, async () => {
+  const { mkdtempSync, writeFileSync, existsSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const dir = mkdtempSync(join(tmpdir(), "fin-land-tests-"));
+  try {
+    const cargo = join(dir, "cargo");
+    writeFileSync(cargo, `#!/bin/sh\nif [ "$1" = metadata ]; then echo '{"packages":[],"target_directory":"${dir}"}'; exit 0; fi\nexit 0\n`);
+    chmodSync(cargo, 0o755);
+    const script = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
+    const b = spawnSync(process.execPath, [script, "build"], { encoding: "utf8", env: { ...baseEnv, PATH: `${dir}:${process.env.PATH}`, CARGO_TARGET_DIR: dir } });
+    assert.equal(b.status, 1, b.stderr);
+    assert.match(b.stderr, /did not build the example\(s\) make_fixture/);
+    assert.equal(existsSync(join(dir, "land-tests.json")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("runnerOf reads the OS's runner from .cargo/config.toml", () => {
