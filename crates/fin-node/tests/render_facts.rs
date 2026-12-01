@@ -647,10 +647,16 @@ fn stored(e: &Env) -> (Store, String) {
 /// folder's beat file: after it the beat thread writes nothing (#1044: a beat between two
 /// snapshots once failed `facts_write_nothing`). The wait only guards against a hang.
 fn beaten(s: &Store) {
-    let table = s.lease().expect("the creator holds main's lease").scheduler();
+    let table = s
+        .lease()
+        .expect("the creator holds main's lease")
+        .scheduler();
     let t0 = Instant::now();
     while table.beats() + table.failed_beats() == 0 {
-        assert!(t0.elapsed() < Duration::from_secs(60), "the lease never beat");
+        assert!(
+            t0.elapsed() < Duration::from_secs(60),
+            "the lease never beat"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
