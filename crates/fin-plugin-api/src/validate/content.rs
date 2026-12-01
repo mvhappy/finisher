@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 use super::{ContentChecks, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx};
 use crate::contribution::{ContributionKind, consumable};
 use crate::icons::is_host_icon;
-use crate::manifest::{CommandAliasState, MAX_COMMAND_ALIASES, Manifest, is_command_category};
+use crate::manifest::{
+    CommandAliasState, CommandAudience, CommandInput, MAX_COMMAND_ALIASES, Manifest,
+    is_command_category,
+};
 use crate::permission::Permission;
 use crate::protocol::{MAX_COMMAND_TIMEOUT_S, MAX_HOOK_TIMEOUT_S};
 
@@ -210,15 +213,26 @@ pub struct UiOnlySoleWarning {
     pub details: Value,
 }
 
-/// One `uiOnlySole {command}` warning per `ui`-only command when the manifest declares neither
-/// analyzers (artifacts) nor slots (fc §5.15, plan 8K Decision 5).
+/// One `uiOnlySole {command}` warning per `ui`-only command when the manifest exposes no
+/// agent-readable data source (fc §5.15, §5.10, plan 8K Decision 5).
+///
+/// Static manifest limitation: commands do not yet declare output schemas or link to the
+/// specific artifact, slot, or agent command that exposes the same data. This heuristic warns
+/// only when the manifest declares neither analyzers (artifacts), nor `slots`, nor any
+/// agent-callable read command (`writes: false` with `agent` audience); an unrelated analyzer,
+/// slot, or read command therefore suppresses the warning until output/source metadata exists.
 pub fn ui_only_sole_warnings(m: &Manifest) -> Vec<UiOnlySoleWarning> {
-    let exposes_data = !m.contributes.analyzers.is_empty()
-        || m.contributes.kinds().contains(&ContributionKind::Slots)
+    let has_slots = m.contributes.kinds().contains(&ContributionKind::Slots)
         || m.contributes
             .unsupported()
             .iter()
             .any(|k| k == ContributionKind::Slots.key());
+    let has_agent_read_command = m
+        .contributes
+        .commands
+        .iter()
+        .any(|c| c.has_audience(CommandAudience::Agent) && !c.writes);
+    let exposes_data = !m.contributes.analyzers.is_empty() || has_slots || has_agent_read_command;
     if exposes_data {
         return Vec::new();
     }
@@ -329,6 +343,28 @@ fn commands(m: &Manifest, out: &mut Vec<Invalid>) {
                 )
                 .with("icon", icon.as_str()),
             );
+        }
+        if c.input == Some(CommandInput::Selection) {
+            const SELECTION_ARGS: &[&str] = &["item", "range", "timeline"];
+            let has_selection_arg = c
+                .args
+                .as_value()
+                .get("properties")
+                .and_then(Value::as_object)
+                .is_some_and(|props| SELECTION_ARGS.iter().any(|k| props.contains_key(*k)));
+            if !has_selection_arg {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{base}/input"),
+                        "commandInput",
+                        format!(
+                            "command {} has input: selection but declares none of item, range or timeline arguments",
+                            c.name
+                        ),
+                    )
+                    .with("command", c.name.as_str()),
+                );
+            }
         }
     }
 }

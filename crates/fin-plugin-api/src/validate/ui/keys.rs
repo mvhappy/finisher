@@ -7,22 +7,29 @@
 //! - `menuGroup`: `group` is not a content name;
 //! - `menuActionArgs`: `args` set on a menu entry targeting a shell `action`;
 //! - `menuArgIdsOnly`: menu `args` binding does not name an id-only host-context path;
+//! - `menuArgType`: menu `args` binding's value type does not match the argument schema;
 //! - `foreignCommand`: menu entry or `ui.keybindings` entry names another plugin's command;
+//! - `agentOnlyCommand`: menu entry or keybinding names an `agent`-only command (fc §5.15);
 //! - `commandRef`: malformed `plugin:<id>/<name>` command reference;
 //! - `commandUnknown`, `argUnknown`, `liveSource`, `contextPath` (same reasons as `tree.rs`);
 //! - `actionId`: malformed shell action id;
-//! - `trustActionUnbindable`: action is in `TRUST_ACTIONS` (never bindable);
+//! - `trustActionUnbindable`: action is in the `trust` namespace (`trust` or `trust.*`, never
+//!   bindable);
 //! - `bindingTarget`: keybinding does not name exactly one of `command` and `action`;
 //! - `chord`: chord fails platform-neutral grammar or names a key outside `CHORD_KEYS`;
 //! - `reservedChord`: chord (canonicalised) is in `RESERVED_CHORDS`;
-//! - `keymapName`, `duplicateKeymap`, `keymapExtends`;
+//! - `duplicateKeybinding`: same canonical chord and `when` bound twice in `ui.keybindings` or in
+//!   one keymap;
+//! - `keymapName`, `duplicateKeymap`, `keymapExtends`, `keymapExtendsCycle`;
 //! - `schema`: non-boolean `revealable` on an untyped `ui.panels[]` entry.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value;
 
 use super::super::Invalid;
 use super::tree::{esc, when};
-use crate::content_ref::is_content_name;
+use crate::content_ref::{ContentRef, is_content_name};
 use crate::customise::names::{AliasKind, check_ref};
 use crate::manifest::ui::chords::{Chord, is_reserved, is_trust_action};
 use crate::manifest::ui::context::{PathClass, classify, dotted, is_context_id_path};
@@ -37,12 +44,23 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
     for (i, entry) in ui.menus.iter().flatten().enumerate() {
         menu(m, entry, &format!("{UI}/menus/{i}"), out);
     }
+    let mut seen_chords = BTreeSet::new();
     for (i, kb) in ui.keybindings.iter().flatten().enumerate() {
-        binding(m, kb, &format!("{UI}/keybindings/{i}"), false, out);
+        binding(
+            m,
+            kb,
+            &format!("{UI}/keybindings/{i}"),
+            false,
+            &mut seen_chords,
+            out,
+        );
     }
-    let mut keymap_names = BTreeSet::new();
-    for (i, km) in ui.keymaps.iter().flatten().enumerate() {
-        keymap(m, km, &format!("{UI}/keymaps/{i}"), &mut keymap_names, out);
+    if let Some(kms) = &ui.keymaps {
+        let mut keymap_names = BTreeSet::new();
+        for (i, km) in kms.iter().enumerate() {
+            keymap(m, km, &format!("{UI}/keymaps/{i}"), &mut keymap_names, out);
+        }
+        keymap_extends_cycles(m, kms, out);
     }
     // Until Task 6 types `ui.panels`, validate `revealable` on untyped panel objects.
     for (i, panel) in ui.panels.iter().flatten().enumerate() {
@@ -78,7 +96,7 @@ fn check_command<'a>(
     allow_foreign: bool,
     out: &mut Vec<Invalid>,
 ) -> Option<&'a CommandContribution> {
-    if raw.starts_with("plugin:") {
+    let resolved = if raw.starts_with("plugin:") {
         let Some((id, name)) = parse_qualified_command(raw) else {
             out.push(
                 Invalid::manifest(
@@ -103,8 +121,8 @@ fn check_command<'a>(
             }
             return None;
         }
-        return match own_command(m, name) {
-            Some(c) => Some(c),
+        match own_command(m, name) {
+            Some(c) => c,
             None => {
                 out.push(
                     Invalid::manifest(
@@ -114,24 +132,39 @@ fn check_command<'a>(
                     )
                     .with("command", name),
                 );
-                None
+                return None;
             }
-        };
-    }
-    match own_command(m, raw) {
-        Some(c) => Some(c),
-        None => {
-            out.push(
-                Invalid::manifest(
-                    at,
-                    "commandUnknown",
-                    format!("{raw:?} is not one of the plugin's commands"),
-                )
-                .with("command", raw),
-            );
-            None
         }
+    } else {
+        match own_command(m, raw) {
+            Some(c) => c,
+            None => {
+                out.push(
+                    Invalid::manifest(
+                        at,
+                        "commandUnknown",
+                        format!("{raw:?} is not one of the plugin's commands"),
+                    )
+                    .with("command", raw),
+                );
+                return None;
+            }
+        }
+    };
+    if resolved.is_agent_only() {
+        out.push(
+            Invalid::manifest(
+                at,
+                "agentOnlyCommand",
+                format!(
+                    "command {} has audience [agent] only and cannot appear in menus or keybindings",
+                    resolved.name
+                ),
+            )
+            .with("command", resolved.name.as_str()),
+        );
     }
+    Some(resolved)
 }
 
 /// Validates a shell `action` id and refuses unbindable trust actions.
@@ -204,7 +237,7 @@ fn menu(m: &Manifest, entry: &MenuEntry, at: &str, out: &mut Vec<Invalid>) {
         let props = cmd.args.as_value().get("properties");
         for (name, b) in args {
             let ptr = format!("{at}/args/{}", esc(name));
-            if props.and_then(|p| p.get(name)).is_none() {
+            let Some(arg_schema) = props.and_then(|p| p.get(name)) else {
                 out.push(
                     Invalid::manifest(
                         &ptr,
@@ -214,18 +247,53 @@ fn menu(m: &Manifest, entry: &MenuEntry, at: &str, out: &mut Vec<Invalid>) {
                     .with("command", cmd.name.as_str()),
                 );
                 continue;
-            }
-            menu_arg_bind(b, &ptr, out);
+            };
+            menu_arg_bind(b, arg_schema, &cmd.name, &ptr, out);
         }
     }
     when(entry.when.as_ref(), &format!("{at}/when"), out);
 }
 
-/// Validates a menu entry's argument binding: id-only host-context paths only (fc §5.5).
-fn menu_arg_bind(b: &Bind, at: &str, out: &mut Vec<Invalid>) {
+/// Whether an id-only host-context path's value type matches the command argument's schema node.
+fn menu_arg_type_ok(path: &str, schema: &Value) -> bool {
+    let ty = schema.get("type").and_then(Value::as_str);
+    match path {
+        "selection.ids" => {
+            ty == Some("array")
+                && schema
+                    .get("items")
+                    .and_then(|i| i.get("type"))
+                    .and_then(Value::as_str)
+                    == Some("string")
+        }
+        "project.id" | "branch.id" => ty == Some("string"),
+        _ => false,
+    }
+}
+
+/// Validates a menu entry's argument binding: id-only host-context paths matching the argument's
+/// schema type (fc §5.5).
+fn menu_arg_bind(b: &Bind, arg_schema: &Value, cmd_name: &str, at: &str, out: &mut Vec<Invalid>) {
     match b {
         Bind::Context(p) => match classify(p) {
-            Some(PathClass::Context) if is_context_id_path(p) => {}
+            Some(PathClass::Context) if is_context_id_path(p) => {
+                if !menu_arg_type_ok(p, arg_schema) {
+                    let expected = if p == "selection.ids" {
+                        "an array of strings"
+                    } else {
+                        "a string"
+                    };
+                    out.push(
+                        Invalid::manifest(
+                            at,
+                            "menuArgType",
+                            format!("{p} yields {expected}, which does not match argument schema"),
+                        )
+                        .with("command", cmd_name)
+                        .with("context", p.as_str()),
+                    );
+                }
+            }
             Some(PathClass::Context) => out.push(
                 Invalid::manifest(
                     at,
@@ -234,7 +302,7 @@ fn menu_arg_bind(b: &Bind, at: &str, out: &mut Vec<Invalid>) {
                         "{p} does not carry ids only; menu args may bind only id host-context paths"
                     ),
                 )
-                .with("path", p.as_str()),
+                .with("context", p.as_str()),
             ),
             Some(PathClass::Live) => out.push(
                 Invalid::manifest(
@@ -269,20 +337,41 @@ fn menu_arg_bind(b: &Bind, at: &str, out: &mut Vec<Invalid>) {
     }
 }
 
-fn binding(m: &Manifest, kb: &Keybinding, at: &str, allow_foreign: bool, out: &mut Vec<Invalid>) {
+fn binding(
+    m: &Manifest,
+    kb: &Keybinding,
+    at: &str,
+    allow_foreign: bool,
+    seen_chords: &mut BTreeSet<(String, Option<String>)>,
+    out: &mut Vec<Invalid>,
+) {
     match Chord::parse(&kb.chord) {
         Err(e) => out.push(
             Invalid::manifest(&format!("{at}/chord"), "chord", e.to_string())
                 .with("chord", kb.chord.as_str()),
         ),
         Ok(parsed) => {
+            let canon = parsed.canonical();
             if is_reserved(&parsed) {
-                let canon = parsed.canonical();
                 out.push(
                     Invalid::manifest(
                         &format!("{at}/chord"),
                         "reservedChord",
                         format!("{canon} is a reserved chord; plugins and keymaps cannot bind it"),
+                    )
+                    .with("chord", canon.as_str()),
+                );
+            }
+            let when_key = kb
+                .when
+                .as_ref()
+                .map(|w| serde_json::to_string(w).expect("expr serialises"));
+            if !seen_chords.insert((canon.clone(), when_key)) {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{at}/chord"),
+                        "duplicateKeybinding",
+                        format!("chord {canon} is bound twice with the same condition"),
                     )
                     .with("chord", canon),
                 );
@@ -341,7 +430,69 @@ fn keymap<'a>(
             .with("extends", ext.as_str()),
         );
     }
+    let mut seen_chords = BTreeSet::new();
     for (j, kb) in km.bindings.iter().enumerate() {
-        binding(m, kb, &format!("{at}/bindings/{j}"), true, out);
+        binding(
+            m,
+            kb,
+            &format!("{at}/bindings/{j}"),
+            true,
+            &mut seen_chords,
+            out,
+        );
+    }
+}
+
+/// Resolves `ext` to a keymap name within `m`'s own `ui.keymaps`, if it points there.
+/// Bare `"default"` always refers to the host's built-in default keymap, never a pack's own.
+fn local_keymap_target(
+    m: &Manifest,
+    ext: &str,
+    own: &BTreeMap<&str, Option<&str>>,
+) -> Option<String> {
+    if let Ok(cr) = ContentRef::parse(ext) {
+        (cr.id == m.id && own.contains_key(cr.name.as_str())).then_some(cr.name)
+    } else if ext != "default" && own.contains_key(ext) {
+        Some(ext.to_string())
+    } else {
+        None
+    }
+}
+
+/// Refuses self-extension and direct or indirect `extends` cycles among a pack's own keymaps.
+fn keymap_extends_cycles(m: &Manifest, keymaps: &[Keymap], out: &mut Vec<Invalid>) {
+    let mut own: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    for km in keymaps {
+        if is_content_name(&km.name) {
+            own.entry(km.name.as_str())
+                .or_insert(km.extends.as_deref());
+        }
+    }
+    for (i, km) in keymaps.iter().enumerate() {
+        let Some(ext) = km.extends.as_deref() else {
+            continue;
+        };
+        let mut visited = BTreeSet::new();
+        let mut cur = local_keymap_target(m, ext, &own);
+        while let Some(name) = cur {
+            if name == km.name {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{UI}/keymaps/{i}/extends"),
+                        "keymapExtendsCycle",
+                        format!("keymap {} extends itself in a cycle via {ext}", km.name),
+                    )
+                    .with("extends", ext),
+                );
+                break;
+            }
+            if !visited.insert(name.clone()) {
+                break;
+            }
+            cur = own
+                .get(name.as_str())
+                .and_then(|e| *e)
+                .and_then(|e| local_keymap_target(m, e, &own));
+        }
     }
 }

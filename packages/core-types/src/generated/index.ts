@@ -8408,12 +8408,13 @@ export interface CommandContribution {
    */
   audience?: CommandAudience[];
   /**
-   * Palette and menu category from [`COMMAND_CATEGORIES`] (fc §3.8). Host feature
-   * `field:commands[].category`.
+   * Palette and menu category from the host's closed command categories table (fc §3.8). Host
+   * feature `field:commands[].category`.
    */
   category?: string;
   /**
-   * Icon name from [`crate::icons::HOST_ICONS`] (fc §3.8). Host feature `field:commands[].icon`.
+   * Icon name from the host's closed icon table (fc §3.8). Host feature
+   * `field:commands[].icon`.
    */
   icon?: string;
   /**
@@ -11601,7 +11602,8 @@ export interface PlanSource {
  * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
  * {names}` (one the planned version lists as a retired alias: it stops running), `previewApi
  * {kinds}` (the preview contribution kinds it contributes, which the host may change in a
- * minor, fc §3.14).
+ * minor, fc §3.14), `uiOnlySole {command}` (a `ui`-only command when the manifest exposes no
+ * analyzer, slot or agent-callable read command, fc §5.15).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -12054,7 +12056,7 @@ export interface KeyInput {
   renderVersion: number;
 }
 /**
- * One keybinding in `contributes.ui.keybindings` or inside a [`Keymap`] (fc §5.5): carries no
+ * One keybinding in `contributes.ui.keybindings` or inside a `Keymap` (fc §5.5): carries no
  * label, title, or icon (`deny_unknown_fields`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema

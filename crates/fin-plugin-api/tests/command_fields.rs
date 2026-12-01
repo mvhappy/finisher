@@ -260,21 +260,67 @@ fn input_none_or_selection() {
         CommandInput::None
     );
 
-    // Explicit `none` and `selection` accepted.
-    for (raw, want) in [
-        ("none", CommandInput::None),
-        ("selection", CommandInput::Selection),
-    ] {
+    // Explicit `none` and `selection` accepted (`selection` requires at least one of `item`,
+    // `range`, or `timeline` arguments per fc §3.8).
+    let mut c_none = base_cmd();
+    c_none["input"] = json!("none");
+    let v = code_with_commands(
+        json!([c_none]),
+        json!([]),
+        &["kind:commands", "field:commands[].input"],
+    );
+    let m = check_with(&v, &cmd_files(), &ctx(SourceClass::Registry)).unwrap();
+    assert_eq!(m.contributes.commands[0].input, Some(CommandInput::None));
+    assert_eq!(
+        m.contributes.commands[0].effective_input(),
+        CommandInput::None
+    );
+
+    for arg in ["item", "range", "timeline"] {
         let mut c = base_cmd();
-        c["input"] = json!(raw);
+        c["input"] = json!("selection");
+        c["args"] = json!({
+            "type": "object",
+            "properties": { arg: { "type": "string" } },
+            "additionalProperties": false
+        });
         let v = code_with_commands(
             json!([c]),
             json!([]),
             &["kind:commands", "field:commands[].input"],
         );
         let m = check_with(&v, &cmd_files(), &ctx(SourceClass::Registry)).unwrap();
-        assert_eq!(m.contributes.commands[0].input, Some(want));
-        assert_eq!(m.contributes.commands[0].effective_input(), want);
+        assert_eq!(
+            m.contributes.commands[0].input,
+            Some(CommandInput::Selection)
+        );
+        assert_eq!(
+            m.contributes.commands[0].effective_input(),
+            CommandInput::Selection
+        );
+    }
+
+    // `input: selection` with none of `item`, `range`, `timeline` is refused.
+    for args in [
+        json!({ "type": "object", "additionalProperties": false }),
+        json!({
+            "type": "object",
+            "properties": { "gain": { "type": "number" } },
+            "additionalProperties": false
+        }),
+    ] {
+        let mut c = base_cmd();
+        c["input"] = json!("selection");
+        c["args"] = args.clone();
+        let v = code_with_commands(
+            json!([c]),
+            json!([]),
+            &["kind:commands", "field:commands[].input"],
+        );
+        let errs = check_with(&v, &cmd_files(), &ctx(SourceClass::Registry)).unwrap_err();
+        assert_eq!(errs.len(), 1, "{args}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("commandInput"), "{args}");
+        assert_eq!(errs[0].path(), Some("/contributes/commands/0/input"));
     }
 
     // Anything else (including null) is a schema error.
@@ -323,6 +369,13 @@ fn new_fields_need_ids() {
         ("input", json!("selection"), "field:commands[].input"),
     ] {
         let mut c = base_cmd();
+        if field == "input" {
+            c["args"] = json!({
+                "type": "object",
+                "properties": { "item": { "type": "string" } },
+                "additionalProperties": false
+            });
+        }
         c[field] = val;
         // Missing from `requires` -> featureUndeclared.
         let v = code_with_commands(json!([c.clone()]), json!([]), &["kind:commands"]);
@@ -463,4 +516,66 @@ fn new_fields_need_ids() {
         reasons(check_with(&bad_status, &cmd_files(), &ui_ctx)),
         ["schema"]
     );
+}
+
+#[test]
+fn ui_only_sole_heuristic_checks_agent_read_sources() {
+    let ui_cmd = || {
+        let mut c = base_cmd();
+        c["writes"] = json!(false);
+        c["audience"] = json!(["ui"]);
+        c
+    };
+
+    // Only a `ui`-only command + a writing agent command -> still warns `uiOnlySole` (no read
+    // source for agents).
+    let mut writer = base_cmd();
+    writer["name"] = json!("apply");
+    writer["writes"] = json!(true);
+    let v = code_with_commands(
+        json!([ui_cmd(), writer]),
+        json!([{ "perm": "project:write" }]),
+        &["kind:commands", "field:commands[].audience"],
+    );
+    let m = check_with(&v, &cmd_files(), &ctx(SourceClass::Registry)).unwrap();
+    let warns = ui_only_sole_warnings(&m);
+    assert_eq!(warns.len(), 1, "{warns:?}");
+    assert_eq!(warns[0].code, "uiOnlySole");
+    assert_eq!(warns[0].details, json!({ "command": "tidy" }));
+
+    // A `ui`-only command alongside an agent-callable read command -> no `uiOnlySole` warning.
+    let mut reader = base_cmd();
+    reader["name"] = json!("inspect");
+    reader["title"] = json!("cmd.inspect");
+    reader["writes"] = json!(false);
+    let v = code_with_commands(
+        json!([ui_cmd(), reader]),
+        json!([]),
+        &["kind:commands", "field:commands[].audience"],
+    );
+    let m = check_with(&v, &cmd_files(), &ctx(SourceClass::Registry)).unwrap();
+    assert!(ui_only_sole_warnings(&m).is_empty());
+
+    // A `ui`-only command in a plugin with an analyzer -> no `uiOnlySole` warning.
+    let mut v = code_with_commands(
+        json!([ui_cmd()]),
+        json!([{ "perm": "media:read" }]),
+        &[
+            "kind:commands",
+            "kind:analyzers",
+            "field:commands[].audience",
+        ],
+    );
+    v["contributes"]["analyzers"] = json!([{
+        "id": "scenes",
+        "version": "1.0.0",
+        "artifact": "transcript",
+        "kv": 1,
+        "inputs": { "type": "audio", "rate": 16000, "channels": 1 },
+        "params": { "type": "object", "additionalProperties": false },
+        "appliesTo": { "media": ["audio"] },
+        "resources": { "memoryMiB": 256, "threads": 1 }
+    }]);
+    let m = check_with(&v, &cmd_files(), &ctx(SourceClass::Registry)).unwrap();
+    assert!(ui_only_sole_warnings(&m).is_empty());
 }

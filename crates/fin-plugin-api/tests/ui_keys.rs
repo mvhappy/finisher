@@ -36,8 +36,10 @@ fn files() -> MemFiles {
         br#"{
             "style.boldPop": "Bold pop",
             "cmd.tidy": "Tidy",
+            "cmd.hidden": "Hidden",
             "keymap.premiere": "Premiere keys",
-            "keymap.capcut": "CapCut keys"
+            "keymap.capcut": "CapCut keys",
+            "keymap.third": "Third keys"
         }"#,
     )
 }
@@ -564,4 +566,403 @@ fn binding_carries_no_label() {
             "keymap binding with {extra}"
         );
     }
+}
+
+#[test]
+fn trust_namespace_refused_case_sensitively() {
+    // Whole `trust` namespace (`trust` and `trust.*`) is unbindable, not only the seeded list.
+    for act in ["trust", "trust.approve.all", "trust.approveAll"] {
+        assert!(is_trust_action(act), "{act}");
+        let v = code_with_ui(
+            json!({ "keybindings": [{ "chord": "mod+shift+y", "action": act }] }),
+            &["ui.keybindings"],
+            &[],
+        );
+        let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+        assert_eq!(errs.len(), 1, "keybindings {act}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("trustActionUnbindable"), "{act}");
+        assert_eq!(errs[0].path(), Some("/contributes/ui/keybindings/0/action"));
+
+        let v = code_with_ui(
+            json!({ "menus": [{ "action": act, "where": "palette" }] }),
+            &["ui.menus"],
+            &[],
+        );
+        assert_eq!(
+            reasons(check_with(&v, &files(), &ui_ctx())),
+            ["trustActionUnbindable"],
+            "menus {act}"
+        );
+    }
+
+    // Uppercase-leading segments fail the dotted action id grammar (`actionId`).
+    for bad_id in ["Trust.approve", "TRUST.approve", "trust.Approve"] {
+        let v = code_with_ui(
+            json!({ "keybindings": [{ "chord": "mod+shift+y", "action": bad_id }] }),
+            &["ui.keybindings"],
+            &[],
+        );
+        assert_eq!(
+            reasons(check_with(&v, &files(), &ui_ctx())),
+            ["actionId"],
+            "{bad_id}"
+        );
+    }
+
+    // Case-sensitive namespace match: valid dotted ids outside `trust` / `trust.*` pass.
+    for ok_id in ["tRust.approve", "trustApprove.all"] {
+        assert!(!is_trust_action(ok_id), "{ok_id}");
+        let v = code_with_ui(
+            json!({ "keybindings": [{ "chord": "mod+shift+y", "action": ok_id }] }),
+            &["ui.keybindings"],
+            &[],
+        );
+        assert!(check_with(&v, &files(), &ui_ctx()).is_ok(), "{ok_id}");
+    }
+}
+
+#[test]
+fn agent_only_command_refused_in_menus_and_keybindings() {
+    let make = |ui: Value, preview: &[&str]| {
+        let cmds = json!([
+            {
+                "name": "hidden",
+                "title": "cmd.hidden",
+                "args": { "type": "object", "additionalProperties": false },
+                "writes": true,
+                "audience": ["agent"]
+            },
+            {
+                "name": "tidy",
+                "title": "cmd.tidy",
+                "args": { "type": "object", "additionalProperties": false },
+                "writes": false,
+                "audience": ["ui"]
+            }
+        ]);
+        let mut reqs: Vec<String> = vec![
+            "kind:commands".into(),
+            "field:commands[].audience".into(),
+            "field:preview".into(),
+        ];
+        reqs.extend(preview.iter().map(|k| format!("kind:{k}")));
+        let v = set(
+            fixture("code-node"),
+            "/contributes",
+            json!({ "commands": cmds, "ui": ui }),
+        );
+        let v = set(v, "/permissions", json!([{ "perm": "project:write" }]));
+        let v = set(v, "/messages", json!("i18n"));
+        let v = set(v, "/locales", json!(["en"]));
+        let v = set(v, "/preview", json!(preview));
+        set(v, "/requires", json!(reqs))
+    };
+
+    // Refused in `ui.menus` (bare and qualified).
+    for cmd_ref in ["hidden", "plugin:@acme/glue/hidden"] {
+        let v = make(
+            json!({ "menus": [{ "command": cmd_ref, "where": "palette" }] }),
+            &["ui.menus"],
+        );
+        let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+        assert_eq!(errs.len(), 1, "menu {cmd_ref}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("agentOnlyCommand"));
+        assert_eq!(errs[0].path(), Some("/contributes/ui/menus/0/command"));
+        assert_eq!(errs[0].details["command"], json!("hidden"));
+    }
+
+    // Refused in `ui.keybindings` (bare and qualified).
+    for cmd_ref in ["hidden", "plugin:@acme/glue/hidden"] {
+        let v = make(
+            json!({ "keybindings": [{ "chord": "mod+shift+k", "command": cmd_ref }] }),
+            &["ui.keybindings"],
+        );
+        let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+        assert_eq!(errs.len(), 1, "keybinding {cmd_ref}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("agentOnlyCommand"));
+        assert_eq!(errs[0].path(), Some("/contributes/ui/keybindings/0/command"));
+        assert_eq!(errs[0].details["command"], json!("hidden"));
+    }
+
+    // Refused in `ui.keymaps` when binding own `agent`-only command.
+    for cmd_ref in ["hidden", "plugin:@acme/glue/hidden"] {
+        let v = make(
+            json!({
+                "keymaps": [{
+                    "name": "premiere",
+                    "title": "keymap.premiere",
+                    "bindings": [{ "chord": "mod+shift+k", "command": cmd_ref }]
+                }]
+            }),
+            &["ui.keymaps"],
+        );
+        let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+        assert_eq!(errs.len(), 1, "keymap {cmd_ref}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("agentOnlyCommand"));
+        assert_eq!(
+            errs[0].path(),
+            Some("/contributes/ui/keymaps/0/bindings/0/command")
+        );
+    }
+
+    // A `ui`-only command is accepted in menus and keybindings.
+    let v = make(
+        json!({
+            "menus": [{ "command": "tidy", "where": "palette" }],
+            "keybindings": [{ "chord": "mod+shift+k", "command": "tidy" }]
+        }),
+        &["ui.menus", "ui.keybindings"],
+    );
+    assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
+}
+
+#[test]
+fn duplicate_chords_refused_within_pack() {
+    // Two `ui.keybindings` on the same canonical chord without `when` -> refused.
+    let v = code_with_ui(
+        json!({
+            "keybindings": [
+                { "chord": "mod+shift+k", "command": "tidy" },
+                { "chord": "shift+mod+k", "action": "transport.play" }
+            ]
+        }),
+        &["ui.keybindings"],
+        &[],
+    );
+    let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("duplicateKeybinding"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/keybindings/1/chord"));
+    assert_eq!(errs[0].details["chord"], json!("mod+shift+k"));
+
+    // Same chord with the same `when` -> refused.
+    let cond = json!({ "gt": [{ "path": "selection.count" }, 0] });
+    let v = code_with_ui(
+        json!({
+            "keybindings": [
+                { "chord": "mod+shift+k", "command": "tidy", "when": cond.clone() },
+                { "chord": "mod+shift+k", "action": "transport.play", "when": cond.clone() }
+            ]
+        }),
+        &["ui.keybindings"],
+        &[],
+    );
+    assert_eq!(
+        reasons(check_with(&v, &files(), &ui_ctx())),
+        ["duplicateKeybinding"]
+    );
+
+    // Same chord with different `when` (or one conditioned, one unconditioned) -> allowed.
+    let v = code_with_ui(
+        json!({
+            "keybindings": [
+                { "chord": "mod+shift+k", "command": "tidy" },
+                { "chord": "mod+shift+k", "action": "transport.play", "when": cond.clone() },
+                {
+                    "chord": "mod+shift+k",
+                    "action": "timeline.clip.split",
+                    "when": { "eq": [{ "path": "selection.count" }, 0] }
+                }
+            ]
+        }),
+        &["ui.keybindings"],
+        &[],
+    );
+    assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
+
+    // Two bindings inside one keymap on the same chord with same `when` -> refused.
+    let v = content_with_ui(
+        json!({
+            "keymaps": [{
+                "name": "premiere",
+                "title": "keymap.premiere",
+                "bindings": [
+                    { "chord": "space", "action": "transport.play" },
+                    { "chord": "space", "action": "transport.pause" }
+                ]
+            }]
+        }),
+        &["ui.keymaps"],
+    );
+    let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("duplicateKeybinding"));
+    assert_eq!(
+        errs[0].path(),
+        Some("/contributes/ui/keymaps/0/bindings/1/chord")
+    );
+
+    // Same chord across two distinct keymaps -> allowed.
+    let v = content_with_ui(
+        json!({
+            "keymaps": [
+                {
+                    "name": "premiere",
+                    "title": "keymap.premiere",
+                    "bindings": [{ "chord": "space", "action": "transport.play" }]
+                },
+                {
+                    "name": "capcut",
+                    "title": "keymap.capcut",
+                    "bindings": [{ "chord": "space", "action": "transport.toggle" }]
+                }
+            ]
+        }),
+        &["ui.keymaps"],
+    );
+    assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
+}
+
+#[test]
+fn keymap_extends_cycles_refused() {
+    // Self-extension (qualified and bare).
+    for ext in ["@acme/caption-pack:premiere", "premiere"] {
+        let v = content_with_ui(
+            json!({
+                "keymaps": [{
+                    "name": "premiere",
+                    "title": "keymap.premiere",
+                    "extends": ext,
+                    "bindings": []
+                }]
+            }),
+            &["ui.keymaps"],
+        );
+        let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+        assert_eq!(errs.len(), 1, "{ext}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("keymapExtendsCycle"), "{ext}");
+        assert_eq!(errs[0].path(), Some("/contributes/ui/keymaps/0/extends"));
+    }
+
+    // Direct 2-cycle within the pack.
+    let v = content_with_ui(
+        json!({
+            "keymaps": [
+                {
+                    "name": "premiere",
+                    "title": "keymap.premiere",
+                    "extends": "@acme/caption-pack:capcut",
+                    "bindings": []
+                },
+                {
+                    "name": "capcut",
+                    "title": "keymap.capcut",
+                    "extends": "@acme/caption-pack:premiere",
+                    "bindings": []
+                }
+            ]
+        }),
+        &["ui.keymaps"],
+    );
+    let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs.iter().all(|e| e.reason() == Some("keymapExtendsCycle")));
+
+    // Indirect 3-cycle within the pack.
+    let v = content_with_ui(
+        json!({
+            "keymaps": [
+                {
+                    "name": "premiere",
+                    "title": "keymap.premiere",
+                    "extends": "@acme/caption-pack:capcut",
+                    "bindings": []
+                },
+                {
+                    "name": "capcut",
+                    "title": "keymap.capcut",
+                    "extends": "@acme/caption-pack:third",
+                    "bindings": []
+                },
+                {
+                    "name": "third",
+                    "title": "keymap.third",
+                    "extends": "@acme/caption-pack:premiere",
+                    "bindings": []
+                }
+            ]
+        }),
+        &["ui.keymaps"],
+    );
+    let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+    assert_eq!(errs.len(), 3, "{errs:?}");
+    assert!(errs.iter().all(|e| e.reason() == Some("keymapExtendsCycle")));
+
+    // Acyclic chain and foreign same-name ref pass.
+    let v = content_with_ui(
+        json!({
+            "keymaps": [
+                {
+                    "name": "premiere",
+                    "title": "keymap.premiere",
+                    "extends": "default",
+                    "bindings": []
+                },
+                {
+                    "name": "capcut",
+                    "title": "keymap.capcut",
+                    "extends": "@acme/caption-pack:premiere",
+                    "bindings": []
+                },
+                {
+                    "name": "third",
+                    "title": "keymap.third",
+                    "extends": "@other/pack:third",
+                    "bindings": []
+                }
+            ]
+        }),
+        &["ui.keymaps"],
+    );
+    assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
+}
+
+#[test]
+fn menu_args_binding_type_matches_schema() {
+    // `selection.ids` is string[], so binding it to a string or number arg is refused.
+    // `project.id` and `branch.id` are string, so binding them to array or number is refused.
+    for (arg_name, path) in [
+        ("projectId", "selection.ids"),
+        ("pos", "selection.ids"),
+        ("ids", "project.id"),
+        ("pos", "branch.id"),
+    ] {
+        let v = code_with_ui(
+            json!({
+                "menus": [{
+                    "command": "tidy",
+                    "where": "context:item",
+                    "args": { arg_name: { "context": path } }
+                }]
+            }),
+            &["ui.menus"],
+            &[],
+        );
+        let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+        assert_eq!(errs.len(), 1, "{arg_name} <- {path}: {errs:?}");
+        assert_eq!(errs[0].reason(), Some("menuArgType"), "{arg_name} <- {path}");
+        assert_eq!(
+            errs[0].path(),
+            Some(format!("/contributes/ui/menus/0/args/{arg_name}").as_str())
+        );
+    }
+
+    // `selection.ids` bound to an array of numbers (not strings) is also refused.
+    let mut v = code_with_ui(
+        json!({
+            "menus": [{
+                "command": "tidy",
+                "where": "context:item",
+                "args": { "ids": { "context": "selection.ids" } }
+            }]
+        }),
+        &["ui.menus"],
+        &[],
+    );
+    v["contributes"]["commands"][0]["args"]["properties"]["ids"] =
+        json!({ "type": "array", "items": { "type": "number" } });
+    assert_eq!(
+        reasons(check_with(&v, &files(), &ui_ctx())),
+        ["menuArgType"]
+    );
 }

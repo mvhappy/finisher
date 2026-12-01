@@ -40,8 +40,8 @@ Entry fields:
 - `aliases` (optional): Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
 - `args` (required)
 - `audience` (optional): Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never authority. Host feature `field:commands[].audience`.
-- `category` (optional): Palette and menu category from `COMMAND_CATEGORIES` (fc §3.8). Host feature `field:commands[].category`.
-- `icon` (optional): Icon name from `crate::icons::HOST_ICONS` (fc §3.8). Host feature `field:commands[].icon`.
+- `category` (optional): Palette and menu category from the host's closed command categories table (fc §3.8). Host feature `field:commands[].category`.
+- `icon` (optional): Icon name from the host's closed icon table (fc §3.8). Host feature `field:commands[].icon`.
 - `input` (optional): Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8). Defaults to `none`. Host feature `field:commands[].input`.
 - `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
 - `timeoutS` (optional): Seconds, 1 to 60; 10 when absent.

@@ -64,7 +64,7 @@ pub struct MenuEntry {
     pub args: Option<BTreeMap<String, Bind>>,
 }
 
-/// One keybinding in `contributes.ui.keybindings` or inside a [`Keymap`] (fc §5.5): carries no
+/// One keybinding in `contributes.ui.keybindings` or inside a `Keymap` (fc §5.5): carries no
 /// label, title, or icon (`deny_unknown_fields`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

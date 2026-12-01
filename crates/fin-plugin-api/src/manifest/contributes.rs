@@ -107,14 +107,6 @@ pub enum CommandInput {
     Selection,
 }
 
-fn not_null_field<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    Option::<T>::deserialize(d)?
-        .map(Some)
-        .ok_or_else(|| D::Error::custom("null is not allowed here (leave the field out)"))
-}
-
 /// A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
 /// arguments checked against its `args` schema, and may return a transaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -140,24 +132,25 @@ pub struct CommandContribution {
     /// authority. Host feature `field:commands[].audience`.
     #[serde(
         default,
-        deserialize_with = "not_null_field",
+        deserialize_with = "super::ui::not_null",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "Vec<CommandAudience>")]
     pub audience: Option<Vec<CommandAudience>>,
-    /// Palette and menu category from [`COMMAND_CATEGORIES`] (fc §3.8). Host feature
-    /// `field:commands[].category`.
+    /// Palette and menu category from the host's closed command categories table (fc §3.8). Host
+    /// feature `field:commands[].category`.
     #[serde(
         default,
-        deserialize_with = "not_null_field",
+        deserialize_with = "super::ui::not_null",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "String")]
     pub category: Option<String>,
-    /// Icon name from [`crate::icons::HOST_ICONS`] (fc §3.8). Host feature `field:commands[].icon`.
+    /// Icon name from the host's closed icon table (fc §3.8). Host feature
+    /// `field:commands[].icon`.
     #[serde(
         default,
-        deserialize_with = "not_null_field",
+        deserialize_with = "super::ui::not_null",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "String")]
@@ -166,7 +159,7 @@ pub struct CommandContribution {
     /// Defaults to `none`. Host feature `field:commands[].input`.
     #[serde(
         default,
-        deserialize_with = "not_null_field",
+        deserialize_with = "super::ui::not_null",
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "CommandInput")]
@@ -188,6 +181,11 @@ impl CommandContribution {
     /// Whether `self` is listed for `ui` only (not `agent`).
     pub fn is_ui_only(&self) -> bool {
         self.has_audience(CommandAudience::Ui) && !self.has_audience(CommandAudience::Agent)
+    }
+
+    /// Whether `self` is listed for `agent` only (not `ui`).
+    pub fn is_agent_only(&self) -> bool {
+        self.has_audience(CommandAudience::Agent) && !self.has_audience(CommandAudience::Ui)
     }
 
     /// The effective selection input mode (`None` when `input` is absent).

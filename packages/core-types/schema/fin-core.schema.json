@@ -4449,11 +4449,11 @@
           "type": "array"
         },
         "category": {
-          "description": "Palette and menu category from [`COMMAND_CATEGORIES`] (fc §3.8). Host feature\n`field:commands[].category`.",
+          "description": "Palette and menu category from the host's closed command categories table (fc §3.8). Host\nfeature `field:commands[].category`.",
           "type": "string"
         },
         "icon": {
-          "description": "Icon name from [`crate::icons::HOST_ICONS`] (fc §3.8). Host feature `field:commands[].icon`.",
+          "description": "Icon name from the host's closed icon table (fc §3.8). Host feature\n`field:commands[].icon`.",
           "type": "string"
         },
         "input": {
@@ -14400,7 +14400,7 @@
     },
     "Keybinding": {
       "additionalProperties": false,
-      "description": "One keybinding in `contributes.ui.keybindings` or inside a [`Keymap`] (fc §5.5): carries no\nlabel, title, or icon (`deny_unknown_fields`).",
+      "description": "One keybinding in `contributes.ui.keybindings` or inside a `Keymap` (fc §5.5): carries no\nlabel, title, or icon (`deny_unknown_fields`).",
       "properties": {
         "action": {
           "description": "Shell action id (never a trust action).",
@@ -21848,7 +21848,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15).",
       "properties": {
         "code": {
           "type": "string"

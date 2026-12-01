@@ -126,7 +126,10 @@ pub const RESERVED_CHORDS: &[&str] = &[
     "f12",
 ];
 
-/// Shell actions of trust dialogs (fc §5.5, §5.1 U5; seeded, preview): bindable by no layer.
+/// Seeded shell actions of trust dialogs (fc §5.5, §5.1 U5; seeded, preview): bindable by no
+/// layer. Sub-project 9 must put every trust-dialog action under the `trust.` namespace;
+/// [`is_trust_action`] refuses the entire `trust` namespace (`trust` and `trust.*`),
+/// case-sensitively as dotted action ids are parsed.
 pub const TRUST_ACTIONS: &[&str] = &[
     "trust.approve",
     "trust.allow",
@@ -232,7 +235,9 @@ pub fn is_reserved(chord: &Chord) -> bool {
     RESERVED_CHORDS.contains(&canon.as_str())
 }
 
-/// Whether `action` is an unbindable trust action ([`TRUST_ACTIONS`]).
+/// Whether `action` is an unbindable trust action: the whole `trust` namespace (`trust` or
+/// `trust.*`), case-sensitively as dotted action ids are parsed. Sub-project 9 must place all
+/// trust-dialog actions under `trust.`.
 pub fn is_trust_action(action: &str) -> bool {
-    TRUST_ACTIONS.contains(&action)
+    action == "trust" || action.starts_with("trust.")
 }
