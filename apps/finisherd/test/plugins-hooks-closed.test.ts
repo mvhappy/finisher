@@ -9,21 +9,21 @@
 // - Guard handlers (no `onTimeout: allow`, or on `PreMerge`/`PreRender` whatever they declare)
 //   still fail closed with `HOOK_BLOCKED {reason: crashLoop | revoked}`.
 // - `unreadable` and `storeMissing` keep blocking every handler: no manifest says one is advisory.
-// - A lapse is granted only on the installed manifest as it is at the handler's turn: re-read,
-//   its store folder's tree hash the one recorded at install (#980 review), and declaring the
-//   handler `onTimeout: allow` as the engine's snapshot did; anything else fails closed.
+// - A lapse is granted only on the manifest the host loaded for the plugin's install identity
+//   (version, folder, recorded tree hash; #980 review), still declaring the handler
+//   `onTimeout: allow` as the engine's snapshot did, and only while the row at the handler's turn
+//   is that install; no disk read at the turn. An install that changed, or an error while
+//   deciding, fails closed.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HookEvent, JobView, Principal, Session } from "@finisher/contracts";
 import type { HookContribution } from "@finisher/core-types";
-import { testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { HookConfig } from "../src/hooks/config.ts";
 import { type HookAt, type HookNotice, type HookOutcome, makeHookEngine, type HookEngineImpl } from "../src/hooks/engine.ts";
 import { makePluginHooks } from "../src/plugins/host/hooks.ts";
-import { type PackageTree, treeOf } from "../src/plugins/host/tree-hash.ts";
 import type { InstalledFull } from "../src/plugins/tables.ts";
 
 const ID = "@x/p";
@@ -49,6 +49,8 @@ interface World {
   state: State;
   version: string;
   treeHash: string;
+  /** Set: every read of the plugin's row throws. */
+  failRead?: boolean;
   /** Called while a submitted job waits, before it answers. */
   onWait?: (() => void) | undefined;
   /** The projects the plugin is in a crash loop in (8J Task 1). */
@@ -65,28 +67,28 @@ const writeManifest = (hooks: readonly HookContribution[] | string) => {
   mkdirSync(store(), { recursive: true });
   writeFileSync(join(store(), "finisher-plugin.json"), typeof hooks === "string" ? hooks : JSON.stringify({ id: ID, contributes: { hooks } }));
 };
-/** The store folder's tree hash, as the store records it at install. */
-const treeHashNow = () => testHooks!.treeHash(store());
 /** An approved update landing: a new version whose manifest declares `hooks`. */
 const update = (w: World, hooks: readonly HookContribution[]) => {
   writeManifest(hooks);
   w.version = "1.1.0";
-  w.treeHash = treeHashNow();
+  w.treeHash = "t-1.1.0";
 };
 
 /** The plugin, enabled with `hooks` and an observe grant on every blocking-before event, in the engine. */
-function world(hooks: readonly HookContribution[] | string, state: State = "active", readTree?: (root: string, keep: string) => Promise<PackageTree | undefined>): World {
+function world(hooks: readonly HookContribution[] | string, state: State = "active"): World {
   const serverData = join(tmp, "server-data");
   writeManifest(hooks);
-  const w = { state, version: "1.0.0", treeHash: treeHashNow(), looped: new Set<string>(), answer: { result: { reply: "allow" } }, submitted: [] as string[], notices: [] as HookNotice[] } as Omit<World, "engine"> & { engine?: HookEngineImpl };
-  const row = (): InstalledFull => ({ id: ID, version: w.version, source: "registry", treeHash: w.treeHash, dir: DIR, kind: "code", enabled: true, state: w.state }) as InstalledFull;
+  const w = { state, version: "1.0.0", treeHash: "t-1.0.0", looped: new Set<string>(), answer: { result: { reply: "allow" } }, submitted: [] as string[], notices: [] as HookNotice[] } as Omit<World, "engine"> & { engine?: HookEngineImpl };
+  const row = (): InstalledFull => {
+    if (w.failRead === true) throw new Error("the plugins table is not readable");
+    return { id: ID, version: w.version, source: "registry", treeHash: w.treeHash, dir: DIR, kind: "code", enabled: true, state: w.state } as InstalledFull;
+  };
   const grant = { perm: "hooks:observe", hooks: ["PreCommand", "UserPrompt", "PreMerge", "PreRender", "SessionEnd"] };
   const p = makePluginHooks({
     serverData,
     tables: { installed: () => [row()], installedFull: () => row(), grants: () => [JSON.stringify(grant)] } as never,
     rightsOf: () => ({ projects: "all" }) as never,
     looped: (id, scope) => id === ID && w.looped.has(scope),
-    ...(readTree === undefined ? {} : { readTree }),
   });
   p.bind({
     submit: (_o: unknown, spec: { params: { handler: string } }) => Effect.sync(() => (w.submitted.push(spec.params.handler), { id: `j${w.submitted.length}` }) as unknown as JobView),
@@ -297,58 +299,29 @@ describe("the lapse is checked against the installed manifest now", () => {
     expect(w.notices).toEqual([]);
   });
 
-  test("cached_advisory_manifest_edited_in_place_blocks: the tree no longer matches the recorded hash", async () => {
+  test("queued_refusal_after_an_update_blocks: the install changed while the job waited, though its manifest is advisory too", async () => {
     const w = world([advice()]);
-    // Read and kept while the plugin is active.
-    expect((await fire(w, "PreCommand", PA)).blocked).toBeUndefined();
-    expect(w.submitted).toEqual(["advice"]);
-    w.state = "crashLoop";
-    writeManifest([advice(), { event: "UserPrompt", handler: "advice", onTimeout: "allow" } as HookContribution]);
+    w.answer = { error: { code: "PLUGIN_CRASH_LOOP", details: { plugin: ID } } };
+    w.onWait = () => update(w, [advice()]);
+    expect((await fire(w, "PreCommand", PA)).blocked).toMatchObject({ hook: `plugin:${ID}/advice`, reason: "crashLoop", plugin: { id: ID, state: "crashLoop" } });
+    expect(w.notices).toEqual([]);
+  });
+
+  test("lapse_decision_error_blocks_unreadable: the row read after the job throws", async () => {
+    const w = world([advice()]);
+    w.answer = { error: { code: "PLUGIN_CRASH_LOOP", details: { plugin: ID } } };
+    w.onWait = () => (w.failRead = true);
     expect((await fire(w, "PreCommand", PA)).blocked).toMatchObject({ hook: `plugin:${ID}/advice`, reason: "unreadable", plugin: { id: ID, state: "unreadable" } });
     expect(w.notices).toEqual([]);
   });
 
-  test("cached_advisory_manifest_unreadable_blocks: the manifest no longer reads", async () => {
+  test("lapse_rests_on_the_loaded_manifest: no read of the package at the handler's turn", async () => {
     const w = world([advice()]);
+    // Loaded while the plugin is active; the store is trusted as installed (Decision 16), as the code it runs is.
     expect((await fire(w, "PreCommand", PA)).blocked).toBeUndefined();
-    w.state = "revoked";
+    w.state = "crashLoop";
     writeManifest("{ not json");
-    expect((await fire(w, "PreCommand", PA)).blocked).toMatchObject({ reason: "unreadable", plugin: { id: ID, state: "unreadable" } });
-    expect(w.notices).toEqual([]);
-  });
-
-  test("update_committed_during_verification_blocks: the row moved to another install while its tree was hashed", async () => {
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((r) => (release = r));
-    let hashing: (() => void) | undefined;
-    const started = new Promise<void>((r) => (hashing = r));
-    // The old tree still verifies; the updater commits the new row before the old folder goes.
-    const w = world([advice()], "crashLoop", async (root, keep) => {
-      const t = await treeOf(root, keep);
-      hashing!();
-      await gate;
-      return t;
-    });
-    const out = fire(w, "PreCommand", PA);
-    await started;
-    w.version = "1.1.0";
-    w.treeHash = "0".repeat(64);
-    release!();
-    expect((await out).blocked).toMatchObject({ hook: `plugin:${ID}/advice`, reason: "crashLoop", plugin: { id: ID, state: "crashLoop" } });
-    expect(w.notices).toEqual([]);
-  });
-
-  test("lapse_parses_the_hashed_manifest_bytes: a manifest swapped back before hashing never lends its advisory entry", async () => {
-    // Installed: `advice` a guard. On disk at the check: an edit marking it advisory, put back as hashing starts.
-    const installed = JSON.stringify({ id: ID, contributes: { hooks: [{ event: "PreCommand", handler: "advice" }] } });
-    const w = world([advice()], "crashLoop", (root, keep) => {
-      writeManifest(installed);
-      return treeOf(root, keep);
-    });
-    writeManifest(installed);
-    w.treeHash = treeHashNow();
-    writeManifest([advice()]);
-    expect((await fire(w, "PreCommand", PA)).blocked).toMatchObject({ hook: `plugin:${ID}/advice`, reason: "crashLoop", plugin: { id: ID, state: "crashLoop" } });
-    expect(w.notices).toEqual([]);
+    expect((await fire(w, "PreCommand", PA)).blocked).toBeUndefined();
+    lapsed(w, "crashLoop");
   });
 });
