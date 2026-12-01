@@ -167,11 +167,19 @@ pub enum IngestPlaceReason {
     Name,
 }
 
-/// `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.
+/// `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`. Its
+/// literal stands in fin-probe, which the media worker links, so it declares the keys a job's
+/// relays add (`job`, `asset`, `fix`; fin-errors' `job_codes` test).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct IngestPlaceRefused {
     pub reason: IngestPlaceReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for IngestPlaceRefused {

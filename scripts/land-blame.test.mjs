@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { crateOf, failuresOf, suspects } from "./land-blame.mjs";
 
 const EMPTY = { steps: [], rustCrates: [], vitestFiles: [], other: false };
 
-const SCRIPT = new URL("./land-blame.mjs", import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL("./land-blame.mjs", import.meta.url));
 
 /** A land-check results dir: [id, name, rc (null: never ended), failed lines]… */
 function results(steps, files = {}) {
