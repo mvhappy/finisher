@@ -29,7 +29,12 @@ interface Stored extends PendingFound {
 export const asksMore = (plan: InstallPlan): boolean => plan.diff.added.length > 0 || plan.diff.widened.length > 0 || plan.diff.riskUp;
 
 /** The part of a plan's diff a person is shown: what it adds and widens, and whether the risk rises. */
-export const asksMoreOf = (plan: InstallPlan) => ({ added: plan.diff.added as unknown as PendingUpdate["added"], widened: plan.diff.widened as unknown as PendingUpdate["widened"], riskUp: plan.diff.riskUp });
+export const asksMoreOf = (plan: InstallPlan): Pick<PendingUpdate, "added" | "widened" | "riskUp"> => ({
+  added: plan.diff.added as unknown as PendingUpdate["added"],
+  // `granted`/`asked`, not the plan's `from`/`to`: those keys are strings in every other output.
+  widened: plan.diff.widened.map((w) => ({ granted: w.from, asked: w.to }) as unknown as PendingUpdate["widened"][number]),
+  riskUp: plan.diff.riskUp,
+});
 
 /** The versions registry `registryId` lists of a plugin (`native.info`'s answer), yanked ones included. */
 export const versionsIn = (infos: ReadonlyArray<PluginInfo>, registryId: string): ReadonlyArray<VersionInfo> => infos.find((i) => i.registryId === registryId)?.versions ?? [];

@@ -8,13 +8,16 @@ use fin_plugin_api::permission::Permission;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// One permission an update widens: the same `perm`, granting more (fin-plugin-api's
-/// `Widening`, closed here as every output object is).
+/// One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`
+/// as an output, closed as every output object is, and keyed `granted`/`asked` because `from` and
+/// `to` are strings in every other output (OUTPUT_KEY_TYPE).
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Widening {
-    pub from: Permission,
-    pub to: Permission,
+    /// What the installed version was granted.
+    pub granted: Permission,
+    /// What the update asks for instead.
+    pub asked: Permission,
 }
 
 /// An update a person's refresh found and did not install (`PendingUpdateSchema`).

@@ -279,7 +279,7 @@ describe("bundled and developer plugins", () => {
     standIn(s, [codeTree(root, "probe-net", "1.1.0", [wider, secrets(["api-key"])])]);
     await run(s.plugins.syncBundled());
     expect([s.tables.installedOne(PROBE)?.version, column(PROBE)]).toEqual(["1.1.0", 0]);
-    const asksMore = { from: "1.0.0", added: [secrets(["api-key"])], widened: [{ from: NET, to: wider }], riskUp: expect.any(Boolean) };
+    const asksMore = { from: "1.0.0", added: [secrets(["api-key"])], widened: [{ granted: NET, asked: wider }], riskUp: expect.any(Boolean) };
     const listed = (await run(s.h["plugin.list"]())).bundled?.plugins.find((p) => p.id === PROBE);
     expect(listed).toEqual({ id: PROBE, version: "1.1.0", ok: true, asksMore });
     // The audit log keeps its count; never the origins, which are links (5A Decision 4).

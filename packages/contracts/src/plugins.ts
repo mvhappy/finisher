@@ -43,11 +43,13 @@ export const RegistryForgetPayload = Schema.Struct({ rootSha256: Sha256Schema, c
 const PermissionJsonSchema = Schema.Record(Schema.String, Schema.Unknown);
 /**
  * What a version asks for beyond the installed one (fin-registry's `PermissionDiff` without
- * `removed`): permissions it adds, permissions it widens (`from` → `to`), and whether the risk rises.
+ * `removed`): permissions it adds, permissions it widens (the installed
+ * version's grant, `granted`, and what the update asks for, `asked`: not `from`/`to`, which are
+ * strings in every other output), and whether the risk rises.
  */
 const AsksMoreFields = {
   added: Schema.Array(PermissionJsonSchema),
-  widened: Schema.Array(Schema.Struct({ from: PermissionJsonSchema, to: PermissionJsonSchema })),
+  widened: Schema.Array(Schema.Struct({ granted: PermissionJsonSchema, asked: PermissionJsonSchema })),
   riskUp: Schema.Boolean,
 };
 /**

@@ -134,7 +134,7 @@ export function agentsLine(p: InstalledRow): string[] {
 export function asksMoreText(d: Pick<PendingUpdate, "added" | "widened" | "riskUp">): string {
   const parts = [
     ...d.added.map((p) => `adds ${permissionText(p as unknown as Permission)}`),
-    ...d.widened.map((w) => `widens ${permissionText(w.from as unknown as Permission)} → ${permissionText(w.to as unknown as Permission)}`),
+    ...d.widened.map((w) => `widens ${permissionText(w.granted as unknown as Permission)} → ${permissionText(w.asked as unknown as Permission)}`),
     ...(d.riskUp ? ["its risk goes up"] : []),
   ];
   return parts.join("; ");

@@ -129,23 +129,34 @@ fn an_update_that_asks_for_more_is_shown_pending() {
     // Owner decision 2026-11-30 (#877): the refresh's `applied.pending`, the row's
     // `pendingUpdate` and a bundled plugin's `asksMore` carry the permission diff.
     let net = json!({ "perm": "net", "origins": ["https://a.example.org"] });
-    let wider = json!({ "perm": "net", "origins": ["https://a.example.org", "https://b.example.org"] });
-    let diff = json!({ "added": [], "widened": [{ "from": net, "to": wider }], "riskUp": false });
-    let mut update = json!({ "version": "1.1.0", "registryId": "local", "foundAt": 1_795_900_000_000_u64 });
-    update.as_object_mut().unwrap().extend(diff.as_object().unwrap().clone());
+    let wider =
+        json!({ "perm": "net", "origins": ["https://a.example.org", "https://b.example.org"] });
+    let diff =
+        json!({ "added": [], "widened": [{ "granted": net, "asked": wider }], "riskUp": false });
+    let mut update =
+        json!({ "version": "1.1.0", "registryId": "local", "foundAt": 1_795_900_000_000_u64 });
+    update
+        .as_object_mut()
+        .unwrap()
+        .extend(diff.as_object().unwrap().clone());
     let mut row = installed(json!(null));
     row["pendingUpdate"] = update.clone();
     assert_eq!(check("plugin.ls", &json!({ "plugins": [row] })), Ok(()));
     let mut found = update.clone();
     found["id"] = json!("@acme/x");
     found["from"] = json!("1.0.0");
-    let mut r = refresh(json!({ "id": "local", "kind": "refreshed", "registryView": entry(), "report": report() }));
+    let mut r = refresh(
+        json!({ "id": "local", "kind": "refreshed", "registryView": entry(), "report": report() }),
+    );
     r["applied"]["pending"] = json!([found]);
     assert_eq!(check("registry.refresh", &r), Ok(()));
     let mut notice = diff.clone();
     notice["from"] = json!("1.0.0");
     let bundled = json!({ "integrity": "hashesOnly", "plugins": [{ "id": "@finisher/x", "version": "1.1.0", "ok": true, "asksMore": notice }] });
-    assert_eq!(check("plugin.ls", &json!({ "plugins": [], "bundled": bundled })), Ok(()));
+    assert_eq!(
+        check("plugin.ls", &json!({ "plugins": [], "bundled": bundled })),
+        Ok(())
+    );
     // A permission fin-plugin-api would not parse is not one.
     let mut bad = installed(json!(null));
     bad["pendingUpdate"] = update;

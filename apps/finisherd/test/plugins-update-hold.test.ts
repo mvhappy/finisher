@@ -31,10 +31,10 @@ describe("a refresh never installs an update that asks for more", () => {
   // [name, the installed version's permissions, the update's, what the diff says]
   const cases: ReadonlyArray<[string, object[], object[], { added: object[]; widened: object[] }]> = [
     ["adds_net", [secrets(["api-key"])], [secrets(["api-key"]), NET], { added: [NET], widened: [] }],
-    ["adds_net_origin", [NET], [net(...NET.origins, ORIGIN_B)], { added: [], widened: [{ from: NET, to: net(...NET.origins, ORIGIN_B) }] }],
+    ["adds_net_origin", [NET], [net(...NET.origins, ORIGIN_B)], { added: [], widened: [{ granted: NET, asked: net(...NET.origins, ORIGIN_B) }] }],
     ["adds_secrets", [NET], [NET, secrets(["api-key"])], { added: [secrets(["api-key"])], widened: [] }],
-    ["adds_secret_name", [secrets(["api-key"])], [secrets(["api-key", "other-key"])], { added: [], widened: [{ from: secrets(["api-key"]), to: secrets(["api-key", "other-key"]) }] }],
-    ["brokered_to_raw", [secrets(["api-key"])], [secrets(["api-key"], "raw")], { added: [], widened: [{ from: secrets(["api-key"]), to: secrets(["api-key"], "raw") }] }],
+    ["adds_secret_name", [secrets(["api-key"])], [secrets(["api-key", "other-key"])], { added: [], widened: [{ granted: secrets(["api-key"]), asked: secrets(["api-key", "other-key"]) }] }],
+    ["brokered_to_raw", [secrets(["api-key"])], [secrets(["api-key"], "raw")], { added: [], widened: [{ granted: secrets(["api-key"]), asked: secrets(["api-key"], "raw") }] }],
   ];
   for (const [name, from, to, diff] of cases) {
     test(name, async () => {
@@ -148,7 +148,7 @@ describe("only a person accepts it", () => {
 
 describe("the console", () => {
   test("pending_update_lines", () => {
-    const row = { id: ID, version: "1.0.0", pendingUpdate: { version: "1.1.0", registryId: "team", added: [NET], widened: [{ from: secrets(["k"]), to: secrets(["k"], "raw") }], riskUp: true, foundAt: 0 } };
+    const row = { id: ID, version: "1.0.0", pendingUpdate: { version: "1.1.0", registryId: "team", added: [NET], widened: [{ granted: secrets(["k"]), asked: secrets(["k"], "raw") }], riskUp: true, foundAt: 0 } };
     expect(asksMoreText(row.pendingUpdate)).toBe("adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up");
     expect(pendingLines(row as never)).toEqual([
       `  !! ${ID} 1.1.0 is available and asks for more: adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up — run \`finisherd plugin update ${ID}\` to review`,
