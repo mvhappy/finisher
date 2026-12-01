@@ -390,6 +390,25 @@ const sandboxMatches = (got: unknown, mode: unknown, roots: readonly string[], a
   return false;
 };
 
+/**
+ * #861: Codex's Windows build answers a `workspace-write` thread with `readOnly` where its own
+ * Windows sandbox is not set up for the Codex home (`windowsSandbox/readiness` `notConfigured`;
+ * the setup is Codex's own, `/setup-default-sandbox`, and lives in the home, so the probe's
+ * throwaway one never has it). A refusal of its own, `missing: "windowsSandbox"`, so the cause
+ * reads as what it is and not as a version mismatch. Windows by the plan's cwd, as `inAgentRoot`
+ * tells paths apart. Whether a flag can make the probe's sandbox work is a pending ruling.
+ */
+function windowsSandboxRefusal(got: unknown, s: CodexLaunch["startParams"]): FinError | null {
+  if (s.sandbox !== "workspace-write" || !plain(got) || got.type !== "readOnly") return null;
+  if (typeof s.cwd !== "string" || posix.isAbsolute(s.cwd) || !win32.isAbsolute(s.cwd)) return null;
+  return finError(
+    "PROVIDER_VERSION",
+    "Codex on Windows runs Finisher's workspace-write sandbox as read-only: its Windows sandbox is not set up for this Codex home",
+    { harness: "codex", missing: "windowsSandbox", item: "sandbox" },
+    "set up Codex's Windows sandbox (run codex and choose /setup-default-sandbox), or set agents.codex.guardian to false to run Codex in manual mode",
+  );
+}
+
 /** `thread/start`'s answer against the plan's parameters. */
 export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch, "startParams" | "mode" | "codexSandbox"> & Partial<Pick<CodexLaunch, "argv">>): FinError | null {
   const s = plan.startParams;
@@ -406,6 +425,8 @@ export function checkThread(r: ResultOf<"thread/start">, plan: Pick<CodexLaunch,
     return finError("PROVIDER_VERSION", `Codex's thread reviews approvals with ${label(r.approvalsReviewer)}, not ${label(s.approvalsReviewer)}`, { harness: "codex", missing: "isolation", item: "approvalsReviewer" }, fix);
   }
   // The workspace itself may be listed among the writable roots (it is one anyway).
+  const windowsRefusal = windowsSandboxRefusal(r.sandbox, s);
+  if (windowsRefusal !== null) return windowsRefusal;
   if (!sandboxMatches(r.sandbox, s.sandbox, typeof s.cwd === "string" ? [s.cwd] : [], plan.argv ?? [])) return wrong("sandbox", r.sandbox);
   if (r.cwd !== s.cwd) return wrong("cwd", r.cwd);
   // TODO(owner O1): `instructionSources` is not checked: the user's `~/.codex/AGENTS.md` loads,

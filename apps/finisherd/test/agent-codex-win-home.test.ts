@@ -12,7 +12,7 @@ import { describe, expect, test } from "vitest";
 import { mergeFeatureRows } from "../src/agent/codex/features-os.ts";
 import { codexLaunch, codexPinFacts, disabledFeatures, FEATURE_POLICY, FEATURE_POLICY_WIN32, featurePolicy, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { probeLaunch, probeSpawnEnv, windowsHomeSpellings } from "../src/agent/codex/probe.ts";
-import { checkInitialize } from "../src/agent/codex/probe-check.ts";
+import { checkInitialize, checkThread } from "../src/agent/codex/probe-check.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, probeCodexHome, sessionEnv } from "../src/agent/sandbox-env.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 
@@ -176,3 +176,36 @@ describe("the Windows section of the pinned features (#861)", () => {
     expect(l.disabledFeatures).not.toContain("secret_auth_storage");
   });
 });
+
+describe("Codex's Windows sandbox (#861, ruling pending)", () => {
+  const launchOf = (os: NodeJS.Platform, mode: "auto" | "manual") => {
+    const env = hostEnvOf(os);
+    return probeLaunch({ env, workspace: os === "win32" ? `C:\\fin\\project\\workspace\\${HOST}` : `/fin/project/workspace/${HOST}` }, os, mode, os === "win32" ? "codex.exe" : "codex");
+  };
+  /** `thread/start`'s answer to `l` with the sandbox Codex ran it in. */
+  const answer = (l: ReturnType<typeof launchOf>, sandbox: unknown) =>
+    ({ approvalPolicy: l.startParams.approvalPolicy, approvalsReviewer: l.startParams.approvalsReviewer, cwd: l.startParams.cwd, modelProvider: "openai", sandbox }) as never;
+  const readOnly = { type: "readOnly", networkAccess: false };
+
+  test("a_windows_thread_answered_read_only_for_workspace_write_is_its_own_refusal", () => {
+    const l = launchOf("win32", "auto");
+    expect(l.startParams.sandbox).toBe("workspace-write");
+    const e = checkThread(answer(l, readOnly), l);
+    expect(e).toMatchObject({ code: "PROVIDER_VERSION", details: { harness: "codex", missing: "windowsSandbox", item: "sandbox" } });
+    expect(e?.message).toMatch(/Windows sandbox is not set up/);
+    expect(e?.fix).toMatch(/setup-default-sandbox/);
+  });
+
+  test("elsewhere_and_for_other_answers_nothing_changes", () => {
+    const linux = launchOf("linux", "auto");
+    expect(checkThread(answer(linux, readOnly), linux)).toMatchObject({ details: { missing: "sandbox", item: "sandbox" } });
+    const win = launchOf("win32", "auto");
+    // Another wrong answer on Windows is the generic mismatch; the right one passes.
+    expect(checkThread(answer(win, { type: "dangerFullAccess" }), win)).toMatchObject({ details: { missing: "sandbox" } });
+    expect(checkThread(answer(win, { type: "workspaceWrite", networkAccess: false, writableRoots: [win.startParams.cwd] }), win)).toBeNull();
+    // Manual mode asks for read-only, which is what Codex answers.
+    const manual = launchOf("win32", "manual");
+    expect(checkThread(answer(manual, readOnly), manual)).toBeNull();
+  });
+});
+

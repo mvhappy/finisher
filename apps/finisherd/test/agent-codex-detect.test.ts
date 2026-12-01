@@ -517,7 +517,10 @@ describe("signin", () => {
       expect(out).not.toContain("--device-auth");
     }
     expect(existsSync(marker)).toBe(false);
-    const rest = text.replaceAll(tmp, "");
+    // The test's own folders are temporary ones (TEMP may lie in the user's profile): its own tmp,
+    // the run's `CODEX_HOME` and the CLI-homes folder it lies in (`vitest.config.ts`).
+    let rest = text.replaceAll(tmp, "");
+    for (const own of [env, process.env.FIN_TEST_CLI_HOMES]) if (own !== undefined && own !== "") rest = rest.replaceAll(own, "");
     for (const name of [hostname(), userInfo().username]) if (name.length > 2) expect(rest, name).not.toContain(name);
   });
 
