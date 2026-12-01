@@ -18,7 +18,18 @@ media workers need a Metal shader archive of Finisher's own (spec 7 §25.4).
   `Cargo.toml`'s `[[example]]` tables.
 - `Cargo.toml`: `objc2-metal` gains the `MTLBinaryArchive` feature and `objc2-foundation` the
   `NSArray` and `NSURL` features (crates already in the tree; no new crate).
+- Line endings: `src/vulkan/descriptor.rs` has CRLF in the tarball; git stores it with LF
+  (normalised on commit), its only difference.
 - The source patches in `PATCHES.md`.
+
+## The drift guard
+
+`MANIFEST` (Finisher's) holds the BLAKE3 hash of every tarball file the copy keeps outside the
+patched area (`src/metal/`, `Cargo.toml`), line endings normalised to LF, headed by the version.
+`scripts/check-wgpu-hal-copy.mjs` (in `pnpm gates`) fails when such a file differs, is added or
+is missing, or when the copy's version is not the one `Cargo.lock` locks; with `--verify` (CI)
+it compares `MANIFEST` with the tarball, whose SHA-256 is the one above, and `--write` rewrites
+it from the tarball after a re-copy.
 
 ## Leaving the copy
 

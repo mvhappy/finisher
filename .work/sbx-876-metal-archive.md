@@ -7,11 +7,11 @@ Goal: #876 (7C Task 21) Finisher-owned read-only Metal shader archive for confin
 - Spec 7 §25.3/§25.4 and READY comment updated with evidence.
 
 ## Next step
-- Owner answer on device identity -> apply (a) or record (b) in spec 7 §25.4.
+- Short codex_o review of the judge-follow-up commit, then land.
 - land submit --lane a --task 876; land wait; wt-done; post evidence on #189.
 
 ## Blockers/questions
-- Owner (lane-msg 17485 on #832): key on Metal registry ID (schema change) or revise requirement (recommended).
+- none (judge: option (b), 2026-12-01)
 
 ## Last verification
 - fin-sandbox 177/177; sandbox:suite worker 21 denied/0 uncontrolled; fin-workers macOS 18/18; finisherd 77 files 1163 passed; shader-cache TS 33 (+1 skip)
