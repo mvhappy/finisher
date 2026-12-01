@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { countWaits, testLanguage } from "./check-test-waits.mjs";
+import { fixtureRoot, runGate } from "./gate-helpers.mjs";
+
+
+test("a sleep, a deadline, an elapsed budget and vi.waitFor count in a TS test", () => {
+  const text = [
+    "await new Promise((r) => setTimeout(r, 20));",
+    "await sleep(1_500);",
+    "const end = Date.now() + 5_000;",
+    "expect(performance.now() - t0).toBeLessThan(50);",
+    "await vi.waitFor(() => expect(x).toBe(1));",
+    "setTimeout(() => done(), 10);", // a callback timer, not a sleep
+  ].join("\n");
+  assert.equal(countWaits(text, "ts"), 5);
+});
+
+test("thread::sleep, an Instant deadline and elapsed() count in a Rust test", () => {
+  const text = ["std::thread::sleep(Duration::from_millis(20));", "let end = Instant::now() + WAIT;", "assert!(t.elapsed() < Duration::from_secs(2));"].join("\n");
+  assert.equal(countWaits(text, "rs"), 3);
+});
+
+test("comments and a marked wall-clock wait do not count", () => {
+  const text = [
+    "// await sleep(20) would race here",
+    " * Date.now() + 5 in a doc comment",
+    "await sleep(2_000); // wall-clock: the stall this test provokes",
+    "// wall-clock: the timer under test",
+    "const end = Date.now() + 100;",
+  ].join("\n");
+  assert.equal(countWaits(text, "ts"), 0);
+});
+
+test("only test files are read", () => {
+  assert.equal(testLanguage("apps/finisherd/test/support/jobs.ts"), "ts");
+  assert.equal(testLanguage("packages/preview/src/player.test.ts"), "ts");
+  assert.equal(testLanguage("scripts/gates.test.mjs"), "ts");
+  assert.equal(testLanguage("crates/fin-jobs/tests/support/mod.rs"), "rs");
+  assert.equal(testLanguage("crates/fin-jobs/src/host.rs"), undefined);
+  assert.equal(testLanguage("apps/finisherd/src/jobs/engine.ts"), undefined);
+  assert.equal(testLanguage("apps/finisherd/test/support/hang-guard.ts"), undefined);
+});
+
+// A git checkout whose first commit holds `before`; `after` is then written to its working tree.
+function repo(before, after = {}) {
+  const root = fixtureRoot(before);
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: root, encoding: "utf8" });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  const base = git("rev-parse", "HEAD").stdout.trim();
+  for (const [path, text] of Object.entries(after)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return { root, base, git };
+}
+const env = (base) => ({ ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("FIN_GATE_"))), FIN_GATE_BASE: base });
+const gateAt = (r) => runGate("./check-test-waits.mjs", ["--root", r.root], { env: env(r.base) });
+
+test("a new wait in a test file fails, naming the file and its count before the change", () => {
+  const r = repo({ "README.md": "x\n" }, { "apps/a/test/x.test.ts": "await sleep(20);\n" });
+  const g = gateAt(r);
+  assert.equal(g.code, 1);
+  assert.match(g.out, /apps\/a\/test\/x\.test\.ts: 1 wall-clock waits, 0 before this change/);
+  assert.match(g.out, /wall-clock: <why>/);
+});
+
+test("a changed file may keep or lower its waits, not raise them; product files are not read", () => {
+  const before = { "apps/a/test/x.test.ts": "await sleep(1);\nawait sleep(2);\n", "crates/c/tests/t.rs": "thread::sleep(D);\nthread::sleep(D);\n" };
+  assert.equal(gateAt(repo(before, { "apps/a/test/x.test.ts": "await sleep(1);\nawait sleep(3);\n", "crates/c/tests/t.rs": "thread::sleep(D);\n" })).code, 0);
+  assert.equal(gateAt(repo(before, { "apps/a/src/y.ts": "await sleep(1);\nawait sleep(1);\n" })).code, 0);
+  const g = gateAt(repo(before, { "crates/c/tests/t.rs": "thread::sleep(D);\nthread::sleep(D);\nthread::sleep(D);\n" }));
+  assert.equal(g.code, 1);
+  assert.match(g.out, /crates\/c\/tests\/t\.rs: 3 wall-clock waits, 2 before this change/);
+  assert.doesNotMatch(g.out, /x\.test\.ts/);
+});
+
+test("waits the base already has never fail a change that does not add any", () => {
+  // The target gained a wait after the branch point: it is in the base, so the branch's range has none.
+  const r = repo({ "apps/a/test/x.test.ts": "await sleep(1);\n" });
+  r.git("checkout", "-q", "-b", "target");
+  writeFileSync(join(r.root, "apps/a/test/x.test.ts"), "await sleep(1);\nawait sleep(2);\n");
+  r.git("commit", "-q", "-am", "target adds a wait");
+  r.git("checkout", "-q", "-b", "branch", r.base);
+  writeFileSync(join(r.root, "apps/a/test/y.test.ts"), "expect(1).toBe(1);\n");
+  assert.equal(gateAt({ ...r, base: "target" }).code, 0, "the branch, not merged with the target");
+  r.git("add", "-A");
+  r.git("commit", "-q", "-m", "branch");
+  const target = r.git("rev-parse", "target").stdout.trim();
+  r.git("merge", "-q", "--no-edit", "target");
+  assert.equal(gateAt({ ...r, base: target }).code, 0, "the merged tree, as land checks it");
+});
+
+test("a base that is not a commit fails with a reason", () => {
+  const r = repo({ "README.md": "x\n" });
+  const bad = runGate("./check-test-waits.mjs", ["--root", r.root], { env: env("no-such-ref") });
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /FIN_GATE_BASE=no-such-ref does not name a commit/);
+});

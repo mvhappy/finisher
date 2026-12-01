@@ -4,6 +4,7 @@
 // for `loggedIn` and a one-word method only, `auth status` on the CLI's own home (plan 7D Task
 // 19) with nothing opened in it by finisherd, and the plain CLI's sign-in commands printed, never
 // run. Everything runs `fake-claude` (no real CLI).
+import { spawnSync } from "node:child_process";
 import { symlinkSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { delimiter, join, sep } from "node:path";
@@ -700,6 +701,23 @@ describe("where the CLI is looked for (#874)", () => {
     const fallback = await signinLines(tmp, "logout", { platform: "linux", pathEnv: "/usr/bin", isFile, settings, search: claudeSearch("linux", { home: "/h" }), home: null });
     expect(fallback).toContain("'/h/.local/bin/claude' auth logout");
   });
+
+  // The login-PATH reader unrefs its handles; `provider signin` has nothing else alive, so in a
+  // process of its own (no vitest handles) it must still print and then exit by itself (#831).
+  test("signin_lines_keep_the_console_alive_for_the_login_read (#831)", () => {
+    const detect = join(import.meta.dirname, "../src/agent/claude/detect.ts");
+    const code = [
+      `const { signinLines } = await import(${JSON.stringify(detect)});`,
+      `const loginPath = () => new Promise((r) => { const t = setTimeout(() => r("/login/bin"), 300); t.unref(); });`,
+      `const lines = await signinLines(${JSON.stringify(tmp)}, "login", { platform: "linux", pathEnv: "/usr/bin", isFile: (p) => p === "/login/bin/claude", settings: { enabled: true }, search: { loginPath }, home: null });`,
+      `console.log("printed", lines.some((l) => l.includes("/login/bin/claude")));`,
+    ].join("\n");
+    const out = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 30_000 });
+    expect(out.stderr).not.toMatch(/unsettled top-level await/);
+    expect(out.stdout).toContain("printed true");
+    expect(out.error).toBeUndefined();
+    expect(out.status).toBe(0);
+  }, 40_000);
 
   test("version_probe_waits_20_s", () => {
     expect(DETECT_TIMEOUT_MS).toBe(20_000);

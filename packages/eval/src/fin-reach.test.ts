@@ -95,6 +95,9 @@ describe("fin on the sessions' PATH (#831)", () => {
     const out = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 30_000 });
     expect(out.stderr).not.toMatch(/unsettled top-level await/);
     expect(out.stdout).toContain("settled reached");
+    // It printed and then exited by itself: no handle left open (a hang ends in ETIMEDOUT).
+    expect(out.error).toBeUndefined();
+    expect(out.status).toBe(0);
   }, 40_000);
 
   // finisherd's own reader (no stand-in): zsh's interactive login shell reads `.zshrc`, a plain
