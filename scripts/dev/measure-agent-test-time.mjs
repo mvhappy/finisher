@@ -114,7 +114,7 @@ export function measureTranscript(lines, { since = 0, cwdFilter = null } = {}) {
   };
   const record = (cmd, start, end, bg) => {
     const cat = classify(cmd);
-    if (cat) runs.push({ cat, ms: end - start, bg, cmd: cmd.slice(0, 300) });
+    if (cat) runs.push({ cat, start: new Date(start).toISOString(), ms: end - start, bg, cmd: cmd.slice(0, 300) });
   };
   const pending = new Map();
   const meta = lines.find((d) => d.type === "session_meta");
