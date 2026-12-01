@@ -99,7 +99,25 @@ export interface OriginalFsOptions {
   readonly home?: string;
   /** The server log (also `setLog`). */
   readonly log?: (message: string) => void;
+  /** The deadlines' clock and timers (tests move them by hand); default the wall clock and `setTimeout`. */
+  readonly timers?: DeadlineTimers;
 }
+
+/** The clock and timers the deadlines run on. */
+export interface DeadlineTimers {
+  now(): number;
+  /** Runs `f` once `ms` have passed (never keeping the process alive); the result cancels it. */
+  after(ms: number, f: () => void): () => void;
+}
+
+const realTimers: DeadlineTimers = {
+  now: () => Date.now(),
+  after: (ms, f) => {
+    const t = setTimeout(f, ms);
+    t.unref?.();
+    return () => clearTimeout(t);
+  },
+};
 
 export interface CallOptions<T = unknown> {
   /** Sets the deadline (default `meta`): `meta`, `read`, `probe` or `batch` (`CallKind`). */
@@ -154,6 +172,7 @@ export class OriginalFs {
   readonly #systemDrive: string | undefined;
   readonly #home: string;
   #log: (message: string) => void;
+  readonly #timers: DeadlineTimers;
   #running = 0;
   /** The calls past a whole deadline that have not returned (each holds its place). */
   #stuckCalls = 0;
@@ -173,6 +192,7 @@ export class OriginalFs {
     this.#systemDrive = o.systemDrive;
     this.#home = o.home ?? homeOrNone();
     this.#log = o.log ?? (() => undefined);
+    this.#timers = o.timers ?? realTimers;
   }
 
   /** Where a place stuck, and answering again, are logged (the server log: `media/wiring.ts`). */
@@ -194,25 +214,24 @@ export class OriginalFs {
     const stuckAt = anon ? undefined : this.#stuckUnder(path);
     if (stuckAt !== undefined) return Promise.reject(stalled(path, stuckAt, "a call under it is stuck", 0));
     const lane = anon ? ANON : this.#laneOf(path);
-    const asked = Date.now();
+    const asked = this.#timers.now();
     return new Promise<T>((resolve, reject) => {
       const start = () => this.#run(path, anon, lane, f, deadlineMs, asked, o.discard, resolve, reject);
       if (this.#free(lane)) return start();
       if (this.#allStuck(lane)) return reject(busy(named, 0, this.budget));
-      let timer: NodeJS.Timeout | undefined;
+      let cancel = () => undefined as void;
       const q: Queued = {
         path,
         anon,
         lane,
-        start: () => (clearTimeout(timer), start()),
-        fail: (e) => (clearTimeout(timer), reject(withWait(e, Date.now() - asked))),
+        start: () => (cancel(), start()),
+        fail: (e) => (cancel(), reject(withWait(e, this.#timers.now() - asked))),
       };
-      timer = setTimeout(() => {
+      cancel = this.#timers.after(deadlineMs, () => {
         const i = this.#queue.indexOf(q);
         if (i >= 0) this.#queue.splice(i, 1);
         reject(busy(named, deadlineMs, this.budget));
-      }, deadlineMs);
-      timer.unref?.();
+      });
       this.#queue.push(q);
     });
   }
@@ -263,11 +282,11 @@ export class OriginalFs {
     /** Held a whole deadline after its start (stuck), and the place that marked (none for an anonymous call). */
     let stuck = false;
     let marked: string | undefined;
-    const started = Date.now();
+    const started = this.#timers.now();
     /** Taken as stuck: a whole deadline after the start (module docs). */
     const markStuck = () => {
       if (stuck) return;
-      clearTimeout(stuckTimer);
+      cancelStuck();
       held.stuck++;
       this.#stuckCalls++;
       stuck = true;
@@ -295,20 +314,15 @@ export class OriginalFs {
     };
     // The caller's deadline counts from its ask: a call that ran it whole is stuck now, one that
     // waited for its place first is taken as stuck only a whole deadline after its start.
-    const caller = setTimeout(
-      () => {
-        refused = true;
-        if (Date.now() - started >= deadlineMs - 1) markStuck();
-        reject(anon ? stalledAnon(deadlineMs) : stalled(path, this.placeOf(path), `no answer in ${deadlineMs} ms`, deadlineMs));
-      },
-      Math.max(0, deadlineMs - (started - asked)),
-    );
-    caller.unref?.();
-    const stuckTimer = setTimeout(markStuck, deadlineMs);
-    stuckTimer.unref?.();
+    const cancelCaller = this.#timers.after(Math.max(0, deadlineMs - (started - asked)), () => {
+      refused = true;
+      if (this.#timers.now() - started >= deadlineMs - 1) markStuck();
+      reject(anon ? stalledAnon(deadlineMs) : stalled(path, this.placeOf(path), `no answer in ${deadlineMs} ms`, deadlineMs));
+    });
+    const cancelStuck = this.#timers.after(deadlineMs, markStuck);
     const done = () => {
-      clearTimeout(caller);
-      clearTimeout(stuckTimer);
+      cancelCaller();
+      cancelStuck();
       this.#running--;
       held.running--;
       if (stuck) {
