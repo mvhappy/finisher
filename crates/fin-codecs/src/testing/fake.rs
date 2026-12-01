@@ -36,6 +36,10 @@ pub enum DecodeBehaviour {
     Corrupt,
     /// `send` blocks for good (a wedged hardware decoder).
     Hang,
+    /// The first session's `send` blocks for good, as [`DecodeBehaviour::Hang`]; every later
+    /// `open` fails, as [`DecodeBehaviour::FailOpen`] (the next candidate decodes), so only one
+    /// session ever waits on it.
+    HangOnce,
     /// `send` of packet `n` (0-based, per session) and later blocks for good.
     HangAfter(u32),
     /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason:
@@ -58,7 +62,14 @@ pub struct FakeDecoderBackend {
     pub opened: AtomicU32,
     /// Every `send`: the thread's name and the packet's pts, over all sessions.
     pub sent: Arc<Mutex<Vec<(String, i64)>>>,
+    /// Writes [`HANG_NOTICE`] to stderr as a session's `send` starts to hang: a test driving
+    /// the fake in another process waits for it instead of for a guessed time.
+    pub announce_hangs: bool,
 }
+
+/// The line a fake decoder [`FakeDecoderBackend::announcing_hangs`] writes to stderr when a
+/// `send` starts to block.
+pub const HANG_NOTICE: &str = "fin-codecs fake decoder: send hangs";
 
 impl FakeDecoderBackend {
     pub fn new(name: &'static str, hw: bool, codecs: &[VideoCodec]) -> FakeDecoderBackend {
@@ -70,7 +81,13 @@ impl FakeDecoderBackend {
             behaviour: DecodeBehaviour::Correct,
             opened: AtomicU32::new(0),
             sent: Arc::default(),
+            announce_hangs: false,
         }
+    }
+
+    pub fn announcing_hangs(mut self) -> Self {
+        self.announce_hangs = true;
+        self
     }
 
     pub fn behaving(mut self, b: DecodeBehaviour) -> Self {
@@ -102,7 +119,9 @@ impl DecoderBackend for FakeDecoderBackend {
     }
 
     fn open(&self, _cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError> {
-        if self.behaviour == DecodeBehaviour::FailOpen {
+        let spent =
+            self.behaviour == DecodeBehaviour::HangOnce && self.opened.load(Ordering::SeqCst) > 0;
+        if self.behaviour == DecodeBehaviour::FailOpen || spent {
             return Err(
                 CoreError::new("DECODE_FAILED", "the fake decoder did not open")
                     .with_details(json!({ "backend": self.name })),
@@ -116,6 +135,7 @@ impl DecoderBackend for FakeDecoderBackend {
             packets: 0,
             sent: self.sent.clone(),
             queue: VecDeque::new(),
+            announce_hangs: self.announce_hangs,
         }))
     }
 }
@@ -128,6 +148,16 @@ struct FakeDecoder {
     packets: u32,
     sent: Arc<Mutex<Vec<(String, i64)>>>,
     queue: VecDeque<i64>,
+    announce_hangs: bool,
+}
+
+impl FakeDecoder {
+    fn hang(&self) -> ! {
+        if self.announce_hangs {
+            eprintln!("{HANG_NOTICE}");
+        }
+        block_forever()
+    }
 }
 
 impl VideoDecoder for FakeDecoder {
@@ -140,8 +170,8 @@ impl VideoDecoder for FakeDecoder {
             .unwrap_or_else(|p| p.into_inner())
             .push((thread, pts));
         match self.behaviour {
-            DecodeBehaviour::Hang => block_forever(),
-            DecodeBehaviour::HangAfter(k) if n >= k => block_forever(),
+            DecodeBehaviour::Hang | DecodeBehaviour::HangOnce => self.hang(),
+            DecodeBehaviour::HangAfter(k) if n >= k => self.hang(),
             DecodeBehaviour::RemovedAfter(k) if n >= k => {
                 return Err(crate::session_decode::device_removed(self.name));
             }

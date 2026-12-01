@@ -560,6 +560,50 @@ fn files_checkpoint_oom_call_diag_and_exit() {
     assert!(matches!(p.recv(), WorkerMsg::Progress(_)));
     assert_eq!(p.result(), json!({ "steps": 3, "resumedFrom": 2 }));
 
+    // `holdAt` (#1004): the run from the start holds before that step until it is paused, and
+    // checkpoints there; the run resumed at it goes on to the end.
+    let mut p = run(
+        "test.checkpoint",
+        json!({ "steps": 4, "stepMs": 1, "holdAt": 2 }),
+    );
+    for step in 1..=2 {
+        assert_eq!(
+            p.recv(),
+            WorkerMsg::Checkpoint {
+                job: "j1".into(),
+                data: json!({ "step": step })
+            }
+        );
+        assert!(matches!(p.recv(), WorkerMsg::Progress(_)));
+    }
+    p.send(&HostMsg::Cancel {
+        job: "j1".into(),
+        reason: CancelReason::Pause,
+    });
+    assert_eq!(
+        p.recv(),
+        WorkerMsg::Checkpoint {
+            job: "j1".into(),
+            data: json!({ "step": 2 })
+        }
+    );
+    let WorkerMsg::Error { error, .. } = p.recv() else {
+        panic!()
+    };
+    assert_eq!(error.code, "JOB_CANCELLED");
+    let mut s = start(
+        "j1",
+        "test.checkpoint",
+        json!({ "steps": 4, "stepMs": 1, "holdAt": 2 }),
+    );
+    s.job.checkpoint = Some(json!({ "step": 2 }));
+    let mut p = run_start(s);
+    for _ in 3..=4 {
+        assert!(matches!(p.recv(), WorkerMsg::Checkpoint { .. }));
+        assert!(matches!(p.recv(), WorkerMsg::Progress(_)));
+    }
+    assert_eq!(p.result(), json!({ "steps": 4, "resumedFrom": 2 }));
+
     assert_eq!(
         run("test.oom", json!({ "mib": 8 })).result(),
         json!({ "mib": 8 })

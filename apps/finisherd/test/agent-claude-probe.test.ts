@@ -12,12 +12,13 @@ import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type Detection, NO_CAPABILITIES } from "../src/agent/adapter.ts";
 import { CLI_TOOLS, cliTools, instancePlan, writeLaunchFiles } from "../src/agent/claude/launch.ts";
-import { checkInit, completeProbe, firstTurnGate, flagsHashOf, hostDirs, InstanceLines, type ProbeDeps, probe, probeCachePath, probeFlagsHash, readProbeCache, SANDBOX_STATUS_SINCE, sandboxHelpers, sandboxStatusKnown, untestedVersionNotices } from "../src/agent/claude/probe.ts";
+import { askSandboxStatus, checkInit, completeProbe, firstTurnGate, flagsHashOf, hostDirs, InstanceLines, type ProbeDeps, probe, probeCachePath, probeFlagsHash, readProbeCache, SANDBOX_STATUS_SINCE, sandboxHelpers, sandboxStatusKnown, untestedVersionNotices } from "../src/agent/claude/probe.ts";
 import { AUTO_MODE_FIX, CANARY_STYLE, checkInitialize, initChanged, mcpReply, RENAME_FIX, signInIgnored } from "../src/agent/claude/probe-check.ts";
 import { type CliLine, decodeLine, encodeControl, encodeUser, type SystemInit } from "../src/agent/claude/protocol.ts";
 import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { lateChild } from "./support/late-child.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");
@@ -751,5 +752,29 @@ describe("the first-turn gate", () => {
     // Nothing held before it comes out with a later init.
     const i = init();
     expect(gate.push(i)).toEqual({ kind: "forward", lines: [i] });
+  });
+});
+
+describe("sandbox status", () => {
+  // #1021: `exited` settles at the process's exit, not when its pipe is read; under load the
+  // status line comes after it. The probe reads stdout to its end, with no fixed wait.
+  test("status_line_after_the_exit_is_read (#1021): the line still in the pipe is the answer", async () => {
+    // wall-clock: later than the old code's fixed 20 ms post-exit wait; the order, not the delay, is the point.
+    const fake = lateChild(() => {}, (f) => setTimeout(f, 100));
+    const box = { workspace: tmp, spawn: () => Effect.succeed(fake.child) } as unknown as SessionSandbox;
+    const plan = { argv: ["/cli/claude", "--settings", join(tmp, "s.json")], env: {} } as unknown as Parameters<typeof askSandboxStatus>[1];
+    const asked = askSandboxStatus(box, plan, { sandbox: sandboxDeps(), binary: "/cli/claude", timeoutMs: 20_000 });
+    fake.exitThenSay(JSON.stringify({ enabled: true }));
+    expect(await asked).toEqual({ enabled: true });
+  });
+
+  test("status_timeout_is_no_status: a child that never ends is killed", async () => {
+    const fake = lateChild();
+    let killed: string | undefined;
+    const child = { ...fake.child, kill: (s?: NodeJS.Signals) => void (killed = s) };
+    const box = { workspace: tmp, spawn: () => Effect.succeed(child) } as unknown as SessionSandbox;
+    const plan = { argv: ["/cli/claude", "--settings", join(tmp, "s.json")], env: {} } as unknown as Parameters<typeof askSandboxStatus>[1];
+    expect(await askSandboxStatus(box, plan, { sandbox: sandboxDeps(), binary: "/cli/claude", timeoutMs: 50 })).toEqual({ enabled: false, reason: "noStatus" });
+    expect(killed).toBe("SIGKILL");
   });
 });

@@ -9,7 +9,11 @@ use super::names::NameTable;
 /// `BUNDLED_PLUGINS` list (8A Task 10) must be a subset; any other plugin is a keyed `Hashed`.
 pub static BUNDLED_PLUGINS: NameTable = NameTable::new(
     "BUNDLED_PLUGINS",
-    &["finisher/captions-basic", "finisher/speech"],
+    &[
+        "finisher/captions-basic",
+        "finisher/formats",
+        "finisher/speech",
+    ],
 );
 
 /// Bundled analyzers (sub-project 8C Decision 26): the qualified id `@<plugin>:<analyzer>`
