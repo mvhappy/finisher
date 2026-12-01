@@ -188,7 +188,12 @@ fn ui_kinds(ui: &Value) -> Vec<String> {
                 continue;
             }
         };
-        let members = || v.as_object().into_iter().flatten().filter(|(_, x)| !x.is_null());
+        let members = || {
+            v.as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, x)| !x.is_null())
+        };
         if members().any(|(k, _)| k != sub) {
             kinds.push(format!("ui.{key}"));
         }
@@ -298,7 +303,11 @@ fn vocab_is_closed() {
     // names (`view` is not in it), and the live elements among them.
     let schema_elements = tags(schemars::schema_for!(Element).to_value(), "type");
     assert_eq!(schema_elements, ELEMENTS);
-    assert!(RESERVED_ELEMENTS.iter().all(|r| !schema_elements.contains(&r.to_string())));
+    assert!(
+        RESERVED_ELEMENTS
+            .iter()
+            .all(|r| !schema_elements.contains(&r.to_string()))
+    );
     assert!(LIVE_ELEMENTS.iter().all(|l| ELEMENTS.contains(l)));
     assert_eq!(
         tags(schemars::schema_for!(FieldInput).to_value(), "kind"),
@@ -371,13 +380,21 @@ fn malformed_surface_is_a_schema_error_even_unconsumed() {
             "{ui}"
         );
     }
-    let errs = check_with(&with_ui(json!({ "surfaces": { "panes": [pane()] } })), &files(), &plain)
-        .unwrap_err();
+    let errs = check_with(
+        &with_ui(json!({ "surfaces": { "panes": [pane()] } })),
+        &files(),
+        &plain,
+    )
+    .unwrap_err();
     assert!(
-        errs.iter().any(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED"),
+        errs.iter()
+            .any(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED"),
         "{errs:?}"
     );
-    assert!(errs.iter().all(|e| e.reason() != Some("schema")), "{errs:?}");
+    assert!(
+        errs.iter().all(|e| e.reason() != Some("schema")),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -1020,7 +1037,8 @@ fn inspector_kernel_params_keep_host_title() {
         "kernelParamInput",
     );
     let mut v = with("/inspectors/0/for", json!("effect:@other/pack:grade"));
-    v["contributes"]["ui"]["inspectors"][0]["entries"][0] = json!({ "param": "strength", "input": int });
+    v["contributes"]["ui"]["inspectors"][0]["entries"][0] =
+        json!({ "param": "strength", "input": int });
     refused(
         &v,
         "/contributes/ui/inspectors/0/entries/0/input",

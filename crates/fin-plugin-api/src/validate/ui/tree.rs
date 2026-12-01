@@ -254,13 +254,19 @@ fn range_fits(i: &FieldInput, node: &Value) -> bool {
         num(k).is_none_or(|b| own.is_some_and(|o| inside(o, b)))
     };
     match i {
-        FieldInput::Enum { values } => node
-            .get("enum")
-            .and_then(Value::as_array)
-            .is_some_and(|e| values.iter().all(|v| e.iter().any(|x| x.as_str() == Some(v.as_str())))),
+        FieldInput::Enum { values } => {
+            node.get("enum").and_then(Value::as_array).is_some_and(|e| {
+                values
+                    .iter()
+                    .all(|v| e.iter().any(|x| x.as_str() == Some(v.as_str())))
+            })
+        }
         FieldInput::Int { min, max } | FieldInput::Number { min, max } => {
-            tight(min.as_ref().and_then(Number::as_f64), "minimum", |o, b| o >= b)
-                && tight(max.as_ref().and_then(Number::as_f64), "maximum", |o, b| o <= b)
+            tight(min.as_ref().and_then(Number::as_f64), "minimum", |o, b| {
+                o >= b
+            }) && tight(max.as_ref().and_then(Number::as_f64), "maximum", |o, b| {
+                o <= b
+            })
         }
         FieldInput::String { max_length } => {
             tight(max_length.map(f64::from), "maxLength", |o, b| o <= b)
@@ -303,7 +309,10 @@ fn target(t: &FieldTarget, i: &FieldInput, at: &str, s: Scope, out: &mut Vec<Inv
                 );
             };
             let (reason, message) = if !kind_fits(i, node) {
-                ("fieldKind", format!("the field's kind is not {name}{pointer}'s type"))
+                (
+                    "fieldKind",
+                    format!("the field's kind is not {name}{pointer}'s type"),
+                )
             } else if !range_fits(i, node) {
                 (
                     "fieldRange",
