@@ -10,7 +10,7 @@
 // `vitest run` therefore compiles whatever is stale or missing. One cargo call per package, with the arguments e2e uses: a
 // combined `-p` selection would unify features and rebuild shared crates. Not under `CI`: CI builds
 // the binaries itself, with the workspace's features, just before the run (land-check's `rust build`
-// step and CI's codecs step also build the example), so a test never runs cargo, never waits on its lock (#1034). Runs after fin-node's
+// step and CI's Rust tests step also build the example), so a test never runs cargo, never waits on its lock (#1034). Runs after fin-node's
 // setup (they share the cargo lock); bounded at 10 minutes each.
 import { execFileSync } from "node:child_process";
 import { existsSync, writeSync } from "node:fs";

@@ -32,7 +32,7 @@ test("builtExamples names the built examples the TypeScript tests run (#1034)", 
   assert.deepEqual([...builtExamples([])], []);
 });
 
-test("a build that built no make_fixture example fails, naming it (#1034)", { skip: process.platform === "win32" && "sh fake cargo" }, async () => {
+test("a build that built the make_fixture example succeeds, one that built none fails, naming it (#1034)", { skip: process.platform === "win32" && "sh fake cargo" }, async () => {
   const { mkdtempSync, writeFileSync, existsSync, chmodSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -43,10 +43,16 @@ test("a build that built no make_fixture example fails, naming it (#1034)", { sk
     writeFileSync(cargo, `#!/bin/sh\nif [ "$1" = metadata ]; then echo '{"packages":[],"target_directory":"${dir}"}'; exit 0; fi\nexit 0\n`);
     chmodSync(cargo, 0o755);
     const script = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
-    const b = spawnSync(process.execPath, [script, "build"], { encoding: "utf8", env: { ...baseEnv, PATH: `${dir}:${process.env.PATH}`, CARGO_TARGET_DIR: dir } });
+    const env = { ...baseEnv, PATH: `${dir}:${process.env.PATH}`, CARGO_TARGET_DIR: dir };
+    const b = spawnSync(process.execPath, [script, "build"], { encoding: "utf8", env });
     assert.equal(b.status, 1, b.stderr);
     assert.match(b.stderr, /did not build the example\(s\) make_fixture/);
     assert.equal(existsSync(join(dir, "land-tests.json")), false);
+    const example = JSON.stringify({ reason: "compiler-artifact", manifest_path: "/w/Cargo.toml", profile: { test: false }, target: { name: "make_fixture", kind: ["example"], src_path: "/w/examples/make_fixture.rs" }, executable: "/t/release/examples/make_fixture" });
+    writeFileSync(cargo, `#!/bin/sh\nif [ "$1" = metadata ]; then echo '{"packages":[],"target_directory":"${dir}"}'; exit 0; fi\necho '${example}'\nexit 0\n`);
+    const ok = spawnSync(process.execPath, [script, "build"], { encoding: "utf8", env });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(existsSync(join(dir, "land-tests.json")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

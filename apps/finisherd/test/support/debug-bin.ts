@@ -1,4 +1,4 @@
-// A workspace binary the tests run (`fake-claude`, `fake-codex`, `fin`): `release` then `debug`
+// A workspace binary the tests run (`fake-claude`, `fake-codex`, `fin`, the example `examples/make_fixture`): `release` then `debug`
 // (CI builds `--release`, a local `cargo build` makes `debug`), under CARGO_TARGET_DIR when it is
 // set, then the checkout's `target/` (`cargoProfileDirs`, as `resolveFinPath` searches); `.exe` on
 // Windows. The first that exists, else the checkout's debug path, so a missing build is reported by

@@ -244,8 +244,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm test
         env:
-          # The fake-claude, fake-codex and fin tests find the `--release` builds of the Rust tests
-          # step above (test/support/debug-bin.ts) and fail rather than skip without them (XCUT-2).
+          # The fake-claude, fake-codex and fin tests, and the media tests' `make_fixture` example, find the
+          # `--release` builds of the Rust tests step above (test/support/debug-bin.ts) and fail rather than skip without them (XCUT-2).
           FIN_REQUIRE_SERVER: "1"
           # The eval driver's real-font test seeds its server's cache from the warmed one
           # (restored or warmed above) and fails rather than skips without it.
