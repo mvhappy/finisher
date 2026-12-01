@@ -200,7 +200,7 @@ finish() {
   # The closing blocks: the tests that failed (of the steps that failed), then the flaky ones. With
   # the summary above they fit the tail land-runner mails (its last 60 lines): at most 20 failed and
   # 10 flaky, fewer when the summary is long, each list pointing at the log for the rest.
-  local id failed_list="$results/failed-tests" flaky_n=0 budget nfail cap fcap
+  local id failed_list="$results/failed-tests" flaky_n=0 budget nfail cap fcap qlines="" qn=0
   : > "$failed_list"
   for f in "$results"/*.failed; do
     [ -f "$f" ] || continue
@@ -208,13 +208,17 @@ finish() {
     [ "$(cat "$results/$id.rc" 2>/dev/null || echo 1)" = 0 ] || cat "$f" >> "$failed_list"
   done
   [ ! -s "$results/flaky" ] || flaky_n=$(grep -c . "$results/flaky" || true)
+  # Known flakes (scripts/flaky-quarantine.json): named below, and in the merge queue's runner commented on
+  # their issue (scripts/land-quarantine.mjs). It records only: the verdict is the reruns' alone.
+  if [ "$flaky_n" -gt 0 ]; then qlines=$(node scripts/land-quarantine.mjs "$results/flaky") || qlines=""; fi
+  [ -z "$qlines" ] || qn=$(grep -c . <<< "$qlines" || true)
   # Each started step is one summary line: count the files.
   set -- "$results"/*.name
   [ -e "$1" ] || set --
   budget=$(( 60 - $# - 3 ))
   fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
   nfail=$(grep -c . "$failed_list" || true)
-  cap=$(( budget - (flaky_n > 0 ? fcap + 2 : 0) - 2 ))
+  cap=$(( budget - (flaky_n > 0 ? fcap + 2 + qn : 0) - 2 ))
   [ "$cap" -le 20 ] || cap=20
   [ "$cap" -ge 1 ] || cap=1
   if [ "$nfail" -gt 0 ]; then
@@ -226,6 +230,7 @@ finish() {
     echo "land-check: flaky: these failed beside the other tests and passed when rerun alone:"
     head -n "$fcap" "$results/flaky" | sed 's/^/  FLAKY: /'
     if [ "$flaky_n" -gt "$fcap" ]; then echo "  … and $((flaky_n - fcap)) more: see the FLAKY blocks in the log"; fi
+    [ -z "$qlines" ] || printf '%s\n' "$qlines"
   fi
   rm -rf "$results"
   exit "$rc"
