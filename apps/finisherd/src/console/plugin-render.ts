@@ -150,13 +150,17 @@ export function pendingLines(p: Pick<InstalledRow, "id" | "pendingUpdate">): str
   return [`  !! ${pendingText({ id: p.id, ...u })}`];
 }
 
-/** "@x 1.2.0 is available and asks for more: adds net (…) — run `finisherd plugin update @x` to review". */
+/**
+ * "@x 1.2.0 is available and asks for more: adds net (…) — run `finisherd plugin update @x@1.2.0`
+ * to review". The command names the version the diff is of: a plain `plugin update` plans the
+ * newest, which a later listing may have moved past this record (review, codex).
+ */
 export const pendingText = (u: { readonly id: string; readonly version: string } & Pick<PendingUpdate, "added" | "widened" | "riskUp">): string =>
-  `${safe(u.id)} ${safe(u.version)} is available and asks for more: ${asksMoreText(u)} — run \`finisherd plugin update ${safe(u.id)}\` to review`;
+  `${safe(u.id)} ${safe(u.version)} is available and asks for more: ${asksMoreText(u)} — run \`finisherd plugin update ${safe(u.id)}@${safe(u.version)}\` to review`;
 
 /** A bundled plugin the app update replaced with a version that asks for more (#877, option (a)): the one-time notice. */
 export const bundledAsksMoreText = (b: { readonly id: string; readonly version: string; readonly asksMore: BundledAsksMore }): string =>
-  `!! the Finisher update replaced ${safe(b.id)} ${safe(b.asksMore.from)} with ${safe(b.version)}, which asks for more: ${asksMoreText(b.asksMore)}; agents ask you again before calling it`;
+  `!! the Finisher update replaced ${safe(b.id)} ${safe(b.asksMore.from)} with ${safe(b.version)}, which asks for more: ${asksMoreText(b.asksMore)}`;
 
 /** Who disabled a row, as a line's state goes on (8I Task 9). */
 const BY: Readonly<Record<NonNullable<InstalledRow["disabledBy"]>, string>> = {

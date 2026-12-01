@@ -116,6 +116,34 @@ describe("a refresh never installs an update that asks for more", () => {
   });
 });
 
+describe("what a refresh compares against", () => {
+  test("a_resigned_installed_version_does_not_hide_a_widening", async () => {
+    // Review (codex): the index signs the installed version's permissions again, now as the
+    // update's; comparing the two index entries would call the update "the same permissions".
+    const s = await f.setup({ packages: [code(ID, "1.0.0", [{ perm: "project:read" }])] });
+    await approve(s, ID);
+    f.publish(s.reg, { packages: [code(ID, "1.0.0", [{ perm: "project:read" }, NET]), code(ID, "1.1.0", [{ perm: "project:read" }, NET])] });
+    const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
+    expect(r.applied.pending.map((p) => [p.id, p.version, p.added])).toEqual([[ID, "1.1.0", [NET]]]);
+    expect(s.tables.installedOne(ID)?.version).toBe("1.0.0");
+  });
+
+  test("a_plan_is_bound_to_the_root_it_was_staged_under", async () => {
+    // Review (codex): registry add and remove run outside the lifecycle lock, so the root can
+    // change while a plan is staged; the plan row must not carry the new root.
+    const s = await f.setup({ packages: [code(ID, "1.0.0")] });
+    const plan = s.native.plan.bind(s.native);
+    s.native.plan = (body: string) => {
+      const staged = plan(body);
+      f.control.db.prepare("UPDATE registries SET rootSha256 = ? WHERE id = ?").run("b".repeat(64), "team");
+      return staged;
+    };
+    const e = await failure(s.h["plugin.plan"]({ id: ID }, as(CONSOLE)));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLAN_MISMATCH", "registry"]);
+    expect(f.control.db.prepare("SELECT COUNT(*) AS n FROM plugin_plans").get()).toEqual({ n: 0 });
+  });
+});
+
 describe("only a person accepts it", () => {
   test("agent_refresh_neither_installs_nor_finds", async () => {
     const s = await f.setup({ packages: [code(ID, "1.0.0", [NET])] });
@@ -151,7 +179,7 @@ describe("the console", () => {
     const row = { id: ID, version: "1.0.0", pendingUpdate: { version: "1.1.0", registryId: "team", added: [NET], widened: [{ granted: secrets(["k"]), asked: secrets(["k"], "raw") }], riskUp: true, foundAt: 0 } };
     expect(asksMoreText(row.pendingUpdate)).toBe("adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up");
     expect(pendingLines(row as never)).toEqual([
-      `  !! ${ID} 1.1.0 is available and asks for more: adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up — run \`finisherd plugin update ${ID}\` to review`,
+      `  !! ${ID} 1.1.0 is available and asks for more: adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up — run \`finisherd plugin update ${ID}@1.1.0\` to review`,
     ]);
     expect(pendingLines({ id: ID, version: "1.0.0" } as never)).toEqual([]);
   });

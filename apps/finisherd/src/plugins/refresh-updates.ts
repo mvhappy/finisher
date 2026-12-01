@@ -30,11 +30,17 @@ export interface RefreshUpdateDeps<I> {
   readonly commit: (plan: InstallPlan, by: Asker) => Effect.Effect<I, FinError>;
 }
 
-/** Whether `registry` signs the same permissions for versions `a` and `b` of a plugin. */
-function samePermissions(infos: ReadonlyArray<PluginInfo>, registry: string, a: string, b: string): boolean {
+/**
+ * Whether `registry` signs the same permissions for the installed version and version `to`. The
+ * index's entry for the installed version speaks for the installed package only while it still
+ * lists the target that was installed (`targetSha256`): a re-signed installed version may carry
+ * other permissions than the ones granted (review, codex).
+ */
+function samePermissions(infos: ReadonlyArray<PluginInfo>, registry: string, installed: { readonly version: string; readonly targetSha256?: string | undefined }, to: string): boolean {
   const versions = versionsIn(infos, registry);
-  const da = versions.find((v) => v.version === a)?.permissionsDigest;
-  return da !== undefined && da === versions.find((v) => v.version === b)?.permissionsDigest;
+  const have = versions.find((v) => v.version === installed.version);
+  if (have === undefined || installed.targetSha256 === undefined || have.sha256 !== installed.targetSha256) return false;
+  return have.permissionsDigest === versions.find((v) => v.version === to)?.permissionsDigest;
 }
 
 /** A person's refresh of `registry`: the automatic updates it installed and the updates that wait (see the file comment). */
@@ -66,7 +72,7 @@ export function refreshUpdates<I>(deps: RefreshUpdateDeps<I>, registry: string, 
           found.push(held);
           continue;
         }
-        if (samePermissions(infos, registry, p.version, to)) {
+        if (samePermissions(infos, registry, { version: p.version, targetSha256: tables.installedFull(p.id)?.targetSha256 }, to)) {
           pending.clear(p.id);
           continue;
         }
