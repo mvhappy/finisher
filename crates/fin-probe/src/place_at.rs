@@ -68,20 +68,26 @@ pub(crate) fn lookup(dir: &File, name: &OsStr) -> io::Result<Found> {
     sys::lookup(dir, name)
 }
 
-/// Removes the file `name` in `dir`, relative to its handle and never through a link (a link at
-/// the name is removed itself); gone already counts as done.
-pub(crate) fn remove_at(dir: &File, name: &OsStr) -> io::Result<()> {
-    match sys::remove_at(dir, name) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        r => r,
-    }
-}
-
 /// Removes `name` in `dir` only while it is the file `ours`; `true` when removed, `false` when
 /// another file is there now; gone already is `Ok(false)`.
 pub(crate) fn remove_if(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<bool> {
     match sys::remove_if(dir, name, ours) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        r => r,
+    }
+}
+
+/// A new file `name` in `dir`, created exclusively relative to its handle (owner-only on Unix),
+/// open for writing; on Windows the handle also holds `DELETE`, for [`discard_new`].
+pub(crate) fn create_new(dir: &File, name: &OsStr) -> io::Result<File> {
+    sys::create_new(dir, name)
+}
+
+/// Removes `file`, just made by [`create_new`] as `name` in `dir` and whose identity could not
+/// be read: on Windows through its own handle, so only this file goes; on Unix by name.
+pub(crate) fn discard_new(dir: &File, name: &OsStr, file: File) -> io::Result<()> {
+    match sys::discard_new(dir, name, file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         r => r,
     }
 }
@@ -244,9 +250,12 @@ mod sys {
     /// `to` free (`fstatat` without following), then `renameat`, which replaces a name that
     /// appears between the two. Taken only for [`Name::Content`] and only where both the
     /// no-replace rename and `linkat` are unsupported (SMB, NFS, exFAT), as the plan has it: a
-    /// competing Finisher writer of a content name holds the same bytes, so the replace swaps
-    /// identical files; only a non-Finisher writer putting other bytes under that exact name in
-    /// `sources/` in that window could lose them (review H2, accepted residual).
+    /// competing Finisher writer of a content name almost always holds the same bytes, so the
+    /// replace swaps identical files. Two cases could lose other bytes in that window (review
+    /// H2, accepted residual): two uploads whose sanitised stem and extension match and whose
+    /// different hashes share their first 16 hex digits (a 64-bit prefix collision) racing for
+    /// the short name, and a non-Finisher writer putting other bytes under that exact name in
+    /// `sources/`; both only on a file system with neither no-replace primitive.
     fn checked(fd: (&File, &CString), td: (&File, &CString)) -> io::Result<()> {
         // SAFETY: an all-zero `stat` is valid; it is only written by the call.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -320,7 +329,15 @@ mod sys {
         checked(fd, td)
     }
 
-    pub(super) fn remove_at(dir: &File, name: &OsStr) -> io::Result<()> {
+    pub(super) fn create_new(dir: &File, name: &OsStr) -> io::Result<File> {
+        crate::open::create_in(dir, std::path::Path::new(name)).map_err(io::Error::from)
+    }
+
+    /// POSIX has no unlink-by-handle: the file is closed and its name unlinked. As for
+    /// [`remove_if`], the name is a fresh `.~fin-<ulid>.tmp` that no writer renames onto, so
+    /// only a file planted under it in that window can be lost, and nothing outside the folder.
+    pub(super) fn discard_new(dir: &File, name: &OsStr, file: File) -> io::Result<()> {
+        drop(file);
         unlink(dir, &c(name)?)
     }
 

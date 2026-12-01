@@ -76,7 +76,12 @@ fn reserved_publishers_refused_outside_bundled() {
             "@{p} in developer mode"
         );
         let bundled = check_with(&v, &MemFiles::full(), &ctx(SourceClass::Bundled));
-        assert!(bundled.is_ok(), "@{p} bundled: {bundled:?}");
+        if *p == "local" {
+            // `@local` is the person's own scope, never a bundled one (8I; `tests/validate.rs`).
+            assert_eq!(reasons(bundled), ["localReserved"], "@{p} bundled");
+        } else {
+            assert!(bundled.is_ok(), "@{p} bundled: {bundled:?}");
+        }
     }
     let dev = set(fixture("content-pack"), "/id", json!("@dev/pack"));
     assert_eq!(reasons(check(&dev)), ["devPublisher"]);

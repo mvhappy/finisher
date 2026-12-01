@@ -53,15 +53,13 @@ pub fn repo_root() -> PathBuf {
         .unwrap()
 }
 
-/// A temp dir with symlinks resolved (macOS `/var` is `/private/var`), so it compares equal to
-/// what the child sees as its working directory.
+/// A temp dir as the file system spells it, so it compares equal to what the child sees as its
+/// working directory and to what finisherd resolves: symlinks resolved (macOS `/var` is
+/// `/private/var`) and, on Windows, each component's long name without the verbatim `\\?\`
+/// prefix (a hosted runner's `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`, #228).
 pub fn real_tempdir() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let real = if cfg!(windows) {
-        dir.path().to_path_buf()
-    } else {
-        dir.path().canonicalize().unwrap()
-    };
+    let real = dunce::canonicalize(dir.path()).unwrap();
     (dir, real)
 }
 
@@ -166,6 +164,10 @@ fn env_on(name: &str) -> bool {
 /// takes a CPU-second or two, but four starting at once took 23-36 s at load about 70 on 8 cores
 /// (#1022), past the 30 s these bounds once were.
 pub const HANG_GUARD: Duration = Duration::from_secs(300);
+
+/// How long a server start takes before its log is printed: a notice, the wait goes on to
+/// [`HANG_GUARD`] (#1016).
+const SLOW_START: Duration = Duration::from_secs(30);
 
 /// The body of each test binary's `server_tests_ran_or_explicitly_skipped`: passes when the
 /// server tests can run (the test-hooks binary included, so none of them skips silently), or
@@ -306,7 +308,13 @@ impl Server {
             .spawn()
             .expect("spawn finisherd");
         self.child = Some(child);
-        let deadline = Instant::now() + HANG_GUARD;
+        // A start the host slows down (a cold target, a loaded run) shows its log after
+        // `SLOW_START`, written to the process's stderr itself (libtest captures only
+        // `eprintln!`), so a run that sits here says why (#1016).
+        use std::io::Write as _;
+        let started = Instant::now();
+        let deadline = started + HANG_GUARD;
+        let mut noted = false;
         loop {
             if let Ok(text) = std::fs::read_to_string(&info)
                 && let Ok(json) = serde_json::from_str::<Value>(&text)
@@ -322,6 +330,14 @@ impl Server {
                 "finisherd did not start within {HANG_GUARD:?}: {}",
                 self.log()
             );
+            if !noted && started.elapsed() > SLOW_START {
+                noted = true;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "notice: finisherd has not started after {SLOW_START:?}; still waiting. Its log so far:\n{}",
+                    self.log()
+                );
+            }
             std::thread::sleep(Duration::from_millis(25));
         }
     }

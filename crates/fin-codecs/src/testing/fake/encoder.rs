@@ -1,228 +1,24 @@
-//! Fake decoders and encoders (plan 6B-1 Task 3): correct, hanging, stalling, failing and
-//! corrupt, under the names and classes of `fin_media::backend::BACKENDS`.
+//! Fake encoders (plan 6B-1 Task 3): correct, hanging, stalling, failing, slow, late and
+//! limited, under the names of `fin_media::backend::BACKENDS`.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use fin_container::CodecConfig;
 use fin_core::CoreError;
+use fin_media::VideoCodec;
 use fin_media::backend::BackendEntry;
 use fin_media::jobs::Profile;
-use fin_media::{ColourTags, PixelFormat, Size, VideoCodec};
 use serde_json::json;
 
-use crate::config::{AdapterBinding, DecoderConfig, EncoderConfig, StreamDesc};
-use crate::frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
-use crate::registry::{DecoderBackend, EncoderBackend, OpenToken, entry};
-use crate::traits::{BackendId, VideoDecoder, VideoEncoder};
-
-/// Blocks the calling thread for good (a stalled hardware session).
-fn block_forever() -> ! {
-    loop {
-        std::thread::sleep(Duration::from_secs(3600));
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DecodeBehaviour {
-    Correct,
-    /// `open` fails.
-    FailOpen,
-    /// Every packet is `DECODE_FAILED`.
-    Corrupt,
-    /// `send` blocks for good (a wedged hardware decoder).
-    Hang,
-    /// The first session's `send` blocks for good, as [`DecodeBehaviour::Hang`]; every later
-    /// `open` fails, as [`DecodeBehaviour::FailOpen`] (the next candidate decodes), so only one
-    /// session ever waits on it.
-    HangOnce,
-    /// `send` of packet `n` (0-based, per session) and later blocks for good.
-    HangAfter(u32),
-    /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason:
-    /// deviceRemoved}` (6B-2 Decision 9).
-    RemovedAfter(u32),
-    /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason: stalled}`
-    /// (the backend's own wait on the GPU ran out, 6B-2 Task 12).
-    StalledAfter(u32),
-}
-
-/// A decoder backend named after a `BACKENDS` entry.
-pub struct FakeDecoderBackend {
-    pub name: &'static str,
-    pub hw: bool,
-    pub codecs: Vec<VideoCodec>,
-    /// The deepest bit depth it decodes.
-    pub max_depth: u8,
-    pub behaviour: DecodeBehaviour,
-    /// Sessions opened.
-    pub opened: AtomicU32,
-    /// Every `send`: the thread's name and the packet's pts, over all sessions.
-    pub sent: Arc<Mutex<Vec<(String, i64)>>>,
-    /// Writes [`HANG_NOTICE`] to stderr as a session's `send` starts to hang: a test driving
-    /// the fake in another process waits for it instead of for a guessed time.
-    pub announce_hangs: bool,
-}
-
-/// The line a fake decoder [`FakeDecoderBackend::announcing_hangs`] writes to stderr when a
-/// `send` starts to block.
-pub const HANG_NOTICE: &str = "fin-codecs fake decoder: send hangs";
-
-impl FakeDecoderBackend {
-    pub fn new(name: &'static str, hw: bool, codecs: &[VideoCodec]) -> FakeDecoderBackend {
-        FakeDecoderBackend {
-            name,
-            hw,
-            codecs: codecs.to_vec(),
-            max_depth: 10,
-            behaviour: DecodeBehaviour::Correct,
-            opened: AtomicU32::new(0),
-            sent: Arc::default(),
-            announce_hangs: false,
-        }
-    }
-
-    pub fn announcing_hangs(mut self) -> Self {
-        self.announce_hangs = true;
-        self
-    }
-
-    pub fn behaving(mut self, b: DecodeBehaviour) -> Self {
-        self.behaviour = b;
-        self
-    }
-
-    pub fn max_depth(mut self, d: u8) -> Self {
-        self.max_depth = d;
-        self
-    }
-
-    pub fn arc(self) -> Arc<FakeDecoderBackend> {
-        Arc::new(self)
-    }
-}
-
-impl DecoderBackend for FakeDecoderBackend {
-    fn entry(&self) -> &'static BackendEntry {
-        entry(self.name)
-    }
-
-    fn hw(&self) -> bool {
-        self.hw
-    }
-
-    fn decodes(&self, s: &StreamDesc) -> bool {
-        self.codecs.contains(&s.codec) && s.bit_depth <= self.max_depth
-    }
-
-    fn open(&self, _cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError> {
-        let spent =
-            self.behaviour == DecodeBehaviour::HangOnce && self.opened.load(Ordering::SeqCst) > 0;
-        if self.behaviour == DecodeBehaviour::FailOpen || spent {
-            return Err(
-                CoreError::new("DECODE_FAILED", "the fake decoder did not open")
-                    .with_details(json!({ "backend": self.name })),
-            );
-        }
-        self.opened.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(FakeDecoder {
-            name: self.name,
-            hw: self.hw,
-            behaviour: self.behaviour,
-            packets: 0,
-            sent: self.sent.clone(),
-            queue: VecDeque::new(),
-            announce_hangs: self.announce_hangs,
-        }))
-    }
-}
-
-struct FakeDecoder {
-    name: &'static str,
-    hw: bool,
-    behaviour: DecodeBehaviour,
-    /// Packets sent to this session.
-    packets: u32,
-    sent: Arc<Mutex<Vec<(String, i64)>>>,
-    queue: VecDeque<i64>,
-    announce_hangs: bool,
-}
-
-impl FakeDecoder {
-    fn hang(&self) -> ! {
-        if self.announce_hangs {
-            eprintln!("{HANG_NOTICE}");
-        }
-        block_forever()
-    }
-}
-
-impl VideoDecoder for FakeDecoder {
-    fn send(&mut self, data: &[u8], pts: i64) -> Result<(), CoreError> {
-        let n = self.packets;
-        self.packets += 1;
-        let thread = std::thread::current().name().unwrap_or("?").to_owned();
-        self.sent
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push((thread, pts));
-        match self.behaviour {
-            DecodeBehaviour::Hang | DecodeBehaviour::HangOnce => self.hang(),
-            DecodeBehaviour::HangAfter(k) if n >= k => self.hang(),
-            DecodeBehaviour::RemovedAfter(k) if n >= k => {
-                return Err(crate::session_decode::device_removed(self.name));
-            }
-            DecodeBehaviour::StalledAfter(k) if n >= k => {
-                let waited = Duration::from_millis(1000);
-                return Err(crate::session_decode::stalled(self.name, waited));
-            }
-            DecodeBehaviour::Corrupt => {
-                return Err(CoreError::new("DECODE_FAILED", "corrupt sample")
-                    .with_details(json!({ "backend": self.name })));
-            }
-            _ => {}
-        }
-        // A packet starting with `H` is a hidden frame: decoded, never shown.
-        if data.first() != Some(&b'H') {
-            self.queue.push_back(pts);
-        }
-        Ok(())
-    }
-
-    fn receive(&mut self) -> Result<Option<DecodedFrame>, CoreError> {
-        Ok(self.queue.pop_front().map(|pts| {
-            let plane = |w: u32, h: u32| Plane {
-                data: vec![128; (w * h) as usize],
-                stride: w as usize,
-                width: w,
-                height: h,
-            };
-            DecodedFrame {
-                pts,
-                format: PixelFormat::I420,
-                size: Size::new(16, 16),
-                planes: [plane(16, 16), plane(8, 8), plane(8, 8)],
-                colour: ColourTags::BT709,
-                hw: self.hw,
-                tone_mapped: None,
-            }
-        }))
-    }
-
-    fn finish(&mut self) -> Result<(), CoreError> {
-        Ok(())
-    }
-
-    fn flush(&mut self) -> Result<(), CoreError> {
-        self.queue.clear();
-        Ok(())
-    }
-
-    fn backend(&self) -> BackendId {
-        BackendId(self.name)
-    }
-}
+use super::block_forever;
+use super::gate::Gate;
+use crate::config::{AdapterBinding, EncoderConfig};
+use crate::frame::{EncodedPacket, RawFrame};
+use crate::registry::{EncoderBackend, OpenToken, entry};
+use crate::traits::VideoEncoder;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodeBehaviour {
@@ -234,8 +30,12 @@ pub enum EncodeBehaviour {
     FailAfter(u32),
     /// Frames from `n` on are accepted but never produce a packet; `finish` blocks for good.
     StallAfter(u32),
-    /// `open` fails.
+    /// `open` fails (`ENCODE_FAILED` without a reason: a transient failure to the probe,
+    /// `probe/open_failure.rs`).
     FailOpen,
+    /// `open` fails as VideoToolbox does with no encoder for the codec:
+    /// `CODEC_UNAVAILABLE {status: -12908}` (`kVTCouldNotFindVideoEncoderErr`), a definite failure.
+    UnsupportedOpen,
     /// `open` blocks for good.
     HangOpen,
     /// Frames come out in B-frame order, two by two: frame `2k + 1` (dts `2k`) before frame
@@ -243,6 +43,9 @@ pub enum EncodeBehaviour {
     Reorder,
     /// Each `send` takes this many milliseconds, then one packet comes out.
     Slow(u32),
+    /// `send` of frame `n` (0-based) blocks until the backend's [`Gate`] is opened
+    /// ([`FakeEncoderBackend::gated`], required), then completes as `Correct` does.
+    GateAt(u32),
 }
 
 /// An H.264 stream a fake encoder gives instead of its pts packets (6E Task 33's level check,
@@ -330,6 +133,8 @@ pub struct FakeEncoderBackend {
     pub session_hw: Option<bool>,
     /// Sessions opened.
     pub opened: AtomicU32,
+    /// Opens asked for, those that failed included.
+    pub attempts: AtomicU32,
     /// Frames its sessions were sent, all told.
     pub frames: Arc<AtomicU32>,
     /// Sessions open now, and how many may be (`open` fails past it; `None`: no limit).
@@ -348,6 +153,71 @@ pub struct FakeEncoderBackend {
     pub held: Option<Arc<FakeEncoderBackend>>,
     /// The H.264 stream its sessions give ([`Self::scripting`]; `None`: pts packets).
     pub script: Option<Arc<H264Script>>,
+    /// The gate its sessions signal their `send`s on and wait behind ([`Self::gated`]).
+    pub gate: Option<Arc<Gate>>,
+    /// Sessions still to hang at their first frame ([`Self::hanging_first`]).
+    pub hang_first: AtomicU32,
+    /// Opens still to fail as a busy VideoToolbox does ([`Self::failing_open_first`]).
+    pub fail_open_first: AtomicU32,
+    /// Sessions still to open, if limited ([`Self::opening_at_most`]).
+    pub opens_left: Option<AtomicU32>,
+    /// The session late on its first frame ([`Self::late_first`]).
+    pub late: Arc<Late>,
+}
+
+/// Where [`FakeEncoderBackend::late_first`]'s session is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LatePhase {
+    /// No session is to be late.
+    #[default]
+    Off,
+    /// The next session to open is late.
+    Pending,
+    /// It is open, held at its first frame until another opens.
+    Held,
+    /// Another opened: it goes on.
+    Released,
+    /// It was dropped (its slot is free).
+    Gone,
+}
+
+/// The late session's phase, and the wait on it.
+#[derive(Debug, Default)]
+pub struct Late {
+    pub phase: Mutex<LatePhase>,
+    changed: Condvar,
+}
+
+impl Late {
+    fn set(&self, p: LatePhase) {
+        *self.phase.lock().unwrap_or_else(|e| e.into_inner()) = p;
+        self.changed.notify_all();
+    }
+
+    /// Waits while the phase is `p`.
+    fn wait_while(&self, p: LatePhase) {
+        let g = self.phase.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.changed.wait_while(g, |now| *now == p));
+    }
+
+    /// At an open: whether this session is the late one; a later open releases the held one
+    /// and waits until it was dropped (it was only late: it ends, and frees its slot, first).
+    fn at_open(&self) -> bool {
+        let mut g = self.phase.lock().unwrap_or_else(|e| e.into_inner());
+        match *g {
+            LatePhase::Pending => {
+                *g = LatePhase::Held;
+                true
+            }
+            LatePhase::Held => {
+                *g = LatePhase::Released;
+                self.changed.notify_all();
+                drop(self.changed.wait_while(g, |now| *now != LatePhase::Gone));
+                false
+            }
+            _ => false,
+        }
+    }
 }
 
 impl FakeEncoderBackend {
@@ -359,6 +229,7 @@ impl FakeEncoderBackend {
             behaviour: EncodeBehaviour::Correct,
             session_hw: Some(hw),
             opened: AtomicU32::new(0),
+            attempts: AtomicU32::new(0),
             frames: Arc::new(AtomicU32::new(0)),
             live: Arc::new(AtomicU32::new(0)),
             session_limit: None,
@@ -368,7 +239,47 @@ impl FakeEncoderBackend {
             adapter: None,
             held: None,
             script: None,
+            gate: None,
+            hang_first: AtomicU32::new(0),
+            fail_open_first: AtomicU32::new(0),
+            opens_left: None,
+            late: Arc::default(),
         }
+    }
+
+    /// Its next session is late, not stuck: held at its first frame until another session
+    /// opens, then it goes on, and that open waits until it was dropped (a slow session under
+    /// load whose slot is free again by the next count, #1018 review S2).
+    pub fn late_first(self) -> Self {
+        self.late.set(LatePhase::Pending);
+        self
+    }
+
+    /// Only `n` more sessions ever open: another process takes the encoder's sessions after.
+    pub fn opening_at_most(mut self, n: u32) -> Self {
+        self.opens_left = Some(AtomicU32::new(n));
+        self
+    }
+
+    /// Its next `n` sessions hang at their first frame, the later ones behave (an encoder a
+    /// busy machine starves for a while, #1018).
+    pub fn hanging_first(self, n: u32) -> Self {
+        self.hang_first.store(n, Ordering::SeqCst);
+        self
+    }
+
+    /// Its next `n` opens fail as VideoToolbox's did under contention (#1018 c16810): `quality`
+    /// refused with `kVTPropertyNotSupportedErr`, `ENCODE_FAILED {reason: property, property:
+    /// quality, status: -12900}`; the later ones behave.
+    pub fn failing_open_first(self, n: u32) -> Self {
+        self.fail_open_first.store(n, Ordering::SeqCst);
+        self
+    }
+
+    /// Its sessions report each `send` to `gate`, and `GateAt` waits behind it.
+    pub fn gated(mut self, gate: Arc<Gate>) -> Self {
+        self.gate = Some(gate);
+        self
     }
 
     /// Its sessions give `script`'s H.264 stream.
@@ -461,10 +372,34 @@ impl EncoderBackend for FakeEncoderBackend {
     }
 
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         if self.behaviour == EncodeBehaviour::HangOpen {
             block_forever();
         }
-        if self.behaviour == EncodeBehaviour::FailOpen {
+        let taken = (self.opens_left.as_ref()).is_some_and(|n| {
+            n.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .is_err()
+        });
+        if self.behaviour == EncodeBehaviour::UnsupportedOpen {
+            return Err(
+                CoreError::new("CODEC_UNAVAILABLE", "no encoder for the codec")
+                    .with_details(json!({ "backend": self.name, "status": -12908 })),
+            );
+        }
+        let busy = (self.fail_open_first)
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if busy {
+            return Err(
+                CoreError::new("ENCODE_FAILED", "refused the configuration").with_details(json!({
+                    "backend": self.name, "reason": "property", "property": "quality",
+                    "status": -12900,
+                })),
+            );
+        }
+        let intra_open_fails =
+            cfg.gop.intra_only && self.intra_behaviour == Some(EncodeBehaviour::FailOpen);
+        if self.behaviour == EncodeBehaviour::FailOpen || intra_open_fails || taken {
             return Err(
                 CoreError::new("ENCODE_FAILED", "the fake encoder did not open")
                     .with_details(json!({ "backend": self.name })),
@@ -484,9 +419,18 @@ impl EncoderBackend for FakeEncoderBackend {
             );
         }
         self.opened.fetch_add(1, Ordering::SeqCst);
+        let late = self.late.at_open().then(|| self.late.clone());
         let intra = cfg.gop.intra_only;
+        let starved = (self.hang_first)
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        let behaviour = (self.intra_behaviour.filter(|_| intra)).unwrap_or(self.behaviour);
         Ok(Box::new(FakeEncoder {
-            behaviour: (self.intra_behaviour.filter(|_| intra)).unwrap_or(self.behaviour),
+            behaviour: if starved {
+                EncodeBehaviour::HangAfter(0)
+            } else {
+                behaviour
+            },
             hw: self.session_hw,
             sent: 0,
             frames: self.frames.clone(),
@@ -496,6 +440,8 @@ impl EncoderBackend for FakeEncoderBackend {
             release: self.release,
             held: None,
             script: self.script.clone(),
+            gate: self.gate.clone(),
+            late,
         }))
     }
 }
@@ -514,6 +460,9 @@ struct FakeEncoder {
     /// `Reorder`'s even frame, waiting for the odd one.
     held: Option<EncodedPacket>,
     script: Option<Arc<H264Script>>,
+    gate: Option<Arc<Gate>>,
+    /// Set for the late session ([`FakeEncoderBackend::late_first`]).
+    late: Option<Arc<Late>>,
 }
 
 impl Drop for FakeEncoder {
@@ -522,14 +471,28 @@ impl Drop for FakeEncoder {
             std::thread::sleep(self.release);
             l.fetch_sub(1, Ordering::SeqCst);
         }
+        if let Some(l) = &self.late {
+            l.set(LatePhase::Gone);
+        }
     }
 }
 
 impl VideoEncoder for FakeEncoder {
     fn send(&mut self, _frame: &RawFrame, pts: i64, force_key: bool) -> Result<(), CoreError> {
         let n = self.sent;
+        if n == 0
+            && let Some(l) = &self.late
+        {
+            l.wait_while(LatePhase::Held);
+        }
         self.sent += 1;
         self.frames.fetch_add(1, Ordering::SeqCst);
+        if let Some(g) = &self.gate {
+            g.enter(n);
+            if self.behaviour == EncodeBehaviour::GateAt(n) {
+                g.wait_open();
+            }
+        }
         let mut data = pts.to_le_bytes().to_vec();
         let mut keyframe = n == 0 || self.all_key;
         if let Some(s) = &self.script {
@@ -559,6 +522,13 @@ impl VideoEncoder for FakeEncoder {
                     self.out.push_back(EncodedPacket { dts: dts_b, ..b });
                 }
             },
+            EncodeBehaviour::GateAt(_) => {
+                assert!(
+                    self.gate.is_some(),
+                    "GateAt needs FakeEncoderBackend::gated"
+                );
+                self.out.push_back(packet);
+            }
             EncodeBehaviour::Slow(ms) => {
                 std::thread::sleep(Duration::from_millis(u64::from(ms)));
                 self.out.push_back(packet);

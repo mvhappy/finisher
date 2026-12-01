@@ -40,6 +40,7 @@ import { toFinError } from "../../src/errors.ts";
 import { serve, StderrLogger } from "../../src/main.ts";
 import { open, useRegistry } from "./agent-open.ts";
 import { connectProved, type NdjsonClient, type ServerInfo } from "./ndjson-client.ts";
+import { deadline } from "./hang-guard.ts";
 
 const { values } = parseArgs({ options: { "server-data": { type: "string" }, requests: { type: "string" }, "fake-scripts": { type: "string" } } });
 const serverData = values["server-data"];
@@ -123,7 +124,7 @@ async function handle(r: Request): Promise<unknown> {
       return {};
     }
     case "waitNode": {
-      for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 20))) {
+      for (const end = deadline(10_000); Date.now() < end; await new Promise((ok) => setTimeout(ok, 20))) {
         if (c.store.nodes(r.sessionId, 1, 1000).some((n) => n.kind === r.kind)) return {};
       }
       throw new Error(`no ${r.kind} node in ${r.sessionId}`);

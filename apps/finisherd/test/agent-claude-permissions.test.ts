@@ -612,6 +612,8 @@ describe("through the runtime", () => {
   });
 
   withFake("control_cancel_withdraws_card: expired, reason withdrawn, no answer sent", async () => {
+    // The config's timeout, as every case here (#872): a 20 s guard of its own once timed out in a
+    // run where the setup took over 13 s; the setup takes under 1 s and the case about 4.5 s.
     // The turn goes on for a while after the cancel: the card is expired then, not by the run's end.
     const script = { steps: [{ expect: "user", ask: { tool: "WebFetch", input: { url: "https://example.com" }, cancelAfterMs: 800 } }, { sleep: 2500, cumulativeUsage: { inputTokens: 1, outputTokens: 1 } }] };
     const r = await claudeServer(script, { rules: [{ effect: "ask", command: "tool:WebFetch" }] });
@@ -630,7 +632,7 @@ describe("through the runtime", () => {
     expect(approvalNodes(s.id).at(-1)).toMatchObject({ approvalId: card.id, requestId: ofCli(obs.cancelled![0]!), status: "expired", reason: "withdrawn" });
     // A late answer reaches no one.
     expect((await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" })).ok).toBe(false);
-  }, 20_000);
+  });
 
   withFake("interrupt_drops_waiting_request (review of 7D Task 13): the card is expired, nothing waits on it, a late answer reaches no one", async () => {
     const r = await claudeServer(asks({ tool: "Bash", input: { command: "git status" } }), { rules: [{ effect: "ask", command: "tool:Bash" }] });

@@ -47,9 +47,9 @@ pub use licence::{LicenceClass, classify};
 pub use manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
     CommandContribution, Contributes, FileCommandContribution, FileDirection,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError, MANIFEST_FILE,
-    MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginId, PluginKind, Publisher,
-    Runtime,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError,
+    LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile,
+    ModelRef, Platform, PluginId, PluginKind, Publisher, Runtime,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{

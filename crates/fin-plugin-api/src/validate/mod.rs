@@ -1,5 +1,6 @@
 //! Manifest validation in Rust (spec §4.1), one module per rule family:
-//! - [`kind`]: id, version, publisher, per-kind fields, runtimes, and compatibility with this
+//! - [`kind`]: id (reserved scopes by source: `@local` only from the `local` source, which
+//!   admits exactly the two person packs, content only), version, publisher, per-kind fields, runtimes, and compatibility with this
 //!   host (`PLUGIN_HOST_API` through [`compat::incompatible`], shared with registry search;
 //!   `PLUGIN_PLATFORM`, `PLUGIN_NODE_VERSION`);
 //! - [`host_api`]: `requires` lists every derivable feature used (`featureUndeclared`); without
@@ -104,6 +105,8 @@ pub enum SourceClass {
     Registry,
     /// `finisherd --plugin-dir` (developer mode, spec §5.5).
     Dev,
+    /// A person's own content packs in server data (fc §2.3, §4.2).
+    Local,
 }
 
 pub struct ValidateCtx<'a> {

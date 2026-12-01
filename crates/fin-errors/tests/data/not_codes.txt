@@ -76,6 +76,7 @@ FIN_TEST_COMMIT_GATE	crates/fin/src/backend_hooks.rs	an environment variable's n
 FIN_TEST_DIAG_BUDGET_MS	crates/fin/src/diag.rs	an environment variable's name
 FIN_TEST_FAKE_SCRIPTS	apps/finisherd/src/agent/wiring.ts	an environment variable's name
 FIN_TEST_FAKE_SELF_SANDBOX	crates/fin-workers/src/test_family/mod.rs	an environment variable's name
+FIN_TEST_HANG_SCALE	apps/finisherd/src/jobs/test-hang-scale.ts	an environment variable's name
 FIN_TEST_HERMETIC_CLIS	apps/finisherd/src/agent/cli/hermetic.ts	an environment variable's name
 FIN_TEST_PANIC	crates/fin/src/diag.rs	an environment variable's name
 FIN_TEST_SANDBOX_NAMESPACES	crates/fin-sandbox/src/linux/namespace/mod.rs	an environment variable's name

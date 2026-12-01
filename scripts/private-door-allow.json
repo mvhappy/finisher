@@ -218,9 +218,16 @@
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
       "rule": "P2",
-      "sites": 3,
+      "sites": 5,
       "row": "publisherScopes",
-      "why": "reserved scopes are a bundled plugin's, @dev developer mode's; the tools validate as a publishable package"
+      "why": "reserved scopes are a bundled plugin's (but @local), @local the local source's two packs and nothing else, @dev developer mode's; the tools validate as a publishable package"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P4",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "@local is the local source's two packs only, and refused from every other source"
     },
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
@@ -253,21 +260,35 @@
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
       "rule": "P2",
-      "sites": 6,
+      "sites": 9,
       "row": "whatItIs",
-      "why": "the source names on the wire and their parse"
+      "why": "the source names on the wire and their parse; a local source is content only"
     },
     {
       "path": "crates/fin-plugin-api/src/manifest/id.rs",
       "rule": "P4",
-      "sites": 4,
+      "sites": 6,
       "row": "publisherScopes",
-      "why": "the reserved and @dev scopes' definition, read by PluginId::is_reserved and is_dev"
+      "why": "the reserved, @dev and @local scopes' definition, read by PluginId::is_reserved, is_dev, is_local and is_local_pack"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/id.rs",
+      "rule": "P5",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "the local source's two pack ids, @local/user and @local/server"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/id.rs",
+      "rule": "taint",
+      "sites": 1,
+      "row": "publisherScopes",
+      "why": "PluginId::is_local_pack reads those two ids"
     },
     {
       "path": "crates/fin-plugin-api/src/manifest/mod.rs",
       "rule": "P4",
-      "sites": 1,
+      "sites": 2,
       "row": "publisherScopes",
       "why": "the scope constants re-exported with the id type"
     },

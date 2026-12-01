@@ -18,12 +18,15 @@ mod files;
 mod lifecycle;
 #[path = "plugins/manifest.rs"]
 mod manifest;
+#[path = "plugins/ui.rs"]
+mod ui;
 #[path = "plugins/workers.rs"]
 mod workers;
 
 pub use files::*;
 pub use lifecycle::*;
 pub use manifest::*;
+pub use ui::*;
 pub use workers::*;
 
 const F: &str = "plugins";
@@ -72,6 +75,10 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<PluginHostTooOld>(F, Validation),
     Entry::typed::<PluginCommandRepointed>(F, Validation),
     Entry::typed::<PluginCommandRenamed>(F, Validation),
+    // UI contributions (8K Task 3, fc §5.12): a coordinate space outside the closed table, at
+    // validation; a tool whose gesture the client does not draw (it skips the tool).
+    Entry::typed::<UiSpaceUnknown>(F, Validation),
+    Entry::typed::<UiToolGestureUnsupported>(F, Validation),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).

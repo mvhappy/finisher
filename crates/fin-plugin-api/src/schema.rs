@@ -120,4 +120,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<UiContributions>();
     g.subschema_for::<UiSurfaces>();
     g.subschema_for::<UiOverlays>();
+    // 8K Task 2: the closed UI tables (the schema export's `x-ui`) and the expression form.
+    g.subschema_for::<crate::manifest::ui::tables::UiTables>();
+    g.subschema_for::<crate::manifest::ui::expr::ExprOp>();
+    g.subschema_for::<crate::manifest::ui::expr::ExprProblem>();
 }
