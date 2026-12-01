@@ -322,7 +322,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
  * rejected landing names all its failing tests at once (land-check.sh also runs every step after
  * a failed one).
  */
-export function steps(sel, { crates, packages }) {
+export function steps(sel, { crates, packages, changed = [] }, { scope = "full" } = {}) {
   const out = [];
   const add = (name, run, group = "", rerun = "") => out.push({ name, group, run, rerun });
   const picked = new Set(sel.crates);
@@ -334,10 +334,17 @@ export function steps(sel, { crates, packages }) {
   // builds it, else against none (they skip), never a build an earlier landing left behind.
   if (sel.gateTests && !sel.wasm) add("gate tests", 'FIN_WASM_DIR="$(mktemp -d)" pnpm test:gates');
   // CI's gate env, on this step alone (ci.yml's gates step; land-check.sh sets the variables).
-  add("gates", 'FIN_GATE_BASE="$LAND_BASE" FIN_GATE_HEAD="$LAND_HEAD" FIN_SKEW_PIN_MAINLINE="$LAND_SKEW_PIN_MAINLINE" pnpm gates');
+  // Scope diff (land submit's presubmit check: LAND_CHECK_SCOPE): the gates of what the range selects
+  // (gates.mjs --scope diff); the merge queue's runner never sets it and runs them all.
+  const gateScope = scope === "diff"
+    ? ` --scope diff --crates "${sel.crates.join(",")}"${sel.packages.length > 0 ? " --ts" : ""}${changed.some((f) => f === "Cargo.lock" || f === "deny.toml") ? " --deny" : ""}`
+    : "";
+  add("gates", `FIN_GATE_BASE="$LAND_BASE" FIN_GATE_HEAD="$LAND_HEAD" FIN_SKEW_PIN_MAINLINE="$LAND_SKEW_PIN_MAINLINE" pnpm gates${gateScope}`);
   // Lints only when Rust changed: a crate selected through TypeScript has nothing new to lint.
   if (sel.rustChanged && sel.crates.length > 0) {
-    add("clippy", [...CLIPPY_LINES, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
+    // Scope diff: the selected crates (the changed ones and their dependents), not the whole workspace.
+    const base = scope === "diff" ? [`cargo clippy ${sel.crates.map((c) => `-p ${c}`).join(" ")} --all-targets -- -D warnings`] : CLIPPY_LINES;
+    add("clippy", [...base, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
   }
   // fin's online tests start finisherd on packages/fin-node's production addon (crates/fin/tests/support/mod.rs).
   // The client gates' finisherd loads it too (preview.yml's client-gates job builds both).
@@ -393,9 +400,9 @@ export function vitestDirs(sel, packages) {
 }
 
 /** The whole plan for `changed`; `packageDirs` and `vitestDirs` are for land-blame.mjs. */
-export function plan(input) {
+export function plan(input, opts = {}) {
   const sel = select(input);
-  return { ...sel, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input) };
+  return { ...sel, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input, opts) };
 }
 
 /**
@@ -477,7 +484,7 @@ export function load(root, opts = {}) {
   const submodules = existsSync(gm) ? [...readFileSync(gm, "utf8").matchAll(/^\s*path\s*=\s*(\S+)/gm)].map((x) => x[1]) : [];
   const patched = patchedCrates(readFileSync(join(root, "Cargo.toml"), "utf8"));
   const input = { changed, crates, packages, refs: scanRefs(root, crates, packages), patched, submodules };
-  return { input, plan: plan(input) };
+  return { input, plan: plan(input, { scope: opts.scope }) };
 }
 
 /** A person's view of the plan. */
@@ -500,6 +507,8 @@ function main(argv = process.argv) {
     base: arg(argv, "--base") ?? process.env.LAND_BASE,
     head: arg(argv, "--head") ?? process.env.LAND_HEAD ?? "HEAD",
     changedFile: arg(argv, "--changed") ?? process.env.LAND_CHANGED_FILES,
+    // Only land submit's presubmit check sets it (land-presubmit-check.sh); "full" otherwise.
+    scope: arg(argv, "--scope") ?? (process.env.LAND_CHECK_SCOPE === "diff" ? "diff" : "full"),
   });
   if (argv.includes("--json")) console.log(JSON.stringify(p, null, 2));
   else if (argv.includes("--class")) console.log(isDocs(p) ? "docs" : "code");

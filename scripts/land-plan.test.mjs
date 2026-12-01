@@ -245,6 +245,23 @@ test("vendored sources: a submodule selects the crate that builds it; a patched 
   assert.equal(all.packages.length, PACKAGES.length);
 });
 
+test("scope diff (the presubmit check): gates and clippy of what the range selects; the rest as the runner's", () => {
+  const changed = ["crates/fin-core/src/lib.rs"];
+  const full = run(changed);
+  const diff = plan({ changed, crates: CRATES, packages: PACKAGES, refs: REFS, patched: { "cros-codecs": "third_party/cros-codecs" }, submodules: ["third_party/svt-av1"] }, { scope: "diff" });
+  assert.deepEqual(names(diff), names(full), "the same steps, in the same order");
+  for (const s of full.steps) if (s.name !== "gates" && s.name !== "clippy") assert.equal(cmd(diff, s.name), s.run, s.name);
+  assert.match(cmd(diff, "gates"), new RegExp(` --scope diff --crates "${diff.crates.join(",")}" --ts$`));
+  assert.doesNotMatch(cmd(full, "gates"), /--scope/, "the runner's gates are every gate");
+  assert.match(cmd(diff, "clippy"), new RegExp(`^cargo clippy ${diff.crates.map((c) => `-p ${c}`).join(" ")} --all-targets -- -D warnings`));
+  assert.doesNotMatch(cmd(diff, "clippy"), /--workspace/);
+  // cargo deny only when the lock or deny.toml changed; the typecheck only with a TypeScript package.
+  const lock = plan({ changed: ["Cargo.lock", "crates/fin-errors/src/lib.rs"], crates: CRATES, packages: PACKAGES, refs: REFS }, { scope: "diff" });
+  assert.match(cmd(lock, "gates"), / --deny$/);
+  const rustOnly = plan({ changed: ["crates/fin-errors/src/lib.rs"], crates: CRATES, packages: PACKAGES, refs: REFS }, { scope: "diff" });
+  if (rustOnly.packages.length === 0) assert.doesNotMatch(cmd(rustOnly, "gates"), / --ts/);
+});
+
 test("clippy runs for Rust sources, manifests and clippy config only, never for a crate's test data", () => {
   assert.ok(!names(run(["crates/fin-registry/tests/data/vectors.json"])).includes("clippy"));
   assert.ok(!names(run(["crates/fin-wasm/tests/golden/fonts.json"])).includes("clippy"));

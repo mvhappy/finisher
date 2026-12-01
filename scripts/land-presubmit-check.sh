@@ -182,7 +182,9 @@ failures=$(mktemp "${TMPDIR:-/tmp}/land-presubmit-failures.XXXXXX")
 trap 'rm -f "$failures"' EXIT
 echo "land-presubmit-check: land-check.sh on $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$head"), CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-all}, nice $(ps -o nice= -p $$ | tr -d ' '), target dir $target_dir (cap ${dir_max} GB: ${max_gb} for every warm dir, ${others} GB in the others)"
 rc=0
-LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_TARGET_MAX_GB=$dir_max LAND_FAILURES_OUT=$failures \
+# Scope diff (land-check.sh's header): the gates and lints of what the range selects; the merge queue's
+# own check, which never sets it, runs them all.
+LAND_CHECK_SCOPE=diff LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_TARGET_MAX_GB=$dir_max LAND_FAILURES_OUT=$failures \
   bash -e -o pipefail scripts/land-check.sh 6>&- || rc=$?
 if [ "$rc" = 0 ]; then
   # Stamped only when land-check ran its steps: its end writes the failure summary (removed at its
