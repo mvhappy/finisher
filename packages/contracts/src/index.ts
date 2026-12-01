@@ -41,3 +41,4 @@ export * from "./branch-seen.ts";
 export * from "./analysis-models.ts";
 export * from "./model-picker.ts";
 export * from "./analysis.ts";
+export * from "./ui-expr.ts";

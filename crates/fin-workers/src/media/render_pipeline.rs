@@ -317,6 +317,11 @@ impl RenderSide<'_, '_> {
                     Ok(p) => Seen::Restart(p),
                     Err(RecvTimeoutError::Timeout) => Seen::Nothing,
                     Err(RecvTimeoutError::Disconnected) => {
+                        // A cancel set before the encoder finished wins over its file, however
+                        // soon after it the encode thread ended.
+                        if self.ctl.cancelled() {
+                            return Err(JobError::cancelled());
+                        }
                         return match (first.take(), last.take()) {
                             (Some(f), Some(l)) => Ok(Rendering::Done(f, l)),
                             _ => Ok(Rendering::EncoderStopped),

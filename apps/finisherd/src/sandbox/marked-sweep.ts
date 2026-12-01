@@ -84,6 +84,8 @@ export interface Scan {
 /** The process table a scan reads, each throwing what `/proc` throws (tests inject them). */
 export interface ScanDeps {
   readonly deadline?: number;
+  /** The clock `deadline` is read on, in ms (default `Date.now`). */
+  readonly now?: () => number;
   /** Resume at this pid (the first at or above it), then wrap around (default: the first). */
   readonly from?: number;
   /** The `/proc` root (default `/proc`). */
@@ -174,6 +176,7 @@ export function procIsOurs(root = "/proc"): boolean {
 export async function scanMarked(marker: string, platform: NodeJS.Platform = process.platform, deps: ScanDeps = {}): Promise<Scan> {
   if (!sweeps(platform) || !SCOPE_VALUE.test(marker)) return { hits: [], complete: true };
   const deadline = deps.deadline ?? Number.POSITIVE_INFINITY;
+  const now = deps.now ?? Date.now;
   const table = tableOf(platform, deps.root ?? "/proc");
   const list = deps.list ?? table.list;
   const read = deps.read ?? table.read;
@@ -194,7 +197,7 @@ export async function scanMarked(marker: string, platform: NodeJS.Platform = pro
     // Between reads only: nothing is in flight across the await.
     if (n > 0 && n % YIELD_EVERY === 0) await new Promise((r) => setImmediate(r));
     const pid = pids[n]!;
-    if (Date.now() >= deadline) return { hits, complete: false, next: pid };
+    if (now() >= deadline) return { hits, complete: false, next: pid };
     try {
       // Null: not ours to read (macOS), as `EACCES` is.
       if (read(pid)?.split("\0").includes(entry) !== true) continue;
@@ -211,7 +214,7 @@ export async function scanMarked(marker: string, platform: NodeJS.Platform = pro
       if (!gone(e)) complete = false;
     }
   }
-  return { hits, complete: complete && Date.now() < deadline };
+  return { hits, complete: complete && now() < deadline };
 }
 
 /** Whether `pid` still carries `marker` and started at `start` (Linux, macOS; any failure: no). */
@@ -274,6 +277,8 @@ export interface SweepDeps {
   readonly kill?: (pid: number) => void;
   readonly rounds?: number;
   readonly budgetMs?: number;
+  /** The clock the budget is kept on, in ms (default `Date.now`; the default scan reads it too). */
+  readonly now?: () => number;
 }
 
 /**
@@ -302,20 +307,21 @@ export async function sweepMarked(marker: string, deps: SweepDeps = {}): Promise
   const root = deps.root ?? "/proc";
   // Another namespace's `/proc` names other processes than `kill` reaches (module docs).
   if (platform === "linux" && !(deps.ownProc ?? procIsOurs)(root)) return { outcome: "skipped:notOurNamespace", killed: [] };
-  const deadline = Date.now() + (deps.budgetMs ?? 2_000);
-  const scan = deps.scan ?? ((m: string, d: number, from?: number) => scanMarked(m, platform, { deadline: d, root, ...(from === undefined ? {} : { from }) }));
+  const now = deps.now ?? Date.now;
+  const deadline = now() + (deps.budgetMs ?? 2_000);
+  const scan = deps.scan ?? ((m: string, d: number, from?: number) => scanMarked(m, platform, { deadline: d, root, now, ...(from === undefined ? {} : { from }) }));
   const recheck = deps.recheck ?? ((pid: number, m: string, s: string) => stillMarked(pid, m, s, root, platform));
   const table = tableOf(platform, root);
   const spared = deps.spared ?? (() => selfAndAncestors(table.parent));
   const kill = deps.kill ?? ((pid: number) => process.kill(pid, "SIGKILL"));
   const killed: number[] = [];
-  const late = () => Date.now() >= deadline;
+  const late = () => now() >= deadline;
   // Why the last round did not end the sweep; where the next scan resumes.
   let short: SweepOutcome = "incomplete:deadline";
   let from: number | undefined;
   for (let round = 0; round < (deps.rounds ?? 5) && !late(); round++) {
     if (round > 0) {
-      await new Promise((r) => setTimeout(r, Math.min(25, Math.max(0, deadline - Date.now()))));
+      await new Promise((r) => setTimeout(r, Math.min(25, Math.max(0, deadline - now()))));
       // A retry woken after the deadline does nothing.
       if (late()) break;
     }
@@ -326,7 +332,7 @@ export async function sweepMarked(marker: string, deps: SweepDeps = {}): Promise
       continue;
     }
     short = "incomplete:deadline";
-    const found = await scan(marker, Date.now() + SCAN_SHARE * (deadline - Date.now()), from);
+    const found = await scan(marker, now() + SCAN_SHARE * (deadline - now()), from);
     from = found.next;
     const hits = found.hits.filter((h) => Number.isInteger(h.pid) && h.pid > 1 && !safe.pids.has(h.pid));
     if (hits.length === 0 && found.complete) return { outcome: killed.length > 0 ? "swept" : "none", killed };
