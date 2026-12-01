@@ -182,7 +182,8 @@ describe("JobHost", () => {
     // OS (`worker` on Linux since #424), as this host's status reports it.
     const { worker, plugin } = sandboxStatus();
     const enforced = worker.kind === "enforced" && plugin.kind === "enforced";
-    const perJobGrants = worker.kind === "enforced" && (win || process.platform === "linux");
+    // Every OS whose `worker` row applies (macOS since its per-job grants, #189).
+    const perJobGrants = worker.kind === "enforced";
     expect(caps).toMatchObject({ sandbox: "fin-sandbox", sandboxed: enforced, profiles: { worker: worker.kind, plugin: plugin.kind }, perJobGrants });
     // The transport tests' host: the mechanism stubbed off, so nothing is applied.
     const off = (await start({}, { mechanism: "disabled" })).host.caps();
