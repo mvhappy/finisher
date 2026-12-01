@@ -167,7 +167,7 @@ pub struct Manifest {
 
 /// A key that, when present, is a list: `Some` of it (absence is `default`'s `None`); `null` is
 /// the error `null`.
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
     null: &str,
 ) -> Result<Option<Vec<T>>, D::Error> {

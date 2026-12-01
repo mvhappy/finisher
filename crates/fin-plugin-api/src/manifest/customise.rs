@@ -76,14 +76,33 @@ pub struct SettingContribution {
 }
 
 /// The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is
-/// `@publisher/*` or a plugin id; exactly one of the two is set.
+/// `@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema
+/// error, never read as absent).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginFilter {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "list_only",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<String>")]
     pub only: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "list_except",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<String>")]
     pub except: Option<Vec<String>>,
+}
+
+fn list_only<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    super::present(d, "plugins.only: null is not a list (leave the key out)")
+}
+
+fn list_except<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    super::present(d, "plugins.except: null is not a list (leave the key out)")
 }
 
 /// Kernel values by key (class V; not `profiles.active`).

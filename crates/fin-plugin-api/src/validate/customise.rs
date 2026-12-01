@@ -33,8 +33,12 @@ pub const MAX_SETTINGS_BYTES: usize = 64 * 1024;
 /// The longest `maxLength` a `string` setting declares.
 pub const MAX_SETTING_STRING: u32 = 1024;
 const MAX_SETTING_KEY_BYTES: usize = 64;
-/// The longest JSON an `int` or `number` value takes, and a `bool`.
+/// The longest JSON an `int` or `number` value takes (`-0.0000` and 17 digits, or
+/// `-1.2345678901234567e-308`), and a `bool`.
 const NUMBER_WORST: usize = 24;
+/// The largest `int` magnitude a bound or default may have: JSON readers in JavaScript hold
+/// integers exactly only up to 2^53 − 1, and the check compares exactly within it.
+const MAX_SAFE_INT: i64 = (1 << 53) - 1;
 const BOOL_WORST: usize = 5;
 
 /// The key `profiles.active`, which only a person sets.
@@ -67,11 +71,12 @@ fn worst_value(s: &SettingContribution) -> usize {
 }
 
 /// The largest canonical JSON the resolved settings object of `list` can be (8I Decision 6):
-/// `2 + Σ (escaped key + 3 + worst value) + (n − 1)`.
+/// `2 + Σ (escaped key + 3 + worst value) + (n − 1)`, the key's 3 being its two quotes and the
+/// colon ([`escaped_len`] counts the quotes already).
 pub fn settings_worst_case(list: &[SettingContribution]) -> usize {
     let entries: usize = list
         .iter()
-        .map(|s| escaped_len(&s.key) + 3 + worst_value(s))
+        .map(|s| escaped_len(&s.key) + 1 + worst_value(s))
         .sum();
     2 + entries + list.len().saturating_sub(1)
 }
@@ -93,7 +98,8 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
         .settings
         .iter()
         .flatten()
-        .flat_map(|s| [s.key.clone(), format!("{}:{}", m.id, s.key)])
+        // A setting is `<plugin id>:<key>`; its bare key may name a kernel key it does not own.
+        .map(|s| format!("{}:{}", m.id, s.key))
         .collect();
     if let Some(list) = &c.profiles
         && eaten.contains(&ContributionKind::Profiles)
@@ -246,6 +252,9 @@ fn bounds(s: &SettingContribution) -> Result<(), String> {
                 if !b.is_finite() || (s.value_type == SettingType::Int && !integral) {
                     return Err(format!("bound {b} is not a {:?}", s.value_type));
                 }
+                if s.value_type == SettingType::Int && b.abs() > MAX_SAFE_INT as f64 {
+                    return Err(format!("bound {b} is beyond ±(2^53 − 1)"));
+                }
             }
             if let (Some(lo), Some(hi)) = (s.min, s.max)
                 && lo > hi
@@ -303,7 +312,13 @@ fn default_ok(s: &SettingContribution) -> Result<(), String> {
     };
     match s.value_type {
         SettingType::Bool if d.is_boolean() => Ok(()),
-        SettingType::Int if d.is_i64() || d.is_u64() => in_range(d.as_f64().unwrap_or_default()),
+        // Exact: a safe integer and the bounds (integral, within it) convert to f64 unrounded.
+        SettingType::Int => match d.as_i64() {
+            Some(x) if x.abs() <= MAX_SAFE_INT => in_range(x as f64),
+            Some(_) => Err(format!("{d} is beyond ±(2^53 − 1)")),
+            None if d.is_u64() => Err(format!("{d} is beyond ±(2^53 − 1)")),
+            None => Err(format!("{d} is not a Int")),
+        },
         SettingType::Number if d.is_number() => in_range(d.as_f64().unwrap_or_default()),
         SettingType::String => match d.as_str() {
             Some(v) if v.chars().count() <= s.max_length.unwrap_or(0) as usize => Ok(()),

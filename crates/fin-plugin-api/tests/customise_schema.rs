@@ -91,6 +91,11 @@ fn settings_default_must_match_type() {
     for (bad, why) in [
         (setting("loud", "bool", json!(1), json!({})), "bool"),
         (setting("count", "int", json!(1.5), json!({})), "int"),
+        // Exact past f64's integers: 2^53 + 1 is not rounded down to a bound of 2^53.
+        (
+            setting("count", "int", json!(9_007_199_254_740_993_u64), json!({})),
+            "2^53",
+        ),
         (
             setting("count", "int", json!(9), json!({ "max": 5 })),
             "above max",
@@ -129,6 +134,15 @@ fn settings_default_must_match_type() {
         (
             setting("count", "int", json!(1), json!({ "min": 5, "max": 1 })),
             "min > max",
+        ),
+        (
+            setting(
+                "count",
+                "int",
+                json!(1),
+                json!({ "max": 9_007_199_254_740_992_u64 }),
+            ),
+            "int bound past 2^53 - 1",
         ),
         (
             setting("loud", "bool", json!(true), json!({ "min": 0 })),
@@ -256,9 +270,10 @@ fn strings(n: usize) -> Vec<Value> {
 
 #[test]
 fn settings_worst_case_fits_64k() {
-    // Decision 6: 2 + Σ (escaped key + 3 + worst value) + (n − 1). Ten strings of 1024 are
-    // 10 × (4 + 3 + 6 × 1024 + 2) + 2 + 9 = 61 541 bytes; an enum `e` (3 escaped + 3) whose
-    // longest value escapes to 3 988 bytes, after one more comma, makes exactly 65 536.
+    // Decision 6: 2 + Σ (escaped key + 3 + worst value) + (n − 1), the 3 being the key's quotes
+    // and colon. Ten strings of 1024 are 10 × (2 + 3 + 6 × 1024 + 2) + 2 + 9 = 61 521 bytes; an
+    // enum `e` (1 + 3) whose longest value escapes to 4 010 bytes, after one more comma, makes
+    // exactly 65 536.
     assert_eq!(MAX_SETTINGS_BYTES, 64 * 1024);
     let at_bound = |value: String| {
         let mut list = strings(10);
@@ -270,14 +285,14 @@ fn settings_worst_case_fits_64k() {
         ));
         settings(list)
     };
-    let v = at_bound("x".repeat(3986));
+    let v = at_bound("x".repeat(4008));
     let m = check(&v).unwrap();
     assert_eq!(
         settings_worst_case(m.contributes.settings.as_deref().unwrap()),
         MAX_SETTINGS_BYTES
     );
     // One escaped byte over: a newline escapes to two bytes.
-    let v = at_bound(format!("{}\n", "x".repeat(3985)));
+    let v = at_bound(format!("{}\n", "x".repeat(4007)));
     let errs = errors(&v);
     assert_eq!(reasons(check(&v)), ["settingsTooLarge"]);
     assert_eq!(errs[0].path(), Some("/contributes/settings"));
@@ -289,6 +304,40 @@ fn settings_worst_case_fits_64k() {
         reasons(check(&settings(strings(MAX_SETTINGS)))),
         ["settingsTooLarge"]
     );
+    // The formula is the serialised length of the worst values: control characters to every
+    // `maxLength`, each enum's longest value, the widest numbers and `false`.
+    let mut list = strings(3);
+    list.push(setting(
+        "e",
+        "enum",
+        json!("a"),
+        json!({ "values": ["a", "b\n\"c"] }),
+    ));
+    list.push(setting("n", "number", json!(0), json!({})));
+    list.push(setting("b", "bool", json!(true), json!({})));
+    let parsed = check(&settings(list)).unwrap();
+    let worst = json!({
+        "k0": "\u{1}".repeat(1024),
+        "k1": "\u{1}".repeat(1024),
+        "k2": "\u{1}".repeat(1024),
+        "e": "b\n\"c",
+        "n": -1.2345678901234567e-308,
+        "b": false,
+    });
+    assert_eq!(
+        settings_worst_case(parsed.contributes.settings.as_deref().unwrap()),
+        serde_json::to_string(&worst).unwrap().len()
+    );
+    for n in [
+        json!(-1.2345678901234567e-308),
+        json!(-0.000012345678901234567),
+        json!(-1.2345678901234567e-6),
+        json!(i64::MIN),
+        json!(u64::MAX),
+        json!(-1.7976931348623157e308),
+    ] {
+        assert!(serde_json::to_string(&n).unwrap().len() <= 24, "{n}");
+    }
     // At most 64 entries, whatever their size.
     let many: Vec<Value> = (0..=MAX_SETTINGS)
         .map(|i| setting(&format!("b{i}"), "bool", json!(true), json!({})))
@@ -377,13 +426,21 @@ fn profile_values_kernel_class_v_only() {
             r(json!({ "names": { "captionStyle": { "x": "bold" } } })),
             ["customiseName"]
         );
-        // A pack's own settings are defaults, not profile values.
+        // A pack's own settings are defaults, not profile values: by qualified key (below); its
+        // bare key is read as a kernel key, here none.
         let own = set(
             make(json!({ "values": { "loud": false } })),
             "/contributes/settings",
             json!([setting("loud", "bool", json!(true), json!({}))]),
         );
-        assert_eq!(reasons(check(&own)), ["ownSettingKey"]);
+        assert_eq!(reasons(check(&own)), ["customiseValueKey"]);
+        // A bare key is a kernel key, not the pack's setting of that name.
+        let kernel = set(
+            make(json!({ "values": { "ui.theme": "@acme/brand:dark" } })),
+            "/contributes/settings",
+            json!([setting("ui.theme", "bool", json!(true), json!({}))]),
+        );
+        assert!(reasons(check(&kernel)).is_empty());
         let qualified = set(
             make(json!({ "values": { "@acme/caption-pack:loud": false } })),
             "/contributes/settings",
@@ -439,6 +496,15 @@ fn plugins_only_and_except_exclusive() {
     for bad in ["*", "acme/*", "@acme/*/x", "@acme/lo*", "@Acme/*"] {
         assert_eq!(r(json!({ "only": [bad] })), ["pluginGlob"], "{bad}");
     }
+    // An explicit null is not an absent list.
+    assert_eq!(
+        r(json!({ "only": null, "except": ["@acme/*"] })),
+        ["schema"]
+    );
+    assert_eq!(
+        r(json!({ "except": null, "only": ["@acme/*"] })),
+        ["schema"]
+    );
 }
 
 #[test]
