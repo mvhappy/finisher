@@ -8,6 +8,9 @@ import type { CustomiseDoc, KernelKey, ProfileContribution, ProjectCustomise, Se
 
 export type { CustomiseLayer };
 
+/** The layers a pack's defaults can sit at. */
+export type PackHome = Extract<CustomiseLayer, "bundled" | "plugin" | "server" | "user">;
+
 /**
  * A pack the resolver reads: its own `settings` (their defaults, scopes and agent flags) and its
  * profiles. Where it came from is the snapshot builder's question (`plugins/provenance.ts`); the
@@ -20,8 +23,8 @@ export interface SnapshotPack {
    * The layer its settings defaults sit at: `bundled` or `plugin` for an installed pack, `server`
    * or `user` for a person's own (`@local/server`, `@local/user`).
    */
-  readonly home: CustomiseLayer;
-  /** A person's own pack: its profiles apply at `home` and may set plugin settings keys. */
+  readonly home: PackHome;
+  /** A person's own pack (its `home` is `server` or `user`): its profiles apply at `home`, a pack's at `plugin`. */
   readonly person?: true;
   readonly settings: ReadonlyArray<SettingContribution>;
   readonly profiles: ReadonlyArray<ProfileContribution>;
@@ -100,7 +103,7 @@ export type IgnoredReason =
   | "unknownKey"
   | "notProjectSettable"
   | "notInScope"
-  | "otherPluginsProfile"
+  | "pluginKeyFromProfile"
   | "profileUnknown"
   | "profileChanged";
 

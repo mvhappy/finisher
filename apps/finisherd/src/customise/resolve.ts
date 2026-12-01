@@ -10,8 +10,7 @@
 //
 // A plugin's own `settings` key (`@publisher/name:key`, §3.12) resolves from its default (at
 // `bundled` or `plugin`) through the layers its `scope` lists (`server`, `user`, `project`;
-// `local` with `project`); a pack's profile never sets one (validation refuses a pack's own,
-// and another plugin's is not its to set).
+// `local` with `project`); no profile sets one (validation refuses it in every pack's profiles).
 
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, ProfileContribution, SettingContribution } from "@finisher/core-types";
@@ -31,8 +30,6 @@ interface Candidate {
 interface Applied {
   readonly id: string;
   readonly layer: CustomiseLayer;
-  /** The pack it comes from, when a pack's (its values may not set plugin keys). */
-  readonly pack: boolean;
   readonly values: Readonly<Record<string, unknown>>;
 }
 
@@ -42,34 +39,80 @@ type KeySpec =
   | { readonly kind: "setting"; readonly plugin: string; readonly setting: SettingContribution; readonly home: CustomiseLayer };
 
 const PROVIDER_PREFIX = "defaults.provider.";
+const PROFILES_ACTIVE = "profiles.active";
 
-const kernelCache = new WeakMap<ReadonlyArray<KernelKey>, { human: Readonly<Record<string, Resolved>>; agent: Readonly<Record<string, Resolved>> }>();
+/** A deep-frozen copy: what callers receive may be shared and must not change the table. */
+function frozen<T>(v: T): T {
+  if (v !== null && typeof v === "object") {
+    const copy = (Array.isArray(v) ? v.map(frozen) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, frozen(x)]))) as T;
+    return Object.freeze(copy);
+  }
+  return v;
+}
 
-/**
- * The kernel defaults of `table` as resolved values (the fast path: with no customisation at all
- * a lookup is this map). Computed once per table; frozen.
- */
-export function KERNEL_VALUES(table: ReadonlyArray<KernelKey>, human: boolean): Readonly<Record<string, Resolved>> {
+const NO_OVERRIDES: ReadonlyArray<Overridden> = Object.freeze([]);
+
+interface KernelCache {
+  readonly human: Readonly<Record<string, Resolved>>;
+  readonly agent: Readonly<Record<string, Resolved>>;
+  /** Each row's default, deep-frozen. */
+  readonly defaults: ReadonlyMap<KernelKey, unknown>;
+}
+
+const kernelCache = new WeakMap<ReadonlyArray<KernelKey>, KernelCache>();
+
+function kernelOf(table: ReadonlyArray<KernelKey>): KernelCache {
   let cached = kernelCache.get(table);
   if (cached === undefined) {
+    const defaults = new Map<KernelKey, unknown>(table.map((row) => [row, frozen(row.default)]));
     const build = (forHuman: boolean) => {
       const out: Record<string, Resolved> = {};
       for (const row of table) {
         if (row.param !== undefined || (!forHuman && !row.agentVisible)) continue;
-        out[row.name] = Object.freeze(forHuman ? { value: row.default, layer: "kernel" as const, overrides: [] } : { value: row.default, layer: "kernel" as const });
+        const value = defaults.get(row);
+        out[row.name] = Object.freeze(forHuman ? { value, layer: "kernel" as const, overrides: NO_OVERRIDES } : { value, layer: "kernel" as const });
       }
       return Object.freeze(out);
     };
-    cached = { human: build(true), agent: build(false) };
+    cached = { human: build(true), agent: build(false), defaults };
     kernelCache.set(table, cached);
   }
+  return cached;
+}
+
+/**
+ * The kernel defaults of `table` as resolved values (the fast path: with no customisation at all
+ * a lookup is this map). Computed once per table; deep-frozen.
+ */
+export function KERNEL_VALUES(table: ReadonlyArray<KernelKey>, human: boolean): Readonly<Record<string, Resolved>> {
+  const cached = kernelOf(table);
   return human ? cached.human : cached.agent;
+}
+
+/** The fast path for named keys: kernel rows from the map, a capability key at its kernel default. */
+function kernelPick(table: ReadonlyArray<KernelKey>, human: boolean, keys: ReadonlyArray<string>): Record<string, Resolved> {
+  const map = KERNEL_VALUES(table, human);
+  const provider = table.find((r) => r.param === "capability");
+  const out: Record<string, Resolved> = {};
+  for (const key of keys) {
+    const hit = map[key];
+    if (hit !== undefined) out[key] = hit;
+    else if (provider !== undefined && (human || provider.agentVisible) && isCapabilityKey(key)) {
+      const value = kernelOf(table).defaults.get(provider);
+      out[key] = human ? { value, layer: "kernel", overrides: NO_OVERRIDES } : { value, layer: "kernel" };
+    }
+  }
+  return out;
+}
+
+function isCapabilityKey(key: string): boolean {
+  return key.startsWith(PROVIDER_PREFIX) && CAPABILITY_PATTERN.test(key.slice(PROVIDER_PREFIX.length));
 }
 
 const EMPTY: ReadonlyArray<Ignored> = Object.freeze([]);
 
 function docEmpty(d: CustomiseDoc | undefined): boolean {
-  return d === undefined || (Object.keys(d.values ?? {}).length === 0 && (d.profiles?.active.length ?? 0) === 0);
+  return d === undefined || (Object.keys(d.values ?? {}).length === 0 && d.profiles === undefined);
 }
 
 /** Whether nothing but the kernel can answer: no pack settings, no layer values, no profile, no lock. */
@@ -89,7 +132,9 @@ function uncustomised(s: Snapshot): boolean {
 /** Resolve every value in reach (or `ask.keys`) with its provenance and what did not apply. */
 export function resolveValues(s: Snapshot, ask: ResolveAsk): ResolvedValues {
   const human = ask.principal.human;
-  if (ask.keys === undefined && uncustomised(s)) return { values: KERNEL_VALUES(s.kernel, human), ignored: EMPTY };
+  if (uncustomised(s)) {
+    return { values: ask.keys === undefined ? KERNEL_VALUES(s.kernel, human) : kernelPick(s.kernel, human, ask.keys), ignored: EMPTY };
+  }
   return new Resolution(s, human).run(ask.keys);
 }
 
@@ -122,7 +167,8 @@ class Resolution {
     for (const layer of ["server", "user", "local"] as const) this.docLayer(layer, this.s[layer]);
     const project = this.s.project?.trusted;
     if (project !== null && project !== undefined) this.docLayer("project", project);
-    const wanted = keys ?? this.allKeys();
+    const managed = this.managedKeys();
+    const wanted = keys ?? this.allKeys(managed);
     const values: Record<string, Resolved> = {};
     for (const key of wanted) {
       const r = this.resolve(key);
@@ -131,11 +177,22 @@ class Resolution {
     return { values, ignored: this.human ? this.ignored : EMPTY };
   }
 
-  /** The kernel keys (a capability key only when some layer sets it) and every plugin setting. */
-  private allKeys(): string[] {
+  /** The keys `managed` locks that the resolver knows; an unknown one is listed `ignored`. */
+  private managedKeys(): string[] {
+    const known: string[] = [];
+    for (const key of Object.keys(this.s.managed.values ?? {})) {
+      if (this.spec(key) === undefined) this.ignored.push({ layer: "managed", key, reason: "unknownKey" });
+      else known.push(key);
+    }
+    return known;
+  }
+
+  /** The kernel keys (a capability key only when some layer or `managed` sets it) and every plugin setting. */
+  private allKeys(managed: ReadonlyArray<string>): string[] {
     const keys = new Set<string>(this.kernelRows.keys());
     for (const key of this.candidates.keys()) keys.add(key);
     for (const key of this.settings.keys()) keys.add(key);
+    for (const key of managed) keys.add(key);
     return [...keys];
   }
 
@@ -146,7 +203,7 @@ class Resolution {
       const s = this.settings.get(key);
       return s === undefined ? undefined : { kind: "setting", ...s };
     }
-    if (this.providerRow !== undefined && key.startsWith(PROVIDER_PREFIX) && CAPABILITY_PATTERN.test(key.slice(PROVIDER_PREFIX.length))) {
+    if (this.providerRow !== undefined && isCapabilityKey(key)) {
       return { kind: "kernel", row: this.providerRow };
     }
     return undefined;
@@ -178,8 +235,10 @@ class Resolution {
       }
       return true;
     }
-    if (profile?.pack === true) {
-      this.ignored.push({ layer, key, ...at, reason: "otherPluginsProfile" });
+    // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
+    // validation refuses one in every pack's profiles, a person's own too).
+    if (profile !== undefined) {
+      this.ignored.push({ layer, key, ...at, reason: "pluginKeyFromProfile" });
       return false;
     }
     const scope = spec.setting.scope;
@@ -189,6 +248,10 @@ class Resolution {
   }
 
   private docLayer(layer: CustomiseLayer, doc: CustomiseDoc | undefined): void {
+    // `profiles.active` is a kernel value stored beside the others (Decided here 4).
+    if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined)) {
+      this.offer(PROFILES_ACTIVE, { layer, value: doc.profiles.active });
+    }
     for (const [key, value] of Object.entries(doc?.values ?? {})) {
       if (this.admits(key, layer, undefined)) this.offer(key, { layer, value });
     }
@@ -201,7 +264,7 @@ class Resolution {
   }
 
   /** The definition of profile `id` and the layer it applies at, if any pack or `@local` pack has it. */
-  private definition(id: string): { def: ProfileContribution; layer: CustomiseLayer; pack: boolean } | undefined {
+  private definition(id: string): { def: ProfileContribution; layer: CustomiseLayer } | undefined {
     const colon = id.lastIndexOf(":");
     if (colon < 0) return undefined;
     const owner = id.slice(0, colon);
@@ -210,7 +273,7 @@ class Resolution {
       if (p.id !== owner) continue;
       const def = p.profiles.find((x) => x.name === name);
       // A pack's profile applies at `plugin`, a person's own at its pack's layer (§4.7).
-      if (def !== undefined) return p.person === true ? { def, layer: p.home, pack: false } : { def, layer: "plugin", pack: true };
+      if (def !== undefined) return { def, layer: p.person === true ? p.home : "plugin" };
     }
     return undefined;
   }
@@ -225,14 +288,14 @@ class Resolution {
       } else if (!a.current) {
         this.ignored.push({ layer: a.layer, profile: a.id, reason: "profileChanged" });
       } else {
-        out.push({ id: a.id, layer: found.layer, pack: found.pack, values: found.def.values ?? {} });
+        out.push({ id: a.id, layer: found.layer, values: found.def.values ?? {} });
       }
     }
     const named = this.s.project?.trusted?.profile;
     if (named !== undefined) {
       const found = this.definition(named);
       if (found === undefined) this.ignored.push({ layer: "project", profile: named, reason: "profileUnknown" });
-      else out.push({ id: named, layer: "project", pack: found.pack, values: found.def.values ?? {} });
+      else out.push({ id: named, layer: "project", values: found.def.values ?? {} });
     }
     return out;
   }
@@ -245,11 +308,12 @@ class Resolution {
     // and profiles in the person's order.
     const ranked = [...said].sort((a, b) => rank(a) - rank(b));
     const plugin = spec.kind === "setting" ? { plugin: spec.plugin } : {};
-    const kernelDefault: Candidate[] = spec.kind === "kernel" && spec.row.default !== null ? [{ layer: "kernel", value: spec.row.default }] : [];
+    const kernelValue = spec.kind === "kernel" ? kernelOf(this.s.kernel).defaults.get(spec.row) : null;
+    const kernelDefault: Candidate[] = kernelValue !== null ? [{ layer: "kernel", value: kernelValue }] : [];
     const chain = [...kernelDefault, ...ranked];
     const locked = this.s.managed.values !== undefined && Object.hasOwn(this.s.managed.values, key);
     const winner: Candidate | undefined = locked ? { layer: "managed", value: this.s.managed.values?.[key] } : chain.at(-1);
-    if (winner === undefined) return this.view({ value: spec.kind === "kernel" ? spec.row.default : null, layer: "kernel", ...plugin, overrides: [] });
+    if (winner === undefined) return this.view({ value: kernelValue, layer: "kernel", ...plugin, overrides: NO_OVERRIDES });
     const rest = locked ? chain : chain.slice(0, -1);
     const overrides: Overridden[] = rest.reverse().map((c) => ({ layer: c.layer, value: c.value }));
     return this.view({

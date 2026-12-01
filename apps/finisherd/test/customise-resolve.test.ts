@@ -4,7 +4,7 @@ import { KERNEL_KEYS } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, ProfileContribution, SettingContribution } from "@finisher/core-types";
 import { describe, expect, test } from "vitest";
 import { KERNEL_VALUES, resolveValues } from "../src/customise/resolve.ts";
-import type { Snapshot, SnapshotPack } from "../src/customise/types.ts";
+import type { Overridden, Snapshot, SnapshotPack } from "../src/customise/types.ts";
 
 const person = { principal: { human: true } };
 const agent = { principal: { human: false } };
@@ -199,7 +199,7 @@ describe("resolveValues", () => {
         { layer: "project", key: "@acme/tools:quiet", reason: "notInScope" },
         { layer: "local", key: "@acme/tools:quiet", reason: "notInScope" },
         { layer: "local", key: "@acme/nope:x", reason: "unknownKey" },
-        { layer: "plugin", key: "@acme/tools:loud", profile: "@acme/tools:p", reason: "otherPluginsProfile" },
+        { layer: "plugin", key: "@acme/tools:loud", profile: "@acme/tools:p", reason: "pluginKeyFromProfile" },
       ]),
     );
     expect(r.ignored).toHaveLength(5);
@@ -248,4 +248,55 @@ describe("resolveValues", () => {
     expect(set.values).not.toBe(a.values);
     expect(set.values["defaults.provider.transcribe:en"]).toMatchObject({ layer: "user" });
   });
+
+  test("managed_only_keys_are_listed_and_unknown_ones_ignored", () => {
+    const s = snapshot({ managed: { values: { "defaults.provider.matte": { provider: "@corp/m" }, "no.such": 1 } } });
+    const r = resolveValues(s, person);
+    expect(r.values["defaults.provider.matte"]).toEqual({ value: { provider: "@corp/m" }, layer: "managed", locked: true, overrides: [] });
+    expect(r.ignored).toEqual([{ layer: "managed", key: "no.such", reason: "unknownKey" }]);
+  });
+
+  test("profiles_active_is_read_from_the_layer_documents", () => {
+    const s = snapshot({
+      packs: [pack("@acme/brand", [], [profile("one", { [TEMPLATE]: "@a/b:one" })])],
+      user: doc({}, ["@acme/brand:one"]),
+      local: doc({}, []),
+      activeProfiles: [on("@acme/brand:one")],
+    });
+    const r = resolveValues(s, person);
+    expect(r.values["profiles.active"]).toEqual({ value: [], layer: "local", overrides: [{ layer: "user", value: ["@acme/brand:one"] }, { layer: "kernel", value: [] }] });
+    expect(r.values[TEMPLATE]).toMatchObject({ value: "@a/b:one", profile: "@acme/brand:one" });
+    // Set alone, an empty list is still the user's choice, not the kernel's.
+    const empty = resolveValues(snapshot({ user: doc({}, []) }), person);
+    expect(empty.values["profiles.active"]).toMatchObject({ layer: "user" });
+  });
+
+  test("callers_cannot_change_the_kernel_defaults", () => {
+    const fast = resolveValues(snapshot(), person).values["profiles.active"];
+    expect(() => (fast?.value as unknown[]).push("@x/y:z")).toThrow();
+    expect(() => (fast?.overrides as Overridden[]).push({ layer: "user", value: 1 })).toThrow();
+    const slow = resolveValues(snapshot({ user: doc({ [TEMPLATE]: "@a/b:u" }) }), person).values["profiles.active"];
+    expect(() => (slow?.value as unknown[]).push("@x/y:z")).toThrow();
+    expect(KERNEL_KEYS.find((k) => k.name === "profiles.active")?.default).toEqual([]);
+  });
+
+  test("named_keys_on_an_uncustomised_snapshot_are_map_reads", () => {
+    const map = KERNEL_VALUES(KERNEL_KEYS, true);
+    const r = resolveValues(snapshot(), { ...person, keys: [TEMPLATE, "defaults.provider.transcribe:de", "no.such"] });
+    expect(r.values[TEMPLATE]).toBe(map[TEMPLATE]);
+    expect(r.values["defaults.provider.transcribe:de"]).toEqual({ value: null, layer: "kernel", overrides: [] });
+    expect(Object.keys(r.values)).toEqual([TEMPLATE, "defaults.provider.transcribe:de"]);
+    expect(Object.keys(resolveValues(snapshot(), { ...agent, keys: ["ui.theme", STYLE] }).values)).toEqual([STYLE]);
+  });
+
+  test("no_profile_sets_a_plugin_setting", () => {
+    const s = snapshot({
+      packs: [pack("@acme/tools", [setting("loud", false, ["user"])]), own("user", [profile("mine", { "@acme/tools:loud": true })])],
+      activeProfiles: [on("@local/user:mine")],
+    });
+    const r = resolveValues(s, person);
+    expect(r.values["@acme/tools:loud"]).toMatchObject({ value: false, layer: "plugin" });
+    expect(r.ignored).toEqual([{ layer: "user", key: "@acme/tools:loud", profile: "@local/user:mine", reason: "pluginKeyFromProfile" }]);
+  });
 });
+
