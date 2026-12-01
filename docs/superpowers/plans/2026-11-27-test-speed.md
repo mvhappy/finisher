@@ -140,9 +140,16 @@ overrides every profile); sccache is the host triple's `CC_<triple>`/`CXX_<tripl
 keep their own compiler. Paired on pc-worker-ubuntu (`cargo test -p fin --no-run`, alternating in
 one load window, load 7-17): a fin-core edit 62-81 s -> 37-45 s; a `crates/fin` edit 22-29 s ->
 7-16 s; cold builds about equal; a target dir 4.9 -> 9.4 GB. Piloted on pc-worker-ubuntu by a
-hostname gate in the dotfiles (`env.sh.tmpl`, `dot_cargo/config.toml.tmpl`); next: a few hours of
-real lane work there before and after, then the gate is removed for every machine (Windows has
-its own profile script).
+hostname gate in the dotfiles (`env.sh.tmpl`, `dot_cargo/config.toml.tmpl`), then on every machine
+from 2026-11-28 12:52 CET (Windows has its own profile script).
+
+Real lane work does not isolate the change. `measure-agent-test-time.mjs --split` over 7 days of
+transcripts (worker1, worker2, olhapi-t3code; p50 minutes before -> after): `cargo test -p fin`
+0.8 -> 1.6 (48 -> 22 runs), 1.2 -> 0.0 (19 -> 1), 0.5 -> 1.1 (86 -> 8); `cargo test -p fin-store`
+0.2 -> 0.0 on t3code (47 -> 15) but 0.4 -> 2.6 on worker1 (61 -> 4). After the rollout most runs
+sit behind `heavy`, whose queue wait is inside the wall time, and the work moved to loaded flake
+loops, so the runs are fewer and not comparable. The paired benchmark above is the evidence for
+option A; its cost is about twice the target-dir size.
 
 ### Task 8: measurement coverage
 
