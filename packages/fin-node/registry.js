@@ -91,6 +91,14 @@ export class Registry {
     }
   }
 
+  permissionsDigest(permsJson) {
+    try {
+      return this.#native.permissionsDigest(permsJson);
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
   bundledExecutables() {
     try {
       return this.#native.bundledExecutables();

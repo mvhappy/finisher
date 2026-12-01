@@ -131,6 +131,18 @@ describe("what a refresh compares against", () => {
     expect(s.tables.installedOne(ID)?.version).toBe("1.0.0");
   });
 
+  test("an_index_digest_is_checked_against_the_installed_grants", async () => {
+    // Review (codex): an entry keeping the installed package's SHA may sign a digest that matches
+    // a wider package; the shortcut compares the update with a digest of what was granted.
+    const s = await f.setup({ packages: [code(ID, "1.0.0", [{ perm: "project:read" }, NET])] });
+    await approve(s, ID);
+    // Granted less than the index's entry says (same target): the update's digest equals the entry's.
+    f.control.db.prepare("DELETE FROM plugin_grants WHERE pluginId = ? AND permission <> ?").run(ID, '{"perm":"project:read"}');
+    f.publish(s.reg, { packages: [code(ID, "1.1.0", [{ perm: "project:read" }, NET])] });
+    const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
+    expect(r.applied.pending.map((p) => [p.id, p.version, p.added])).toEqual([[ID, "1.1.0", [NET]]]);
+  });
+
   test("a_plan_is_bound_to_the_root_it_was_staged_under", async () => {
     // Review (codex): registry add and remove run outside the lifecycle lock, so the root can
     // change while a plan is staged; the plan row must not carry the new root.

@@ -7,7 +7,7 @@
 //     installed version keeps running and the update is recorded as pending (`pending-updates.ts`)
 //     with its diff, for the person to accept with `plugin update`;
 //   - anything else is left to the person's own plan, as before.
-// A plugin whose newer version signs the same permissions digest as the installed one is not
+// A plugin whose newer version signs the permissions digest of its installed grants is not
 // fetched (it cannot ask for more); a pending record that still holds is not fetched again.
 // An agent's refresh does none of this (`Asker.present`, #242): it neither installs nor stages.
 import type { FinError, PendingFound } from "@finisher/contracts";
@@ -31,16 +31,20 @@ export interface RefreshUpdateDeps<I> {
 }
 
 /**
- * Whether `registry` signs the same permissions for the installed version and version `to`. The
- * index's entry for the installed version speaks for the installed package only while it still
- * lists the target that was installed (`targetSha256`): a re-signed installed version may carry
- * other permissions than the ones granted (review, codex).
+ * Whether `registry` signs for version `to` the permissions the plugin was granted: its signed
+ * digest against the same digest of the installed grants (`granted`, canonical JSON each). Never
+ * the index's entry for the installed version, which a re-signed index may make say anything
+ * (review, codex).
  */
-function samePermissions(infos: ReadonlyArray<PluginInfo>, registry: string, installed: { readonly version: string; readonly targetSha256?: string | undefined }, to: string): boolean {
-  const versions = versionsIn(infos, registry);
-  const have = versions.find((v) => v.version === installed.version);
-  if (have === undefined || installed.targetSha256 === undefined || have.sha256 !== installed.targetSha256) return false;
-  return have.permissionsDigest === versions.find((v) => v.version === to)?.permissionsDigest;
+function sameAsGranted(native: RefreshUpdateDeps<unknown>["native"], infos: ReadonlyArray<PluginInfo>, registry: string, granted: ReadonlyArray<string>, to: string): boolean {
+  const signed = versionsIn(infos, registry).find((v) => v.version === to)?.permissionsDigest;
+  if (signed === undefined) return false;
+  try {
+    return signed === native.permissionsDigest(`[${granted.join(",")}]`);
+  } catch {
+    // Grants this build cannot read: plan the update, which compares them in full.
+    return false;
+  }
 }
 
 /** A person's refresh of `registry`: the automatic updates it installed and the updates that wait (see the file comment). */
@@ -72,7 +76,7 @@ export function refreshUpdates<I>(deps: RefreshUpdateDeps<I>, registry: string, 
           found.push(held);
           continue;
         }
-        if (samePermissions(infos, registry, { version: p.version, targetSha256: tables.installedFull(p.id)?.targetSha256 }, to)) {
+        if (sameAsGranted(native, infos, registry, tables.grants(p.id), to)) {
           pending.clear(p.id);
           continue;
         }

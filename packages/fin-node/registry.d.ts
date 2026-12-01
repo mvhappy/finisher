@@ -88,6 +88,12 @@ export declare class Registry {
    * against nothing (#877).
    */
   permissionDiff(oldJson: string, newJson: string): string;
+  /**
+   * The digest a registry signs for a version's permissions (`permissionsDigest` of a
+   * `VersionInfo`), of `permsJson`, a JSON list of permissions: a refresh compares an update's
+   * digest with the installed grants' (#877).
+   */
+  permissionsDigest(permsJson: string): string;
   /** `verified` when the compiled-in hashes cover the bundled executables, else `unverified` (a dev or test build). */
   bundledExecutables(): "verified" | "unverified";
   /**

@@ -47,6 +47,16 @@ impl Registry {
         encode(&diff(&old, &new))
     }
 
+    /// fin-registry's `permissions_digest` of `perms_json` (a JSON list of permissions): the digest
+    /// a registry signs for a version's permissions, computed here from what a plugin was granted,
+    /// so a refresh compares an update with the grants, not with the index's word for them (#877).
+    #[napi(catch_unwind)]
+    pub fn permissions_digest(&self, perms_json: String) -> Result<String> {
+        let perms = serde_json::from_str::<Vec<Permission>>(&perms_json)
+            .map_err(|e| super::bad_request("the permissions", e))?;
+        Ok(fin_registry::target::permissions_digest(&perms))
+    }
+
     /// Re-hashes each bundled plugin's tree under `root` and compares it with the compiled-in
     /// hashes: `[{ id, version, treeHash, ok, code?, reason?, omitted? }]` JSON (`code` is
     /// `PLUGIN_BUNDLED_MISMATCH` when `ok` is false; `reason` is `missing`, `unreadable`,
