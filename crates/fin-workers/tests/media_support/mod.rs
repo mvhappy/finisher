@@ -33,15 +33,15 @@ pub const CLIP_SIZE: Size = Size::new(320, 180);
 /// Every look renders at this size (the 1920×1080 timeline at a third).
 pub const OUT: Size = Size::new(640, 360);
 
-/// `"n"` or `"n/d"`, reduced.
 /// Asks for `media.capabilities` at most this many times for an answer that is not
 /// provisional ([`final_caps`]).
 pub const CAPS_ASKS: u32 = 5;
 
-/// The first of up to [`CAPS_ASKS`] `media.capabilities` answers (`ask`'s) that is final. Under
-/// load the probe can run out of time (#1018): its answer is then `provisional`, a codec whose
-/// encoder timed out says `unknown`, never `none`, and the next ask probes again, as the
-/// server's re-probe does. A provisional answer is checked for that and asked again.
+/// The first of up to [`CAPS_ASKS`] `media.capabilities` answers (`ask`'s) that is final; `answer`
+/// is an ask's JSON answer. Under load the probe can run out of time (#1018): its answer is then
+/// `provisional`, a codec row whose encoder or decoder timed out says `unknown`, never `none`,
+/// and the next ask probes again, as the server's re-probe does. A provisional answer is checked
+/// for that and asked again.
 pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
     for _ in 0..CAPS_ASKS {
         let got = ask();
@@ -59,11 +59,24 @@ pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_js
                 assert_ne!(row["encode"], "none", "a timeout said `none`: {row}");
             }
         }
+        // A decoder dropped as hung timed out on its codec's fixture row (8-bit), which it
+        // serves: that row is not `none` either.
+        let dropped = (a["dropped"].as_array().into_iter().flatten())
+            .filter(|x| x["reason"] == "hung")
+            .map(|x| x["codec"].clone());
+        for codec in dropped {
+            for row in (a["codecs"].as_array().into_iter().flatten())
+                .filter(|r| r["codec"] == codec && r["bitDepth"] == 8)
+            {
+                assert_ne!(row["decode"], "none", "a timeout said `none`: {row}");
+            }
+        }
         eprintln!("notice: a provisional capabilities answer (a timeout under load); asking again");
     }
     panic!("no final capabilities answer in {CAPS_ASKS} asks");
 }
 
+/// `"n"` or `"n/d"`, reduced.
 pub fn r(s: &str) -> Rational {
     let (n, d) = s.split_once('/').unwrap_or((s, "1"));
     Rational::new(n.parse().unwrap(), d.parse().unwrap()).unwrap()
