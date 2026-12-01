@@ -87,17 +87,42 @@ fn ensure(path: &Path, sid: &Sid, mask: u32, deny: bool, inheritance: u32) -> io
     Ok(())
 }
 
-/// Covers the set in `server_data` (module docs); idempotent, run at every start. A folder of
-/// the set that does not exist yet is made (inheriting server data's owner-only DACL), so it is
-/// covered before anything is written there.
+/// The folders of the set a journal makes when it first writes (`events/`, `agent-traces/`):
+/// never made here, since recording off leaves no `events/` (#228), and an entry there that is
+/// not a folder is the journal's to report (`JOURNAL_UNWRITABLE`), not a failed start.
+const MADE_BY_A_JOURNAL: [&str; 2] = ["events", "agent-traces"];
+
+/// One folder of the set: the marker denied everything, inherited by all it will hold.
+fn cover(dir: &Path, marker: &Sid, owner: &Sid) -> io::Result<()> {
+    ensure(dir, marker, ALL, true, OI | CI)?;
+    ensure(dir, owner, READ_CONTROL, false, OI | CI)
+}
+
+/// Covers a journal's folder of the set (`events/`, `agent-traces/`) as
+/// [`protect_server_data`] does, when the journal makes it while the server runs (fin-journal's
+/// `prepare_dir`, before its key or any line is written there; idempotent).
+pub fn protect_journal_folder(dir: &Path) -> io::Result<()> {
+    cover(dir, &Sid::parse(&marker_sid())?, &Sid::parse(OWNER_RIGHTS)?)
+}
+
+/// Covers the set in `server_data` (module docs); idempotent, run at every start. `auth/` and
+/// `secrets/`, made before this runs, are made if missing (inheriting server data's owner-only
+/// DACL), so they are covered before anything is written there. A journal's folder is covered
+/// when it is a folder; one it makes later in this run is covered then, by
+/// [`protect_journal_folder`] (fin-node passes it as the journal's `prepare_dir`).
 pub fn protect_server_data(server_data: &Path) -> io::Result<()> {
     let marker = Sid::parse(&marker_sid())?;
     let owner = Sid::parse(OWNER_RIGHTS)?;
     for f in FOLDERS {
         let dir = server_data.join(f);
-        std::fs::create_dir_all(&dir)?;
-        ensure(&dir, &marker, ALL, true, OI | CI)?;
-        ensure(&dir, &owner, READ_CONTROL, false, OI | CI)?;
+        if MADE_BY_A_JOURNAL.contains(&f) {
+            if !std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
+                continue;
+            }
+        } else {
+            std::fs::create_dir_all(&dir)?;
+        }
+        cover(&dir, &marker, &owner)?;
     }
     // Server data's own files (not its folders), and server data itself: no change to it but
     // traversal, and no implicit `WRITE_DAC` for its owner (the user's explicit grant keeps the

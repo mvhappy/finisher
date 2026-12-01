@@ -10,10 +10,10 @@
 // taken out from its next line on, #697). The same folders are the known roots of a hook payload's text (#545,
 // `hostRoots`).
 import { createHmac, randomBytes } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { rootStripper, stripPluginPaths } from "../scrub.ts";
 import { diagnostics } from "../provenance.ts";
+import { realPathNative } from "../../real-path.ts";
 
 export const LOG_MESSAGE_BYTES = 4096;
 export const LOG_PER_SECOND = 20;
@@ -53,7 +53,7 @@ export const bothForms = (dir: string): readonly string[] => {
   if (kept !== undefined) return kept;
   let forms: readonly string[];
   try {
-    forms = [dir, realpathSync(dir)];
+    forms = [dir, realPathNative(dir)];
   } catch {
     return [dir];
   }

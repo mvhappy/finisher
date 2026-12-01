@@ -95,7 +95,8 @@ describe("the scrub (M2)", () => {
       none: null,
     };
     expect(scrubData(data, scrub)).toEqual({
-      "<path>": ["<path>", "<path>", "see <path> now", "media/a.mov", "media/b.mov", "<path>", "<path>", "<path>", "<path>", "https://example.com/a/b", "plain words", "a;<path>", "{<path>}", "<<path>>", "a|<path>", "a→<path>", "a <path>", "<path>", "<path>", "<path>", "<path>", "a/b ./c ~/d 10:30"],
+      // Relative to the project, the rest kept as written: the native separator (#228).
+      "<path>": ["<path>", "<path>", "see <path> now", join("media", "a.mov"), "media/b.mov", "<path>", "<path>", "<path>", "<path>", "https://example.com/a/b", "plain words", "a;<path>", "{<path>}", "<<path>>", "a|<path>", "a→<path>", "a <path>", "<path>", "<path>", "<path>", "<path>", "a/b ./c ~/d 10:30"],
       n: 3,
       ok: true,
       none: null,
@@ -240,7 +241,7 @@ describe("plugin.command.run and the job views", () => {
     const r = await probe();
     const out = dataOut({ key: `${r.serverData}/auth/local.key`, media: join(r.project, "media", "a.mov") });
     r.as(mcpP);
-    expect(value(await r.run("look", { op: "command", out }))).toEqual({ outcome: "data", data: { key: "<path>", media: "media/a.mov" } });
+    expect(value(await r.run("look", { op: "command", out }))).toEqual({ outcome: "data", data: { key: "<path>", media: join("media", "a.mov") } });
     r.as(LOCAL);
     expect(value(await r.run("look", { op: "command", out }))).toEqual({ outcome: "data", data: JSON.parse(out).value });
   });

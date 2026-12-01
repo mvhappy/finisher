@@ -4157,6 +4157,59 @@
       ],
       "type": "object"
     },
+    "ClipAs": {
+      "description": "How a clip overlay draws its marks on the clip body (fc §5.13).",
+      "enum": [
+        "strip",
+        "heat",
+        "ticks",
+        "keys",
+        "label"
+      ],
+      "type": "string"
+    },
+    "ClipOverlay": {
+      "additionalProperties": false,
+      "description": "A clip overlay: a strip, heat map, ticks, keyframe marks or a label on the clip body.",
+      "properties": {
+        "artifact": {
+          "type": "string"
+        },
+        "as": {
+          "$ref": "#/$defs/ClipAs"
+        },
+        "for": {
+          "description": "`item:<kind>` or `effect:<kind>`.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "marks": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "space": {
+          "description": "Always `itemTime`.",
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "for",
+        "as",
+        "space"
+      ],
+      "type": "object"
+    },
     "Code": {
       "pattern": "^[A-Z][A-Z0-9_]{1,63}$",
       "type": "string",
@@ -5634,6 +5687,23 @@
         "baseLayer",
         "compatibility"
       ],
+      "type": "object"
+    },
+    "Draft": {
+      "additionalProperties": false,
+      "description": "What the host draws while the gesture runs: a mark shape or the plugin's handles, exactly\none.",
+      "properties": {
+        "handles": {
+          "description": "Ids of the plugin's `ui.handles`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shape": {
+          "$ref": "#/$defs/MarkShape"
+        }
+      },
       "type": "object"
     },
     "DropAccept": {
@@ -10329,6 +10399,38 @@
       ],
       "type": "object"
     },
+    "Gesture": {
+      "description": "A tool's gesture: what the host turns the pointer into.",
+      "enum": [
+        "point",
+        "drag",
+        "rect",
+        "path",
+        "range",
+        "pick"
+      ],
+      "type": "string"
+    },
+    "GestureOption": {
+      "description": "A gesture's modifiers, by meaning: the client maps each to its own keys and buttons, so no\nkey or button name is accepted (fc §5.12, U9).",
+      "oneOf": [
+        {
+          "const": "constrain",
+          "description": "Keep the geometry to an axis, a ratio or a step.",
+          "type": "string"
+        },
+        {
+          "const": "alternate",
+          "description": "The tool's alternate behaviour.",
+          "type": "string"
+        },
+        {
+          "const": "fine",
+          "description": "A smaller step (also the arrow keys' fine nudge of a handle).",
+          "type": "string"
+        }
+      ]
+    },
     "GopRule": {
       "additionalProperties": false,
       "description": "A keyframe every `secondsMilli / 1000` s (0.1–10 s); GOPs are always closed.",
@@ -10630,6 +10732,17 @@
       "enum": [
         "dir",
         "file"
+      ],
+      "type": "string"
+    },
+    "HandleShape": {
+      "description": "A handle's shape.",
+      "enum": [
+        "point",
+        "box",
+        "path",
+        "angle",
+        "range"
       ],
       "type": "string"
     },
@@ -16685,6 +16798,33 @@
       ],
       "type": "string"
     },
+    "MarkShape": {
+      "description": "A mark's shape, for timeline and preview overlays and a tool's draft (fc §5.13).",
+      "oneOf": [
+        {
+          "enum": [
+            "marker",
+            "range",
+            "heat",
+            "box",
+            "path",
+            "polyline",
+            "polygon"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "label",
+          "description": "A message key or a value typed as content, shown as plain text.",
+          "type": "string"
+        },
+        {
+          "const": "thumb",
+          "description": "An asset or artifact reference.",
+          "type": "string"
+        }
+      ]
+    },
     "Marker": {
       "properties": {
         "at": {
@@ -18343,6 +18483,14 @@
       ],
       "type": "object"
     },
+    "On": {
+      "description": "Where a handle, tool or overlay is drawn.",
+      "enum": [
+        "preview",
+        "timeline"
+      ],
+      "type": "string"
+    },
     "Op": {
       "description": "A primitive edit operation, tagged by `op`.\n\n`clip.insert`, `clip.trim` and `clip.delete` are client aliases of the `item.*` ops (plan 4C\nDecision 6): [`crate::normalize`] rewrites them before a commit, so a stored transaction\nnever holds one, and internal and replay applies refuse them (`INVALID_OP`).",
       "oneOf": [
@@ -19787,6 +19935,47 @@
       ],
       "type": "string"
     },
+    "Overlay": {
+      "additionalProperties": false,
+      "description": "A timeline or preview overlay.",
+      "properties": {
+        "artifact": {
+          "description": "An artifact kind (a built-in name or `@<publisher>/<name>:<kind>`); with `marks`.",
+          "type": "string"
+        },
+        "as": {
+          "$ref": "#/$defs/MarkShape"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "description": "A message key naming the lane.",
+          "type": "string"
+        },
+        "marks": {
+          "description": "The artifact's mark set.",
+          "type": "string"
+        },
+        "slot": {
+          "description": "A slot path `@<publisher>/<name>:<slot><pointer>`, instead of `artifact`.",
+          "type": "string"
+        },
+        "space": {
+          "description": "A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.",
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "as",
+        "space"
+      ],
+      "type": "object"
+    },
     "PaintBox": {
       "description": "The box behind each line: its colour, its padding around the line's ink box and its corner\nradius, in px.",
       "properties": {
@@ -21135,6 +21324,16 @@
         "riskUp"
       ],
       "type": "object"
+    },
+    "PickTarget": {
+      "description": "What a `pick` gesture picks.",
+      "enum": [
+        "item",
+        "asset",
+        "track",
+        "mark"
+      ],
+      "type": "string"
     },
     "PixelFormat": {
       "description": "A decoded picture's memory layout.",
@@ -30417,6 +30616,96 @@
         }
       ]
     },
+    "Tool": {
+      "additionalProperties": false,
+      "description": "A tool on the preview or the timeline.",
+      "properties": {
+        "commit": {
+          "$ref": "#/$defs/ToolCommit"
+        },
+        "cursor": {
+          "description": "A name from the host's cursor set (sub-project 9's).",
+          "type": "string"
+        },
+        "draft": {
+          "$ref": "#/$defs/Draft"
+        },
+        "gesture": {
+          "$ref": "#/$defs/Gesture"
+        },
+        "icon": {
+          "description": "A name from the host's icon set.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "keybinding": {
+          "description": "A chord that activates the tool; its grammar and the reserved chords are 8K Task 5's.",
+          "type": "string"
+        },
+        "label": {
+          "description": "A message key (§5.16's lint).",
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/On"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/GestureOption"
+          },
+          "type": "array"
+        },
+        "pick": {
+          "$ref": "#/$defs/PickTarget"
+        },
+        "space": {
+          "description": "A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.",
+          "type": "string"
+        },
+        "title": {
+          "description": "A message key: the tool's name in the toolbar and its tooltip.",
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "icon",
+        "on",
+        "gesture",
+        "space",
+        "commit",
+        "cursor",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ToolCommit": {
+      "additionalProperties": false,
+      "description": "The command a tool runs on release.",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Bind"
+          },
+          "description": "Arguments bound as a button's; never the geometry's.",
+          "type": "object"
+        },
+        "command": {
+          "description": "One of the plugin's own commands.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
+    },
     "Track": {
       "properties": {
         "gain": {
@@ -31103,7 +31392,9 @@
         },
         "handles": {
           "description": "Kind `ui.handles`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/UiHandle"
+          },
           "type": "array"
         },
         "inspectors": {
@@ -31168,7 +31459,9 @@
         },
         "tools": {
           "description": "Kind `ui.tools`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/Tool"
+          },
           "type": "array"
         }
       },
@@ -31204,24 +31497,92 @@
       ],
       "type": "object"
     },
+    "UiHandle": {
+      "additionalProperties": false,
+      "description": "A handle on the preview or the timeline.",
+      "properties": {
+        "binds": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "for": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "description": "A message key (§5.16's lint).",
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/On"
+        },
+        "shape": {
+          "$ref": "#/$defs/HandleShape"
+        },
+        "space": {
+          "description": "A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.",
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "for",
+        "shape",
+        "space",
+        "binds",
+        "label"
+      ],
+      "type": "object"
+    },
     "UiOverlays": {
       "additionalProperties": false,
       "description": "`contributes.ui.overlays`.",
       "properties": {
         "clip": {
           "description": "Kind `ui.overlays.clip`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/ClipOverlay"
+          },
           "type": "array"
         },
         "preview": {
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/Overlay"
+          },
           "type": "array"
         },
         "timeline": {
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/Overlay"
+          },
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "UiSpaceRow": {
+      "description": "A coordinate space and where it is drawn (fc §5.12).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "description": "`preview` or `timeline`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "on"
+      ],
       "type": "object"
     },
     "UiSurfaces": {
@@ -31263,6 +31624,17 @@
     "UiTables": {
       "description": "The closed tables of declarative surfaces.",
       "properties": {
+        "clipAs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "clipMarksMax": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "contextPaths": {
           "items": {
             "type": "string"
@@ -31284,6 +31656,29 @@
           },
           "type": "array"
         },
+        "gestureOptions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gestures": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "handleShapes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "laneMarksMax": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "liveElements": {
           "items": {
             "type": "string"
@@ -31296,9 +31691,21 @@
           },
           "type": "array"
         },
+        "markShapes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "reservedElements": {
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "spaces": {
+          "items": {
+            "$ref": "#/$defs/UiSpaceRow"
           },
           "type": "array"
         },
@@ -31316,7 +31723,15 @@
         "elements",
         "reservedElements",
         "liveElements",
-        "fieldKinds"
+        "fieldKinds",
+        "spaces",
+        "gestures",
+        "gestureOptions",
+        "handleShapes",
+        "markShapes",
+        "clipAs",
+        "clipMarksMax",
+        "laneMarksMax"
       ],
       "type": "object"
     },
@@ -33179,6 +33594,14 @@
   "x-minReaderSchema": 14,
   "x-schemaVersion": 14,
   "x-ui": {
+    "clipAs": [
+      "strip",
+      "heat",
+      "ticks",
+      "keys",
+      "label"
+    ],
+    "clipMarksMax": 200,
     "contextPaths": [
       "selection.kinds",
       "selection.count",
@@ -33227,6 +33650,27 @@
       "string",
       "enum"
     ],
+    "gestureOptions": [
+      "constrain",
+      "alternate",
+      "fine"
+    ],
+    "gestures": [
+      "point",
+      "drag",
+      "rect",
+      "path",
+      "range",
+      "pick"
+    ],
+    "handleShapes": [
+      "point",
+      "box",
+      "path",
+      "angle",
+      "range"
+    ],
+    "laneMarksMax": 2000,
     "liveElements": [
       "text",
       "progress",
@@ -33239,9 +33683,46 @@
       "job.progress",
       "render.progress"
     ],
+    "markShapes": [
+      "marker",
+      "range",
+      "heat",
+      "box",
+      "path",
+      "polyline",
+      "polygon",
+      "label",
+      "thumb"
+    ],
     "reservedElements": [
       "view"
     ],
-    "version": 1
+    "spaces": [
+      {
+        "name": "canvas",
+        "on": "preview"
+      },
+      {
+        "name": "item",
+        "on": "preview"
+      },
+      {
+        "name": "source",
+        "on": "preview"
+      },
+      {
+        "name": "time",
+        "on": "timeline"
+      },
+      {
+        "name": "itemTime",
+        "on": "timeline"
+      },
+      {
+        "name": "track",
+        "on": "timeline"
+      }
+    ],
+    "version": 2
   }
 }
