@@ -14,7 +14,7 @@ import { scanLibrary, setLibrary } from "../src/library/admin.ts";
 import { FREE_CODES, itemFates } from "../src/library/stage-outcome.ts";
 import { type TestStageKnobs, testStage } from "./library/support/stages.ts";
 import {
-  ACTOR, closeStageRigs, eventually, ID, MODEL, MODEL_B, pcmEntry, sleeping, writeWav, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
+  ACTOR, closeStageRigs, eventually, holding, ID, MODEL, MODEL_B, pcmEntry, writeWav, STAGE, STAGE_ANALYZER, type StageRig, stageRig, VERSION, WAIT,
 } from "./support/analysis-stage-rig.ts";
 
 afterEach(closeStageRigs, 60_000);
@@ -380,14 +380,14 @@ describe("disable and removal", () => {
   test(
     "disable_mid_job_spends_no_attempt",
     async () => {
-      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(20_000, "released") }], files: ["a.wav"] });
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, defaults: holding("released") }], files: ["a.wav"] });
       await rig.stages.start();
       const fa = await rig.fp("a.wav");
       const job = await eventually(() => jobsOf(rig, fa).find((j) => j.state === "running"));
       rig.setEnabled(false);
       const ended = await rig.live.t.wait(job.id, WAIT);
       expect(ended.state).toBe("cancelled");
-      // The job caught running is over: the next one need not sleep.
+      // The job caught running is over: the next one need not wait.
       rig.release("released");
       // Back to pending, no attempt spent.
       const pending = await eventually(async () => {
@@ -433,14 +433,14 @@ describe("disable and removal", () => {
     async () => {
       // `b.wav`'s job is caught running at the disable; registered again at another version, it resumes.
       let version = "1.31.0";
-      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id], defaults: sleeping(15_000, "released") }], models: [MODEL], ready: [MODEL.sha256], files: ["b.wav"], ort: () => version });
+      const rig = await stageRig({ analyzers: [{ ...STAGE_ANALYZER, models: [MODEL.id], defaults: holding("released") }], models: [MODEL], ready: [MODEL.sha256], files: ["b.wav"], ort: () => version });
       await rig.stages.start();
       const fb = await rig.fp("b.wav");
       const caught = await eventually(() => jobsOf(rig, fb).find((j) => j.state === "running"));
       rig.setEnabled(false);
       await eventually(async () => (await rig.row(fb))?.state === "stale");
       // Once the job caught running is over (cancelled by the disable, not finished), the resumed
-      // one need not sleep.
+      // one need not wait.
       const ended = await rig.live.t.wait(caught.id, WAIT);
       expect(ended.state).toBe("cancelled");
       rig.release("released");
@@ -727,7 +727,7 @@ describe("the re-check's fixes", () => {
       const evicted = new Set<string>();
       const runs = new Map<string, number>();
       const rig = await stageRig({
-        analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(T, "held") }],
+        analyzers: [{ ...STAGE_ANALYZER, defaults: holding("held") }],
         files: ["a.wav"],
         entriesFor: (fp) => (evicted.has(fp) ? [] : [pcmEntry(fp)]),
         pcm16m: (files) => {

@@ -88,7 +88,8 @@ async function hook(job) {
  * `FIN_PLUGIN_ROOT_*` variable's name and value, the raw `start` line and, for each of `read` and
  * `write` (`{handle, path}` or an absolute host path), what one attempt did. `sleepMs`: waits,
  * ending early once `release` (a file name beside the probe, written by the test) exists: a job
- * held to be caught running, whose next run need not wait.
+ * held to be caught running, whose next run need not wait. `release` without `sleepMs` holds the
+ * job until that file exists, however long the host takes to act on it (#1028).
  * `crash`: exits 3. `calls` (`[{method, params}]`, 8C Task 17-run): each host call is made in
  * turn; a refused one is the job's error (its code, message and details). Otherwise writes
  * `text` to `out/<writeAs ?? file>`, answers `AnalyzeResult {artifacts}` declaring `file`,
@@ -109,7 +110,7 @@ async function cold(job, v) {
     const seen = { pid: process.pid, argv: process.argv, handles: job.extra?.handles ?? null, runtimes: job.extra?.runtimes ?? null, roots, reads, writes, startLine };
     fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
   }
-  if (v.sleepMs) await held(v.sleepMs, v.release);
+  if (v.sleepMs || v.release !== undefined) await held(v.sleepMs, v.release);
   // An analyzer's own failure, as it answers it (8C Task 29: a model it was not given).
   if (v.fail) return { [FAIL]: v.fail };
   for (const c of v.calls ?? []) {
@@ -127,11 +128,14 @@ async function cold(job, v) {
   return { [AFTER]: v.rewrite === undefined ? undefined : () => fs.writeFileSync(join(out, v.writeAs ?? file), v.rewrite), value: { artifacts: [{ kind: v.kind ?? "transcript", file, bytes: v.bytes ?? Buffer.byteLength(v.text), contentBlake3: v.blake3 }, ...(v.extra ?? [])] } };
 }
 
-/** Waits `ms`, or until the file `release` beside the probe exists (checked every 50 ms). */
+/**
+ * Waits `ms`, or until the file `release` beside the probe exists (checked every 50 ms); with no
+ * `ms`, until that file exists.
+ */
 async function held(ms, release) {
   if (release === undefined) return new Promise((r) => setTimeout(r, ms));
   const file = new URL(`./${release}`, import.meta.url);
-  const end = Date.now() + ms;
+  const end = ms ? Date.now() + ms : Infinity;
   while (Date.now() < end && !existsSync(file)) await new Promise((r) => setTimeout(r, Math.min(50, end - Date.now())));
 }
 
