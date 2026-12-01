@@ -6,6 +6,7 @@ import { FinError } from "@finisher/contracts";
 import { Deferred, Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import type { JobEngine } from "../../src/jobs/engine.ts";
+import { DEFAULT_HOOK_TIMEOUT_S } from "../../src/jobs/hooks.ts";
 import type { JobRow } from "../../src/jobs/store.ts";
 import { closeTestEngines, processGone, run, testEngine, until, testClock, waitThroughBackoff } from "../support/jobs.ts";
 
@@ -147,6 +148,25 @@ describe("kind hooks", () => {
     const t = await testEngine({ testKinds: { overrides: { "test.echo": { hookTimeoutS: 0.2, onSucceeded: () => Effect.never } } } });
     const v = await t.runJob("test.echo", { value: 1 });
     expect(v).toMatchObject({ state: "failed", error: { code: "JOB_TIMEOUT", details: { hook: "onSucceeded" } } });
+  });
+
+  // 8L #938: `hookTimeoutS: Infinity` is no bound (a file import's commit, which no timer may
+  // interrupt): far past the default on the engine's clock, the hook still runs, then ends it.
+  test("unbounded_hook_never_times_out", async () => {
+    const tc = await testClock();
+    const gate = Effect.runSync(Deferred.make<void>());
+    let entered = false;
+    const t = await testEngine({
+      clock: tc.clock,
+      testKinds: { overrides: { "test.echo": { hookTimeoutS: Infinity, onSucceeded: () => Effect.sync(() => void (entered = true)).pipe(Effect.andThen(Deferred.await(gate))) } } },
+    });
+    const v = await t.submit("test.echo", { value: 1 });
+    await until(() => entered);
+    await tc.adjust(DEFAULT_HOOK_TIMEOUT_S * 1000 * 1000);
+    expect((await run(t.engine.get(v.id))).state).toBe("running");
+    Effect.runSync(Deferred.succeed(gate, undefined));
+    expect(await t.wait(v.id)).toMatchObject({ state: "succeeded" });
+    await tc.close();
   });
 
   test("cancel_during_hook_ends_succeeded", async () => {

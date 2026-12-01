@@ -55,21 +55,14 @@ export const FILE_TIMEOUT_S = 3600;
 /** A file command's `timeoutS` when its manifest names none (Decision 2). */
 export const FILE_DEFAULT_TIMEOUT_S = 600;
 /**
- * The bound of an import's work before its store call (`plugins/files/run.ts`): the chain's
- * stages, the commit gate and the branch lock, all interruptible, so nothing is written when it
- * falls due.
+ * The bound of the kind's hooks: none (#938 review round 4). An import's commit runs in
+ * `onSucceeded` and no timer may interrupt it: it is bounded only by the store, as a command's
+ * commit is (`plugin.command.run` commits after its job with no deadline). The engine's cancel
+ * and pause return at once for a job in `phase: hooks`; a graceful shutdown awaits the hook; a
+ * forced stop leaves the row in `phase: hooks`, whose restart re-runs the handler read-only
+ * (`rerun`). `prepare` (staging the input) is unbounded too and ends on a stop request.
  */
-export const FILE_PRE_WRITE_S = 120;
-/**
- * The bound of `onSucceeded` (#938 review round 3): an import's store write runs in it and is
- * uninterruptible, so a bound that fell due during it would end the job `JOB_TIMEOUT` (answered
- * `PLUGIN_TIMEOUT`) while its commit lands. Before the write the handler's work is bounded by
- * `FILE_PRE_WRITE_S`; the write is one store call (an SQLite transaction under a 5 s busy
- * timeout, and fin-core's apply and rebase of one transaction: seconds); the record lookup after
- * a failed call is one read. The kind's own ceiling, 3,600 s, is far past their sum, so this
- * bound cannot fall due while a write is in flight.
- */
-export const FILE_HOOK_TIMEOUT_S = FILE_TIMEOUT_S;
+export const FILE_HOOK_TIMEOUT_S = Number.POSITIVE_INFINITY;
 
 /** What a direction's handler gets: the job, its checked answer, its `out/` and its command. */
 export interface FileOutputCtx {
@@ -104,8 +97,6 @@ export interface FileKindDeps {
   readonly tables: Pick<PluginTables, "installedFull">;
   /** Each direction's commit, placement or receipt (Tasks 5, 6, 10); a missing one refuses. */
   readonly directions?: Partial<Record<FileDirection, FileDirectionHandler>>;
-  /** The bound of its `onSucceeded` (`FILE_HOOK_TIMEOUT_S` when unset). */
-  readonly hookTimeoutS?: number;
 }
 
 const paramsInvalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "file commands are started by the host; report it if it repeats");
@@ -176,7 +167,7 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     // Decision 3: the command's own limit is the job's (its process is told it and stopped at it).
     timeoutOf: (p, job) => commandOf(d, job, p.command)?.timeoutS ?? FILE_DEFAULT_TIMEOUT_S,
     maxAttempts: 1,
-    hookTimeoutS: d.hookTimeoutS ?? FILE_HOOK_TIMEOUT_S,
+    hookTimeoutS: FILE_HOOK_TIMEOUT_S,
     defaultPriority: "normal",
     resources: ["cpu"],
     // No batch, not resumable (#937): a batch item outstanding would make the job resumable, and

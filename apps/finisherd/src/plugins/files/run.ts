@@ -8,19 +8,15 @@
 //    (`HostCalls.hold`), as `plugin.command.run` holds a command's: the plugin reads it by
 //    `project.snapshot`, and it is the transaction's base;
 // 3. a `plugin.file` job owned by the invoker runs the command (`fileSubmit`), its host state
-//    holding what its commit must be (`ImportExpected`: the author, the branch id, `via`); the
-//    run waits for it until the command's own timeout (counted from the submit). The store's
-//    write runs inside the job's `onSucceeded` hook, so the job's end is always the write's
-//    outcome (and a crash in it leaves the job in `phase: hooks` for the replay below). Only the
-//    part before the write is bounded (`FILE_PRE_WRITE_S`: the chain's stages, the commit gate,
-//    the branch lock, all interruptible); the store call is uninterruptible and finite, and the
-//    kind's hook bound (`FILE_HOOK_TIMEOUT_S`) is far past both, so `JOB_TIMEOUT` never labels a
-//    write in flight. The handler registers its write on the run (`WriteState.started`) just
-//    before it starts; the run's deadline, and every way the run ends early (the caller gone, a
-//    failed wait), first closes that registration (`closed`: no write starts after it). With no
-//    write started the answer is `PLUGIN_TIMEOUT` and nothing is written; with one started the
-//    run waits for the job, with no deadline, and answers its end. The held snapshot and the
-//    run's entry go only once the job ended (`runJob`'s release), so nothing runs untracked;
+//    holding what its commit must be (`ImportExpected`: the author, the branch id, `via`). The
+//    run's deadline (the command's own timeout, counted from the submit) bounds only the
+//    plugin's run: past it the run cancels the job; when the cancel finds it already in its hooks
+//    (the commit phase, which the engine never cancels) the run waits for the job's end with no
+//    deadline and answers it, as `plugin.command.run` commits after its job with no deadline. A
+//    wait that fails for another reason re-reads the job and answers a job that ended. The store
+//    write runs inside the job's `onSucceeded` hook, which no timer bounds (`FILE_HOOK_TIMEOUT_S`),
+//    so the job's end is always the write's outcome. The held snapshot and the run's entry go
+//    only once the job ended (`runJob`'s release), so nothing runs untracked;
 // 4. the kind's import handler (`directions.import`, after the process exited) commits the
 //    answer's `Import.tx` exactly as a command's `CommandOut::Tx` (`commit-tx.ts`): read from the
 //    answer as the plugin sent it (`FileOutputCtx.sent`), so an op key fin-core does not know is
@@ -30,8 +26,9 @@
 //    its run by the hold the job's `FileRun.snapshot.held` names (known before the submit, so a
 //    job that ends at once still finds it); the job's answer is the run's.
 // A failure of the commit call is not proof that nothing was written (the edit persists, then a
-// kept invoker's read cursor fails to move; a bound falls due during the store call): the
-// record under the job's txId is looked up, and when it is the import's own it is the answer.
+// kept invoker's read cursor fails to move): the record under the job's txId is looked up, and
+// the answer is that record only when it is the import's own; a foreign record, none, or a
+// lookup that fails keeps the refusal as it was.
 // The import's txId is its job's id. The store answers a txId already committed with that record,
 // so a record is the import's only when its author, branch and `via` are the expected ones;
 // any other is `IDEM_KEY_REUSED {txId, rev}`, never the import's success; a dry run's plan that
@@ -43,11 +40,11 @@
 // ended) does the same.
 import { type FinError, isAgentSession, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
 import type { CommittedTx, FileCommandContribution, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
-import { Effect, Exit, Fiber, Option } from "effect";
+import { Effect, Exit } from "effect";
 import { branchNotAllowed } from "../../chain/fixes.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
-import { FILE_DEFAULT_TIMEOUT_S, FILE_PRE_WRITE_S, type FileDirectionHandler, type FileOutputCtx, fileGrants, fileSubmit } from "../../jobs/kinds/plugin.file.ts";
+import { FILE_DEFAULT_TIMEOUT_S, type FileDirectionHandler, type FileOutputCtx, fileGrants, fileSubmit } from "../../jobs/kinds/plugin.file.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { type HostCalls, type Pinned, pinOf } from "../host/calls.ts";
 import { asError } from "../host/command-run.ts";
@@ -67,7 +64,7 @@ export interface FileRunDeps {
     /** The known roots of a project's text (#697); the host's folders alone without it. */
     rootsOf?(projectId: string): readonly string[];
   };
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "cancel">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "cancel">;
   readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot" | "txGet">;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
@@ -75,10 +72,6 @@ export interface FileRunDeps {
   readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** An `agent` or `mcp` invoker's read cursor on a branch id, read at invoke. */
   readonly seenOf?: (p: Principal, projectId: string, branch: string) => HostCommit["seen"];
-  /** The bound of the part before an import's store call (`FILE_PRE_WRITE_S`). */
-  readonly preWriteS?: number;
-  /** Tests only: runs in the import handler just before it registers its write. */
-  readonly atWriteBoundary?: (jobId: string) => Promise<void>;
 }
 
 export interface FileImportRequest {
@@ -120,27 +113,6 @@ const isOurs = (c: CommittedTx, want: ImportExpected, txId: string): boolean =>
 const notOurs = (c: CommittedTx, want: ImportExpected): FinError =>
   finError("IDEM_KEY_REUSED", `txId ${c.tx.txId} names a commit this import did not make`, { txId: c.tx.txId, rev: c.rev, author: c.tx.author, requestedAuthor: want.author }, "Run the import again.");
 
-/** Whether a run's import handler started its write, and whether the run still lets one start. */
-interface WriteState {
-  started: boolean;
-  closed: boolean;
-}
-
-/**
- * `effect` bounded at `ms`. Past it, it is interrupted and its end awaited: a store call it
- * started is uninterruptible and finishes first, so whatever it wrote is there for the record
- * lookup that answers the failure (module docs). (`Effect.timeout` would answer at once and
- * leave the call running.)
- */
-const bounded = <A>(effect: Effect.Effect<A, FinError>, ms: number, late: () => FinError): Effect.Effect<A, FinError> =>
-  Effect.gen(function* () {
-    const fiber = yield* Effect.forkChild(effect);
-    const done = yield* Effect.timeoutOption(Fiber.await(fiber), ms);
-    if (Option.isSome(done)) return Exit.isSuccess(done.value) ? done.value.value : yield* Effect.failCause(done.value.cause);
-    yield* Fiber.interrupt(fiber);
-    return yield* Effect.fail(late());
-  });
-
 /** Long enough for `engine.wait` to mean no deadline (a timer's longest delay); waited again on expiry. */
 const NO_DEADLINE_MS = 2 ** 31 - 1;
 
@@ -156,8 +128,6 @@ interface Live {
   readonly dryRun: boolean;
   readonly seenAt?: HostCommit["seen"];
   readonly commit: CommitAsInvoker;
-  readonly timeoutS: number;
-  readonly state: WriteState;
 }
 
 const fileTimeout = (name: string, timeoutS: number): FinError =>
@@ -172,39 +142,44 @@ export function makeFileRun(d: FileRunDeps) {
   const ending = (id: string): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
     d.engine.wait([id], { timeoutMs: NO_DEADLINE_MS }).pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => ending(id)));
 
+  /** `id` once it ended, when it did (a terminal view), else `undefined`. */
+  const endedView = (id: string): Effect.Effect<JobView | undefined, never> =>
+    Effect.map(Effect.exit(d.engine.get(id)), (x) => (Exit.isSuccess(x) && x.value.finishedAt !== undefined ? x.value : undefined));
+
   /**
-   * The job's answer: run once. With a `state` (module docs, step 3): at the deadline the run
-   * closes it, then answers `PLUGIN_TIMEOUT` when no write started, else the job's end. Any
-   * other way out (a failure, the caller gone) closes it too, then cancels the job and waits for
-   * its end, so the release that follows never leaves it running.
+   * The job's answer: run once (module docs, step 3). At the deadline the job is cancelled; one
+   * already in its hooks (its commit) is waited for with no deadline. A wait that failed for
+   * another reason answers the job when it ended. Any other way out cancels the job and waits
+   * for its end, so the release that follows never leaves it running.
    */
-  const runJob = (principal: Principal, name: string, timeoutS: number, submit: Parameters<JobEngine["submit"]>[1], state?: WriteState): Effect.Effect<unknown, FinError> =>
+  const runJob = (principal: Principal, name: string, timeoutS: number, submit: Parameters<JobEngine["submit"]>[1]): Effect.Effect<unknown, FinError> =>
     Effect.acquireUseRelease(
       d.engine.submit({ kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, submit),
       (job) =>
         Effect.gen(function* () {
-          let ended = yield* d.engine.wait([job.id], { timeoutMs: timeoutS * 1000 }).pipe(
-            Effect.map((v): ReadonlyArray<JobView> | undefined => v),
-            Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => Effect.succeed(undefined)),
+          const ended = yield* d.engine.wait([job.id], { timeoutMs: timeoutS * 1000 }).pipe(
+            Effect.catchIf(
+              (e) => e.code !== "WAIT_TIMEOUT",
+              (e) => Effect.flatMap(endedView(job.id), (v) => (v === undefined ? Effect.fail(e) : Effect.succeed([v]))),
+            ),
+            Effect.catchIf(
+              (e) => e.code === "WAIT_TIMEOUT",
+              () =>
+                Effect.gen(function* () {
+                  const v = yield* d.engine.cancel(job.id);
+                  if (v.finishedAt === undefined) return yield* ending(job.id);
+                  if (v.state === "cancelled") return yield* Effect.fail(fileTimeout(name, timeoutS));
+                  return [v];
+                }),
+            ),
           );
-          if (ended === undefined) {
-            if (state !== undefined) state.closed = true;
-            if (state?.started !== true) return yield* Effect.fail(fileTimeout(name, timeoutS));
-            ended = yield* ending(job.id);
-          }
           const done = ended[0];
           if (done === undefined) return yield* Effect.fail(finError("INTERNAL", "the file command's job vanished", { job: job.id }));
           if (done.state === "succeeded") return done.result as unknown;
           if (done.error !== undefined) return yield* Effect.fail(asError(done.error, principalClass(principal) === "person"));
           return yield* Effect.fail(finError("JOB_CANCELLED", `${name} was cancelled`, { name, job: job.id }));
         }),
-      (job, exit) =>
-        Exit.isSuccess(exit)
-          ? Effect.void
-          : Effect.suspend(() => {
-              if (state !== undefined) state.closed = true;
-              return Effect.ignore(d.engine.cancel(job.id).pipe(Effect.andThen(ending(job.id))));
-            }),
+      (job, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(d.engine.cancel(job.id).pipe(Effect.andThen(ending(job.id))))),
     );
 
   /** An import of `r.command` as `principal` (module docs). */
@@ -233,11 +208,10 @@ export function makeFileRun(d: FileRunDeps) {
       // Before the hold: nothing between taking it and the release's install may throw.
       const expected: ImportExpected = { author: yield* Effect.try({ try: () => d.authorOf(principal), catch: toFinError }), branch, via };
       const timeoutS = r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S;
-      const state: WriteState = { started: false, closed: false };
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
           const held = d.host.calls.hold(r.projectId, branch, pin);
-          live.set(held.id, { owner: { kind: principal.kind, id: principal.id }, name, projectId: r.projectId, branch, pin, rights, expected, dryRun: r.dryRun === true, ...(seenAt === undefined ? {} : { seenAt }), commit: r.commit, timeoutS, state });
+          live.set(held.id, { owner: { kind: principal.kind, id: principal.id }, name, projectId: r.projectId, branch, pin, rights, expected, dryRun: r.dryRun === true, ...(seenAt === undefined ? {} : { seenAt }), commit: r.commit });
           return held;
         }),
         (held) =>
@@ -245,7 +219,7 @@ export function makeFileRun(d: FileRunDeps) {
             const run: FileRun = { command: r.command.name, direction: "import", args: r.args as FileRun["args"], input, snapshot: { project: r.projectId, branch, rev: pin.rev, held: held.id } };
             const submit = fileSubmit(d.host, { owner: { kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, invoker, ...(sessionRoot === undefined ? {} : { sessionRoot }), plugin: r.plugin, run, location: r.source, project: r.projectId });
             const host = { ...(submit.host as Record<string, unknown> | undefined), import: expected };
-            const answer = yield* runJob(principal, name, timeoutS, { ...submit, host, priority: "interactive" }, state);
+            const answer = yield* runJob(principal, name, timeoutS, { ...submit, host, priority: "interactive" });
             return answer as PluginCommandRunResult;
           }),
         (held) =>
@@ -290,24 +264,16 @@ export function makeFileRun(d: FileRunDeps) {
       // strictly as a command's.
       const sent = (ctx.sent as { tx?: unknown } | null)?.tx;
       if (sent === null || typeof sent !== "object" || Array.isArray(sent)) return yield* Effect.fail(finError("INTERNAL", "an import's answer has no transaction", {}));
-      const { expected, state } = run;
+      const { expected } = run;
       const checked = yield* checkOutcome(run.name, run.pin, { kind: "tx", ...sent }, { txId: ctx.job.id, author: expected.author, branch: run.branch, baseRev: run.pin.rev, via: expected.via });
       if (checked.kind !== "tx") return yield* Effect.fail(finError("INTERNAL", "an import's answer is not a transaction", {}));
-      // Only the part before the store call is bounded: the call is uninterruptible, so a bound
-      // falling due in it ends this effect once the write is done (module docs, step 3).
-      const preWriteS = d.preWriteS ?? FILE_PRE_WRITE_S;
-      const call = commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: expected.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }) });
-      const committed = bounded(call, preWriteS * 1000, () => fileTimeout(run.name, preWriteS));
-      if (d.atWriteBoundary !== undefined) yield* Effect.promise(() => d.atWriteBoundary!(ctx.job.id));
-      // The run stopped letting a write start: none starts now. No `yield` between this check and
-      // the registration, and the write follows it at once (module docs, step 3).
-      if (state.closed) return yield* Effect.fail(fileTimeout(run.name, run.timeoutS));
-      state.started = true;
-      const out = yield* Effect.exit(committed);
-      // A failed call may still have written (module docs): the import's own record answers it.
+      // In this hook, with no timer over it (module docs, step 3).
+      const out = yield* Effect.exit(commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: expected.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }) }));
+      // A failed call may still have written: only the import's own record answers it; a foreign
+      // record, none, or a failed lookup keeps the refusal (module docs).
       if (Exit.isFailure(out)) {
-        const landed = run.dryRun ? undefined : yield* recorded(run.projectId, ctx.job.id, expected, run.pin.rev);
-        return landed ?? (yield* Effect.failCause(out.cause));
+        const own = run.dryRun ? undefined : yield* Effect.map(Effect.exit(recorded(run.projectId, ctx.job.id, expected, run.pin.rev)), (x) => (Exit.isSuccess(x) ? x.value : undefined));
+        return own ?? (yield* Effect.failCause(out.cause));
       }
       // The store answers a txId already committed with that record (a commit's answer, or a
       // plan's `deduped`): only the import's own commit, or its own plan, is its answer.

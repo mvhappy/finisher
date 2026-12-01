@@ -154,9 +154,9 @@ export interface KindSpec<P = unknown, R = unknown> {
   /** At least once; must be idempotent (Decision 40). */
   readonly onSucceeded?: (ctx: SucceededCtx<P, R>) => Effect.Effect<R | void, FinError>;
   /**
-   * The bound of `prepare`, `onSucceeded` and `resourceHealthy`, in seconds (default 60): a
-   * number, or a function of the job's params (6E Task 13: `media.render`'s commit scales with
-   * the file), which every reader resolves on the params (`hookTimeoutOf`).
+   * The bound of `prepare`, `onSucceeded` and `resourceHealthy`, in seconds (default 60;
+   * `Infinity`: none, 8L #938): a number, or a function of the job's params (6E Task 13:
+   * `media.render`'s commit scales with the file), resolved on the params (`hookTimeoutOf`).
    */
   readonly hookTimeoutS?: OrFn<P, number>;
   /** Extra `job.done` fields. */
