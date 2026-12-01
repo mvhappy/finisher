@@ -12,10 +12,12 @@ Tooling on this branch (test-hooks builds only): the worker prints a symbolised 
 SIGSEGV/SIGBUS (`test_family/segv_trace.rs`); `FIN_TEST_WORKER_STDERR_DIR=<dir>` keeps each
 worker's stderr in `<dir>/<test pid>-<n>.log` (`tests/support/mod.rs`).
 
-Next step: owner decision. Untested hypothesis: a cold Metal shader cache (the issue's deaths
-were all in rounds 1-3 of a run). Testing it means moving the per-user Metal cache aside.
+Next step: ~10 cold Metal cache rounds (lane a approved). The cache
+`$(getconf DARWIN_USER_CACHE_DIR)/com.apple.metal` is moved to the sibling
+`com.apple.metal.fin287-saved` during them; if that sibling exists, move it back over any
+run-created `com.apple.metal`. No repro: review + land the tooling without --task.
 
-Blockers/questions: none besides the above.
+Blockers/questions: none.
 
 Last verification: forced SIGSEGV (kill -SEGV) on a release test-hooks worker printed a
 symbolised backtrace; cargo build of the release test binaries succeeded.
