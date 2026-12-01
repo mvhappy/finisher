@@ -25,6 +25,11 @@
     "added": "2026-12-01"
   },
   {
+    "id": "apps/finisherd/test/jobs/restart.test.ts > restart restart_reruns_on_succeeded",
+    "issue": 1045,
+    "added": "2026-12-01"
+  },
+  {
     "id": "apps/finisherd/test/media-pcm.test.ts > a worker that dies a source that crashes every attempt is poisoned once the attempts are spent",
     "issue": 1032,
     "added": "2026-12-01"
