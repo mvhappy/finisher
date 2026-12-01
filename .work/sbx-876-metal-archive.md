@@ -7,11 +7,11 @@ Goal: #876 (7C Task 21) Finisher-owned read-only Metal shader archive for confin
 - Spec 7 §25.3/§25.4 and READY comment updated with evidence.
 
 ## Next step
-- Short codex_o review of the judge-follow-up commit, then land.
+- land submit --lane a --task 876 once `land` is fixed (or --skip-check is approved).
 - land submit --lane a --task 876; land wait; wt-done; post evidence on #189.
 
 ## Blockers/questions
-- none (judge: option (b), 2026-12-01)
+- `land` (modified 2026-12-01 11:57) dies on macOS, line 450 `PH_WRAP[*]: unbound variable`: land-presubmit-check.sh takes the heavy slot itself, PH_WRAP=(), bash 3.2 + set -u. Fix `${PH_WRAP[*]-}`; owner's tool. --skip-check was denied by auto mode.
 
 ## Last verification
 - fin-sandbox 177/177; sandbox:suite worker 21 denied/0 uncontrolled; fin-workers macOS 18/18; finisherd 77 files 1163 passed; shader-cache TS 33 (+1 skip)
