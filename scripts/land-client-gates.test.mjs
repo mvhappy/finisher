@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, watch, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
   acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, runEnv, runGates, verdict,
@@ -144,7 +144,9 @@ test("prepare: fin linked from the check's target, every build in the step's own
 function shellRepo(code) {
   const root = fixtureRoot({
     "scripts/land-check.sh": readFileSync(new URL("./land-check.sh", import.meta.url), "utf8"),
+    "scripts/land-target-root.sh": readFileSync(new URL("./land-target-root.sh", import.meta.url), "utf8"),
     "scripts/land-client-gates.mjs": `import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv.at(-1) + "/../tools.ran", process.argv.slice(2).join(" "));\nif (${code}) console.error("land-check: the queue machine lacks libgtk-3.so.0");\nprocess.exit(${code});\n`,
+    "scripts/land-submodules.sh": "exit 0\n",
     "bin/pnpm": "#!/bin/sh\nexit 0\n",
   });
   chmodSync(join(root, "bin/pnpm"), 0o755);
@@ -203,10 +205,18 @@ test("a step of a parallel group killed by a signal, its row never written, fail
   assert.doesNotMatch(r.stdout, /land-check: passed/);
 });
 
+/** Resolves once `file` exists: an event of its directory, no timer (a file made between the check and the watch is caught by the second check). */
+function appears(file) {
+  return new Promise((resolve) => {
+    const w = watch(dirname(file), () => { if (existsSync(file)) { w.close(); resolve(); } });
+    if (existsSync(file)) { w.close(); resolve(); }
+  });
+}
+
 test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, naming the steps it cut short", { skip: SKIP }, async () => {
   const root = shellRepo(0);
   const started = join(fixtureRoot({}), "started");
-  const file = join(fixtureRoot({ "steps.tsv": `client gates\ttests\ttouch ${started}; sleep 30\t-\nvitest\ttests\ttrue\t-\n` }), "steps.tsv");
+  const file = join(fixtureRoot({ "steps.tsv": `client gates\ttests\tuntil grep -qs '^vitest' "$(dirname "$LAND_FAILED_FILE")"/*.line; do sleep 0.05; done; touch ${started}; sleep 30\t-\nvitest\ttests\ttrue\t-\n` }), "steps.tsv");
   const child = spawn("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: root, detached: true,
     env: { ...baseEnv, PATH: `${join(root, "bin")}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: file, LAND_CHECK_SKIP_SETUP: "1", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_CARGO_TARGET_DIR: fixtureRoot({}) },
@@ -215,16 +225,16 @@ test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, n
   child.stdout.on("data", (d) => (out += d));
   child.stderr.on("data", (d) => (out += d));
   const done = new Promise((resolve) => child.on("close", (code) => resolve(code)));
-  for (let i = 0; i < 200 && !existsSync(started); i++) await new Promise((r) => setTimeout(r, 50));
+  await Promise.race([appears(started), done]); // (a check that ended first fails the assertion below)
+  // the client gates step sees vitest's row written, then signals
   assert.ok(existsSync(started), out);
-  await new Promise((r) => setTimeout(r, 300)); // vitest's row is written by now
   process.kill(-child.pid, "SIGTERM");
   assert.equal(await done, 143, out);
   const summary = out.slice(out.indexOf("land-check summary"));
   assert.match(summary, /client gates +FAILED: killed before it finished/);
   assert.match(summary, /vitest +ok/);
   assert.match(out, /killed by SIGTERM/);
-  assert.match(out, /=== land-check: cut short, the log so far:\n\n=== land-check: client gates: touch /, "the killed group's logs are printed");
+  assert.match(out, /=== land-check: cut short, the log so far:\n\n=== land-check: client gates: until /, "the killed group's logs are printed");
   assert.match(summary, /land-check: FAILED \(exit 143\)/);
   assert.doesNotMatch(out, /land-check: passed/);
 });
