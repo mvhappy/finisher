@@ -246,17 +246,22 @@ describe("the remote import capability rule", () => {
 
   test("remote_platforms_need_capability", () => {
     for (const platform of ["ios", "android", "web", "other"] as const) {
-      expect(canImportRemotely(listed, platform), `${platform} listed`).toBe(true);
-      expect(canImportRemotely(unlisted, platform), `${platform} unlisted`).toBe(false);
-      expect(canImportRemotely([], platform), `${platform} none`).toBe(false);
+      for (const loopback of [true, false]) {
+        expect(canImportRemotely(listed, platform, loopback), `${platform} listed`).toBe(true);
+        expect(canImportRemotely(unlisted, platform, loopback), `${platform} unlisted`).toBe(false);
+        expect(canImportRemotely([], platform, loopback), `${platform} none`).toBe(false);
+      }
     }
   });
 
   test("desktop_loopback_imports_by_path", () => {
     for (const platform of ["macos", "windows", "linux"] as const) {
-      expect(canImportRemotely(unlisted, platform), `${platform} unlisted`).toBe(true);
-      expect(canImportRemotely([], platform), `${platform} none`).toBe(true);
-      expect(canImportRemotely(listed, platform), `${platform} listed`).toBe(true);
+      expect(canImportRemotely(unlisted, platform, true), `${platform} unlisted`).toBe(true);
+      expect(canImportRemotely([], platform, true), `${platform} none`).toBe(true);
+      expect(canImportRemotely(listed, platform, true), `${platform} listed`).toBe(true);
+      // A desktop shell on another machine is remote: it needs the capability like any client.
+      expect(canImportRemotely(unlisted, platform, false), `${platform} remote unlisted`).toBe(false);
+      expect(canImportRemotely(listed, platform, false), `${platform} remote listed`).toBe(true);
     }
   });
 

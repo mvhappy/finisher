@@ -268,20 +268,17 @@ export const INGEST_CAPABILITY = "ingest.begin";
 /**
  * Whether a client may offer import, add-media and "import from camera roll to server": the rule
  * sub-project 9's web client and sub-project 12's phone client call before showing any such
- * command. A desktop shell (`macos | windows | linux`) runs on the server's own machine and
- * imports by path as today; `ios | android | web | other` have no path the server can read, so
- * they import only when `capabilities` lists {@link INGEST_CAPABILITY}.
+ * command. A desktop shell (`macos | windows | linux`) connected over loopback runs on the server's
+ * own machine and imports by path as today. Every other client (`ios | android | web | other`, or
+ * a desktop shell connected to a server on another machine) has no path the server can read, so it
+ * imports only when `capabilities` lists {@link INGEST_CAPABILITY}.
  */
-export function canImportRemotely(capabilities: ReadonlyArray<string>, platform: (typeof PLATFORMS)[number]): boolean {
-  switch (platform) {
-    case "macos":
-    case "windows":
-    case "linux":
-      return true;
-    case "ios":
-    case "android":
-    case "web":
-    case "other":
-      return capabilities.includes(INGEST_CAPABILITY);
-  }
+export function canImportRemotely(
+  capabilities: ReadonlyArray<string>,
+  platform: (typeof PLATFORMS)[number],
+  loopback: boolean,
+): boolean {
+  const desktop = platform === "macos" || platform === "windows" || platform === "linux";
+  if (desktop && loopback) return true;
+  return capabilities.includes(INGEST_CAPABILITY);
 }
