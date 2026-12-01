@@ -25,7 +25,7 @@ import { Effect, Semaphore } from "effect";
 import { ulid } from "../control/ulid.ts";
 import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
 import { agentsBase, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
-import { pendingUpdates } from "./pending-updates.ts";
+import { bundledNotices, pendingUpdates } from "./pending-updates.ts";
 import { refreshUpdates } from "./refresh-updates.ts";
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
@@ -114,6 +114,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const { native, tables, clock } = deps;
   const names = commandNamesOf(tables.store);
   const pending = pendingUpdates(tables);
+  const notices = bundledNotices(tables);
   const lock = Semaphore.makeUnsafe(1);
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
@@ -380,7 +381,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
       // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
       // Its per-project crash loops go with it (8J Task 1); an update keeps them.
-      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id), pending.clear(id))), catch: toFinError });
+      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id), pending.clear(id), notices.clear(id))), catch: toFinError });
       return row;
     });
 

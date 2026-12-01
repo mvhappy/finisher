@@ -69,6 +69,8 @@ export interface PluginsShape {
   readonly content: Content;
   /** The bundled plugins' integrity, as the last start found it (Task 10). */
   readonly bundled: () => BundledStatus;
+  /** A person's listing showed these bundled plugins' notices (#877): seen, so not shown again. */
+  readonly bundledSeen: (ids: ReadonlyArray<string>) => void;
   /** Installs, updates and checks the plugins that come with the app (Task 10); runs at start. */
   readonly syncBundled: () => Effect.Effect<BundledStatus, FinError>;
   /**
@@ -237,6 +239,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     problems: () => [...problems, ...content.problems()],
     content,
     bundled: bundled.status,
+    bundledSeen: bundled.seen,
     syncBundled: () => bundled.sync(),
     reconcileStore: (options) =>
       Effect.flatMap(reconcileStore(native, tables, clock, options), (r) => {

@@ -189,15 +189,20 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
         ),
       );
     },
-    "plugin.list": () =>
-      guard(
+    "plugin.list": (_req?: unknown, options?: Options) => {
+      // Outside the chain (no options): no person present, so nothing is marked seen.
+      const by = askerOf(options ?? {});
+      return guard(
         "plugin.list",
         // `executables` (8C Decision 18) is in-process until the contract carries it.
         Effect.map(plugins.installed(), (list) => {
           const { executables: _executables, ...bundled } = plugins.bundled();
+          // A bundled notice is seen once a person's listing has shown it (#877); an agent's does not count.
+          if (by.present) plugins.bundledSeen(bundled.plugins.filter((p) => p.asksMore !== undefined).map((p) => p.id));
           return { plugins: list, bundled, ...(plugins.problems().length === 0 ? {} : { problems: plugins.problems() }) };
         }),
-      ),
+      );
+    },
     "plugin.search": (q: PluginSearchRequest) => guard("plugin.search", plugins.search(q)),
     "plugin.info": ({ id }: { readonly id: string }): Effect.Effect<PluginInfoResult, FinError> => guard("plugin.info", plugins.info(id)),
     "plugin.content.get": (req: PluginContentGetRequest, _options: Options): Effect.Effect<PluginContentResult, FinError> => guard("plugin.content.get", plugins.content.get(req)),

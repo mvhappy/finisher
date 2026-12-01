@@ -10,8 +10,8 @@
 // alone: it is shown only while the installed row is the one it was found against (its version and
 // grants), the registry still has the root it was found under, and the index still lists the
 // version, not yanked, with the same target. An install or a removal of the plugin deletes it.
-import type { PendingFound, PendingUpdate } from "@finisher/contracts";
-import type { InstallPlan, PluginInfo, VersionInfo } from "@finisher/core-types";
+import type { BundledAsksMore, PendingFound, PendingUpdate } from "@finisher/contracts";
+import type { InstallPlan, PermissionDiff, PluginInfo, VersionInfo } from "@finisher/core-types";
 import { baseOf } from "./plans.ts";
 import type { PluginTables } from "./tables.ts";
 
@@ -25,16 +25,20 @@ interface Stored extends PendingFound {
   readonly targetSha256?: string;
 }
 
-/** Whether `plan` asks for more than the installed version had: an added or widened permission, or more risk. */
-export const asksMore = (plan: InstallPlan): boolean => plan.diff.added.length > 0 || plan.diff.widened.length > 0 || plan.diff.riskUp;
+/** Whether `d` asks for more than the installed version had: an added or widened permission, or more risk. */
+export const diffAsksMore = (d: PermissionDiff): boolean => d.added.length > 0 || d.widened.length > 0 || d.riskUp;
+/** Whether `plan` asks for more than the installed version had (`diffAsksMore` of its diff). */
+export const asksMore = (plan: InstallPlan): boolean => diffAsksMore(plan.diff);
 
-/** The part of a plan's diff a person is shown: what it adds and widens, and whether the risk rises. */
-export const asksMoreOf = (plan: InstallPlan): Pick<PendingUpdate, "added" | "widened" | "riskUp"> => ({
-  added: plan.diff.added as unknown as PendingUpdate["added"],
-  // `granted`/`asked`, not the plan's `from`/`to`: those keys are strings in every other output.
-  widened: plan.diff.widened.map((w) => ({ granted: w.from, asked: w.to }) as unknown as PendingUpdate["widened"][number]),
-  riskUp: plan.diff.riskUp,
+/** The part of a diff a person is shown: what it adds and widens, and whether the risk rises. */
+export const asksMoreOfDiff = (d: PermissionDiff): Pick<PendingUpdate, "added" | "widened" | "riskUp"> => ({
+  added: d.added,
+  // `granted`/`asked`, not fin-plugin-api's `from`/`to`: those keys are strings in every other output.
+  widened: d.widened.map((w) => ({ granted: w.from, asked: w.to })),
+  riskUp: d.riskUp,
 });
+/** `asksMoreOfDiff` of a plan's diff. */
+export const asksMoreOf = (plan: InstallPlan) => asksMoreOfDiff(plan.diff);
 
 /** The versions registry `registryId` lists of a plugin (`native.info`'s answer), yanked ones included. */
 export const versionsIn = (infos: ReadonlyArray<PluginInfo>, registryId: string): ReadonlyArray<VersionInfo> => infos.find((i) => i.registryId === registryId)?.versions ?? [];
@@ -96,3 +100,49 @@ export type PendingUpdates = ReturnType<typeof pendingUpdates>;
 
 /** The wire's `pendingUpdate` of a row: the record without the plugin and the version it replaces. */
 export const pendingOfRow = ({ id: _id, from: _from, ...rest }: PendingFound): PendingUpdate => rest;
+
+const NOTICE = "plugins.bundledNotice.";
+
+/** A bundled notice as stored: the wire's and the version it is of. */
+interface StoredNotice extends BundledAsksMore {
+  readonly version: string;
+}
+
+/**
+ * The notices of bundled replacements that ask for more (owner decision 2026-11-30, option (a),
+ * Gitea #877): the app update installed the version, and the person is told what it asks for
+ * until they have seen it. A `meta` row each (`plugins.bundledNotice.<id>`, JSON; no migration),
+ * so a restart before anyone looked keeps it. Shown while the installed row is still the version
+ * it is of; seen, and gone, once a person's `plugin.list` has shown it (an agent's listing does
+ * not count). A removal of the plugin deletes it.
+ */
+export function bundledNotices(tables: PluginTables) {
+  const db = tables.store.db;
+  const get = (id: string): StoredNotice | undefined => {
+    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(NOTICE + id) as { value: string } | undefined;
+    if (row === undefined) return undefined;
+    try {
+      return JSON.parse(row.value) as StoredNotice;
+    } catch {
+      return undefined;
+    }
+  };
+  const clear = (id: string): void => {
+    db.prepare("DELETE FROM meta WHERE key = ?").run(NOTICE + id);
+  };
+  return {
+    record(id: string, version: string, notice: BundledAsksMore): void {
+      const stored: StoredNotice = { version, ...notice };
+      db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(NOTICE + id, JSON.stringify(stored));
+    },
+    clear,
+    /** `id`'s notice while the installed version is the one it is of. */
+    current(id: string): BundledAsksMore | undefined {
+      const s = get(id);
+      if (s === undefined || tables.installedOne(id)?.version !== s.version) return undefined;
+      return { from: s.from, added: s.added, widened: s.widened, riskUp: s.riskUp };
+    },
+  };
+}
+
+export type BundledNotices = ReturnType<typeof bundledNotices>;

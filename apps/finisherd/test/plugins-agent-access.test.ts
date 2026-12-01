@@ -69,6 +69,8 @@ function codeTree(root: string, name: string, version: string, permissions: obje
 }
 const standIn = (s: { native: { setBundledForTest(j: string | null): void } }, list: object[]) => s.native.setBundledForTest(JSON.stringify(list));
 const PROBE = "@finisher/probe-net";
+/** The bundled notice of `PROBE` in `plugin.list` as `who` lists it. */
+const notice = async (s: { h: Setup["h"] }, who: typeof CONSOLE) => (await run(s.h["plugin.list"]({}, as(who)))).bundled?.plugins.find((p) => p.id === PROBE)?.asksMore;
 
 describe("the install plan's tick", () => {
   test("install_records_tick", async () => {
@@ -267,30 +269,55 @@ describe("bundled and developer plugins", () => {
 
   test("bundled_widening_installs_with_one_time_notice", async () => {
     // Owner decision 2026-11-30, option (a) (Gitea #877): the app update counts as the
-    // person's acceptance, so it installs; the person gets a notice with the permission diff once,
-    // and agents ask again (8J Decision 4).
+    // person's acceptance, so it installs; the person gets a notice with the permission diff
+    // until they have seen it, and agents ask again (8J Decision 4).
     const root = bundledRoot();
     const s = f.service({ bundledRoot: root });
     standIn(s, [codeTree(root, "probe-net", "1.0.0", [NET])]);
     await run(s.plugins.syncBundled());
     expect(column(PROBE)).toBe(1);
-    expect(s.plugins.bundled().plugins.find((p) => p.id === PROBE)).not.toHaveProperty("asksMore");
+    expect(await notice(s, AGENT)).toBeUndefined();
     const wider = net(...NET.origins, ORIGIN_B);
     standIn(s, [codeTree(root, "probe-net", "1.1.0", [wider, secrets(["api-key"])])]);
     await run(s.plugins.syncBundled());
     expect([s.tables.installedOne(PROBE)?.version, column(PROBE)]).toEqual(["1.1.0", 0]);
     const asksMore = { from: "1.0.0", added: [secrets(["api-key"])], widened: [{ granted: NET, asked: wider }], riskUp: expect.any(Boolean) };
-    const listed = (await run(s.h["plugin.list"]())).bundled?.plugins.find((p) => p.id === PROBE);
-    expect(listed).toEqual({ id: PROBE, version: "1.1.0", ok: true, asksMore });
     // The audit log keeps its count; never the origins, which are links (5A Decision 4).
     expect(s.rows().filter((r) => r.kind === "plugin.grant").at(-1)?.details).toEqual({ pluginId: PROBE, version: "1.1.0", permissionsAdded: 2, auto: true });
-    // Once: the next start finds it installed and says nothing more.
-    await run(s.plugins.syncBundled());
-    expect(s.plugins.bundled().plugins.find((p) => p.id === PROBE)).not.toHaveProperty("asksMore");
+    // It outlives the run that made it: a restart before anyone looked keeps it.
+    const again = f.service({ bundledRoot: root });
+    standIn(again, [codeTree(root, "probe-net", "1.1.0", [wider, secrets(["api-key"])])]);
+    await run(again.plugins.syncBundled());
+    // An agent's listing shows it and leaves it; a person's shows it once.
+    expect(await notice(again, AGENT)).toEqual(asksMore);
+    expect(await notice(again, AGENT)).toEqual(asksMore);
+    expect(await notice(again, CONSOLE)).toEqual(asksMore);
+    expect(await notice(again, CONSOLE)).toBeUndefined();
+    expect(await notice(again, AGENT)).toBeUndefined();
     // An app update that asks for nothing more carries no notice either.
-    standIn(s, [codeTree(root, "probe-net", "1.2.0", [wider])]);
+    standIn(again, [codeTree(root, "probe-net", "1.2.0", [wider])]);
+    await run(again.plugins.syncBundled());
+    expect(await notice(again, CONSOLE)).toBeUndefined();
+  });
+
+  test("bundled_rebuild_that_widens_gets_the_notice", async () => {
+    // A rebuilt app with the same version and other bytes is replaced as an install: a widening
+    // there resets the tick, so it carries the notice as a version update does (review, codex).
+    const root = bundledRoot();
+    const s = f.service({ bundledRoot: root });
+    standIn(s, [codeTree(root, "probe-net", "1.0.0", [NET])]);
     await run(s.plugins.syncBundled());
-    expect(s.plugins.bundled().plugins.find((p) => p.id === PROBE)).toEqual({ id: PROBE, version: "1.2.0", ok: true });
+    const wider = net(...NET.origins, ORIGIN_B);
+    standIn(s, [codeTree(root, "probe-net", "1.0.0", [wider])]);
+    await run(s.plugins.syncBundled());
+    expect([s.tables.installedOne(PROBE)?.version, column(PROBE)]).toEqual(["1.0.0", 0]);
+    expect(await notice(s, CONSOLE)).toEqual({ from: "1.0.0", added: [], widened: [{ granted: NET, asked: wider }], riskUp: expect.any(Boolean) });
+    // A rebuild that asks for nothing more: no notice, the tick kept.
+    await run(s.h["plugin.agents.set"]({ id: PROBE, unasked: true }, as(CONSOLE)));
+    writeFileSync(join(root, "probe-net", "dist", "plugin.mjs"), "export const rebuilt = true;\n");
+    standIn(s, [{ id: PROBE, version: "1.0.0", treeHash: hooks.treeHash(join(root, "probe-net")) }]);
+    await run(s.plugins.syncBundled());
+    expect([await notice(s, CONSOLE), column(PROBE)]).toEqual([undefined, 1]);
   });
 
   test("dev_net_plugin_asked", async () => {

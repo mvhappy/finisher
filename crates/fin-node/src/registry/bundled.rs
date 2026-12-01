@@ -12,6 +12,7 @@ use napi_derive::napi;
 use super::{Registry, on_worker};
 use crate::bundled::{self, Entry};
 use crate::encode;
+use fin_plugin_api::permission::{Permission, diff};
 
 #[napi]
 impl Registry {
@@ -28,6 +29,22 @@ impl Registry {
     #[napi(catch_unwind)]
     pub fn bundled_executables(&self) -> String {
         bundled::executables().into()
+    }
+
+    /// What `new_json` asks for beyond `old_json` (each a JSON list of permissions):
+    /// fin-plugin-api's `PermissionDiff` JSON. A bundled rebuild of the installed version is
+    /// planned as an install, whose plan diffs against nothing; the host diffs it against the
+    /// installed grants here for the person's notice (owner decision 2026-11-30, Gitea #877).
+    #[napi(catch_unwind)]
+    pub fn permission_diff(&self, old_json: String, new_json: String) -> Result<String> {
+        let parse = |what: &str, json: &str| {
+            serde_json::from_str::<Vec<Permission>>(json).map_err(|e| super::bad_request(what, e))
+        };
+        let (old, new) = (
+            parse("the installed permissions", &old_json)?,
+            parse("the new permissions", &new_json)?,
+        );
+        encode(&diff(&old, &new))
     }
 
     /// Re-hashes each bundled plugin's tree under `root` and compares it with the compiled-in
