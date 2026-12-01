@@ -130,26 +130,33 @@ async function cold(job, v) {
 
 /**
  * A `plugin.file` job (8L Task 4), driven by `params.args.probe`: writes `observed-<job>.json`
- * into the key's temp with what `in/` holds, the staged input's length and SHA-256, and each
- * of `calls` (`{rev}` of an answer, or `{error: {code, details}}`); then `crash` exits 3, else
- * answers `answer` (a `FileResult`), by default an empty answer of the run's direction.
+ * into the key's temp with what `in/` holds, the staged input's length and SHA-256, its
+ * context's `limits`, and each of `calls` (`{rev}` of an answer, or `{error: {code, details}}`;
+ * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `sleepMs`
+ * waits, `crash` exits 3, else it answers `answer` (a `FileResult`), by default an empty answer
+ * of the run's direction.
  */
 async function file(job, v) {
   const fs = await import("node:fs");
   const { join } = await import("node:path");
   const { createHash } = await import("node:crypto");
   const dir = process.env.FIN_PLUGIN_ROOT_IN;
-  const seen = { pid: process.pid, entries: fs.readdirSync(dir).sort(), input: null, calls: [] };
+  const seen = { pid: process.pid, entries: fs.readdirSync(dir).sort(), input: null, limits: job.extra?.limits ?? null, calls: [] };
   const name = job.params.input?.name;
   if (name !== undefined) {
     const bytes = fs.readFileSync(join(dir, name));
     seen.input = { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
   }
   for (const c of v.calls ?? []) {
+    if (c.waitFor !== undefined) {
+      await held(60_000, c.waitFor);
+      continue;
+    }
     const r = await call(c.method, c.params ?? {});
     seen.calls.push(r.error === undefined ? { rev: r.value?.rev ?? null } : { error: { code: r.error.code, details: r.error.details } });
   }
   fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
+  if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
   if (v.crash) process.exit(3);
   if (v.answer !== undefined) return v.answer;
   const d = job.params.direction;

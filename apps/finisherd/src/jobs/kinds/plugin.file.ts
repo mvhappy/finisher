@@ -5,8 +5,8 @@
 // - Params `FileRun`, validated by fin-node (`jobhost/plugin_params.rs`) at every submit, its
 //   fields by direction. A batch of one, `maxAttempts: 1` (an import commits, a publish sends:
 //   never retried, a crash fails it `PLUGIN_CRASHED`), pool `cpu`, the plugin family's memory.
-//   Its timeout is the longest a command may declare (3,600 s): each run waits its own
-//   command's `timeoutS`, as `plugin.command.run` does (Task 7).
+//   Its time limit is the command's own `timeoutS` (default 600 s), given to the process and
+//   enforced on the job (`ColdKindSpec.timeoutOf`), under the kind's ceiling of 3,600 s.
 // - `fileSubmit` builds the submit: the job's rights are the invoker's ∩ the plugin's grants,
 //   except that an import's or an export's hold no `net` origin and no secret name, whatever the
 //   plugin holds (egress is publish's alone), so its `net.fetch` is `EGRESS_DENIED {origin}` and
@@ -26,6 +26,8 @@
 //   import's commit (Task 5), an export's placement (Task 6), a publish's receipt (Task 10).
 //   A direction with no handler yet is `PLUGIN_RUNTIME_UNAVAILABLE {kind: plugin.file, reason:
 //   <direction>NotServed}`: the answer is checked, nothing is committed, placed or reported.
+//   A restart's re-run of this hook (`rerun`, after a crash between a commit and the job's end)
+//   reaches the handler marked so; it must be idempotent by job id (`FileOutputCtx.rerun`).
 import { join } from "node:path";
 import type { FinError, JobOwner, JobView } from "@finisher/contracts";
 import type { FileCommandContribution, FileDirection, FileResult, FileRun, JobRights, Permission } from "@finisher/core-types";
@@ -46,6 +48,8 @@ export const FILE_KIND = "plugin.file";
 export const FILE_KIND_VERSION = 1;
 /** The longest `timeoutS` a file command may declare (Decision 2). */
 export const FILE_TIMEOUT_S = 3600;
+/** A file command's `timeoutS` when its manifest names none (Decision 2). */
+export const FILE_DEFAULT_TIMEOUT_S = 600;
 
 /** What a direction's handler gets: the job, its checked answer, its `out/` and its command. */
 export interface FileOutputCtx {
@@ -53,6 +57,14 @@ export interface FileOutputCtx {
   readonly result: FileResult;
   readonly outDir: string;
   readonly command: FileCommandContribution;
+  /**
+   * A restart runs the handler again for a job whose last run stopped in it (`restart.ts`):
+   * what it commits, places or sends may already be done, and the snapshot hold is gone. A
+   * handler must then be idempotent by job id (Task 5: an import's commit keyed by the job's id,
+   * a no-op answering the earlier commit when it is there; Task 6: a placement already made is
+   * answered, never made twice), or refuse.
+   */
+  readonly rerun: boolean;
 }
 
 export type FileDirectionHandler = (ctx: FileOutputCtx) => Effect.Effect<unknown, FinError>;
@@ -112,7 +124,7 @@ function prepareFile(d: FileKindDeps, jobsRoot: string, job: JobView & { params:
 }
 
 /** The checked answer handed to its direction's handler (module docs). */
-function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string) {
+function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string, rerun: boolean) {
   return Effect.gen(function* () {
     const command = commandOf(d, job, job.params.command);
     if (command === undefined) return yield* Effect.fail(finError("PLUGIN_NOT_FOUND", `${job.via?.plugin ?? "the plugin"} has no file command ${job.params.command}`, { plugin: job.via?.plugin ?? "", name: job.params.command }));
@@ -121,7 +133,7 @@ function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: u
     if (handler === undefined) {
       return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", `this server does not ${checked.direction} through file commands yet`, { kind: FILE_KIND, reason: `${checked.direction}NotServed` }));
     }
-    return yield* handler({ job, result: checked, outDir, command });
+    return yield* handler({ job, result: checked, outDir, command, rerun });
   });
 }
 
@@ -132,6 +144,8 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     kind: FILE_KIND,
     version: FILE_KIND_VERSION,
     timeoutS: FILE_TIMEOUT_S,
+    // Decision 3: the command's own limit is the job's (its process is told it and stopped at it).
+    timeoutOf: (p, job) => commandOf(d, job, p.command)?.timeoutS ?? FILE_DEFAULT_TIMEOUT_S,
     maxAttempts: 1,
     defaultPriority: "normal",
     resources: ["cpu"],
@@ -139,14 +153,14 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     jobsRoot,
     contextOf: (job, o) => d.host.contextOf(job, o),
     prepareCold: (job, ctx) => prepareFile(d, jobsRoot, job, ctx.host),
-    onOutput: ({ job, result, outDir }) => outputOf(d, job, result, outDir),
+    onOutput: ({ job, result, outDir, rerun }) => outputOf(d, job, result, outDir, rerun),
   });
 }
 
 export interface FileSubmit {
   /** The job's owner: the run's invoker. */
   readonly owner: JobOwner;
-  /** The invoker's reach (`systemInvoker(owner.id)` when absent). */
+  /** The invoker's reach: required for any owner but `system` (whose default is `systemInvoker(owner.id)`). */
   readonly invoker?: Invoker;
   /** An agent session's branch reach (`sessionReach`). */
   readonly sessionRoot?: SessionReach;
@@ -160,6 +174,8 @@ export interface FileSubmit {
 
 /** The submit of a file command's run (module docs). */
 export function fileSubmit(host: Pick<PluginHost, "rightsOf">, s: FileSubmit): SubmitSpec {
+  // Rights are their owner's (`submit.ts`): only the host's own work may default to `system`'s.
+  if (s.invoker === undefined && s.owner.kind !== "system") throw finError("INVALID_REQUEST", "a file command's run names its invoker", { field: "invoker", kind: FILE_KIND });
   const invoker = s.invoker ?? systemInvoker(s.owner.id);
   return {
     kind: FILE_KIND,

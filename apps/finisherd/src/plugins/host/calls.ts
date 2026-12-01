@@ -207,13 +207,14 @@ export function makeHostCalls(h: HostCallsDeps) {
       const handle = heldOfJob(job);
       const h = handle === undefined ? undefined : held.get(handle.id);
       const seeded = h !== undefined && h.project === project && h.branch === branch && h.pin.rev === revOfParams(job) ? h : undefined;
+      // A file job reads its hold or nothing, on every page: a released hold is never served,
+      // neither from the live branch nor from this job's earlier pages (8L Task 4).
+      if (handle?.strict === true && seeded === undefined) {
+        return Effect.fail(finError("INVALID_REQUEST", "the snapshot this job was submitted with is no longer held", { method: "project.snapshot", reason: "snapshotReleased" }));
+      }
       if (p === undefined && seeded !== undefined) {
         p = Promise.resolve(seeded.pin);
         pins.set(job.id, p);
-      }
-      // A file job reads its hold or nothing: a released hold is never the live branch (8L Task 4).
-      if (p === undefined && handle?.strict === true) {
-        return Effect.fail(finError("INVALID_REQUEST", "the snapshot this job was submitted with is no longer held", { method: "project.snapshot", reason: "snapshotReleased" }));
       }
       if (p === undefined) {
         p = Effect.runPromise(Effect.map(storeRead(() => deps.snapshot(project, branch)), (s) => pinOf(s, textRoots(project))));

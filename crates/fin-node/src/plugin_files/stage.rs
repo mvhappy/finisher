@@ -167,21 +167,69 @@ fn resolved(dir: &Path) -> Result<PathBuf, CoreError> {
     }
 }
 
-/// Removes `in/<name>` when an earlier attempt left it (the host's own `in/`, which the plugin
-/// cannot write; a link there is removed, never followed).
+/// Removes `in/<name>` when an earlier attempt left it: `fin_shm::create_output` walks `dir`
+/// with no link at any segment (a linked `in/` is refused, its target untouched) and unlinks an
+/// earlier entry of `name` without following it; the empty file it made goes again, so the
+/// copy below makes it new. `name` is a plain file name (the caller checked it).
 fn clear(dir: &Path, name: &str) -> Result<(), CoreError> {
-    match std::fs::remove_file(dir.join(name)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(CoreError::new(
-            "IO_ERROR",
-            format!("in/{name} could not be replaced: {e}"),
-        )
-        .with_details(json!({ "path": format!("in/{name}") }))),
-        _ => Ok(()),
+    let path = dir.join(name);
+    drop(fin_shm::create_output(&path)?);
+    remove(&path, name)
+}
+
+/// Removes the job's own `in/<name>` at `path`, whose segments were just walked without a link.
+fn remove(path: &Path, name: &str) -> Result<(), CoreError> {
+    std::fs::remove_file(path).map_err(|e| {
+        CoreError::new("IO_ERROR", format!("in/{name} could not be removed: {e}"))
+            .with_details(json!({ "path": format!("in/{name}") }))
+    })
+}
+
+/// A test's hook run once right after the source at its path is opened (a source that grows
+/// between the open and the copy); never armed outside tests.
+#[cfg(test)]
+type AfterOpen = (PathBuf, Box<dyn FnOnce() + Send>);
+
+#[cfg(test)]
+static AFTER_OPEN: std::sync::Mutex<Option<AfterOpen>> = std::sync::Mutex::new(None);
+
+/// Test hook: the next [`stage_input`] of `source` runs `f` once the source is open.
+#[cfg(test)]
+#[allow(dead_code)] // armed by `tests/file_stage.rs`, which includes this module; the lib's own tests do not
+pub fn after_open_for_test(source: &Path, f: impl FnOnce() + Send + 'static) {
+    *AFTER_OPEN.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some((source.to_path_buf(), Box::new(f)));
+}
+
+#[cfg_attr(not(test), allow(unused_variables))]
+fn after_open(source: &Path) {
+    #[cfg(test)]
+    {
+        let mut armed = AFTER_OPEN.lock().unwrap_or_else(|p| p.into_inner());
+        if armed.as_ref().is_some_and(|(p, _)| p == source)
+            && let Some((_, f)) = armed.take()
+        {
+            drop(armed);
+            f();
+        }
     }
 }
 
+/// Whether `file` (read to `want` bytes) has no byte past them, by a read and by its size now.
+fn at_end(file: &mut std::fs::File, want: u64) -> bool {
+    let mut one = [0u8; 1];
+    let more = loop {
+        match file.read(&mut one) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            other => break other,
+        }
+    };
+    matches!(more, Ok(0)) && file.metadata().is_ok_and(|m| m.len() == want)
+}
+
 /// Copies the source at `path` (beneath the canonical `root`) into `in_dir` as `input.name`,
-/// exactly the run's `input` (module docs).
+/// exactly the run's `input` (module docs). A name that is not a plain file name is
+/// `JOB_PARAMS_INVALID {field: input.name}` before anything is touched.
 pub fn stage_input(
     root: &Path,
     path: &Path,
@@ -189,10 +237,18 @@ pub fn stage_input(
     input: &FileInput,
     accepts: &[String],
 ) -> Result<(), CoreError> {
+    if !file_name_ok(&input.name) {
+        return Err(CoreError::new(
+            "JOB_PARAMS_INVALID",
+            "params.input.name: is not a plain file name",
+        )
+        .with_details(json!({ "field": "input.name" })));
+    }
     if accepted(path, accepts)? != input.media_type {
         return Err(type_refused(accepts));
     }
     let (file, size) = fin_probe::read::open_beneath(root, path)?;
+    after_open(path);
     if size > MAX_FILE_INPUT_BYTES {
         return Err(too_large());
     }
@@ -210,8 +266,12 @@ pub fn stage_input(
             e
         }
     })?;
-    if hashing.hex() != input.blake3 {
-        let _ = std::fs::remove_file(dir.join(&input.name));
+    // The declared bytes are the run's, and the source ends there: one that grew after the open
+    // (an append keeps the prefix and its hash) is not the file the run measured.
+    let hash = hashing.hex();
+    let mut file = hashing.inner;
+    if hash != input.blake3 || !at_end(&mut file, input.bytes) {
+        remove(&dir.join(&input.name), &input.name)?;
         return Err(changed(&input.name));
     }
     Ok(())

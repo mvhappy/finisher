@@ -129,6 +129,7 @@
 
 **Depends on:** Task 4.
 **Files:** `apps/finisherd/src/plugins/host/commit-tx.ts` (extracted from `command-run.ts`, behaviour unchanged), `command-run.ts`, `apps/finisherd/src/plugins/files/run.ts` (import half), tests `apps/finisherd/test/plugin-file-import.test.ts`; `plugins-command-run*.test.ts` unchanged and green.
+**From Task 4 (#937):** the import handler plugs into `fileKind({directions: {import}})` and gets `FileOutputCtx {job, result, outDir, command, rerun}`. `rerun: true` is a restart's re-run of `onSucceeded` after a crash between the commit and the job's end: the snapshot hold is gone and the transaction may already be committed, so the commit is keyed by the job's id (a re-run finds its earlier commit and answers it, a no-op) and never re-applied.
 **Failing tests first:** `import_tx_checked_against_held_snapshot` (`PLUGIN_TX_INVALID`), `import_commits_as_invoker_through_chain`, `import_rebased_after_concurrent_commit`, `empty_import_is_noop`, `dry_run_plans_only`, `import_without_project_write_grant_refused`.
 - [ ] Tests → FAIL; extract the commit, then implement Decision 5; → PASS. **Commit** `feat(plugins): file import commits through the command path`.
 
@@ -136,6 +137,7 @@
 
 **Depends on:** Task 5 (serial: it adds the export half of `plugins/files/run.ts`, which Task 5 creates).
 **Files:** `apps/finisherd/src/plugins/files/export.ts`, `plugins/files/run.ts` (export half), `crates/fin-node/src/plugin_files/out.rs` (+ napi), tests `apps/finisherd/test/plugin-file-export.test.ts`, `crates/fin-node/tests/file_out.rs`.
+**From Task 4 (#937):** the export handler plugs into `fileKind({directions: {export}})`; on `rerun: true` (a restart's re-run of `onSucceeded`) a file already placed for this job is answered as placed, never placed again under a `-<n>` name.
 **Failing tests first:** `export_reads_held_snapshot`, `outputs_checked_after_exit` (`FILE_OUTPUT_INVALID {reason: link|notRegular|linked|size|extension|undeclared}`), `placed_no_replace_with_suffix`, `out_dir_inside_finisher_or_assets_refused`, `agent_out_outside_workspace_refused`, `answer_lists_project_relative_paths`.
 - [ ] Tests → FAIL; implement Decision 6 over `destination.ts`' rules; → PASS. **Commit** `feat(plugins): file export placement`.
 

@@ -11,18 +11,19 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type JobOwner, type JobView, SCOPES } from "@finisher/contracts";
+import { type JobOwner, type JobView, type Principal, SCOPES } from "@finisher/contracts";
 import type { FileInput, FileRun, Permission } from "@finisher/core-types";
 import { blake3Hex, Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
+import type { ChainProjects } from "../src/chain/resolve.ts";
 import { makeKindRegistry, type KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, FILE_TIMEOUT_S, type FileKindDeps, fileKind, fileSubmit } from "../src/jobs/kinds/plugin.file.ts";
 import { type FileSource, measureFileInput, resolveFileSource } from "../src/plugins/files/input.ts";
 import { pinOf } from "../src/plugins/host/calls.ts";
 import { registerPluginFamily } from "../src/plugins/host/family.ts";
 import { LOCAL } from "../src/principal.ts";
-import { type ColdRig, closeColdRigs, coldRig, GRANTS, ID, PERSON, probeDir, VERSION } from "./support/plugin-cold-rig.ts";
+import { type ColdRig, closeColdRigs, coldRig, GRANTS, ID, PERSON, probeDir, SYSTEM, VERSION } from "./support/plugin-cold-rig.ts";
 
 const scratch: string[] = [];
 afterEach(async () => {
@@ -37,6 +38,10 @@ const ARGS = { type: "object", additionalProperties: true, properties: {} };
 const IMPORT = { name: "srt", title: "Import SRT", direction: "import", accepts: ["application/x-subrip"], args: ARGS };
 const EXPORT = { name: "vtt", title: "Export VTT", direction: "export", produces: ["text/vtt"], args: ARGS };
 const PUBLISH = { name: "send", title: "Send", direction: "publish", accepts: ["application/x-subrip"], args: ARGS };
+/** An export whose own time limit is 1 s. */
+const QUICK = { name: "quick", title: "Quick", direction: "export", produces: ["text/vtt"], args: ARGS, timeoutS: 1 };
+const AGENT = { kind: "agent", id: "s1", scopes: [...SCOPES], projects: ["01project0000000000000000a"], branches: "*", human: false } as unknown as Principal;
+const DEVICE = { kind: "device", id: "d1", scopes: [...SCOPES], projects: "*", branches: "*", human: false } as unknown as Principal;
 const NET: Permission = { perm: "net", origins: ["https://example.org"] };
 const SECRETS: Permission = { perm: "secrets", names: ["token"], mode: "brokered" };
 const sha256 = (b: string | Buffer) => createHash("sha256").update(b).digest("hex");
@@ -66,6 +71,8 @@ interface FileRig {
   hold(rev: number, branch?: string): Promise<NonNullable<FileRun["snapshot"]> & { release: () => void }>;
   /** A file of the project folder. */
   file(rel: string, text?: string): string;
+  /** `principal`'s source `path`; a device's allowed roots are `allowed` (the project folder by default). */
+  source(principal: Principal, path: string, allowed?: ReadonlyArray<string>): Effect.Effect<FileSource, unknown>;
   submit(r: FileRun, o?: { source?: FileSource; grants?: ReadonlyArray<Permission>; owner?: JobOwner; rights?: unknown }): Promise<JobView>;
   wait(j: JobView): Promise<JobView>;
 }
@@ -73,7 +80,7 @@ interface FileRig {
 async function fileRig(o: { directions?: FileKindDeps["directions"] } = {}): Promise<FileRig> {
   let tables: ColdRig["tables"] | undefined;
   const rig = await coldRig({
-    manifest: { contributes: { fileCommands: [IMPORT, EXPORT, PUBLISH] } },
+    manifest: { contributes: { fileCommands: [IMPORT, EXPORT, PUBLISH, QUICK] } },
     register: (r, host, serverData) =>
       r.registerKind(fileKind({ serverData, host, tables: { installedFull: (id) => tables?.installedFull(id) }, ...(o.directions === undefined ? {} : { directions: o.directions }) }) as unknown as KindSpec),
   });
@@ -102,6 +109,10 @@ async function fileRig(o: { directions?: FileKindDeps["directions"] } = {}): Pro
       writeFileSync(p, text);
       return p;
     },
+    source(principal, path, allowed = [dir]) {
+      const projects = { dirOf: () => dir, allowedRoots: () => Effect.succeed(allowed) } as unknown as ChainProjects;
+      return resolveFileSource({ principal, projects, projectId: PROJECT, projectDir: dir, path });
+    },
     submit(r, s = {}) {
       const owner = s.owner ?? PERSON;
       const spec = fileSubmit(rig.host, {
@@ -120,12 +131,12 @@ async function fileRig(o: { directions?: FileKindDeps["directions"] } = {}): Pro
 
 /** A person's source `rel` of the rig's project folder, and its input as measured. */
 async function personSource(f: FileRig, rel: string, accepts: ReadonlyArray<string> = IMPORT.accepts): Promise<{ source: FileSource; input: FileInput }> {
-  const source = await run(resolveFileSource({ principal: PERSON, projectDir: f.dir, path: rel }));
+  const source = await run(f.source(LOCAL, rel));
   return { source, input: await run(measureFileInput(source, accepts)) };
 }
 
 /** What the probe saw of `job` (its `observed-<job>.json`), or `undefined` when it never ran. */
-function seen(f: FileRig, job: JobView): { entries: string[]; input: { bytes: number; sha256: string } | null; calls: Array<{ rev?: number; error?: { code: string; details?: Record<string, unknown> } }> } | undefined {
+function seen(f: FileRig, job: JobView): { entries: string[]; input: { bytes: number; sha256: string } | null; limits: { timeoutS?: number } | null; calls: Array<{ rev?: number; error?: { code: string; details?: Record<string, unknown> } }> } | undefined {
   try {
     return f.rig.observed(job) as never;
   } catch {
@@ -221,9 +232,9 @@ describe("plugin.file v1", () => {
     const f = await fileRig();
     const real = f.file("real.srt");
     symlinkSync(real, join(f.dir, "link.srt"));
-    expect((await flip(resolveFileSource({ principal: PERSON, projectDir: f.dir, path: "link.srt" }).pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))))).code).toBe("PATH_NOT_ALLOWED");
+    expect((await flip(f.source(LOCAL, "link.srt").pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))))).code).toBe("PATH_NOT_ALLOWED");
     mkdirSync(join(f.dir, "folder.srt"));
-    expect((await flip(resolveFileSource({ principal: PERSON, projectDir: f.dir, path: "folder.srt" }).pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))))).code).toBe("ASSET_UNREADABLE");
+    expect((await flip(f.source(LOCAL, "folder.srt").pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))))).code).toBe("ASSET_UNREADABLE");
     // A source swapped for a link after submit: refused at the stage, the plugin never runs.
     const { source, input } = await personSource(f, "real.srt");
     rmSync(real);
@@ -236,7 +247,6 @@ describe("plugin.file v1", () => {
 
   test("agent_source_outside_workspace_refused", async () => {
     const f = await fileRig();
-    const agent = { kind: "agent", id: "s1" } as const;
     const outside = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-out-")));
     scratch.push(outside);
     writeFileSync(join(outside, "x.srt"), SRT);
@@ -245,7 +255,7 @@ describe("plugin.file v1", () => {
     f.file("workspace/s2/theirs.srt");
     f.file("workspace/shared/ours.srt");
     symlinkSync(join(f.dir, "subs.srt"), join(f.dir, "workspace/s1/escape.srt"));
-    const measured = (path: string) => resolveFileSource({ principal: agent, projectDir: f.dir, path }).pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts)));
+    const measured = (path: string) => f.source(AGENT, path).pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts)));
     for (const path of ["subs.srt", join(f.dir, "subs.srt"), "workspace/s2/theirs.srt", "workspace/s1/../../subs.srt", join(outside, "x.srt"), "workspace/s1/escape.srt"]) {
       const e = await flip(measured(path));
       expect(e.code, path).toBe("PATH_NOT_ALLOWED");
@@ -260,7 +270,7 @@ describe("plugin.file v1", () => {
     const f = await fileRig();
     for (const name of ["subs.vtt", "subs.txt", "subs", "subs.srt.exe"]) {
       f.file(name);
-      const e = await flip(resolveFileSource({ principal: PERSON, projectDir: f.dir, path: name }).pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))));
+      const e = await flip(f.source(LOCAL, name).pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))));
       expect(e, name).toMatchObject({ code: "FILE_TYPE_REFUSED", details: { accepts: IMPORT.accepts } });
       expect(JSON.stringify(e)).not.toContain(f.dir);
     }
@@ -271,7 +281,7 @@ describe("plugin.file v1", () => {
     const big = f.file("big.srt", "");
     // Sparse: over the cap in size, not in blocks.
     truncateSync(big, 2 ** 31 + 1);
-    const e = await flip(resolveFileSource({ principal: PERSON, projectDir: f.dir, path: "big.srt" }).pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))));
+    const e = await flip(f.source(LOCAL, "big.srt").pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts))));
     expect(e).toMatchObject({ code: "FILE_INPUT_TOO_LARGE", details: { max: 2 ** 31 } });
   });
 
@@ -318,7 +328,7 @@ describe("plugin.file v1", () => {
       // The submit's rights: no origin and no secret name for an import or an export, whatever
       // the plugin holds; a publish keeps them.
       const rights = (direction: FileRun["direction"]) =>
-        (fileSubmit(f.rig.host, { owner: PERSON, plugin: { id: ID, version: VERSION, grants }, run: { command: "x", direction, args: {} } }).rights as { grants: Permission[] }).grants;
+        (fileSubmit(f.rig.host, { owner: PERSON, invoker: { ...PERSON, scopes: [...SCOPES], projects: "*" }, plugin: { id: ID, version: VERSION, grants }, run: { command: "x", direction, args: {} } }).rights as { grants: Permission[] }).grants;
       for (const d of ["import", "export"] as const) {
         expect(rights(d).flatMap((g) => (g.perm === "net" ? g.origins : g.perm === "secrets" ? g.names : []))).toEqual([]);
       }
@@ -364,4 +374,106 @@ describe("plugin.file v1", () => {
     },
     LONG,
   );
+
+  // Review of #937, finding 1: a paired device reads only inside the server's allowed roots, as `asset.probe` lets it.
+  test("device_source_outside_allowed_roots_refused", async () => {
+    const f = await fileRig();
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-dev-")));
+    scratch.push(outside);
+    writeFileSync(join(outside, "x.srt"), SRT);
+    f.file("subs.srt");
+    const e = await flip(f.source(DEVICE, join(outside, "x.srt")));
+    expect(e).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { reason: "outsideRoots" } });
+    // No roots wired: a device reaches no path; inside its roots, it opens beneath the innermost.
+    expect((await flip(f.source(DEVICE, "subs.srt", []))).code).toBe("PATH_NOT_ALLOWED");
+    expect(await run(f.source(DEVICE, "subs.srt"))).toEqual({ root: f.dir, path: join(f.dir, "subs.srt") });
+    // The local person is unrestricted.
+    expect((await run(f.source(LOCAL, join(outside, "x.srt")))).path).toBe(join(outside, "x.srt"));
+  });
+
+  // Review of #937, finding 2: an agent's file is opened beneath its own session's folder (or
+  // `workspace/shared/`), not the whole workspace, so no junction on the way reaches another's.
+  test("agent_source_opened_beneath_its_own_session_folder", async () => {
+    const f = await fileRig();
+    f.file("workspace/s1/mine.srt");
+    f.file("workspace/shared/ours.srt");
+    f.file("workspace/s2/theirs.srt");
+    expect(await run(f.source(AGENT, "workspace/s1/mine.srt"))).toEqual({ root: join(f.dir, "workspace", "s1"), path: join(f.dir, "workspace", "s1", "mine.srt") });
+    expect((await run(f.source(AGENT, "workspace/shared/ours.srt"))).root).toBe(join(f.dir, "workspace", "shared"));
+    // A link inside the session's folder to another session's: refused by the confined open.
+    symlinkSync(join(f.dir, "workspace", "s2"), join(f.dir, "workspace", "s1", "j"));
+    const via = f.source(AGENT, "workspace/s1/j/theirs.srt").pipe(Effect.flatMap((s) => measureFileInput(s, IMPORT.accepts)));
+    expect((await flip(via)).code).toBe("PATH_NOT_ALLOWED");
+    // A session folder that is itself a link to another's is no root.
+    const other = { ...AGENT, id: "s3" } as Principal;
+    symlinkSync(join(f.dir, "workspace", "s2"), join(f.dir, "workspace", "s3"));
+    expect(await flip(f.source(other, "workspace/s3/theirs.srt"))).toMatchObject({ code: "PATH_NOT_ALLOWED", details: { reason: "linkedFolder" } });
+  });
+
+  // Review of #937, finding 5: a released hold is refused on every later page, not only the first.
+  test(
+    "released_hold_refused_on_a_later_page",
+    async () => {
+      const f = await fileRig();
+      const snapshot = await f.hold(3);
+      const { release, ...held } = snapshot;
+      const calls = [{ method: "project.snapshot", params: { page: 0 } }, { waitFor: "released-937" }, { method: "project.snapshot", params: { page: 0 } }, { method: "project.view", params: {} }];
+      const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { calls } }, snapshot: held });
+      // Its first page read and pinned, the hold goes, then the job reads on.
+      const until = Date.now() + LONG;
+      while (f.rig.host.calls.pinnedJobs() === 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      release();
+      writeFileSync(join(probeDir(f.rig.serverData), "released-937"), "");
+      const done = await f.wait(job);
+      const c = seen(f, done)?.calls;
+      expect(c?.[0], JSON.stringify(c)).toEqual({ rev: 3 });
+      for (const later of [c?.[1], c?.[2]]) expect(later?.error, JSON.stringify(c)).toMatchObject({ code: "INVALID_REQUEST", details: { reason: "snapshotReleased" } });
+      expect(f.world.reads).toBe(0);
+    },
+    LONG,
+  );
+
+  // Review of #937, finding 6: the command's own `timeoutS` is the job's, told to its process.
+  test(
+    "command_timeout_is_the_job_s",
+    async () => {
+      const f = await fileRig();
+      const started = Date.now();
+      const quick = await f.wait(await f.submit({ command: "quick", direction: "export", args: { probe: { sleepMs: 20_000 } }, snapshot: await f.hold(3) }));
+      // The plugin family's word for the engine's `JOB_TIMEOUT`.
+      expect(errorOf(quick), JSON.stringify(quick.error)).toMatchObject({ code: "PLUGIN_TIMEOUT", details: { cause: "JOB_TIMEOUT" } });
+      expect(Date.now() - started).toBeLessThan(15_000);
+      expect(quick.attempts).toBe(1);
+      expect(seen(f, quick)?.limits?.timeoutS).toBe(1);
+      // A command that names none gets the default (Decision 2).
+      const plain = await f.wait(await f.submit({ command: "vtt", direction: "export", args: {}, snapshot: await f.hold(3) }));
+      expect(seen(f, plain)?.limits?.timeoutS).toBe(600);
+    },
+    LONG,
+  );
+
+  // Review of #937, finding 7: a restart's re-run of `onSucceeded` reaches the handler marked as one.
+  test("rerun_reaches_the_handler_marked", async () => {
+    const got: boolean[] = [];
+    const f = await fileRig();
+    const kind = fileKind({ serverData: f.rig.serverData, host: f.rig.host, tables: f.rig.tables, directions: { export: ({ rerun }) => Effect.sync(() => (got.push(rerun), "done")) } });
+    const snapshot = await f.hold(3);
+    const { release: _r, ...held } = snapshot;
+    const job = { id: "job-937", kind: FILE_KIND, via: { plugin: `${ID}@${VERSION}` }, project: PROJECT, params: { command: "vtt", direction: "export", args: {}, snapshot: held } } as unknown as JobView & { params: FileRun };
+    const result = { direction: "export", files: [{ name: "a.vtt", mediaType: "text/vtt", bytes: 1 }] };
+    for (const rerun of [false, true]) {
+      const ctx = { job, result, items: new Map(), rerun, extra: {}, attempt: 1, open: () => Promise.reject(new Error("unused")) };
+      expect(await run(kind.onSucceeded!(ctx as never) as Effect.Effect<unknown, unknown>)).toBe("done");
+    }
+    expect(got).toEqual([false, true]);
+  });
+
+  // Review of #937 (optional a): rights are their owner's, so a person's run names its invoker.
+  test("file_submit_names_the_invoker_of_a_person", async () => {
+    const f = await fileRig();
+    const plugin = { id: ID, version: VERSION, grants: GRANTS };
+    const r: FileRun = { command: "vtt", direction: "export", args: {} };
+    expect(() => fileSubmit(f.rig.host, { owner: PERSON, plugin, run: r })).toThrow(/names its invoker/);
+    expect((fileSubmit(f.rig.host, { owner: SYSTEM, plugin, run: r }).rights as { principal: { kind: string } }).principal.kind).toBe("system");
+  });
 });

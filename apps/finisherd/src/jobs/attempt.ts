@@ -12,7 +12,7 @@ import { lifetimeSeconds, type WorkerExitEvent } from "./events.ts";
 import { type JobDirs, mappedPath } from "./files.ts";
 import { Helpers } from "./helpers.ts";
 import { ItemGate, type ItemRefusal, outcomeBytes } from "./item-gate.ts";
-import { workerExtra } from "./materialiser.ts";
+import { jobTimeoutS, workerExtra } from "./materialiser.ts";
 import { type ExitVerdict, type JobHostExitInfo, refusedBySandbox } from "./host.ts";
 import { exitPluginId, familyStderr, type FamilySpec, type ItemOutcome, type KindSpec } from "./kinds.ts";
 import type { RunControl, StopReason } from "./run-control.ts";
@@ -247,7 +247,7 @@ export abstract class AttemptBase {
       diagnostics: this.#diagnostics,
     };
     env.host.send(this.proc, start);
-    env.host.watch(this.proc, { job: row.id, stallMs: (kind.stallS ?? DEFAULT_STALL_S) * 1000, timeoutMs: kind.timeoutS * 1000 });
+    env.host.watch(this.proc, { job: row.id, stallMs: (kind.stallS ?? DEFAULT_STALL_S) * 1000, timeoutMs: jobTimeoutS(kind.timeoutS, this.a.extra) * 1000 });
   }
 
   /** A refused item report is a protocol error (the job's processes are ended), deterministic: the job fails at once (`classify`). */

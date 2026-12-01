@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fin_plugin_api::protocol::{FileInput, MAX_FILE_INPUT_BYTES};
-use stage::{input_name, measure_input, stage_input};
+use stage::{after_open_for_test, input_name, measure_input, stage_input};
 
 const SRT: &str = "1\n00:00:00,000 --> 00:00:01,000\nhello\n";
 
@@ -89,12 +89,12 @@ fn input_copied_into_in_before_spawn_with_hash() {
 #[test]
 fn input_name_is_always_a_plain_name() {
     let srt = "application/x-subrip";
-    assert_eq!(input_name(Path::new("/x/subs.srt"), srt), "subs.srt");
-    assert_eq!(input_name(Path::new("/x/..srt"), srt), "input.srt");
-    assert_eq!(input_name(Path::new("/x/.hidden.srt"), srt), "hidden.srt");
-    assert_eq!(input_name(Path::new("/x/CON.srt"), srt), "input.srt");
-    assert_eq!(input_name(Path::new("/x/Привіт.srt"), srt), "input.srt");
-    let long = format!("/x/{}.srt", "a".repeat(300));
+    assert_eq!(input_name(Path::new("x/subs.srt"), srt), "subs.srt");
+    assert_eq!(input_name(Path::new("x/..srt"), srt), "input.srt");
+    assert_eq!(input_name(Path::new("x/.hidden.srt"), srt), "hidden.srt");
+    assert_eq!(input_name(Path::new("x/CON.srt"), srt), "input.srt");
+    assert_eq!(input_name(Path::new("x/Привіт.srt"), srt), "input.srt");
+    let long = format!("x/{}.srt", "a".repeat(300));
     let named = input_name(Path::new(&long), srt);
     assert!(named.len() <= 128 && named.ends_with(".srt"), "{named}");
     assert!(fin_plugin_api::protocol::file_name_ok(&named));
@@ -227,6 +227,66 @@ fn changed_source_refused_at_stage() {
     // Longer: only the declared bytes would be read, but the file is not the one measured.
     fs::write(&src, format!("{SRT}more")).unwrap();
     let e = stage_input(&f.root, &src, &f.input, &input, &subrip()).unwrap_err();
+    assert_eq!(detail(&e, "reason"), "changed");
+    assert!(entries(&f.input).is_empty());
+}
+
+#[test]
+fn input_name_that_is_not_plain_refused_and_nothing_deleted() {
+    let f = fx();
+    let src = f.root.join("subs.srt");
+    fs::write(&src, SRT).unwrap();
+    let keep = f.input.parent().unwrap().join("keep.srt");
+    fs::write(&keep, "keep").unwrap();
+    let input = FileInput {
+        name: "../keep.srt".into(),
+        ..measure_input(&f.root, &src, &subrip()).unwrap()
+    };
+    let e = stage_input(&f.root, &src, &f.input, &input, &subrip()).unwrap_err();
+    assert_eq!(code(&e), "JOB_PARAMS_INVALID", "{e:?}");
+    assert_eq!(detail(&e, "field"), "input.name");
+    assert_eq!(fs::read_to_string(&keep).unwrap(), "keep");
+    assert!(entries(&f.input).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_in_dir_refused_and_its_target_untouched() {
+    let f = fx();
+    let src = f.root.join("subs.srt");
+    fs::write(&src, SRT).unwrap();
+    let input = measure_input(&f.root, &src, &subrip()).unwrap();
+    // A job whose `in/` is a link to another folder holding a file of the input's name.
+    let elsewhere = f.root.parent().unwrap().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join(&input.name), "theirs").unwrap();
+    let job = f.root.parent().unwrap().join("job2");
+    fs::create_dir(&job).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, job.join("in")).unwrap();
+    let e = stage_input(&f.root, &src, &job.join("in"), &input, &subrip()).unwrap_err();
+    assert_eq!(code(&e), fin_shm::SHM_REFUSED, "{e:?}");
+    assert_eq!(
+        fs::read_to_string(elsewhere.join(&input.name)).unwrap(),
+        "theirs"
+    );
+    assert_eq!(entries(&elsewhere), vec![input.name.clone()]);
+}
+
+#[test]
+fn source_appended_after_open_refused() {
+    let f = fx();
+    let src = f.root.join("subs.srt");
+    fs::write(&src, SRT).unwrap();
+    let input = measure_input(&f.root, &src, &subrip()).unwrap();
+    // Grows between the open (its size the run's) and the copy: the prefix and its hash match.
+    let grow = src.clone();
+    after_open_for_test(&src, move || {
+        use std::io::Write;
+        let mut a = fs::OpenOptions::new().append(true).open(&grow).unwrap();
+        a.write_all(b"more").unwrap();
+    });
+    let e = stage_input(&f.root, &src, &f.input, &input, &subrip()).unwrap_err();
+    assert_eq!(code(&e), "JOB_INPUT_INVALID", "{e:?}");
     assert_eq!(detail(&e, "reason"), "changed");
     assert!(entries(&f.input).is_empty());
 }
