@@ -712,12 +712,14 @@ fn trailing_dots_and_spaces_sanitised() {
         placed_name("noext", &h, false).unwrap(),
         format!("noext-{h16}")
     );
-    // A stem cut to 120 bytes.
-    let long = format!("{}.mp4", "a".repeat(300));
+    // A stem cut to 120 bytes (the name itself at most 255 bytes, as `begin` takes it).
+    let long = format!("{}.mp4", "a".repeat(250));
     assert_eq!(
         placed_name(&long, &h, false).unwrap(),
         format!("{}-{h16}.mp4", "a".repeat(120))
     );
+    let e = placed_name(&"a".repeat(256), &h, false).unwrap_err();
+    assert_eq!(reason(&e), "name", "over 255 bytes");
 }
 
 #[test]

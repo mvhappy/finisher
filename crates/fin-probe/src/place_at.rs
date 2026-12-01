@@ -424,13 +424,16 @@ mod sys {
         FILE_NON_DIRECTORY_FILE, FILE_RENAME_INFORMATION, FileRenameInformation,
         NtSetInformationFile,
     };
+    #[cfg(any(test, feature = "test-hooks"))]
+    use windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE;
     use windows_sys::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_NOT_SAME_DEVICE, ERROR_PATH_NOT_FOUND, HANDLE,
-        RtlNtStatusToDosError,
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HANDLE, RtlNtStatusToDosError,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-        FILE_READ_ATTRIBUTES, FileDispositionInfo, SYNCHRONIZE, SetFileInformationByHandle,
+        DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FILE_READ_ATTRIBUTES, FileDispositionInfo, FileDispositionInfoEx,
+        SYNCHRONIZE, SetFileInformationByHandle,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -517,8 +520,26 @@ mod sys {
         if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
             return Err(ErrorKind::IsADirectory.into());
         }
-        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // POSIX semantics (NTFS, Windows 10 1709 and later): the name goes at once, even while
+        // another handle holds the file open (a poisoned session's staging handle after a
+        // same-volume move); elsewhere the classic delete-on-last-close.
+        let ex = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        };
         // SAFETY: a live handle opened with DELETE access and a struct of the size given.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfoEx,
+                (&raw const ex).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+            )
+        };
+        if ok != 0 {
+            return Ok(());
+        }
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: as above.
         let ok = unsafe {
             SetFileInformationByHandle(
                 file.as_raw_handle(),
