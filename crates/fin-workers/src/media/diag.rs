@@ -387,6 +387,7 @@ fn support(s: CapLevel) -> SupportClass {
         CapLevel::Hw => SupportClass::Hw,
         CapLevel::Sw => SupportClass::Sw,
         CapLevel::None => SupportClass::None,
+        CapLevel::Unknown => SupportClass::Unknown,
     }
 }
 
