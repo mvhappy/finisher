@@ -215,3 +215,62 @@ fn a_linked_codex_home_is_denied_by_its_target_too() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_codex_home_linked_to_another_denied_path_lifts_nothing_of_it() {
+    // `~/.codex` a link to `~/.ssh`: both deny entries resolve to one folder, which stays the
+    // `~/.ssh` entry's however the CLI's home is lifted or the program excepted.
+    let t = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(t.path()).unwrap();
+    let home = root.join("home");
+    let ssh = home.join(".ssh");
+    let release = ssh.join("packages/standalone/releases/0.167.0-aarch64-apple-darwin");
+    std::fs::create_dir_all(release.join("bin")).unwrap();
+    std::os::unix::fs::symlink(&ssh, home.join(".codex")).unwrap();
+    let bin = release.join("bin/codex");
+    std::fs::write(&bin, "").unwrap();
+    for os in [Os::Macos, Os::Linux] {
+        let mut i = input(&root);
+        assert!(agent_deny_read(os, &i).contains(&ssh), "{os:?}");
+        // A session on that home, named either way: refused, `~/.ssh` is not the CLI's.
+        for named in [ssh.clone(), home.join(".codex")] {
+            i.cli_home = vec![named.clone()];
+            let e = refusal(agent_on(os, &i));
+            assert!(
+                e.contains("cliHome") && e.contains("denied path"),
+                "{os:?} {named:?}: {e}"
+            );
+        }
+        // The program in it: refused as inside `~/.ssh`, never a hole in it.
+        i.cli_home = vec![];
+        i.toolchains = vec![bin.clone()];
+        i.program = Some(bin.clone());
+        let e = refusal(agent_on(os, &i));
+        assert!(
+            e.contains("toolchains") && e.contains("is inside the denied path"),
+            "{os:?}: {e}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_codex_home_is_denied_at_its_missing_target() {
+    // `~/.codex` a chain of links to a folder not created yet: the target is denied as it will
+    // be, so a session cannot read it once it exists, whatever grant lies above it.
+    let t = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(t.path()).unwrap();
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(root.join("p")).unwrap();
+    let target = root.join("p/later/codex");
+    std::os::unix::fs::symlink(root.join("hop"), home.join(".codex")).unwrap();
+    std::os::unix::fs::symlink("p/later/codex", root.join("hop")).unwrap();
+    for os in [Os::Macos, Os::Linux] {
+        let i = input(&root);
+        let deny = agent_deny_read(os, &i);
+        assert!(deny.contains(&home.join(".codex")), "{os:?}: {deny:?}");
+        assert!(deny.contains(&target), "{os:?}: {deny:?}");
+    }
+}
