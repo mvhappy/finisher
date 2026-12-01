@@ -10,7 +10,7 @@ Status:
 - Done: #858 measurement script (Claude + Codex), #853 gates parallel (lane b), #854 (landed).
 
 Next step:
-- f-harness-waits: land check green (69m); submitted (presubmit, 150m timeout). f-987-crash-loop pushed bf6790ac0, submitted.
+- Queued: f-987-crash-loop (bf6790ac0, pos 3; #987 stays open), f-harness-waits (5c1e23173, pos 6). After landing: wt-done both.
 - Option A on every machine (dotfiles e70680a); orch to have each machine run chezmoi update.
 - Real-work pilot comparison: b's first cut (06:56-13:04) has 17 cargo runs, too thin; b reruns
   its driver after a busy afternoon, then the table goes into plan Task 7.
