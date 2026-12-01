@@ -4,7 +4,7 @@ import type { UiTables } from "@finisher/core-types";
 
 /** The closed tables of declarative surfaces, as `fin-plugin-api` exports them. */
 export const UI_TABLES: UiTables = {
-  "version": 1,
+  "version": 2,
   "expr": {
     "ops": [
       "path",
@@ -409,5 +409,71 @@ export const UI_TABLES: UiTables = {
       "timeline-clip-video": "#2b6cb0",
       "timeline-playhead": "#c92a2a"
     }
-  }
+  },
+  "spaces": [
+    {
+      "name": "canvas",
+      "on": "preview"
+    },
+    {
+      "name": "item",
+      "on": "preview"
+    },
+    {
+      "name": "source",
+      "on": "preview"
+    },
+    {
+      "name": "time",
+      "on": "timeline"
+    },
+    {
+      "name": "itemTime",
+      "on": "timeline"
+    },
+    {
+      "name": "track",
+      "on": "timeline"
+    }
+  ],
+  "gestures": [
+    "point",
+    "drag",
+    "rect",
+    "path",
+    "range",
+    "pick"
+  ],
+  "gestureOptions": [
+    "constrain",
+    "alternate",
+    "fine"
+  ],
+  "handleShapes": [
+    "point",
+    "box",
+    "path",
+    "angle",
+    "range"
+  ],
+  "markShapes": [
+    "marker",
+    "range",
+    "heat",
+    "box",
+    "path",
+    "polyline",
+    "polygon",
+    "label",
+    "thumb"
+  ],
+  "clipAs": [
+    "strip",
+    "heat",
+    "ticks",
+    "keys",
+    "label"
+  ],
+  "clipMarksMax": 200,
+  "laneMarksMax": 2000
 };
