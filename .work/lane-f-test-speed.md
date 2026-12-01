@@ -12,8 +12,9 @@ Status:
 Next step:
 - Queued: f-987-crash-loop (bf6790ac0, pos 3; #987 stays open), f-harness-waits (5c1e23173, pos 6). After landing: wt-done both.
 - Option A on every machine (dotfiles e70680a); orch to have each machine run chezmoi update.
-- Real-work pilot comparison: b's first cut (06:56-13:04) has 17 cargo runs, too thin; b reruns
-  its driver after a busy afternoon, then the table goes into plan Task 7.
+- #857 real-work before/after: pc-worker data too thin after 28 Nov (offline); Haiku children run
+  measure --split 2026-11-28T11:52:23Z on worker1/worker2/t3code; asked b for its rerun too.
+- Submit lane-f-test-speed (closes #851; --split) once #857's table is in the plan.
 - Land-check per-entry time before/after A + nextest (L4 wiring): from L4's runner logs.
   Before: fu-849-tip-rest 97m53s (rust build 30m, rust tests 21m, vitest 14m, gates 12m).
 - Release incremental: inconclusive here (load 17-38); L4 to A/B on the runner's entries.
