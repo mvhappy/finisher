@@ -39,7 +39,7 @@ const USAGE: i32 = 2;
 fn usage(msg: &str) -> ! {
     eprintln!("fin-workers: {msg}");
     eprintln!(
-        "usage: fin-workers <family> [--warm] | media --replay <jobdir> [--params <file>] [--originals-anywhere] [--trust-checks] [--reference] | --helper <name>:<variant> | watchdog <host pid> | --version"
+        "usage: fin-workers <family> [--warm] | media --replay <jobdir> [--params <file>] [--originals-anywhere] [--trust-checks] [--reference] | media --metal-archive <file> | --helper <name>:<variant> | watchdog <host pid> | --version"
     );
     std::process::exit(USAGE)
 }
@@ -117,6 +117,9 @@ fn main() {
         }
         Some("media") if args.get(1).is_some_and(|a| a == "--replay") => {
             std::process::exit(media::replay::main(&args[2..]))
+        }
+        Some("media") if args.get(1).is_some_and(|a| a == "--metal-archive") => {
+            std::process::exit(media::shader_cache::record_main(&args[2..]))
         }
         Some(family) => {
             let warm = match args.get(1).map(String::as_str) {

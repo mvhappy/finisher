@@ -1,21 +1,77 @@
 // The macOS half of the GPU shader cache (7C Task 21, #876; spec 7 §25.4): Finisher's own Metal
 // shader archive, one file that is both a Metal library of the compositor's stage functions and
-// a binary archive of its pipelines (`fin_compositor::metal_archive`). The `media.shaderCache`
-// warm job records it into its `out/` (`FIN_METAL_ARCHIVE_OUT`); `finisherd` checks it (one
-// regular file, never a link, Metal's archive header, size capped) and publishes it read-only
-// like Mesa's databases. A media worker gets its path in `FIN_METAL_ARCHIVE` and a read grant on
+// a binary archive of its pipelines (`fin_compositor::metal_archive`). `finisherd` records it by
+// running the bundled `fin-workers media --metal-archive <file>` itself, unconfined and not as a
+// job (`recordMetalArchive`): Metal builds an archive in the user's `com.apple.gpuarchiver`,
+// found through `com.apple.bsd.dirhelper`, and the `worker` profile grants neither, which is the
+// point. The recorder reads no input and takes no argument but the file, so only Finisher's own
+// pipelines reach it. `finisherd` then checks the file (one regular file, never a link, Metal's
+// archive header, size capped) and publishes it read-only like Mesa's databases. A media worker gets its path in `FIN_METAL_ARCHIVE` and a read grant on
 // that file alone, so it needs none of the user's own Metal shader caches. Apple ships the Metal
 // driver with the OS, and wgpu reports no driver strings for it, so the key also holds the
 // macOS build: an archive warmed on another build is not handed out and is warmed again.
+import { spawn } from "node:child_process";
 import { constants, readFileSync } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
+import { setPriority } from "node:os";
 import { join } from "node:path";
+import { workersBinaryPath } from "@finisher/fin-node";
+import { childEnv } from "../env.ts";
+import { adapterPin } from "./caps.ts";
 
 /** The archive's name in the warm job's `out/cache/` and in a generation. */
 export const METAL_ARCHIVE = "metal.archive";
-/** The worker's variables: the archive it uses, and the one the warm job records. */
+/** The variable naming the archive a media worker uses (`fin_compositor::metal_archive::ARCHIVE_ENV`). */
 export const METAL_ARCHIVE_ENV = "FIN_METAL_ARCHIVE";
-export const METAL_ARCHIVE_OUT_ENV = "FIN_METAL_ARCHIVE_OUT";
+/** How long a recording may run (cold, the compositor's pipelines take seconds). */
+export const METAL_RECORD_TIMEOUT_MS = 600_000;
+/** What a recorder's output streams keep. */
+const OUTPUT_CAP = 64 << 10;
+
+/** Records the archive to `file` (a new file in an existing directory) on the GPU of `answer` (a `media.capabilities` answer); resolves to the recorder's answer (a `ShaderCacheResult`). */
+export type MetalRecorder = (file: string, answer: unknown) => Promise<unknown>;
+
+/**
+ * `fin-workers media --metal-archive <file>`, unconfined, at background priority, with the
+ * child allow-list's environment and the adapter a media worker would get (`FIN_GPU`, and
+ * `FIN_GPU_ADAPTER` or the answer's pin); killed after [`METAL_RECORD_TIMEOUT_MS`].
+ */
+export const recordMetalArchive: MetalRecorder = (file, answer) =>
+  new Promise((resolve, reject) => {
+    const env = childEnv();
+    for (const k of ["FIN_GPU", "FIN_GPU_ADAPTER"]) {
+      const v = process.env[k];
+      if (v !== undefined) env[k] = v;
+    }
+    const pin = env.FIN_GPU_ADAPTER === undefined ? adapterPin(answer) : undefined;
+    if (pin !== undefined) env.FIN_GPU_ADAPTER = pin;
+    const child = spawn(workersBinaryPath(), ["media", "--metal-archive", file], { env, stdio: ["ignore", "pipe", "pipe"] });
+    if (child.pid !== undefined) {
+      try {
+        setPriority(child.pid, 19);
+      } catch {
+        // Already gone, or not allowed: it runs at normal priority.
+      }
+    }
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (b: Buffer) => (out = (out + b.toString("utf8")).slice(0, OUTPUT_CAP)));
+    child.stderr.on("data", (b: Buffer) => (err = (err + b.toString("utf8")).slice(-OUTPUT_CAP)));
+    const timer = setTimeout(() => child.kill("SIGKILL"), METAL_RECORD_TIMEOUT_MS);
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(`fin-workers --metal-archive ended ${code ?? signal}: ${err.trim().slice(-500)}`));
+      try {
+        resolve(JSON.parse(out) as unknown);
+      } catch {
+        reject(new Error("fin-workers --metal-archive printed no answer"));
+      }
+    });
+  });
 /** An archive's size cap (the compositor's ~50 pipelines make under 1 MiB on an M4). */
 export const METAL_ARCHIVE_CAP = 64 << 20;
 /** The first four bytes Metal writes to a serialised binary archive (macOS 27). */

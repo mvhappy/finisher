@@ -612,11 +612,12 @@ fn a_file_in(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-/// A confined two-frame look of `fx` in a new job, with `extra` in its environment and
-/// `caches` granted read-only: its wall time.
-fn confined_look(
+/// A cold two-frame look of `fx` in a new job and a new process (confined, or not), with `extra`
+/// in its environment and `caches` granted read-only: its wall time from the spawn.
+fn cold_look(
     server: &Server,
     fx: &Fixture,
+    confined: bool,
     caches: Vec<PathBuf>,
     extra: &[(&'static str, String)],
 ) -> std::time::Duration {
@@ -639,7 +640,13 @@ fn confined_look(
     let mut env = worker_env();
     env.extend_from_slice(extra);
     let t0 = std::time::Instant::now();
-    let mut p = sandboxed("media", &input, &env);
+    let mut p = if confined {
+        sandboxed("media", &input, &env)
+    } else {
+        let mut p = spawn_with(&["media"], &env);
+        p.hello();
+        p
+    };
     let times = [media_support::r("0"), media_support::r("1")];
     let start = job.start(
         "media.look",
@@ -655,8 +662,8 @@ fn confined_look(
     took
 }
 
-/// 7C Task 21 (#876): Finisher's own Metal shader archive. The warm-up records it confined,
-/// into its `out/` (no input read); a confined look given it read-only builds its pipelines
+/// 7C Task 21 (#876): Finisher's own Metal shader archive. `fin-workers media --metal-archive`
+/// records it (unconfined, as `finisherd` runs it; no input read); a confined look given it read-only builds its pipelines
 /// without compiling them (well under the same look without it, which compiles every one: the
 /// profile reaches none of the user's Metal caches); the worker cannot write it; and the user's
 /// own `com.apple.metal` cache is refused to it.
@@ -667,21 +674,33 @@ fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache(
         return;
     }
     let server = Server::new();
-    // The warm-up, as `finisherd` runs it (confined, `FIN_METAL_ARCHIVE_OUT` in its `out/`).
-    let warm = server.job();
-    let recorded = warm.path("out/cache/metal.archive");
-    let mut p = sandboxed(
-        "media",
-        &server.input(&warm, vec![]),
-        &[
-            worker_env(),
-            vec![("FIN_METAL_ARCHIVE_OUT", recorded.display().to_string())],
-        ]
-        .concat(),
+    // The recording, as `finisherd` runs it: unconfined, no input, one new file.
+    let rec = tempfile::tempdir().unwrap();
+    let recorded = std::fs::canonicalize(rec.path())
+        .unwrap()
+        .join("metal.archive");
+    let out = std::process::Command::new(support::BIN)
+        .args(["media", "--metal-archive"])
+        .arg(&recorded)
+        .envs(worker_env())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
-    p.send(&HostMsg::Start(warm.start("media.shaderCache", json!({}), &["out/"])));
-    let run = p.drive(no_calls);
-    assert!(run.result()["pipelines"].as_u64() > Some(0), "{:?}", run.result());
+    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(answer["pipelines"].as_u64() > Some(0), "{answer}");
+    // Refused: a second recording over it, a relative path.
+    for bad in [recorded.display().to_string(), "metal.archive".into()] {
+        let st = std::process::Command::new(support::BIN)
+            .args(["media", "--metal-archive", &bad])
+            .output()
+            .unwrap()
+            .status;
+        assert_eq!(st.code(), Some(2), "{bad}");
+    }
     // Published under `gpu-shader-cache/` as `finisherd` does, but left writable by its mode
     // (`finisherd` makes it 0444), so a refused write below is the profile's.
     let generation = server.root.join("gpu-shader-cache/g-test");
@@ -691,21 +710,36 @@ fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache(
     let bytes = std::fs::read(&archive).unwrap();
 
     let fx = Fixture::new();
-    let with = || {
-        confined_look(
-            &server,
-            &fx,
-            vec![archive.clone()],
-            &[("FIN_METAL_ARCHIVE", archive.display().to_string())],
-        )
+    let env = [("FIN_METAL_ARCHIVE", archive.display().to_string())];
+    // `FIN_TEST_LOOK_RUNS` (default 3) of each, interleaved: confined with the archive, confined
+    // without it (every pipeline compiled), unconfined (the user's own Metal cache, warm).
+    let runs: usize = std::env::var("FIN_TEST_LOOK_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3);
+    let (mut with, mut without, mut open) = (vec![], vec![], vec![]);
+    for _ in 0..runs {
+        with.push(cold_look(&server, &fx, true, vec![archive.clone()], &env));
+        without.push(cold_look(&server, &fx, true, vec![], &[]));
+        open.push(cold_look(&server, &fx, false, vec![], &[]));
+    }
+    let pct = |v: &mut Vec<std::time::Duration>, q: f64| {
+        v.sort();
+        v[((v.len() - 1) as f64 * q).round() as usize]
     };
-    let without = confined_look(&server, &fx, vec![], &[]);
-    let hit = [with(), with(), with()].into_iter().min().unwrap();
-    eprintln!("confined cold look: {hit:?} with the archive, {without:?} without");
-    assert!(
-        hit * 2 < without,
-        "with the archive {hit:?}, without {without:?}"
-    );
+    for (what, v) in [
+        ("archive", &mut with),
+        ("no archive", &mut without),
+        ("unconfined", &mut open),
+    ] {
+        eprintln!(
+            "cold two-frame look, {what}: p50 {:?} p95 {:?} ({runs} runs)",
+            pct(v, 0.5),
+            pct(v, 0.95)
+        );
+    }
+    let (hit, miss) = (pct(&mut with, 0.5), pct(&mut without, 0.5));
+    assert!(hit * 2 < miss, "with the archive {hit:?}, without {miss:?}");
     assert_eq!(std::fs::read(&archive).unwrap(), bytes, "never written");
 
     // Granted read-only: a write is refused.
@@ -720,7 +754,11 @@ fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache(
 
     // The user's own Metal cache: refused (read only; nothing of it is written).
     if let Some(file) = users_metal_cache().as_deref().and_then(a_file_in) {
-        let run = run_files(&server, &server.job(), vec![grant("x", &file, FileMode::Read)]);
+        let run = run_files(
+            &server,
+            &server.job(),
+            vec![grant("x", &file, FileMode::Read)],
+        );
         assert_denied(&run, "the user's com.apple.metal");
         let control = run_files_unsandboxed(&server.job(), vec![grant("x", &file, FileMode::Read)]);
         assert!(control.result()["files"][0]["bytes"].is_u64(), "{file:?}");

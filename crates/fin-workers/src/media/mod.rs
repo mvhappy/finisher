@@ -129,7 +129,7 @@ mod render_video;
 mod render_video_checks;
 pub mod replay;
 mod scale;
-mod shader_cache;
+pub(crate) mod shader_cache;
 mod sources;
 pub(crate) mod svg_check;
 mod svgs;

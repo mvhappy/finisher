@@ -56,14 +56,27 @@ fn a_recorded_archive_builds_every_warm_pipeline_without_a_compile() {
     let mut c = Compositor::new(&gpu);
     assert_eq!(c.warm(&gpu).unwrap(), n);
     let s = gpu.metal_archive_stats().unwrap();
-    assert_eq!(s.functions_compiled, 0, "every stage function from the library: {s:?}");
-    assert_eq!(s.pipelines_compiled, 0, "every pipeline binary from the archive: {s:?}");
+    assert_eq!(
+        s.functions_compiled, 0,
+        "every stage function from the library: {s:?}"
+    );
+    assert_eq!(
+        s.pipelines_compiled, 0,
+        "every pipeline binary from the archive: {s:?}"
+    );
     assert_eq!(s.pipelines_found, n, "{s:?}");
-    assert!(s.functions_found >= n, "a vertex and a fragment function a pipeline: {s:?}");
+    assert!(
+        s.functions_found >= n,
+        "a vertex and a fragment function a pipeline: {s:?}"
+    );
     assert_eq!(s.pipelines_recorded, 0, "{s:?}");
     drop(c);
     drop(gpu);
-    assert_eq!(std::fs::read(&path).unwrap(), bytes, "the device that uses it never writes it");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        bytes,
+        "the device that uses it never writes it"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

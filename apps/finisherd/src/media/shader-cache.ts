@@ -43,7 +43,7 @@
 //   cache: read-only, `fin_sandbox::spawner::grants::CACHE_DIRS`), nothing else of the
 //   directory; the Landlock profile refuses a granted path with a link on it.
 import { constants, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { FinError, JobOwner } from "@finisher/contracts";
@@ -54,7 +54,7 @@ import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
 import type { MediaKindRegister } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { jobDirs } from "../jobs/files.ts";
-import { foundMetalArchive, macosBuild, METAL_ARCHIVE, METAL_ARCHIVE_CAP, METAL_ARCHIVE_ENV, METAL_ARCHIVE_OUT_ENV } from "./shader-cache-metal.ts";
+import { foundMetalArchive, macosBuild, METAL_ARCHIVE, METAL_ARCHIVE_CAP, METAL_ARCHIVE_ENV, type MetalRecorder, recordMetalArchive } from "./shader-cache-metal.ts";
 
 /** `<serverData>/gpu-shader-cache/`. */
 export const SHADER_CACHE_DIR = "gpu-shader-cache";
@@ -105,8 +105,8 @@ export interface ShaderCacheProbe {
   readonly worker: Pick<WorkerInfo, "version" | "renderVersion" | "shaderDigest">;
 }
 
-/** This run's check: none yet (or off), warmed, already current, or why not. */
-export type ShaderCacheCheck = "submitted" | "current" | "noAdapter" | "noProbe" | "comma";
+/** This run's check: none yet (or off), warmed (Linux: the job submitted; macOS: the archive recorded and published, or that failing), already current, or why not. */
+export type ShaderCacheCheck = "submitted" | "recorded" | "recordFailed" | "current" | "noAdapter" | "noProbe" | "comma";
 
 export interface ShaderCacheOptions {
   readonly serverData: string;
@@ -117,6 +117,8 @@ export interface ShaderCacheOptions {
   readonly platform?: NodeJS.Platform;
   /** macOS: the OS build the key holds (default: this machine's, `macosBuild`). */
   readonly osBuild?: string;
+  /** macOS: what records the Metal archive (default `recordMetalArchive`; tests inject one). */
+  readonly recordMetal?: MetalRecorder;
   /** A refused warm output (a link, a foreign file). */
   readonly log?: (message: string) => void;
 }
@@ -157,6 +159,7 @@ export class ShaderCache {
   readonly #metal: boolean;
   /** macOS: this machine's OS build, part of the key. */
   readonly #osBuild: string | undefined;
+  readonly #recordMetal: MetalRecorder;
   readonly #log: (message: string) => void;
   #root: string | undefined;
   #current: ShaderCacheCurrent | undefined;
@@ -174,6 +177,7 @@ export class ShaderCache {
     this.#metal = platform === "darwin";
     this.#on = (platform === "linux" || this.#metal) && o.enabled !== false;
     this.#osBuild = this.#metal ? (o.osBuild ?? macosBuild()) : undefined;
+    this.#recordMetal = o.recordMetal ?? recordMetalArchive;
     this.#log = o.log ?? (() => {});
     if (this.#on) this.#load();
   }
@@ -230,11 +234,9 @@ export class ShaderCache {
     return { env: { [METAL_ARCHIVE_ENV]: path }, reads: [path] };
   }
 
-  /** The warm job's variables: Mesa's single-file cache in its own `out/`, or on macOS where it records the Metal archive. */
+  /** The warm job's variables: Mesa's single-file cache in its own `out/`. */
   warmEnv(jobDir: string): Record<string, string> {
-    const out = join(jobDir, "out", OUT_CACHE);
-    if (this.#metal) return { [METAL_ARCHIVE_OUT_ENV]: join(out, METAL_ARCHIVE) };
-    return { MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: out };
+    return { MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(jobDir, "out", OUT_CACHE) };
   }
 
   /**
@@ -247,7 +249,7 @@ export class ShaderCache {
    * or a cap passed.
    */
   async publish(jobDir: string, result: unknown): Promise<{ readonly dbs: number; readonly metal?: true; readonly kept?: true }> {
-    if (this.#metal) return this.#publishMetal(jobDir, result);
+    if (this.#metal) return this.#publishMetal(join(jobDir, "out", OUT_CACHE), result);
     const found = await this.#found(join(jobDir, "out", OUT_CACHE));
     const r = result as Partial<ShaderCacheResult> | null | undefined;
     if (found.length === 0 && r?.mesa !== false) {
@@ -276,9 +278,8 @@ export class ShaderCache {
     return { dbs: dbs.length };
   }
 
-  /** [`publish`] on macOS: the one archive the warm job recorded, or the current generation kept when it left none. */
-  async #publishMetal(jobDir: string, result: unknown): Promise<{ readonly dbs: number; readonly metal?: true; readonly kept?: true }> {
-    const dir = join(jobDir, "out", OUT_CACHE);
+  /** [`publish`] on macOS: the one archive recorded into `dir`, or the current generation kept when there is none. */
+  async #publishMetal(dir: string, result: unknown): Promise<{ readonly dbs: number; readonly metal?: true; readonly kept?: true }> {
     const found = await foundMetalArchive(dir, (why, path) => this.#refuse(why, path, dir));
     if (found === undefined) {
       this.#log("the GPU shader cache warm-up left no Metal archive; the current cache is kept");
@@ -337,6 +338,7 @@ export class ShaderCache {
           }
           // `#key` is set only for a whole `current.json` (a damaged generation has none).
           if (sameKey(this.#key, keyOf(gpu, { workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest }, this.#osBuild))) return "current" as const;
+          if (this.#metal) return yield* Effect.promise(() => this.#recordAndPublish(answer.success));
           yield* Effect.ignore(engine.submit(OWNER, { kind: MEDIA_SHADER_CACHE, params: {}, priority: "background" }));
           return "submitted" as const;
         }),
@@ -345,6 +347,22 @@ export class ShaderCache {
         return "noProbe" as const;
       }),
     );
+  }
+
+  /** macOS: records the archive into a new directory of the cache and publishes it (`shader-cache-metal.ts`); a failure keeps the current generation. */
+  async #recordAndPublish(answer: unknown): Promise<"recorded" | "recordFailed"> {
+    let dir: string | undefined;
+    try {
+      dir = await mkdtemp(join(await this.#ensureRoot(), ".rec-"));
+      const result = await this.#recordMetal(join(dir, METAL_ARCHIVE), answer);
+      const published = await this.#publishMetal(dir, result);
+      return published.kept === true ? "recordFailed" : "recorded";
+    } catch (e) {
+      this.#log(`the Metal shader archive was not recorded: ${e instanceof Error ? e.message : String(e)}`);
+      return "recordFailed";
+    } finally {
+      if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+    }
   }
 
   async #ensureRoot(): Promise<string> {

@@ -3,11 +3,15 @@
 //! compositor's synthetic warm-up (`Compositor::warm`), then the adapter ended before the
 //! answer, so a driver that writes its shader cache from a background queue (Mesa) has flushed
 //! it into the place `finisherd`'s environment names (the job's `out/`). No input is read.
-//! On macOS `finisherd` names a file there instead ([`RECORD_ENV`]): the device records every
-//! pipeline the warm-up builds into Finisher's own Metal shader archive, written there before
-//! the answer (7C Task 21, `fin_compositor::metal_archive`).
+//!
+//! `fin-workers media --metal-archive <file>` ([`record_main`], macOS, 7C Task 21): the same
+//! warm-up, recorded into Finisher's own Metal shader archive (`fin_compositor::metal_archive`)
+//! written to `<file>`, and the job's answer printed on stdout. `finisherd` runs it unconfined,
+//! not as a job: Metal builds an archive in the user's `com.apple.gpuarchiver`, found through
+//! `com.apple.bsd.dirhelper`, neither of which the `worker` profile grants. It reads no input
+//! and takes no other argument, so only Finisher's own pipelines reach the archive.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use fin_compositor::{Compositor, Gpu};
 use fin_jobs::{JobError, StartJob};
@@ -18,30 +22,24 @@ use serde_json::Value;
 use super::job_error;
 use super::look::adapter;
 
-/// Where the warm-up writes its Metal shader archive (macOS; set by `finisherd`).
-pub const RECORD_ENV: &str = "FIN_METAL_ARCHIVE_OUT";
-
-fn archive_error(e: String) -> JobError {
-    JobError::new("INTERNAL", format!("the Metal shader archive: {e}"))
-}
-
 pub fn run(job: &StartJob) -> Result<Value, JobError> {
     serde_json::from_value::<ShaderCacheParams>(job.params.clone())
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("params: {e}")))?;
+    let result = warm_up(None)?;
+    serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+}
+
+/// The warm-up on a fresh adapter, recorded into a Metal shader archive at `record` when given.
+fn warm_up(record: Option<&Path>) -> Result<ShaderCacheResult, JobError> {
+    let archive = |e: String| JobError::new("INTERNAL", format!("the Metal shader archive: {e}"));
     let gpu = Gpu::from_env(false).map_err(job_error)?;
-    let record = std::env::var_os(RECORD_ENV)
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from);
     if record.is_some() {
-        gpu.record_metal_archive().map_err(archive_error)?;
+        gpu.record_metal_archive().map_err(archive)?;
     }
     let mut compositor = Compositor::new(&gpu);
     let pipelines = compositor.warm(&gpu).map_err(job_error)?;
-    if let Some(path) = &record {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| archive_error(e.to_string()))?;
-        }
-        gpu.save_metal_archive(path).map_err(archive_error)?;
+    if let Some(path) = record {
+        gpu.save_metal_archive(path).map_err(archive)?;
     }
     let info = gpu.info();
     let result = ShaderCacheResult {
@@ -54,5 +52,36 @@ pub fn run(job: &StartJob) -> Result<Value, JobError> {
     };
     drop(compositor);
     drop(gpu);
-    serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+    Ok(result)
+}
+
+/// `media --metal-archive <file>`: `<file>` an absolute path that does not exist yet, in an
+/// existing directory. Exit 0 with the answer as one JSON line on stdout, 1 with the error on
+/// stderr, 2 for a bad command line.
+pub fn record_main(args: &[String]) -> i32 {
+    let [file] = args else {
+        eprintln!("fin-workers: media --metal-archive takes one file");
+        return 2;
+    };
+    let path = Path::new(file);
+    if !path.is_absolute() || path.symlink_metadata().is_ok() {
+        eprintln!("fin-workers: --metal-archive needs an absolute path that does not exist");
+        return 2;
+    }
+    match warm_up(Some(path)) {
+        Ok(r) => match serde_json::to_string(&r) {
+            Ok(line) => {
+                println!("{line}");
+                0
+            }
+            Err(e) => {
+                eprintln!("fin-workers: {e}");
+                1
+            }
+        },
+        Err(e) => {
+            eprintln!("fin-workers: {}: {}", e.code, e.message);
+            1
+        }
+    }
 }

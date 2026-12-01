@@ -186,7 +186,7 @@ mod tests {
             tmp: format!("{job}/helpers/h1/tmp").into(),
             caches: vec![],
             devices: vec![],
-                server_data: "/srv/fin".into(),
+            server_data: "/srv/fin".into(),
             scope: WorkerScope::Helper {
                 job_dir: job.into(),
                 helper_dir: format!("{job}/helpers/h1").into(),
@@ -327,7 +327,7 @@ mod tests {
             tmp: "/srv/fin/jobs/j1/tmp".into(),
             caches: vec![],
             devices: vec![],
-                server_data: "/srv/fin".into(),
+            server_data: "/srv/fin".into(),
             scope: WorkerScope::Cold {
                 job_dir: "/srv/fin/jobs/j1".into(),
                 sources: vec![],
