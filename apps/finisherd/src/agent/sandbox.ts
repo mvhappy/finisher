@@ -51,6 +51,13 @@
 // (`sandbox.violation`, spec §8.8). A seccomp kill (`SIGSYS`, plan Task 4) is not attributed:
 // the exit status of a process the filter killed is the same as one that sent itself `SIGSYS`,
 // so an agent could forge it.
+// **Windows outside the container** (O10: every CLI session; any session while the `agent` profile
+// is not ready there): each process starts as `fin-sandbox-exec --restricted -- <argv>`, a
+// restricted copy of `finisherd`'s token with the logon SID deny-only, in a kill-on-close job
+// (owner decision 2026-11-28, #189 option B): the tree runs as the user, the CLI's home and the
+// user's files as before, but cannot open the per-start keys `rotateKeys` grants through the
+// logon SID alone, nor `finisherd`'s or `fin`'s hardened process objects (spec 7 §25.4 for what
+// it leaves).
 // On Windows the launcher's AppContainer reaches only what the ACL broker granted (plan 7C
 // Task 10): the agent table (`sandboxAgentGrants`: the masks follow the policy) is granted
 // before the first process starts (re-granting an entry the broker already holds is a no-op),
@@ -80,7 +87,9 @@ import { SCOPE_ENV, sweepMarked } from "../sandbox/marked-sweep.ts";
 import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-marker.ts";
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
-import { unconfinedGuard } from "./cli-unconfined.ts";
+import { cliHomeParent } from "./cli-home-choice.ts";
+import { denyRootsOf, unconfinedGuard } from "./cli-unconfined.ts";
+import { acquireCliTmp, removeCliTmp } from "./cli-tmp.ts";
 import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.ts";
 import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
@@ -260,6 +269,7 @@ export function openHostSandbox(purpose: "detect" | "probe", harness: Harness, d
         cleanup: async () => {
           if (workspace !== undefined) await rm(workspace, { recursive: true, force: true, maxRetries: 3 }).catch(() => 0);
           await removeHostDirs(agents, id).catch(() => 0);
+          await removeCliTmp(deps.serverData, id).catch(() => 0);
         },
       },
       deps,
@@ -335,6 +345,8 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
   const marker = randomBytes(16).toString("hex");
   // Set once a process may start without the launcher: the close then sweeps the marker.
   const unlaunched = { v: false };
+  // Claude Code's CLI temporary directory, held until the box closes (review 3: `cli-tmp.ts`).
+  const tmpHold: { v: (() => Promise<void>) | undefined } = { v: undefined };
   // Where the marker is recorded for crash recovery (`scope-marker.ts`), once it is.
   let recorded: string | undefined;
   const forget = () => {
@@ -347,14 +359,22 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
       const first = sandboxMode(status.agent, status.os);
       if (typeof first !== "string") throw first;
       // The CLI's home, each root resolved once (`realpath` only, never anything under it).
-      const home: CliHome | undefined = b.cliHome ? await resolveCliHome(b.harness, platform, parent) : undefined;
+      // The chosen home (#874: the setting, `finisherd`'s variable, the login shell's, the default).
+      const homeEnv = b.cliHome ? await cliHomeParent(b.harness, deps.serverData, platform, parent) : parent;
+      const home: CliHome | undefined = b.cliHome ? await resolveCliHome(b.harness, platform, homeEnv) : undefined;
       // Where the CLI's home cannot be granted to the CLI alone (module docs): on Windows (O10)
       // the session runs `direct`; under O5 only the CLI process does (`cliDirect`).
       const unconfinable = first === "launcher" && home?.unconfinable !== undefined ? home.unconfinable : undefined;
       const mode: SandboxMode = unconfinable === "O10" ? "direct" : first;
       const cliDirect = unconfinable === "O5";
       const p = await b.prepare(mode, status.os);
-      const { workspace, input: base } = p;
+      const { workspace, input: prepared } = p;
+      // Claude Code's CLI temporary directory, outside server data (#189, `cli-tmp.ts`): refused
+      // where it would lie in a folder the session is denied reading; the profile grants it.
+      const held = b.harness === "claudeCode" ? await acquireCliTmp(deps.serverData, b.id, await denyRootsOf(prepared, status.os, platform, deps.agentDenyRead)) : undefined;
+      tmpHold.v = held?.release;
+      const cliTmp = held?.dir;
+      const base: AgentInput = cliTmp === undefined ? prepared : { ...prepared, cliTmp };
       const env = { ...p.env, [SCOPE_ENV]: marker };
       unlaunched.v = mode === "direct" || cliDirect;
       // Before any process: a crash then leaves the marker for the next start's sweep (issue #526).
@@ -375,12 +395,15 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         }
         await grant(base);
       }
-      const launcher = mode === "launcher" ? (deps.launcher ?? resolveSandboxExecPath)() : "";
+      // Windows outside the container (O10, or the profile not ready): every process through the
+      // launcher's restricted token (#189 option B, module docs).
+      const restricted = process.platform === "win32" && platform === "win32";
+      const launcher = mode === "launcher" || restricted ? (deps.launcher ?? resolveSandboxExecPath)() : "";
       // A profile that confines nothing anyway keeps its own warning (it says more).
       const warning = unconfinable !== undefined && status.agent.kind === "enforced" ? cliHomeWarning(status.os, unconfinable) : profileWarning("agent", status.os, status.agent);
       // Refused besides while the session is unconfined (O5, direct, Windows): the profile's own
       // deny-read list, resolved, less the session's own folders (`cli-unconfined.ts`).
-      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead));
+      const built = home === undefined ? undefined : cliHomeRule(home, workspace, platform, await unconfinedGuard(base, status.os, home, platform, deps.agentDenyRead, cliTmp));
       // No inventory source may lie where a session can write (reviews 7D codexo-12 C, codexo-13):
       // this session's own roots and the server-wide ones (`cli-overlap.ts`), at the start (a clear
       // refusal) and at every check (`CliHomeRule.writable`). A host sandbox runs no agent: no check.
@@ -409,6 +432,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
         workspace,
         ...(p.workspaceGiven === undefined ? {} : { workspaceGiven: p.workspaceGiven }),
         ...(p.shared === undefined ? {} : { shared: p.shared }),
+        ...(cliTmp === undefined ? {} : { cliTmp }),
         ...(rule === undefined ? {} : { cliHome: rule }),
         spawn: (argv, opts) =>
           Effect.tryPromise({
@@ -425,7 +449,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               const s = { id: b.id, harness: b.harness };
               if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform);
               // The CLI process: `finisherd`'s own home names over the session's (`cliEnv`).
-              const cli = opts.cliHome === true ? cliEnv(b.harness, platform, parent) : undefined;
+              const cli = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
               let childEnv = env;
               if (opts.env !== undefined || cli !== undefined) {
                 childEnv = { ...env, ...opts.env, ...cli };
@@ -449,7 +473,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 }
               }
               if (closed.v) throw finError("SESSION_INTERRUPTED", "the session's sandbox is closed", { sessionId: b.id });
-              const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, argv, cwd, childEnv, platform, (exit, launcherFailed) => {
+              // Any process of the session not in the container (per spawn, #189 review).
+              const run = !launched && restricted ? [launcher, "--restricted", "--", ...argv] : argv;
+              const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, run, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });
               const kept = keepOutput(child);
@@ -467,11 +493,13 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
     },
     catch: toFinError,
   });
-  const opened = open.pipe(Effect.tapError(() => Effect.promise(async () => (forget(), await gone()))));
+  const opened = open.pipe(Effect.tapError(() => Effect.promise(async () => (forget(), await tmpHold.v?.(), await gone()))));
   return Effect.acquireRelease(opened, () =>
     Effect.promise(async () => {
       closed.v = true;
       await killAll(children, deps.killGraceMs ?? 5_000);
+      // No process of the box is left: its CLI temporary directory goes with its last holder.
+      await tmpHold.v?.();
       // What left its group without the launcher (module docs), on this host (`platform` may be
       // a test's): Linux and macOS.
       if (unlaunched.v && (process.platform === "linux" || process.platform === "darwin")) {

@@ -1,5 +1,5 @@
 //! The media feature's error codes (#323): seeded from the old exit tables, with the comments
-//! they stood under there; details typed in Task 4c (`media/{probe,checks,export,devices}.rs`).
+//! they stood under there; details typed in Task 4c (`media/{probe,checks,export,export_warnings,devices}.rs`).
 //! `ENCODE_FAILED`, `PREVIEW_SESSION_CLOSED` and `WORKER_PROTOCOL` stay `Open` (see their rows).
 
 use schemars::JsonSchema;
@@ -16,12 +16,15 @@ mod checks;
 mod devices;
 #[path = "media/export.rs"]
 mod export;
+#[path = "media/export_warnings.rs"]
+mod export_warnings;
 #[path = "media/probe.rs"]
 mod probe;
 pub use cache::*;
 pub use checks::*;
 pub use devices::*;
 pub use export::*;
+pub use export_warnings::*;
 pub use probe::*;
 
 const F: &str = "media";
@@ -101,6 +104,10 @@ pub const CODES: &[Entry] = &[
     // 6E Task 14: no encoder here serves an export's template (fix: the codec plugin, or
     // `av1-web`), and an export's encode or verification failed.
     Entry::typed::<ExportTemplateUnsupported>(F, Unavailable),
+    // 6E Task 35 (owner decision 2026-11-28): an H.264 export written at a level above the one
+    // its template derives, the smallest its measured stream fits (a warning in the report,
+    // classed as the other report warnings are).
+    Entry::typed::<LevelRaised>(F, Internal),
     // Open (Task 4c): its ~40 sites (the fin-codecs backends, the worker's verify and I/O
     // wrappers) disagree on field types: `cause` is a code string (`proxy_audio.rs`) or a nested
     // error's details (`render.rs`, `render_verify.rs`); `video`/`audio` are booleans for

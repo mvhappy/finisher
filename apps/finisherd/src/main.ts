@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer } from "effect";
 import {
   type CliArgs,
+  canonicalServerData,
   ensureServerData,
   parseArgs,
   cachedOrigins,
@@ -17,7 +18,7 @@ import {
   socketPath,
   writeServerInfo,
 } from "./config.ts";
-import { serverIdentity } from "@finisher/fin-node";
+import { sandboxHardenProcess, sandboxProtectServerData, serverIdentity } from "@finisher/fin-node";
 import { canonicalEndpoint } from "./auth/crypto.ts";
 import { isEntry } from "./entry.ts";
 import { Handshake, HandshakeTag } from "./auth/handshake.ts";
@@ -43,6 +44,7 @@ import { AgentJournal } from "./agent/journal.ts";
 import { SessionCredentials } from "./agent/credentials.ts";
 import { agentJobPolicy } from "./agent/job-policy.ts";
 import { BranchLineage } from "./agent/reach.ts";
+import { sweepCliTmp } from "./agent/cli-tmp.ts";
 import { sweepHostSandboxes } from "./agent/session-dirs.ts";
 import { layerFonts } from "./fonts.ts";
 import { Diagnostics, makeDiagnostics } from "./diagnostics.ts";
@@ -102,7 +104,7 @@ export { StderrLogger } from "./run-serve.ts";
  * engines and remove `finisherd.json`.
  */
 export const serve = ({
-  serverData,
+  serverData: givenServerData,
   onReady,
   onAgentCore,
   agents: agentOptions,
@@ -121,7 +123,14 @@ export const serve = ({
 }: ServeOptions) =>
   Effect.scoped(
     Effect.gen(function* () {
-      yield* Effect.try({ try: () => ensureServerData(serverData), catch: startFailure });
+      // Windows: this process, its token and its threads closed to the user SID before any secret
+      // is read, so the restricted agent CLI tree cannot read the keys from its memory (#189 option
+      // B; a no-op elsewhere). A failure fails the start.
+      yield* Effect.try({ try: () => sandboxHardenProcess(), catch: startFailure });
+      yield* Effect.try({ try: () => ensureServerData(givenServerData), catch: startFailure });
+      // Every path below is built from server data as the disk spells it (#870: a worker's
+      // fin-shm compares final paths exactly); the pipe name keeps the given spelling.
+      const serverData = yield* Effect.try({ try: () => canonicalServerData(givenServerData), catch: startFailure });
       // Held until shutdown, before touching the socket: claim + listen is then race-free.
       yield* withServerLock(serverData);
       // The ACL broker (plan 7C Task 10; Windows, a no-op elsewhere) completes what a crash left
@@ -133,6 +142,8 @@ export const serve = ({
       yield* sweepAtStart(acl);
       // Host sandboxes (plan 7D Task 3b) a crash left: none is alive before anything listens.
       yield* Effect.promise(() => sweepHostSandboxes(serverData));
+      // Claude Code's CLI temporary directories outside server data (#189): this server's only.
+      yield* Effect.promise(() => sweepCliTmp(serverData));
       // The control store (5A Task 1) before any listener: the environment id, the audit log.
       // The id, and why it was just renewed (a copy, or moved): 5B's moved check reads it below.
       const identity = yield* Effect.try({ try: () => serverIdentity(serverData), catch: startFailure });
@@ -152,10 +163,14 @@ export const serve = ({
       // New `local.key` and `console.key` (5A Task 2) before the socket is claimed: a key read
       // while this server listens is always this server's. `auth/` and `run/` are private.
       const keys = yield* Effect.try({ try: () => rotateKeys(serverData), catch: startFailure });
+      // Windows: the secret set (`auth/`, `secrets/`, the journal, the trace store, `control.db`,
+      // `settings.json`) denied to the agent CLI tree's marker SID (#189 option (d)), before any
+      // session starts; a no-op elsewhere. A failure fails the start.
+      yield* Effect.try({ try: () => sandboxProtectServerData(serverData), catch: startFailure });
       // `auth/` stays out of Time Machine (review of Tasks 8–9, M3): a backup of
       // `credential.master` would outlive every rotation. Best effort: a warning if it fails.
       excludeFromBackups(authDir(serverData));
-      const socket = socketPath(serverData);
+      const socket = socketPath(givenServerData);
       yield* claimSocketPath(socket);
       const tickets = yield* makeTickets();
       // The journal opens under the settings already read, before any transport listens.
@@ -194,10 +209,10 @@ export const serve = ({
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
-      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag)); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
+      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, reservedTxId: media.reservedTxId, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -557,6 +572,9 @@ function main(argv: ReadonlyArray<string>): void {
     return;
   }
   // Developer mode: the person approves the plugin's permissions here before anything starts.
+  // The given server-data spelling is enough (#870): approval only checks that the plugin folder
+  // lies outside server data (`loadDevPlugin` resolves both) and builds no worker path; serve()
+  // takes the canonical spelling for those.
   void approveDevPlugin(args.pluginDir, args.serverData).then(
     (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
     (e: unknown) => void (process.exitCode = devRefused(e)),

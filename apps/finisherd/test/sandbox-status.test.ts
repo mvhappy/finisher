@@ -42,7 +42,7 @@ const deps = (status: SandboxStatus, reporter?: SandboxReporter) => ({
 });
 
 /** fin-sandbox's `READY` per OS (`crates/fin-sandbox/src/status.rs`, mirrored by its `tests/status.rs`). */
-const READY: Record<string, readonly string[]> = { linux: ["plugin", "worker", "hook", "agent"], macos: ["plugin", "hook"], windows: ["plugin"] };
+const READY: Record<string, readonly string[]> = { linux: ["plugin", "worker", "hook", "agent"], macos: ["plugin", "worker", "hook", "agent"], windows: ["plugin"] };
 const STUB = "FIN_TEST_SANDBOX_STATUS";
 const READY_STUB = "FIN_TEST_SANDBOX_READY";
 const NS_STUB = "FIN_TEST_SANDBOX_NAMESPACES";

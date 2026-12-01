@@ -9,7 +9,8 @@
 //! sources of what runs a job: the worker (`fin-workers` and every crate it links by path), the
 //! prepare and the commit of a media kind (fin-node's `media/`, the store it reads revs from) and
 //! the server's job engine and kinds (`apps/finisherd/src/{jobs,media}`, and the cold plugin job's
-//! `plugins/host/cold.ts`). Any literal counts (a code matched on as well as raised): a row taking
+//! `plugins/host/cold.ts`, and the model choice's errors the analyze kind ends a job with,
+//! `analysis/model-choice.ts`, 8C Task 29). Any literal counts (a code matched on as well as raised): a row taking
 //! the keys it never gets costs nothing, one refusing a key it does get fails strict mode.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,12 +23,13 @@ use serde_json::Value;
 const RELAYED: [&str; 3] = ["job", "asset", "fix"];
 
 /// Beside the worker's crates: the host side of a job.
-const HOST: [&str; 5] = [
+const HOST: [&str; 6] = [
     "crates/fin-node/src/media",
     "crates/fin-store/src",
     "apps/finisherd/src/jobs",
     "apps/finisherd/src/media",
     "apps/finisherd/src/plugins/host/cold.ts",
+    "apps/finisherd/src/analysis/model-choice.ts",
 ];
 
 fn repo() -> PathBuf {

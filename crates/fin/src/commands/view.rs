@@ -28,7 +28,7 @@ pub struct StatusArgs {}
 /// as it sends them (`ProjectStatusView` in `@finisher/contracts`); `leases` is its `leases` as
 /// a table ([`LeaseRow`]); `readOnly` is the project's, else the branch's own
 /// `branches[].readOnly` (`{reason, scope}`: a fork or conflict copy in its subtree, another
-/// device's branch, or its lease's reason).
+/// device's branch, or its lease's reason). `warnings` leads with the server's sandbox warnings.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StatusOutput {
@@ -69,6 +69,11 @@ pub struct StatusOutput {
     pub warnings: Option<Vec<StatusWarning>>,
     #[serde(default)]
     pub warnings_total: Option<usize>,
+    /// The branch's automatic refreshes since the project opened on the server (6E Task 29).
+    #[serde(default)]
+    pub auto_refreshed: Option<Vec<super::asset_refresh_out::RefreshedRow>>,
+    #[serde(default)]
+    pub auto_refreshed_total: Option<usize>,
 }
 
 /// One branch lease of `fin status` (U2 stage 3, spec 4 §4.9.3 "Status"): held here, held or
@@ -315,10 +320,32 @@ pub fn status(backend: &dyn Backend, g: &Globals) -> Result<Value, CoreError> {
         "assets": p.assets.keys().collect::<Vec<_>>(),
         "fonts": { "missing": list("missing"), "fetching": list("fetching"),
                    "failed": list("failed"), "unmeasured": unmeasured_list(&marks) },
-        "warnings": st["warnings"].as_array().cloned().unwrap_or_default(),
+        "warnings": warnings(backend, &st["warnings"]),
+        "autoRefreshed": super::asset_refresh_out::refreshed_rows(&st, &id),
     });
     summarise(&mut doc);
     Ok(crate::seen::saw(backend, &reference, &snap, doc))
+}
+
+/// The server's sandbox warnings (`server.status`), then the project's: on a host where media
+/// workers, hooks, agents or plugins run unconfined, `fin status` says so persistently too (spec 6
+/// §3.5.1, F2; sp7 §8.9; sp8 §3.1; #864). They come first, so the summary's cap never cuts them.
+/// A `server.status` that does not answer (no `server.read`) adds none, never failing the status.
+fn warnings(backend: &dyn Backend, project: &Value) -> Vec<Value> {
+    let unconfined =
+        |w: &&Value| w["code"] == "SANDBOX_DISABLED" || w["code"] == "PLUGINS_UNCONFINED";
+    let mut all: Vec<Value> = match backend.server_call("server.status", json!({})) {
+        Ok(server) => server["warnings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(unconfined)
+            .cloned()
+            .collect(),
+        Err(_) => vec![],
+    };
+    all.extend(project.as_array().cloned().unwrap_or_default());
+    all
 }
 
 /// A branch's own `readOnly` (`{reason, scope}`) with its reason's `fix`, as the project's
@@ -350,7 +377,7 @@ fn lease_rows(leases: &Value, views: &[Value]) -> Vec<Value> {
 /// `fin status` is a summary (review batch L): its project-sized lists keep
 /// [`inspect::SUMMARY_CAP`] entries, with `<key>Total` when cut, and `<key>Next` where a command
 /// lists the rest: `timelines` (total only), each timeline's `tracks` ([`timelines`]),
-/// `assets`, `unmergedBranches`, `warnings` (total only), `fonts.missing|fetching|failed`
+/// `assets`, `unmergedBranches`, `warnings` and `autoRefreshed` (total only), `fonts.missing|fetching|failed`
 /// (`fin fonts ls --pinned`) and `fonts.unmeasured` (total only).
 fn summarise(doc: &mut Value) {
     let assets = format!("asset ls --offset {}", inspect::SUMMARY_CAP);
@@ -358,6 +385,7 @@ fn summarise(doc: &mut Value) {
     inspect::cut(doc, "assets", Some(&assets));
     inspect::cut(doc, "unmergedBranches", Some("branch ls"));
     inspect::cut(doc, "warnings", None);
+    inspect::cut(doc, "autoRefreshed", None);
     for key in ["missing", "fetching", "failed"] {
         inspect::cut(&mut doc["fonts"], key, Some("fonts ls --pinned"));
     }

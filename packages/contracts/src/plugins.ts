@@ -115,6 +115,22 @@ export interface RegistryRefreshResult {
 export const PluginSourceSchema = Schema.Literals(["bundled", "registry", "dev"]);
 export const PluginStateSchema = Schema.Literals(["active", "disabled", "revoked", "crashLoop"]);
 export const PluginKindSchema = Schema.Literals(["content", "code"]);
+/**
+ * Who disabled an installed plugin (8I Task 9, first-class spec §4.6 part 3): a person (their
+ * disable, or a code plugin never enabled), a signed advisory's revocation (`advisory`: its
+ * blocking hooks keep failing closed until a person disables it or reinstalls), or the start, for
+ * a plugin without guards whose store folder is gone (`storeMissing`).
+ */
+export const PluginDisabledBySchema = Schema.Literals(["person", "advisory", "storeMissing"]);
+
+/** A crash loop in one project (`projectId`) or one library (`libraryId`), not the server's (8J Task 1). */
+export const CrashLoopProblemSchema = Schema.Struct({
+  code: Schema.Literal("PLUGIN_CRASH_LOOP"),
+  projectId: Schema.optional(Schema.String),
+  libraryId: Schema.optional(Schema.String),
+  startedAt: Schema.Number,
+});
+export type CrashLoopProblem = typeof CrashLoopProblemSchema.Type;
 
 /** An installed plugin (a `plugins` row; spec §5.1). */
 export const InstalledRowSchema = Schema.Struct({
@@ -134,6 +150,19 @@ export const InstalledRowSchema = Schema.Struct({
   problem: Schema.optional(Schema.String),
   /** Code plugins in `plugin.list`: whether its processes start under 7C's `plugin` profile (false until it is enforced). */
   confined: Schema.optional(Schema.Boolean),
+  /**
+   * "Agents may call this plugin unasked" (8J Task 2): `true` unasked, `false` ask; absent is not
+   * unasked. The grants decide whether the question arises (`net` or `secrets`), not this field:
+   * a row installed before the record existed has none yet.
+   */
+  agentsUnasked: Schema.optional(Schema.Boolean),
+  /** Who disabled it (`PluginDisabledBySchema`); absent while it is enabled. */
+  disabledBy: Schema.optional(PluginDisabledBySchema),
+  /**
+   * In `plugin.list` and `plugin.info`: the plugin's crash loops in one project or one library
+   * (8J Task 1), `startedAt` when each began (ms); the server-wide one is `state: crashLoop`.
+   */
+  problems: Schema.optional(Schema.Array(CrashLoopProblemSchema)),
 });
 export type InstalledRow = typeof InstalledRowSchema.Type;
 

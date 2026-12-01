@@ -142,8 +142,9 @@ Agent sessions (sub-project 7):
   cache status [--json]                    the media cache: its size against the cap, by recipe
   workspace ls --project <dir|id> [--session <id>] [--json]
                                            a project's agent workspace: its files, and which the edit uses
-  models ls [--json]                       the models enabled plugins name: size, licence, attribution, state
-  models fetch <model>...                  fetch models now (also with analysis.models.autoFetch off)
+  models ls [--json]                       the models enabled plugins name: chosen, languages, size, licence,
+                                           attribution, state
+  models fetch <model>...                  fetch chosen models now (also with analysis.models.autoFetch off)
   review policy show --project <dir|id> [--json]
                                            protected branches, required review, auto merge
   sandbox network status [--json]          Windows: whether the no-network firewall filter is installed
@@ -173,6 +174,8 @@ These change something (each needs an interactive terminal and your confirmation
                                            delete what no edit needs: ended sessions' drafts, old looks,
                                            copies no commit ever named (shows the list first)
   models rm <model>...                     delete models' files (refused while a stage or a job uses one)
+  models choose <model> [--off] [--plugin <id>]
+                                           choose a model to download and analyze with (--off: stop using it)
   sandbox network install|uninstall        Windows: add or remove the no-network firewall filter
                                            (asks for an administrator's approval)
   review policy set --project <dir|id> [--protect <branch>]... [--unprotect <branch>]...
@@ -192,13 +195,16 @@ These change something (each needs an interactive terminal and your confirmation
                                            no root given: shows the root's SHA-256 and waits for you to type it back
   registry rm <id>
   registry forget --root <sha256>
-  plugin install <id>[@<version>] [--registry <id>] [--auto-update] [--accept-copyleft]
+  plugin install <id>[@<version>] [--registry <id>] [--auto-update] [--accept-copyleft] [--agents allow|ask]
                                            prints the plan with its risks and asks for yes; for third-party code
                                            it warns first and asks for the plugin's id typed back
   plugin update <id>[@<version>] [--registry <id>] [--allow-downgrade] [--auto-update | --no-auto-update]
                                            --allow-downgrade needs the exact version
+                                           both take --agents allow|ask for a plugin holding net or secrets:
+                                           whether agents may call it without asking you (ask when not given)
+  plugin agents <id> allow|ask             change that afterwards
   plugin rm <id> [--purge-data]
-  plugin enable|disable <id>
+  plugin enable <id> [--project <projectId>] | disable <id>
 
 A credential's file is its only copy: keep it where only you can read it. Durations are like
 90m, 24h or 7d; agent credentials expire after 24h unused or 7d, MCP ones after 30d unused.`;

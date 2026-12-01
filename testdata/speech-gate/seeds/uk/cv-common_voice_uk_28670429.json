@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_28670429",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Треба","startMs":720,"endMs":1050},
+    {"text":"комусь","startMs":1050,"endMs":1390},
+    {"text":"поїхати,","startMs":1390,"endMs":1970},
+    {"text":"зв’язатися,","startMs":1970,"endMs":2700},
+    {"text":"роздивитися,","startMs":2700,"endMs":3300},
+    {"text":"як","startMs":3300,"endMs":3510},
+    {"text":"там.","startMs":3510,"endMs":3720}
+  ]
+}

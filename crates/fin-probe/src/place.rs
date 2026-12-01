@@ -3,12 +3,14 @@
 //!
 //! - [`kind_of`]: the kind a file's first bytes say it is ([`super::sniff`], the probe's own
 //!   allow-list); a type outside it is `ASSET_TYPE_UNSUPPORTED {path, detected?}`.
-//! - [`check`]: the file opened as the probe opens it (beneath a root when given), its size
-//!   checked against its kind's limit (`packages/contracts/limits.json`: 2 GiB a media file or
-//!   image, 16 MiB an SVG or Lottie template) **before anything is probed**:
+//! - [`check`]: a file to link where it lies, opened as the probe opens it (beneath a root when
+//!   given), its size checked against its kind's linked limit (`packages/contracts/limits.json`
+//!   `linkedMaxBytes`: none for a media file or image, which is never copied (#869); 16 MiB an
+//!   SVG or Lottie template, read whole) **before anything is probed**:
 //!   `ASSET_TOO_LARGE {path, size, max, kind}`.
 //! - [`stage`]: a workspace file copied into a private staging file while it is hashed, bounded
-//!   by its kind's limit, then synced. The source is opened beneath the workspace folder with no
+//!   by its kind's placed limit (`placedMaxBytes`: 2 GiB a media file or image, 16 MiB an SVG or
+//!   Lottie template), then synced. The source is opened beneath the workspace folder with no
 //!   link on the way ([`crate::open`]: a symlink anywhere is `PATH_NOT_ALLOWED`), its first bytes
 //!   decide the kind before a byte is written, and everything after (probe, checks, placing)
 //!   reads the staged copy, never the workspace file again: a file the agent rewrites meanwhile
@@ -32,24 +34,47 @@ pub const LIMITS_JSON: &str = include_str!("../../../packages/contracts/limits.j
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LimitsDoc {
-    asset_max_bytes: BTreeMap<String, u64>,
+    placed_max_bytes: BTreeMap<String, u64>,
+    /// `None`: no limit.
+    linked_max_bytes: BTreeMap<String, Option<u64>>,
 }
 
-static LIMITS: LazyLock<BTreeMap<String, u64>> = LazyLock::new(|| {
-    serde_json::from_str::<LimitsDoc>(LIMITS_JSON)
-        .expect("packages/contracts/limits.json")
-        .asset_max_bytes
+static LIMITS: LazyLock<LimitsDoc> = LazyLock::new(|| {
+    serde_json::from_str::<LimitsDoc>(LIMITS_JSON).expect("packages/contracts/limits.json")
 });
+
+/// Which of the table's limits a file is held to (#869).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    /// A workspace file the server copies into `assets/` ([`stage`]).
+    Placed,
+    /// A file linked where it lies, nothing copied ([`check`]).
+    Linked,
+}
 
 /// How many first bytes decide a kind: the sniff's 16, and enough text to find an SVG's `<`.
 const HEAD: usize = 512;
 /// The copy's piece size.
 const CHUNK: usize = 1 << 20;
 
-/// The largest file of `kind` (`media`, `image`, `svg`, `lottieTemplate`); a kind the table
-/// does not list is bounded by the probe's read limit only (fonts and LUTs are read whole).
-pub fn max_bytes(kind: &str) -> u64 {
-    LIMITS.get(kind).copied().unwrap_or(READ_LIMIT)
+/// The largest file of `kind` (`media`, `image`, `svg`, `lottieTemplate`) for `use_`, `None`
+/// for no limit (a linked media file or image); a kind the table does not list is bounded by the
+/// probe's read limit only (fonts and LUTs are read whole).
+pub fn max_bytes(use_: Use, kind: &str) -> Option<u64> {
+    match use_ {
+        Use::Placed => Some(
+            LIMITS
+                .placed_max_bytes
+                .get(kind)
+                .copied()
+                .unwrap_or(READ_LIMIT),
+        ),
+        Use::Linked => LIMITS
+            .linked_max_bytes
+            .get(kind)
+            .copied()
+            .unwrap_or(Some(READ_LIMIT)),
+    }
 }
 
 /// The kind `head` (a file's first bytes) shows, for the limits: `media`, `image`, `svg`,
@@ -105,11 +130,13 @@ pub fn too_large(path: &Path, size: u64, max: u64, kind: &str) -> CoreError {
     ))
 }
 
-/// The kind of a file whose first bytes are `head` and whose size is `size`, within its limit.
-pub fn limit(path: &Path, head: &[u8], size: u64) -> Result<&'static str, CoreError> {
+/// The kind of a file whose first bytes are `head` and whose size is `size`, within its limit
+/// for `use_`.
+pub fn limit(path: &Path, head: &[u8], size: u64, use_: Use) -> Result<&'static str, CoreError> {
     let kind = kind_of(head).map_err(|d| type_unsupported(path, d))?;
-    let max = max_bytes(kind);
-    if size > max {
+    if let Some(max) = max_bytes(use_, kind)
+        && size > max
+    {
         return Err(too_large(path, size, max, kind));
     }
     Ok(kind)
@@ -143,13 +170,13 @@ fn opened(root: Option<&Path>, path: &Path) -> Result<(File, std::fs::Metadata),
     }
 }
 
-/// The limits of the file at `path` (beneath `root` when given, as [`crate::probe_beneath`]
-/// opens it), from its size and first bytes; nothing else is read.
+/// The linked-file limits of the file at `path` (beneath `root` when given, as
+/// [`crate::probe_beneath`] opens it), from its size and first bytes; nothing else is read.
 pub fn check(root: Option<&Path>, path: &Path) -> Result<Checked, CoreError> {
     let (mut file, meta) = opened(root, path)?;
     let mut head = [0u8; HEAD];
     let n = read_up_to(&mut file, &mut head).map_err(|e| io_error(path, &e))?;
-    let kind = limit(path, &head[..n], meta.len())?;
+    let kind = limit(path, &head[..n], meta.len(), Use::Linked)?;
     Ok(Checked {
         kind,
         size: meta.len(),
@@ -202,7 +229,7 @@ fn create(dest: &Path) -> io::Result<File> {
 }
 
 /// Copies `path` (a regular file beneath the canonical `root`, reached with no link on the way)
-/// to the new file `dest` while hashing it, at most its kind's limit, then syncs `dest`. The
+/// to the new file `dest` while hashing it, at most its kind's placed limit, then syncs `dest`. The
 /// kind comes from the first piece, before anything is written. On any refusal or failure
 /// `dest` is removed. `PATH_NOT_ALLOWED`, `ASSET_TYPE_UNSUPPORTED`, `ASSET_TOO_LARGE` (also for
 /// a file that grows past the limit while it is copied), the open's errors, `IO_ERROR` for the
@@ -211,8 +238,8 @@ pub fn stage(root: &Path, path: &Path, dest: &Path) -> Result<Staged, CoreError>
     let (mut file, meta) = opened(Some(root), path)?;
     let mut buf = vec![0u8; CHUNK];
     let mut n = read_up_to(&mut file, &mut buf).map_err(|e| io_error(path, &e))?;
-    let kind = limit(path, &buf[..n], meta.len())?;
-    let max = max_bytes(kind);
+    let kind = limit(path, &buf[..n], meta.len(), Use::Placed)?;
+    let max = max_bytes(Use::Placed, kind).unwrap_or(u64::MAX);
     let staging_error = |e: io::Error| {
         CoreError::new(
             "IO_ERROR",

@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_36947767",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Не","startMs":1270,"endMs":1530},
+    {"text":"прошу","startMs":1530,"endMs":1970},
+    {"text":"в","startMs":1970,"endMs":2080},
+    {"text":"тебе","startMs":2080,"endMs":2340},
+    {"text":"милосердя","startMs":2340,"endMs":3100},
+    {"text":"для","startMs":3100,"endMs":3310},
+    {"text":"себе.","startMs":3310,"endMs":3820}
+  ]
+}

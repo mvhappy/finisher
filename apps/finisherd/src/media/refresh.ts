@@ -40,12 +40,14 @@ import { under } from "../mounts.ts";
 import { fingerprintMatches } from "./asset-url.ts";
 import { isBusy, ORIGINAL_FS } from "./original-fs.ts";
 import { type AssetRecord, type RefreshDeps, type RefreshHeld, refreshOp } from "./refresh-op.ts";
+import { REFRESH_AUTHOR } from "./refresh-chain.ts";
 import { assetFile } from "./roots.ts";
 import type { DeclinedFiles } from "./declined.ts";
+import type { RefreshDone } from "./refresh-after.ts";
 import { type FileId, fileIdOf, type UnconfinedSessions, type VettedOriginals, type VettedRow } from "./vetted.ts";
 
-/** The author of an automatic refresh. */
-export const REFRESH_AUTHOR = "system:refresh";
+/** The author of an automatic refresh (defined once, in `refresh-chain.ts`). */
+export { REFRESH_AUTHOR };
 /** The branch the open's sweep considers. */
 const OPEN_BRANCH = "main";
 
@@ -65,6 +67,10 @@ export interface AutoRefreshDeps extends RefreshDeps {
   readonly inSession: (projectId: string, branch: string) => Effect.Effect<boolean, FinError>;
   readonly log?: (message: string) => void;
   readonly clock?: () => number;
+  /** Task 29: a refresh committed (its notice, the old content pinned: `refresh-after.ts`). */
+  readonly refreshed?: (done: RefreshDone) => Promise<void> | void;
+  /** Task 29: the refresh aftermath's reconciles of the project done (declined files and the vetted row current), awaited before each run. */
+  readonly settled?: (projectId: string) => Promise<void>;
 }
 
 /** An asset a refresh did not take on its own, and why (Task 28 lists it). */
@@ -250,7 +256,11 @@ export class AutoRefresh {
 
   #serial<T>(projectId: string, f: () => Promise<T>): Promise<T> {
     const before = this.#runs.get(projectId) ?? Promise.resolve();
-    const run = before.then(f, f);
+    const settled = async () => {
+      await this.#deps.settled?.(projectId).catch(() => undefined);
+      return f();
+    };
+    const run = before.then(settled, settled);
     const tail = run.catch(() => undefined);
     this.#runs.set(projectId, tail);
     void tail.then(() => {
@@ -340,6 +350,7 @@ export class AutoRefresh {
     if (!("refreshed" in o)) return undefined;
     // The row moves to the new file (`how: refresh`): its path, and the identity the probe read.
     this.#deps.vetted.refreshed(projectId, asset, { path: row.path, fileId: ident, fingerprint: o.fingerprint, by: "system" });
+    await Promise.resolve(this.#deps.refreshed?.({ projectId, branch, asset, txId: o.txId, from: fingerprint, to: o.fingerprint, fromDuration: record.duration, toDuration: o.probed.duration ?? undefined, path: row.path })).catch((e: unknown) => this.#log(`media: after the refresh of asset ${asset}: ${e instanceof Error ? e.message : String(e)}`));
     return { asset, refreshed: { txId: o.txId, fingerprint: o.fingerprint, rev: o.rev } };
   }
 

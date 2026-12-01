@@ -69,8 +69,14 @@ Alternating runs (nextest, cargo test, cargo test, nextest; load in brackets):
 | fin-core | 23 s (12.8), 29 s (11.5) | 51 s (14.5), 61 s (8.6) |
 | fin | 78-106 s | 139-202 s |
 
-Remaining: the owner's go to install cargo-nextest fleet-wide (dotfiles mise; MIT OR Apache-2.0),
-then tell L4 the command for land-check.
+Mac (M4, lane a, load ~1.7, `cargo nextest run -p fin-store`, 1566 passed, 4 skipped every run):
+on disk 517-570 s (cargo test) -> 307-318 s; on a 4 GiB RAM disk 350-352 s -> 138-140 s.
+
+Installed fleet-wide through the dotfiles mise config (owner yes, 2026-11-28; pinned 0.9.152).
+land-check runs Rust tests through nextest when it is installed (L4, merged d66d5343f).
+pc-worker-ubuntu's queue runner, code checks with a real rust build: rust tests p50 11.2 min
+(n=5, 28 Nov, cargo test) -> 5.7 min (n=34, after 28 Nov 21:37 CET, nextest); only indicative,
+since the before side is one afternoon and each check tests the crates its change reaches.
 
 ### Task 2: the fin-node addon after a Rust change
 
@@ -94,9 +100,11 @@ default threads usually 8 s wall, 30 s CPU, 4.2 GB peak; `--singleThreaded` 14-2
 `--checkers 2` 33 s (one run); but default runs also stalled: 618 s wall on 73 s CPU, and others of
 25-37 min (olhapi-t3code's worst: 64 min). `GOMEMLIMIT=2GiB` thrashes the collector (692 s, 506 s
 CPU): the live heap is above 2 GB. So running the gate's configs in parallel would multiply the
-peak and is dropped. Next: catch a stall (CPU, RSS, major faults, MemAvailable, other tsc processes)
-to confirm or rule out memory pressure, then decide between `--singleThreaded` under low memory and
-a lock that keeps one heavy tsc per machine. Pitfall found: `--checkers 2` placed after
+peak and is dropped. No stall in 2 h of sampling on pc-worker-ubuntu; the worst ones were on the
+low-memory olhapi-t3code. So the gate now runs each tsc `--singleThreaded` when less than
+`FIN_TYPECHECK_MIN_FREE_GIB` (default 6) is available, and logs any tsc slower than
+`FIN_TYPECHECK_SLOW_S` (default 120) with the free memory before and after, so the next stall leaves
+evidence. Whole gate on idle pc-worker-ubuntu: 17 s default, 23 s single-threaded. Pitfall found: `--checkers 2` placed after
 `-p <config>` makes tsc check nothing and exit 0 in 0.03 s (before `-p` it works; `--singleThreaded`
 works either way); the gate passes `-p` last.
 
@@ -105,6 +113,11 @@ works either way); the gate passes `-p` last.
 Propose to the owner: one target dir per lane (not per task), reused by the lane's worktrees one
 at a time, never two at once (AGENTS.md's stale-binary rule). Measured: 107 s → 61 s for
 `cargo test -p fin --no-run`, more for release and wasm. Needs lanes.md / AGENTS.md wording.
+Hazard found after it landed (another lane): cargo names a path crate's build without the
+worktree's path and judges it fresh by file times, so a worktree whose files are older than the
+dir's last build silently reuses the other branch's crates (reproduced with a 2-crate workspace).
+Each hand-off now runs `scripts/dev/target-handoff.mjs`, which touches the worktree's files:
+afterwards `cargo test -p fin --no-run` rebuilt in 16 s (no-op 1 s, cold 58 s, idle 12-core Linux).
 
 ### Task 6: store tests on a RAM disk on macOS
 
@@ -122,19 +135,41 @@ Linux-only.
 
 ### Task 7: incremental builds for the edit-test loop
 
-The dotfiles turn incremental off everywhere (disk), and sccache refuses incremental builds
-outright ("incremental compilation is prohibited"). Measured (`cargo test -p fin --no-run`, sccache
-off for both, load 12–28): a comment edit in `crates/fin` 23–24 s → 8–9 s; an added function in
-`fin-core` 64–82 s → 22–35 s. Cost: the dir's `debug/incremental` grew 4.5 GB (8.5 → 13 GB). Since
-sccache barely hits Rust across target dirs (above) but does cache C/C++ for the `-sys` crates,
-measure keeping only the C cache (`CC="sccache cc"`, `CXX="sccache c++"`, no `RUSTC_WRAPPER`)
-against today's wrapper on a cold build, then bring the owner: incremental for the dev profile,
-sccache for C only, and Task 5's per-lane dir (which recovers the third-party reuse).
+Owner chose option A (2026-11-28): dev-profile incremental, sccache for C/C++ only (no
+`RUSTC_WRAPPER`), one persistent target dir per lane (Task 5). Findings that shaped it: sccache only
+passes incremental rustc compiles through (uncached), and refuses every compile, C included, when
+`CARGO_INCREMENTAL` is in the environment, so incremental comes from dropping the dotfiles' `[build] incremental = false` (which
+overrides every profile); sccache is the host triple's `CC_<triple>`/`CXX_<triple>` so wasm builds
+keep their own compiler. Paired on pc-worker-ubuntu (`cargo test -p fin --no-run`, alternating in
+one load window, load 7-17): a fin-core edit 62-81 s -> 37-45 s; a `crates/fin` edit 22-29 s ->
+7-16 s; cold builds about equal; a target dir 4.9 -> 9.4 GB. Piloted on pc-worker-ubuntu by a
+hostname gate in the dotfiles (`env.sh.tmpl`, `dot_cargo/config.toml.tmpl`), then on every machine
+from 2026-11-28 12:52 CET (Windows has its own profile script).
+
+Real lane work does not isolate the change. `measure-agent-test-time.mjs --split` over 7 days of
+transcripts (worker1, worker2, olhapi-t3code; p50 minutes before -> after): `cargo test -p fin`
+0.8 -> 1.6 (48 -> 22 runs), 1.2 -> 0.0 (19 -> 1), 0.5 -> 1.1 (86 -> 8); `cargo test -p fin-store`
+0.2 -> 0.0 on t3code (47 -> 15) but 0.4 -> 2.6 on worker1 (61 -> 4). After the rollout most runs
+sit behind `heavy`, whose queue wait is inside the wall time, and the work moved to loaded flake
+loops, so the runs are fewer and not comparable. The paired benchmark above is the evidence for
+option A; its cost is about twice the target-dir size.
 
 ### Task 8: measurement coverage
 
 Extend `scripts/dev/measure-agent-test-time.mjs` to Codex session logs and T3 child threads, so
 fleet numbers include delegated runs, and re-measure the fleet after Tasks 1–7 land.
+
+### Task 9: the slow vitest files
+
+Single files cost 5-28 min each in lanes' transcripts: `workspace-watch.test.ts` (avg 19 min, max
+28), `speech-tasks.test.ts` (5, max 16), and on worker1 `analysis-catalog`, `analysis-stage`,
+`analysis-api` and `media-encoder-quality` (6-13 min). Profile each one alone on a quiet machine
+with the addon already built (`FIN_NODE_TEST_PREBUILT=1` once L4's build.ts change is in): how much
+is the global setup, server start-up, real media or model work, fixed waits or polling, and the
+tests themselves. Then cut what is not the test (shared fixtures, a started server reused within
+the file, waits replaced by the event they wait for), never a test or an assertion, and split a
+file only where its tests are independent. Done: before/after per file on one machine, the same
+tests passing.
 
 ## Round 2 (owner direction 2026-11-28 16:20)
 

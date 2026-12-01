@@ -42,6 +42,10 @@ pub struct InstallPlan {
     /// installs without a person's approval (§5.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_facing: bool,
+    /// "Agents may call this plugin unasked" (8J Task 2): present when the new version holds
+    /// `net` or `secrets`. Not part of the digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_access: Option<super::AgentAccess>,
     /// `package::tree_hash` of the staged tree; re-checked at commit.
     pub tree_hash: String,
     /// The signed target's SHA-256, for registry plans.
@@ -117,7 +121,9 @@ pub struct PlanModel {
 /// `modelLicence {model, license}` (a model off pl §18.2's list),
 /// `registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version
 /// runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
-/// {names}` (one the planned version lists as a retired alias: it stops running).
+/// {names}` (one the planned version lists as a retired alias: it stops running), `previewApi
+/// {kinds}` (the preview contribution kinds it contributes, which the host may change in a
+/// minor, fc §3.14).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanWarning {

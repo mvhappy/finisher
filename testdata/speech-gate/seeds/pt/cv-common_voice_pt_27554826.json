@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_pt_27554826",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Meu","startMs":800,"endMs":1000},
+    {"text":"filho","startMs":1000,"endMs":1420},
+    {"text":"tem","startMs":1420,"endMs":1600},
+    {"text":"seu","startMs":1600,"endMs":1830},
+    {"text":"guarda-sol.","startMs":1830,"endMs":2500}
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "clip": "mls-spanish-12249_11991_000013",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"con","startMs":0,"endMs":630},
+    {"text":"su","startMs":630,"endMs":780},
+    {"text":"cima","startMs":780,"endMs":1290},
+    {"text":"pintoresca","startMs":1480,"endMs":2470},
+    {"text":"de","startMs":2470,"endMs":2720},
+    {"text":"escarpadas","startMs":2720,"endMs":3730},
+    {"text":"rocas","startMs":3730,"endMs":4450},
+    {"text":"que","startMs":4450,"endMs":4620},
+    {"text":"se","startMs":4620,"endMs":4920},
+    {"text":"extiende","startMs":4920,"endMs":5630},
+    {"text":"por","startMs":5630,"endMs":5890},
+    {"text":"el","startMs":5890,"endMs":6070},
+    {"text":"este","startMs":6070,"endMs":6500},
+    {"text":"de","startMs":6500,"endMs":6600},
+    {"text":"la","startMs":6600,"endMs":6760},
+    {"text":"ciudad","startMs":6760,"endMs":7380},
+    {"text":"son","startMs":7700,"endMs":8030},
+    {"text":"panoramas","startMs":8030,"endMs":8760},
+    {"text":"que","startMs":8760,"endMs":8950},
+    {"text":"ávidamente","startMs":8950,"endMs":9840},
+    {"text":"busca","startMs":9840,"endMs":10380},
+    {"text":"el","startMs":10380,"endMs":10530},
+    {"text":"extranjero","startMs":10530,"endMs":11570}
+  ]
+}

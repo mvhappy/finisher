@@ -1,0 +1,14 @@
+{
+  "clip": "cv-common_voice_uk_21631216",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Перше","startMs":610,"endMs":900},
+    {"text":"успішне","startMs":900,"endMs":1310},
+    {"text":"сходження","startMs":1310,"endMs":1780},
+    {"text":"було","startMs":1780,"endMs":2010},
+    {"text":"здійснено","startMs":2010,"endMs":2400},
+    {"text":"двадцять","startMs":2400,"endMs":2780},
+    {"text":"дев'ятого","startMs":2780,"endMs":3210},
+    {"text":"травня.","startMs":3210,"endMs":3640}
+  ]
+}

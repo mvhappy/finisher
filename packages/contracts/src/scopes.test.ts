@@ -58,7 +58,10 @@ test("rpc_scopes_cover_every_rpc", () => {
       // `library.file`'s `path` and `library.files`' `dir` are relative to a library root, not a filesystem path to resolve;
       // `settings.write`'s `path` names a settings section (5B Decision 27).
       const notAFile = (tag.startsWith("library.") && (f === "path" || f === "dir")) || (tag === "settings.write" && f === "path");
-      if (need !== undefined && !notAFile) expect(rule.resolve ?? [], `${tag}.${f}`).toContain(need);
+      // `plugin.enable`'s `projectId` names the crash loop to end (8J Task 1), not a project to serve
+      // or reopen: the owner's call, and the handler refuses an id this server does not know.
+      const notServed = tag === "plugin.enable" && f === "projectId";
+      if (need !== undefined && !notAFile && !notServed) expect(rule.resolve ?? [], `${tag}.${f}`).toContain(need);
     }
     // Every write target is a payload field the branch resolver covers.
     // (A review item's `target` is added by the `review` resolver, not sent.)
@@ -448,7 +451,7 @@ test("no rule names a kind list", () => {
     const only = (rule as { only?: string }).only;
     if (only !== undefined) expect(Object.keys(RULE_WHO), tag).toContain(only);
   }
-  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(20);
+  expect(Object.values(RPC_SCOPES).filter((r) => (r as { only?: string }).only !== undefined)).toHaveLength(25);
 });
 
 /** The chain's stage-2 answer (`chain/authorize.ts`, in its order), spelled out from the kind lists. */

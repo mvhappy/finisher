@@ -287,35 +287,45 @@ export interface SourcesOptions {
   readonly branch: string;
   /** Per asset: its canonical channel count and whether it has video (from the snapshot). */
   readonly assets: Readonly<Record<string, { readonly channels: number; readonly video: boolean }>>;
-  /** The Opus track of a video asset's proxy (Task 13's fetcher); `undefined`: `audioSkipped`, no audio. */
-  readonly proxyAudio?: (asset: string) => Promise<OpusTrack | undefined>;
+  /**
+   * The Opus track of a video asset's proxy (Task 13's fetcher); `undefined`: `audioSkipped`, no
+   * audio. It calls `making` (with the job, when the server names one) while no proxy is ready.
+   */
+  readonly proxyAudio?: (asset: string, making: (job?: string | null) => void) => Promise<OpusTrack | undefined>;
   readonly decoding?: OpusDecoding;
   readonly onNotice?: (n: FeederNotice) => void;
   /** Between `media.pcm` asks while the entry is being made (1 s). */
   readonly retryMs?: number;
 }
 
-/** The feeder's `open`: the Opus proxy for a video asset, the `pcm48` entry for an audio-only one. */
-export function sourcesFor(o: SourcesOptions): (asset: string, signal?: AbortSignal) => Promise<SourceReader> {
-  return async (asset, signal) => {
+/**
+ * The feeder's `open`: the Opus proxy for a video asset, the `pcm48` entry for an audio-only one.
+ * While either is still being made it says so once (`PREVIEW_STALLED {reason: making}`) and calls
+ * `making` (the feeder then stops waiting for it).
+ */
+export function sourcesFor(o: SourcesOptions): (asset: string, signal?: AbortSignal, making?: () => void) => Promise<SourceReader> {
+  return async (asset, signal, making) => {
     const a = o.assets[asset];
     if (a === undefined) throw { code: "ASSET_NOT_FOUND", message: `no asset ${asset}`, details: { asset } };
     const channels: 1 | 2 = a.channels === 1 ? 1 : 2;
+    let told = false;
+    const stillMaking = (job?: string | null): void => {
+      if (told) return;
+      told = true;
+      o.onNotice?.({ code: "PREVIEW_STALLED", message: `the audio of asset ${asset} is still being made`, details: { what: "audio", asset, reason: "making", millis: 0, ...(job ? { job } : {}) } });
+      making?.();
+    };
     if (a.video) {
-      const track = o.proxyAudio === undefined ? undefined : await o.proxyAudio(asset);
+      const track = o.proxyAudio === undefined ? undefined : await o.proxyAudio(asset, stillMaking);
       if (track === undefined || o.decoding === undefined) throw { code: "PROXY_UNAVAILABLE", message: `asset ${asset} has no proxy audio here`, details: { asset, reason: o.proxyAudio === undefined ? "noFetcher" : "audioSkipped" } };
       return new OpusProxyReader(track, o.decoding);
     }
-    let told = false;
     for (;;) {
       // A closed feeder stops asking.
       signal?.throwIfAborted();
       const r = await o.rpc.mediaPcm({ projectId: o.projectId, asset, branch: o.branch, wait: false });
       if (r.state === "ready") return new Pcm48Reader(o.caps, r.key, channels, r.frames ?? r.result?.frames ?? -1);
-      if (!told) {
-        told = true;
-        o.onNotice?.({ code: "PREVIEW_STALLED", message: `the audio of asset ${asset} is still being made`, details: { what: "audio", asset, reason: "making", millis: 0, ...(r.job ? { job: r.job } : {}) } });
-      }
+      stillMaking(r.job);
       await new Promise<void>((done, fail) => {
         const onAbort = (): void => {
           clearTimeout(timer);

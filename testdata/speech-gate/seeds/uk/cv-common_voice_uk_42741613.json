@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_uk_42741613",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Приставав","startMs":450,"endMs":960},
+    {"text":"від","startMs":960,"endMs":1140},
+    {"text":"одної","startMs":1140,"endMs":1460},
+    {"text":"ватаги","startMs":1460,"endMs":1880},
+    {"text":"до","startMs":1880,"endMs":2000},
+    {"text":"другої","startMs":2000,"endMs":2480},
+    {"text":"і","startMs":2620,"endMs":2660},
+    {"text":"всюди","startMs":2660,"endMs":2970},
+    {"text":"його","startMs":2970,"endMs":3160},
+    {"text":"приймали.","startMs":3160,"endMs":3600}
+  ]
+}

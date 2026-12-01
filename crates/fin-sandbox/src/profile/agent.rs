@@ -91,6 +91,8 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         ));
     }
     paths("toolchains", &i.toolchains)?;
+    paths("secretFiles", &i.secret_files)?;
+    paths("cliTmp", &i.cli_tmp)?;
     paths("libraryRoots", &i.library_roots)?;
 
     let workspaces = under(&i.project_dir, "workspace");
@@ -112,12 +114,39 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     not_under("projectDir", [&i.project_dir], &deny)?;
     not_under("toolchains", &i.toolchains, &deny)?;
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
-    // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`.
-    let over: Vec<PathBuf> = deny.iter().chain([&i.home]).cloned().collect();
+    // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`. A secret
+    // file (`secretFiles`, #189) may lie in one: it is carved out (Seatbelt's deeper deny,
+    // Landlock's `enumerate`), so a key in `/etc` or `/opt/homebrew` refuses no session.
+    let over: Vec<PathBuf> = deny
+        .iter()
+        .filter(|d| !i.secret_files.contains(d))
+        .chain([&i.home])
+        .cloned()
+        .collect();
     not_over("toolchains", &i.toolchains, &over)?;
     let own = harness_reads(os, i.harness);
     not_under("harness toolchains", &own, &deny)?;
     not_under("libraryRoots", &i.library_roots, &deny)?;
+    // The CLI temporary directory lies outside every denied path (#189): never a hole in one. Its
+    // shape is `<base>/fin-cli-<hash>/<sessionId>`, and it holds no denied path nor the home.
+    not_under("cliTmp", &i.cli_tmp, &deny)?;
+    if let Some(t) = &i.cli_tmp {
+        let named = t.file_name().is_some_and(|n| n == i.session_id.as_str());
+        let parent = t
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("fin-cli-"));
+        if !named || !parent {
+            return Err(PolicyError::input(
+                "cliTmp",
+                "not `<base>/fin-cli-<hash>/<sessionId>`",
+            ));
+        }
+        let mut over = deny.clone();
+        over.push(i.home.clone());
+        not_over("cliTmp", [t], &over)?;
+    }
 
     let mut read: Vec<PathBuf> = i.toolchains.clone();
     read.extend(own);
@@ -125,6 +154,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     read.extend(i.library_roots.iter().cloned());
     read.extend(SESSION_READ.iter().map(|f| under(&i.session_dir, f)));
     read.extend(i.cli_home.iter().cloned());
+    read.extend(i.cli_tmp.iter().cloned());
 
     let mut write = vec![
         i.workspace_dir.clone(),
@@ -135,6 +165,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         write.extend(i.shared_dir.iter().cloned());
     }
     write.extend(i.cli_home.iter().cloned());
+    write.extend(i.cli_tmp.iter().cloned());
 
     let mut protect: Vec<PathBuf> = PROJECT_STATE
         .iter()
@@ -180,6 +211,8 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
 pub fn agent_deny_read(os: Os, i: &AgentInput) -> Vec<PathBuf> {
     let mut deny = vec![i.server_data.clone()];
     deny.extend(sensitive_home(os, &i.home));
+    // The secret files the user's environment names (`SOPS_AGE_KEY_FILE`, #189).
+    deny.extend(i.secret_files.iter().cloned());
     if i.harness == Harness::ClaudeCode {
         deny.extend(
             CLAUDE_PROJECT_FILES
@@ -214,9 +247,10 @@ fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyEr
     if i.cli_home.is_empty() {
         return Ok(deny);
     }
+    // A secret file is never lifted: inside the CLI's home it stays denied, carved out of it.
     let (lifted, kept): (Vec<PathBuf>, Vec<PathBuf>) = deny
         .into_iter()
-        .partition(|d| i.cli_home.iter().any(|r| d.starts_with(r)));
+        .partition(|d| !i.secret_files.contains(d) && i.cli_home.iter().any(|r| d.starts_with(r)));
     // Only a CLI's own home is lifted, and only as a root itself: a root above a denied path,
     // or one naming another denied path (`~/.ssh`), is refused.
     let own: Vec<PathBuf> = cli_homes(i.harness)
@@ -236,7 +270,11 @@ fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyEr
     inside.push(i.project_dir.clone());
     inside.extend(i.library_roots.iter().cloned());
     not_under("cliHome", &i.cli_home, &inside)?;
-    let mut guarded = kept.clone();
+    let mut guarded: Vec<PathBuf> = kept
+        .iter()
+        .filter(|d| !i.secret_files.contains(d))
+        .cloned()
+        .collect();
     guarded.extend([i.home.clone(), i.server_data.clone(), i.project_dir.clone()]);
     guarded.extend(i.library_roots.iter().cloned());
     not_over("cliHome", &i.cli_home, &guarded)?;
@@ -261,6 +299,8 @@ mod tests {
             library_roots: vec![],
             session_dir: data.join("agents").join("s1"),
             cli_home: vec![],
+            secret_files: vec![],
+            cli_tmp: None,
             toolchains: vec![],
             server_data: data,
             home: root.join("home"),

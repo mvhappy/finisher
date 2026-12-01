@@ -97,3 +97,29 @@ fn a_stale_warnings_days_fits_its_source() {
     let row = &defs["InstalledRow"]["properties"]["registryStaleDays"];
     assert!(row.to_string().contains("65535"), "{row}");
 }
+
+fn installed(problems: Value) -> Value {
+    json!({
+        "id": "@acme/x", "version": "1.0.0", "source": "registry", "registryId": "local",
+        "kind": "code", "enabled": true, "state": "active", "autoUpdate": false,
+        "installedBy": "console:console", "installedAt": 0, "problems": problems,
+    })
+}
+
+#[test]
+fn an_installed_rows_crash_loops_are_shown_in_ls_and_info() {
+    // 8J Task 1: a project's or a library's loop, with when it began.
+    let loops = json!([
+        { "code": "PLUGIN_CRASH_LOOP", "projectId": "01projecta0000000000000000", "startedAt": 1_795_900_000_000_u64 },
+        { "code": "PLUGIN_CRASH_LOOP", "libraryId": "01library10000000000000000", "startedAt": 1_795_900_000_001_u64 },
+    ]);
+    let ls = json!({ "plugins": [installed(loops.clone())] });
+    assert_eq!(check("plugin.ls", &ls), Ok(()));
+    let info = json!({ "id": "@acme/x", "installed": installed(loops), "registries": [] });
+    assert_eq!(check("plugin.info", &info), Ok(()));
+    // Another code, or a loop without `startedAt`, is not one.
+    let other = json!([{ "code": "PLUGIN_DISABLED", "projectId": "p", "startedAt": 1_795_900_000_000_u64 }]);
+    assert!(check("plugin.ls", &json!({ "plugins": [installed(other)] })).is_err());
+    let no_since = json!([{ "code": "PLUGIN_CRASH_LOOP", "projectId": "p" }]);
+    assert!(check("plugin.ls", &json!({ "plugins": [installed(no_since)] })).is_err());
+}

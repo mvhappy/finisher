@@ -5,7 +5,7 @@
 // and idle close) wrap the sandbox's `spawn` to see every signal, stdin's end and the options.
 // Codex runs on the user's own home (Task 9R) and, by default, in auto mode (owner D2b); the
 // backstop, the guardian and manual mode's requests are in `agent-codex-auto.test.ts`.
-import { existsSync, readFileSync, realpathSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,9 +19,10 @@ import { type CodexDetection, invalidateCodexDetection } from "../src/agent/code
 import { CodexModelCache } from "../src/agent/codex/models.ts";
 import type { CodexRequestPort } from "../src/agent/codex/permissions.ts";
 import type { InstanceFacts } from "../src/agent/codex/probe-check.ts";
+import { probeCodex } from "../src/agent/codex/probe.ts";
 import type { CodexRpc, ServerNotification, ServerRequest, ServerRequestPort } from "../src/agent/codex/rpc.ts";
 import { CATCH_UP_MS, CodexInstance } from "../src/agent/codex/session.ts";
-import type { SandboxedChild } from "../src/agent/sandbox.ts";
+import type { SandboxedChild, SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { finError } from "../src/errors.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import {
@@ -257,6 +258,32 @@ describe("a turn through the runtime", () => {
   });
 });
 
+describe("the launch runs what detection probed (#874, review of 014e68664)", () => {
+  withFake("a_changed_binary_is_refused_before_any_spawn: the identity detection probed is checked at the launch", async () => {
+    const changed = await openWatched({}, { detection: { identity: { dev: 0, ino: 0, size: 0, mtimeMs: 0 } }, mayFail: true });
+    expect(changed.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(changed.spawns).toEqual([]);
+  });
+
+  withFake("an_absent_identity_is_refused (review of e1c555581): never a pass", async () => {
+    const absent = await openWatched({}, { detection: { identity: undefined } as never, mayFail: true });
+    expect(absent.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(absent.spawns).toEqual([]);
+  });
+
+  withFake("a_swap_after_the_probe_is_refused_before_the_spawn (review of e1c555581)", async () => {
+    // The probe passes, then the file changes (its mtime): the check just before the spawn refuses it.
+    const probe = (binary: string, mode: "auto" | "manual", version?: string) =>
+      Effect.sync(() => utimesSync(binary, new Date(), new Date(Date.now() + 60_000))).pipe(
+        Effect.flatMap(() => probeCodex({ sandbox: probeSandbox!, binary, os: process.platform, mode, ...(version === undefined ? {} : { version }) })),
+      );
+    let probeSandbox: SessionSandboxDeps | undefined;
+    const swapped = await openWatched({}, { mayFail: true, deps: { probe: (b, m, v) => Effect.suspend(() => probe(b, m, v)) }, onRig: (rig) => (probeSandbox = rig.sandboxDeps) });
+    expect(swapped.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(swapped.spawns).toEqual([]);
+  });
+});
+
 describe("registration", () => {
   withFake("harness_absent_when_disabled: planning refuses, nothing runs; an open after the setting was turned off is refused", async () => {
     const r = await codexServer({}, { enabled: false });
@@ -266,6 +293,21 @@ describe("registration", () => {
     const failed = await openWatched({}, { enabled: false, mayFail: true });
     expect(failed.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "disabled" } });
     expect(failed.spawns).toEqual([]);
+  });
+});
+
+describe("the model (#834)", () => {
+  withFake("unnamed_model_on_fresh_server: no model named starts on model/list's isDefault, after one probe", async () => {
+    const r = await codexServer({ turns: [{ steps: [{ say: "Done." }] }] });
+    expect(existsSync(join(r.serverData, "agents", "codex-probe.json"))).toBe(false);
+    const started = ok<{ sessionInfo: { id: string; model: string } }>(await r.local.call("agent.session.start", { projectId: r.projectId, harness: "codex", prompt: "go" })).sessionInfo;
+    // The fake's bundled catalogue flags `gpt-6.1-sol` (MODEL) `isDefault`.
+    expect(started.model).toBe(MODEL);
+    expect((await settle(r, started.id)).status, JSON.stringify(errors(nodes(started.id)))).toBe("idle");
+    expect(sessions(r.fake.observed).flatMap((p) => sent(p, "thread/start").map((x) => x.params?.model))).toEqual([MODEL]);
+    // Planning's probe is the session's: the open found it cached.
+    const all = JSON.parse(readFileSync(r.fake.observed, "utf8")) as { clientInfo?: { version: string } }[];
+    expect(all.filter((p) => p.clientInfo?.version === "probe")).toHaveLength(1);
   });
 });
 
@@ -397,7 +439,7 @@ describe("the instance", () => {
     expect(w.events.at(-1)).toEqual({ type: "turnCompleted", stopReason: "endTurn" });
   });
 
-  withFake("spawn_only_through_sandbox: the gate passes; the bundled directory alone is read; no sandbox, no process", async () => {
+  withFake("spawn_only_through_sandbox: the gate passes; the user's Codex alone is read; no sandbox, no process", async () => {
     const { checked, findings } = (await import(new URL("../../../scripts/check-agent-spawn.mjs", import.meta.url).href)) as { checked: (p: string) => boolean; findings: (p: string, text: string) => string[] };
     for (const f of ["adapter.ts", "session.ts", "map.ts", "handshake.ts", "permissions.ts", "backstop.ts"]) {
       const path = `apps/finisherd/src/agent/codex/${f}`;
@@ -409,7 +451,7 @@ describe("the instance", () => {
     expect(w.spawns[0]!.argv[0]).toBe(w.rig.fake.bin);
     expect(w.spawns[0]!.argv.slice(1, 4)).toEqual(["app-server", "--listen", "stdio://"]);
     // The app server alone runs on the user's own home (9R).
-    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.dir], env: { NO_COLOR: "1" }, cliHome: true });
+    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.bin], env: { NO_COLOR: "1" }, cliHome: true });
     const adapter = CodexAdapter({ sandbox: w.rig.sandboxDeps, sessions: { get: () => w.rig.session }, models: new CodexModelCache(ctx.tmp), detect: () => Effect.die("never") });
     const spec = { sessionId: SESSION_ID, projectId: "p", model: MODEL, role: "editor", mode: "draft", system: "", cwd: ctx.tmp, env: {}, providerRef: null } as SessionSpec;
     expect(JSON.stringify(await Effect.runPromiseExit(Effect.scoped(adapter.open(spec))))).toMatch(/SANDBOX_UNAVAILABLE/);

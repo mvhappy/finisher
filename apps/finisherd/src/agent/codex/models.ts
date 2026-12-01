@@ -1,7 +1,8 @@
 // Codex's models and what an account costs (plan 7E Task 9, Decisions 10 and 11, spec §4.7):
 // discovered from the bundled app-server's `model/list` (`discoverCodexModels`), never hardcoded.
 // - The cache holds one list per `(version, account hash)`: the probe's unsigned list seeds it
-//   (read from `codex-probe.json`, which the probe owns; this module never writes that file) and
+//   (read from `codex-probe.json`, which the probe owns; this module never writes that file;
+//   planning runs the probe when it finds nothing and no model was named, #834) and
 //   every real instance's signed-in list replaces it (`recordInstanceModels`, Task 10's session
 //   after its `initialize`), because an account may offer other models. Instance lists live in
 //   memory only.
@@ -68,10 +69,17 @@ export const codexListDefault = (models: readonly CliModel[]): string | undefine
  * account's method, a version that is not the pin, or an account change waiting for a person.
  */
 export type CodexAccess =
-  | { readonly models: readonly CliModel[]; readonly authMethod?: string; readonly planType?: string; readonly chargePlanMoney?: boolean }
+  | {
+      readonly models: readonly CliModel[];
+      readonly authMethod?: string;
+      readonly planType?: string;
+      readonly chargePlanMoney?: boolean;
+      /** With nothing discovered yet: runs the capability probe, which seeds the list, and reads it again (#834). */
+      readonly seed?: () => Promise<readonly CliModel[]>;
+    }
   | { readonly refused: { readonly code: string; readonly message: string; readonly fix?: string } }
   | { readonly signedOut: { readonly signedIn: boolean | null } }
-  | { readonly versionMismatch: { readonly version?: string } }
+  | { readonly versionMismatch: { readonly version?: string; readonly message?: string; readonly fix?: string } }
   | { readonly accountChanged: { readonly accountHash?: string } }
   | undefined;
 
@@ -82,19 +90,39 @@ export const codexHarnessAvailable = (info: Pick<ProviderInfo, "detected" | "ena
  * Planning's view of `info`: absent unless detected and enabled; a version other than the pin
  * and an unconfirmed account change (`PROVIDER_ACCOUNT_CHANGED`) stop new sessions, as does any
  * detection problem and anything but a signed-in account of a known method; else the
- * models for its version and account, with the account's method.
+ * models for its version and account, with the account's method. With none discovered yet,
+ * `probe` (the capability probe, which writes the list the cache reads) is offered as `seed`.
  */
-export async function codexAccess(info: Pick<ProviderInfo, "detected" | "enabled" | "signedIn" | "version" | "accountHash" | "authMethod" | "planType" | "problem">, cache: CodexModelCache, chargePlanMoney = false): Promise<CodexAccess> {
+export async function codexAccess(
+  info: Pick<ProviderInfo, "detected" | "enabled" | "signedIn" | "version" | "accountHash" | "authMethod" | "planType" | "problem">,
+  cache: CodexModelCache,
+  chargePlanMoney = false,
+  probe?: () => Promise<void>,
+): Promise<CodexAccess> {
   if (!codexHarnessAvailable(info)) return undefined;
-  if (info.problem?.code === "PROVIDER_VERSION") return { versionMismatch: info.version === undefined ? {} : { version: info.version } };
+  // Detection's own words (#874: an older Codex, or a newer one whose handshake failed), never a bundled build's.
+  if (info.problem?.code === "PROVIDER_VERSION") {
+    const { message, fix } = info.problem;
+    return { versionMismatch: { ...(info.version === undefined ? {} : { version: info.version }), message, ...(fix === undefined ? {} : { fix }) } };
+  }
   if (info.problem?.code === "PROVIDER_ACCOUNT_CHANGED") return { accountChanged: info.accountHash === undefined ? {} : { accountHash: info.accountHash } };
   // Any other detection problem (noAccountLabel, unsupportedAccount, a protocol error) refuses.
   if (info.problem !== undefined) return { refused: info.problem };
   // Without a signed-in account of a known method no price check could be made: never plan.
   if (info.signedIn !== true || info.authMethod === undefined) return { signedOut: { signedIn: info.signedIn ?? null } };
+  const { version, accountHash } = info;
+  const models = version === undefined ? [] : await cache.models(version, accountHash);
+  const seed =
+    version === undefined || models.length > 0 || probe === undefined
+      ? undefined
+      : async () => {
+          await probe();
+          return cache.models(version, accountHash);
+        };
   return {
     ...(chargePlanMoney ? { chargePlanMoney: true } : {}),
-    models: info.version === undefined ? [] : await cache.models(info.version, info.accountHash),
+    models,
+    ...(seed === undefined ? {} : { seed }),
     ...(info.authMethod === undefined ? {} : { authMethod: info.authMethod }),
     ...(info.planType === undefined ? {} : { planType: info.planType }),
   };

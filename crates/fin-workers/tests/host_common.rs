@@ -114,9 +114,18 @@ fn kill_by_pid_skips_a_reaped_process() {
 
 #[test]
 fn bundled_program_resolves_only_known_names() {
-    let h = host();
+    // Each refused name is a file there, so the name check is what refuses it.
+    let root = tempfile::tempdir().unwrap();
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    for name in ["sh", "fin-workers2"] {
+        std::fs::write(bin.join(exe(name)), b"").unwrap();
+    }
+    std::fs::write(root.path().join(exe("fin-workers")), b"").unwrap();
+    let h = host_with(|o| o.binary_dir = bin.clone());
     let g = h.group();
-    for name in ["sh", "../fin-workers", "fin-analyze"] {
+    for name in ["sh", "fin-workers2", "../fin-workers"] {
         let mut req = h.req(&["test"]);
         req.program = Program::Bundled(name.into());
         let err = h.spawn(g, req).expect_err(name);
@@ -126,6 +135,22 @@ fn bundled_program_resolves_only_known_names() {
     let mut req = h.req(&["test"]);
     req.program = Program::Path("relative/fin-workers".into());
     assert!(matches!(h.spawn(g, req), Err(HostError::Program(_))));
+}
+
+/// A known name whose file is not in `binary_dir` is unavailable too. The directory is an empty
+/// one: the target dir holds `fin-analyze` once the workspace's default members are built.
+#[test]
+fn bundled_program_absent_from_binary_dir_is_unavailable() {
+    let empty = tempfile::tempdir().unwrap();
+    let h = host_with(|o| o.binary_dir = empty.path().to_path_buf());
+    let g = h.group();
+    for name in ["fin-workers", "fin-analyze", "fin-sandbox-exec"] {
+        let mut req = h.req(&["test"]);
+        req.program = Program::Bundled(name.into());
+        let err = h.spawn(g, req).expect_err(name);
+        assert!(matches!(err, HostError::Program(_)), "{name}: {err}");
+        assert_eq!(err.code(), "WORKER_UNAVAILABLE");
+    }
 }
 
 #[test]
@@ -499,6 +524,32 @@ fn exit_reports_code_and_signal() {
         assert_eq!(exit.reason, ExitReason::Exited, "{how}");
         assert_eq!((exit.code, exit.signal), (code, signal), "{how}");
     }
+}
+
+/// A worker's last line reaches the host before its `Exit`, however long the stdout reader
+/// goes unscheduled after its pipe filled: the exit drain ends only on an empty pipe, never
+/// on a reader that is still marked waiting while the line sits in the pipe.
+#[test]
+fn last_line_before_exit_survives_a_stalled_reader() {
+    let mut h = host_with(|o| {
+        o.timing.exit_drain_ms = 20;
+        // Each stdout read starts 600 ms after the reader marks itself waiting: the worker
+        // writes `begin` and exits inside that stall, 30 drain windows before the read.
+        o.reader_stall_for_test = Some(Duration::from_millis(600));
+    });
+    let g = h.group();
+    let p = h.worker(g);
+    h.hello(p);
+    h.start(
+        p,
+        "test.crash",
+        json!({ "items": ["a"], "poison": ["a"], "how": "exit" }),
+    );
+    assert!(
+        matches!(h.message(p), WorkerMsg::Begin { .. }),
+        "the line written before the exit comes before it"
+    );
+    assert_eq!(h.exit(p).code, Some(3));
 }
 
 #[test]

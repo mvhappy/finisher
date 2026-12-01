@@ -12,6 +12,7 @@ export const PLUGIN_PAYLOADS: { readonly [T in Extract<FinRpcTag, `plugin.${stri
   "plugin.enable": { id: "@acme/pack" },
   "plugin.content.get": { id: "@acme/pack", kind: "captionStyle", name: "bold" },
   "plugin.disable": { id: "@acme/pack" },
+  "plugin.agents.set": { id: "@acme/pack", unasked: true },
   "plugin.suggest": { id: "@acme/pack", reason: "captions in the house style", projectId: P },
   "plugin.commands": {},
   "plugin.command.run": { projectId: P, name: "plugin:@acme/tools/trim", args: {} },

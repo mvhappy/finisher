@@ -533,6 +533,8 @@ export const ProviderInfo = Schema.Struct({
   capabilities: CapabilitiesOut,
   /** The lowest CLI version this Finisher supports (plan 7D Decision 9), when it has one. */
   floor: Schema.optionalKey(Schema.String),
+  /** The resolved CLI binary the server runs (#874), for `provider signin`: a person's answer only. */
+  path: Schema.optionalKey(Schema.String),
   /** How the CLI says it is signed in (`claude.ai`, `console`, …): a word, never a label or token. */
   authMethod: Schema.optionalKey(Schema.String),
   /** A keyed hash of the signed-in account (8 hex characters, plan 7D Task 11): never the label. */

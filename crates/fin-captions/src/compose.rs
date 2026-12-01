@@ -25,7 +25,9 @@ use crate::emoji;
 use crate::limits::{self, Plan};
 use crate::paint::{Accum, Plane, fade, length, premultiply, unit, word_colour};
 use crate::raster::{Faces, FontFile, Mask, Pen, WordOutlines, font_bytes, unmeasured, validate};
-use crate::{CaptionRaster, FontBytes, Scaled, ShapedText, Size, WordQuad, boxes, stroke};
+use crate::{
+    CaptionRaster, FontBytes, MAX_RASTER_PIXELS, Scaled, ShapedText, Size, WordQuad, boxes, stroke,
+};
 
 /// Everything a raster draws, planned and checked (phase 1); nothing drawn yet.
 pub(crate) struct Prepared<'a> {
@@ -50,13 +52,13 @@ fn fill_colour(caption: &CaptionPlan, i: usize, m: &Motion) -> [f32; 4] {
 }
 
 /// Phase 1 for validated input and the font files its glyphs use (`fonts`, borrowed by the
-/// emoji it plans).
+/// emoji it plans), its rasters within `max_pixels` ([`Plan::within`]).
 pub(crate) fn prepare<'a>(
     caption: &CaptionPlan,
     shaped: &ShapedText,
     fonts: &'a [FontFile],
-    scale: f64,
-    scaled: Scaled,
+    (scale, scaled): (f64, Scaled),
+    max_pixels: u64,
 ) -> Result<Prepared<'a>, CoreError> {
     let layout = caption.layout.as_ref().ok_or_else(|| unmeasured(caption))?;
     let reach = caption
@@ -71,7 +73,7 @@ pub(crate) fn prepare<'a>(
         .map(|w| Motion::of(w, scaled))
         .collect();
     let lines = animate::lines(layout, &motions);
-    let mut plan = Plan::default();
+    let mut plan = Plan::within(max_pixels);
     let rects = boxes::line_boxes(layout, &caption.paint, scale, &lines, &mut plan)?;
     let origin = caption.paint.origin;
     let pen = |offset: [f64; 2], i: usize, scale: f64, grow: f64| {
@@ -241,7 +243,7 @@ fn compose(
     // Inside the planned union, which `limits` bounded; checked again on what was drawn
     // (a backstop: zeno and the plan agree on every mask's box, tested in `raster`).
     let (width, height) = ((right - left) as usize, (bottom - top) as usize);
-    limits::check("raster", width as f64, height as f64)?;
+    limits::check("raster", width as f64, height as f64, MAX_RASTER_PIXELS)?;
     let mut acc = Accum::new(left, top, width, height);
     if let Some(b) = &caption.paint.background {
         let masks = backs.iter().map(|(l, m)| (p.lines[*l].opacity, m));
@@ -324,10 +326,10 @@ pub(crate) fn draw(
     caption: &CaptionPlan,
     shaped: &ShapedText,
     fonts: &dyn FontBytes,
-    scale: f64,
-    scaled: Scaled,
+    (scale, scaled): (f64, Scaled),
+    max_pixels: u64,
 ) -> Result<CaptionRaster, CoreError> {
-    Ok(draw_checked(caption, shaped, fonts, scale, scaled)?.0)
+    Ok(draw_checked(caption, shaped, fonts, (scale, scaled), max_pixels)?.0)
 }
 
 /// [`draw`], with the quads' [`Clearance`] when the raster was drawn in quads mode (`None`: it
@@ -336,19 +338,19 @@ pub(crate) fn draw_checked(
     caption: &CaptionPlan,
     shaped: &ShapedText,
     fonts: &dyn FontBytes,
-    scale: f64,
-    scaled: Scaled,
+    (scale, scaled): (f64, Scaled),
+    max_pixels: u64,
 ) -> Result<(CaptionRaster, Option<Clearance>), CoreError> {
     validate(caption, shaped, scale)?;
     let bytes = font_bytes(shaped, fonts)?;
-    let mut p = prepare(caption, shaped, &bytes, scale, scaled)?;
+    let mut p = prepare(caption, shaped, &bytes, (scale, scaled), max_pixels)?;
     let mut clear = None;
     if scaled == Scaled::Quads {
         let c = clearance(caption, &p, scale);
         if c.holds(&caption.words) {
             clear = Some(c);
         } else {
-            p = prepare(caption, shaped, &bytes, scale, Scaled::Inline)?;
+            p = prepare(caption, shaped, &bytes, (scale, Scaled::Inline), max_pixels)?;
         }
     }
     let raster = paint_prepared(caption, &p, scale)?;

@@ -1,0 +1,20 @@
+{
+  "clip": "cv-common_voice_uk_23568343",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Саме","startMs":760,"endMs":1050},
+    {"text":"на","startMs":1050,"endMs":1170},
+    {"text":"той","startMs":1170,"endMs":1340},
+    {"text":"час","startMs":1340,"endMs":1800},
+    {"text":"він","startMs":1800,"endMs":1950},
+    {"text":"сформувався","startMs":1950,"endMs":2690},
+    {"text":"остаточно","startMs":2690,"endMs":3390},
+    {"text":"і","startMs":3450,"endMs":3540},
+    {"text":"увійшов","startMs":3540,"endMs":4090},
+    {"text":"у","startMs":4120,"endMs":4200},
+    {"text":"своє","startMs":4200,"endMs":4540},
+    {"text":"історичне","startMs":4540,"endMs":5130},
+    {"text":"русло","startMs":5130,"endMs":5450},
+    {"text":"буття","startMs":5450,"endMs":5910}
+  ]
+}

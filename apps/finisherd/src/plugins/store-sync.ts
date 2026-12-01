@@ -18,6 +18,7 @@ import type { Registry } from "@finisher/fin-node";
 import { attempt, attemptJson } from "../errors.ts";
 import { reinstallFix } from "../hooks/plugin-closed.ts";
 import type { PluginTables } from "./tables.ts";
+import { installedBy, whatItIs } from "./provenance.ts";
 
 /** A row whose package folder is not in the store. */
 export interface StoreProblem {
@@ -59,7 +60,7 @@ export function guardsByGrant(grants: ReadonlyArray<string>): boolean {
 
 /** What a start notice says of a row whose folder is missing (`kept`: it stays enabled, failing closed). */
 const missingNotice = (r: { readonly id: string; readonly version: string; readonly source: string }, kept: boolean): string =>
-  `finisherd: plugin ${r.id} ${r.version}: plugin files missing: ${reinstallFix(r.id, { version: r.version, bundled: r.source === "bundled" })}` +
+  `finisherd: plugin ${r.id} ${r.version}: plugin files missing: ${reinstallFix(r.id, installedBy.facts(r))}` +
   (kept ? "; it stays enabled and its blocking hooks fail closed until it is reinstalled, disabled or removed" : "; it was disabled");
 
 export interface ReconcileOptions {
@@ -96,11 +97,12 @@ export function reconcileStore(
     const notices: string[] = [];
     for (const r of rows) {
       // A developer plugin (sp8b Task 11) is served from its own folder, never the store.
-      if (r.source === "dev" || dirs.some((d) => d.dir === r.dir)) continue;
+      if (!whatItIs.hasStoreFolder(r) || dirs.some((d) => d.dir === r.dir)) continue;
       problems.push({ id: r.id, version: r.version, reason: "storeMissing" });
-      if (!r.enabled || (options.bundled === "defer" && r.source === "bundled") || (options.bundled === "only" && r.source !== "bundled")) continue;
+      if (!r.enabled || (options.bundled === "defer" && installedBy.byApp(r)) || (options.bundled === "only" && !installedBy.byApp(r))) continue;
       const kept = r.kind === "code" && guardsByGrant(tables.grants(r.id));
-      if (!kept) tables.setState(r.id, false, r.state === "active" ? "disabled" : r.state, clock());
+      // A plain record (8I Decision 7): only a row without guards is disabled, so nothing is held.
+      if (!kept) tables.setState(r.id, false, r.state === "active" ? "disabled" : r.state, clock(), "storeMissing");
       notices.push(missingNotice(r, kept));
     }
     return { removed, problems, notices };

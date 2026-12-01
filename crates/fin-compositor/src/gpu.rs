@@ -98,6 +98,8 @@ pub struct Compositor {
     pub(crate) last_readback_micros: u64,
     /// The last `scale_nv12` took the CPU path (`scale::cpu`), for diagnostics.
     pub(crate) last_scale_on_cpu: bool,
+    /// Composite GPU timing, while on (`timing.rs`, `Compositor::set_gpu_timing`).
+    pub(crate) timer: Option<crate::timing::GpuTimer>,
 }
 
 impl Compositor {
@@ -123,6 +125,7 @@ impl Compositor {
             cpu_scale: true,
             last_readback_micros: 0,
             last_scale_on_cpu: false,
+            timer: None,
         }
     }
 

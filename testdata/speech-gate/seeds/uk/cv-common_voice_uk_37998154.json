@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_37998154",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Мартин","startMs":1020,"endMs":1500},
+    {"text":"спав","startMs":1530,"endMs":1920},
+    {"text":"на","startMs":1920,"endMs":2100},
+    {"text":"ліжкові","startMs":2100,"endMs":2640},
+    {"text":"поруч.","startMs":2640,"endMs":3320}
+  ]
+}

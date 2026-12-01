@@ -178,16 +178,31 @@ export type ReviewEvent = typeof ReviewEventSchema.Type;
 
 /** At most this many roles in `autoMerge.roles`. */
 export const REVIEW_AUTO_MERGE_ROLES_MAX = 32;
-/** A role's name (`roles/*.json` `name`). */
-const RoleNameSchema = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/), Schema.isMaxLength(64));
+/**
+ * A role's qualified id, `@publisher/name:<local>` (plugins-first-class §4.4), or a bare local
+ * name (`roles/*.json` `name`; what a policy held before 8J Task 5, reviews 0005).
+ */
+export const ROLE_ID_PATTERN = /^(@[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}:)?[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+const RoleNameSchema = Schema.String.check(Schema.isPattern(ROLE_ID_PATTERN), Schema.isMaxLength(200));
+/** At most this many recorded critics. */
+export const REVIEW_AUTO_MERGE_CRITICS_MAX = 8;
+/** A critic the person recorded (plugins-first-class §3.2): the role's qualified id and content hash. */
+export const RecordedCriticSchema = Schema.Struct({
+  id: RoleNameSchema,
+  sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+});
+export type RecordedCritic = typeof RecordedCriticSchema.Type;
 /**
  * `branch_policy.autoMerge` (sp7 §6.5): the switch, the roles whose `auto` sessions it admits
- * (absent: every role) and the one branch it merges into (`into`: a reference in `review.policy`,
- * stored as the branch's id; absent: the project's `main`).
+ * (qualified ids; absent: every role), the critics whose verdicts the gate accepts (8J Task 5:
+ * each a role declaring `critic: true`, pinned by hash; absent or empty: none) and the one branch
+ * it merges into (`into`: a reference in `review.policy`, stored as the branch's id; absent: the
+ * project's `main`).
  */
 export const AutoMergePolicySchema = Schema.Struct({
   enabled: Schema.Boolean,
   roles: Schema.optional(Schema.Array(RoleNameSchema).check(Schema.isMaxLength(REVIEW_AUTO_MERGE_ROLES_MAX))),
+  critics: Schema.optional(Schema.Array(RecordedCriticSchema).check(Schema.isMaxLength(REVIEW_AUTO_MERGE_CRITICS_MAX))),
   into: Schema.optional(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))),
 });
 /** The branch auto merge merges into when the policy names none: the project's main branch (its id). */

@@ -131,3 +131,60 @@ pub(crate) fn txs_with_inverses_in(
     })
     .collect()
 }
+
+/// The served rows of `branch` with `after < seq <= through` whose record or diff holds
+/// `needle` (a JSON string, quoted: an id as the record names it), newest first, at most
+/// `limit`, and none past the first that `stop` holds for (it is the last): rows are stepped
+/// one at a time, so none below it is read (`crate::branch::asset_log`).
+pub(crate) fn txs_naming_in(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+    through: u64,
+    needle: &str,
+    limit: u64,
+    stop: impl Fn(&ServedTx) -> bool,
+) -> Result<(Vec<ServedTx>, bool), StoreError> {
+    let sql = format!(
+        "SELECT {TX_COLUMNS} FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3 \
+         AND (instr(record_bytes, ?4) > 0 OR instr(diff, ?5) > 0) ORDER BY seq DESC LIMIT ?6"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let rows = stmt.query_map(
+        params![
+            branch,
+            to_i64(after)?,
+            to_i64(through)?,
+            needle.as_bytes(),
+            needle,
+            to_i64(limit)?
+        ],
+        committed_from_row,
+    )?;
+    let mut out = vec![];
+    for r in rows {
+        let tx = decode(r?, true)?;
+        let last = stop(&tx);
+        out.push(tx);
+        if last {
+            return Ok((out, true));
+        }
+    }
+    Ok((out, false))
+}
+
+/// How many rows `branch` holds with `after < seq <= through` (a contiguity check that reads
+/// only the key).
+pub(crate) fn count_in(
+    conn: &Connection,
+    branch: &str,
+    after: u64,
+    through: u64,
+) -> Result<u64, StoreError> {
+    let n: i64 = conn
+        .prepare_cached("SELECT COUNT(*) FROM txs WHERE branch = ?1 AND seq > ?2 AND seq <= ?3")?
+        .query_row(params![branch, to_i64(after)?, to_i64(through)?], |r| {
+            r.get(0)
+        })?;
+    to_u64(n)
+}

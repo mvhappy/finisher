@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_37993221",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Крик","startMs":890,"endMs":1230},
+    {"text":"рветься","startMs":1230,"endMs":1740},
+    {"text":"з","startMs":1740,"endMs":1840},
+    {"text":"грудей.","startMs":1840,"endMs":2340}
+  ]
+}

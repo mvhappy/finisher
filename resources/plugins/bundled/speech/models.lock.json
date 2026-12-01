@@ -514,6 +514,102 @@
         },
         "note": "Converted by scripts/models/convert/ at script.commit (sub-project 8C Task 1c) and published by the owner to huggingface.co/finisher-editor/finisher-wav2vec2-base-960h-onnx; files, outputs, tools and upstreamFiles (the upstream files the conversion read) are that commit's conversion.json, whose set digest is the row's sha256. commitDate is the published commit's."
       }
+    },
+    {
+      "id": "boundary-start-v1",
+      "purpose": "boundary:start",
+      "source": "trained",
+      "license": "MIT",
+      "attribution": "Finisher's word-start boundary model (MIT), trained by the Finisher project on LibriSpeech and Multilingual LibriSpeech (CC BY 4.0) with MUSAN music (CC BY 4.0, per-file public domain or CC BY); data card cards/boundary-start.md",
+      "card": "cards/boundary-start.md",
+      "neededFor": "all",
+      "packaged": "data/boundary-start-v1.bin",
+      "form": "url",
+      "sha256": "76a1909214d1c5f32ce3e3d932d548405dbb35119fcd684b01831de849f28851",
+      "bytes": 417476,
+      "files": [
+        {
+          "name": "boundary-start-v1.bin",
+          "url": "https://huggingface.co/finisher-editor/finisher-boundary-v1/resolve/d131b8048f7fb6acb4b81a05105fa8c057004084/boundary-start-v1.bin",
+          "sha256": "76a1909214d1c5f32ce3e3d932d548405dbb35119fcd684b01831de849f28851",
+          "bytes": 417476
+        }
+      ],
+      "training": {
+        "state": "published",
+        "data": [
+          "librispeech",
+          "mls",
+          "musan"
+        ],
+        "tools": {
+          "montreal-forced-aligner": "3.4.4",
+          "kaldi": "5.5.1172",
+          "kalpy": "0.10.5",
+          "openfst": "1.8.4",
+          "xgboost-cpu": "3.4.1",
+          "numpy": "2.5.5",
+          "scipy": "1.18.1",
+          "python": "3.12.16 (MFA), 3.13.13 (training)",
+          "fin-speech features": "boundary features v1 (0x7a3d2dc23d6b611a)",
+          "aligner logits": "wav2vec2-base-960h (this lock)"
+        },
+        "published": {
+          "host": "huggingface",
+          "repo": "finisher-editor/finisher-boundary-v1",
+          "commit": "d131b8048f7fb6acb4b81a05105fa8c057004084"
+        }
+      },
+      "note": "8C Task 24's start corrector; starts always take it (Decision 24). Shipped in the package's data/, never fetched; published at this hash in finisher-editor/finisher-boundary-v1.",
+      "commitDate": "2026-11-28T10:29:11Z"
+    },
+    {
+      "id": "boundary-end-v1",
+      "purpose": "boundary:end",
+      "source": "trained",
+      "license": "MIT",
+      "attribution": "Finisher's word-end boundary model (MIT), trained by the Finisher project on LibriSpeech and Multilingual LibriSpeech (CC BY 4.0) with MUSAN music (CC BY 4.0, per-file public domain or CC BY); data card cards/boundary-end.md",
+      "card": "cards/boundary-end.md",
+      "neededFor": "all",
+      "packaged": "data/boundary-end-v1.bin",
+      "form": "url",
+      "sha256": "d7d5cbdc848dfcae1f9e9d381dde200a48742344ae74c4164e18b8b15fb087b4",
+      "bytes": 551462,
+      "files": [
+        {
+          "name": "boundary-end-v1.bin",
+          "url": "https://huggingface.co/finisher-editor/finisher-boundary-v1/resolve/d131b8048f7fb6acb4b81a05105fa8c057004084/boundary-end-v1.bin",
+          "sha256": "d7d5cbdc848dfcae1f9e9d381dde200a48742344ae74c4164e18b8b15fb087b4",
+          "bytes": 551462
+        }
+      ],
+      "training": {
+        "state": "published",
+        "data": [
+          "librispeech",
+          "mls",
+          "musan"
+        ],
+        "tools": {
+          "montreal-forced-aligner": "3.4.4",
+          "kaldi": "5.5.1172",
+          "kalpy": "0.10.5",
+          "openfst": "1.8.4",
+          "xgboost-cpu": "3.4.1",
+          "numpy": "2.5.5",
+          "scipy": "1.18.1",
+          "python": "3.12.16 (MFA), 3.13.13 (training)",
+          "fin-speech features": "boundary features v1 (0x7a3d2dc23d6b611a)",
+          "aligner logits": "wav2vec2-base-960h (this lock)"
+        },
+        "published": {
+          "host": "huggingface",
+          "repo": "finisher-editor/finisher-boundary-v1",
+          "commit": "d131b8048f7fb6acb4b81a05105fa8c057004084"
+        }
+      },
+      "note": "8C Task 24's end corrector, a pre-registered end-rule candidate only (Decision 24); it is applied only if Task 25 selects a corrector rule. Shipped in the package's data/, never fetched; published at this hash in finisher-editor/finisher-boundary-v1.",
+      "commitDate": "2026-11-28T10:29:11Z"
     }
   ]
 }

@@ -1,9 +1,9 @@
 //! An asset file's limits and the placing of a workspace file into `assets/` (plan 7G
 //! Decisions 9 and 10), on the libuv pool:
 //!
-//! - `assetCheck(root?, path)`: `fin_probe::place::check`, the limits before any probe.
-//! - `assetStage(root, path, dest)`: `fin_probe::place::stage`, the confined, bounded, hashed
-//!   and synced copy of a workspace file into a private staging file.
+//! - `assetCheck(root?, path)`: `fin_probe::place::check`, a linked file's limits before any probe.
+//! - `assetStage(root, path, dest)`: `fin_probe::place::stage`, the confined, bounded (a placed
+//!   copy's limits), hashed and synced copy of a workspace file into a private staging file.
 //! - `assetPlace(stage, dir, stem, ext)`: the staged copy made read-only and placed write-once
 //!   as `<stem>-<blake3:16>[.<ext>]` (fin-store's `place_content_named`); the staging file is
 //!   gone afterwards either way. Resolves `{name, created, fingerprint}`, the fingerprint the

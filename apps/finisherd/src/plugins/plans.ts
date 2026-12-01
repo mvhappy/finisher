@@ -12,6 +12,7 @@ import { attempt, attemptJson, finError } from "../errors.ts";
 import { commandNamesOf } from "./command-names.ts";
 import type { Asker } from "./registries.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
+import { installedBy, verifiedBy, whatItIs } from "./provenance.ts";
 
 /** JSON with object keys sorted at every level and no whitespace (fin-registry's `canonical_json`). */
 export function canonical(v: unknown): string {
@@ -57,6 +58,17 @@ export function installedPlugin(row: InstalledFull, grants: ReadonlyArray<string
   };
 }
 
+/**
+ * fin-registry's `AgentsBase` of installed `id` (8J Task 2): its "agents may call this plugin
+ * unasked" record and the grants it was given for, so a plan that replaces it says whether it
+ * resets the record; `undefined` when nothing is installed.
+ */
+export function agentsBase(tables: PluginTables, id: string): { unasked?: boolean; permissions: Permission[] } | undefined {
+  const row = tables.installedOne(id);
+  if (row === undefined) return undefined;
+  return { ...(row.agentsUnasked === undefined ? {} : { unasked: row.agentsUnasked }), permissions: tables.grants(id).map((g) => JSON.parse(g) as Permission) };
+}
+
 export interface PlanDeps {
   readonly native: Registry;
   readonly tables: PluginTables;
@@ -73,7 +85,7 @@ export const MAX_OPEN_PLANS = 4;
  * registry id, or the same id under a root the version was not verified under.
  */
 export function registryChanged(deps: PlanDeps, installed: InstalledFull | undefined, registry: string): boolean {
-  if (installed === undefined || installed.source !== "registry") return false;
+  if (installed === undefined || !verifiedBy.registryRoot(installed)) return false;
   return installed.registryId !== registry || !deps.tables.rootMatches(installed);
 }
 
@@ -122,7 +134,7 @@ export function precheck(req: PluginPlanRequest, by: Asker, installed: Installed
   if (req.update === true && installed === undefined) {
     return finError("PLUGIN_NOT_INSTALLED", `${req.id} is not installed`, { id: req.id }, "Install it first.");
   }
-  if (installed?.source === "bundled") {
+  if (installed !== undefined && installedBy.byApp(installed)) {
     return finError("PLUGIN_BUNDLED", `${req.id} comes with Finisher and updates with it`, { id: req.id }, "Update Finisher to update it.");
   }
   return undefined;
@@ -149,7 +161,7 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
     const base = baseOf(tables, req.id);
     // Reinstalling the installed version whose store folder is gone (#192: the fix of a guard
     // failing closed `storeMissing`) plans it as an install; the commit keeps the row's switch.
-    const refill = installed !== undefined && installed.source !== "dev" && req.version === installed.version && !(yield* attemptJson<Array<{ dir: string }>>(() => native.installedDirs())).some((d) => d.dir === installed.dir);
+    const refill = installed !== undefined && whatItIs.hasStoreFolder(installed) && req.version === installed.version && !(yield* attemptJson<Array<{ dir: string }>>(() => native.installedDirs())).some((d) => d.dir === installed.dir);
     const listed = yield* attemptJson<Array<{ id: string }>>(() => native.search("{}"));
     const known = [...new Set([...tables.installed().map((p) => p.id), ...listed.map((l) => l.id)])].filter((id) => id !== req.id).sort();
     const body = {
@@ -161,6 +173,7 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
       knownIds: known,
       // The host's record of the plugin's command names, kept after an uninstall (#727): the plan refuses re-pointing.
       commandSets: commandNamesOf(tables.store).sets(req.id),
+      ...(installed === undefined ? {} : { agents: agentsBase(tables, req.id) }),
       ...(registryChanged(deps, installed, registry) ? { registryChanged: true } : {}),
       ...(deps.testAgentFacing?.(req.id) === true ? { testAgentFacing: true } : {}),
     };

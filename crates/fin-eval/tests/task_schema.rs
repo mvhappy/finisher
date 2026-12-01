@@ -32,6 +32,7 @@ fn sample() -> Value {
         ],
         "reference": "reference.json",
         "needs": ["8C"],
+        "fonts": ["inter"],
         "oracle": [["add", "graphic", "--text", "Hello"]]
     })
 }
@@ -112,6 +113,26 @@ fn task_needs_catches() {
         task["catches"] = json!(blank);
         let err = parse(&task).unwrap_err();
         assert!(err.contains("`catches`"), "{err}");
+    }
+}
+
+#[test]
+fn task_fonts_are_catalog_entry_ids() {
+    // `fonts` names font catalog entries (`[a-z0-9-]`), each once; none is the default.
+    let mut none = sample();
+    none.as_object_mut().unwrap().remove("fonts");
+    assert!(parse(&none).unwrap().fonts.is_empty());
+    assert_eq!(parse(&sample()).unwrap().fonts, vec!["inter".to_string()]);
+    for (bad, why) in [
+        (json!(["Inter"]), "not a catalog entry id"),
+        (json!([""]), "not a catalog entry id"),
+        (json!(["../inter"]), "not a catalog entry id"),
+        (json!(["inter", "inter"]), "twice"),
+    ] {
+        let mut t = sample();
+        t["fonts"] = bad.clone();
+        let err = parse(&t).unwrap_err();
+        assert!(err.contains(why), "{bad}: {err}");
     }
 }
 

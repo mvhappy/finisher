@@ -9,18 +9,30 @@
  *   planes ingest. A copy that loses the device (Electron on SwiftShader) is `planes`, and the
  *   compositor is opened again. A proxy the pool cannot read is `PROXY_UNAVAILABLE`.
  * - **image**: `fin-wasm`'s `rasterImage` of the asset's file (the look's decode), held per asset.
- *   An SVG is the look's `svgUnchecked` skip here (the checked SVG raster is Task 10's raster
- *   worker, not yet wired to this provider).
- * - **graphic** (Lottie): only when `LOTTIE_CLIENT` (`lottie/client.json`, on since T2 passed, 6F Task 18):
- *   one `LottieHost` per mount on the host's compiled module. Per template the
+ *   An **SVG** draws only behind a passing `media.svgVerdict` of its bytes, rasterised in a
+ *   throwaway raster worker per frame's batch (5 s deadline per layer) and set at its intrinsic
+ *   size (`svg-layers.ts`, Decision 16, #860); without a pass it is the look's `svgUnchecked`
+ *   skip (`skipsFor`), and a crash or a deadline is `rasterWorkerCrashed` for that layer (kept
+ *   per raster key). A kept verdict is asked again after 30 s, so a fixed or replaced SVG draws
+ *   without a remount.
+ * - **graphic** (Lottie): `LOTTIE_CLIENT` (`lottie/client.json`) is on since T2 passed (6F Task
+ *   18): one `LottieHost` per mount on the host's compiled module. Per template the
  *   `media.templateVerdict` is asked (again while `checking`, and with `{side}` after a
  *   `sizeUnchecked` refusal). Each frame is written as it is into an `rgba8unorm` texture on the
  *   compositor's device (`lottie/upload.ts`) and handed over straight (`premultiplied: false`,
- *   premultiplied in the shader). A refusal is the layer's skip. Off, the layer is
- *   `lottieUnmeasured` (`skipsFor`).
- * - **caption**: a caption without a layout is `CAPTIONS_UNMEASURED` (`skipsFor`); a measured
- *   caption's raster is not drawn in the client yet (the compositor's `LAYER_UNAVAILABLE {reason:
- *   notYet}`).
+ *   premultiplied in the shader). A refusal is the layer's skip. With the switch off, the layer
+ *   is `lottieUnmeasured` (`skipsFor`).
+ * - **caption**: a caption without a layout is `CAPTIONS_UNMEASURED` (`skipsFor`; the page's
+ *   session measures with the project's pinned fonts, `session/fonts.ts`). A measured caption
+ *   is drawn by the compositor itself from the draw's requests (`DrawRequest.captionsJson`) and
+ *   the pinned files of their faces (`compositor-captions.ts`, #860); a face the worker cannot
+ *   have is the compositor's `CAPTIONS_UNMEASURED {reason: fontMissing}`. A caption problem is
+ *   one skip: the compositor's own skip of a layer the look already skipped is dropped.
+ *
+ * **Composite GPU time** (spec §14, #860): with `gpuTiming` (the harness's budget rows) the
+ * compositor times each frame with timestamp queries where the adapter offers `timestamp-query`
+ * (`setGpuTiming`, `takeGpuTimes` after each draw), and the report carries their summary
+ * (`gpu-time.ts`) or why there is none; without it nothing is timed.
  *
  * A group is the compositor's own. Skips carry the codes `fin look` gives (`LookSkipped`), the
  * compositor's merged under them. `GPU_DEVICE_LOST` rejects the draw: the player remounts once,
@@ -34,92 +46,24 @@
  * decode is still pending is drawn with the reader's last good frame (the pool answers it,
  * stale: spec §12's last good frame), not skipped; one with no frame at all is removed.
  */
-import type { DemuxLike } from "./decode/gop-fetcher.ts";
-import { DecoderPool, type FrameLike, type PoolCaps, type SourceFramesLike } from "./decode/pool.ts";
-import { type Ingest, type IngestCompositor, importFrame, measureIngest } from "./ingest.ts";
+import type { CompositorOptions, UploadTexture, WasmCompositor } from "./compositor-types.ts";
+import { CaptionFeed } from "./compositor-captions.ts";
+import { DecoderPool, type FrameLike, type PoolCaps } from "./decode/pool.ts";
+import { FontFiles, pinsOf } from "./font-files.ts";
+import { GpuTimes } from "./gpu-time.ts";
+import { type Ingest, importFrame, measureIngest } from "./ingest.ts";
 import { LottieHost, type TemplateVerdict } from "./lottie/host.ts";
-import { adapterOf, fetchBytes, freeQuietly, hex } from "./compositor-util.ts";
+import { adapterOf, CLOSED, finError, freeQuietly, openOn, parseQ } from "./compositor-util.ts";
 import { lottieScale } from "./lottie/scale.ts";
 import { lottieUpload, writeLottieFrame } from "./lottie/upload.ts";
 import type { FrameReply } from "./lottie/worker.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
 import { type Adapter, type DrawRequest, type Drawn, type FrameProvider, LOTTIE_CLIENT, lottieSource, type ProviderContext, type ProviderReport, type Skipped, skipsFor } from "./provider.ts";
-import type { ProxyCodec } from "./probe.ts";
+import { type LayerError, rasterSvgLayers } from "./raster-host.ts";
 import type { FinErrorLike } from "./session/rpc.ts";
+import { type SvgPicture, SvgLayers } from "./svg-layers.ts";
 
-/** What the provider uses of `fin-wasm`'s `Compositor`. */
-export interface WasmCompositor extends IngestCompositor {
-  attachCanvas(canvas: OffscreenCanvas): void;
-  renderToCanvas(planJson: string): Promise<{ readonly skipped: readonly RustSkipped[] }>;
-  setPicture(key: string, width: number, height: number, colour: string, rgba: Uint8Array): void;
-  importTexture(key: string, texture: unknown, width: number, height: number, displayWidth: number, displayHeight: number, colour: string, premultiplied: boolean): void;
-  removePicture(key: string): void;
-  device(): GpuDeviceLike;
-  adapterJson(): string;
-  warm(): Promise<number>;
-  free(): void;
-}
-interface RustSkipped {
-  readonly item: string;
-  readonly kind: string;
-  readonly code: string;
-  readonly details: Readonly<Record<string, unknown>>;
-  readonly drawn?: boolean;
-}
-/** A texture of the Lottie upload. */
-interface UploadTexture {
-  destroy(): void;
-}
-/** What the Lottie upload uses of a `GPUDevice`. */
-export interface GpuDeviceLike {
-  readonly queue: Parameters<typeof writeLottieFrame>[0];
-  createTexture(d: ReturnType<typeof lottieUpload>["texture"]): UploadTexture;
-}
-
-/** What the provider loads of `fin-wasm`'s main build. */
-export interface CompositorGlue {
-  Compositor: { open(canvasFormat: string): Promise<WasmCompositor> };
-  ProxyDemux: new (len: number) => DemuxLike;
-  SourceFrames: new (tableBin: Uint8Array) => SourceFramesLike;
-  rasterImage(bytes: Uint8Array): { width: number; height: number; colour: string; rgba: Uint8Array };
-}
-
-/** An asset as the provider knows it from the project at open. */
-export interface AssetInfo {
-  readonly kind: string;
-  /** A video's display size (the original's: a proxy is fitted as its original is). */
-  readonly display?: { readonly width: number; readonly height: number };
-  /** A Lottie template's font families (`LottieInfo.fonts`): the pins its text slots need. */
-  readonly fontFamilies?: readonly string[];
-  /** A Lottie template's intrinsic size (`LottieInfo.width`, `height`): its raster's effective scale. */
-  readonly size?: { readonly width: number; readonly height: number };
-}
-
-/** What the provider is opened with beyond the render worker's context. */
-export interface CompositorOptions {
-  readonly glue: CompositorGlue;
-  readonly canvas: OffscreenCanvas;
-  /** `navigator.gpu.getPreferredCanvasFormat()`. */
-  readonly canvasFormat: string;
-  readonly assets?: Readonly<Record<string, AssetInfo>>;
-  /** `project.fonts` as JSON (the Lottie text slots' pins). */
-  readonly fontPins?: string;
-  /** The compiled main build for the Lottie worker (`raster-host.ts` `compileMain`); only when `LOTTIE_CLIENT`. */
-  readonly lottieModule?: () => Promise<WebAssembly.Module>;
-  readonly lottieWorker?: () => Worker;
-  /** Default `LOTTIE_CLIENT`. */
-  readonly lottie?: boolean;
-  /** The Lottie host to use (tests); default one on `lottieModule` and `lottieWorker`. */
-  readonly lottieHost?: Pick<LottieHost, "draw" | "close">;
-  /** The proxy codec the default pool asks for (`probe.ts` `proxyCodecHere`, Decision 8); default AV1. */
-  readonly codec?: ProxyCodec;
-  /** The decoder pool to read clips from (tests); default one on the context. */
-  readonly pool?: Pick<DecoderPool, "seek" | "close">;
-  /** Reads a capability URL's bytes (default `fetch` against the worker's origin). */
-  readonly fetchBytes?: (url: string) => Promise<Uint8Array>;
-  /** The clock the back-offs are measured on (ms; default `Date.now`). */
-  readonly now?: () => number;
-}
+export type { AssetInfo, CompositorGlue, CompositorOptions, GpuDeviceLike, WasmCompositor } from "./compositor-types.ts";
 
 interface Layer extends PlanLayerLike {
   readonly local?: string;
@@ -139,11 +83,6 @@ export { lottieScale };
 /** The ingest this worker measured (once per render worker: the browser and OS do not change). */
 let measured: Ingest | undefined;
 
-const parseQ = (s: string): { num: number; den: number } => {
-  const [n, d = "1"] = s.split("/");
-  return { num: Number(n), den: Number(d) };
-};
-
 /** Every layer with its path in the plan (`parent/child`: unique, and stable from frame to frame). */
 function flatten(layers: readonly PlanLayerLike[], at = "", out: Array<{ l: Layer; path: string }> = []): Array<{ l: Layer; path: string }> {
   for (const l of layers) {
@@ -154,10 +93,6 @@ function flatten(layers: readonly PlanLayerLike[], at = "", out: Array<{ l: Laye
   return out;
 }
 
-const finError = (e: unknown): FinErrorLike | undefined => (typeof e === "object" && e !== null && typeof (e as FinErrorLike).code === "string" ? (e as FinErrorLike) : undefined);
-
-/** How long a font file that could not be fetched (or was not the pin's bytes) is not asked for again. */
-const FONT_RETRY_MS = 30_000;
 /** How often a template whose sized check is still running (`checking`) is asked about again. */
 const CHECKING_REASK_MS = 250;
 /**
@@ -178,7 +113,7 @@ export class CompositorProvider implements FrameProvider {
   /** `undefined` once a reopen after a lost device failed: every draw is then `GPU_DEVICE_LOST`. */
   #c: WasmCompositor | undefined;
   #adapter: Adapter;
-  readonly #pool: Pick<DecoderPool, "seek" | "close">;
+  readonly #pool: Pick<DecoderPool, "seek" | "close"> & Partial<Pick<DecoderPool, "report">>;
   readonly #images = new Map<string, Raster | FinErrorLike>();
   readonly #lottie: Pick<LottieHost, "draw" | "close"> | undefined;
   /** Each template's last verdict, when it was asked, and when a size-refused pass may be asked again. */
@@ -195,14 +130,22 @@ export class CompositorProvider implements FrameProvider {
   /** The font files the Lottie worker holds (by SHA-256), and the slot images' bytes by asset. */
   readonly #fontsSent = new Set<string>();
   readonly #slotImages = new Map<string, Uint8Array>();
-  /** Font files by SHA-256, fetched and checked once; a fetch that failed is not tried again before its time. */
-  readonly #fontBytes = new Map<string, Uint8Array>();
-  readonly #fontRetryAt = new Map<string, number>();
+  /** Font files by SHA-256, fetched and checked once (`font-files.ts`). */
+  readonly #fontFiles: FontFiles;
+  /** Checked SVGs: verdicts, rasters and their textures (`svg-layers.ts`). */
+  readonly #svg: SvgLayers;
+  /** Measured captions' requests and fonts (`compositor-captions.ts`). */
+  readonly #captions: CaptionFeed;
+  /** The composite GPU times, while asked for. */
+  readonly #gpuTimes: GpuTimes | undefined;
   /** The keys set last frame, and what each holds (an image raster set once is not set again). */
   #held = new Map<string, unknown>();
   #queue: Promise<unknown> = Promise.resolve();
   #last: { seq: number; time: string | null; frame: number | null } = { seq: -1, time: null, frame: null };
   #closed = false;
+  /** The newest draw asked for, and the signal that ends the caption waits of the draws before it. */
+  #newest = -1;
+  #cancel = new AbortController();
 
   private constructor(ctx: ProviderContext, o: CompositorOptions, c: WasmCompositor, lottie: Pick<LottieHost, "draw" | "close"> | undefined) {
     this.#ctx = ctx;
@@ -210,6 +153,21 @@ export class CompositorProvider implements FrameProvider {
     this.#c = c;
     this.#adapter = adapterOf(c);
     this.#lottie = lottie;
+    const rpc = ctx.rpc as ProviderContext["rpc"] & ConstructorParameters<typeof FontFiles>[0]["rpc"];
+    this.#fontFiles = new FontFiles({ rpc, projectId: ctx.projectId, branch: ctx.branch, ...(o.fetchBytes === undefined ? {} : { fetchBytes: o.fetchBytes }) });
+    const target = (asset: string) => ({ projectId: ctx.projectId, asset, branch: ctx.branch });
+    this.#svg = new SvgLayers({
+      verdict: (asset) => ctx.rpc.mediaSvgVerdict(target(asset)),
+      bytes: (asset) => ctx.bytes.readAll(target(asset)),
+      raster: async (jobs) => {
+        if (o.rasterWorker === undefined) return jobs.map((j) => ({ layer: j.layer, ok: false, error: { code: "LAYER_UNAVAILABLE", message: "no raster worker", details: { reason: "rasterWorkerCrashed", layer: j.layer, cause: "load" } } }) as const);
+        return rasterSvgLayers(jobs, { spawn: o.rasterWorker, ...(o.rasterModule === undefined ? {} : { module: await o.rasterModule() }), ...(o.rasterDeadlineMs === undefined ? {} : { deadlineMs: o.rasterDeadlineMs }) });
+      },
+      now: () => this.#now(),
+    });
+    this.#captions = new CaptionFeed({ files: this.#fontFiles, fonts: () => new o.glue.FetchedFonts(), onNotice: ctx.onNotice, ...(ctx.onChanged === undefined ? {} : { onLanded: ctx.onChanged }), ...(o.fontWaitMs === undefined ? {} : { waitMs: o.fontWaitMs }), ...(o.fontPausedWaitMs === undefined ? {} : { pausedWaitMs: o.fontPausedWaitMs }) });
+    this.#gpuTimes = o.gpuTiming === true ? new GpuTimes() : undefined;
+    this.#time(c);
     this.#pool =
       o.pool ??
       new DecoderPool({
@@ -249,13 +207,20 @@ export class CompositorProvider implements FrameProvider {
   }
 
   draw(r: DrawRequest): Promise<Drawn> {
-    const run = this.#queue.then(() => this.#draw(r));
+    // A newer draw ends the caption waits of the older ones (they are drawn no more).
+    if (r.seq > this.#newest) {
+      this.#newest = r.seq;
+      this.#cancel.abort();
+      this.#cancel = new AbortController();
+    }
+    const signal = this.#cancel.signal;
+    const run = this.#queue.then(() => this.#draw(r, signal));
     this.#queue = run.catch(() => undefined);
     return run;
   }
 
-  async #draw(r: DrawRequest): Promise<Drawn> {
-    if (this.#closed) throw { code: "INTERNAL", message: "draw on a closed provider", details: { where: "compositorProvider" } };
+  async #draw(r: DrawRequest, signal: AbortSignal): Promise<Drawn> {
+    if (this.#closed) throw CLOSED;
     this.#gpu();
     // Never an older request after a newer one.
     if (r.seq < this.#last.seq) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
@@ -268,7 +233,7 @@ export class CompositorProvider implements FrameProvider {
     const look = skipsFor(plan, {
       assetKind: (a) => this.#kind(a),
       proxy: () => "ready",
-      svgVerdict: () => undefined,
+      svgVerdict: (a) => this.#svg.state(a),
       lottieRaster: (item) => lottieDrawn.has(item),
     });
     for (const s of look) if (!skips.some((x) => x.item === s.item)) skips.push(s);
@@ -276,10 +241,18 @@ export class CompositorProvider implements FrameProvider {
     for (const k of this.#held.keys()) if (!set.has(k)) this.#gpu().removePicture(k);
     for (const k of set.keys()) if (k.startsWith("!")) this.#gpu().removePicture(k.slice(1));
     this.#held = new Map([...set].filter(([k]) => !k.startsWith("!")));
+    const { refused, cut } = await this.#captions.before(this.#gpu(), r.captionsJson, r.playing, signal);
+    if (this.#closed) throw CLOSED;
+    // A newer draw (or the close) cut this one's wait on a font: this one is not drawn. A draw
+    // that waited on nothing is drawn, superseded or not (a scrub's frames all show).
+    if (cut) return { seq: r.seq, time: this.#last.time, frame: this.#last.frame, stale: true, skipped: [] };
     const drawn = await this.#gpu().renderToCanvas(r.planJson);
+    if (this.#gpuTimes !== undefined) this.#gpuTimes.add(this.#gpu().takeGpuTimes?.() ?? []);
     // The compositor's own skips (a layer with no picture, a part it draws without), under the look's codes.
     for (const s of drawn.skipped) {
       if (s.drawn !== true && skips.some((x) => x.item === s.item && x.drawn !== true)) continue;
+      // Requests the compositor refused were the notice: their captions' `notYet` is not another.
+      if (refused && s.kind === "caption" && s.code === "LAYER_UNAVAILABLE" && s.details.reason === "notYet") continue;
       skips.push({ at: plan.t, item: s.item, kind: s.kind, code: s.code, details: s.details, ...(s.drawn === true ? { drawn: true } : {}) });
     }
     this.#last = { seq: r.seq, time: r.time, frame: r.frame };
@@ -293,12 +266,26 @@ export class CompositorProvider implements FrameProvider {
     const set = new Map<string, unknown>();
     const lottieDrawn = new Set<string>();
     const skip: Skip = (l, code, details) => void skips.push({ at: plan.t, item: l.item, kind: l.kind, code, details });
-    for (const { l, path } of flatten(plan.layers)) {
+    const layers = flatten(plan.layers);
+    // Every SVG layer of the frame at once: one raster worker for the batch.
+    const svgs = layers.filter(({ l }) => l.kind === "image" && l.source !== undefined && this.#kind(l.source.asset) === "svg");
+    const rasters = await this.#svg.rasters(svgs.map(({ l }) => ({ item: l.item, asset: l.source!.asset, scale: this.#scale(l, l.source!.asset, plan), intrinsic: this.#o.assets?.[l.source!.asset]?.size })));
+    // An image's picture is keyed by its item (`pictureKey`, as `fin-wasm` reads it), so an item
+    // drawn twice at two sizes holds one picture: its larger raster, the smaller instance downscaled.
+    const best = new Map<string, SvgPicture>();
+    for (const [i, { l }] of svgs.entries()) {
+      const r = rasters[i];
+      const b = best.get(pictureKey(l));
+      if (r !== undefined && !("code" in r) && (b === undefined || r.raster.width * r.raster.height > b.raster.width * b.raster.height)) best.set(pictureKey(l), r);
+    }
+    const svgOf = new Map(svgs.map(({ l, path }, i) => [path, rasters[i] === undefined || "code" in rasters[i]! ? rasters[i] : best.get(pictureKey(l))]));
+    for (const { l, path } of layers) {
       const key = pictureKey(l);
       const before = skips.length;
       let held: unknown;
       if (l.kind === "clip" && l.source !== undefined) held = await this.#clip(l, path, key, r, skip);
-      else if (l.kind === "image" && l.source !== undefined && this.#kind(l.source.asset) !== "svg") held = await this.#image(l, key, skip);
+      else if (svgOf.has(path)) held = this.#svgLayer(l, key, svgOf.get(path), skip, set.get(key) ?? this.#held.get(key));
+      else if (l.kind === "image" && l.source !== undefined) held = await this.#image(l, key, skip);
       else if (l.kind === "graphic" && l.graphic !== undefined && this.#lottie !== undefined) {
         held = await this.#graphic(l, path, key, plan, skip);
         if (held !== undefined) lottieDrawn.add(l.item);
@@ -315,6 +302,14 @@ export class CompositorProvider implements FrameProvider {
 
   #kind(asset: string): string | undefined {
     return this.#o.assets?.[asset]?.kind;
+  }
+
+  /** Composite timing on compositor `c`, when asked for; why not when it cannot be. */
+  #time(c: WasmCompositor): void {
+    if (this.#gpuTimes === undefined) return;
+    const reason = c.setGpuTiming === undefined ? "noTimingApi" : c.setGpuTiming(true);
+    if (typeof reason === "string") this.#gpuTimes.unavailable(reason);
+    else this.#gpuTimes.available();
   }
 
   /** The compositor, or `GPU_DEVICE_LOST` when a reopen after a lost device failed. */
@@ -353,9 +348,11 @@ export class CompositorProvider implements FrameProvider {
         throw { code: "GPU_DEVICE_LOST", message: `the device was lost and none could be opened again (${String((e as { message?: unknown })?.message ?? e)})`, details: { reason: "reopenFailed" } };
       }
       this.#adapter = adapterOf(this.#c);
+      this.#time(this.#c);
       this.#held.clear();
       for (const u of this.#uploads.values()) u.texture.destroy();
       this.#uploads.clear();
+      this.#svg.lostDevice();
     } else {
       this.#gpu().removePicture("ingest probe");
     }
@@ -382,14 +379,31 @@ export class CompositorProvider implements FrameProvider {
     return raster;
   }
 
+  /** An SVG layer's raster under `key` (none without a passing verdict: the look's skip), unless `held` there already; what it holds (its texture). */
+  #svgLayer(l: Layer, key: string, r: SvgPicture | LayerError | undefined, skip: Skip, held: unknown): unknown {
+    if (r === undefined) return undefined;
+    if ("code" in r) return void skip(l, r.code, { ...r.details });
+    try {
+      return this.#svg.picture(this.#gpu(), key, r, held);
+    } catch (e) {
+      const f = finError(e) ?? { code: "INTERNAL", message: String((e as Error)?.message ?? e), details: { where: "importTexture" } };
+      return void skip(l, f.code, { ...(f.details ?? {}) });
+    }
+  }
+
+  /** The look's effective scale of a layer of `asset` (an SVG's, a template's) at the canvas's size. */
+  #scale(l: Layer, asset: string, plan: FramePlanLike): number {
+    const frame = (plan as { resolution?: { width: number; height: number } }).resolution ?? { width: 1, height: 1 };
+    const cv = this.#o.canvas as { width?: number; height?: number };
+    const out = typeof cv.width === "number" && typeof cv.height === "number" ? { width: cv.width, height: cv.height } : frame;
+    return Math.max(lottieScale(this.#o.assets?.[asset]?.size, l, frame, out), 1e-6);
+  }
+
   /** A Lottie layer's frame onto a texture of the compositor's device under `key`; what it holds, or undefined after a refusal (the layer's skip). */
   async #graphic(l: Layer, path: string, key: string, plan: FramePlanLike, skip: Skip): Promise<unknown> {
     const asset = l.graphic!.asset;
     const verdict = await this.#verdict(asset);
-    const frame = (plan as { resolution?: { width: number; height: number } }).resolution ?? { width: 1, height: 1 };
-    const cv = this.#o.canvas as { width?: number; height?: number };
-    const out = typeof cv.width === "number" && typeof cv.height === "number" ? { width: cv.width, height: cv.height } : frame;
-    const scale = Math.max(lottieScale(this.#o.assets?.[asset]?.size, l, frame, out), 1e-6);
+    const scale = this.#scale(l, asset, plan);
     const fonts = await this.#fonts(asset);
     const images = await this.#slotBytes(l.graphic!.slots);
     const job = (v: TemplateVerdict) => ({
@@ -482,34 +496,12 @@ export class CompositorProvider implements FrameProvider {
   async #fonts(asset: string): Promise<Array<[string, Uint8Array]>> {
     const families = new Set(this.#o.assets?.[asset]?.fontFamilies ?? []);
     if (families.size === 0) return [];
-    let pins: Record<string, { family?: string; sha256?: string }> = {};
-    try {
-      pins = (JSON.parse(this.#o.fontPins ?? "{}") as { pins?: typeof pins }).pins ?? {};
-    } catch {
-      return [];
-    }
-    const rpc = this.#ctx.rpc as unknown as { fontsUrl?(p: { projectId: string; sha256: string; branch: string }): Promise<{ url: string }> };
     const out: Array<[string, Uint8Array]> = [];
-    for (const pin of Object.values(pins)) {
+    for (const pin of pinsOf(this.#o.fontPins ?? "{}")) {
       const sha = pin.sha256;
       if (sha === undefined || pin.family === undefined || !families.has(pin.family) || this.#fontsSent.has(sha) || out.some(([s]) => s === sha)) continue;
-      const held = this.#fontBytes.get(sha);
-      if (held !== undefined) {
-        out.push([sha, held]);
-        continue;
-      }
-      if ((this.#fontRetryAt.get(sha) ?? 0) > Date.now()) continue;
-      try {
-        const { url } = await rpc.fontsUrl!({ projectId: this.#ctx.projectId, sha256: sha, branch: this.#ctx.branch });
-        const bytes = await (this.#o.fetchBytes ?? fetchBytes)(url);
-        if (hex(await crypto.subtle.digest("SHA-256", bytes as BufferSource)) !== sha) throw new Error("the bytes are not the pin's");
-        this.#fontBytes.set(sha, bytes);
-        this.#fontRetryAt.delete(sha);
-        out.push([sha, bytes]);
-      } catch {
-        // Left out (the text slot's own refusal names it), and not asked again before FONT_RETRY_MS.
-        this.#fontRetryAt.set(sha, Date.now() + FONT_RETRY_MS);
-      }
+      const bytes = await this.#fontFiles.get(sha);
+      if (bytes !== undefined) out.push([sha, bytes]);
     }
     return out;
   }
@@ -550,34 +542,23 @@ export class CompositorProvider implements FrameProvider {
   }
 
   report(): ProviderReport {
-    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }) };
+    return { ingest: measured ?? "planes", adapter: this.#adapter, lottie: lottieSource(this.#lottie !== undefined), codec: this.#pool.report?.().codec ?? this.#o.codec ?? "av1", ...(this.#lottie === undefined ? {} : { lottieDraws: { ...this.#lottieDraws } }), ...(this.#gpuTimes === undefined ? {} : { gpuTime: this.#gpuTimes.summary() }) };
   }
 
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#cancel.abort();
+    this.#captions.close();
     this.#pool.close();
     this.#lottie?.close();
     for (const u of this.#uploads.values()) u.texture.destroy();
     this.#uploads.clear();
+    this.#svg.clear();
     void this.#queue.finally(() => {
       if (this.#c !== undefined) freeQuietly(this.#c);
       this.#c = undefined;
     });
-  }
-}
-
-/** A compositor on `o.canvas`, warmed; `taken` is told once the canvas is its (review B1). A compositor that fails is freed. */
-async function openOn(o: CompositorOptions, taken: (() => void) | undefined): Promise<WasmCompositor> {
-  const c = await o.glue.Compositor.open(o.canvasFormat);
-  try {
-    c.attachCanvas(o.canvas);
-    taken?.();
-    await c.warm();
-    return c;
-  } catch (e) {
-    freeQuietly(c);
-    throw e;
   }
 }
 

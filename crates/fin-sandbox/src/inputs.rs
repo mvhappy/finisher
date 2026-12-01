@@ -50,6 +50,15 @@ pub struct AgentInput {
     /// `deny_read` for that process alone. Never on Windows until owner question O10 is answered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cli_home: Vec<PathBuf>,
+    /// Secret files the user's environment names, denied like the sensitive home paths (#189:
+    /// `SOPS_AGE_KEY_FILE` from the login shell, read when the session opens). Absolute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_files: Vec<PathBuf>,
+    /// Claude Code's CLI temporary directory (`CLAUDE_CODE_TMPDIR`, #189, judge decision
+    /// 2026-11-29): `<OS temp>/fin-cli-<hash of server data>/<sessionId>`, outside server data, read
+    /// and written by the session; nothing else of its parent. Absolute, never in a denied path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_tmp: Option<PathBuf>,
     /// The base toolchain list plus the harness's own (files and directories, read-only).
     #[serde(default)]
     pub toolchains: Vec<PathBuf>,
@@ -104,6 +113,12 @@ pub struct WorkerInput {
     /// GPU device nodes and driver files (sub-project 6 adds them, 6B-1).
     #[serde(default)]
     pub devices: Vec<DeviceRule>,
+    /// macOS only: the user's Metal shader cache folders a media worker reads and writes
+    /// (`com.apple.metal`, `com.apple.metalfe`, `com.apple.gpuarchiver` under
+    /// `$DARWIN_USER_CACHE_DIR`; owner option (b), 2026-11-29, #189), so it does not compile every
+    /// pipeline from scratch. Residual: it can write the caches the user's other apps read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpu_caches: Vec<PathBuf>,
     pub server_data: PathBuf,
     pub scope: WorkerScope,
 }

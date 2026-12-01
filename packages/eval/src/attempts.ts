@@ -120,6 +120,8 @@ export interface RunPlan {
   readonly fin?: { readonly path: string; readonly blake3: string };
   /** The server's real data folder when `server/` links to it (a run folder too deep for a socket, `server.ts` `shortServerData`). */
   readonly serverData?: string;
+  /** Each signed-in CLI's home and account (`homes.ts`; #831). */
+  readonly homes?: ReadonlyArray<{ readonly cli: string; readonly harness: string; readonly home: string; readonly authMethod?: string; readonly accountHash?: string }>;
 }
 
 /** Writes `run.json` for a new run; a run id already used is refused. */

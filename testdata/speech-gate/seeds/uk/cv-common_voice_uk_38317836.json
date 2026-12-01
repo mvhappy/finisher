@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_38317836",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Тому","startMs":880,"endMs":1180},
+    {"text":"він","startMs":1180,"endMs":1360},
+    {"text":"скінчив","startMs":1360,"endMs":1810},
+    {"text":"пізніше","startMs":1810,"endMs":2310},
+    {"text":"за","startMs":2310,"endMs":2420},
+    {"text":"мене.","startMs":2420,"endMs":2750}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_pt_19588511",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Uma","startMs":1220,"endMs":1390},
+    {"text":"mulher","startMs":1390,"endMs":1800},
+    {"text":"preparando","startMs":1800,"endMs":2290},
+    {"text":"uma","startMs":2290,"endMs":2420},
+    {"text":"refeição","startMs":2420,"endMs":3000},
+    {"text":"em","startMs":3000,"endMs":3090},
+    {"text":"casa.","startMs":3090,"endMs":3580}
+  ]
+}

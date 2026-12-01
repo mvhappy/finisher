@@ -21,11 +21,13 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use fin_core::CoreError;
 use fin_fetch::{Http, Origins, Target, download_with_retry};
+use fin_plugin_api::provenance::ModelOrigins;
 use serde::Serialize;
 
 use super::store::{FileIdentity, ModelSpec, Store};
@@ -97,7 +99,7 @@ pub struct FetchConfig {
 #[derive(Debug, Clone)]
 pub struct FetchReport {
     pub spec: ModelSpec,
-    pub outcome: fin_core::events::payloads::FetchOutcome,
+    pub outcome: fin_core::events::payloads::ModelFetchOutcome,
     /// The failure's code.
     pub code: Option<String>,
     /// The model's bytes (`ok`, `cached`) or what had arrived (`failed`).
@@ -136,10 +138,12 @@ const CDN_HOSTS: [(&str, &[&str]); 2] = [
 /// a registry or dev manifest's, any origin the rest of the policy admits; any other source
 /// (refused by [`ModelSpec::check`]), none.
 pub fn origins_for(spec: &ModelSpec) -> Origins {
-    match spec.source.as_str() {
-        "bundled" => {}
-        "registry" | "dev" => return Origins::Any,
-        _ => return Origins::Listed(Vec::new()),
+    match fin_plugin_api::provenance::parse(&spec.source)
+        .map(fin_plugin_api::provenance::model_origins)
+    {
+        Some(ModelOrigins::Listed) => {}
+        Some(ModelOrigins::Any) => return Origins::Any,
+        None => return Origins::Listed(Vec::new()),
     }
     let mut hosts: Vec<String> = Vec::new();
     for f in &spec.files {
@@ -184,6 +188,8 @@ enum Op {
 struct Job {
     spec: ModelSpec,
     op: Op,
+    /// Set by [`Fetcher::cancel`]: the body stops between reads, its part kept (8C Task 29).
+    cancel: AtomicBool,
     status: Mutex<ModelStatus>,
     done: Mutex<bool>,
     cv: Condvar,
@@ -286,13 +292,18 @@ impl Shared {
                 .any(|f| fin_fetch::json_path(&tmp, &f.sha256).exists());
         let end = self.fetch_or_check(job);
         if let Some(report) = lock(&self.report).clone() {
-            use fin_core::events::payloads::FetchOutcome;
+            use fin_core::events::payloads::ModelFetchOutcome as FetchOutcome;
             let ready = end.state == ModelState::Ready;
+            // A person took the choice back (8C Task 29): stopped, not failed.
+            let cancelled = end.error.as_ref().is_some_and(|e| {
+                e.details.get("reason").and_then(|r| r.as_str()) == Some("cancelled")
+            });
             report(&FetchReport {
                 spec: spec.clone(),
                 outcome: match (ready, placed) {
                     (true, true) => FetchOutcome::Cached,
                     (true, false) => FetchOutcome::Ok,
+                    (false, _) if cancelled => FetchOutcome::Cancelled,
                     (false, _) => FetchOutcome::Failed,
                 },
                 code: end.error.as_ref().map(|e| e.code.clone()),
@@ -342,6 +353,7 @@ impl Shared {
                 url: &f.url,
                 sha256: &f.sha256,
                 size: f.bytes,
+                cancel: Some(&job.cancel),
             };
             let mut progress = |r: u64, size: u64| {
                 let at = done + r;
@@ -417,6 +429,11 @@ impl Fetcher {
         let job = {
             let mut running = lock(&self.shared.running);
             if let Some(j) = running.get(&spec.sha256) {
+                // A fetch joining a running download wants it: a cancel not yet seen is taken
+                // back (8C Task 29 re-check N1: chosen again before the cancel landed).
+                if matches!(op, Op::Fetch) && matches!(j.op, Op::Fetch) {
+                    j.cancel.store(false, Ordering::Relaxed);
+                }
                 return Handle { job: j.clone() };
             }
             let first = match op {
@@ -427,6 +444,7 @@ impl Fetcher {
                 status: Mutex::new(ModelStatus::new(&spec, first, 0)),
                 spec,
                 op,
+                cancel: AtomicBool::new(false),
                 done: Mutex::new(false),
                 cv: Condvar::new(),
             });
@@ -463,6 +481,20 @@ impl Fetcher {
             finish(&self.shared, &job, end);
         }
         Handle { job }
+    }
+
+    /// Stops `sha256`'s running download (a check is left to end): it ends `failed`
+    /// (`MODEL_DOWNLOAD_FAILED {reason: cancelled}`) with what arrived kept in its temp
+    /// directory, so the next fetch resumes. Whether a download was running.
+    pub fn cancel(&self, sha256: &str) -> bool {
+        let running = lock(&self.shared.running);
+        match running.get(sha256) {
+            Some(j) if matches!(j.op, Op::Fetch) => {
+                j.cancel.store(true, Ordering::Relaxed);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The models being fetched or checked now.

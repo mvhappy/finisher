@@ -189,7 +189,7 @@ describe("an explicit false refuses through the planner (owner 2026-11-16 \"ship
     const codex = marker("codex");
     const claudeInfo = () => Effect.runPromise(claudeProviderInfo({ sandbox, pathEnv: claude.bin }));
     const codexInfo = () =>
-      Effect.runPromise(codexProviderInfo({ sandbox, pin: { env: { FIN_CODEX_BIN: join(codex.bin, "codex") }, testHooks: true, devCheckout: false, platform: process.platform, arch: process.arch, resourcesDir: join(dir, "none"), cacheRoot: join(dir, "none"), version: "0.0.0", exists: () => true } }));
+      Effect.runPromise(codexProviderInfo({ sandbox, pin: { env: { FIN_CODEX_BIN: join(codex.bin, "codex") }, testHooks: true, version: "0.0.0", exists: () => true } }));
     const p = plannerOver({ claude: claudeWiring(claudeInfo, dir).planning as never, codex: codexWiring(codexInfo, dir).planning as never });
     expect(await failure(p.plan(start(), PEOPLE))).toMatchObject({ code: "HARNESS_UNKNOWN", details: { harness: "claudeCode" } });
     expect(await failure(p.plan(start({ harness: "codex" } as never), PEOPLE))).toMatchObject({ code: "HARNESS_UNKNOWN", details: { harness: "codex" } });

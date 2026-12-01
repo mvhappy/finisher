@@ -5,11 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ProviderInfo } from "@finisher/contracts";
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { BUNDLED_CATALOGUE, Catalogue, ZERO_USAGE } from "../src/agent/catalogue/catalogue.ts";
 import { type CliModel, discoverCodexModels, parseCodexModelPage } from "../src/agent/catalogue/cli-models.ts";
 import { type CodexAccess, CodexModelCache, codexAccess, codexUsageCost, withCodexPricing } from "../src/agent/codex/models.ts";
-import { codexProbeCachePath, codexProbeFlagsHash } from "../src/agent/codex/probe.ts";
+import { type CodexProbeResult, codexProbeCachePath, codexProbeFlagsHash, sharedCodexProbe } from "../src/agent/codex/probe.ts";
+import { finError } from "../src/errors.ts";
 import { sessionPlanner } from "../src/agent/planner.ts";
 import { BUNDLED_ROLES, type Role } from "../src/agent/roles.ts";
 import { cataloguePricing, type StartRequest } from "../src/agent/runtime-deps.ts";
@@ -70,8 +72,8 @@ function seedProbe(version: string, models: CliModel[], over: { os?: NodeJS.Plat
   const file = codexProbeCachePath(dir);
   mkdirSync(dirname(file), { recursive: true });
   const os = over.os ?? process.platform;
-  const result = { version, mode: over.mode ?? "auto", finServer: os === "win32" ? "pipe" : "socket", codexSandbox: "ok", models };
-  writeFileSync(file, JSON.stringify({ entries: [{ version, flagsHash: over.flagsHash ?? codexProbeFlagsHash(os, over.mode ?? "auto"), os, finServer: os === "win32" ? "pipe" : "socket", result }] }));
+  const result = { version, mode: over.mode ?? "auto", finServer: os === "win32" ? "pipe" : "socket", sandbox: "direct", codexSandbox: "ok", models };
+  writeFileSync(file, JSON.stringify({ entries: [{ version, flagsHash: over.flagsHash ?? codexProbeFlagsHash(os, over.mode ?? "auto"), os, finServer: os === "win32" ? "pipe" : "socket", sandbox: "direct", result }] }));
 }
 
 describe("models from the app-server", () => {
@@ -121,6 +123,44 @@ describe("models from the app-server", () => {
     expect(await codexAccess(info({ problem: { code: "PROVIDER_ACCOUNT_CHANGED", message: "x" } }), w.cache)).toMatchObject({ accountChanged: { accountHash: "aaaaaaaa" } });
     expect(await failure(planner({ access: async () => codexAccess(info({ problem: { code: "PROVIDER_ACCOUNT_CHANGED", message: "x" } }), w.cache) }).plan(start(), PEOPLE))).toMatchObject({ code: "PROVIDER_ACCOUNT_CHANGED" });
     expect(await failure(planner({ access: async () => codexAccess(info({ version: "9.9.8", problem: { code: "PROVIDER_VERSION", message: "x" } }), w.cache) }).plan(start(), PEOPLE))).toMatchObject({ code: "PROVIDER_VERSION", details: { harness: "codex", version: "9.9.8" } });
+  });
+
+  test("unnamed_model_seeds_from_probe (#834): on fresh server data an unnamed model plans on the probe's isDefault; one probe for planners at once, none for a named model", async () => {
+    const i = { harness: "codex", detected: true, enabled: true, signedIn: true, version: "9.9.9", accountHash: "aaaaaaaa", authMethod: "chatgpt", capabilities: {} } as unknown as ProviderInfo;
+    let probes = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const w = codexWiring(async () => i, dir, () => false, async () => {
+      probes += 1;
+      await held;
+      seedProbe("9.9.9", [{ id: "synth-z", displayName: "Z", isDefault: false }, { id: "synth-a", displayName: "A", isDefault: true }]);
+    });
+    const p = planner({ access: w.planning });
+    // A named model plans as before (nothing discovered accepts it): no probe.
+    expect(await p.plan(start({ model: "synth-named" }), PEOPLE)).toMatchObject({ model: "synth-named" });
+    expect(probes).toBe(0);
+    const both = [p.plan(start(), PEOPLE), p.plan(start(), PEOPLE)];
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    expect(await Promise.all(both)).toMatchObject([{ harness: "codex", model: "synth-a", weights: "closed" }, { model: "synth-a" }]);
+    expect(probes).toBe(1);
+    // The probe's cache answers from now on.
+    expect(await p.plan(start(), PEOPLE)).toMatchObject({ model: "synth-a" });
+    expect(probes).toBe(1);
+  });
+
+  test("unnamed_model_seeds_from_probe (#834): a failed probe is the planner's answer, and the next start probes again", async () => {
+    const i = { harness: "codex", detected: true, enabled: true, signedIn: true, version: "9.9.9", accountHash: "aaaaaaaa", authMethod: "chatgpt", capabilities: {} } as unknown as ProviderInfo;
+    let probes = 0;
+    const w = codexWiring(async () => i, dir, () => false, async () => {
+      probes += 1;
+      if (probes === 1) throw Object.assign(new Error("Codex lacks something"), { code: "PROVIDER_VERSION", details: { harness: "codex", missing: "x" } });
+    });
+    const p = planner({ access: w.planning });
+    expect(await failure(p.plan(start(), PEOPLE))).toMatchObject({ code: "PROVIDER_VERSION", details: { missing: "x" } });
+    // A probe that lists nothing (signed in by other means: `initPending`) leaves the old answer.
+    expect(await failure(p.plan(start(), PEOPLE))).toMatchObject({ code: "MODEL_UNKNOWN", details: { harness: "codex", reason: "noDefault" } });
+    expect(probes).toBe(2);
   });
 
   test("unknown_model_refused: MODEL_UNKNOWN {harness: codex}; a listed model or id is accepted", async () => {
@@ -310,5 +350,33 @@ describe("diagnostics name the model", () => {
     } finally {
       await s.close();
     }
+  });
+});
+
+describe("sharedCodexProbe (#834)", () => {
+  test("callers at once share one run per binary and mode; a failed run is not reused", async () => {
+    const runs: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let fail = false;
+    const probe = sharedCodexProbe((binary, mode) =>
+      Effect.gen(function* () {
+        runs.push(`${binary}:${mode}`);
+        yield* Effect.promise(() => gate);
+        if (fail) return yield* Effect.fail(finError("INTERNAL", "probe failed (test)"));
+        return { binary } as unknown as CodexProbeResult;
+      }),
+    );
+    const a = Effect.runPromise(probe("/bin/codex", "auto"));
+    const b = Effect.runPromise(probe("/bin/codex", "auto"));
+    const c = Effect.runPromise(probe("/bin/codex", "manual"));
+    release();
+    await Promise.all([a, b, c]);
+    expect(runs).toEqual(["/bin/codex:auto", "/bin/codex:manual"]);
+    fail = true;
+    await expect(Effect.runPromise(probe("/bin/codex", "auto"))).rejects.toMatchObject({ code: "INTERNAL" });
+    fail = false;
+    await expect(Effect.runPromise(probe("/bin/codex", "auto"))).resolves.toMatchObject({ binary: "/bin/codex" });
+    expect(runs.length).toBe(4);
   });
 });

@@ -34,6 +34,10 @@ pub enum DecodeBehaviour {
     Corrupt,
     /// `send` blocks for good (a wedged hardware decoder).
     Hang,
+    /// The first session's `send` blocks for good, as [`DecodeBehaviour::Hang`]; every later
+    /// `open` fails, as [`DecodeBehaviour::FailOpen`] (the next candidate decodes), so only one
+    /// session ever waits on it.
+    HangOnce,
     /// `send` of packet `n` (0-based, per session) and later blocks for good.
     HangAfter(u32),
     /// `send` of packet `n` (0-based, per session) fails `GPU_UNAVAILABLE {reason:
@@ -56,7 +60,14 @@ pub struct FakeDecoderBackend {
     pub opened: AtomicU32,
     /// Every `send`: the thread's name and the packet's pts, over all sessions.
     pub sent: Arc<Mutex<Vec<(String, i64)>>>,
+    /// Writes [`HANG_NOTICE`] to stderr as a session's `send` starts to hang: a test driving
+    /// the fake in another process waits for it instead of for a guessed time.
+    pub announce_hangs: bool,
 }
+
+/// The line a fake decoder [`FakeDecoderBackend::announcing_hangs`] writes to stderr when a
+/// `send` starts to block.
+pub const HANG_NOTICE: &str = "fin-codecs fake decoder: send hangs";
 
 impl FakeDecoderBackend {
     pub fn new(name: &'static str, hw: bool, codecs: &[VideoCodec]) -> FakeDecoderBackend {
@@ -68,7 +79,13 @@ impl FakeDecoderBackend {
             behaviour: DecodeBehaviour::Correct,
             opened: AtomicU32::new(0),
             sent: Arc::default(),
+            announce_hangs: false,
         }
+    }
+
+    pub fn announcing_hangs(mut self) -> Self {
+        self.announce_hangs = true;
+        self
     }
 
     pub fn behaving(mut self, b: DecodeBehaviour) -> Self {
@@ -100,7 +117,9 @@ impl DecoderBackend for FakeDecoderBackend {
     }
 
     fn open(&self, _cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError> {
-        if self.behaviour == DecodeBehaviour::FailOpen {
+        let spent =
+            self.behaviour == DecodeBehaviour::HangOnce && self.opened.load(Ordering::SeqCst) > 0;
+        if self.behaviour == DecodeBehaviour::FailOpen || spent {
             return Err(
                 CoreError::new("DECODE_FAILED", "the fake decoder did not open")
                     .with_details(json!({ "backend": self.name })),
@@ -114,6 +133,7 @@ impl DecoderBackend for FakeDecoderBackend {
             packets: 0,
             sent: self.sent.clone(),
             queue: VecDeque::new(),
+            announce_hangs: self.announce_hangs,
         }))
     }
 }
@@ -126,6 +146,16 @@ struct FakeDecoder {
     packets: u32,
     sent: Arc<Mutex<Vec<(String, i64)>>>,
     queue: VecDeque<i64>,
+    announce_hangs: bool,
+}
+
+impl FakeDecoder {
+    fn hang(&self) -> ! {
+        if self.announce_hangs {
+            eprintln!("{HANG_NOTICE}");
+        }
+        block_forever()
+    }
 }
 
 impl VideoDecoder for FakeDecoder {
@@ -138,8 +168,8 @@ impl VideoDecoder for FakeDecoder {
             .unwrap_or_else(|p| p.into_inner())
             .push((thread, pts));
         match self.behaviour {
-            DecodeBehaviour::Hang => block_forever(),
-            DecodeBehaviour::HangAfter(k) if n >= k => block_forever(),
+            DecodeBehaviour::Hang | DecodeBehaviour::HangOnce => self.hang(),
+            DecodeBehaviour::HangAfter(k) if n >= k => self.hang(),
             DecodeBehaviour::RemovedAfter(k) if n >= k => {
                 return Err(crate::session_decode::device_removed(self.name));
             }
@@ -218,19 +248,38 @@ pub enum EncodeBehaviour {
 /// An H.264 stream a fake encoder gives instead of its pts packets (6E Task 33's level check,
 /// tested through the mux): an `avcC` record of `profile_idc` and `level_idc` (4-byte NAL
 /// lengths, one progressive SPS and one PPS), and packet `n` of `sizes[n]` bytes (the last size
-/// for every later packet, at least 12): one NAL unit after its 4-byte length, its pts in the
-/// unit's first bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// for every later packet, at least 13): one slice NAL unit after its 4-byte length, its header
+/// byte (IDR or not) then its pts. With `in_band` (6E Task 35, as Media Foundation's encoders
+/// give them), each keyframe (the first, and each the caller forces) carries the record's SPS
+/// and PPS before its slice, each after its own length.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct H264Script {
     pub profile_idc: u8,
     pub level_idc: u8,
     pub sizes: Vec<usize>,
+    pub in_band: bool,
 }
 
 impl H264Script {
     /// A minimal `avcC` record (ISO/IEC 14496-15 §5.3.3.1) with one SPS and one PPS of its
     /// profile and level, as a muxer takes it.
     fn avcc(&self) -> Vec<u8> {
+        let (sps, pps) = self.sets();
+        let mut a = vec![1, self.profile_idc, 0, self.level_idc, 0xff, 0xe1];
+        a.extend((sps.len() as u16).to_be_bytes());
+        a.extend(sps);
+        a.push(1);
+        a.extend((pps.len() as u16).to_be_bytes());
+        a.extend(pps);
+        // High profiles carry the chroma format and bit depths after the sets.
+        if self.profile_idc >= 100 {
+            a.extend([0xfd, 0xf8, 0xf8, 0]);
+        }
+        a
+    }
+
+    /// Its SPS and PPS NAL units.
+    fn sets(&self) -> (Vec<u8>, Vec<u8>) {
         // ITU-T H.264 7.3.2.1.1 after `level_idc`: `seq_parameter_set_id` 0, for the High
         // profiles 4:2:0 at 8 bits without scaling matrices, then `log2_max_frame_num_minus4` 0,
         // `pic_order_cnt_type` 2, one reference frame, no gaps, one macroblock each way,
@@ -243,18 +292,28 @@ impl H264Script {
         };
         let mut sps = vec![0x67, self.profile_idc, 0, self.level_idc];
         sps.extend(rest);
-        let pps = [0x68, 0xee, 0x3c, 0x80];
-        let mut a = vec![1, self.profile_idc, 0, self.level_idc, 0xff, 0xe1];
-        a.extend((sps.len() as u16).to_be_bytes());
-        a.extend(sps);
-        a.push(1);
-        a.extend((pps.len() as u16).to_be_bytes());
-        a.extend(pps);
-        // High profiles carry the chroma format and bit depths after the sets.
-        if self.profile_idc >= 100 {
-            a.extend([0xfd, 0xf8, 0xf8, 0]);
+        (sps, vec![0x68, 0xee, 0x3c, 0x80])
+    }
+
+    /// Packet `n`'s bytes for frame `pts` (the struct's docs).
+    fn packet(&self, n: usize, pts: i64, key: bool) -> Vec<u8> {
+        let size = (self.sizes.get(n).or(self.sizes.last()))
+            .copied()
+            .unwrap_or(8);
+        let size = size.max(13);
+        let mut data = Vec::new();
+        if self.in_band && key {
+            let (sps, pps) = self.sets();
+            for set in [sps, pps] {
+                data.extend((set.len() as u32).to_be_bytes());
+                data.extend(set);
+            }
         }
-        a
+        data.extend(((size - 4) as u32).to_be_bytes());
+        data.push(if key { 0x65 } else { 0x41 });
+        data.extend(pts.to_le_bytes());
+        data.resize(data.len() + size - 13, 0);
+        data
     }
 }
 
@@ -467,25 +526,21 @@ impl Drop for FakeEncoder {
 }
 
 impl VideoEncoder for FakeEncoder {
-    fn send(&mut self, _frame: &RawFrame, pts: i64, _force_key: bool) -> Result<(), CoreError> {
+    fn send(&mut self, _frame: &RawFrame, pts: i64, force_key: bool) -> Result<(), CoreError> {
         let n = self.sent;
         self.sent += 1;
         self.frames.fetch_add(1, Ordering::SeqCst);
         let mut data = pts.to_le_bytes().to_vec();
+        let mut keyframe = n == 0 || self.all_key;
         if let Some(s) = &self.script {
-            let size = (s.sizes.get(n as usize).or(s.sizes.last()))
-                .copied()
-                .unwrap_or(8);
-            let size = size.max(12);
-            data = ((size - 4) as u32).to_be_bytes().to_vec();
-            data.extend(pts.to_le_bytes());
-            data.resize(size, 0);
+            keyframe |= s.in_band && force_key;
+            data = s.packet(n as usize, pts, keyframe);
         }
         let packet = EncodedPacket {
             data,
             pts,
             dts: pts,
-            keyframe: n == 0 || self.all_key,
+            keyframe,
         };
         match self.behaviour {
             EncodeBehaviour::HangAfter(k) if n >= k => block_forever(),

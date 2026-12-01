@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_pt_27025946",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Mas","startMs":1180,"endMs":1490},
+    {"text":"já","startMs":1490,"endMs":1560},
+    {"text":"era","startMs":1560,"endMs":1850},
+    {"text":"tarde","startMs":1850,"endMs":2190},
+    {"text":"demais.","startMs":2190,"endMs":2870}
+  ]
+}

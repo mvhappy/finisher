@@ -213,13 +213,14 @@ pub(crate) fn web_unavailable(no_device: bool, e: &dyn std::fmt::Display) -> Cor
         .with_fix("use a browser with WebGPU enabled, or the server-rendered preview")
 }
 
-/// What every device is asked for, natively and in the browser (`device_web.rs`): no features,
+/// What every device is asked for, natively and in the browser (`device_web.rs`): timestamp
+/// queries where the adapter offers them (only composite timing uses them, `timing.rs`, #860),
 /// the downlevel limits raised to the adapter's resolution limits.
 pub(crate) fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
     let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
     wgpu::DeviceDescriptor {
         label: Some("fin-compositor"),
-        required_features: wgpu::Features::empty(),
+        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
         required_limits: limits,
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::MemoryUsage,

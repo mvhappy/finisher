@@ -6,6 +6,7 @@
 //! `plan.json` is written, so the sweeper never sees half a plan. Plans live 10 minutes
 //! ([`PLAN_TTL_MS`]).
 
+mod agents;
 mod checks;
 mod names;
 mod stage;
@@ -26,6 +27,7 @@ use crate::error::RegistryError;
 use crate::store::Store;
 use crate::target::VerifiedTarget;
 
+pub use agents::{AgentAccess, AgentsBase, holds_egress, widens};
 pub use checks::lookalike;
 pub use fin_plugin_api::command_history::NameSet;
 pub use types::{
@@ -84,6 +86,10 @@ pub struct PlanRequest {
     /// is part of its digest. `finisherd` decides; the plan only says so.
     #[serde(default)]
     pub registry_changed: bool,
+    /// The agent-access record of the installed row this plan replaces, and the grants it was
+    /// given for (8J Task 2): the plan's `agentAccess` shows it and says whether it resets.
+    #[serde(default)]
+    pub agents: Option<AgentsBase>,
     /// The `plugin` sandbox profile is enforced on this host (what the job host's spawner
     /// reports as `caps().profiles.plugin`, plan 7C Task 7; fin-node sets it, never the
     /// caller): a third-party code plan's `thirdPartyCode` warning says `confined: true`.
@@ -212,7 +218,8 @@ fn build(
     let (action, from, old_perms) = checks::action(&manifest, req)?;
     names::check(&manifest, req, (action, source.kind), base)?;
 
-    let third_party_code = manifest.kind == PluginKind::Code && source.kind == SourceKind::Registry;
+    let third_party_code =
+        manifest.kind == PluginKind::Code && crate::provenance::third_party_code(source.kind);
     let mut risk = overall(&manifest.permissions, manifest.agent_facing());
     if third_party_code {
         risk = Risk::High;
@@ -234,6 +241,7 @@ fn build(
     }
     warnings.append(&mut registry_warnings);
     warnings.extend(checks::licence_warning(&licence));
+    warnings.extend(checks::preview_warning(&manifest));
     // The model licence gate's plan half (plan 8C Decision 9): validation already refused a
     // bundled manifest with such a model.
     warnings.extend(
@@ -276,6 +284,7 @@ fn build(
         warnings,
         registry_stale_days: stale,
         agent_facing: manifest.agent_facing() || req.test_agent_facing,
+        agent_access: agents::agent_access(&manifest.permissions, req.agents.as_ref()),
         tree_hash: unpacked.tree_hash.clone(),
         target_sha256,
         expires_at: now.saturating_add(PLAN_TTL_MS),
@@ -330,10 +339,12 @@ pub fn is_plan_id(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// BLAKE3 (hex) of the plan's canonical JSON with `digest` empty.
+/// BLAKE3 (hex) of the plan's canonical JSON with `digest` empty and without `agentAccess`: the
+/// digest binds what the package is, not the person's record (8J Decision 4).
 pub fn plan_digest(plan: &InstallPlan) -> String {
     let mut p = plan.clone();
     p.digest = String::new();
+    p.agent_access = None;
     let v = serde_json::to_value(&p).unwrap_or(Value::Null);
     blake3::hash(canonical_json(&v).as_bytes())
         .to_hex()

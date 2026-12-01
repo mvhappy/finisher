@@ -13,7 +13,7 @@
 //   root session (7B Decision 17); `agents.maxLiveProviders` (1–64, default 4) and
 //   `agents.maxLiveBuiltin` (1–256, default 8): sessions in a run at once (Decision 19);
 // - `agents.claudeCode`: `{path?, enabled, chargePlanMoney?, idleCloseS?, autoMode?, bashSandbox?}` (idle close 1–86400 s, default 300, Decision 12) (plan 7D Decision 22): the Claude Code CLI to use (an
-//   absolute path; else `claude` on the server's `PATH`) and whether sessions may start on it,
+//   absolute path, or `~/` for the home; else `claude` looked up as `claude/locate.ts` says) and whether sessions may start on it,
 //   **on by default** (owner 2026-11-16 "ship", spec §8.6.4; it replaced "off until counsel");
 //   `agents.codex` likewise (`{enabled, chargePlanMoney?, idleCloseS?, guardian?}`, on by default). Only an
 //   explicit `false` turns a CLI off; an unusable `enabled`, section, `agents` or file reads as
@@ -48,7 +48,8 @@
 // An unusable file or section reads as the defaults with `error` set (the server logs it);
 // nothing here throws on read.
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, posix, win32 } from "node:path";
 import type { AgentWarning, ClosedModelTargets } from "@finisher/contracts";
 import { workersBinaryPath } from "@finisher/fin-node";
 import { cargoProfileDirs } from "../cargo-target.ts";
@@ -81,6 +82,8 @@ export interface AgentSettings {
 /** `agents.claudeCode` (plan 7D Decision 22): where the CLI is, and whether it may be used. */
 export interface ClaudeCodeSettings {
   readonly path?: string;
+  /** The CLI's home (`CLAUDE_CONFIG_DIR`'s override, #874): absolute or `~/`; checked by `cli-home-core.ts`. */
+  readonly home?: string;
   readonly enabled: boolean;
   /**
    * Charge a plan sign-in's money against money budgets (spec §13.1 "unless the user asks";
@@ -100,8 +103,11 @@ export const CLAUDE_CODE_DEFAULT: ClaudeCodeSettings = { enabled: true };
 /** What a CLI's settings read as when they cannot be used: off (fail closed). */
 const CLI_OFF = { enabled: false } as const;
 
-/** `agents.codex` (plan 7E Task 6): the bundled Codex has no path setting (§4.6), only these. */
+/** `agents.codex` (plan 7E Task 6; #874: the user's Codex, `path` and `home` as Claude Code's). */
 export interface CodexSettings {
+  readonly path?: string;
+  /** The CLI's home (`CODEX_HOME`'s override, #874). */
+  readonly home?: string;
   readonly enabled: boolean;
   /** As `ClaudeCodeSettings.chargePlanMoney`. */
   readonly chargePlanMoney?: boolean;
@@ -143,6 +149,12 @@ function readCliKeys(v: Record<string, unknown>, name: string, problems: string[
   return { enabled, ...(v.chargePlanMoney === true ? { chargePlanMoney: true as const } : {}), ...(idleOk ? { idleCloseS: idle } : {}) };
 }
 
+/** `p` with a leading `~/` (on Windows also `~\\`) as `home`'s; any other path as it is. */
+export function expandHome(p: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): string {
+  const lead = platform === "win32" ? /^~[\\/]/ : /^~\//;
+  return lead.test(p) ? (platform === "win32" ? win32 : posix).join(home, p.slice(2)) : p;
+}
+
 /** `agents.claudeCode`, each key checked on its own; a bad one is reported and reads as the default (`enabled`: off). */
 function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
   if (v === undefined) return CLAUDE_CODE_DEFAULT;
@@ -150,24 +162,36 @@ function readClaudeCode(v: unknown, problems: string[]): ClaudeCodeSettings {
     problems.push("agents.claudeCode must be an object");
     return CLI_OFF;
   }
-  const path = typeof v.path === "string" && v.path !== "" ? v.path : undefined;
-  if (v.path !== undefined && path === undefined) problems.push("agents.claudeCode.path must be a path");
   return {
-    ...(path === undefined ? {} : { path }),
+    ...readPaths(v, "agents.claudeCode", problems),
     ...readCliKeys(v, "agents.claudeCode", problems),
     ...readFlag(v, "autoMode", "agents.claudeCode", false, problems),
     ...readFlag(v, "bashSandbox", "agents.claudeCode", true, problems),
   };
 }
 
-/** `agents.codex`, as `readClaudeCode` without a path. */
+/**
+ * `path` and `home` (#874): a leading `~/` is this account's home; any other string is kept as
+ * written (a relative one is refused where it is used, so the problem names its source).
+ */
+function readPaths(v: Record<string, unknown>, name: string, problems: string[]): { path?: string; home?: string } {
+  const out: { path?: string; home?: string } = {};
+  for (const k of ["path", "home"] as const) {
+    const x = typeof v[k] === "string" && v[k] !== "" ? expandHome(v[k] as string) : undefined;
+    if (v[k] !== undefined && x === undefined) problems.push(`${name}.${k} must be a path`);
+    if (x !== undefined) out[k] = x;
+  }
+  return out;
+}
+
+/** `agents.codex`, as `readClaudeCode`. */
 function readCodex(v: unknown, problems: string[]): CodexSettings {
   if (v === undefined) return CODEX_DEFAULT;
   if (!isObject(v)) {
     problems.push("agents.codex must be an object");
     return CLI_OFF;
   }
-  return { ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", false, problems) };
+  return { ...readPaths(v, "agents.codex", problems), ...readCliKeys(v, "agents.codex", problems), ...readFlag(v, "guardian", "agents.codex", false, problems) };
 }
 
 /** How far sessions spread (7B Decisions 17, 19). */

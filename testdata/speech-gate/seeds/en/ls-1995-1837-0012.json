@@ -1,0 +1,30 @@
+{
+  "clip": "ls-1995-1837-0012",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"HE","startMs":120,"endMs":200},
+    {"text":"SPLASHED","startMs":200,"endMs":800},
+    {"text":"AND","startMs":800,"endMs":860},
+    {"text":"STAMPED","startMs":860,"endMs":1240},
+    {"text":"ALONG","startMs":1240,"endMs":1690},
+    {"text":"FARTHER","startMs":1760,"endMs":2150},
+    {"text":"AND","startMs":2150,"endMs":2260},
+    {"text":"FARTHER","startMs":2260,"endMs":2700},
+    {"text":"ONWARD","startMs":2730,"endMs":3200},
+    {"text":"UNTIL","startMs":3200,"endMs":3480},
+    {"text":"HE","startMs":3480,"endMs":3600},
+    {"text":"NEARED","startMs":3600,"endMs":3940},
+    {"text":"THE","startMs":3940,"endMs":4020},
+    {"text":"RAMPART","startMs":4020,"endMs":4710},
+    {"text":"OF","startMs":4710,"endMs":4830},
+    {"text":"THE","startMs":4830,"endMs":4910},
+    {"text":"CLEARING","startMs":4910,"endMs":5520},
+    {"text":"AND","startMs":5910,"endMs":6050},
+    {"text":"PUT","startMs":6050,"endMs":6310},
+    {"text":"FOOT","startMs":6430,"endMs":6680},
+    {"text":"UPON","startMs":6680,"endMs":7100},
+    {"text":"THE","startMs":7100,"endMs":7200},
+    {"text":"TREE","startMs":7200,"endMs":7480},
+    {"text":"BRIDGE","startMs":7480,"endMs":8000}
+  ]
+}

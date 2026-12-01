@@ -474,16 +474,16 @@ pub fn caption_item(
     .into()
 }
 
-/// The first timeline's tracks of `kind`.
-/// The id of the media asset `setup` adds (`a1_<tag>`).
-pub fn media_asset(p: &Project) -> String {
+/// The id of the media asset `setup` adds (`a1_<tag>`), unless undone: every author here but
+/// a reserved one shares the owner's undo stack, setup's commits included (#861).
+pub fn media_asset(p: &Project) -> Option<String> {
     p.assets
         .iter()
         .find(|(_, a)| a.kind != AssetKind::Font)
         .map(|(id, _)| id.clone())
-        .expect("setup adds a media asset")
 }
 
+/// The first timeline's tracks of `kind`.
 pub fn tracks(p: &Project, kind: TrackKind) -> Vec<&Track> {
     p.timelines[0]
         .tracks
@@ -537,7 +537,7 @@ pub fn realise(p: &Project, what: u8, k: usize, k2: usize, n: i64, tag: usize) -
                 duration: secs(n.abs() + 1),
                 mode,
                 body: ItemBody::Clip {
-                    asset: media_asset(p),
+                    asset: media_asset(p)?,
                     source_in: secs(3),
                     speed: Rational::from_int(1),
                 },

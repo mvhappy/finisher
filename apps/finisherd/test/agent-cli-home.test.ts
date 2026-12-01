@@ -15,6 +15,8 @@ import { LineMapper } from "../src/agent/claude/map.ts";
 import { claudePermissions } from "../src/agent/claude/permissions.ts";
 import { type CliLine, decodeLine } from "../src/agent/claude/protocol.ts";
 import { cliEnv, cliHomeHarness, cliHomeRule, encodeProjectPath, resolveCliHome } from "../src/agent/cli-home.ts";
+import { chooseCliHome, withCliHome } from "../src/agent/cli-home-core.ts";
+import { cliHomeParent } from "../src/agent/cli-home-choice.ts";
 import { cliHomeDenied, cliResolve, homeLike, kernelPath } from "../src/agent/cli-paths.ts";
 import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
@@ -708,4 +710,74 @@ test("the production wiring gives the guard darwin's mount table, and no other O
   } else {
     expect(hostEnv("darwin").mounts).toBeUndefined();
   }
+});
+
+describe("the chosen home (#874, owner decision B)", () => {
+  const settingsWith = (data: string, agents: Record<string, unknown>) => writeFileSync(join(data, "settings.json"), JSON.stringify({ agents }));
+
+  test("home_precedence: the setting, then finisherd's variable, then the login shell's, then the default (both CLIs)", async () => {
+    const data = join(tmp, "data");
+    mkdirSync(data, { mode: 0o700 });
+    const home = join(tmp, "home");
+    for (const [harness, name, def] of [["claudeCode", "CLAUDE_CONFIG_DIR", join(home, ".claude")], ["codex", "CODEX_HOME", join(home, ".codex")]] as const) {
+      const set = join(tmp, `${harness}-set`);
+      const own = join(tmp, `${harness}-own`);
+      const login = join(tmp, `${harness}-login`);
+      const key = harness === "claudeCode" ? "claudeCode" : "codex";
+      const dirOf = async (parent: NodeJS.ProcessEnv, homes: Record<string, string> = {}) =>
+        (await resolveCliHome(harness, HOST, await cliHomeParent(harness, data, HOST, parent, async () => homes)))!.dir;
+      settingsWith(data, {});
+      expect(await dirOf(homeVar(home))).toBe(def);
+      expect(await dirOf(homeVar(home), { [name]: login })).toBe(login);
+      expect(await dirOf({ ...homeVar(home), [name]: own }, { [name]: login })).toBe(own);
+      settingsWith(data, { [key]: { home: set } });
+      expect(await dirOf({ ...homeVar(home), [name]: own }, { [name]: login })).toBe(set);
+      // `~/` is this account's home; the CLI's own environment names the chosen one.
+      expect(chooseCliHome(harness, HOST, {}, { setting: set })).toEqual({ value: set, source: "setting" });
+      expect(cliEnv(harness, HOST, withCliHome(harness, homeVar(home), { value: set }))[name]).toBe(set);
+      // A relative value, from wherever it comes, is refused, its fix naming the source.
+      for (const [o, parent, fix] of [
+        [{ setting: "rel/home" }, {}, /settings\.json/],
+        [{}, { [name]: "rel/home" }, /finisherd's environment/],
+        [{ login: { [name]: "rel/home" } }, {}, /shell's startup files/],
+      ] as const) {
+        expect(() => chooseCliHome(harness, HOST, parent, o)).toThrow(expect.objectContaining({ code: "PROVIDER_UNAVAILABLE", details: expect.objectContaining({ reason: "relativeHome" }), fix: expect.stringMatching(fix) }));
+      }
+    }
+  });
+
+  test("a_home_with_a_line_break_is_refused (review of e1c555581): homeHasNewline, never the default", () => {
+    for (const [harness, name] of [["claudeCode", "CLAUDE_CONFIG_DIR"], ["codex", "CODEX_HOME"]] as const) {
+      for (const bad of ["/a\n/b", "/a\r", "/a\r\n/b"]) {
+        for (const [o, parent, fix] of [
+          [{ login: { [name]: bad } }, {}, /shell's startup files/],
+          [{}, { [name]: bad }, /finisherd's environment/],
+          [{ setting: bad }, {}, /settings\.json/],
+        ] as const) {
+          expect(() => chooseCliHome(harness, HOST, parent, o)).toThrow(expect.objectContaining({ code: "PROVIDER_UNAVAILABLE", details: expect.objectContaining({ reason: "homeHasNewline" }), fix: expect.stringMatching(fix) }));
+        }
+      }
+    }
+  });
+
+  test("guard_protects_the_setting_chosen_home: a file tool in it is denied, the default home's folder no longer the CLI's", async () => {
+    const data = join(tmp, "data");
+    mkdirSync(data, { mode: 0o700 });
+    const chosen = join(tmp, "chosen-claude");
+    mkdirSync(chosen);
+    writeFileSync(join(chosen, ".credentials.json"), "{}");
+    settingsWith(data, { claudeCode: { home: chosen } });
+    const ws = join(tmp, "P", "workspace", "S1");
+    mkdirSync(ws, { recursive: true });
+    const h = (await resolveCliHome("claudeCode", HOST, await cliHomeParent("claudeCode", data, HOST, homeVar(join(tmp, "home")), async () => ({}))))!;
+    expect(h.dir).toBe(chosen);
+    expect(h.roots).toContain(chosen);
+    const rule = cliHomeRule(h, ws, HOST);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(chosen, ".credentials.json") }, HOST)).toBe(true);
+    expect(cliHomeDenied(rule, ws, "Read", { file_path: join(chosen, "settings.json") }, HOST)).toBe(true);
+    // Without the setting the same file is no CLI home's (the default home is guarded instead).
+    settingsWith(data, {});
+    const d = (await resolveCliHome("claudeCode", HOST, await cliHomeParent("claudeCode", data, HOST, homeVar(join(tmp, "home")), async () => ({}))))!;
+    expect(d.dir).toBe(join(tmp, "home", ".claude"));
+  });
 });

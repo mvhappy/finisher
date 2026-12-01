@@ -9,6 +9,8 @@
 //   path outside.
 // - **Sizes:** a read returns at most 256 KiB; a file is at most 8 MiB; a session's workspace at
 //   most 256 MiB.
+// - **`plugin-data/`** is the host's (8J Task 3, `agent/workspace/spill.ts`): a plugin command's
+//   spilled `data`, read-only; a write below it is `PATH_NOT_ALLOWED {reason: hostWritten}`.
 // - **Writes** are temp-then-rename in the target's folder (arch §6.7), so a reader never sees
 //   half a file; `create` refuses an existing file, `append` rewrites the whole file.
 // - **What the rules decided on** (`WorkspaceLimits.opened`, #589 gap 3, review B1; spec agent
@@ -51,6 +53,8 @@ export const READ_MAX = 256 * 1024;
 export const FILE_MAX = 8 * 1024 * 1024;
 export const WORKSPACE_MAX = 256 * 1024 * 1024;
 const LIST_MAX = 1000;
+/** The host-written folder of a session's workspace (`agent/workspace/spill.ts`): never the tools' to write. */
+export const PLUGIN_DATA_DIR = "plugin-data";
 
 export interface WorkspaceLimits {
   readonly readMax?: number;
@@ -192,11 +196,12 @@ export async function confine(path: unknown, root: string, limits: WorkspaceLimi
   return { real, root: realRoot, rel: parts.join("/") };
 }
 
-async function size(dir: string): Promise<number> {
+/** The bytes of the regular files below `dir` (no link followed): what the workspace limit counts. */
+export async function workspaceBytes(dir: string): Promise<number> {
   let total = 0;
   for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
     const p = join(dir, e.name);
-    if (e.isDirectory()) total += await size(p);
+    if (e.isDirectory()) total += await workspaceBytes(p);
     else if (e.isFile()) total += (await lstat(p)).size;
   }
   return total;
@@ -237,6 +242,16 @@ async function read(args: Record<string, unknown>, root: string, l: WorkspaceLim
 async function write(args: Record<string, unknown>, root: string, l: WorkspaceLimits): Promise<ToolOutcome> {
   const { real, root: realRoot, rel } = await confine(args.path, root, l);
   if (rel === "") throw finError("USAGE", "path names the workspace itself", {});
+  // The real path's first part, so neither a spelling nor a link inside the workspace reaches it.
+  const first = real.slice(realRoot.length).split(/[\\/]/).find((p) => p !== "") ?? "";
+  if ((folds(l) ? first.toLowerCase() : first) === PLUGIN_DATA_DIR) {
+    throw finError(
+      "PATH_NOT_ALLOWED",
+      `${rel}: ${PLUGIN_DATA_DIR}/ holds the plugin data the server wrote for this session, read-only`,
+      { path: rel, reason: "hostWritten" },
+      `read it with workspace_read; write your own files outside ${PLUGIN_DATA_DIR}/`,
+    );
+  }
   atDecided(real, l, rel);
   const content = str(args.content, "content");
   const mode = args.mode ?? "create";
@@ -251,7 +266,7 @@ async function write(args: Record<string, unknown>, root: string, l: WorkspaceLi
   const fileMax = l.fileMax ?? FILE_MAX;
   if (bytes.length > fileMax) throw finError("FILE_TOO_LARGE", `${rel} would be ${bytes.length} bytes; a workspace file is at most ${fileMax}`, { path: rel, size: bytes.length, limit: fileMax });
   const wsMax = l.workspaceMax ?? WORKSPACE_MAX;
-  const used = await size(realRoot);
+  const used = await workspaceBytes(realRoot);
   if (used - before + bytes.length > wsMax) {
     throw finError("WORKSPACE_FULL", `the workspace would hold more than ${wsMax} bytes`, { used, limit: wsMax }, "remove files you no longer need, or keep outputs smaller");
   }

@@ -11,6 +11,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,9 @@ pub struct Target<'a> {
     pub url: &'a str,
     pub sha256: &'a str,
     pub size: u64,
+    /// Set to stop the body between reads (8C Task 29: a model unchosen while it downloads):
+    /// `cancelled`, never retried, with `part` and `part.json` kept so a later attempt resumes.
+    pub cancel: Option<&'a AtomicBool>,
 }
 
 /// `<dir>/<sha256>.part`.
@@ -233,6 +237,14 @@ fn copy_limited(
     let mut buf = vec![0u8; 64 * 1024];
     let mut since_json = 0;
     loop {
+        if t.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            write_json(json, t.url, *received);
+            return Err(Failure::new(
+                "cancelled",
+                format!("{} was cancelled after {received} bytes", t.url),
+                false,
+            ));
+        }
         let room = (t.size + 1).saturating_sub(*received);
         if room == 0 {
             return Ok(());

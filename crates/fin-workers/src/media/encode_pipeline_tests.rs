@@ -144,12 +144,11 @@ fn proxy_may_use_gpu_encoder() {
     assert_eq!(e.code, "INTERNAL");
 }
 
-/// 6E Task 33: the export choice holds Microsoft's AVC DX12 encoder back
-/// (`fin_media::export::choose::EXPORT_HELD_BACK`) while the owner rules on the level; a proxy
-/// still takes it, ahead of Microsoft's software MFT.
+/// 6E Tasks 33 and 35: a proxy takes Microsoft's AVC DX12 encoder ahead of Microsoft's
+/// software MFT, whatever the export choice holds back
+/// (`fin_media::export::choose::EXPORT_HELD_BACK`, empty since Task 35).
 #[test]
 fn a_proxy_still_takes_the_dx12_encoder() {
-    assert!(fin_media::export::choose::EXPORT_HELD_BACK.contains(&"mf-dx12"));
     let dx12 = FakeEncoderBackend::new("mf-dx12", true, &[VideoCodec::H264]).arc();
     let ms = FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264]).arc();
     let caps = probe(vec![ms, dx12]);

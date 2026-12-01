@@ -1,0 +1,12 @@
+{
+  "clip": "cv-common_voice_uk_26928750",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Ми","startMs":1980,"endMs":2140},
+    {"text":"зрозуміли:","startMs":2480,"endMs":3040},
+    {"text":"стан","startMs":3650,"endMs":4010},
+    {"text":"отамана","startMs":4010,"endMs":4400},
+    {"text":"вкрай","startMs":4400,"endMs":4770},
+    {"text":"тяжкий.","startMs":4770,"endMs":5370}
+  ]
+}

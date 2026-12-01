@@ -17,6 +17,10 @@
 //!    volume ([`Expect::check_volume`] against the serial), and size, `LastWriteTime` and
 //!    the 128-bit id ([`Expect::matches`]).
 //!
+//! **Inside an AppContainer** the root may be refused (the container is granted the file and
+//! nothing above it, #870); then the file is opened by its full path with the same checks
+//! from its handles alone, and the final path must be the requested one ([`leaf`]).
+//!
 //! **Residual window:** a provider may evict the file between (2) and (3); the handle's
 //! attributes are read again before it is returned, but Windows has no process-wide policy
 //! that fails a read of an evicted file, so an eviction after that check and before the read
@@ -35,9 +39,11 @@ use super::stub_names;
 use crate::placeholder::{self, win::FILE_ATTRIBUTE_REPARSE_POINT};
 use crate::reparse;
 use crate::source::win;
-use crate::source::windows::{NativeSource, WinDir, open_root_dir};
+use crate::source::windows::{NativeSource, WinDir};
 use crate::source::{Attrs, RawEntry};
 use crate::types::{EntryType, Expect, OpenError};
+
+pub(crate) mod leaf;
 
 /// Win32 errors → [`OpenError`] for an open that follows no link.
 pub(crate) fn map_error(e: io::Error) -> OpenError {
@@ -147,7 +153,9 @@ pub(super) fn open(
     expect: &Expect,
     hydrate: bool,
 ) -> Result<File, OpenError> {
-    let root_dir = open_root_dir(root).map_err(map_error)?;
+    let Some(root_dir) = leaf::root_or_leaf(root)? else {
+        return leaf::open(root, dir, name, expect, hydrate);
+    };
     let root_path = nt_path(&root_dir.handle)?;
     let src = NativeSource::new(root);
     let mut chain: Vec<WinDir> = Vec::with_capacity(dir.len());

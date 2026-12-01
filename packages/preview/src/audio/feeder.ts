@@ -44,14 +44,24 @@ export interface FeederNotice {
 }
 
 export interface FeederOptions {
-  /** The reader of an asset (`sourcesFor`); a rejection leaves the asset out (missing, as natively). `signal` aborts at `close`. */
-  readonly open: (asset: string, signal: AbortSignal) => Promise<SourceReader>;
   /**
-   * An asset that opened after `setPlan` answered (its audio was still being made): post it to
-   * the worklet (`{type: "source"}`, `MixerCore.addSource`).
+   * The reader of an asset (`sourcesFor`); a rejection leaves the asset out (missing, as natively).
+   * `signal` aborts at `close`. `making` is called when the asset's audio turns out to be still
+   * being made (its own `PREVIEW_STALLED {reason: making}` is the source's to raise): `setPlan`
+   * then stops waiting for it.
+   */
+  readonly open: (asset: string, signal: AbortSignal, making: () => void) => Promise<SourceReader>;
+  /**
+   * An asset that opened after `setPlan` answered (its audio was still being made, or slow to
+   * open): post it to the worklet (`{type: "source"}`, `MixerCore.addSource`). Called once its
+   * spans around the playhead are filled (a pump), never with an empty ring.
    */
   readonly onSource?: (s: SourceRing) => void;
-  /** How long `setPlan` waits for new assets to open before answering without them (200 ms). */
+  /**
+   * How long at most `setPlan` waits for a new asset that is opening (not being made) before it
+   * answers without it (2 s): past it the asset is `PREVIEW_STALLED {reason: source}`, missing from
+   * the mix until it opens.
+   */
   readonly openGraceMs?: number;
   /** A ring's buffers changed: post them to the worklet (`{type: "spans"}`). */
   readonly onSpans?: (asset: string, spans: readonly PcmSpan[]) => void;
@@ -96,7 +106,11 @@ export class AudioFeeder {
   #abort = new AbortController();
   #pumping: Promise<void> | undefined;
   #again = false;
-  readonly #opening = new Map<string, Promise<void>>();
+  /**
+   * Assets opening: `settled` once open, failed or known to be still being made; `until`, the
+   * time (`Date.now()`) past which no plan waits for it; `told`, its grace notice raised.
+   */
+  readonly #opening = new Map<string, { settled: Promise<void>; making: boolean; until: number; told: boolean }>();
   readonly #told = new Map<string, number>();
   #playhead: number | undefined;
 
@@ -110,8 +124,10 @@ export class AudioFeeder {
 
   /**
    * A new plan: opens the assets it has not seen (one ring each) and answers the mixer's sources:
-   * those open within `openGraceMs`. One still opening (a `pcm48` being made) never holds up the
-   * rest: it comes later through `onSource`, and its items are missing from the mix until then.
+   * those that opened. It waits for each asset that is opening, at most `openGraceMs`, but not for
+   * one still being made (a `pcm48` or a proxy a job is making): that never holds up the rest. One
+   * not in the answer comes later through `onSource`, and its items are missing from the mix until
+   * then (#966: on a loaded host a ready proxy took up to 0.7 s to open, past a 200 ms grace).
    */
   async setPlan(plan: AudioPlanLike): Promise<SourceRing[]> {
     this.#plan = plan;
@@ -119,31 +135,56 @@ export class AudioFeeder {
     const signal = this.#abort.signal;
     for (const asset of assets) {
       if (this.#sources.has(asset) || this.#opening.has(asset)) continue;
-      const opened = this.#o.open(asset, signal).then(
+      let settle: () => void = () => undefined;
+      const entry = { settled: new Promise<void>((done) => (settle = done)), making: false, until: Date.now() + (this.#o.openGraceMs ?? 2000), told: false };
+      const making = (): void => {
+        entry.making = true;
+        settle();
+      };
+      void this.#o.open(asset, signal, making).then(
         (reader) => {
           this.#opening.delete(asset);
+          settle();
           if (signal.aborted) return;
           const ring = new PcmRing(asset, reader.channels);
           if (reader.total >= 0) ring.setTotal(reader.total);
           this.#sources.set(asset, { ring, reader, wanted: [] });
           if (!this.#answered.has(asset)) return;
-          // Late: lay its spans out at the playhead, then hand it to the mixer.
+          // Late: lay its spans out at the playhead and fill them (its own spans only: the shared
+          // pump runs on while the playhead moves), then hand it to the mixer, as `setPlan`'s
+          // answer is handed over filled. Handed over empty, the mixer's next quantum would read
+          // nothing of it: an underrun of a source that was only late (#966).
           if (this.#playhead !== undefined) this.setPlayhead(this.#playhead);
-          if (this.#plan?.items.some((i) => i.asset === asset)) this.#o.onSource?.({ asset, channels: ring.channels, spans: ring.spans });
+          const hand = (): void => {
+            // A newer plan answered meanwhile: it handed this asset over itself, or has none of it.
+            if (signal.aborted || !this.#answered.has(asset)) return;
+            if (this.#plan?.items.some((i) => i.asset === asset)) this.#o.onSource?.({ asset, channels: ring.channels, spans: ring.spans });
+          };
+          void this.#fillAsset(asset, signal).then(hand, hand);
           void this.pump();
         },
         (e: unknown) => {
           this.#opening.delete(asset);
+          settle();
           if (signal.aborted) return;
           this.#notice("PREVIEW_STALLED", `asset ${asset} has no audio source here: it is missing from the mix`, { what: "audio", asset, reason: "source", millis: 0, cause: (e as Partial<FinErrorLike>).code ?? String(e) });
         },
       );
-      this.#opening.set(asset, opened);
+      this.#opening.set(asset, entry);
     }
-    const pending = assets.flatMap((a) => this.#opening.get(a) ?? []);
+    // Each opening asset is waited for until its own grace ends (a later plan does not wait again).
+    const waiting = assets.flatMap((a) => this.#opening.get(a) ?? []);
+    const waitMs = Math.max(0, ...waiting.map((o) => o.until - Date.now()));
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.all(pending), new Promise<void>((done) => (timer = setTimeout(done, this.#o.openGraceMs ?? 200)))]);
+    await Promise.race([Promise.all(waiting.map((o) => o.settled)), new Promise<void>((done) => (timer = setTimeout(done, waitMs)))]);
     clearTimeout(timer);
+    if (signal.aborted) return [];
+    for (const asset of assets) {
+      const o = this.#opening.get(asset);
+      if (o === undefined || o.making || o.told) continue;
+      o.told = true;
+      this.#notice("PREVIEW_STALLED", `the audio of asset ${asset} is not open yet: it is missing from the mix until it is`, { what: "audio", asset, reason: "source", millis: this.#o.openGraceMs ?? 2000 });
+    }
     const ready = assets.flatMap((asset) => {
       const s = this.#sources.get(asset);
       return s === undefined ? [] : [{ asset, channels: s.ring.channels, spans: s.ring.spans }];
@@ -244,39 +285,64 @@ export class AudioFeeder {
     for (;;) {
       let progressed = false;
       for (const [asset, s] of this.#sources) {
-        for (const { span, want } of s.wanted) {
+        for (const w of s.wanted) {
           if (signal.aborted) return;
-          // A span holding frames before its want keeps them (the window moved on); one that
-          // starts after the want's start, or holds nothing of it, starts again there.
-          if ((span.lo > want.lo || span.hi < want.lo) && !(span.lo === want.lo && span.hi === want.lo)) span.reset(want.lo);
-          const end = s.reader.total >= 0 ? Math.min(want.hi, s.reader.total) : want.hi;
-          const from = span.hi;
-          if (from >= end) continue;
-          const to = Math.min(end, from + this.#block);
-          let planes: Float32Array[];
-          try {
-            planes = await s.reader.read(from, to, signal);
-          } catch (e) {
-            if (signal.aborted) return;
-            this.#notice("PREVIEW_STALLED", `the audio of asset ${asset} could not be read`, { what: "audio", asset, reason: "read", millis: 0, cause: (e as Partial<FinErrorLike>).code ?? String(e) });
-            continue;
-          }
-          // The writes since the read began may have moved this span: append only where it still ends.
-          if (span.hi !== from) continue;
-          const n = planes[0]?.length ?? 0;
-          span.append(planes, n);
-          if (n < to - from && s.ring.total < 0) s.ring.setTotal(from + n);
-          else if (s.reader.total >= 0 && s.ring.total !== s.reader.total) s.ring.setTotal(s.reader.total);
-          progressed = progressed || n > 0;
+          progressed = (await this.#step(asset, s, w, signal)) === "read" || progressed;
         }
       }
       if (!progressed) return;
     }
   }
 
-  /** A notice, at most once a second for one asset and reason (a failing read is retried every pump). */
+  /**
+   * One asset's spans, one block each in turn, until a pass finds every one full (or nothing
+   * more can be read): bounded by its own window, whatever the playhead does meanwhile.
+   */
+  async #fillAsset(asset: string, signal: AbortSignal): Promise<void> {
+    for (;;) {
+      const s = this.#sources.get(asset);
+      if (s === undefined) return;
+      let full = true;
+      let progressed = false;
+      for (const w of s.wanted) {
+        if (signal.aborted) return;
+        const r = await this.#step(asset, s, w, signal);
+        if (r !== "full") full = false;
+        if (r === "read") progressed = true;
+      }
+      if (full || !progressed) return;
+    }
+  }
+
+  /** One block into `w.span` towards its want: `full` when it holds it all, `read` when frames came, else `none`. */
+  async #step(asset: string, s: Source, { span, want }: Source["wanted"][number], signal: AbortSignal): Promise<"full" | "read" | "none"> {
+    // A span holding frames before its want keeps them (the window moved on); one that
+    // starts after the want's start, or holds nothing of it, starts again there.
+    if ((span.lo > want.lo || span.hi < want.lo) && !(span.lo === want.lo && span.hi === want.lo)) span.reset(want.lo);
+    const end = s.reader.total >= 0 ? Math.min(want.hi, s.reader.total) : want.hi;
+    const from = span.hi;
+    if (from >= end) return "full";
+    const to = Math.min(end, from + this.#block);
+    let planes: Float32Array[];
+    try {
+      planes = await s.reader.read(from, to, signal);
+    } catch (e) {
+      if (!signal.aborted) this.#notice("PREVIEW_STALLED", `the audio of asset ${asset} could not be read`, { what: "audio", asset, reason: "read", millis: 0, cause: (e as Partial<FinErrorLike>).code ?? String(e) });
+      return "none";
+    }
+    // The writes since the read began may have moved this span: append only where it still ends.
+    if (span.hi !== from) return "none";
+    const n = planes[0]?.length ?? 0;
+    span.append(planes, n);
+    if (n < to - from && s.ring.total < 0) s.ring.setTotal(from + n);
+    else if (s.reader.total >= 0 && s.ring.total !== s.reader.total) s.ring.setTotal(s.reader.total);
+    return n > 0 ? "read" : "none";
+  }
+
+  /** A notice, at most once a second for one asset, reason and cause (a failing read is retried every pump). */
   #notice(code: string, message: string, details: Record<string, unknown>): void {
-    const key = `${code}\0${String(details.asset)}\0${String(details.reason)}`;
+    // The cause too: a source that is late and then fails to open says both.
+    const key = `${code}\0${String(details.asset)}\0${String(details.reason)}\0${String(details.cause)}`;
     const now = Date.now();
     if (now - (this.#told.get(key) ?? -Infinity) < 1000) return;
     this.#told.set(key, now);

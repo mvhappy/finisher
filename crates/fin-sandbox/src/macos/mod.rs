@@ -8,6 +8,7 @@
 #[cfg(target_os = "macos")]
 pub mod apply;
 pub mod fds;
+pub mod gpu_cache;
 #[cfg(target_os = "macos")]
 pub mod reaper;
 pub mod resolve;

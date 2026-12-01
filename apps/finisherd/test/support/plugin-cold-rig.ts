@@ -86,7 +86,7 @@ export interface ColdRig {
   /** What the probe wrote of job `job` into its key's temp (the `observe` op). */
   observed(job: JobView): Record<string, unknown>;
   /** An analyze run of `probe` (its artifact's recipe made from `n`). */
-  run(probe: Record<string, unknown>, o?: { n?: number; models?: ModelPath[]; fingerprint?: string }): AnalyzeRun;
+  run(probe: Record<string, unknown>, o?: { n?: number; models?: ModelPath[]; fingerprint?: string; language?: string }): AnalyzeRun;
 }
 
 export function recipe(fingerprint: string, params: Record<string, unknown>, models: ReadonlyArray<string> = []): Recipe {
@@ -130,6 +130,8 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
         const missing = models.filter((m) => !existsSync(modelDir(m.sha256)));
         return missing.length > 0 ? Effect.fail(finError("MODEL_MISSING", "a model is not ready", { models: missing.map((m) => m.id) })) : Effect.succeed(models.map((m) => ({ id: m.id, dir: modelDir(m.sha256) })));
       }),
+    // Every model is chosen unless a test says otherwise (8C Task 29).
+    chosen: () => true,
     ...opts.analyze,
   };
   const engine = await Effect.runPromise(
@@ -137,7 +139,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
       testKinds: false,
       cgroups: "off",
       cores: 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(analyzeKind(deps) as unknown as KindSpec);
@@ -193,17 +195,23 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
       const models = o.models ?? [];
       // The recipe is the run's own: its params (the probe's script and `n`), models and input.
       const params = { n: o.n ?? 1, probe };
-      const r = recipe(o.fingerprint ?? "fp1", params, models.map((m) => m.sha256));
-      return { analyzer: "transcribe", artifact: analysisArtifactRef(r, "transcript"), recipe: r, input: { fingerprint: o.fingerprint ?? "fp1", durationMs: 10_000 }, params, models };
+      const base = recipe(o.fingerprint ?? "fp1", params, models.map((m) => m.sha256));
+      const r = o.language === undefined ? base : { ...base, input: { ...base.input, language: o.language } };
+      const language = o.language === undefined ? {} : { language: o.language };
+      return { analyzer: "transcribe", artifact: analysisArtifactRef(r, "transcript"), recipe: r, input: { fingerprint: o.fingerprint ?? "fp1", durationMs: 10_000, ...language }, params, models };
     },
   };
   return rig;
 }
 
 /** The probe, installed by hand into `serverData`, naming the cold kinds it serves; `manifest` over its own fields. */
+const PROBE_DIR = `store/@test/probe/${VERSION}-t`;
+/** The installed probe's package folder (what `installProbe` copied the fixture to). */
+export const probeDir = (serverData: string): string => join(serverData, "plugins", ...PROBE_DIR.split("/"));
+
 export function installProbe(serverData: string, tables: PluginTables, manifest: Record<string, unknown> = {}): void {
-  const dir = `store/@test/probe/${VERSION}-t`;
-  const full = join(serverData, "plugins", ...dir.split("/"));
+  const dir = PROBE_DIR;
+  const full = probeDir(serverData);
   mkdirSync(dirname(full), { recursive: true });
   cpSync(FIXTURE, full, { recursive: true });
   const own = JSON.parse(readFileSync(join(full, "finisher-plugin.json"), "utf8")) as Record<string, unknown>;

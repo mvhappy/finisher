@@ -32,12 +32,20 @@ import { foldFor, oneCheck, perProcess, traversal } from "./cli-kernel.ts";
 /** The most entries an inventory walk or a search scan reads before failing closed (review 7D codexo-2 N1). */
 export const SCAN_BUDGET = 50_000;
 
+/** The entry budget of a walk or scan on `env`: its `scanBudget`, else `SCAN_BUDGET`. */
+const budgetOf = (env: PathEnv): number => env.scanBudget ?? SCAN_BUDGET;
+
 /** A file's identity (`PathEnv.fileId`). */
 export interface FileId {
   readonly key: string;
   readonly dev: string;
   readonly nlink: number;
   readonly isFile: boolean;
+  /**
+   * A folder. Absent (an injected `PathEnv`) means "not a file is a folder", the old reading. The
+   * host's sets it, so a socket, FIFO or device (e.g. a Codex daemon's `*.sock` link) is neither.
+   */
+  readonly isDir?: boolean;
   /** Identity, link count and mtime: what changes when the file or folder does. */
   readonly stamp: string;
 }
@@ -89,6 +97,9 @@ export function idOf(env: PathEnv, p: string): FileId | null | "error" {
   }
 }
 
+/** Neither a regular file nor a folder (a socket, FIFO or device): no credential, nothing to list. */
+const isOther = (id: FileId): boolean => !id.isFile && id.isDir === false;
+
 /** `p` resolved through every link on the way (`realpath`), or undefined where it cannot be. */
 function resolved(env: PathEnv, p: string): string | undefined {
   try {
@@ -134,6 +145,17 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   // `realpath` that records a source's real place (Windows PC run at db5d6921: win32 used to rely
   // on `realpath` alone). Per-process paths exist only off Windows.
   // `link`: a listing showed `p` as a link, so its walk reads the link text without an `lstat` first.
+  /**
+   * A link to a socket, FIFO or device at a stable place (a Codex daemon's `*.sock` links into
+   * /tmp): no credential and nothing to list, so the walk passes it by. A walk that passes a
+   * per-process path (`/proc`, `/dev/fd`, `/dev/std*`) or can't be walked is never passed by: it
+   * resolves in the CLI's process, not here (review 7D codexo-12).
+   */
+  const passBy = (child: string, id: FileId | null): boolean => {
+    if (id === null || !isOther(id)) return false;
+    const walk = traversal(child, env, true);
+    return walk !== null && !walk.some((x) => perProcess(x, env));
+  };
   const checked = (p: string, whole: boolean, link = false): boolean => {
     const walk = traversal(p, env, link);
     sources.push({ path: p, passes: walk ?? [p], whole });
@@ -166,7 +188,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   for (const f of rule.credentials) count(f);
   /** One listed folder (`ScanDir`): its top level only, or whole. Its own budget and record. */
   const walkRoot = (d: ScanDir): void => {
-    const budget = { n: SCAN_BUDGET };
+    const budget = { n: budgetOf(env) };
     const walked = new Set<string>();
     const f = foldOf(env.platform);
     const prefixes = d.prefixes?.map(f);
@@ -208,7 +230,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
         }
         for (const e of entries) {
           if (budget.n-- <= 0) {
-            incomplete.push(`${d.dir}: more than ${SCAN_BUDGET} entries`);
+            incomplete.push(`${d.dir}: more than ${budgetOf(env)} entries`);
             return;
           }
           const child = env.path.join(dir, e.name);
@@ -221,6 +243,8 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
               incomplete.push(`${child}: it cannot be read`);
               continue;
             }
+            // Not walked as a folder that can't be listed (`passBy`).
+            if (passBy(child, id)) continue;
             isDir = id !== null && !id.isFile;
             linkId = id;
           }
@@ -269,12 +293,12 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
   const isFolder = (p: string) => {
     const id = idOf(env, p);
     if (id === "error") incomplete.push(`${p}: its identity cannot be read`);
-    return id !== null && id !== "error" && !id.isFile;
+    return id !== null && id !== "error" && !id.isFile && !isOther(id);
   };
   /** Every git `config` and `config.worktree` under `g`, `objects/` never entered; bounded, fail-closed. */
   const GIT_CONFIGS = new Set(["config", "config.worktree"]);
   const gitWalk = (g: string): void => {
-    const budget = { n: SCAN_BUDGET };
+    const budget = { n: budgetOf(env) };
     const walked = new Set<string>();
     const walk = (dir: string): void => {
       if (checked(dir, true)) {
@@ -298,7 +322,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
         }
         for (const e of entries) {
           if (budget.n-- <= 0) {
-            incomplete.push(`${g}: more than ${SCAN_BUDGET} entries`);
+            incomplete.push(`${g}: more than ${budgetOf(env)} entries`);
             return;
           }
           const child = env.path.join(dir, e.name);
@@ -309,6 +333,7 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
               incomplete.push(`${child}: it cannot be read`);
               continue;
             }
+            if (passBy(child, id)) continue;
             isDir = id !== null && !id.isFile;
           }
           if (isDir) {
@@ -355,10 +380,10 @@ function build(rule: CliHomeRule, env: PathEnv): Inventory {
             incomplete.push(`${at}: it cannot be listed`);
             continue;
           }
-          let n = SCAN_BUDGET;
+          let n = budgetOf(env);
           for (const e of entries) {
             if (n-- <= 0) {
-              incomplete.push(`${at}: more than ${SCAN_BUDGET} entries`);
+              incomplete.push(`${at}: more than ${budgetOf(env)} entries`);
               break;
             }
             if (e.isDir || e.isSymbolicLink) next.push(env.path.join(at, e.name));
@@ -436,7 +461,7 @@ export function aliasOf(inv: Inventory, env: PathEnv, p: string): AliasVerdict {
  * alias it finds, or `unscannable` for a folder it cannot read or a walk past the budget (fail
  * closed, review 7D codexo-2 S4).
  */
-export function scanForAlias(root: string, inv: Inventory, env: PathEnv, budget: { n: number } = { n: SCAN_BUDGET }): AliasVerdict {
+export function scanForAlias(root: string, inv: Inventory, env: PathEnv, budget: { n: number } = { n: budgetOf(env) }): AliasVerdict {
   // A listing that fails part way, or any other error, is a folder it could not check (review 7D codexo-6 S3).
   try {
     return scanOf(root, inv, env, budget);
@@ -468,7 +493,7 @@ function scanOf(root: string, inv: Inventory, env: PathEnv, budget: { n: number 
  * it cannot be listed in full or runs past the budget; any failure is `unscannable`, never thrown.
  */
 export function scanForNames(root: string, env: PathEnv): false | "home" | "unscannable" {
-  const budget = { n: SCAN_BUDGET };
+  const budget = { n: budgetOf(env) };
   const walk = (dir: string): false | "home" | "unscannable" => {
     const entries = env.readdir(dir);
     if (entries === null) {

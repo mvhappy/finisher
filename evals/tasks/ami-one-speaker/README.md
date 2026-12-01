@@ -17,16 +17,22 @@ segment.
 most 1 s: 9 ranges. With them, every other speaker keeps at most 6.9 % of their words (ID),
 because some talk over the project manager.
 
+**Needs:** `8C` and `speakerLabels` (owner decision, 2026-11-28). `speakerLabels` is a need the
+harness knows (`KNOWN_NEEDS` in `packages/eval/src/check.ts`) but does not meet (`MET_NEEDS` in
+`drive.ts`), so in a run, and in `pnpm eval check`, the task is `skipped: needs speakerLabels`
+until fin's transcripts say who spoke. Its oracle and null solution are still proven, with the
+need taken as met, by `packages/eval/src/speech-tasks.test.ts`.
+
 **Checks** (required): `project-manager-only` (`speakerKept PM`, at least 0.9 of their words kept
 and at most 0.1 of each other speaker's).
 
-**Oracle:** delete `c1_<tag>` and place the 9 turns end to end on `t2`. `pnpm eval check`:
-passes, word keep F1 1. **Null solution** fails (every speaker 100 % kept).
+**Oracle:** delete `c1_<tag>` and place the 9 turns end to end on `t2`: passes, word keep F1 1
+(`speech-tasks.test.ts`). **Null solution** fails (every speaker 100 % kept).
 
 **Known gaps:** 8C's transcripts carry no speaker (diarization was cut from 8C v1: the
 transcript's `speaker` is reserved and always absent), so an agent has only the words and their
-times to tell the project manager from the others; until diarization exists this task measures
-how well it guesses from content. The 0.1 bound on others allows short overlaps.
+times to tell the project manager from the others, which is why the task needs
+`speakerLabels` and is skipped until diarization exists. The 0.1 bound on others allows short overlaps.
 
 **Attribution:** audio and word annotations from the AMI Meeting Corpus, (c) the AMI Consortium
 and the University of Edinburgh, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/;
