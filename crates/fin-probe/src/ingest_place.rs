@@ -45,10 +45,11 @@ use fin_core::CoreError;
 use serde_json::json;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::create::folder_id;
 use crate::create::{FolderId, root_handle};
 use crate::open::{self, Refused};
 use crate::place::{Use, limit};
-use crate::place_at::{Found, lookup, place_at, remove_at};
+use crate::place_at::{Found, Name, lookup, place_at, remove_at};
 use crate::tree::{self, Hash, Removed};
 use crate::{FileMeta, fp2_reader, io_error};
 
@@ -255,14 +256,15 @@ pub fn place_into_sources(req: &Request, staged: Staged) -> Result<Placed, CoreE
     let sources = open::mkdir_in(&root, OsStr::new(SOURCES)).map_err(|r| refused(r, &dir_path))?;
 
     let temp = OsStr::new(req.temp);
-    let moved = into_temp(&staged, &sources, temp, size).map_err(|e| io_error(&dir_path, &e))?;
+    let (moved, ours) =
+        into_temp(&staged, &sources, temp, size).map_err(|e| io_error(&dir_path, &e))?;
     #[cfg(any(test, feature = "test-hooks"))]
     hooks::run(&hooks::BEFORE_PLACE);
-    let placed = place_temp(&sources, temp, [&short, &full], &req.hash);
+    let placed = place_temp(&sources, temp, ours, [&short, &full], &req.hash);
     let (name, created, file) = match placed {
         Ok(p) => p,
         Err(e) => {
-            let _ = remove_at(&sources, temp);
+            let _ = remove_ours(&sources, temp, ours);
             return Err(e.into_core(&dir_path));
         }
     };
@@ -280,30 +282,45 @@ pub fn place_into_sources(req: &Request, staged: Staged) -> Result<Placed, CoreE
 }
 
 /// The staged file as the temporary `temp` in `sources`, synced with its folder: moved when the
-/// volume allows (`true`), else copied. A failed copy removes the temporary.
-fn into_temp(staged: &Staged, sources: &File, temp: &OsStr, size: u64) -> io::Result<bool> {
-    let moved = match place_at(staged.dir, staged.name, sources, temp) {
-        Ok(()) => true,
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => false,
-        Err(e) => return Err(e),
-    };
-    let synced = if moved {
-        fin_shm::sync_file(staged.file)
-    } else {
-        copy_into(staged.file, sources, temp, size)
-    };
-    if let Err(e) = synced.and_then(|()| sync_dir(sources)) {
-        if !moved {
-            let _ = remove_at(sources, temp);
+/// volume allows it without replacing a name (`true`), else copied into a file created
+/// exclusively; answers that file's identity, what every later step checks the names against
+/// (review H3). A name already at `temp` is never touched (`AlreadyExists`, review H1); a
+/// temporary this call created and could not finish is removed.
+fn into_temp(
+    staged: &Staged,
+    sources: &File,
+    temp: &OsStr,
+    size: u64,
+) -> io::Result<(bool, FolderId)> {
+    match place_at(staged.dir, staged.name, sources, temp, Name::Other) {
+        Ok(()) => {
+            let ours = folder_id(staged.file)?;
+            // The rename is done: what fails from here leaves our file under `temp`, removed.
+            let synced = fin_shm::sync_file(staged.file).and_then(|()| sync_dir(sources));
+            if let Err(e) = synced {
+                let _ = remove_ours(sources, temp, ours);
+                return Err(e);
+            }
+            Ok((true, ours))
         }
-        return Err(e);
+        // Another volume, or neither a no-replace rename nor hard links here (review H2).
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::CrossesDevices | io::ErrorKind::Unsupported
+            ) =>
+        {
+            copy_into(staged.file, sources, temp, size).map(|id| (false, id))
+        }
+        Err(e) => Err(e),
     }
-    Ok(moved)
 }
 
-/// `size` bytes of `from`, from its start, into `temp` created exclusively in `sources`, synced.
-fn copy_into(from: &File, sources: &File, temp: &OsStr, size: u64) -> io::Result<()> {
+/// `size` bytes of `from`, from its start, into `temp` created exclusively in `sources`, synced
+/// with the folder; its identity. Only a file this call created is removed on failure.
+fn copy_into(from: &File, sources: &File, temp: &OsStr, size: u64) -> io::Result<FolderId> {
     let mut to = open::create_in(sources, Path::new(temp)).map_err(io::Error::from)?;
+    let ours = folder_id(&to)?;
     let copied = (|| {
         let mut src = from.try_clone()?;
         src.seek(SeekFrom::Start(0))?;
@@ -311,12 +328,37 @@ fn copy_into(from: &File, sources: &File, temp: &OsStr, size: u64) -> io::Result
         if io::copy(&mut (&mut src).take(size), &mut to)? != size {
             return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
         }
-        fin_shm::sync_file(&to)
+        fin_shm::sync_file(&to)?;
+        sync_dir(sources)
     })();
-    if copied.is_err() {
-        let _ = remove_at(sources, temp);
+    match copied {
+        Ok(()) => Ok(ours),
+        Err(e) => {
+            let _ = remove_ours(sources, temp, ours);
+            Err(e)
+        }
     }
-    copied
+}
+
+/// Whether `name` in `dir` is still the file `ours`.
+fn is_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<bool> {
+    Ok(match lookup(dir, name)? {
+        Found::File(f, _) => folder_id(&f)? == ours,
+        _ => false,
+    })
+}
+
+/// Removes `name` in `dir` only while it is the file `ours` (checked through its handle first):
+/// another writer's file under that name stays.
+fn remove_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<()> {
+    if is_ours(dir, name, ours)? {
+        remove_at(dir, name)?;
+    }
+    Ok(())
+}
+
+fn replaced(what: &str) -> io::Error {
+    io::Error::other(format!("{what} was replaced in the sources folder"))
 }
 
 #[cfg(unix)]
@@ -351,15 +393,22 @@ impl From<io::Error> for PlaceErr {
     }
 }
 
-/// The temporary placed under the first of `names` free or holding the same bytes: `(name as on
-/// disk, created, the placed file opened for reading)`.
+/// The temporary (the file `ours`) placed under the first of `names` free or holding the same
+/// bytes: `(name as on disk, created, the placed file opened for reading)`. The temporary must
+/// still be `ours` before it is placed, and a published name must then be `ours` (review H3: an
+/// entry swapped in `sources` meanwhile is never answered as the upload); a name reused holds the
+/// whole hash of the upload, read through the handle answered.
 fn place_temp(
     sources: &File,
     temp: &OsStr,
+    ours: FolderId,
     names: [&String; 2],
     hash: &blake3::Hash,
 ) -> Result<(String, bool, File), PlaceErr> {
     let want = format!("blake3:{}", hash.to_hex());
+    if !is_ours(sources, temp, ours)? {
+        return Err(replaced("the temporary").into());
+    }
     for name in names {
         let os = OsStr::new(name.as_str());
         for _ in 0..RETRIES {
@@ -369,18 +418,20 @@ fn place_temp(
                     if crate::content_hash_reader(&file, size)? != want {
                         break;
                     }
-                    remove_at(sources, temp)?;
+                    remove_ours(sources, temp, ours)?;
                     return Ok((disk, false, file));
                 }
                 Found::Other => break,
                 Found::Absent => {}
             }
-            match place_at(sources, temp, sources, os) {
+            match place_at(sources, temp, sources, os, Name::Content) {
                 Ok(()) => {
                     sync_dir(sources)?;
                     return match lookup(sources, os)? {
-                        Found::File(file, _) => Ok((name.clone(), true, file)),
-                        _ => Err(io::Error::from(io::ErrorKind::NotFound).into()),
+                        Found::File(file, _) if folder_id(&file)? == ours => {
+                            Ok((name.clone(), true, file))
+                        }
+                        _ => Err(replaced("the placed file").into()),
                     };
                 }
                 // Another writer's copy appeared since the lookup: look again.
@@ -394,6 +445,14 @@ fn place_temp(
 
 /// Removes the stale temporaries (module docs) from `sources/` of the project at `project_root`
 /// (still the folder `expect`); answers the names removed. No `sources` is nothing to sweep.
+///
+/// Each is removed by [`tree::remove_beneath`]: on Unix its identity is checked by `fstatat` and
+/// the name then unlinked, relative to the `sources` handle. A file renamed onto that name between
+/// the two would be removed unchecked (review M); that is harmless here: the name is a
+/// `.~fin-<ulid>.tmp` already stale for 10 minutes, every writer of these names creates a fresh
+/// ULID exclusively and never renames onto an existing one, so only a file planted under a stale
+/// temporary's name can be lost, and nothing outside `sources` can be (Windows checks the
+/// identity on the deleting handle itself).
 pub fn sweep_temps(
     project_root: &Path,
     expect: FolderId,

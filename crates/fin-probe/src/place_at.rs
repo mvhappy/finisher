@@ -4,8 +4,12 @@
 //! path, so a folder swapped for a link after its handle was opened cannot redirect the file.
 //!
 //! - Linux: `renameat2(RENAME_NOREPLACE)` on the two descriptors; where the kernel or file
-//!   system lacks it, `linkat` + `unlinkat` on them; where hard links are refused too (SMB, NFS,
-//!   exFAT), a checked rename: `fstatat(AT_SYMLINK_NOFOLLOW)` shows `to` free, then `renameat`.
+//!   system lacks it, `linkat` + `unlinkat` on them (neither replaces a name); where hard links
+//!   are refused too (SMB, NFS, exFAT), only for a **content-named** `to`
+//!   ([`Name::Content`]), a checked rename: `fstatat(AT_SYMLINK_NOFOLLOW)` shows `to` free,
+//!   then `renameat`. Any other name gets `Unsupported` there, for the caller to copy into a
+//!   file it creates exclusively instead (review H2: the temporary's ULID name is not derived
+//!   from the bytes, so the checked rename's window could replace another writer's file).
 //! - macOS: `renameatx_np(RENAME_EXCL)`, then the same fallbacks.
 //! - Other Unix: the fallbacks.
 //! - Windows: the file opened as itself relative to `from_dir` with `DELETE` access, renamed by
@@ -26,9 +30,24 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 
+/// What a placed name is, for the last fallback (module docs).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Name {
+    /// A function of the file's bytes: the checked rename may be the last fallback.
+    Content,
+    /// Anything else (the temporary's ULID name): never the checked rename.
+    Other,
+}
+
 /// Moves `from` (in `from_dir`) to `to` (in `to_dir`) without replacing (module docs).
-pub(crate) fn place_at(from_dir: &File, from: &OsStr, to_dir: &File, to: &OsStr) -> io::Result<()> {
-    sys::place_at(from_dir, from, to_dir, to)
+pub(crate) fn place_at(
+    from_dir: &File,
+    from: &OsStr,
+    to_dir: &File,
+    to: &OsStr,
+    name: Name,
+) -> io::Result<()> {
+    sys::place_at(from_dir, from, to_dir, to, name)
 }
 
 /// What [`lookup`] found at a name.
@@ -87,9 +106,9 @@ mod sys {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
 
-    use super::Found;
     #[cfg(any(test, feature = "test-hooks"))]
     use super::hooks;
+    use super::{Found, Name};
 
     fn c(name: &OsStr) -> io::Result<CString> {
         CString::new(name.as_bytes()).map_err(|_| io::Error::from(ErrorKind::InvalidInput))
@@ -252,6 +271,7 @@ mod sys {
         from: &OsStr,
         to_dir: &File,
         to: &OsStr,
+        name: Name,
     ) -> io::Result<()> {
         let (from, to) = (c(from)?, c(to)?);
         let (fd, td) = ((from_dir, &from), (to_dir, &to));
@@ -276,6 +296,9 @@ mod sys {
             Err(e) if !links_unsupported(&e) => return Err(e),
             Err(_) => {}
         }
+        if name != Name::Content {
+            return Err(ErrorKind::Unsupported.into());
+        }
         checked(fd, td)
     }
 
@@ -287,14 +310,15 @@ mod sys {
         #[cfg(all(target_os = "linux", any(test, feature = "test-hooks")))]
         if hooks::FOLD_CASE.with(std::cell::Cell::get) {
             return match folded(dir, name)? {
-                Some(n) => open_found(dir, &n),
+                Some(n) => open_found(dir, &n, name),
                 None => Ok(Found::Absent),
             };
         }
-        open_found(dir, name)
+        open_found(dir, name, name)
     }
 
-    fn open_found(dir: &File, name: &OsStr) -> io::Result<Found> {
+    /// `name` opened in `dir`; `asked` is the name the caller looked up.
+    fn open_found(dir: &File, name: &OsStr, asked: &OsStr) -> io::Result<Found> {
         let cn = c(name)?;
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
         // SAFETY: valid descriptor and NUL-terminated name.
@@ -313,13 +337,14 @@ mod sys {
         if !file.metadata()?.is_file() {
             return Ok(Found::Other);
         }
-        let disk = on_disk_name(&file).unwrap_or_else(|| name.to_string_lossy().into_owned());
+        let disk =
+            on_disk_name(dir, &file, asked).unwrap_or_else(|| asked.to_string_lossy().into_owned());
         Ok(Found::File(file, disk))
     }
 
     /// The name as the folder holds it, from the handle (`F_GETPATH`).
     #[cfg(target_vendor = "apple")]
-    fn on_disk_name(file: &File) -> Option<String> {
+    fn on_disk_name(_dir: &File, file: &File, _asked: &OsStr) -> Option<String> {
         let mut buf = vec![0u8; libc::PATH_MAX as usize];
         // SAFETY: a live descriptor and a buffer of PATH_MAX bytes, as F_GETPATH requires.
         if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } < 0 {
@@ -330,10 +355,46 @@ mod sys {
         Some(path.file_name()?.to_string_lossy().into_owned())
     }
 
-    /// Linux names a file as it was looked up (case-folding folders are opt-in and rare).
+    /// The name as the folder holds it (review Low: a case-insensitive volume on Linux, e.g.
+    /// exFAT, VFAT, SMB or an ext4 casefold folder, opens a name that differs in case): the
+    /// folder's own entries, read from a duplicate of its handle, the one spelled as `asked` if
+    /// there is one, else the one equal to it ignoring ASCII case (placed names are ASCII).
     #[cfg(not(target_vendor = "apple"))]
-    fn on_disk_name(_file: &File) -> Option<String> {
-        None
+    fn on_disk_name(dir: &File, _file: &File, asked: &OsStr) -> Option<String> {
+        // SAFETY: a live descriptor; the duplicate is owned by the stream below.
+        let dup = unsafe { libc::fcntl(dir.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        if dup < 0 {
+            return None;
+        }
+        // SAFETY: `dup` is ours; `fdopendir` takes it over (closed by `closedir`).
+        let stream = unsafe { libc::fdopendir(dup) };
+        if stream.is_null() {
+            // SAFETY: `dup` is still ours when `fdopendir` failed.
+            unsafe { libc::close(dup) };
+            return None;
+        }
+        // SAFETY: a fresh stream; its position is the descriptor's, which a duplicate shares.
+        unsafe { libc::rewinddir(stream) };
+        let mut folded = None;
+        loop {
+            // SAFETY: a live stream; the entry stays valid until the next call.
+            let entry = unsafe { libc::readdir(stream) };
+            if entry.is_null() {
+                break;
+            }
+            // SAFETY: `d_name` is a NUL-terminated name in the live entry.
+            let n = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+            if n == asked.as_bytes() {
+                folded = Some(n.to_vec());
+                break;
+            }
+            if folded.is_none() && n.eq_ignore_ascii_case(asked.as_bytes()) {
+                folded = Some(n.to_vec());
+            }
+        }
+        // SAFETY: the stream opened above, closed once.
+        unsafe { libc::closedir(stream) };
+        folded.map(|n| String::from_utf8_lossy(&n).into_owned())
     }
 
     /// Test hook: the entry of `dir` equal to `name` ignoring ASCII case, as a case-insensitive
@@ -373,9 +434,9 @@ mod sys {
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-    use super::Found;
     #[cfg(any(test, feature = "test-hooks"))]
     use super::hooks;
+    use super::{Found, Name};
 
     /// `name` in `dir` opened as itself with `DELETE` access (never through a reparse point);
     /// a folder is refused.
@@ -384,11 +445,13 @@ mod sys {
         crate::open::entry_in(dir, name, access, FILE_NON_DIRECTORY_FILE)
     }
 
+    /// Every Windows file system takes the no-replace rename: `name` needs no fallback.
     pub(super) fn place_at(
         from_dir: &File,
         from: &OsStr,
         to_dir: &File,
         to: &OsStr,
+        _name: Name,
     ) -> io::Result<()> {
         #[cfg(any(test, feature = "test-hooks"))]
         if hooks::take(&hooks::CROSS_DEVICE) {

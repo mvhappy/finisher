@@ -416,7 +416,10 @@ fn fallback_checked_rename_when_noreplace_and_links_refused() {
     assert!(!second.unwrap().created);
     // The move copies (no checked rename for the temporary, review H2); the content-named
     // place takes it once, and the second place reuses the name.
-    assert_eq!(used, 1, "only the content-named place took the checked rename");
+    assert_eq!(
+        used, 1,
+        "only the content-named place took the checked rename"
+    );
     assert_eq!(f.listed().len(), 1);
 }
 
@@ -789,7 +792,11 @@ fn the_move_to_the_temp_never_takes_the_checked_rename() {
     hooks::refuse_links(0, libc::EPERM);
     let placed = placed.unwrap();
     assert!(!placed.moved, "copied: no no-clobber move here");
-    assert_eq!(hooks::checked_renames() - before, 1, "only the content-named place");
+    assert_eq!(
+        hooks::checked_renames() - before,
+        1,
+        "only the content-named place"
+    );
     assert_eq!(fs::read(f.sources().join(&placed.name)).unwrap(), bytes);
     // The content-named place's window: a copy of the same bytes appearing between the check
     // and the rename is replaced by identical bytes, and the answer is still ours.
@@ -817,7 +824,12 @@ fn a_substituted_temp_is_not_published() {
         let temp = fs::read_dir(&s)
             .unwrap()
             .map(|e| e.unwrap().path())
-            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(".~fin-"))
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".~fin-")
+            })
             .unwrap();
         fs::remove_file(&temp).unwrap();
         fs::write(&temp, b"substituted bytes").unwrap();
@@ -826,5 +838,8 @@ fn a_substituted_temp_is_not_published() {
     let e = f.place(&bytes, "a.mp4");
     assert!(e.is_err(), "{e:?}");
     let name = format!("a-{}.mp4", hex16(&bytes));
-    assert!(!f.sources().join(&name).exists(), "nothing published under the content name");
+    assert!(
+        !f.sources().join(&name).exists(),
+        "nothing published under the content name"
+    );
 }
