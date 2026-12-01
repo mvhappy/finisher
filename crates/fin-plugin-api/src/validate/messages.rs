@@ -2,7 +2,8 @@
 //! each a flat JSON object of message key → ICU message. `locales` includes `en`, and every
 //! key the manifest references (a model's `purpose`, a caption style's `title`, a command's or
 //! file command's `title` and its argument `description`s, an analyzer's params' and artifact
-//! schema's `description`s) is in the `en` catalogue.
+//! schema's `description`s, and the UI contributions' keys, `ui::messages`) is in the `en`
+//! catalogue.
 
 use std::collections::BTreeMap;
 
@@ -63,6 +64,7 @@ fn referenced_keys(m: &Manifest) -> Vec<(String, String)> {
             ));
         }
     }
+    v.extend(super::ui::messages::keys(m));
     v
 }
 
