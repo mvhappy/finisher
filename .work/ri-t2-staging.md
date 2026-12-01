@@ -14,7 +14,7 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 2 (Batch A): fin-
   per-OS split, hand-written `.d.ts`. Ids are `[a-z0-9_-]{1,64}` (contracts tightened too).
 
 ## Next step
-- `land submit --lane l3 --task 953`, then `land wait`.
+- `land submit --lane l3 --task 953`, then `land wait` (first try: typecheck of test/ingest-hooks.ts, fixed).
 
 ## Blockers/questions
 - None.
