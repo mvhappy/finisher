@@ -202,5 +202,9 @@
   {
     "path": "tests/ingest_staging_serial.rs",
     "reason": "Builds and inspects temporary ingest staging trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/ingest_finish.rs",
+    "reason": "Builds and inspects temporary ingest staging and project trees by path; none is a library reader."
   }
 ]

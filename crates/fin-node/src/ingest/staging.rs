@@ -46,6 +46,7 @@ use serde_json::json;
 mod chunk;
 #[path = "staging_err.rs"]
 mod err;
+#[cfg_attr(test, allow(dead_code))] // reached only through `ingest/finish_napi.rs`
 #[path = "staging_finish.rs"]
 mod finish;
 #[path = "staging_state.rs"]

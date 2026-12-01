@@ -4,9 +4,6 @@
 //! Windows rows (real case-insensitive volumes, `renameatx_np`, the NT rename) run in plan
 //! Task 12.
 
-// Tests build and inspect temporary trees by path.
-#![allow(clippy::disallowed_methods)]
-
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
