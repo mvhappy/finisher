@@ -71,7 +71,7 @@ async function rig(opts: { drainMs?: number } = {}): Promise<Rig> {
       testKinds: false,
       cgroups: "off",
       cores: 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(ECHO);

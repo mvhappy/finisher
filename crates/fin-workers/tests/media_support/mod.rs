@@ -33,6 +33,88 @@ pub const CLIP_SIZE: Size = Size::new(320, 180);
 /// Every look renders at this size (the 1920×1080 timeline at a third).
 pub const OUT: Size = Size::new(640, 360);
 
+/// Asks for `media.capabilities` at most this many times for an answer that is not
+/// provisional ([`final_caps`]).
+pub const CAPS_ASKS: u32 = 5;
+
+/// The first of up to [`CAPS_ASKS`] `media.capabilities` answers (`ask`'s) that is final; `answer`
+/// is an ask's JSON answer. Under load the probe can run out of time (#1018): its answer is then
+/// `provisional`, a codec row whose encoder or decoder timed out says `unknown`, never `none`,
+/// and the next ask probes again, as the server's re-probe does. A provisional answer is checked
+/// for that and asked again. Every answer is checked for [`known_encoders_opened`].
+pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
+    for _ in 0..CAPS_ASKS {
+        let got = ask();
+        let a = answer(&got);
+        known_encoders_opened(&a);
+        if a["provisional"] != serde_json::json!(true) {
+            return got;
+        }
+        let hung = (a["excluded"].as_array().into_iter().flatten())
+            .filter(|x| x["reason"] == "hung")
+            .map(|x| x["codec"].clone());
+        for codec in hung {
+            for row in
+                (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == codec)
+            {
+                assert_ne!(row["encode"], "none", "a timeout said `none`: {row}");
+            }
+        }
+        // A decoder dropped as hung timed out on its codec's fixture row (8-bit), which it
+        // serves: that row is not `none` either.
+        let dropped = (a["dropped"].as_array().into_iter().flatten())
+            .filter(|x| x["reason"] == "hung")
+            .map(|x| x["codec"].clone());
+        for codec in dropped {
+            for row in (a["codecs"].as_array().into_iter().flatten())
+                .filter(|r| r["codec"] == codec && r["bitDepth"] == 8)
+            {
+                assert_ne!(row["decode"], "none", "a timeout said `none`: {row}");
+            }
+        }
+        eprintln!(
+            "notice: a provisional capabilities answer (a timeout or an open failure under load); asking again"
+        );
+    }
+    panic!("no final capabilities answer in {CAPS_ASKS} asks");
+}
+
+/// The hardware encoders every machine of this OS the tests run on has: VideoToolbox's on macOS
+/// (on Windows a listed vendor MFT may not open at all, #493).
+const KNOWN_HW_ENCODERS: &[&str] = if cfg!(target_os = "macos") {
+    &["videotoolbox"]
+} else {
+    &[]
+};
+
+/// A known hardware encoder ([`KNOWN_HW_ENCODERS`]) left out because its test clip's session
+/// did not open may be the machine's load, whatever its code (#1018, orch decision 2026-12-01,
+/// c16833): the exclusion only lists the code, not the status, and VideoToolbox's -12915 ("not
+/// available now") reads `CODEC_UNAVAILABLE` too, while a machine that has the encoder never
+/// has a definite open failure. The answer is provisional and the codec's rows say `unknown`,
+/// never a final `none`.
+pub fn known_encoders_opened(a: &serde_json::Value) {
+    let opened = (a["excluded"].as_array().into_iter().flatten()).filter(|x| {
+        x["reason"] == "openFailed"
+            && KNOWN_HW_ENCODERS.contains(&x["backend"].as_str().unwrap_or_default())
+    });
+    for x in opened {
+        assert_eq!(
+            a["provisional"],
+            serde_json::json!(true),
+            "an open failure under load gave a final answer: {x}"
+        );
+        for row in
+            (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == x["codec"])
+        {
+            assert_ne!(
+                row["encode"], "none",
+                "an open failure said `none`: {x} {row}"
+            );
+        }
+    }
+}
+
 /// `"n"` or `"n/d"`, reduced.
 pub fn r(s: &str) -> Rational {
     let (n, d) = s.split_once('/').unwrap_or((s, "1"));

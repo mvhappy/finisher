@@ -8,6 +8,4 @@ pub mod d3d11va_fake;
 pub mod dxva;
 pub mod fake;
 pub mod fuzz;
-pub mod gate;
-pub mod h264_script;
 pub mod vp9;

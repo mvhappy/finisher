@@ -1,6 +1,6 @@
-//! A gate a test shares with a fake encoder ([`super::fake::FakeEncoderBackend::gated`]): the
+//! A gate a test shares with a fake encoder ([`super::FakeEncoderBackend::gated`]): the
 //! test waits on a condition (frame `n` has entered `send`) instead of a timer, and opens the
-//! gate a [`super::fake::EncodeBehaviour::GateAt`] frame waits behind.
+//! gate a [`super::EncodeBehaviour::GateAt`] frame waits behind.
 
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
