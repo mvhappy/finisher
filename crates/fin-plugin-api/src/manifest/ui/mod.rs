@@ -7,8 +7,17 @@
 //! even empty, contributes its kind (as `hooks`); an `overlays` or `surfaces` naming no target
 //! contributes nothing (as an empty `ui`).
 //!
-//! The entries are untyped JSON for now: the 8K tasks that define each surface's shape replace
-//! them with its type.
+//! Status items, badges, toasts, panes, inspectors and rail items are typed ([`surfaces`], over
+//! the closed vocabulary of [`vocab`], host context of [`context`] and the expression form of
+//! [`expr`]; plan 8K Task 2); the other entries are untyped JSON until the 8K task that defines
+//! each surface's shape replaces them with its type.
+
+pub mod context;
+pub mod expr;
+pub mod state;
+pub mod surfaces;
+pub mod tables;
+pub mod vocab;
 
 use std::collections::BTreeSet;
 
@@ -17,6 +26,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
+pub use surfaces::{
+    Badge, BadgeTarget, Inspector, InspectorEntry, Pane, RailBrowser, RailItem, RailTarget,
+    StatusItem, Toast, ToastLevel,
+};
 
 /// The keys of `contributes.ui`.
 pub const UI_KEYS: &[&str] = &[
@@ -73,8 +86,8 @@ pub struct UiContributions {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub inspectors: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Inspector>")]
+    pub inspectors: Option<Vec<Inspector>>,
     /// Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind
     /// `ui.overlays.clip`).
     #[serde(
@@ -90,8 +103,8 @@ pub struct UiContributions {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub rail_items: Option<Vec<Value>>,
+    #[schemars(with = "Vec<RailItem>")]
+    pub rail_items: Option<Vec<RailItem>>,
     /// Kind `ui.menus`.
     #[serde(
         default,
@@ -175,29 +188,29 @@ pub struct UiSurfaces {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub status_items: Option<Vec<Value>>,
+    #[schemars(with = "Vec<StatusItem>")]
+    pub status_items: Option<Vec<StatusItem>>,
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub badges: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Badge>")]
+    pub badges: Option<Vec<Badge>>,
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub toasts: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Toast>")]
+    pub toasts: Option<Vec<Toast>>,
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub panes: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Pane>")]
+    pub panes: Option<Vec<Pane>>,
     /// Kind `ui.surfaces.cards`.
     #[serde(
         default,
