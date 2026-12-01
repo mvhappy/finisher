@@ -123,7 +123,10 @@ fn store_checks_sees_builtin_and_installed_pack_fonts() {
 
     // Empty store matches built-in families and `BUILTIN_FONT_FAMILIES`.
     let empty_checks = host::StoreChecks::from_store(&store);
-    assert_eq!(empty_checks.font_families(), FontCatalog::builtin().families());
+    assert_eq!(
+        empty_checks.font_families(),
+        FontCatalog::builtin().families()
+    );
     assert_eq!(
         empty_checks.font_families(),
         BUILTIN_FONT_FAMILIES
@@ -133,7 +136,13 @@ fn store_checks_sees_builtin_and_installed_pack_fonts() {
     );
 
     // After installing a content pack with a font catalog, `StoreChecks` includes its family.
-    install_font_pack(&plugins_dir, "@acme/fonts", "acme-display", "Acme Display", 7);
+    install_font_pack(
+        &plugins_dir,
+        "@acme/fonts",
+        "acme-display",
+        "Acme Display",
+        7,
+    );
     let checks = host::StoreChecks::from_store(&store);
     let families = checks.font_families();
     assert!(families.contains(&"Inter".to_string()), "{families:?}");
@@ -152,7 +161,11 @@ fn store_checks_sees_builtin_and_installed_pack_fonts() {
         .features
         .insert(Feature::Kind(ContributionKind::UiThemes).id());
     let ok = host::validate_dir_with(&theme_dir, &store_ctx);
-    assert!(ok.ok, "expected StoreChecks to accept installed font: {:?}", ok.errors);
+    assert!(
+        ok.ok,
+        "expected StoreChecks to accept installed font: {:?}",
+        ok.errors
+    );
 
     let mut builtin_ctx = host::ctx_with(SourceClass::Registry, None, &host::Checks);
     builtin_ctx
@@ -174,7 +187,13 @@ fn validate_dir_uses_installed_pack_fonts_with_server_data_or_store_path() {
     let tmp = tempfile::tempdir().unwrap();
     let server_data = tmp.path().join("server");
     let plugins_dir = server_data.join("plugins");
-    install_font_pack(&plugins_dir, "@acme/fonts", "acme-display", "Acme Display", 9);
+    install_font_pack(
+        &plugins_dir,
+        "@acme/fonts",
+        "acme-display",
+        "Acme Display",
+        9,
+    );
 
     let has_font_unknown = |report: &fin_registry::plan::ValidationReport| {
         report

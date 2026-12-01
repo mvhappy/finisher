@@ -8,9 +8,10 @@ use crate::{Args, CliError};
 pub fn run(raw: &[String]) -> Result<Value, CliError> {
     let a = Args::parse(raw, &["--plugins"], &[])?;
     let dir = &a.positionals(1, "validate <dir> [--plugins <server-data>/plugins]")?[0];
-    let plugins = a.opt("--plugins").map(PathBuf::from).or_else(|| {
-        std::env::var_os("FIN_SERVER_DATA").map(|d| PathBuf::from(d).join("plugins"))
-    });
+    let plugins = a
+        .opt("--plugins")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("FIN_SERVER_DATA").map(|d| PathBuf::from(d).join("plugins")));
     let (m, _) = super::load_valid_with_plugins(Path::new(dir), plugins.as_deref())?;
     Ok(
         json!({ "ok": true, "id": m.id.to_string(), "version": m.version.to_string(), "kind": m.kind }),

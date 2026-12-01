@@ -27,9 +27,7 @@ use std::time::Instant;
 
 use fin_core::CoreError;
 use fin_plugin_api::PluginId;
-use fin_registry::plan::{
-    Accept, InstalledPlugin, PlanInput, PlanRequest, SourceKind, make_plan,
-};
+use fin_registry::plan::{Accept, InstalledPlugin, PlanInput, PlanRequest, SourceKind, make_plan};
 use fin_registry::{RegistryError, Store, SystemClock};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
