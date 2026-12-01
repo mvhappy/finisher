@@ -501,14 +501,16 @@ describe("every Codex process Finisher starts carries CODEX_HOME (#831, third re
     const host = checkCodeModeHost(real, { platform: process.platform, dev: true });
     const inner = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: false });
     const seen: Readonly<Record<string, string | undefined>>[] = [];
-    const guard = { ...inner, beforeExec: (env: Readonly<Record<string, string | undefined>>) => (seen.push(env), inner.beforeExec(env)) };
+    const made: boolean[] = [];
+    const guard = { ...inner, beforeExec: (env: Readonly<Record<string, string | undefined>>) => (seen.push(env), made.push(existsSync(env.CODEX_HOME ?? "")), inner.beforeExec(env)) };
     const r = await Effect.runPromise(probeCodex({ sandbox: sandboxDeps(), binary: real, timeoutMs: 15_000, mode: "auto", guard }));
     expect(r.version).toBe(PIN);
     expect(seen).toHaveLength(1);
     const env = seen[0]!;
     expect(env.CODEX_HOME).toBe(join(env.HOME!, ".codex"));
     expect(env.HOME).toMatch(/[/\\]tmp[/\\]home$/);
-    expect(existsSync(env.CODEX_HOME!)).toBe(true);
+    // Made before the exec (the sandbox is gone once the probe returns).
+    expect(made).toEqual([true]);
   });
 
   test.skipIf(WIN)("a_session's_cli_process: the chosen home (the default ~/.codex included); a host sandbox's other processes none", async () => {

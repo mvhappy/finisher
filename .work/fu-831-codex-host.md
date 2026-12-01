@@ -13,4 +13,4 @@ Base: home/fu-874-followups (lane c's #874 detection; lands first).
 - None.
 
 ## Last verification
-- Review 3: tsc clean; regen no diff; gates --fast 32/32. Focused vitest pending a heavy slot (fake-codex rebuild).
+- Review 3: fresh fake-codex (heavy); vitest 12 focused files 229 pass, 1 skip; only the real-binary launcher test fails (needs .cache/codex, runs only under FIN_REQUIRE_SERVER=1); tsc clean; regen no diff; gates --fast 32/32.
