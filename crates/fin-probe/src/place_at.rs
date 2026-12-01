@@ -30,6 +30,8 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 
+use crate::create::FolderId;
+
 /// What a placed name is, for the last fallback (module docs).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Name {
@@ -75,6 +77,15 @@ pub(crate) fn remove_at(dir: &File, name: &OsStr) -> io::Result<()> {
     }
 }
 
+/// Removes `name` in `dir` only while it is the file `ours`; `true` when removed, `false` when
+/// another file is there now; gone already is `Ok(false)`.
+pub(crate) fn remove_if(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<bool> {
+    match sys::remove_if(dir, name, ours) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        r => r,
+    }
+}
+
 /// Test hooks of the chain, per thread (the place runs on its caller's thread).
 #[cfg(any(test, feature = "test-hooks"))]
 pub(crate) mod hooks {
@@ -89,6 +100,8 @@ pub(crate) mod hooks {
         pub(crate) static REFUSE_LINKS_WITH: Cell<i32> = const { Cell::new(0) };
         pub(crate) static CROSS_DEVICE: Cell<u32> = const { Cell::new(0) };
         pub(crate) static CHECKED: Cell<u32> = const { Cell::new(0) };
+        /// Windows: the next `n` deletions skip POSIX semantics (the classic disposition).
+        pub(crate) static CLASSIC_DELETE: Cell<u32> = const { Cell::new(0) };
         pub(crate) static FOLD_CASE: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -108,7 +121,7 @@ mod sys {
 
     #[cfg(any(test, feature = "test-hooks"))]
     use super::hooks;
-    use super::{Found, Name};
+    use super::{FolderId, Found, Name};
 
     fn c(name: &OsStr) -> io::Result<CString> {
         CString::new(name.as_bytes()).map_err(|_| io::Error::from(ErrorKind::InvalidInput))
@@ -228,7 +241,12 @@ mod sys {
         check(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) })
     }
 
-    /// `to` free (`fstatat` without following), then `renameat`.
+    /// `to` free (`fstatat` without following), then `renameat`, which replaces a name that
+    /// appears between the two. Taken only for [`Name::Content`] and only where both the
+    /// no-replace rename and `linkat` are unsupported (SMB, NFS, exFAT), as the plan has it: a
+    /// competing Finisher writer of a content name holds the same bytes, so the replace swaps
+    /// identical files; only a non-Finisher writer putting other bytes under that exact name in
+    /// `sources/` in that window could lose them (review H2, accepted residual).
     fn checked(fd: (&File, &CString), td: (&File, &CString)) -> io::Result<()> {
         // SAFETY: an all-zero `stat` is valid; it is only written by the call.
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -304,6 +322,21 @@ mod sys {
 
     pub(super) fn remove_at(dir: &File, name: &OsStr) -> io::Result<()> {
         unlink(dir, &c(name)?)
+    }
+
+    /// The identity is checked through a handle opened at the name, then the name is unlinked:
+    /// POSIX has no unlink-by-handle. A file renamed onto the name between the two would go
+    /// unchecked; as for the sweep (`ingest_place::sweep_temps`), the name is a fresh
+    /// `.~fin-<ulid>.tmp` that no writer renames onto, so only a file planted under it can be
+    /// lost, and nothing outside the folder.
+    pub(super) fn remove_if(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<bool> {
+        match lookup(dir, name)? {
+            Found::File(f, _) if crate::create::folder_id(&f)? == ours => {}
+            Found::Absent => return Err(ErrorKind::NotFound.into()),
+            _ => return Ok(false),
+        }
+        unlink(dir, &c(name)?)?;
+        Ok(true)
     }
 
     pub(super) fn lookup(dir: &File, name: &OsStr) -> io::Result<Found> {
@@ -413,202 +446,5 @@ mod sys {
 }
 
 #[cfg(windows)]
-mod sys {
-    use std::ffi::OsStr;
-    use std::fs::File;
-    use std::io::{self, ErrorKind};
-    use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::AsRawHandle;
-
-    use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_NON_DIRECTORY_FILE, FILE_RENAME_INFORMATION, FileRenameInformation,
-        NtSetInformationFile,
-    };
-    #[cfg(any(test, feature = "test-hooks"))]
-    use windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE;
-    use windows_sys::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HANDLE, RtlNtStatusToDosError,
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
-        FILE_DISPOSITION_INFO_EX, FILE_READ_ATTRIBUTES, FileDispositionInfo, FileDispositionInfoEx,
-        SYNCHRONIZE, SetFileInformationByHandle,
-    };
-    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
-
-    #[cfg(any(test, feature = "test-hooks"))]
-    use super::hooks;
-    use super::{Found, Name};
-
-    /// `name` in `dir` opened as itself with `DELETE` access (never through a reparse point);
-    /// a folder is refused.
-    fn for_delete(dir: &File, name: &OsStr) -> io::Result<File> {
-        let access = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-        crate::open::entry_in(dir, name, access, FILE_NON_DIRECTORY_FILE)
-    }
-
-    /// Every Windows file system takes the no-replace rename: `name` needs no fallback.
-    pub(super) fn place_at(
-        from_dir: &File,
-        from: &OsStr,
-        to_dir: &File,
-        to: &OsStr,
-        _name: Name,
-    ) -> io::Result<()> {
-        #[cfg(any(test, feature = "test-hooks"))]
-        if hooks::take(&hooks::CROSS_DEVICE) {
-            return Err(io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE as i32));
-        }
-        let file = for_delete(from_dir, from)?;
-        let name: Vec<u16> = to.encode_wide().collect();
-        if name.is_empty() || name.iter().any(|&c| matches!(c, 0 | 0x5C | 0x2F | 0x3A)) {
-            return Err(ErrorKind::InvalidInput.into());
-        }
-        // FILE_RENAME_INFORMATION ends in a variable-length name: a buffer of u64s keeps it
-        // aligned.
-        let head = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
-        let len = head + name.len() * 2;
-        let mut buf = vec![0u64; len.div_ceil(8)];
-        let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
-        // SAFETY: `buf` holds `len` bytes, aligned for the struct; the name is copied into its
-        // tail, which the buffer covers.
-        unsafe {
-            (*info).Anonymous.ReplaceIfExists = false;
-            (*info).RootDirectory = to_dir.as_raw_handle() as HANDLE;
-            (*info).FileNameLength = (name.len() * 2) as u32;
-            std::ptr::copy_nonoverlapping(
-                name.as_ptr(),
-                (&raw mut (*info).FileName).cast::<u16>(),
-                name.len(),
-            );
-        }
-        // SAFETY: an all-zero IO_STATUS_BLOCK is valid; it is only written by the call.
-        let mut iosb: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
-        // SAFETY: a live handle with DELETE access and a buffer of `len` bytes.
-        let st = unsafe {
-            NtSetInformationFile(
-                file.as_raw_handle() as HANDLE,
-                &mut iosb,
-                info.cast(),
-                len as u32,
-                FileRenameInformation,
-            )
-        };
-        if st < 0 {
-            // SAFETY: a pure mapping function. STATUS_OBJECT_NAME_COLLISION maps to
-            // ERROR_ALREADY_EXISTS (`AlreadyExists`), STATUS_NOT_SAME_DEVICE to
-            // ERROR_NOT_SAME_DEVICE (`CrossesDevices`).
-            return Err(io::Error::from_raw_os_error(
-                unsafe { RtlNtStatusToDosError(st) } as i32,
-            ));
-        }
-        Ok(())
-    }
-
-    pub(super) fn remove_at(dir: &File, name: &OsStr) -> io::Result<()> {
-        let file = match for_delete(dir, name) {
-            Err(e)
-                if matches!(e.raw_os_error(), Some(c) if c == ERROR_FILE_NOT_FOUND as i32
-                    || c == ERROR_PATH_NOT_FOUND as i32) =>
-            {
-                return Err(ErrorKind::NotFound.into());
-            }
-            r => r?,
-        };
-        let attrs = std::os::windows::fs::MetadataExt::file_attributes(&file.metadata()?);
-        if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
-            return Err(ErrorKind::IsADirectory.into());
-        }
-        // POSIX semantics (NTFS, Windows 10 1709 and later): the name goes at once, even while
-        // another handle holds the file open (a poisoned session's staging handle after a
-        // same-volume move); elsewhere the classic delete-on-last-close.
-        let ex = FILE_DISPOSITION_INFO_EX {
-            Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-        };
-        // SAFETY: a live handle opened with DELETE access and a struct of the size given.
-        let ok = unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle(),
-                FileDispositionInfoEx,
-                (&raw const ex).cast(),
-                std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
-            )
-        };
-        if ok != 0 {
-            return Ok(());
-        }
-        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-        // SAFETY: as above.
-        let ok = unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle(),
-                FileDispositionInfo,
-                (&raw const info).cast(),
-                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
-            )
-        };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
-    pub(super) fn lookup(dir: &File, name: &OsStr) -> io::Result<Found> {
-        use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
-        use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
-        let file =
-            match crate::open::entry_in(dir, name, FILE_GENERIC_READ, FILE_NON_DIRECTORY_FILE) {
-                Ok(f) => f,
-                Err(e) => {
-                    return match e.raw_os_error() {
-                        Some(c)
-                            if c == ERROR_FILE_NOT_FOUND as i32
-                                || c == ERROR_PATH_NOT_FOUND as i32 =>
-                        {
-                            Ok(Found::Absent)
-                        }
-                        // A folder at the name, or one this process may not read.
-                        Some(c) if c == ERROR_ACCESS_DENIED as i32 => Ok(Found::Other),
-                        _ => Err(e),
-                    };
-                }
-            };
-        let attrs = std::os::windows::fs::MetadataExt::file_attributes(&file.metadata()?);
-        if attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
-            return Ok(Found::Other);
-        }
-        let disk = on_disk_name(&file).unwrap_or_else(|| name.to_string_lossy().into_owned());
-        Ok(Found::File(file, disk))
-    }
-
-    /// The name as the folder holds it (`FileNameInfo`: the path from the volume's root, in
-    /// the case it was created in).
-    fn on_disk_name(file: &File) -> Option<String> {
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_NAME_INFO, FileNameInfo, GetFileInformationByHandleEx,
-        };
-        let mut buf = vec![0u64; 8 * 1024 / 8 + 1];
-        let len = (buf.len() * 8) as u32;
-        // SAFETY: a live handle and an aligned buffer of `len` bytes.
-        let ok = unsafe {
-            GetFileInformationByHandleEx(
-                file.as_raw_handle(),
-                FileNameInfo,
-                buf.as_mut_ptr().cast(),
-                len,
-            )
-        };
-        if ok == 0 {
-            return None;
-        }
-        let info = buf.as_ptr().cast::<FILE_NAME_INFO>();
-        // SAFETY: the call filled the struct; its name (FileNameLength bytes) lies in `buf`.
-        let wide = unsafe {
-            let n = ((*info).FileNameLength as usize / 2).min((len as usize - 4) / 2);
-            std::slice::from_raw_parts((&raw const (*info).FileName).cast::<u16>(), n)
-        };
-        let full = String::from_utf16(wide).ok()?;
-        full.rsplit('\\').next().map(str::to_owned)
-    }
-}
+#[path = "place_at_windows.rs"]
+mod sys;

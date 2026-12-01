@@ -234,6 +234,28 @@ fn refusal_after_the_move_poisons_and_cleans_up() {
     assert!(!f.stage.join("s1").exists());
 }
 
+/// Review 2, #1: where the POSIX-semantics delete is unavailable (Windows' classic
+/// delete-on-last-close, forced here by a hook; no effect elsewhere), a poisoned finish closes
+/// the staging handle, so the moved temporary's removal completes.
+#[test]
+fn refusal_after_the_move_cleans_up_with_the_classic_delete() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let h = blake3::hash(&bytes).to_hex();
+    let src = f.root.join("sources");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join(format!("clip-{}.mp4", &h[..16])), b"other").unwrap();
+    fs::write(src.join(format!("clip-{h}.mp4")), b"other too").unwrap();
+    fin_probe::ingest_place::hooks::classic_delete(u32::MAX);
+    let e = f.finish("s1", &hash_of(&bytes), TEMP);
+    fin_probe::ingest_place::hooks::classic_delete(0);
+    assert_eq!(e.unwrap_err().details["reason"], "name");
+    assert_eq!(f.listed().len(), 2, "the temporary is removed");
+    f.s.discard(&f.stage, "s1").unwrap();
+    assert!(!f.stage.join("s1").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn same_volume_moves_no_copy() {

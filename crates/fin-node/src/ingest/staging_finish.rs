@@ -15,7 +15,8 @@ use super::{DATA, Digest, Error, Sessions, Staging, os};
 pub enum End {
     /// Back to idle, the staging as it was (a refusal before anything moved).
     Keep,
-    /// The staged file moved or a file operation failed: it takes only a discard now.
+    /// The staged file moved or a file operation failed: it takes only a discard now, and its
+    /// handle is closed.
     Poison,
     /// Placed: the session ends here and its staging folder is removed.
     Done,
@@ -99,8 +100,25 @@ impl Finishing<'_> {
     /// poisoned and discard-pending).
     pub fn release(mut self, end: End) -> Result<(), Error> {
         let mut st = self.staging.take().expect("held until released");
-        st.poisoned |= !matches!(end, End::Keep);
-        settle(&self.sessions.map, &self.session, Some(st));
+        match end {
+            End::Keep => settle(&self.sessions.map, &self.session, Some(st)),
+            // Poisoned with no handle kept (discard-pending): the staging file may have moved to
+            // the project's temporary, whose removal on Windows without POSIX semantics completes
+            // only once this last handle closes (review 2, #1).
+            End::Poison => {
+                let root = st.root.clone();
+                drop(st);
+                put(
+                    &self.sessions.map,
+                    &self.session,
+                    Some(State::Pending(root)),
+                );
+            }
+            End::Done => {
+                st.poisoned = true;
+                settle(&self.sessions.map, &self.session, Some(st));
+            }
+        }
         match end {
             End::Done => self.sessions.discard(self.dir, &self.session),
             End::Keep | End::Poison => Ok(()),

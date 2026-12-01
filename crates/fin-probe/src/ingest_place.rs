@@ -49,7 +49,7 @@ use crate::create::folder_id;
 use crate::create::{FolderId, root_handle};
 use crate::open::{self, Refused};
 use crate::place::{Use, limit};
-use crate::place_at::{Found, Name, lookup, place_at, remove_at};
+use crate::place_at::{Found, Name, lookup, place_at, remove_at, remove_if};
 use crate::tree::{self, Hash, Removed};
 use crate::{FileMeta, fp2_reader, io_error};
 
@@ -292,9 +292,11 @@ fn into_temp(
     temp: &OsStr,
     size: u64,
 ) -> io::Result<(bool, FolderId)> {
+    // The identity is read before the move (a rename keeps it), so no failure after the move
+    // can leave the only staged copy under the temporary's name unaccounted for (review 2, #3).
+    let ours = folder_id(staged.file)?;
     match place_at(staged.dir, staged.name, sources, temp, Name::Other) {
         Ok(()) => {
-            let ours = folder_id(staged.file)?;
             // The rename is done: what fails from here leaves our file under `temp`, removed.
             let synced = fin_shm::sync_file(staged.file).and_then(|()| sync_dir(sources));
             if let Err(e) = synced {
@@ -320,7 +322,16 @@ fn into_temp(
 /// with the folder; its identity. Only a file this call created is removed on failure.
 fn copy_into(from: &File, sources: &File, temp: &OsStr, size: u64) -> io::Result<FolderId> {
     let mut to = open::create_in(sources, Path::new(temp)).map_err(io::Error::from)?;
-    let ours = folder_id(&to)?;
+    let ours = match folder_id(&to) {
+        Ok(id) => id,
+        Err(e) => {
+            // The empty file this call just created exclusively, removed by name (its identity
+            // unreadable, the name is all there is).
+            drop(to);
+            let _ = remove_at(sources, temp);
+            return Err(e);
+        }
+    };
     let copied = (|| {
         let mut src = from.try_clone()?;
         src.seek(SeekFrom::Start(0))?;
@@ -348,13 +359,10 @@ fn is_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<bool> {
     })
 }
 
-/// Removes `name` in `dir` only while it is the file `ours` (checked through its handle first):
-/// another writer's file under that name stays.
+/// Removes `name` in `dir` only while it is the file `ours` ([`remove_if`]: on Windows checked
+/// and deleted through one handle): another writer's file under that name stays.
 fn remove_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<()> {
-    if is_ours(dir, name, ours)? {
-        remove_at(dir, name)?;
-    }
-    Ok(())
+    remove_if(dir, name, ours).map(drop)
 }
 
 fn replaced(what: &str) -> io::Error {
@@ -431,6 +439,10 @@ fn place_temp(
                         Found::File(file, _) if folder_id(&file)? == ours => {
                             Ok((name.clone(), true, file))
                         }
+                        // Published, but something else holds the name now: an error, never
+                        // success; the caller's cleanup removes only the temporary's name (gone
+                        // by now), never the published one (review H3: whoever can write to
+                        // `sources/` can change a placed file at any time; not a boundary).
                         _ => Err(replaced("the placed file").into()),
                     };
                 }
@@ -556,6 +568,12 @@ pub mod hooks {
     /// it renames (another writer's entry appearing in that window).
     pub fn between_check_and_rename(f: impl FnOnce() + 'static) {
         at::BETWEEN.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    /// Windows: the next `n` deletions take the classic delete-on-last-close disposition, not
+    /// POSIX semantics (no effect elsewhere).
+    pub fn classic_delete(n: u32) {
+        at::CLASSIC_DELETE.with(|c| c.set(n));
     }
 
     /// How many checked renames this thread made.
