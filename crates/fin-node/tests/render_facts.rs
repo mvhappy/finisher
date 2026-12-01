@@ -22,6 +22,7 @@ mod roots;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use facts::{Read, facts};
@@ -34,7 +35,8 @@ use fin_core::{
     font_key,
 };
 use fin_media::export::facts::{OriginalState, RenderFacts};
-use fin_store::{MAIN, Store};
+use fin_store::lease::MonoClock;
+use fin_store::{MAIN, OpenOptions, Store};
 use roots::Roots;
 use tempfile::TempDir;
 
@@ -612,10 +614,26 @@ fn insert(id: &str, asset: &str, at: i64) -> Op {
     .into()
 }
 
+/// A lease clock that never moves: the beat thread beats once, right after the store takes its
+/// lease, and nothing of the lease comes due again (the next beat, a failed one's retry, the
+/// clock's probe, the idle release).
+#[derive(Debug)]
+struct Frozen(Instant);
+
+impl MonoClock for Frozen {
+    fn now(&self) -> Instant {
+        self.0
+    }
+}
+
 /// `a1` and a clip of it (rev 2), an original that exists, in a store, and the asset's id (it
-/// carries the device tag, spec 4 §4.9.1).
+/// carries the device tag, spec 4 §4.9.1). The store's lease runs on a [`Frozen`] clock.
 fn stored(e: &Env) -> (Store, String) {
-    let mut s = Store::create(&e.data, &e.dir, "Facts", secs(30), None).unwrap();
+    let opts = OpenOptions {
+        clock: Some(Arc::new(Frozen(Instant::now()))),
+        ..OpenOptions::default()
+    };
+    let mut s = Store::create_with(&e.data, &e.dir, "Facts", secs(30), None, opts).unwrap();
     let fp = write(&e.dir, "media/a.mov", 1);
     let added = s
         .commit(tx("m1", 0, vec![add("$a", "media/a.mov", &fp)]))
@@ -623,6 +641,18 @@ fn stored(e: &Env) -> (Store, String) {
     let a1 = added.bindings["$a"].clone();
     s.commit(tx("m2", 1, vec![insert("$c", &a1, 0)])).unwrap();
     (s, a1)
+}
+
+/// Waits for the one beat of `s`'s frozen lease clock ([`Frozen`]), which writes the project
+/// folder's beat file: after it the beat thread writes nothing (#1044: a beat between two
+/// snapshots once failed `facts_write_nothing`). The wait only guards against a hang.
+fn beaten(s: &Store) {
+    let table = s.lease().expect("the creator holds main's lease").scheduler();
+    let t0 = Instant::now();
+    while table.beats() + table.failed_beats() == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(60), "the lease never beat");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Every file below `root` with its bytes, except SQLite's shared-memory index (a reader
@@ -691,6 +721,7 @@ fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 fn facts_write_nothing() {
     let e = env();
     let (s, a1) = stored(&e);
+    beaten(&s);
     let before = (tree(&e.data), tree(&e.dir));
     let r = read(&s, MAIN, None).unwrap();
     let f = facts(&r, "tl1", None, None, Some(&FakeMeasurer::default())).unwrap();
