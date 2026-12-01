@@ -44,7 +44,7 @@ import type { Session } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
 import { withFramesNote } from "../cli/frames.ts";
-import { assertSessionEnv, assertSpawnEnv, harnessExtra } from "../sandbox-env.ts";
+import { assertSessionEnv, assertSpawnEnv, CODEX_REMOTE_CONTROL_OFF, harnessExtra } from "../sandbox-env.ts";
 import type { Closed, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
 import { devCodexBinary } from "./pin.ts";
 import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
@@ -343,6 +343,13 @@ const SUBAGENTS_OFF = "agents.enabled=false";
 export const DETECT_CONFIG: readonly string[] = [...FIXED_CONFIG, SUBAGENTS_OFF];
 
 /**
+ * What every Codex app server Finisher starts carries (detection's account read, the probes, the
+ * session; #831, fifth review): Remote Control off (`CODEX_REMOTE_CONTROL_OFF`), so it takes
+ * requests from Finisher's stdio alone, never a turn a persisted enrollment would deliver.
+ */
+export const APP_SERVER_ENV: Readonly<Record<string, string>> = { [CODEX_REMOTE_CONTROL_OFF]: "1" };
+
+/**
  * Detection's `role` and `reviewer` rows (Task 9S): its short app server runs no turn, so it is a
  * role without commands in manual mode (Codex's shell, its snapshot and the guardian off).
  */
@@ -471,11 +478,11 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   const tools = codexTools(spec.tools);
   const thread = threadPolicy(o.mode, probe, os);
   // The session environment (`HOME` = `tmp/home`, `SHELL`, no `CODEX_HOME`) is the sandbox's; a
-  // Codex process adds `NO_COLOR` only, and the whole is held to the contract. A session's app
+  // Codex process adds `NO_COLOR` and Remote Control off (`APP_SERVER_ENV`, #831), and the whole is held to the contract. A session's app
   // server is the CLI process (`cliHome`, plan 7D Task 19): the sandbox gives it `finisherd`'s
   // own `HOME` and `CODEX_HOME` at spawn and checks them in CLI mode (Decision 5 as amended).
   // TODO(owner O7): the CLI process's environment is §8.5's allow-list, not `finisherd`'s whole one.
-  const env = { NO_COLOR: "1" };
+  const env = { NO_COLOR: "1", ...APP_SERVER_ENV };
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
   const withheld = o.framesWithheld === true;

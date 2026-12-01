@@ -43,7 +43,7 @@ import type { Capabilities } from "../adapter.ts";
 import { accountChanged, accountKey, accountProblem, accountsOf, type AuthStatus } from "../cli/account.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { type CodexSettings, codexSettings } from "../settings.ts";
-import { appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
+import { APP_SERVER_ENV, appServerArgs, DETECT_CONFIG, DETECT_FEATURES, disabledFeatures, pinnedFeatures } from "./launch.ts";
 import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
 import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, identityKey, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
@@ -335,7 +335,7 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
   // Its install is read, as for a session (`install.ts`).
   const extraRead = codexInstallRead(real, deps.platform ?? deps.sandbox.platform ?? process.platform);
   const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) =>
-    box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, beforeExec: checkNow, ...(cliHome ? { cliHome: true as const } : {}) });
+    box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, beforeExec: checkNow, ...(cliHome ? { cliHome: true as const, env: APP_SERVER_ENV } : {}) });
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;

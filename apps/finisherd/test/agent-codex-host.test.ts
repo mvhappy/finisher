@@ -13,6 +13,7 @@ import { type CodexDetectDeps, codexProviderInfo, detectCodex, invalidateCodexDe
 import { checkCodeModeHost, checkCodeModeHostVersion, childCodexHome, codeModeHostName, codexLaunchGuard, codexRepair, type HostFs, hostDeniedRefusal, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
 import { under } from "../src/agent/codex/host-resolve.ts";
 import { chooseCliHome } from "../src/agent/cli-home-core.ts";
+import { fullyQualified } from "../src/agent/platform-path.ts";
 import { probeCodex } from "../src/agent/codex/probe.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { providerLine } from "../src/agent/console.ts";
@@ -584,5 +585,85 @@ describe("detection's Codex processes start no turn, so no host (#831, fourth re
       expect(src, f).not.toMatch(/"thread\/start"|"turn\/start"/);
     }
     for (const f of ["probe.ts", "adapter.ts"]) expect(readFileSync(join(import.meta.dirname, "../src/agent/codex", f), "utf8"), f).toMatch(/codexHome: "(throwaway|chosen)"/);
+  });
+});
+
+describe("the same canonical CODEX_HOME on both sides (#831, fifth review)", () => {
+  test.skipIf(WIN)("the OS realpath, as Codex's canonicalize: `link/..` is the target's parent, `missing/..` fails", () => {
+    mkdirSync(join(tmp, "other", "inner"), { recursive: true });
+    symlinkSync(join(tmp, "other", "inner"), join(tmp, "link"));
+    // As written (`path.join` would fold the `..` itself). Node's JS realpath folds `..`
+    // lexically: the link's own parent. The kernel's (and Rust's canonicalize): the target's.
+    const viaLink = `${tmp}/link/..`;
+    const viaMissing = `${tmp}/missing/..`;
+    expect(realpathSync(viaLink)).toBe(tmp);
+    expect(realpathSync.native(viaLink)).toBe(join(tmp, "other"));
+    expect(childCodexHome({ CODEX_HOME: viaLink }, "linux")).toEqual({ home: join(tmp, "other") });
+    expect(realpathSync(viaMissing)).toBe(tmp);
+    expect(() => realpathSync.native(viaMissing)).toThrow();
+    expect(childCodexHome({ CODEX_HOME: viaMissing }, "linux")).toMatchObject({ problem: expect.stringContaining("cannot be resolved") });
+    // The resolver's standalone check canonicalizes the home the same way.
+    const rel = join(tmp, "other", "packages", "standalone", "releases", "r");
+    mkdirSync(join(rel, "codex-resources"), { recursive: true });
+    writeFileSync(join(rel, "codex-resources", HOST), "");
+    expect(resolveCodeModeHost(join(rel, "codex"), "linux", viaLink)).toMatchObject({ path: join(rel, "codex-resources", HOST), found: true });
+    expect(resolveCodeModeHost(join(rel, "codex"), "linux", viaMissing)).toMatchObject({ path: join(rel, HOST), found: false });
+  });
+
+  test.skipIf(WIN)("the sandbox passes the canonical path: the session's chosen home through a link, the probe's throwaway one", async () => {
+    const data = join(tmp, "cdata");
+    const project = join(tmp, "CP");
+    const home = join(tmp, "realhome");
+    for (const d of [data, project, join(home, ".codex")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    symlinkSync(home, join(tmp, "homelink"));
+    const session = { id: "01S0000000000000000000000D", projectId: "01P0000000000000000000000D", harness: "codex", mode: "draft" } as unknown as Session;
+    const scope = await Effect.runPromise(Scope.make());
+    try {
+      const deps: SessionSandboxDeps = { ...sandboxDeps(), serverData: data, projectDirOf: () => project, parent: { PATH: "/usr/bin:/bin", HOME: join(tmp, "homelink"), LANG: "C.UTF-8" } };
+      const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(session, "codex", deps)));
+      const c = await Effect.runPromise(box.spawn(["/bin/sh", "-c", 'printf %s "$CODEX_HOME"'], { cwd: box.workspace, stdio: "pipe", cliHome: true, codexHome: "chosen" }));
+      c.stdin.end();
+      let text = "";
+      c.stdout.on("data", (b: Buffer) => (text += b.toString()));
+      await c.exited;
+      expect(text).toBe(join(home, ".codex"));
+      // Remote Control's switch passes with `1` only; any other `CODEX_INTERNAL_*` never.
+      const env = async (add: Record<string, string>) => JSON.stringify(await Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", env: add })));
+      expect(await env({ CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" })).toContain('"_tag":"Success"');
+      expect(await env({ CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "0" })).toContain("SANDBOX_ENV");
+      expect(await env({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "x" })).toContain("SANDBOX_ENV");
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  });
+});
+
+describe("a fully qualified Windows path: complete roots only (#831, fifth review)", () => {
+  test("accepted: a drive and a separator, a UNC share, a verbatim drive root or verbatim UNC share", () => {
+    for (const p of ["C:\\x", "C:/x", "C:\\", "\\\\srv\\share", "\\\\srv\\share\\h", "//srv/share/h", "\\\\?\\C:\\x", "\\\\?\\UNC\\srv\\share\\h", "\\\\?\\unc\\srv\\share"]) expect(fullyQualified(p, "win32"), p).toBe(true);
+  });
+  test("refused: drive-relative, a server without a share, a verbatim drive without its root, any device path", () => {
+    for (const p of ["\\codex-home", "C:codex", "codex", "\\\\srv", "\\\\srv\\", "\\\\?\\C:", "\\\\?\\C:x", "\\\\?\\UNC\\srv", "\\\\?\\UNC\\srv\\", "\\\\.\\", "\\\\.\\C:\\x", "\\\\.\\pipe\\x", "\\\\?\\"]) expect(fullyQualified(p, "win32"), p).toBe(false);
+    // And the guard and the chooser refuse them alike.
+    expect(childCodexHome({ CODEX_HOME: "\\\\srv" }, "win32", fakeFs({}, ["\\\\srv"]))).toMatchObject({ problem: expect.stringContaining("not a fully qualified path") });
+    expect(() => chooseCliHome("codex", "win32", { CODEX_HOME: "\\\\.\\C:\\x" })).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "relativeHome" }) }));
+  });
+  test("elsewhere a leading slash", () => {
+    expect(fullyQualified("/h/.codex", "linux")).toBe(true);
+    for (const p of ["h/.codex", "~/.codex", ""]) expect(fullyQualified(p, "darwin"), p).toBe(false);
+  });
+});
+
+describe("detection's processes: Codex's own home, Remote Control off on the account read (#831, fifth review)", () => {
+  test.skipIf(NO_FAKE)("the account read's app server carries the switch and the chosen override; --version and the schema get no CODEX_HOME", async () => {
+    const fake = installFake("detect-env");
+    // finisherd's environment names a Codex home (an override): the account read gets it, as written.
+    await Effect.runPromise(detectCodex(deps(fake.bin)));
+    const runs = JSON.parse(readFileSync(fake.observed, "utf8")) as { argv: string[]; envNames?: string[] }[];
+    const server = runs.find((r) => r.argv.includes("app-server") && !r.argv.includes("generate-json-schema"));
+    expect(server?.envNames).toContain("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED");
+    expect(server?.envNames).toContain("CODEX_HOME");
+    // `--version` and the schema run in the host sandbox with none (Codex resolves its default there).
+    for (const r of runs.filter((x) => x !== server)) expect(r.envNames ?? [], r.argv.join(" ")).not.toContain("CODEX_HOME");
   });
 });

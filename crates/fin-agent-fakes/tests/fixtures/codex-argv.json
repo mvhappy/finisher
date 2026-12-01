@@ -153,5 +153,15 @@
     "view_image",
     "--disable",
     "workspace_dependencies"
-  ]
+  ],
+  "env": {
+    "session": {
+      "NO_COLOR": "1",
+      "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED": "1"
+    },
+    "probe": {
+      "NO_COLOR": "1",
+      "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED": "1"
+    }
+  }
 }

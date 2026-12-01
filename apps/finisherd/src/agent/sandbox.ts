@@ -457,19 +457,21 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               // folder that resolves (Codex refuses a missing one; the guard refuses it unset).
               if (opts.codexHome === "chosen" && (b.harness !== "codex" || cliOwn === undefined)) throw finError("USAGE", "only a Codex CLI process runs on its chosen Codex home", { sessionId: b.id, reason: "codexHome" });
               const chosen = opts.codexHome === "chosen" && cliOwn !== undefined && cliOwn.CODEX_HOME === undefined && home !== undefined ? home.dir : undefined;
-              const usable = chosen !== undefined && fullyQualified(chosen, platform) && (await realpath(chosen).then((r) => stat(r)).then((st) => st.isDirectory(), () => false));
-              const cli = cliOwn === undefined || !usable ? cliOwn : { ...cliOwn, CODEX_HOME: chosen! };
+              // Passed canonical (the OS realpath), the string Codex and the guard both resolve it to.
+              const chosenReal = chosen === undefined || !fullyQualified(chosen, platform) ? undefined : await realpath(chosen).then((r) => stat(r).then((st) => (st.isDirectory() ? r : undefined)), () => undefined);
+              const cli = cliOwn === undefined || chosenReal === undefined ? cliOwn : { ...cliOwn, CODEX_HOME: chosenReal };
               // A host sandbox's Codex (the probe): its throwaway home's `.codex`.
-              let codexHome: string | undefined;
+              let codexHome: { written: string; canonical: string } | undefined;
               if (opts.codexHome === "throwaway") {
                 if (b.host !== true || b.harness !== "codex" || cli !== undefined) throw finError("USAGE", "only a Codex process of a host sandbox runs on its own Codex home", { sessionId: b.id, reason: "codexHome" });
-                codexHome = (platform === "win32" ? win32 : posix).join((env as Readonly<Record<string, string | undefined>>).HOME ?? "", ".codex");
-                await mkdir(codexHome, { recursive: true, mode: 0o700 });
+                const written = (platform === "win32" ? win32 : posix).join((env as Readonly<Record<string, string | undefined>>).HOME ?? "", ".codex");
+                await mkdir(written, { recursive: true, mode: 0o700 });
+                codexHome = { written, canonical: await realpath(written) };
               }
               let childEnv = env;
               if (opts.env !== undefined || cli !== undefined || codexHome !== undefined) {
-                childEnv = { ...env, ...opts.env, ...cli, ...(codexHome === undefined ? {} : { CODEX_HOME: codexHome }) };
-                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }), ...(codexHome === undefined ? {} : { hostCodexHome: true }) });
+                childEnv = { ...env, ...opts.env, ...cli, ...(codexHome === undefined ? {} : { CODEX_HOME: codexHome.canonical }) };
+                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }), ...(codexHome === undefined ? {} : { hostCodexHome: codexHome }) });
               }
               let input = base;
               // The CLI process without a grant it can have (O5) starts `direct`, it alone.

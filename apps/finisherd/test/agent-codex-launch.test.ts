@@ -12,9 +12,14 @@ import { Schema } from "effect";
 import { describe, expect, test } from "vitest";
 import type { SessionSpec } from "../src/agent/adapter.ts";
 import {
+  APP_SERVER_ENV,
+  appServerArgs,
   type CodexLaunch,
   type CodexMode,
   codexLaunch,
+  DETECT_CONFIG,
+  DETECT_FEATURES,
+  pinnedFeatures,
   codexPinFacts,
   codexTools,
   disabledFeatures,
@@ -464,8 +469,9 @@ describe("Codex launch plan", () => {
   test("env_passes_assert_session_env", () => {
     for (const os of ["linux", "darwin", "win32"] as const) {
       const l = launch(os);
-      // A process adds only Codex's own switch (Decision 5; `harnessExtra("codex")`).
-      expect(l.env).toEqual({ NO_COLOR: "1" });
+      // A process adds only Codex's own switches (Decision 5; `harnessExtra("codex")`): no colour,
+      // and Remote Control off (#831, fifth review: `DisabledEphemeral`, no second transport).
+      expect(l.env).toEqual({ NO_COLOR: "1", CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" });
       const merged = { ...envOf(os), ...l.env };
       expect(() => assertSessionEnv(merged, session, { extra: harnessExtra("codex"), platform: os, expect: envOf(os) })).not.toThrow();
       const d = dirs(os);
@@ -593,7 +599,7 @@ test("the fake's argv fixture is what codexLaunch builds now (FIN_UPDATE_FIXTURE
   const id = `host-${"0".repeat(26)}`;
   const env = hostEnv({ harness: "codex", dirs: sessionDirs("/fin/agents", id, "linux"), platform: "linux", parent: { PATH: "/usr/bin:/bin" } });
   const probe = probeLaunch({ env, workspace: `/fin/project/workspace/${id}` }, "linux", "auto", "codex");
-  const fixture = { session: flags(launch("linux")), probe: flags(probe) };
+  const fixture = { session: flags(launch("linux")), probe: flags(probe), env: { session: launch("linux").env, probe: probe.env } };
   // Neither role has `WebSearch`: the two differ by `--strict-config` alone (the probe's only).
   expect(fixture.session).not.toContain("--strict-config");
   expect(fixture.probe.filter((a) => a !== "--strict-config")).toEqual(fixture.session);
@@ -640,5 +646,30 @@ describe("fin's socket under a writable temp folder (Task 10)", () => {
     expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "/tmp/fin.sock" } }, { codexSandbox: "unavailable" }))).toEqual([]);
     expect(keysOf(launch("linux", { env: { ...envOf("linux"), FIN_SERVER: "tcp:127.0.0.1:4000" } }, { finServer: "tcp" }))).toEqual([]);
     expect(keysOf(launch("win32"))).toEqual([]);
+  });
+});
+
+describe("every Codex app server Finisher starts (#831, fifth review)", () => {
+  const pin = codexPinFacts().version;
+  const detectArgv = appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pin), DETECT_FEATURES));
+  const launches = (["auto", "manual"] as const).flatMap((mode) => [["fin"], ["Bash"], EDITOR, CRITIC, ["Read", "Edit"]].map((tools) => launch("linux", { tools }, {}, undefined, mode)));
+
+  test("remote_control_is_off: Codex's own switch, on the session's, the probe's and detection's account read", () => {
+    expect(APP_SERVER_ENV).toEqual({ CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" });
+    for (const l of launches) expect(l.env).toMatchObject(APP_SERVER_ENV);
+    // Detection's account read passes it on its spawn (`detect.ts`); the source says so.
+    expect(readFileSync(join(import.meta.dirname, "../src/agent/codex/detect.ts"), "utf8")).toMatch(/cliHome: true as const, env: APP_SERVER_ENV/);
+  });
+
+  test("code_mode_host_is_always_set_by_finisher: the user's [features.code_mode_host] table (disable_in_process_fallback) never survives", () => {
+    // 0.167 merges a `-c features.code_mode_host=<bool>` over a user's table by replacing it
+    // (it is not one of `is_structured_feature_path`'s), so neither `--disable` nor the forced
+    // `=true` leaves a user's `disable_in_process_fallback = true`, which would start the
+    // process-backed host for a role Finisher gave none (core/src/thread_manager.rs).
+    const sets = (argv: readonly string[]) => argv.some((a, i) => (argv[i - 1] === "--disable" && a === "code_mode_host") || (argv[i - 1] === "-c" && a === "features.code_mode_host=true"));
+    expect(sets(detectArgv)).toBe(true);
+    for (const l of launches) expect(sets(l.argv), l.argv.join(" ")).toBe(true);
+    // And Finisher never names the table form itself.
+    for (const argv of [detectArgv, ...launches.map((l) => l.argv)]) expect(argv.join(" ")).not.toMatch(/code_mode_host\.|disable_in_process_fallback/);
   });
 });

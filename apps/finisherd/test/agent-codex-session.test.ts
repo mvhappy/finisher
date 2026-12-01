@@ -477,7 +477,7 @@ describe("the instance", () => {
     // The app server alone runs on the user's own home (9R).
     // Its read grants: the install (a plain folder, not npm's layout) and the code-mode host Codex starts (#831).
     const host = join(dirname(realpathSync(w.rig.fake.bin)), WIN ? "codex-code-mode-host.exe" : "codex-code-mode-host");
-    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.bin, host], env: { NO_COLOR: "1" }, cliHome: true, beforeExec: expect.any(Function) });
+    expect(w.spawns[0]!.opts).toMatchObject({ cwd: w.rig.box.workspace, extraRead: [w.rig.fake.bin, host], env: { NO_COLOR: "1", CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" }, cliHome: true, codexHome: "chosen", beforeExec: expect.any(Function) });
     const adapter = CodexAdapter({ sandbox: w.rig.sandboxDeps, sessions: { get: () => w.rig.session }, models: new CodexModelCache(ctx.tmp), detect: () => Effect.die("never") });
     const spec = { sessionId: SESSION_ID, projectId: "p", model: MODEL, role: "editor", mode: "draft", system: "", cwd: ctx.tmp, env: {}, providerRef: null } as SessionSpec;
     expect(JSON.stringify(await Effect.runPromiseExit(Effect.scoped(adapter.open(spec))))).toMatch(/SANDBOX_UNAVAILABLE/);

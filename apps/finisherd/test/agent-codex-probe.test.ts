@@ -285,11 +285,11 @@ describe("the probe", () => {
     // falls back to a home of its own choosing; the box's own environment still has none).
     expect(p!.envNames).toContain("CODEX_HOME");
     expect(p!.envNames.filter((n) => /AUTH|TOKEN|API_KEY|STORE/i.test(n))).toEqual([]);
-    // Directly: the probe launch adds no variable but NO_COLOR, and the Codex home is the box's
+    // Directly: the probe launch adds no variable but NO_COLOR and Remote Control off (#831), and the Codex home is the box's
     // own throwaway one with no auth.json in it.
     await withBox(sandboxDeps(), async (box) => {
       const l = probeLaunch(box, OS, "auto", binary);
-      expect(Object.keys(l.env)).toEqual(["NO_COLOR"]);
+      expect(Object.keys(l.env)).toEqual(["NO_COLOR", "CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED"]);
       expect(box.env.CODEX_HOME).toBeUndefined();
       expect(homeOf(box)).toMatch(/[\\/]agents[\\/]host-[0-9A-Z]{26}[\\/]tmp[\\/]home[\\/]\.codex$/);
       expect(existsSync(join(homeOf(box), "auth.json"))).toBe(false);

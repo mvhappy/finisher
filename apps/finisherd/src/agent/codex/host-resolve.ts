@@ -60,7 +60,8 @@ export const NODE_HOST_FS: HostFs = {
   },
   realpath: (p) => {
     try {
-      return realpathSync(p);
+      // The OS's realpath, as Rust's `canonicalize` (Node's JS one folds `..` lexically: `link/..`).
+      return realpathSync.native(p);
     } catch {
       return undefined;
     }
