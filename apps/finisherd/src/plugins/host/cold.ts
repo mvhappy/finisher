@@ -55,8 +55,11 @@ export interface ColdKindSpec<P, R> {
   readonly jobsRoot: string;
   /** `PluginHost.contextOf`. */
   readonly contextOf: (job: JobView, opts: ContextOptions) => PluginContext;
-  /** The kind's checks and extra handles, before the process starts (each attempt). */
-  readonly prepareCold?: (job: JobView & { params: P }) => Effect.Effect<ColdPrepared, FinError>;
+  /**
+   * The kind's checks, inputs and extra handles, before the process starts (each attempt);
+   * `ctx.host` is the submitter's host-only state (`SubmitSpec.host`: 8L's input source).
+   */
+  readonly prepareCold?: (job: JobView & { params: P }, ctx: { readonly host?: unknown }) => Effect.Effect<ColdPrepared, FinError>;
   /** After the process exited: the answer checked and committed from `outDir` (the host's path). */
   /**
    * The kind's reading of the plugin's error answer (`t: error`), before the family's
@@ -172,7 +175,7 @@ export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
     prepareEachAttempt: true,
     prepare: (ctx) =>
       Effect.gen(function* () {
-        const prepared = spec.prepareCold === undefined ? {} : yield* spec.prepareCold(ctx.job);
+        const prepared = spec.prepareCold === undefined ? {} : yield* spec.prepareCold(ctx.job, { host: ctx.host });
         const extra = prepared.handles ?? [];
         const handles: PluginContext["handles"] = {
           in: { kind: "dir", access: "read" },
