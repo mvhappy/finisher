@@ -1,5 +1,6 @@
 // `startServer` waits for the server's readiness (its `finisherd.json`) or its exit, not for a
-// wall-clock deadline (#1051): on the loaded land runner finisherd took over 30 s to boot and
+// wall-clock deadline (#1051, `scripts/e2e/lib.mjs` `START_TIMEOUT_MS`, which `record.test.ts`'s
+// server shares): on the loaded land runner finisherd took over 30 s to boot and
 // `pnpm eval check` failed every task with "timed out waiting for finisherd.json". The test's
 // clock (vitest's, `Date` and `setTimeout`) is moved on instead of waited for: the fake server
 // becomes ready only after ten minutes of it have passed.
