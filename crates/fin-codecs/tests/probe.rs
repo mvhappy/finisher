@@ -524,7 +524,11 @@ fn an_encoder_that_did_not_open_twice_is_unknown_until_a_later_probe() {
     let h264 = rows(&r, H264)[0];
     assert_eq!(h264.encode, CapLevel::Unknown, "{h264:?}");
     let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
-    assert_eq!(fixes, [guidance::row(Gap::EncoderBusyOpen).fix], "{h264:?}");
+    // The busy guidance is there; the platform may add its own (Linux: no built-in decoder).
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderBusyOpen).fix),
+        "{h264:?}"
+    );
     // The policy makes no HEVC proxies on it: never tested, its rows `none` (review N1: only
     // the rows the busy backend serves are `unknown`).
     for row in rows(&r, Hevc) {
