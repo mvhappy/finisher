@@ -33,7 +33,7 @@ import { join } from "node:path";
 import { checkProbed, type CliSearch } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
-import { codexLaunchGuard, type CodexLaunchGuard, recheckCodeModeHost } from "./host.ts";
+import { codexLaunchGuard, type CodexLaunchGuard, hostDeniedRefusal, recheckCodeModeHost } from "./host.ts";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { KeyFs } from "../../auth/keys.ts";
@@ -227,9 +227,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const binary = yield* attempt(() => checkProbed(CODEX_SPEC, d.real, d.identity));
       // And its code-mode host, which Codex starts itself (#831): the file detection checked.
       yield* attempt(() => recheckCodeModeHost(d.host, os));
-      // Both spawns run the same last checks before their exec, and read the checked host (#831).
-      const guard = codexLaunchGuard(d, os);
-      const found = yield* probe(binary, mode, d.version, guard);
+      // The probe runs the same last checks before its exec; it never starts a host, so is granted none (#831).
+      const found = yield* probe(binary, mode, d.version, codexLaunchGuard(d, os, { starts: false }));
       const dir = sessionDir(s.id);
       // Decision 17: never a second process beside one still alive on this thread.
       if (aliveProcesses(dir, deps.processStart).length > 0) {
@@ -274,7 +273,9 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
       yield* attempt(() => recheckCodeModeHost(d.host, os));
       // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, beforeExec: guard.beforeExec });
+      // The session's host is granted (Codex starts it from inside); one its profile denies is refused as such (#831).
+      const guard = codexLaunchGuard(d, os, { starts: true });
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(e, d.host)));
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [

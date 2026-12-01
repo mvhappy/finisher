@@ -16,8 +16,12 @@
 // - **Rechecked** (`recheckCodeModeHost`): before the probe and the session spawn, and as each
 //   spawn's last step before the exec (`codexLaunchGuard`): resolved again (the same path), the
 //   path checked again hop by hop (`checkedTarget`: a repointed link is seen), to the same file
-//   with the same identity; else `{reason: binaryChanged}`. Codex starts the host lazily, at the
-//   first code-mode call, after Finisher's last check: a file swapped in between is a residual.
+//   with the same identity; else `{reason: binaryChanged}`. At the exec it is resolved with the
+//   child's own Codex home too (`codeModeHostHome` when Codex would pick another host there). Codex
+//   starts the host lazily, at the first code-mode call, after Finisher's last check: a file
+//   swapped in between is a residual.
+// - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none);
+//   one in a path the session's profile denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
 // - **Matching**: the host carries no version (neither a flag nor an embedded string; 0.167.1's
 //   and 0.172.0's were searched), so the release is read from the package's `codex-package.json`
 //   (the layout's, as Codex reads it); a semver core other than `codex --version`'s is
@@ -144,17 +148,43 @@ export function checkCodeModeHostVersion(host: Pick<CodexHost, "path" | "codex" 
 export const codeModeHostRefusal = (e: FinError): boolean => e.code === "PROVIDER_UNAVAILABLE" && /^codeModeHost/.test(String((e.details as { reason?: unknown } | null)?.reason));
 
 /**
+ * The `CODEX_HOME` Codex uses in a process with environment `env` (`find_codex_home`): the
+ * variable when set and not empty, else `.codex` in the home (`HOME`; Windows `USERPROFILE`).
+ */
+export function childCodexHome(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform): string | undefined {
+  const set = env.CODEX_HOME;
+  if (set !== undefined && set !== "") return set;
+  const home = platform === "win32" ? env.USERPROFILE : env.HOME;
+  return home === undefined || home === "" ? undefined : (platform === "win32" ? win32 : posix).join(home, ".codex");
+}
+
+/**
  * The host detection checked, still what Codex will start (module docs): resolved again to the same
  * path, that path checked again as it was (hop by hop when trusted) to the same file and identity.
- * Throws `PROVIDER_UNAVAILABLE {reason: binaryChanged}` with the repair, also when none was checked.
+ * `child` is the environment of the process about to start: the host is resolved with its Codex
+ * home, so a process on another home that would pick another host is refused (`codeModeHostHome`).
+ * Throws `PROVIDER_UNAVAILABLE {reason: binaryChanged | codeModeHostHome}` with the repair, also
+ * when none was checked.
  */
-export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): string {
+export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS, child?: Readonly<Record<string, string | undefined>>): string {
   if (host === undefined) {
     throw finError("PROVIDER_UNAVAILABLE", "Finisher could not check which code-mode host Codex starts", { harness: HARNESS, reason: "binaryChanged" }, "try again: Finisher checks the host first");
   }
   const changed = (why: string) =>
     finError("PROVIDER_UNAVAILABLE", `Codex's code-mode host changed since Finisher checked it (${host.path}: ${why})`, { harness: HARNESS, reason: "binaryChanged", at: host.path }, repair(host.codex, host.path));
   if (resolveCodeModeHost(host.codex, platform, host.codexHome, fs).path !== host.path) throw changed("Codex would now start another file");
+  if (child !== undefined) {
+    const home = childCodexHome(child, platform);
+    const there = resolveCodeModeHost(host.codex, platform, home, fs).path;
+    if (there !== host.path) {
+      throw finError(
+        "PROVIDER_UNAVAILABLE",
+        `with this process's Codex home (${home ?? "none"}) Codex would start the code-mode host ${there}, not ${host.path}, which Finisher checked for the home ${host.codexHome ?? "none"}`,
+        { harness: HARNESS, reason: "codeModeHostHome", at: there },
+        `reinstall Codex so that its package names its own host (${codexRepair(host.codex)}), or run finisherd on the Codex home the install belongs to; then try again`,
+      );
+    }
+  }
   const now = host.trusted ? defaultCheck(platform)(host.path) : resolvedOnly(host.path, fs);
   if ("problem" in now) throw changed(now.problem);
   if (now.real !== host.real) throw changed(`it now leads to ${now.real}`);
@@ -162,20 +192,42 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
   return host.real;
 }
 
-/** What a Codex process started from detection `d` needs: the last checks before its exec, and its host's read grant. */
+/** What a Codex process started from detection `d` needs: the last checks before its exec, and the read grant of the host it starts. */
 export interface CodexLaunchGuard {
-  readonly beforeExec: () => void;
+  readonly beforeExec: (env: Readonly<Record<string, string | undefined>>) => void;
   readonly extraRead: readonly string[];
 }
 
-/** The guard of the probe's and the session's spawn (module docs). */
-export function codexLaunchGuard(d: { readonly real?: string; readonly identity?: CliIdentity; readonly host?: CodexHost }, platform: NodeJS.Platform): CodexLaunchGuard {
+/**
+ * The guard of a Codex spawn (module docs). Both check, as the last step before the exec, the
+ * `codex` and the host resolved with the child's own Codex home. Only a session (`starts`) is
+ * granted the host: the probe never starts one (its proof is `command/exec`) and stays apart from
+ * the user's install beyond the binary, so a host under a path its profile denies (`~/.codex`,
+ * the probe running on a throwaway home) never fails the probe's policy.
+ */
+export function codexLaunchGuard(d: { readonly real?: string; readonly identity?: CliIdentity; readonly host?: CodexHost }, platform: NodeJS.Platform, o: { readonly starts: boolean }): CodexLaunchGuard {
   return {
-    beforeExec: () => {
+    beforeExec: (env) => {
       checkProbed(CODEX_SPEC, d.real, d.identity);
-      recheckCodeModeHost(d.host, platform);
+      recheckCodeModeHost(d.host, platform, NODE_HOST_FS, env);
     },
-    // The validated host (Codex starts it from inside the sandbox): granted as the file it is.
-    extraRead: d.host === undefined ? [] : [d.host.real],
+    extraRead: o.starts && d.host !== undefined ? [d.host.real] : [],
   };
+}
+
+/**
+ * A session spawn the agent profile refused because the host's grant lies in a path it denies
+ * (`SANDBOX_UNAVAILABLE`, `need: "toolchains: <host> is inside the denied path <root>"`), as the
+ * refusal it is: `PROVIDER_UNAVAILABLE {reason: codeModeHostDenied, at}`; any other error as it is.
+ */
+export function hostDeniedRefusal(e: FinError, host: CodexHost | undefined): FinError {
+  const need = String((e.details as { need?: unknown } | null)?.need ?? "");
+  if (e.code !== "SANDBOX_UNAVAILABLE" || host === undefined || !need.includes(`${host.real} is inside the denied path`)) return e;
+  const root = /is inside the denied path (.*)$/.exec(need)?.[1] ?? "";
+  return finError(
+    "PROVIDER_UNAVAILABLE",
+    `Codex's code-mode host ${host.path} lies in ${host.real}, inside ${root}, which a Codex session's sandbox never reads`,
+    { harness: HARNESS, reason: "codeModeHostDenied", at: host.path },
+    `install Codex outside ${root} (${codexRepair(host.codex)}), or keep its code-mode host beside it rather than linked into ${root}; then try again`,
+  );
 }

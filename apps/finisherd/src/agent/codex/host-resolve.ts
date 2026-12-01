@@ -16,7 +16,8 @@
 // 3. **The host** (`code_mode_host_program`), the first regular file (links followed) of: the
 //    layout's `codex-resources/<host>`, the standalone's `codex-resources/<host>`, then
 //    `<folder>/<host>` where the folder is the layout's `bin`, else the standalone release folder,
-//    else the binary's folder (canonical). None: Codex still names `<binary's folder>/<host>`, and
+//    else the binary's folder (canonical); else `<binary's folder>/<host>` as Codex names it last
+//    (a bundle's `Contents/MacOS` when its package's `bin` holds none). Not a regular file there:
 //    starting it fails, so Finisher refuses it (`found: false`).
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
@@ -122,10 +123,11 @@ export function codexLayout(exe: string, platform: NodeJS.Platform, fs: HostFs =
   return undefined;
 }
 
-/** Whether `child` is `parent` or under it, component by component (Rust's `Path::starts_with`). */
-function under(child: string, parent: string, platform: NodeJS.Platform): boolean {
-  const rel = pathOf(platform).relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !pathOf(platform).isAbsolute(rel));
+/** Whether `child` is `parent` or under it, component by component and case as written (Rust's `Path::starts_with` on canonical paths). */
+export function under(child: string, parent: string, platform: NodeJS.Platform): boolean {
+  const parts = (x: string) => pathOf(platform).normalize(x).split(platform === "win32" ? /[\\/]/ : "/").filter((c) => c !== "");
+  const [c, p] = [parts(child), parts(parent)];
+  return p.length <= c.length && p.every((x, i) => x === c[i]);
 }
 
 /**
@@ -146,5 +148,7 @@ export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, code
   }
   const dir = layout?.binDir ?? (standalone ? releaseDir : (fs.realpath(p.dirname(exe)) ?? undefined));
   if (dir !== undefined && fs.isFile(p.join(dir, name))) return at(p.join(dir, name));
-  return { path: p.join(p.dirname(exe), name), found: false, ...(layout === undefined ? {} : { layout }) };
+  // Codex's last answer, used whatever it is: beside the binary.
+  const last = p.join(p.dirname(exe), name);
+  return { path: last, found: fs.isFile(last), ...(layout === undefined ? {} : { layout }) };
 }

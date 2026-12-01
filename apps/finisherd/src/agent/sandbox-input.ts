@@ -48,9 +48,10 @@ export interface SpawnOptions {
   /**
    * Called as the last step before the process is started, after every await of the spawn (the
    * cwd, the extra reads and their grants): a throw refuses the start (review of ec8451e37, #874:
-   * the CLI file is the one detection checked; `checkProbed`).
+   * the CLI file is the one detection checked; `checkProbed`). It gets the environment the process
+   * starts with (#831: the Codex home that decides which code-mode host Codex starts).
    */
-  readonly beforeExec?: () => void;
+  readonly beforeExec?: (env: Readonly<Record<string, string | undefined>>) => void;
 }
 
 export interface SessionSandbox {

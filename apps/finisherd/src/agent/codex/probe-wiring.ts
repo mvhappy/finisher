@@ -31,7 +31,7 @@ export function codexProbeWiring(d: CodexProbeWiringDeps): { probe: CodexProbeRu
   const probe = sharedCodexProbe((binary, mode, version, guard) => run({ sandbox: d.sandbox, binary, os, mode, ...(version === undefined ? {} : { version }), ...(guard === undefined ? {} : { guard }) }));
   const seed = Effect.gen(function* () {
     const found = yield* detect({ sandbox: d.sandbox, search: d.search });
-    yield* probe(found.real ?? found.path, d.mode(), found.version, codexLaunchGuard(found, os));
+    yield* probe(found.real ?? found.path, d.mode(), found.version, codexLaunchGuard(found, os, { starts: false }));
   });
   return { probe, seed };
 }

@@ -276,15 +276,17 @@ describe("the launch runs what detection probed (#874, review of 014e68664)", ()
     expect(none.spawns).toEqual([]);
   });
 
-  withFake("the_probe_gets_the_launch_guard: the host's grant and the last checks before its exec (#831)", async () => {
+  withFake("the_probe_gets_the_launch_guard: the last checks before its exec, no host grant (#831)", async () => {
     const guards: (CodexLaunchGuard | undefined)[] = [];
     const probe = (_b: string, _m: string, _v?: string, guard?: CodexLaunchGuard) => (guards.push(guard), Effect.fail(finError("INTERNAL", "stop here", {})));
     let bin = "";
     const r = await openWatched({}, { deps: { probe }, mayFail: true, onRig: (rig) => void (bin = rig.fake.bin) });
     expect(r.spawns).toEqual([]);
     expect(guards).toHaveLength(1);
-    expect(guards[0]?.extraRead).toEqual([join(dirname(realpathSync(bin)), WIN ? "codex-code-mode-host.exe" : "codex-code-mode-host")]);
-    expect(() => guards[0]?.beforeExec()).not.toThrow();
+    // The probe never starts the host: no grant of it, only the last checks (with its throwaway home).
+    expect(bin).not.toBe("");
+    expect(guards[0]?.extraRead).toEqual([]);
+    expect(() => guards[0]?.beforeExec({ HOME: join(dirname(realpathSync(bin)), "throwaway") })).not.toThrow();
   });
 
   withFake("an_absent_identity_is_refused (review of e1c555581): never a pass", async () => {

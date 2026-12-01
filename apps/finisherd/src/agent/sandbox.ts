@@ -476,7 +476,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               // Any process of the session not in the container (per spawn, #189 review).
               const run = !launched && restricted ? [launcher, "--restricted", "--", ...argv] : argv;
               // Nothing is awaited from here to the exec.
-              opts.beforeExec?.();
+              opts.beforeExec?.(childEnv);
               const child = await startProcess(launched ? { launcher, request: { profile: "agent", input } } : undefined, run, cwd, childEnv, platform, (exit, launcherFailed) => {
                 if (launcherFailed && exit.code === LAUNCHER_UNAVAILABLE) deps.onViolation?.({ sessionId: b.id, op: "apply", profile: "agent", rootKind: "none" });
               });

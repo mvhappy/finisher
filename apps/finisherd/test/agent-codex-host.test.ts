@@ -5,16 +5,19 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { FinError } from "@finisher/contracts";
+import type { FinError, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, codexProviderInfo, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, codexRepair, type HostFs, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, childCodexHome, codeModeHostName, codexLaunchGuard, codexRepair, type HostFs, hostDeniedRefusal, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
+import { under } from "../src/agent/codex/host-resolve.ts";
 import { probeCodex } from "../src/agent/codex/probe.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { providerLine } from "../src/agent/console.ts";
-import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { resolveFinPath } from "../src/agent/settings.ts";
+import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
 import { located } from "./support/located.ts";
@@ -243,9 +246,13 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     const fake = installFake("guard");
     const real = realpathSync(fake.bin);
     const host = checkCodeModeHost(real, { platform: process.platform, dev: true });
-    const guard = codexLaunchGuard({ ...located(fake.bin), host }, process.platform);
-    expect(guard.extraRead).toEqual([join(dirname(real), HOST)]);
-    expect(() => guard.beforeExec()).not.toThrow();
+    // A session is granted the host it starts; the probe never starts one and is granted none.
+    expect(codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: true }).extraRead).toEqual([join(dirname(real), HOST)]);
+    const guard = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: false });
+    expect(guard.extraRead).toEqual([]);
+    // Not a standalone install: any child's home resolves the same host.
+    expect(() => guard.beforeExec({ HOME: join(tmp, "throwaway") })).not.toThrow();
+    expect(() => guard.beforeExec({ CODEX_HOME: join(tmp, "codex-home") })).not.toThrow();
     // The probe runs it as its spawn's last step: a host changed by then stops the probe before Codex runs.
     appendFileSync(join(fake.dir, HOST), "swapped");
     const exit = await Effect.runPromiseExit(probeCodex({ sandbox: sandboxDeps(), binary: real, timeoutMs: 15_000, mode: "auto", guard }));
@@ -295,6 +302,10 @@ describe("which host Codex 0.167 starts (its install-context resolver, every lay
     const exe = "/o/CodexCLI.app/Contents/MacOS/codex";
     const fs = fakeFs({ [exe]: "", "/o/codex-package.json": M, [`/o/bin/${H}`]: "", [`/o/CodexCLI.app/Contents/MacOS/${H}`]: "" }, ["/o/bin", "/o"]);
     expect(resolveCodeModeHost(exe, "darwin", undefined, fs)).toMatchObject({ path: `/o/bin/${H}`, found: true });
+    // The package's bin holds none: Codex's last answer is the binary's sibling, which it starts when it is there.
+    const inBundle = fakeFs({ [exe]: "", "/o/codex-package.json": M, [`/o/CodexCLI.app/Contents/MacOS/${H}`]: "" }, ["/o/bin", "/o"]);
+    expect(resolveCodeModeHost(exe, "darwin", undefined, inBundle)).toEqual({ path: `/o/CodexCLI.app/Contents/MacOS/${H}`, found: true, layout: { packageDir: "/o", binDir: "/o/bin" } });
+    expect(resolveCodeModeHost(exe, "darwin", undefined, fakeFs({ [exe]: "", "/o/codex-package.json": M }, ["/o/bin", "/o"]))).toMatchObject({ path: `/o/CodexCLI.app/Contents/MacOS/${H}`, found: false });
     // Another bundle name is no layout: beside the binary.
     const other = "/o/Other.app/Contents/MacOS/codex";
     expect(resolveCodeModeHost(other, "darwin", undefined, fakeFs({ [other]: "", "/o/codex-package.json": M, [`/o/bin/${H}`]: "" }, ["/o/bin", "/o", "/o/Other.app/Contents/MacOS"]))).toEqual({ path: `/o/Other.app/Contents/MacOS/${H}`, found: false });
@@ -334,4 +345,129 @@ describe("which host Codex 0.167 starts (its install-context resolver, every lay
     invalidateCodexDetection();
     expect(await failure(detectCodex(searched(fake.bin)))).toMatchObject({ details: { reason: "codeModeHostUntrusted", at: preferred } });
   });
+});
+
+test("standalone_containment_is_by_component_and_case_as_written", () => {
+  expect(under("/h/.codex/packages/standalone/releases/..release", "/h/.codex/packages/standalone/releases", "linux")).toBe(true);
+  expect(under("/h/.codex/packages/standalone/releases", "/h/.codex/packages/standalone/releases", "linux")).toBe(true);
+  expect(under("/h/.codex/packages/standalone/releasesX/r", "/h/.codex/packages/standalone/releases", "linux")).toBe(false);
+  expect(under("/h/.codex/packages/standalone", "/h/.codex/packages/standalone/releases", "linux")).toBe(false);
+  expect(under("C:\\U\\.codex\\packages\\standalone\\releases\\r", "C:\\U\\.codex\\packages\\standalone\\releases", "win32")).toBe(true);
+  // Upstream compares canonical components as written: another case is another path.
+  expect(under("C:\\U\\.CODEX\\packages\\standalone\\releases\\r", "C:\\U\\.codex\\packages\\standalone\\releases", "win32")).toBe(false);
+  const rel = "/h/.codex/packages/standalone/releases/..0.167.0";
+  const H = "codex-code-mode-host";
+  expect(resolveCodeModeHost(`${rel}/codex`, "linux", "/h/.codex", fakeFs({ [`${rel}/codex`]: "", [`${rel}/codex-resources/${H}`]: "", [`${rel}/${H}`]: "" }, ["/h/.codex", rel, `${rel}/codex-resources`]))).toMatchObject({ path: `${rel}/codex-resources/${H}` });
+});
+
+describe("the host is resolved with the Codex home of the process about to start (#831, second review)", () => {
+  test("the_child's_codex_home: CODEX_HOME when set, else the home's .codex", () => {
+    expect(childCodexHome({ CODEX_HOME: "/c", HOME: "/h" }, "linux")).toBe("/c");
+    expect(childCodexHome({ CODEX_HOME: "", HOME: "/h" }, "linux")).toBe("/h/.codex");
+    expect(childCodexHome({ USERPROFILE: "C:\\U" }, "win32")).toBe("C:\\U\\.codex");
+    expect(childCodexHome({}, "linux")).toBeUndefined();
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_legacy_standalone_release: the session on its home passes; another home, and the probe's throwaway one, are refused", async () => {
+    const home = join(tmp, "home", ".codex");
+    const rel = join(home, "packages", "standalone", "releases", "0.167.0-x86_64-unknown-linux-musl");
+    const fake = installFake(join("home", ".codex", "packages", "standalone", "releases", "0.167.0-x86_64-unknown-linux-musl"));
+    mkdirSync(join(rel, "codex-resources"));
+    writeFileSync(join(rel, "codex-resources", HOST), "", { mode: 0o755 });
+    const real = realpathSync(fake.bin);
+    const host = checkCodeModeHost(real, { platform: process.platform, codexHome: home, dev: true });
+    expect(host.path).toBe(join(rel, "codex-resources", HOST));
+    const session = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: true });
+    expect(() => session.beforeExec({ CODEX_HOME: home })).not.toThrow();
+    expect(() => session.beforeExec({ HOME: join(tmp, "home") })).not.toThrow();
+    const other = (() => {
+      try {
+        session.beforeExec({ CODEX_HOME: join(tmp, "elsewhere") });
+      } catch (e) {
+        return e as FinError;
+      }
+      return undefined;
+    })();
+    expect(other).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostHome", at: join(rel, HOST) } });
+    expect(other?.message).toContain(`not ${join(rel, "codex-resources", HOST)}`);
+    expect(other?.fix).toContain("reinstall Codex");
+    // The probe runs on a throwaway home: its Codex would start the sibling, so it is refused before Codex runs.
+    const probe = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: false });
+    const exit = await Effect.runPromiseExit(probeCodex({ sandbox: sandboxDeps(), binary: real, timeoutMs: 15_000, mode: "auto", guard: probe }));
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain("codeModeHostHome");
+    expect(existsSync(fake.observed)).toBe(false);
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_package_install: the probe on its throwaway home runs (the same host whatever the home)", async () => {
+    const pkg = join(tmp, "npm", "vendor", "x86_64-unknown-linux-musl");
+    const fake = installFake(join("npm", "vendor", "x86_64-unknown-linux-musl", "bin"));
+    writeFileSync(join(pkg, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN }));
+    const real = realpathSync(fake.bin);
+    const host = checkCodeModeHost(real, { platform: process.platform, codexHome: join(tmp, "codex-home"), dev: true });
+    const r = await Effect.runPromise(probeCodex({ sandbox: sandboxDeps(), binary: real, timeoutMs: 15_000, mode: "auto", guard: codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: false }) }));
+    expect(r.version).toBe(PIN);
+  });
+});
+
+const CONFINED = process.platform === "linux" && sandboxStatus().agent.kind === "enforced" && existsSync(resolveSandboxExecPath());
+const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
+
+describe("a host under a path the agent profile denies, confined (#831, second review)", () => {
+  /** The install beside `<tmp>/cli`, its host a link into `denied` under the user's home `<tmp>/home`. */
+  function hostIn(denied: string) {
+    const fake = installFake("cli");
+    const dir = join(tmp, "home", denied);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const target = join(dir, HOST);
+    writeFileSync(target, "", { mode: 0o755 });
+    unlinkSync(join(fake.dir, HOST));
+    symlinkSync(target, join(fake.dir, HOST));
+    const real = realpathSync(fake.bin);
+    return { fake, real, host: checkCodeModeHost(real, { platform: process.platform, dev: true }) };
+  }
+
+  test.skipIf(NO_FAKE || !CONFINED)("the_probe_under_the_launcher_runs: it is granted no host, so ~/.codex is never a grant", async () => {
+    const { fake, real, host } = hostIn(".codex");
+    expect(host.real).toBe(join(tmp, "home", ".codex", HOST));
+    const { status: _s, ...launched } = { ...sandboxDeps(), parent: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(tmp, "home"), LANG: "C.UTF-8" }, agentListener: async () => "tcp:127.0.0.1:1" };
+    // As a test-hooks build runs a fake: `FIN_CODEX_BIN` grants its folder (its sidecar), never the host's link target.
+    const was = process.env.FIN_CODEX_BIN;
+    process.env.FIN_CODEX_BIN = fake.bin;
+    try {
+      const r = await Effect.runPromise(probeCodex({ sandbox: launched, binary: real, timeoutMs: 30_000, mode: "auto", guard: codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: false }) }));
+      expect(r.version).toBe(PIN);
+      // With the host granted (as a session is), the probe's profile refuses it: what the probe no longer asks.
+      mkdirSync(join(tmp, "data2"), { mode: 0o700 });
+      const granted = await Effect.runPromiseExit(probeCodex({ sandbox: { ...launched, serverData: join(tmp, "data2") }, binary: real, timeoutMs: 30_000, mode: "auto", guard: codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: true }) }));
+      expect(JSON.stringify(granted)).toContain("is inside the denied path");
+    } finally {
+      if (was === undefined) delete process.env.FIN_CODEX_BIN;
+      else process.env.FIN_CODEX_BIN = was;
+    }
+  }, 60_000);
+
+  test.skipIf(NO_FAKE || !CONFINED)("a_session's_host_in_a_denied_path_is_refused_as_such", async () => {
+    const { fake, host } = hostIn(".ssh");
+    const data = join(tmp, "sdata");
+    const project = join(tmp, "P");
+    for (const d of [data, project]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    const session = { id: "01S0000000000000000000000B", projectId: "01P0000000000000000000000B", harness: "codex", mode: "draft" } as unknown as Session;
+    const scope = await Effect.runPromise(Scope.make());
+    try {
+      const box = await Effect.runPromise(
+        Scope.provide(scope)(openSessionSandbox(session, "codex", { serverData: data, projectDirOf: () => project, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent: { ...process.env, HOME: join(tmp, "home"), PATH: "/usr/bin:/bin" }, loginPath: async () => "/usr/bin:/bin", killGraceMs: 2000 })),
+      );
+      expect(box.mode).toBe("launcher");
+      // What the adapter's spawn does: the session's grants, the profile's answer mapped to the host's refusal.
+      const guard = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: true });
+      const exit = await Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", extraRead: [...guard.extraRead], beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(e, host))));
+      expect(Exit.isFailure(exit)).toBe(true);
+      const err = JSON.stringify(exit);
+      expect(err).toContain("codeModeHostDenied");
+      expect(err).toContain(join(tmp, "home", ".ssh"));
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  }, 60_000);
 });
