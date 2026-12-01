@@ -6,9 +6,8 @@ Plan `docs/superpowers/plans/2026-11-28-remote-ingest.md` Task 3 (Batch A): fin-
 `ingest/finish.rs` (`ingestFinish`, `ingestPlacedName`, `ingestSweepTemps`), tests, `.d.ts`.
 
 ## Status
-- Stacked on `origin/ri-t2-staging` (#953, in the land queue). Merge
-  `origin/sp4c-edit-breadth` in once #953 lands.
-- Started: failing tests first.
+- On integration: #953 landed (df0aee23a), merged in.
+- Tests and implementation written; first run waits on the host build slot.
 
 ## Next step
 - Write `crates/fin-probe/tests/ingest_place.rs` and the fin-node finish tests; see them fail.
