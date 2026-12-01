@@ -195,7 +195,7 @@ export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
           ...Object.fromEntries(extra.map((h) => [h.handle, { kind: "dir" as const, access: "read" as const }])),
         };
         const own = spec.timeoutOf?.(ctx.job.params, ctx.job);
-        const timeoutS = own !== undefined && own > 0 && own < spec.timeoutS ? own : spec.timeoutS;
+        const timeoutS = own !== undefined && Number.isInteger(own) && own > 0 && own < spec.timeoutS ? own : spec.timeoutS;
         const context = yield* Effect.try({
           try: () => spec.contextOf(ctx.job, { timeoutS, handles, ...(prepared.runtimes === undefined ? {} : { runtimes: prepared.runtimes }) }),
           catch: toFinError,

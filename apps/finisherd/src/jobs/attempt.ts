@@ -247,7 +247,11 @@ export abstract class AttemptBase {
       diagnostics: this.#diagnostics,
     };
     env.host.send(this.proc, start);
-    env.host.watch(this.proc, { job: row.id, stallMs: (kind.stallS ?? DEFAULT_STALL_S) * 1000, timeoutMs: jobTimeoutS(kind.timeoutS, this.a.extra) * 1000 });
+    const timeoutMs = jobTimeoutS(kind.timeoutS, this.a.extra) * 1000;
+    const stallMs = (kind.stallS ?? DEFAULT_STALL_S) * 1000;
+    // A stall that cannot fall due before the time limit is not armed: at a tie the host would
+    // report the stall first (it arms it first), and the job's end is its time limit's (#937).
+    env.host.watch(this.proc, { job: row.id, ...(stallMs < timeoutMs ? { stallMs } : {}), timeoutMs });
   }
 
   /** A refused item report is a protocol error (the job's processes are ended), deterministic: the job fails at once (`classify`). */

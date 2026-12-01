@@ -226,6 +226,28 @@ pub fn remove_folders_beneath(
     Ok(out)
 }
 
+/// Removes the entry `name` (a file or a link, never followed; one plain component) from the
+/// folder `dir`, opened once without following a link at it (a link there is `PATH_NOT_ALLOWED
+/// {reason: symlink}`, and nothing behind it is touched), relative to that handle: Unix
+/// `unlinkat`, Windows the name opened as itself with `DELETE`, then `FILE_DISPOSITION_INFO`. A
+/// folder of that name is refused, never removed. `Ok(false)`: nothing of that name (8L Task 4:
+/// a file command's staged input in its job's `in/`).
+pub fn remove_name_in(dir: &Path, name: &std::ffi::OsStr) -> Result<bool, CoreError> {
+    let mut parts = Path::new(name).components();
+    if !matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    ) {
+        return Err(refusal(
+            Refused::Outside("outsideRoot"),
+            dir,
+            &dir.join(name),
+        ));
+    }
+    let handle = open::open_root(dir).map_err(|r| refusal(r, dir, dir))?;
+    sys::unlink_in(&handle, name).map_err(|e| refusal(Refused::Io(e), dir, &dir.join(name)))
+}
+
 #[cfg(unix)]
 mod sys {
     use std::ffi::{CString, OsStr};
@@ -235,6 +257,23 @@ mod sys {
     use std::os::unix::ffi::OsStrExt;
 
     use super::{Removed, Want};
+
+    /// `unlinkat` of `name` relative to `dir` (a link is removed, never followed; a folder is
+    /// `EISDIR`/`EPERM`, refused); `false` when nothing has that name.
+    pub(super) fn unlink_in(dir: &File, name: &OsStr) -> io::Result<bool> {
+        let c = CString::new(name.as_bytes())
+            .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+        // SAFETY: valid fd and NUL-terminated name.
+        if unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) } < 0 {
+            let e = io::Error::last_os_error();
+            return if e.raw_os_error() == Some(libc::ENOENT) {
+                Ok(false)
+            } else {
+                Err(e)
+            };
+        }
+        Ok(true)
+    }
 
     /// `fstatat` (no follow) checks the name, then `unlinkat` removes it, both relative to `dir`.
     pub(super) fn remove_in(dir: &File, name: &OsStr, want: &Want) -> io::Result<Removed> {
@@ -320,6 +359,41 @@ mod sys {
 
     use super::{Removed, Want};
     use crate::create::folder_id;
+
+    /// The name opened as itself relative to `dir` with `DELETE` (a reparse point is the link
+    /// itself, never its target), a folder refused, then marked for deletion; `false` when
+    /// nothing has that name.
+    pub(super) fn unlink_in(dir: &File, name: &OsStr) -> io::Result<bool> {
+        let file = match crate::open::open_for_delete(dir, name) {
+            Ok(f) => f,
+            Err(e) if matches!(e.raw_os_error(), Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32) =>
+            {
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        };
+        let attrs = file.metadata()?.file_attributes();
+        if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "a folder is not removed",
+            ));
+        }
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: a live handle opened with DELETE access and a struct of the size given.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfo,
+                (&raw const info).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(true)
+    }
 
     /// 100 ns ticks from 1601 to 1970.
     const EPOCH_TICKS: i128 = 116_444_736_000_000_000;

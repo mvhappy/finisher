@@ -18,9 +18,11 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { makeKindRegistry, type KindSpec } from "../src/jobs/kinds.ts";
+import { JOB_TIMEOUT_EXTRA, jobTimeoutS } from "../src/jobs/materialiser.ts";
 import { FILE_KIND, FILE_TIMEOUT_S, type FileKindDeps, fileKind, fileSubmit } from "../src/jobs/kinds/plugin.file.ts";
 import { type FileSource, measureFileInput, resolveFileSource } from "../src/plugins/files/input.ts";
-import { pinOf } from "../src/plugins/host/calls.ts";
+import { PAGE_BYTES, pinOf } from "../src/plugins/host/calls.ts";
+import { coldPluginKind } from "../src/plugins/host/cold.ts";
 import { registerPluginFamily } from "../src/plugins/host/family.ts";
 import { LOCAL } from "../src/principal.ts";
 import { type ColdRig, closeColdRigs, coldRig, GRANTS, ID, PERSON, probeDir, SYSTEM, VERSION } from "./support/plugin-cold-rig.ts";
@@ -68,11 +70,11 @@ interface FileRig {
   /** Live reads of the branch (`deps.snapshot`), and its rev now. */
   readonly world: { reads: number; rev: number };
   /** Holds `main` of the project at `rev` (as a submit does), answering the run's snapshot. */
-  hold(rev: number, branch?: string): Promise<NonNullable<FileRun["snapshot"]> & { release: () => void }>;
+  hold(rev: number, branch?: string, edit?: (project: Record<string, unknown>) => unknown): Promise<NonNullable<FileRun["snapshot"]> & { release: () => void }>;
   /** A file of the project folder. */
   file(rel: string, text?: string): string;
-  /** `principal`'s source `path`; a device's allowed roots are `allowed` (the project folder by default). */
-  source(principal: Principal, path: string, allowed?: ReadonlyArray<string>): Effect.Effect<FileSource, unknown>;
+  /** `principal`'s source `path`; a device's allowed roots are `allowed` (the project folder by default; `null`: no provider). */
+  source(principal: Principal, path: string, allowed?: ReadonlyArray<string> | null): Effect.Effect<FileSource, unknown>;
   submit(r: FileRun, o?: { source?: FileSource; grants?: ReadonlyArray<Permission>; owner?: JobOwner; rights?: unknown }): Promise<JobView>;
   wait(j: JobView): Promise<JobView>;
 }
@@ -100,8 +102,8 @@ async function fileRig(o: { directions?: FileKindDeps["directions"] } = {}): Pro
     rig,
     dir,
     world,
-    async hold(rev, branch = "main") {
-      const h = rig.host.calls.hold(PROJECT, branch, pinOf({ rev, project }));
+    async hold(rev, branch = "main", edit = (p) => p) {
+      const h = rig.host.calls.hold(PROJECT, branch, pinOf({ rev, project: edit(project as Record<string, unknown>) }));
       return { project: PROJECT, branch, rev, held: h.id, release: h.release };
     },
     file(rel, text = SRT) {
@@ -110,7 +112,7 @@ async function fileRig(o: { directions?: FileKindDeps["directions"] } = {}): Pro
       return p;
     },
     source(principal, path, allowed = [dir]) {
-      const projects = { dirOf: () => dir, allowedRoots: () => Effect.succeed(allowed) } as unknown as ChainProjects;
+      const projects = { dirOf: () => dir, ...(allowed === null ? {} : { allowedRoots: () => Effect.succeed(allowed) }) } as unknown as ChainProjects;
       return resolveFileSource({ principal, projects, projectId: PROJECT, projectDir: dir, path });
     },
     submit(r, s = {}) {
@@ -136,7 +138,7 @@ async function personSource(f: FileRig, rel: string, accepts: ReadonlyArray<stri
 }
 
 /** What the probe saw of `job` (its `observed-<job>.json`), or `undefined` when it never ran. */
-function seen(f: FileRig, job: JobView): { entries: string[]; input: { bytes: number; sha256: string } | null; limits: { timeoutS?: number } | null; calls: Array<{ rev?: number; error?: { code: string; details?: Record<string, unknown> } }> } | undefined {
+function seen(f: FileRig, job: JobView): { pid: number; entries: string[]; input: { bytes: number; sha256: string } | null; limits: { timeoutS?: number } | null; calls: Array<{ rev?: number; error?: { code: string; details?: Record<string, unknown> } }> } | undefined {
   try {
     return f.rig.observed(job) as never;
   } catch {
@@ -150,14 +152,16 @@ describe("plugin.file v1", () => {
     const kind = fileKind({ serverData: f.rig.serverData, host: f.rig.host, tables: f.rig.tables });
     expect(kind.kind).toBe(FILE_KIND);
     expect(kind.rpc).toBeUndefined();
-    // Decision 3: batch of one, never retried, pool `cpu`, the commands' longest timeout (each
+    // Decision 3: one run, never retried, pool `cpu`, the commands' longest timeout (each
     // run waits its own command's, as `plugin.command.run` does), the family's memory.
     expect(kind.maxAttempts).toBe(1);
     expect(kind.resources).toEqual(["cpu"]);
     expect(kind.timeoutS).toBe(FILE_TIMEOUT_S);
     expect(FILE_TIMEOUT_S).toBe(3600);
     expect(kind.memory).toBeUndefined();
-    expect(kind.batch?.items({ command: "srt" } as never)).toHaveLength(1);
+    // Not resumable (review of #937): no batch item can stay outstanding across a stop or a pause.
+    expect(kind.batch).toBeUndefined();
+    expect(kind.resumable).toBeUndefined();
     const r = makeKindRegistry();
     registerPluginFamily(r, { serverData: f.rig.serverData, installed: () => undefined });
     expect(() => r.registerKind({ ...kind, rpc: true, paramsReach: () => [], branchFields: [] } as unknown as KindSpec)).toThrow(/cannot be submitted by RPC/);
@@ -387,6 +391,16 @@ describe("plugin.file v1", () => {
     // No roots wired: a device reaches no path; inside its roots, it opens beneath the innermost.
     expect((await flip(f.source(DEVICE, "subs.srt", []))).code).toBe("PATH_NOT_ALLOWED");
     expect(await run(f.source(DEVICE, "subs.srt"))).toEqual({ root: f.dir, path: join(f.dir, "subs.srt") });
+    // No roots provider: no path either.
+    expect((await flip(f.source(DEVICE, "subs.srt", null))).code).toBe("PATH_NOT_ALLOWED");
+    // Nested roots: the innermost that holds the file is the open's root.
+    f.file("workspace/shared/ours.srt");
+    const nested = await run(f.source(DEVICE, "workspace/shared/ours.srt", [f.dir, join(f.dir, "workspace")]));
+    expect(nested.root).toBe(join(f.dir, "workspace"));
+    // A root given through a link is its real folder.
+    const linkedRoot = join(outside, "linked-root");
+    symlinkSync(f.dir, linkedRoot);
+    expect(await run(f.source(DEVICE, "subs.srt", [linkedRoot]))).toEqual({ root: f.dir, path: join(f.dir, "subs.srt") });
     // The local person is unrestricted.
     expect((await run(f.source(LOCAL, join(outside, "x.srt")))).path).toBe(join(outside, "x.srt"));
   });
@@ -415,9 +429,10 @@ describe("plugin.file v1", () => {
     "released_hold_refused_on_a_later_page",
     async () => {
       const f = await fileRig();
-      const snapshot = await f.hold(3);
+      // Two pages: the later read is of page 1, past what the first read served.
+      const snapshot = await f.hold(3, "main", (p) => ({ ...p, name: "x".repeat(PAGE_BYTES + 10) }));
       const { release, ...held } = snapshot;
-      const calls = [{ method: "project.snapshot", params: { page: 0 } }, { waitFor: "released-937" }, { method: "project.snapshot", params: { page: 0 } }, { method: "project.view", params: {} }];
+      const calls = [{ method: "project.snapshot", params: { page: 0 } }, { waitFor: "released-937" }, { method: "project.snapshot", params: { page: 1 } }, { method: "project.view", params: {} }];
       const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { calls } }, snapshot: held });
       // Its first page read and pinned, the hold goes, then the job reads on.
       const until = Date.now() + LONG;
@@ -445,6 +460,9 @@ describe("plugin.file v1", () => {
       expect(Date.now() - started).toBeLessThan(15_000);
       expect(quick.attempts).toBe(1);
       expect(seen(f, quick)?.limits?.timeoutS).toBe(1);
+      // A stored limit that is not whole seconds is not the job's (the host's watch is integral).
+      expect(jobTimeoutS(3600, { [JOB_TIMEOUT_EXTRA]: 1.2345 })).toBe(3600);
+      expect(jobTimeoutS(3600, { [JOB_TIMEOUT_EXTRA]: 2 })).toBe(2);
       // A command that names none gets the default (Decision 2).
       const plain = await f.wait(await f.submit({ command: "vtt", direction: "export", args: {}, snapshot: await f.hold(3) }));
       expect(seen(f, plain)?.limits?.timeoutS).toBe(600);
@@ -476,4 +494,61 @@ describe("plugin.file v1", () => {
     expect(() => fileSubmit(f.rig.host, { owner: PERSON, plugin, run: r })).toThrow(/names its invoker/);
     expect((fileSubmit(f.rig.host, { owner: SYSTEM, plugin, run: r }).rights as { principal: { kind: string } }).principal.kind).toBe("system");
   });
+
+  // Review of #937 (re-review, finding 2): a stall and a time limit falling due together end the
+  // job at its time limit, not as stalled.
+  test(
+    "stall_and_timeout_tie_ends_as_timeout",
+    async () => {
+      const rig = await coldRig({
+        register: (r, host, serverData) =>
+          r.registerKind(coldPluginKind({ kind: "test.echo", version: 1, timeoutS: 1, stallS: 1, maxAttempts: 1, defaultPriority: "normal", jobsRoot: join(serverData, "jobs"), contextOf: (job, o) => host.contextOf(job, o), onOutput: ({ result }) => Effect.succeed(result) }) as unknown as KindSpec),
+      });
+      // It sends `alive`, never progress, for longer than both.
+      const job = await rig.wait((await rig.submit("test.echo", { value: { op: "cold", sleepMs: 5000 } })).id, LONG);
+      expect(errorOf(job), JSON.stringify(job.error)).toMatchObject({ code: "PLUGIN_TIMEOUT", details: { cause: "JOB_TIMEOUT" } });
+    },
+    LONG,
+  );
+
+  // Review of #937 (re-review, finding 3): a running file job is never run twice: a graceful stop
+  // ends it, and a pause lets it finish instead of pausing it for a second run.
+  test(
+    "graceful_stop_with_the_run_outstanding_ends_it",
+    async () => {
+      const f = await fileRig();
+      const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { sleepMs: 20_000 } }, snapshot: await f.hold(3) });
+      const until = Date.now() + LONG;
+      while (seen(f, job) === undefined && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      expect(seen(f, job)).toBeDefined();
+      await Effect.runPromise(f.rig.engine.close());
+      // Not queued for the next server: it ended.
+      const after = await Effect.runPromise(f.rig.engine.get(job.id));
+      expect(after.state, JSON.stringify(after)).toBe("interrupted");
+      expect(errorOf(after)?.code).toBe("JOB_INTERRUPTED");
+    },
+    LONG,
+  );
+
+  test(
+    "pause_lets_a_running_file_job_finish_once",
+    async () => {
+      const f = await fileRig();
+      // Longer than a pause's grace (`PAUSE_GRACE_MS`, 10 s), after which a resumable run is stopped.
+      const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { sleepMs: 12_000 } }, snapshot: await f.hold(3) });
+      const until = Date.now() + LONG;
+      while (seen(f, job) === undefined && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      const first = seen(f, job)?.pid;
+      await Effect.runPromise(f.rig.engine.pause({ job: job.id }));
+      // Not stopped to be run again: still running, its one process.
+      expect((await Effect.runPromise(f.rig.engine.get(job.id))).state).toBe("running");
+      await Effect.runPromise(f.rig.engine.resume({ job: job.id }));
+      const done = await f.wait(job);
+      // One run, to its end (the probe's empty export is refused), never a second process.
+      expect(errorOf(done)?.code, JSON.stringify(done.error)).toBe("PLUGIN_OUTPUT_INVALID");
+      expect(done.attempts).toBe(1);
+      expect(seen(f, done)?.pid).toBe(first);
+    },
+    LONG,
+  );
 });

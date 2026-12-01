@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fin_plugin_api::protocol::{FileInput, MAX_FILE_INPUT_BYTES};
-use stage::{after_open_for_test, input_name, measure_input, stage_input};
+use stage::{after_copy_for_test, after_open_for_test, input_name, measure_input, stage_input};
 
 const SRT: &str = "1\n00:00:00,000 --> 00:00:01,000\nhello\n";
 
@@ -264,7 +264,7 @@ fn linked_in_dir_refused_and_its_target_untouched() {
     fs::create_dir(&job).unwrap();
     std::os::unix::fs::symlink(&elsewhere, job.join("in")).unwrap();
     let e = stage_input(&f.root, &src, &job.join("in"), &input, &subrip()).unwrap_err();
-    assert_eq!(code(&e), fin_shm::SHM_REFUSED, "{e:?}");
+    assert_eq!(code(&e), "PATH_NOT_ALLOWED", "{e:?}");
     assert_eq!(
         fs::read_to_string(elsewhere.join(&input.name)).unwrap(),
         "theirs"
@@ -289,4 +289,32 @@ fn source_appended_after_open_refused() {
     assert_eq!(code(&e), "JOB_INPUT_INVALID", "{e:?}");
     assert_eq!(detail(&e, "reason"), "changed");
     assert!(entries(&f.input).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn in_dir_swapped_for_a_link_after_the_copy_keeps_the_target() {
+    let f = fx();
+    let src = f.root.join("subs.srt");
+    fs::write(&src, SRT).unwrap();
+    // A run whose hash is not the source's: the copy is removed again after it is written.
+    let input = FileInput {
+        blake3: "0".repeat(64),
+        ..measure_input(&f.root, &src, &subrip()).unwrap()
+    };
+    let elsewhere = f.root.parent().unwrap().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join(&input.name), "theirs").unwrap();
+    // Between the copy and its removal, `in/` becomes a link to another folder holding a file
+    // of the same name.
+    let (dir, target) = (f.input.clone(), elsewhere.clone());
+    after_copy_for_test(&f.input, move || {
+        fs::rename(&dir, dir.with_file_name("in.moved")).unwrap();
+        std::os::unix::fs::symlink(&target, &dir).unwrap();
+    });
+    assert!(stage_input(&f.root, &src, &f.input, &input, &subrip()).is_err());
+    assert_eq!(
+        fs::read_to_string(elsewhere.join(&input.name)).unwrap(),
+        "theirs"
+    );
 }

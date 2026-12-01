@@ -336,5 +336,6 @@ export const JOB_TIMEOUT_EXTRA = "$timeoutS";
 /** The time limit of a job whose kind is `timeoutS` and whose prepared `extra` may shorten it (`JOB_TIMEOUT_EXTRA`), in seconds. */
 export function jobTimeoutS(timeoutS: number, extra: unknown): number {
   const own = extra !== null && typeof extra === "object" ? (extra as Record<string, unknown>)[JOB_TIMEOUT_EXTRA] : undefined;
-  return typeof own === "number" && own > 0 && own < timeoutS ? own : timeoutS;
+  // Whole seconds only: the host's watch is whole milliseconds of a `u32` (#937).
+  return typeof own === "number" && Number.isInteger(own) && own > 0 && own < timeoutS ? own : timeoutS;
 }
