@@ -14,6 +14,7 @@ use fin_media::jobs::Profile;
 use serde_json::json;
 
 use super::block_forever;
+use super::gate::Gate;
 use crate::config::{AdapterBinding, EncoderConfig};
 use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{EncoderBackend, OpenToken, entry};
@@ -42,6 +43,9 @@ pub enum EncodeBehaviour {
     Reorder,
     /// Each `send` takes this many milliseconds, then one packet comes out.
     Slow(u32),
+    /// `send` of frame `n` (0-based) blocks until the backend's [`Gate`] is opened
+    /// ([`FakeEncoderBackend::gated`], required), then completes as `Correct` does.
+    GateAt(u32),
 }
 
 /// An H.264 stream a fake encoder gives instead of its pts packets (6E Task 33's level check,
@@ -149,6 +153,8 @@ pub struct FakeEncoderBackend {
     pub held: Option<Arc<FakeEncoderBackend>>,
     /// The H.264 stream its sessions give ([`Self::scripting`]; `None`: pts packets).
     pub script: Option<Arc<H264Script>>,
+    /// The gate its sessions signal their `send`s on and wait behind ([`Self::gated`]).
+    pub gate: Option<Arc<Gate>>,
     /// Sessions still to hang at their first frame ([`Self::hanging_first`]).
     pub hang_first: AtomicU32,
     /// Opens still to fail as a busy VideoToolbox does ([`Self::failing_open_first`]).
@@ -233,6 +239,7 @@ impl FakeEncoderBackend {
             adapter: None,
             held: None,
             script: None,
+            gate: None,
             hang_first: AtomicU32::new(0),
             fail_open_first: AtomicU32::new(0),
             opens_left: None,
@@ -266,6 +273,12 @@ impl FakeEncoderBackend {
     /// quality, status: -12900}`; the later ones behave.
     pub fn failing_open_first(self, n: u32) -> Self {
         self.fail_open_first.store(n, Ordering::SeqCst);
+        self
+    }
+
+    /// Its sessions report each `send` to `gate`, and `GateAt` waits behind it.
+    pub fn gated(mut self, gate: Arc<Gate>) -> Self {
+        self.gate = Some(gate);
         self
     }
 
@@ -427,6 +440,7 @@ impl EncoderBackend for FakeEncoderBackend {
             release: self.release,
             held: None,
             script: self.script.clone(),
+            gate: self.gate.clone(),
             late,
         }))
     }
@@ -446,6 +460,7 @@ struct FakeEncoder {
     /// `Reorder`'s even frame, waiting for the odd one.
     held: Option<EncodedPacket>,
     script: Option<Arc<H264Script>>,
+    gate: Option<Arc<Gate>>,
     /// Set for the late session ([`FakeEncoderBackend::late_first`]).
     late: Option<Arc<Late>>,
 }
@@ -472,6 +487,12 @@ impl VideoEncoder for FakeEncoder {
         }
         self.sent += 1;
         self.frames.fetch_add(1, Ordering::SeqCst);
+        if let Some(g) = &self.gate {
+            g.enter(n);
+            if self.behaviour == EncodeBehaviour::GateAt(n) {
+                g.wait_open();
+            }
+        }
         let mut data = pts.to_le_bytes().to_vec();
         let mut keyframe = n == 0 || self.all_key;
         if let Some(s) = &self.script {
@@ -501,6 +522,13 @@ impl VideoEncoder for FakeEncoder {
                     self.out.push_back(EncodedPacket { dts: dts_b, ..b });
                 }
             },
+            EncodeBehaviour::GateAt(_) => {
+                assert!(
+                    self.gate.is_some(),
+                    "GateAt needs FakeEncoderBackend::gated"
+                );
+                self.out.push_back(packet);
+            }
             EncodeBehaviour::Slow(ms) => {
                 std::thread::sleep(Duration::from_millis(u64::from(ms)));
                 self.out.push_back(packet);
