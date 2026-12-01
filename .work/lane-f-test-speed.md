@@ -4,7 +4,7 @@ Goal: cut lane time on tests and builds, measured, no test weakened (owner-appro
 Plan: docs/superpowers/plans/2026-11-27-test-speed.md (landed 0f966194f), tasks #851-#858.
 
 Status:
-- Held: #851 nextest (config landed; dotfiles mise 75635c1 fleet-wide),
+- Held: #851 closes with this branch (plan line; land-check on nextest merged d66d5343f),
   #857 option A (owner yes): pilot live on pc-worker-ubuntu (dotfiles e2d8a8a, hostname gate).
 - Lane b: #852 addon. #856 closed, not adopted.
 - Done: #858 measurement script (Claude + Codex), #853 gates parallel (lane b), #854 (landed).

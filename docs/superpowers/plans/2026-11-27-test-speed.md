@@ -73,7 +73,7 @@ Mac (M4, lane a, load ~1.7, `cargo nextest run -p fin-store`, 1566 passed, 4 ski
 on disk 517-570 s (cargo test) -> 307-318 s; on a 4 GiB RAM disk 350-352 s -> 138-140 s.
 
 Installed fleet-wide through the dotfiles mise config (owner yes, 2026-11-28; pinned 0.9.152).
-Remaining: land-check's rust tests on nextest (L4's script).
+land-check runs Rust tests through nextest when it is installed (L4, merged d66d5343f).
 
 ### Task 2: the fin-node addon after a Rust change
 
