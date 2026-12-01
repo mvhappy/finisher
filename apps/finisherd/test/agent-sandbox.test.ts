@@ -631,8 +631,7 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     else if (process.platform === "darwin") {
       // Either outcome on macOS (#228): macOS 27 hides a platform binary's environment from the
       // marker sweep (#527), so the escapee outlives the session; macOS 15 shows it, and the
-      // sweep ends it.
-      await new Promise((res) => setTimeout(res, 200));
+      // sweep ends it. Nothing to wait for: neither is asserted.
     } else {
       await new Promise((res) => setTimeout(res, 200));
       expect(alive(free)).toBe(true);
