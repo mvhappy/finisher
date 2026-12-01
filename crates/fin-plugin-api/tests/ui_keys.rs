@@ -433,7 +433,9 @@ fn keybinding_on_reserved_chord_refused_for_plugins() {
 
     // Reserved chords stay refused for bundled plugins too (the shell binds them in its own key table).
     let mut bundled_ctx = ctx(SourceClass::Bundled);
-    bundled_ctx.features.insert(Feature::Kind(ContributionKind::UiKeybindings).id());
+    bundled_ctx
+        .features
+        .insert(Feature::Kind(ContributionKind::UiKeybindings).id());
     for reserved in ["escape", "mod+escape"] {
         let v = code_with_ui(
             json!({ "keybindings": [{ "chord": reserved, "command": "tidy" }] }),
@@ -496,7 +498,10 @@ fn keybinding_on_reserved_chord_refused_for_plugins() {
     let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].reason(), Some("foreignCommand"));
-    assert_eq!(errs[0].path(), Some("/contributes/ui/keybindings/0/command"));
+    assert_eq!(
+        errs[0].path(),
+        Some("/contributes/ui/keybindings/0/command")
+    );
 }
 
 #[test]
@@ -575,7 +580,13 @@ fn keymap_may_rebind_taken_not_reserved() {
     assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
 
     // Reserved chords are still refused inside a keymap.
-    for reserved in [PANEL_ESCAPE_CHORD, "mod+escape", "mod+q", "mod+shift+p", "alt+f4"] {
+    for reserved in [
+        PANEL_ESCAPE_CHORD,
+        "mod+escape",
+        "mod+q",
+        "mod+shift+p",
+        "alt+f4",
+    ] {
         let v = content_with_ui(
             json!({
                 "keymaps": [{
@@ -756,7 +767,10 @@ fn agent_only_command_refused_in_menus_and_keybindings() {
         let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
         assert_eq!(errs.len(), 1, "keybinding {cmd_ref}: {errs:?}");
         assert_eq!(errs[0].reason(), Some("agentOnlyCommand"));
-        assert_eq!(errs[0].path(), Some("/contributes/ui/keybindings/0/command"));
+        assert_eq!(
+            errs[0].path(),
+            Some("/contributes/ui/keybindings/0/command")
+        );
         assert_eq!(errs[0].details["command"], json!("hidden"));
     }
 
@@ -932,7 +946,10 @@ fn keymap_extends_cycles_refused() {
     );
     let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
     assert_eq!(errs.len(), 2, "{errs:?}");
-    assert!(errs.iter().all(|e| e.reason() == Some("keymapExtendsCycle")));
+    assert!(
+        errs.iter()
+            .all(|e| e.reason() == Some("keymapExtendsCycle"))
+    );
 
     // Indirect 3-cycle within the pack.
     let v = content_with_ui(
@@ -962,7 +979,10 @@ fn keymap_extends_cycles_refused() {
     );
     let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
     assert_eq!(errs.len(), 3, "{errs:?}");
-    assert!(errs.iter().all(|e| e.reason() == Some("keymapExtendsCycle")));
+    assert!(
+        errs.iter()
+            .all(|e| e.reason() == Some("keymapExtendsCycle"))
+    );
 
     // Acyclic chain and foreign same-name ref pass.
     let v = content_with_ui(
@@ -1016,7 +1036,11 @@ fn menu_args_binding_type_matches_schema() {
         );
         let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
         assert_eq!(errs.len(), 1, "{arg_name} <- {path}: {errs:?}");
-        assert_eq!(errs[0].reason(), Some("menuArgType"), "{arg_name} <- {path}");
+        assert_eq!(
+            errs[0].reason(),
+            Some("menuArgType"),
+            "{arg_name} <- {path}"
+        );
         assert_eq!(
             errs[0].path(),
             Some(format!("/contributes/ui/menus/0/args/{arg_name}").as_str())

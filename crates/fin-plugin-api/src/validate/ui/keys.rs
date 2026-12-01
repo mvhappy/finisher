@@ -482,8 +482,7 @@ fn keymap_extends_cycles(m: &Manifest, keymaps: &[Keymap], out: &mut Vec<Invalid
     let mut own: BTreeMap<&str, Option<&str>> = BTreeMap::new();
     for km in keymaps {
         if is_content_name(&km.name) {
-            own.entry(km.name.as_str())
-                .or_insert(km.extends.as_deref());
+            own.entry(km.name.as_str()).or_insert(km.extends.as_deref());
         }
     }
     for (i, km) in keymaps.iter().enumerate() {
