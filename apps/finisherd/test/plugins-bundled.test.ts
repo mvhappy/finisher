@@ -12,6 +12,10 @@ import { as, CONSOLE, codeOf, hooks, plugins, run } from "./support/plugins-fixt
 const f = plugins();
 const REAL = fileURLToPath(new URL("../../../resources/plugins/bundled", import.meta.url));
 const ID = "@finisher/captions-basic";
+/** P0 Task 8: the real tree also ships the formats pack, installed beside captions-basic and untouched by these cases. */
+const FORMATS_OK = { id: "@finisher/formats", version: "1.0.0", ok: true };
+/** The audit rows of `ID` only. */
+const own = <R extends { details: Record<string, unknown> }>(rows: R[]): R[] => rows.filter((r) => r.details.pluginId === ID);
 
 const copyOfReal = () => {
   const root = join(f.tmp, "bundled");
@@ -54,12 +58,12 @@ describe("the shipped resources", () => {
   test("bundled_installs_at_first_start", async () => {
     const s = f.service();
     const status = await run(s.plugins.syncBundled());
-    expect(status.plugins).toEqual([{ id: ID, version: "1.0.0", ok: true }]);
+    expect(status.plugins).toEqual([{ id: ID, version: "1.0.0", ok: true }, FORMATS_OK]);
     expect(s.tables.installedFull(ID)).toMatchObject({ source: "bundled", kind: "content", enabled: true, state: "active", version: "1.0.0", installedBy: "system:bundled", autoUpdate: false });
     expect(s.tables.installedFull(ID)?.treeHash).toBe(JSON.parse(s.native.bundledList())[0].treeHash);
     expect(f.storeDirs(ID).length).toBe(1);
     expect(s.tables.grants(ID)).toEqual([]);
-    expect(s.rows().map((r) => [r.kind, r.principalKind, r.outcome, r.details])).toEqual([["plugin.install", "system", "ok", { pluginId: ID, version: "1.0.0", permissionsAdded: 0, risk: "low", auto: true }]]);
+    expect(own(s.rows()).map((r) => [r.kind, r.principalKind, r.outcome, r.details])).toEqual([["plugin.install", "system", "ok", { pluginId: ID, version: "1.0.0", permissionsAdded: 0, risk: "low", auto: true }]]);
     // No plan is left, and the compiled-in list is what the resources say.
     expect(f.control.db.prepare("SELECT COUNT(*) AS n FROM plugin_plans").get()).toEqual({ n: 0 });
     expect(readdirNames(join(f.serverData, "plugins", "staging"))).toEqual([]);
@@ -67,7 +71,7 @@ describe("the shipped resources", () => {
     const before = f.snapshot();
     await run(s.plugins.syncBundled());
     expect(f.snapshot()).toEqual(before);
-    expect(s.rows().length).toBe(1);
+    expect(s.rows().length).toBe(2);
     expect(f.storeDirs(ID).length).toBe(1);
   });
 
@@ -87,7 +91,7 @@ describe("the shipped resources", () => {
     const s = f.service();
     await run(s.plugins.syncBundled());
     const list = await run(s.h["plugin.list"]());
-    expect(list.bundled).toEqual({ integrity: "hashesOnly", plugins: [{ id: ID, version: "1.0.0", ok: true }] });
+    expect(list.bundled).toEqual({ integrity: "hashesOnly", plugins: [{ id: ID, version: "1.0.0", ok: true }, FORMATS_OK] });
     expect(bundledIntegrity()).toBe("hashesOnly");
     // The status shows ids and versions, never the hashes themselves.
     expect(JSON.stringify(list.bundled)).not.toMatch(/[0-9a-f]{32}/);
@@ -233,9 +237,9 @@ describe("updates with the app", () => {
   test("two_starts_at_once_install_it_once", async () => {
     const s = f.service();
     await Promise.all([run(s.plugins.syncBundled()), run(s.plugins.syncBundled())]);
-    expect(s.tables.installed().map((p) => p.id)).toEqual([ID]);
+    expect(s.tables.installed().map((p) => p.id)).toEqual([ID, FORMATS_OK.id]);
     expect(f.storeDirs(ID).length).toBe(1);
-    expect(s.rows().filter((r) => r.kind === "plugin.install").length).toBe(1);
+    expect(own(s.rows()).filter((r) => r.kind === "plugin.install").length).toBe(1);
   });
 });
 
@@ -252,7 +256,7 @@ describe("tampered resources", () => {
     // The next start: the server starts, the plugin is revoked, and the status says why.
     const again = f.service({ bundledRoot: root });
     const status = await run(again.plugins.syncBundled());
-    expect(status.plugins).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_BUNDLED_MISMATCH" }]);
+    expect(status.plugins).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_BUNDLED_MISMATCH" }, FORMATS_OK]);
     // Revoking changes the state only: `enabled` stays the owner's choice (review M2).
     expect(again.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "revoked" });
     expect((await run(again.h["plugin.list"]())).bundled?.plugins[0]).toMatchObject({ ok: false, code: "PLUGIN_BUNDLED_MISMATCH" });
@@ -288,7 +292,7 @@ describe("tampered resources", () => {
     expect(fixed.tables.installedOne(ID)).toMatchObject({ enabled: true, state: "revoked" });
     expect(fixed.rows().filter((r) => r.kind === "plugin.enable")).toEqual([]);
     // The status says why it stays revoked.
-    expect(status.plugins).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_HOST_API" }]);
+    expect(status.plugins).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_HOST_API" }, FORMATS_OK]);
     expect((await run(fixed.h["plugin.list"]())).bundled?.plugins[0]).toMatchObject({ ok: false, code: "PLUGIN_HOST_API" });
   });
 
@@ -321,7 +325,7 @@ describe("tampered resources", () => {
       if (how === "gone") rmSync(dir, { recursive: true });
       const s = f.service({ bundledRoot: root });
       const status = await run(s.plugins.syncBundled());
-      expect(status.plugins, how).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_BUNDLED_MISMATCH" }]);
+      expect(status.plugins, how).toEqual([{ id: ID, version: "1.0.0", ok: false, code: "PLUGIN_BUNDLED_MISMATCH" }, FORMATS_OK]);
       expect(s.tables.installedOne(ID), how).toBeUndefined();
       expect(f.storeDirs(ID), how).toEqual([]);
       rmSync(join(f.serverData, "plugins"), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

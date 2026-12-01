@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use fin_audio::PcmSource;
 use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_codecs::av1::SvtBackend;
+use fin_codecs::testing::fake::gate::Gate;
 use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend, H264Script};
 use fin_codecs::{DecoderBackend, EncoderBackend, FrameReader};
 use fin_compositor::Nv12Frame;
@@ -1259,6 +1260,7 @@ fn pipeline_memory_bounded() {
 
 #[test]
 fn cancel_within_2s() {
+    let gate = Arc::new(Gate::new());
     let j = job();
     let size = Size::new(64, 64);
     let rg = range(20);
@@ -1266,6 +1268,7 @@ fn cancel_within_2s() {
     let caps = probe(vec![
         FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
             .behaving(EncodeBehaviour::Slow(20))
+            .gated(gate.clone())
             .arc(),
     ]);
     let m = mux(&j.job, &rg, None);
@@ -1279,7 +1282,7 @@ fn cancel_within_2s() {
     let set = std::thread::spawn({
         let flag = flag.clone();
         move || {
-            std::thread::sleep(Duration::from_millis(400));
+            gate.wait_entered(5); // the encoder is at work, 6 of 600 frames in
             flag.store(true, Ordering::SeqCst);
             Instant::now()
         }
@@ -1297,13 +1300,15 @@ fn cancel_within_2s() {
     assert!((src.rendered.len() as u64) < rg.frames);
 }
 
-/// Cancels the export `after` it starts; the error, and how long after the cancel it came.
-fn cancelled_after(
+/// Cancels the export once `wait` returns (a condition on the encoder, not a timer), then
+/// runs `release`; the error, and how long after the cancel it came.
+fn cancelled_when(
     caps: &ProbeResult,
     cfg: &EncoderConfig,
     m: &ExportMux<'_>,
     src: &mut Pattern,
-    after: Duration,
+    wait: impl FnOnce() + Send + 'static,
+    release: impl FnOnce() + Send + 'static,
 ) -> (JobError, Duration) {
     let flag = Arc::new(AtomicBool::new(false));
     let mut ctl = Ctl {
@@ -1311,32 +1316,46 @@ fn cancelled_after(
         ..Ctl::default()
     };
     let set = std::thread::spawn(move || {
-        std::thread::sleep(after);
+        wait();
         flag.store(true, Ordering::SeqCst);
-        Instant::now()
+        let at = Instant::now();
+        release();
+        at
     });
     let e = export(caps, cfg, m, src, &mut ctl, None).unwrap_err();
     let ended = Instant::now();
     (e, ended.saturating_duration_since(set.join().unwrap()))
 }
 
-/// A cancel once every frame is queued, while the encoder still works through them (review
-/// finding 1): the encode thread would finish the file; the export removes it.
+/// A cancel once every frame has been sent, while the encoder is still inside the last one
+/// (review finding 1): the encode thread, let go after the cancel, would finish the file; the
+/// export removes it.
 #[test]
 fn cancel_after_the_last_frame_leaves_no_file() {
     let j = job();
     let size = Size::new(64, 64);
-    let rg = range(1); // 30 frames at 100 ms: the last is queued at about 2.6 s
+    let rg = range(1);
+    let last = (rg.frames - 1) as u32;
+    let gate = Arc::new(Gate::new());
     let cfg = h264(size, RenderPurpose::Export);
     let caps = probe(vec![
         FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
-            .behaving(EncodeBehaviour::Slow(100))
+            .behaving(EncodeBehaviour::GateAt(last))
+            .gated(gate.clone())
             .arc(),
     ]);
     let m = mux(&j.job, &rg, None);
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
-    let (e, took) = cancelled_after(&caps, &cfg, &m, &mut src, Duration::from_millis(2700));
+    let (g1, g2) = (gate.clone(), gate);
+    let (e, took) = cancelled_when(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        move || g1.wait_entered(last),
+        move || g2.open(),
+    );
     assert_eq!(e.code, "JOB_CANCELLED");
     assert_eq!(src.rendered.len() as u64, rg.frames, "every frame was sent");
     assert!(took < Duration::from_secs(2), "cancelled after {took:?}");
@@ -1347,6 +1366,7 @@ fn cancel_after_the_last_frame_leaves_no_file() {
 /// after the export's 30 s `ENCODER_HUNG` deadline; the stuck call's thread is left behind.
 #[test]
 fn cancel_during_a_hung_encoder_call_within_2s() {
+    let gate = Arc::new(Gate::new());
     let j = job();
     let size = Size::new(64, 64);
     let rg = range(1);
@@ -1355,12 +1375,21 @@ fn cancel_during_a_hung_encoder_call_within_2s() {
     let caps = probe(vec![
         FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
             .behaving(EncodeBehaviour::HangAfter(5))
+            .gated(gate.clone())
             .arc(),
     ]);
     let m = mux(&j.job, &rg, None);
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
-    let (e, took) = cancelled_after(&caps, &cfg, &m, &mut src, Duration::from_millis(400));
+    // Cancel once the hung frame's `send` has been entered.
+    let (e, took) = cancelled_when(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        move || gate.wait_entered(5),
+        || {},
+    );
     assert_eq!(e.code, "JOB_CANCELLED");
     assert!(took < Duration::from_secs(2), "cancelled after {took:?}");
     assert!(!m.path.exists(), "no export left in out/");

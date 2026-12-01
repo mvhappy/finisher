@@ -5,11 +5,14 @@
 // the rule measured: that snapshot is the one rendered. It resolves
 // - the timeline: the named one, else the project's first (its main timeline, as looks and
 //   listens take it); a time that is not a rational is `INVALID_TIME`;
-// - the template: a first-party name, or a content pack's `@pub/pack:name` (`content.templateByRef`,
-//   copied into the params with its pack, so the job replays without the pack); with none named,
-//   the timeline's aspect picks (9:16 → `social-9x16-1080p`, else `master-16x9-1080p`) and, when
-//   this machine cannot produce that one (`EXPORT_TEMPLATE_UNSUPPORTED`), `av1-web`; the answer
-//   says which it took and why (`picked`). A named template is never switched (Decision 5);
+// - the template: a content pack's `@pub/pack:name` (`content.templateByRef`, copied into the
+//   params with its pack, so the job replays without the pack), or a bare name through the
+//   bundled-name step (P0 Task 8, `plugins/template-names.ts`: `@finisher/formats`' templates); with none
+//   named, the timeline's aspect picks (9:16 → `social-9x16-1080p`, else `master-16x9-1080p`) and,
+//   when this machine cannot produce that one (`EXPORT_TEMPLATE_UNSUPPORTED`), `av1-web`, each
+//   through the same step (`pickTemplate`: none resolves, `NAME_UNQUALIFIED {reason: noDefault}`);
+//   the answer says which it took and why (`picked`), by its qualified id as the report and the
+//   hooks name it (Decided here 4). A named template is never switched (Decision 5);
 // then runs the preflight at that rev (`media/preflight.ts`, the media cache naming the proxies
 // of the missing originals, by the fingerprints of that snapshot). An agent's or an MCP
 // principal's export is confined (review B1): its destination's real folder must lie inside the
@@ -24,7 +27,7 @@
 // by it; `prepare` refuses one that is not the timeline's). `PostRender` is the kind's (`jobs/kinds/media.render.ts`).
 import { actsForAgent, type FinError, isAgentSession, type JobOwner, type JobView, type Principal, type Session } from "@finisher/contracts";
 import type { FormatTemplate, PreflightReport, RenderParams, RenderPurpose } from "@finisher/core-types";
-import { renderFactsDigest, templateFind } from "@finisher/fin-node";
+import { renderFactsDigest } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { HeadRead } from "../chain/policy.ts";
 import { finError, finErrorRaw } from "../errors.ts";
@@ -35,6 +38,7 @@ import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportPreflight, type ExportPreflightDeps, exportPreflightOf, type PackTemplates, type ResolvedTemplate, resolveTemplateRef } from "./preflight.ts";
 import { extent, rational, show, type TimelineJson as TimelineItems } from "./look.ts";
 import { renderWire } from "./wire-names.ts";
+import { type BareTemplates, noDefault } from "../plugins/template-names.ts";
 import { mixItems, renderReaders } from "./audio-readers.ts";
 import { exportTables, sourceTables, tablesHost, withReaders } from "./table-memory.ts";
 
@@ -43,7 +47,7 @@ export type { PackTemplate } from "./preflight.ts";
 /** How long a waiting call waits for the export (`fin render` does not wait: it follows the job). */
 export const RENDER_WAIT_MS = 30 * 60_000;
 
-/** The templates a bare `fin render` picks from (owner answer 12). */
+/** The templates a bare `fin render` picks from (owner answer 12), by their bare names (fc §4.4 step 5). */
 export const PICK_TALL = "social-9x16-1080p";
 export const PICK_WIDE = "master-16x9-1080p";
 export const PICK_FALLBACK = "av1-web";
@@ -74,6 +78,8 @@ export interface RenderRpcDeps extends Omit<ExportPreflightDeps, "projects"> {
   readonly engine: Pick<JobEngine, "submit" | "wait">;
   /** `@pub/pack:name` templates (`content.templateByRef`); absent: none. */
   readonly packs?: PackTemplates;
+  /** The bundled-name step for bare template names (`plugins/template-names.ts`); absent: a bare name resolves to nothing. */
+  readonly bare?: BareTemplates;
   /** Absent: no hooks (a server without the agent runtime). */
   readonly hooks?: RenderHookPort;
   /** The media cache's proxies, asked about the assets whose original is gone (named in the refusal, never used). */
@@ -111,14 +117,43 @@ function sizeOf(tl: TimelineJson): { width: number; height: number } | undefined
 /** 9:16 to within one pixel (`|w − h·9/16| ≤ 1`), as the frame fit counts equal aspects. */
 export const isTall = (s: { width: number; height: number } | undefined): boolean => s !== undefined && Math.abs(16 * s.width - 9 * s.height) <= 16;
 
-const firstParty = (name: string): FormatTemplate => {
-  const t = templateFind(name);
-  if (t === null) throw new Error(`${name} is a first-party template`);
-  return t;
-};
-
-/** The template as the report and the hooks name it: a pack's `@pub/pack:name`. */
+/** The template as the report and the hooks name it: its pack's `@pub/pack:name` (a bare name only for a template with no pack). */
 export const templateName = (r: ResolvedTemplate): string => (r.pack === undefined ? r.template.name : `${r.pack.id}:${r.template.name}`);
+
+/** What [`pickTemplate`] needs: the timeline's aspect, the resolver and the preflight of a candidate. */
+export interface PickRequest {
+  readonly tall: boolean;
+  readonly timeline: string;
+  readonly resolve: (name: string) => Effect.Effect<ResolvedTemplate, FinError>;
+  readonly preflightOf: (template: FormatTemplate) => Effect.Effect<ExportPreflight, FinError>;
+}
+
+/**
+ * The template a request that named none takes (owner answer 12): the aspect's, else `av1-web`
+ * when this machine cannot produce it, each resolved through the bundled-name step. A default
+ * that does not resolve (the pack disabled) is `NAME_UNQUALIFIED {kind, reason: noDefault}` with
+ * the step's fix: no kernel template stands in (fc §2.5).
+ */
+export function pickTemplate(req: PickRequest): Effect.Effect<{ resolved: ResolvedTemplate; pf: ExportPreflight; picked: TemplatePick }, FinError> {
+  return Effect.gen(function* () {
+    const take = (name: string) => Effect.mapError(req.resolve(name), (e) => noDefault(e, name));
+    const aspect = req.tall ? "9:16" : "other";
+    const named = req.tall ? "9:16" : "not 9:16";
+    let resolved = yield* take(req.tall ? PICK_TALL : PICK_WIDE);
+    const wanted = templateName(resolved);
+    let pf = yield* req.preflightOf(resolved.template);
+    const unsupported = pf.report.refusals.some((r) => r.code === "EXPORT_TEMPLATE_UNSUPPORTED");
+    if (unsupported) {
+      resolved = yield* take(PICK_FALLBACK);
+      pf = yield* req.preflightOf(resolved.template);
+    }
+    const template = templateName(resolved);
+    const picked: TemplatePick = unsupported
+      ? { template, wanted, reason: "unsupported", aspect, why: `no template named: timeline ${req.timeline} is ${named}, so ${wanted}, which this machine cannot produce (it needs the codec plugin), so ${template}` }
+      : { template, wanted, reason: "aspect", aspect, why: `no template named: timeline ${req.timeline} is ${named}, so ${wanted}` };
+    return { resolved, pf, picked };
+  });
+}
 
 /** Every refusal of `report` as one error: the first's code, message and fix, all of them listed. */
 export function refusalError(report: PreflightReport): FinError {
@@ -149,7 +184,7 @@ function resultOf(job: JobView): Effect.Effect<unknown, FinError> {
 
 /**
  * `media.render`. Errors: `PROJECT_NOT_FOUND`, `BRANCH_NOT_FOUND`, `NOT_FOUND` (the timeline, the
- * template), 8A's pack codes, `INVALID_TIME`, `INVALID_RANGE`, `REV_UNAVAILABLE`, any refusal of
+ * template), `NAME_UNQUALIFIED` (a bare template name or the default), 8A's pack codes, `INVALID_TIME`, `INVALID_RANGE`, `REV_UNAVAILABLE`, any refusal of
  * the preflight (with `details.refusals`), `HOOK_BLOCKED`, then the job's own. `read`: the head
  * the chain's policy read for this call (#20), rendered instead of the head read again, up to the
  * end measured there when the call sent no `to`.
@@ -200,24 +235,12 @@ export function render(deps: RenderRpcDeps, caller: RenderCaller, req: RenderReq
     let resolved: ResolvedTemplate;
     let pf: ExportPreflight;
     let picked: TemplatePick | undefined;
+    const resolve = (name: string) => resolveTemplateRef(name, deps.packs, deps.bare);
     if (req.template !== undefined) {
-      resolved = yield* resolveTemplateRef(req.template, deps.packs);
+      resolved = yield* resolve(req.template);
       pf = yield* preflightOf(resolved.template);
     } else {
-      const tall = isTall(sizeOf(tl));
-      const wanted = tall ? PICK_TALL : PICK_WIDE;
-      const aspect = tall ? "9:16" : "other";
-      const named = tall ? "9:16" : "not 9:16";
-      resolved = { template: firstParty(wanted) };
-      pf = yield* preflightOf(resolved.template);
-      const unsupported = pf.report.refusals.some((r) => r.code === "EXPORT_TEMPLATE_UNSUPPORTED");
-      if (unsupported) {
-        resolved = { template: firstParty(PICK_FALLBACK) };
-        pf = yield* preflightOf(resolved.template);
-      }
-      picked = unsupported
-        ? { template: PICK_FALLBACK, wanted, reason: "unsupported", aspect, why: `no template named: timeline ${tl.id} is ${named}, so ${wanted}, which this machine cannot produce (it needs the codec plugin), so ${PICK_FALLBACK}` }
-        : { template: wanted, wanted, reason: "aspect", aspect, why: `no template named: timeline ${tl.id} is ${named}, so ${wanted}` };
+      ({ resolved, pf, picked } = yield* pickTemplate({ tall: isTall(sizeOf(tl)), timeline: tl.id, resolve, preflightOf }));
     }
     const said = picked === undefined ? {} : { picked };
     if (req.dryRun === true) return { preflight: pf.report, ...said };

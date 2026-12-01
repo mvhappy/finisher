@@ -368,15 +368,16 @@ describe("JobHost", () => {
   test("slow_js_backpressures_the_worker", { timeout: 60_000 }, async () => {
     const t = await start();
     const n = 400_000;
-    const free = await ready(t);
-    const t0 = performance.now();
-    t.host.send(free.proc, startMsg(t, "free", "test.progressFlood", { n }));
-    await t.waitFor(isResult(free.proc), 30_000);
-    const freeMs = performance.now() - t0;
-    // Unpaused, the flood runs well inside the 2 s pause: on a quiet machine under 1.5 s; the
-    // counter check below needs only that 2 s would have covered a fifth of it.
-    if (strict) expect(freeMs).toBeLessThan(1500);
-    expect(freeMs).toBeLessThan(10_000);
+    // Backpressure is shown by the worker's own counter below, not by how long anything takes,
+    // so load cannot fail it. Only the strict-timing run (a quiet machine) pins the unpaused speed.
+    if (strict) {
+      const free = await ready(t);
+      const t0 = performance.now();
+      t.host.send(free.proc, startMsg(t, "free", "test.progressFlood", { n }));
+      await t.waitFor(isResult(free.proc), 30_000);
+      // wall-clock: strict timing pins that the unpaused flood runs well inside the 2 s pause
+      expect(performance.now() - t0).toBeLessThan(1500);
+    }
 
     const { proc } = await ready(t);
     const rss0 = process.memoryUsage().rss;

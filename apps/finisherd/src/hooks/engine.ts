@@ -86,7 +86,7 @@
 //   handler that answered; not a slot timeout, a missing program or a refused start), `blocks` (every block reply,
 //   ignored ones included, and failures resolved to a block), `timeouts`, `failures`; `dropped`;
 //   `unreadable` layers.
-import { realpathSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { type FinError, HOOK_CLASSES, HOOK_LIMITS, type HookEvent, type HookLayer, isAgentSession, type Session } from "@finisher/contracts";
 import type { HookRequest, HookSession, PluginHookRequest } from "@finisher/core-types";
@@ -103,6 +103,7 @@ import { failureBlockedError, type HookBlockFailure, lapsedDetail, LAPSES_WHEN_A
 
 export type { FileKey } from "./event-index.ts";
 import { type HookFailure, type HookFailureKind, type HookProcessDeps, type HookRun, HookSlots, isCommandHook, isNotRun, runCommandHook } from "./process.ts";
+import { realPathNative } from "../real-path.ts";
 
 /**
  * Where an event happens and whose it is. No `projectId`: a server-scoped event (a call or a job
@@ -560,7 +561,7 @@ class Engine implements HookEngineImpl {
   #roots(): string[] {
     let real = this.#d.serverData;
     try {
-      real = realpathSync(this.#d.serverData);
+      real = realPathNative(this.#d.serverData);
     } catch {
       // Not there (yet): as given.
     }

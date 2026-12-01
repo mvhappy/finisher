@@ -173,7 +173,7 @@ fn ui_overlays_clip_is_its_own_kind() {
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
-        json!({ "overlays": { "clip": [{ "for": "video" }] } }),
+        json!({ "overlays": { "clip": [{ "id": "pauses", "for": "item:clip", "artifact": "transcript", "marks": "silences", "as": "ticks", "space": "itemTime" }] } }),
     );
     let errs = check(&v).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");

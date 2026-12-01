@@ -49,10 +49,13 @@ async function start(t, opts = {}) {
   return { ...s, root };
 }
 
-/** A raw request, so the Host and Origin headers can be set at will. */
+/** A raw request, so the Host and Origin headers can be set at will. Each on a connection of its
+ * own (`agent: false`): a restart reuses the port, and a keep-alive socket pooled from the first
+ * server whose FIN had not reached this side yet would carry the next request to a dead peer
+ * (ECONNRESET, #985). */
 function call(s, path, { method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port: s.port, path, method, headers: { host: `127.0.0.1:${s.port}`, ...headers } }, (res) => {
+    const req = request({ host: "127.0.0.1", port: s.port, path, method, agent: false, headers: { host: `127.0.0.1:${s.port}`, ...headers } }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
       res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
@@ -191,7 +194,7 @@ test("resave_cannot_uncall_a_labelled_replacement", async (t) => {
 const PUBLIC = "https://labels.example.ts.net";
 const json = (r) => JSON.parse(r.body.toString());
 
-test("token_file_created_once_and_reused", async (t) => {
+test("token_file_created_once_and_reused", { skip: process.platform === "win32" && "POSIX modes and links" }, async (t) => {
   const root = fixtureRoot({});
   const file = join(root, "state/sub/token");
   const token = loadToken(file);

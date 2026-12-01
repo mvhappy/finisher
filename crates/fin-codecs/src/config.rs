@@ -161,8 +161,12 @@ impl EncoderConfig {
     /// abandoned (plan 6B-1 Decision 20): `max(2 s, 4 frame durations × 30)`, and at least
     /// [`EXPORT_HANG_FLOOR`] for an export or a QA render (6E plan Task 4: a 1080p SVT-AV1
     /// export at a target bitrate can take longer than 4 s for a call on a loaded host, and a
-    /// false `ENCODER_HUNG` restarts the whole render).
+    /// false `ENCODER_HUNG` restarts the whole render). A test fixture's encoder has
+    /// [`FIXTURE_HANG_DEADLINE`].
     pub fn hang_deadline(&self) -> Duration {
+        if self.purpose.test_fixture() {
+            return FIXTURE_HANG_DEADLINE;
+        }
         let (num, den) = (self.rate.num().max(1) as f64, self.rate.den().max(1) as f64);
         let frames = Duration::from_secs_f64(120.0 * den / num);
         let floor = match self.purpose {
@@ -175,6 +179,13 @@ impl EncoderConfig {
 
 /// The shortest `ENCODER_HUNG` deadline of an export's or a QA render's encoder.
 pub const EXPORT_HANG_FLOOR: Duration = Duration::from_secs(30);
+
+/// The `ENCODER_HUNG` deadline of a test fixture's encoder (#982): a fixture is a test's input,
+/// not under test, so its watchdog only catches an encoder that is stuck, never a slow call on a
+/// loaded host (with the proxy deadline, one SVT-AV1 call past 4 s failed the test that needed
+/// the clip). Only fixtures and tests encode for `TestFixture`; every product purpose keeps its
+/// own deadline.
+pub const FIXTURE_HANG_DEADLINE: Duration = Duration::from_secs(600);
 
 #[cfg(test)]
 mod tests {
@@ -215,6 +226,11 @@ mod tests {
         for p in [EncodePurpose::Export, EncodePurpose::QaRender] {
             assert_eq!(cfg(r30, p).hang_deadline(), EXPORT_HANG_FLOOR);
         }
+        // A fixture's encoder is not under test (#982).
+        assert_eq!(
+            cfg(r30, EncodePurpose::TestFixture).hang_deadline(),
+            FIXTURE_HANG_DEADLINE
+        );
         // A rate slow enough that 120 frames take longer keeps the frame bound.
         let slow = Rational::new(1, 2).unwrap();
         assert_eq!(

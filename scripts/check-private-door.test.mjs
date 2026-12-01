@@ -283,6 +283,11 @@ test("rust_reserved_publisher_read_refused", () => {
   assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4", "4 P4", "6 P1"]);
 });
 
+test("rust_local_scope_read_refused", () => {
+  const out = rust(["if id.is_local() { go(); }", "let ok = m.id.is_local_pack();", "let l = LOCAL_PUBLISHER;", "pub fn is_local_pack(&self) -> bool { true }", "pub fn is_local(&self) -> bool { true }"].join("\n"));
+  assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4"]);
+});
+
 test("rust_bundled_plugins_read_refused", () => {
   assert.deepEqual(rules(rust("let all = BUNDLED_PLUGINS.iter();\n")), ["1 P6"]);
   // fin-core's diagnostics name tables are exempt (fc §2.4).

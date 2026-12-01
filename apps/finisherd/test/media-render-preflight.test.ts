@@ -414,10 +414,12 @@ describe("the mask list's verdicts (arch D47, #314)", () => {
 });
 
 describe("templates", () => {
-  test("a bare name is first-party; a pack reference goes to the registry", async () => {
-    expect((await Effect.runPromise(resolveTemplate("av1-web"))).name).toBe("av1-web");
-    const nope = await Effect.runPromise(Effect.flip(resolveTemplate("reel")));
-    expect(nope).toMatchObject({ code: "NOT_FOUND", details: { template: "reel" } });
+  test("a bare name goes through the bundled-name step; a pack reference to the registry", async () => {
+    // P0 Task 8: no step, no template (the kernel keeps none of its own).
+    const none = await Effect.runPromise(Effect.flip(resolveTemplate("av1-web")));
+    expect(none).toMatchObject({ code: "NAME_UNQUALIFIED", details: { kind: "formatTemplate", name: "av1-web", candidates: [] } });
+    const packOf = (ref: string) => (ref === "@acme/pack:av1-web" ? Effect.succeed({ id: "@acme/pack", version: "1.0.0", template: av1Web() }) : Effect.die(ref));
+    expect(await Effect.runPromise(resolveTemplate("av1-web", packOf, (n) => Effect.succeed(`@acme/pack:${n}`)))).toEqual(av1Web());
     const noPacks = await Effect.runPromise(Effect.flip(resolveTemplate("@acme/pack:reel")));
     expect(noPacks.code).toBe("NOT_FOUND");
     const reel = { ...av1Web(), name: "reel" };

@@ -158,11 +158,12 @@ pub struct LoudnessTarget {
     pub true_peak: Option<f64>,
 }
 
+// The bundled `@finisher/formats` pack's files (P0 Task 8), compiled in until P0 Task 9 removes them.
 const FIRST_PARTY_JSON: [&str; 4] = [
-    include_str!("templates/social-9x16-1080p.json"),
-    include_str!("templates/master-16x9-1080p.json"),
-    include_str!("templates/master-16x9-2160p.json"),
-    include_str!("templates/av1-web.json"),
+    include_str!("../../../../resources/plugins/bundled/formats/templates/social-9x16-1080p.json"),
+    include_str!("../../../../resources/plugins/bundled/formats/templates/master-16x9-1080p.json"),
+    include_str!("../../../../resources/plugins/bundled/formats/templates/master-16x9-2160p.json"),
+    include_str!("../../../../resources/plugins/bundled/formats/templates/av1-web.json"),
 ];
 /// Decision 4: AV1 + AAC-LC for the Linux AAC export tests; never shipped, never listed.
 #[cfg(feature = "testing")]

@@ -43,6 +43,7 @@ import { openHostSandbox, type SandboxedChild, type SessionSandbox, type Session
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 /** Where `plan`'s roots and `paths` resolve, as an instance's check takes them: in the path worker (`codex/agent-places.ts`, #530). */
 async function placesOf(plan: Parameters<typeof placeAgent>[0], paths: readonly string[]): Promise<AgentPlaces> {
@@ -1255,9 +1256,7 @@ describe("the pinned binary", () => {
       await withBox(launched, async (box) => {
         expect(box.mode).toBe("launcher");
         const child = await run(box.spawn(["/bin/sh", "-c", "unshare -U true 2>/dev/null; echo unshare=$?"], { cwd: box.workspace, stdio: "pipe" }));
-        let out = "";
-        child.stdout.on("data", (b: Buffer) => (out += b.toString()));
-        await child.exited;
+        const out = (await collectOutput(child, child.exited)).stdout;
         expect(out.trim()).toMatch(/^unshare=[1-9]\d*$/);
       });
       for (const mode of ["auto", "manual"] as const) {

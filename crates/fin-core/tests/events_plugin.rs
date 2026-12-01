@@ -558,3 +558,10 @@ fn command_is_keyed_and_args_are_training_content() {
     nameless.as_object_mut().unwrap().remove("command");
     assert!(plugin_payloads("plugin.command", 1, "@acme/fancy", nameless, &ON).is_err());
 }
+
+/// P0 Task 8 (fc §2.5): `@finisher/formats` ships, so the journal names it in the clear.
+#[test]
+fn bundled_names_include_formats() {
+    assert!(BUNDLED_PLUGINS.entries().contains(&"finisher/formats"));
+    assert!(bundled_plugin_name("@finisher/formats").is_some());
+}

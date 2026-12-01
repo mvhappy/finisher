@@ -4,6 +4,8 @@
 // package, `pnpm gates`) compares the values `index.d.ts` declares with the same literal and
 // names every type-only export, so a dropped declaration fails to compile. Adding an export
 // means adding it here.
+import { readFileSync } from "node:fs";
+
 import { expect, test } from "vitest";
 
 import * as finNode from "../index.js";
@@ -55,6 +57,13 @@ const EXPORT_NAMES = [
   "exportVideoHardware",
   "generateIdentityKey",
   "identityKey",
+  "ingestDiscard",
+  "ingestFinish",
+  "ingestOpen",
+  "ingestPlacedName",
+  "ingestResume",
+  "ingestSweepTemps",
+  "ingestWrite",
   "jobKindVersions",
   "keychainAtStart",
   "keychainFakeCallsForTest",
@@ -152,6 +161,17 @@ test("export_names_pin", async () => {
   expect(Object.keys(await import("../index.js")).sort()).toEqual([...EXPORT_NAMES]);
 });
 
+/**
+ * Test hooks ship in no release: the package exports only its root, and the ingest hooks' wrapper
+ * lives under `test/` (`ingest-hooks.ts`), outside `files`.
+ */
+test("test_hooks_not_shipped", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  expect(Object.keys(pkg.exports)).toEqual(["."]);
+  expect(pkg.files.some((f: string) => f.startsWith("test"))).toBe(false);
+  expect(EXPORT_NAMES).not.toContain("ingestPushGateForTest");
+});
+
 // The type pin: checked at compile time. `Extra` and `Missing` name the difference in the error.
 type Declared = keyof typeof finNode;
 type Pinned = (typeof EXPORT_NAMES)[number] | (typeof DECLARED_ONLY)[number];
@@ -210,6 +230,13 @@ export const VALUE_EXPORTS = [
   finNode.exportVideoHardware,
   finNode.generateIdentityKey,
   finNode.identityKey,
+  finNode.ingestDiscard,
+  finNode.ingestFinish,
+  finNode.ingestOpen,
+  finNode.ingestPlacedName,
+  finNode.ingestResume,
+  finNode.ingestSweepTemps,
+  finNode.ingestWrite,
   finNode.jobKindVersions,
   finNode.keychainAtStart,
   finNode.keychainFakeCallsForTest,

@@ -23,6 +23,7 @@ import { procIsOurs, SCOPE_ENV, scanMarked } from "../src/sandbox/marked-sweep.t
 import { processStart } from "../src/sandbox/process-start.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { makeRuntime } from "./support/runtime-doubles.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 const SWEEPS = process.platform === "darwin" || (process.platform === "linux" && procIsOurs());
 const RECORDS = process.platform === "darwin" || process.platform === "linux";
@@ -211,9 +212,7 @@ async function escapee(box: SessionSandbox | string): Promise<{ pid: number; sta
     await new Promise((r) => c.once("close", r));
   } else {
     const child = await Effect.runPromise(box.spawn(argv, { cwd: box.workspace, stdio: "pipe" }));
-    child.stdin.end();
-    child.stdout.on("data", (b) => (out += String(b)));
-    await child.exited;
+    out = (await collectOutput(child, child.exited)).stdout;
   }
   const pid = Number(out.trim());
   expect(Number.isInteger(pid) && pid > 1, out).toBe(true);

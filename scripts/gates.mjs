@@ -64,6 +64,8 @@ export const steps = [
   // Test servers keep their secrets in files, never the OS keychain (6F Task 25).
   // Serial: it reads vitest configs (gate-runner.test.mjs keeps any script naming vitest out of the parallel ones).
   ["node", ["scripts/check-test-secrets.mjs"]],
+  // No new wall-clock waits in tests: a per-file ratchet (owner 2026-11-30, no flaky tests).
+  ro("scripts/check-test-waits.mjs"),
   ro("scripts/check-agent-spawn.mjs"),
   // The pinned Codex keeps only Apache-2.0 files (never bwrap) and its committed schema is the pin's (7E Task 2).
   ro("scripts/check-codex-pin.mjs"),

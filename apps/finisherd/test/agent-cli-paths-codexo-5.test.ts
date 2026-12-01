@@ -5,13 +5,11 @@
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, realpathSync, unlinkSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { performance } from "node:perf_hooks";
 import { beforeEach, afterEach, expect, test } from "vitest";
 import { linkOrSkip } from "./support/link-or-skip.ts";
 import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeRule, ruleFor } from "../src/agent/cli-home-rule.ts";
 import { cliHomeVerdict, hostEnv, type PathEnv } from "../src/agent/cli-paths.ts";
-import { GUARD_DEADLINE_MS } from "../src/agent/path-worker.ts";
 import { inventory, SCAN_BUDGET } from "../src/agent/cli-inventory.ts";
 let root: string, home: string, cfg: string, ws: string, creds: string;
 const dummy = "DUMMY-CODEXO-5";
@@ -31,20 +29,34 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
  * fails it or the test timeout; a check that never returns is the CI job's timeout.
  */
 const CALL_CONSTANT = 150;
-/** The host's env with each file system call counted by kind. */
+/** The directory entries a check reads beyond the links' folder's 2,000: room for the home's own few. */
+const VISIT_CONSTANT = 100;
+/** The host's env with each file system call counted by kind, and every directory entry read (`visited`). */
 function countedEnv() {
   const native = hostEnv();
   const calls = { realpath: 0, lstat: 0, readlink: 0, fileId: 0, readdir: 0 };
+  const read = { visited: 0 };
   const env: PathEnv = {
     ...native,
     realpath: (p) => (calls.realpath++, native.realpath(p)),
     lstat: (p) => (calls.lstat++, native.lstat(p)),
     readlink: (p) => (calls.readlink++, native.readlink(p)),
     fileId: (p) => (calls.fileId++, native.fileId(p)),
-    readdir: (p) => (calls.readdir++, native.readdir(p)),
+    readdir: (p) => {
+      calls.readdir++;
+      const es = native.readdir(p);
+      return es === null ? null : (function* () { for (const e of es) { read.visited++; yield e; } })();
+    },
   };
-  return { env, calls };
+  return { env, calls, read };
 }
+/**
+ * A scan budget for the walks that must overflow (#1010): the product's `SCAN_BUDGET` (50,000) is
+ * an entry count, so a walk past this one reads the same real entries the same way, and the test
+ * makes a few hundred files, not fifty thousand a loaded host takes a minute to write and walk.
+ */
+const BUDGET = 200;
+const budgeted = (): PathEnv => ({ ...hostEnv(), scanBudget: BUDGET });
 async function rule(mode: boolean) {
   const h = (await resolveCliHome("claudeCode", process.platform, { [process.platform === "win32" ? "USERPROFILE" : "HOME"]: home, CLAUDE_CONFIG_DIR: cfg }))!;
   return ruleFor(cliHomeRule(h, ws, process.platform), mode);
@@ -115,12 +127,13 @@ for (const mode of [false, true]) {
   });
   test(`B1 a large prefix-only folder does not starve the credential folder; its own overflow fails the check closed (${mode})`, async () => {
     // The config directory is prefix-filtered, but unrelated entries consume the shared walk budget.
-    // Everything below is real filesystem metadata; no fake PathEnv or ordering assumption.
-    for (let i = 0; i < SCAN_BUDGET + 30; i++) writeFileSync(join(cfg, `p${i}`), "");
+    // Everything below is real filesystem metadata; no fake listing or ordering assumption (the
+    // host's env with a smaller entry budget, #1010).
+    for (let i = 0; i < BUDGET + 30; i++) writeFileSync(join(cfg, `p${i}`), "");
     const backing = put(join(cfg, "skills", "backing.json"));
     const source = join(creds, "default.json"); link(backing, source);
     const r = await rule(mode);
-    const ordered = hostEnv();
+    const ordered = budgeted();
     const inv = inventory(r, ordered);
     // The credential folder has its own budget: its profile link was seen and its target kept.
     expect(inv.targets.has(backing)).toBe(true);
@@ -132,11 +145,11 @@ for (const mode of [false, true]) {
     const alias = join(cfg, "skills", "hard-alias"); linkSync(backing, alias);
     expect(cliHomeVerdict(r, ws, "Read", { file_path: alias }, ordered)).not.toBe(false);
     expect(readFileSync(source, "utf8")).toBe(dummy);
-  }, 60_000);
+  });
   test(`B1 an oversized credential folder fails the check closed, whatever the enumeration order (${mode})`, async () => {
     mkdirSync(creds, { recursive: true });
-    for (let i = 0; i < SCAN_BUDGET + 30; i++) writeFileSync(join(creds, `p${i}.json`), "");
-    const env = hostEnv();
+    for (let i = 0; i < BUDGET + 30; i++) writeFileSync(join(creds, `p${i}.json`), "");
+    const env = budgeted();
     const late = [...env.readdir(creds)!].at(-1)!.name;
     const source = join(creds, late);
     const backing = put(join(cfg, "skills", "late-profile.json"));
@@ -148,33 +161,27 @@ for (const mode of [false, true]) {
       return p === creds && es !== null ? [...es].sort((a,b) => Number(a.name === late) - Number(b.name === late)) : es;
     } };
     const r = await rule(mode);
-    const start = performance.now();
     expect(cliHomeVerdict(r, ws, "Read", { file_path: backing }, ordered)).toBe("incomplete");
-    console.log(JSON.stringify({ mode, wideReadMs: performance.now() - start }));
     expect(inventory(r, ordered).incomplete.length).toBeGreaterThan(0);
     expect(readFileSync(source, "utf8")).toBe(dummy);
-  }, 60_000);
+  });
   test(`many planted links: inventory bound and workspace non-following search (${mode})`, async () => {
     const backing = put(join(cfg, "skills", "backing.json"));
     const tree = join(ws, "links"); mkdirSync(tree);
     for (let i = 0; i < 2000; i++) link(ws, join(tree, `link${i}`), true);
     link(tree, creds, true);
     const r = await rule(mode);
-    // Spec §8.6.7 R10: CI holds the cost by the check's file system calls, whatever the host's speed:
-    // each listed link costs a `realpath`, a `stat` and a `readlink` (Windows PC run at af4889d3), so
-    // at most 3 per link plus a small constant (measured on Linux, macOS and Windows); and its time by
-    // the path worker's run bound (below).
-    const { env, calls } = countedEnv();
-    const start = performance.now();
+    // Spec §8.6.7 R10: CI holds the cost by the check's work, whatever the host's speed (#1010: a
+    // milliseconds bound failed on a loaded host): each listed link costs a `realpath`, a `stat` and
+    // a `readlink` (Windows PC run at af4889d3), so at most 3 per link plus a small constant (measured
+    // on Linux, macOS and Windows), and each directory entry is read once. Its time is the path
+    // worker's run bound, which fails the check closed past it (`path-worker.ts`).
+    const { env, calls, read } = countedEnv();
     expect(cliHomeVerdict(r, ws, "Read", { file_path: backing }, env)).toBe(false);
-    const elapsed = performance.now() - start;
     const total = Object.values(calls).reduce((a, b) => a + b, 0);
-    console.log(JSON.stringify({ mode, links: 2000, readMs: elapsed, calls, total }));
+    console.log(JSON.stringify({ mode, links: 2000, calls, total, visited: read.visited }));
     expect(total).toBeLessThanOrEqual(3 * 2000 + CALL_CONSTANT);
-    // The 1 s deadline holds on Linux; on macOS and Windows only with FIN_STRICT_TIMING=1 (measured on
-    // one Mac, 136-433 ms at load 20, and on the Windows PC, 452-554 ms when quiet; never on a hosted runner),
-    // the repository's pattern for timing bounds.
-    if (process.platform === "linux" || process.env.FIN_STRICT_TIMING === "1") expect(elapsed).toBeLessThan(GUARD_DEADLINE_MS);
+    expect(read.visited).toBeLessThanOrEqual(2000 + VISIT_CONSTANT);
     // No alias identities: recursive workspace symlinks aren't followed by scanForAlias.
     // The tree is the credential folder by identity (the home links it), so a search of it is one of
     // that folder in both modes (identity first, owner 2026-11-16); confined it used to be allowed.

@@ -35,6 +35,25 @@ mod spawn;
 /// 137, as a shell reports a `SIGKILL`ed process. Windows has no signals.
 pub const KILLED_EXIT_CODE: u32 = 137;
 
+/// Whether the pipe holds bytes nobody has read yet (`PeekNamedPipe`); `false` if that is
+/// unknown (a broken pipe: its writers are gone and the reader reaches EOF).
+pub(crate) fn pipe_has_unread(pipe: &PipeReader) -> bool {
+    let mut avail: u32 = 0;
+    // SAFETY: `pipe` is an open handle for the call's duration; no buffer is passed, and
+    // `avail` outlives the call.
+    let ok = unsafe {
+        windows_sys::Win32::System::Pipes::PeekNamedPipe(
+            pipe.as_raw_handle() as HANDLE,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut avail,
+            std::ptr::null_mut(),
+        )
+    };
+    ok != 0 && avail > 0
+}
+
 /// The OS's part of a process: the handle its waiter waits on.
 pub(crate) struct OsProc {
     pub process: OwnedHandle,

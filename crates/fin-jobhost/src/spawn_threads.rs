@@ -43,6 +43,13 @@ pub(crate) fn start(
         os: os_proc,
         ..
     } = spawned;
+    // The waiter's view of each pipe's unread bytes (the exit drain).
+    if let Ok(probe) = stdout.try_clone() {
+        p.out.set_probe(probe);
+    }
+    if let Ok(probe) = stderr.try_clone() {
+        p.err.set_probe(probe);
+    }
     let (os_proc, stdout, stderr, stdin) = (slot(os_proc), slot(stdout), slot(stderr), slot(stdin));
     let waiter = thread(inner, "jobhost-wait", {
         let (p, w, os_proc) = (p.clone(), w.clone(), os_proc.clone());

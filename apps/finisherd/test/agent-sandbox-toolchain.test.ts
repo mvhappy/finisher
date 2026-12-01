@@ -15,6 +15,7 @@ import { openSessionSandbox, type SessionSandbox } from "../src/agent/sandbox.ts
 import { assertSpawnEnv, optionalSessionKeys, sessionKeys } from "../src/agent/sandbox-env.ts";
 import { withUserToolchains } from "../src/agent/sandbox-toolchain.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
 const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
@@ -71,13 +72,8 @@ async function open(home: string, login: string, secrets: readonly string[] = []
 /** `sh -c script` in the session, its exit code and output. */
 async function sh(box: SessionSandbox, script: string): Promise<{ code: number | null; out: string; err: string }> {
   const c = await Effect.runPromise(box.spawn(["/bin/sh", "-c", script], { cwd: box.workspace, stdio: "pipe" }));
-  c.stdin.end();
-  let out = "";
-  let err = "";
-  c.stdout.on("data", (b) => (out += String(b)));
-  c.stderr.on("data", (b) => (err += String(b)));
-  const exit = await c.exited;
-  return { code: exit.code, out, err };
+  const { exit, stdout, stderr } = await collectOutput(c, c.exited);
+  return { code: exit.code, out: stdout, err: stderr };
 }
 
 /** An executable `#!/bin/sh` script at `path`. */

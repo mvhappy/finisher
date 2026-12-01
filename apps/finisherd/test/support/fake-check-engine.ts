@@ -9,6 +9,7 @@ import type { JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../../src/errors.ts";
 import type { CheckEngine } from "../../src/media/look-check-wait.ts";
+import { deadline } from "./hang-guard.ts";
 
 type Params = { readonly fingerprint: string; readonly blake3: string; readonly faces?: unknown };
 export interface FakeJob {
@@ -105,7 +106,7 @@ export const templatePass = (p: Params) => ({ blake3: p.blake3, frames: 1, milli
 
 /** Polls `cond` until it holds (or fails the test after `ms`). */
 export async function until(cond: () => boolean, ms = 10_000): Promise<void> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   while (!cond()) {
     if (Date.now() > end) throw new Error("timed out waiting");
     await new Promise((r) => setTimeout(r, 10));

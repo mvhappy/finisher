@@ -18,6 +18,7 @@ import { assertSpawnEnv, CLAUDE_CODE_ENV, harnessExtra, NEVER_IN_SESSION, sessio
 import { ensureHostDirs, hostProjectDir, removeHostDirs, sweepHostSandboxes } from "../src/agent/session-dirs.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 const WIN = process.platform === "win32";
 const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
@@ -86,13 +87,9 @@ async function run(box: SessionSandbox, argv: readonly string[], env?: Record<st
   return collect(child);
 }
 
+/** A child's output, each stream read to its end (#1021), and its exit code. */
 async function collect(child: SandboxedChild) {
-  child.stdin.end();
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (b) => (stdout += String(b)));
-  child.stderr.on("data", (b) => (stderr += String(b)));
-  const exit = await child.exited;
+  const { exit, stdout, stderr } = await collectOutput(child, child.exited);
   return { code: exit.code, stdout, stderr };
 }
 

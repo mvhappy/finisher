@@ -19,6 +19,7 @@ import type { AgentCore } from "../../src/agent/core.ts";
 import { serve, StderrLogger } from "../../src/main.ts";
 import { setSandboxStatusSource } from "../../src/sandbox/status.ts";
 import { addAsset, commit, connectProved, ok, type ServerInfo, tx } from "./ndjson-client.ts";
+import { deadline } from "./hang-guard.ts";
 
 const [serverData, projectDir, point, slow] = process.argv.slice(2) as [string, string, string, string | undefined];
 const slowCallMs = Number(slow ?? 0);
@@ -79,7 +80,7 @@ const reached = (): boolean => {
   if (point === "tx") return core!.store.txsOfSession(s.id).length > 0 && has("toolCall");
   return existsSync(join(projectDir, "workspace", s.id, point)) && has("toolCall");
 };
-const end = Date.now() + 30_000;
+const end = deadline(30_000);
 while (!reached()) {
   if (Date.now() > end) throw new Error(`claude-crash-child: ${point} not reached`);
   await new Promise((r) => setTimeout(r, 20));
