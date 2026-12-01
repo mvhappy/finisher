@@ -104,6 +104,18 @@ const ROOT: &[(&str, Ty)] = &[
     // UNOBSERVED(7E Task 0 Step 3): role tables under `agents` (`AgentRoleToml`) are taken as
     // they are; 0.167.0 types them.
     ("agents", Struct("AgentsToml", &[("enabled", Bool)], true)),
+    // `WindowsToml` (0.167.0): the Windows sandbox level (#861). Seen in the binary's strings.
+    (
+        "windows",
+        Struct(
+            "WindowsToml",
+            &[
+                ("sandbox", Enum(&["elevated", "unelevated", "mxc"])),
+                ("allow_mxc", Bool),
+            ],
+            false,
+        ),
+    ),
     ("mcp_servers", Servers),
     ("features", Features),
 ];

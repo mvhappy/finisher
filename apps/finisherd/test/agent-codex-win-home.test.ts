@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { describe, expect, test } from "vitest";
 import { mergeFeatureRows } from "../src/agent/codex/features-os.ts";
-import { codexLaunch, codexPinFacts, disabledFeatures, FEATURE_POLICY, FEATURE_POLICY_WIN32, featurePolicy, pinnedFeatures } from "../src/agent/codex/launch.ts";
+import { codexLaunch, codexPinFacts, disabledFeatures, FEATURE_POLICY, FEATURE_POLICY_WIN32, featurePolicy, PROBE_WINDOWS_SANDBOX, pinnedFeatures } from "../src/agent/codex/launch.ts";
 import { probeLaunch, probeSpawnEnv, windowsHomeSpellings } from "../src/agent/codex/probe.ts";
 import { checkInitialize, checkThread } from "../src/agent/codex/probe-check.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, probeCodexHome, sessionEnv } from "../src/agent/sandbox-env.ts";
@@ -177,18 +177,50 @@ describe("the Windows section of the pinned features (#861)", () => {
   });
 });
 
-describe("Codex's Windows sandbox (#861, ruling pending)", () => {
+describe("Codex's Windows sandbox (#861, judge ruling (a) on #832)", () => {
   const launchOf = (os: NodeJS.Platform, mode: "auto" | "manual") => {
     const env = hostEnvOf(os);
     return probeLaunch({ env, workspace: os === "win32" ? `C:\\fin\\project\\workspace\\${HOST}` : `/fin/project/workspace/${HOST}` }, os, mode, os === "win32" ? "codex.exe" : "codex");
   };
+  /** A real session's launch (not the probe's). */
+  const sessionLaunchOf = (os: NodeJS.Platform, mode: "auto" | "manual") => {
+    const dirs = sessionDirs(os === "win32" ? "C:\\fin\\agents" : "/fin/agents", SID, os);
+    const env = sessionEnv({ session: { id: SID, harness: "codex" }, server: os === "win32" ? "\\\\.\\pipe\\fin" : "/run/fin.sock", projectDir: os === "win32" ? "C:\\p" : "/p", dirs, parent: parent(os), platform: os });
+    const spec = { sessionId: SID, projectId: "P", model: "m", role: "editor" as const, mode: "draft" as const, system: "s", cwd: os === "win32" ? `C:\\p\\workspace\\${SID}` : `/p/workspace/${SID}`, env, providerRef: null, tools: ["fin"] };
+    const probe = { version: codexPinFacts().version, mode, finServer: os === "win32" ? "pipe" : "socket", sandbox: "direct", codexSandbox: "ok", models: [] } as never;
+    return codexLaunch({ id: SID, harness: "codex" } as Session, spec, probe, os, { binary: os === "win32" ? "codex.exe" : "codex", mode });
+  };
+  const overrides = (argv: readonly string[]) => argv.filter((a, i) => argv[i - 1] === "-c" && /^windows\./.test(a));
   /** `thread/start`'s answer to `l` with the sandbox Codex ran it in. */
-  const answer = (l: ReturnType<typeof launchOf>, sandbox: unknown) =>
+  const answer = (l: { startParams: { approvalPolicy?: unknown; approvalsReviewer?: unknown; cwd?: unknown } }, sandbox: unknown) =>
     ({ approvalPolicy: l.startParams.approvalPolicy, approvalsReviewer: l.startParams.approvalsReviewer, cwd: l.startParams.cwd, modelProvider: "openai", sandbox }) as never;
   const readOnly = { type: "readOnly", networkAccess: false };
 
-  test("a_windows_thread_answered_read_only_for_workspace_write_is_its_own_refusal", () => {
+  test("only_the_probe_on_windows_asks_for_the_unelevated_sandbox", () => {
+    expect(PROBE_WINDOWS_SANDBOX).toBe('windows.sandbox="unelevated"');
+    for (const mode of ["auto", "manual"] as const) {
+      expect(overrides(launchOf("win32", mode).argv), mode).toEqual([PROBE_WINDOWS_SANDBOX]);
+      for (const os of ["linux", "darwin"] as const) expect(overrides(launchOf(os, mode).argv), `${os} ${mode}`).toEqual([]);
+      // Real sessions, on every OS: the user's own configuration, no sandbox level, no `CODEX_HOME`.
+      for (const os of ["linux", "darwin", "win32"] as const) {
+        const l = sessionLaunchOf(os, mode);
+        expect(l.argv.join(" "), `${os} ${mode}`).not.toContain("windows");
+        expect(overrides(l.argv)).toEqual([]);
+        expect(Object.keys(l.env)).toEqual(["NO_COLOR"]);
+        expect(l.cliHome).toBe(true);
+      }
+    }
+  });
+
+  test("the_probe_on_windows_never_accepts_a_read_only_thread", () => {
     const l = launchOf("win32", "auto");
+    expect(l.startParams.sandbox).toBe("workspace-write");
+    expect(checkThread(answer(l, readOnly), l)).toMatchObject({ code: "PROVIDER_VERSION", details: { harness: "codex", missing: "windowsSandboxSetup", item: "sandbox" } });
+    expect(checkThread(answer(l, { type: "workspaceWrite", networkAccess: false, writableRoots: [l.startParams.cwd] }), l)).toBeNull();
+  });
+
+  test("a_real_windows_thread_answered_read_only_for_workspace_write_is_its_own_refusal", () => {
+    const l = sessionLaunchOf("win32", "auto");
     expect(l.startParams.sandbox).toBe("workspace-write");
     const e = checkThread(answer(l, readOnly), l);
     expect(e).toMatchObject({ code: "PROVIDER_VERSION", details: { harness: "codex", missing: "windowsSandbox", item: "sandbox" } });
@@ -196,16 +228,15 @@ describe("Codex's Windows sandbox (#861, ruling pending)", () => {
     expect(e?.fix).toMatch(/setup-default-sandbox/);
   });
 
-  test("elsewhere_and_for_other_answers_nothing_changes", () => {
+  test("the_refusals_need_a_windows_workspace_write_request_and_the_network_as_asked", () => {
     const linux = launchOf("linux", "auto");
     expect(checkThread(answer(linux, readOnly), linux)).toMatchObject({ details: { missing: "sandbox", item: "sandbox" } });
-    const win = launchOf("win32", "auto");
-    // Another wrong answer on Windows is the generic mismatch; the right one passes.
-    expect(checkThread(answer(win, { type: "dangerFullAccess" }), win)).toMatchObject({ details: { missing: "sandbox" } });
-    expect(checkThread(answer(win, { type: "workspaceWrite", networkAccess: false, writableRoots: [win.startParams.cwd] }), win)).toBeNull();
+    for (const l of [launchOf("win32", "auto"), sessionLaunchOf("win32", "auto")]) {
+      // The network on in the answer is not the request's: the generic mismatch.
+      expect(checkThread(answer(l, { type: "readOnly", networkAccess: true }), l)).toMatchObject({ details: { missing: "sandbox" } });
+      expect(checkThread(answer(l, { type: "dangerFullAccess" }), l)).toMatchObject({ details: { missing: "sandbox" } });
+    }
     // Manual mode asks for read-only, which is what Codex answers.
-    const manual = launchOf("win32", "manual");
-    expect(checkThread(answer(manual, readOnly), manual)).toBeNull();
+    for (const l of [launchOf("win32", "manual"), sessionLaunchOf("win32", "manual")]) expect(checkThread(answer(l, readOnly), l)).toBeNull();
   });
 });
-

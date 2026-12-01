@@ -394,6 +394,16 @@ export function threadPolicy(mode: CodexMode, probe: Pick<CodexProbe, "codexSand
   return mode === "auto" ? { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer } : { sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer };
 }
 
+/**
+ * The probe's Windows sandbox level (#861, judge ruling (a) on #832; measured on Codex 0.167.0
+ * with a limited logon, so tied to the pinned version): Codex's Windows build answers a
+ * `workspace-write` thread as `readOnly` until its Windows sandbox is set up, and the setup lives
+ * in the Codex home, which the probe's throwaway one never has. `unelevated` needs no admin
+ * rights and, as a `-c`, writes nothing. **The probe's argument builder only, on Windows only:**
+ * a real session runs on the user's own configuration and sets none (`windowsSandboxRefusal`).
+ */
+export const PROBE_WINDOWS_SANDBOX = 'windows.sandbox="unelevated"';
+
 /** Codex's keys that keep `/tmp` and `$TMPDIR` out of `workspace-write`'s writable roots. */
 export const EXCLUDE_SLASH_TMP = "sandbox_workspace_write.exclude_slash_tmp=true";
 export const EXCLUDE_TMPDIR = "sandbox_workspace_write.exclude_tmpdir_env_var=true";
@@ -500,6 +510,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     SUBAGENTS_OFF,
     ...enabled.map((f) => `features.${f}=true`),
     ...(o.host === true ? [] : tmpExclusions(thread.sandbox, spec.env, os)),
+    ...(o.host === true && os === "win32" ? [PROBE_WINDOWS_SANDBOX] : []),
   ];
   const binary = o.binary ?? devCodexBinary();
   if (binary === undefined) throw finError("INTERNAL", "a Codex launch plan needs the detected binary", { harness: "codex" });
