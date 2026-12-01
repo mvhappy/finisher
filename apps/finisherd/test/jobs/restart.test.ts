@@ -106,9 +106,7 @@ describe("restart", () => {
     expect((await second.wait(p.id)).state).toBe("succeeded");
   });
 
-  // #1045: skipped on the land runner only (LAND_ENTRIES is set by land-runner alone), where it times out even
-  // run alone; it still runs in lane gates and CI. Remove by 2026-12-04 00:45 CET (judge ruling on #832), or re-rule.
-  test.skipIf(Boolean(process.env.LAND_ENTRIES))("restart_reruns_on_succeeded", async () => {
+  test("restart_reruns_on_succeeded", async () => {
     const data = serverData();
     const calls: Array<{ rerun: boolean; dir: boolean; marker: boolean }> = [];
     let first: TestEngine | undefined;
