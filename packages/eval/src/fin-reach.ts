@@ -59,7 +59,16 @@ const pathOf = (env: Env): string | undefined => Object.entries(env).find(([k]) 
  * `fin`'s directory already leads its `PATH`), the parent of the login shell finisherd asks.
  */
 export async function finReach(fin: string, serverEnv: Env): Promise<string | undefined> {
-  const login = await read(serverEnv);
+  // finisherd's reader unrefs its shell, pipe and timer (a daemon's loop stays alive anyway); the
+  // eval CLI has nothing else alive while it waits, so a held timer keeps Node from exiting
+  // before the answer, with `unsettled top-level await` (exit 13) and no plan printed.
+  const alive = setInterval(() => {}, 1 << 30);
+  let login: string | undefined;
+  try {
+    login = await read(serverEnv);
+  } finally {
+    clearInterval(alive);
+  }
   const found = which(mergePath(login, pathOf(serverEnv)));
   if (found !== undefined && realOr(found) === realOr(fin)) return undefined;
   const what = found === undefined ? "finds no fin" : `finds ${found} first`;

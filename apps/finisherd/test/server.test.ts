@@ -169,10 +169,15 @@ describe("finisherd", () => {
     const revs: number[] = [];
     let resolveAll!: () => void;
     const all = new Promise<void>((r) => (resolveAll = r));
+    // The live commit after the burst is awaited as it arrives, not polled for (#1024).
+    let resolveAfter!: () => void;
+    const after = new Promise<void>((r) => (resolveAfter = r));
     const generation = await generationOf(reader, projectId);
     const sub = reader.stream("ops.subscribe", { projectId, branch: "main", fromRev: 3, generation }, (v) => {
-      revs.push((v as { rev: number }).rev);
+      const rev = (v as { rev: number }).rev;
+      revs.push(rev);
       if (revs.length >= 50) resolveAll();
+      if (rev === 54) resolveAfter();
     });
     for (const exit of await Promise.all(commits)) ok(exit);
     await all;
@@ -182,7 +187,8 @@ describe("finisherd", () => {
 
     // A commit after the burst still arrives live.
     ok(await commit(writer, projectId, tx("tx-after", 53, [addAsset("$z")])));
-    await expect.poll(() => revs.at(-1)).toBe(54);
+    await after;
+    expect(revs.at(-1)).toBe(54);
     reader.interrupt(sub.id);
     await sub.done;
   });
