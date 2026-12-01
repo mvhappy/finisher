@@ -5,8 +5,8 @@
 // never compile and its tests would never run, unseen. For each such crate:
 // - every `tests/*.rs` and `tests/<dir>/main.rs` is a `[[test]]` path or the file of a `#[path]`
 //   mod line of one, and not both (it would run twice);
-// - every `#[path]` mod line names a file that exists, at most once, that does not run its own
-//   binary again (`current_exe`: its test filters would name tests without their module prefix);
+// - every `#[path]` mod line names a file that exists, at most once, that needs no process of its
+//   own (`alone`: it runs its binary again, installs a global allocator, or sets env or cwd);
 // - a binary that holds `#[path]` mod lines holds only those, plain `mod <name>;` lines (a support
 //   module the files reach as `crate::<name>`), attributes, comments and blank lines.
 // Findings: `TEST_BINARIES crates/<name>: ...`.
@@ -72,6 +72,21 @@ export function modLines(text) {
   return { files, other };
 }
 
+/**
+ * Why a test file needs a process of its own (`cargo test` runs a binary's tests as threads of one
+ * process): it runs its own binary again (`current_exe`; in a shared binary its test names gain a
+ * module prefix, so a filter such as `--exact <name>` matches nothing), installs a global
+ * allocator (it would count every test's allocations), or changes the process's environment or
+ * working directory under the other tests.
+ */
+export function alone(text) {
+  const out = [];
+  if (/\bcurrent_exe\s*\(/.test(text)) out.push("runs its own binary again (current_exe): a filter such as --exact <name> would match nothing in a shared binary");
+  if (/#\[global_allocator\]/.test(text)) out.push("installs a #[global_allocator]: it would count every test of a shared binary");
+  if (/\b(set_var|remove_var|set_current_dir)\s*\(/.test(text)) out.push("changes the process's environment or working directory under the other tests of a shared binary");
+  return out;
+}
+
 /** The findings for the tree at `root`. */
 export function findings(root) {
   const out = [];
@@ -99,8 +114,7 @@ export function findings(root) {
         const rel = `tests/${f}`;
         if (f.includes("/") || !f.endsWith(".rs")) at(`${path}: #[path = "${f}"] must name a .rs file beside it`);
         else if (!existsSync(join(dir, f))) at(`${path}: #[path = "${f}"] names no file`);
-        else if (/\bcurrent_exe\s*\(/.test(readFileSync(join(dir, f), "utf8")))
-          at(`${path}: tests/${f} runs its own binary again (current_exe): in a shared binary its test names gain a module prefix, so a filter such as --exact <name> matches nothing; give it a [[test]] of its own`);
+        else for (const why of alone(readFileSync(join(dir, f), "utf8"))) at(`${path}: tests/${f} ${why}; give it a [[test]] of its own`);
         if (seen.has(f)) at(`${path}: ${f} is listed twice`);
         else add(rel);
         seen.add(f);
