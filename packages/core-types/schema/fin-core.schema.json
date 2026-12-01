@@ -28613,6 +28613,10 @@
         "helper": {
           "$ref": "#/$defs/TestHelperBehaviour",
           "default": "ok"
+        },
+        "releaseFile": {
+          "description": "After `delayMs`, waits (checking cancel) until this file exists in the job's `tmp/`.",
+          "type": "string"
         }
       },
       "type": "object"
@@ -28788,8 +28792,12 @@
     },
     "TestQosParams": {
       "additionalProperties": false,
-      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.",
+      "description": "`test.qos`: reports its QoS class at the start (`before`), sends one progress, then\nwaits (checking cancel) until a `promote` raised it to utility or `waitMs` passed, then\nuntil `releaseFile` (if given) exists in the job's `tmp/`.",
       "properties": {
+        "releaseFile": {
+          "description": "A gate the test controls: the job cannot end before the test creates this file.",
+          "type": "string"
+        },
         "waitMs": {
           "format": "uint64",
           "minimum": 0,

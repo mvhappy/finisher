@@ -12,7 +12,7 @@ use fin_jobs::{FileMode, JobError, Progress, ProgressUnit, Retry, StartJob, Work
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{params, sleep_or_cancel, spawn_grandchild};
+use super::{params, released, sleep_or_cancel, spawn_grandchild, wait_released};
 
 fn out<T: Serialize>(v: T) -> Result<Value, JobError> {
     serde_json::to_value(v).map_err(|e| JobError::new("INTERNAL", e.to_string()))
@@ -96,6 +96,7 @@ pub(crate) fn run(job: &StartJob, ctx: &mut JobCtx<'_>, served: u64) -> Result<V
         "test.helper" => {
             let p: HelperParams = params(job)?;
             sleep_or_cancel(&ctx.cancel_token(), p.delay_ms.unwrap_or(0))?;
+            wait_released(ctx, p.release_file.as_deref())?;
             out(HelperResult {
                 helpers: ctx.helpers().iter().map(|h| h.id.clone()).collect(),
             })
@@ -197,9 +198,16 @@ fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     let before = current();
     ctx.progress(Progress::new(0.0, ProgressUnit::Items));
     let until = Instant::now() + Duration::from_millis(p.wait_ms);
-    while current() != QosClass::Utility && Instant::now() < until {
+    let gate = p.release_file.as_deref();
+    // A released gate also ends the wait: a run spawned at utility gets no `promote` (#1027).
+    while current() != QosClass::Utility && Instant::now() < until && !released(ctx, gate) {
         sleep_or_cancel(&ctx.cancel_token(), 10)?;
     }
+    if current() == QosClass::Utility {
+        // Raised: a test that releases the gate only once the promote landed waits for this.
+        ctx.progress(Progress::new(1.0, ProgressUnit::Items));
+    }
+    wait_released(ctx, gate)?;
     let hang = fin_codecs::scaled_hang_deadline(Duration::from_secs(2));
     out(QosResult {
         before: before.name().into(),

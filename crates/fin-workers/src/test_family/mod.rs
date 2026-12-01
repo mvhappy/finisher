@@ -154,6 +154,26 @@ pub(crate) fn sleep_or_cancel(
     Ok(())
 }
 
+/// Whether the file `name` exists in the job's `tmp/`: a gate the test creates when the job may
+/// end (#1027). `None` is never released.
+pub(crate) fn released(ctx: &fin_jobs::worker::JobCtx<'_>, name: Option<&str>) -> bool {
+    name.is_some_and(|n| ctx.dirs().tmp.join(n).exists())
+}
+
+/// Waits (checking cancel) until the gate `name` is [`released`]. `None` returns at once.
+pub(crate) fn wait_released(
+    ctx: &fin_jobs::worker::JobCtx<'_>,
+    name: Option<&str>,
+) -> Result<(), JobError> {
+    if name.is_none() {
+        return Ok(());
+    }
+    while !released(ctx, name) {
+        sleep_or_cancel(&ctx.cancel_token(), 10)?;
+    }
+    Ok(())
+}
+
 /// Dies as `how` asks: a signal on Unix, an exception or `__fastfail` on Windows, `exit(3)`.
 pub(crate) fn die(how: CrashHow) -> ! {
     match how {

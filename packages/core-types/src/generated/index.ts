@@ -15818,6 +15818,10 @@ export interface TestHelperParams {
    * The test helper's behaviour (`fin-workers --helper test:<behaviour>`).
    */
   helper?: "ok" | "exitEarly" | "hang" | "spawn" | "call";
+  /**
+   * After `delayMs`, waits (checking cancel) until this file exists in the job's `tmp/`.
+   */
+  releaseFile?: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -15912,12 +15916,17 @@ export interface TestProgressFloodParams {
 }
 /**
  * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
- * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+ * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed, then
+ * until `releaseFile` (if given) exists in the job's `tmp/`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestQosParams".
  */
 export interface TestQosParams {
+  /**
+   * A gate the test controls: the job cannot end before the test creates this file.
+   */
+  releaseFile?: string;
   waitMs: number;
 }
 /**

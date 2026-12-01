@@ -1,7 +1,10 @@
 // A request that joins a running background job promotes it to utility QoS (spec 5 §6.2, Gitea
 // #84): its worker gets `promote`, raises itself and from then its deadlines (the host's hung
 // limit, the encoder's) are the utility ones. `test.qos` reports its class and the encoder
-// deadline a 2 s base gets.
+// deadline a 2 s base gets. A job the test must act on while it runs is held by `releaseFile`
+// until `release` (#1027): a promote ends `test.qos` at once, and no run time is a window.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { closeTestEngines, hostOf, run, type TestEngine, testEngine, until } from "../support/jobs.ts";
 
@@ -30,18 +33,36 @@ function spawnQos(t: TestEngine, first: (job: string | undefined) => void = () =
   return seen;
 }
 
+const GATE = "release";
+
+/**
+ * A running `test.qos` job held until `release`: it ends once promoted or after `wait` (the
+ * bound on a promote that never comes, not a window the test acts in), and released.
+ */
 async function started(t: TestEngine, wait: number): Promise<string> {
-  const v = await t.submit("test.qos", { waitMs: wait });
+  const v = await t.submit("test.qos", { waitMs: wait, releaseFile: GATE });
   await until(() => t.events.some((e) => e.type === "progress" && e.job.id === v.id));
   return v.id;
+}
+
+/** Lets a held job end (the gate is in its `tmp/`, which attempts keep); it also ends a run's wait for a promote. */
+function release(t: TestEngine, id: string): void {
+  writeFileSync(join(t.serverData, "jobs", id, "tmp", GATE), "");
+}
+
+/** Once the job's worker has raised itself to utility (its progress of 1): a release no longer outruns the promote. */
+async function raised(t: TestEngine, id: string): Promise<void> {
+  await until(() => t.events.some((e) => e.type === "progress" && e.job.id === id && e.job.progress?.done === 1));
 }
 
 describe("promotion on join", () => {
   test("a_normal_request_joining_a_running_background_job_promotes_it", async () => {
     const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
     const id = await started(t, 15_000);
-    const joined = await t.submit("test.qos", { waitMs: 15_000 }, { priority: "normal" });
+    const joined = await t.submit("test.qos", { waitMs: 15_000, releaseFile: GATE }, { priority: "normal" });
     expect(joined.id).toBe(id);
+    await raised(t, id);
+    release(t, id);
     const v = await t.wait(id);
     expect(v.state).toBe("succeeded");
     expect(v.result).toEqual({ before: LOWERED, class: "utility", encoderHangMs: 2000 });
@@ -49,8 +70,9 @@ describe("promotion on join", () => {
 
   test("a_background_resubmit_does_not_promote", async () => {
     const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
-    const id = await started(t, 1500);
-    expect((await t.submit("test.qos", { waitMs: 1500 })).id).toBe(id);
+    const id = await started(t, 0);
+    expect((await t.submit("test.qos", { waitMs: 0, releaseFile: GATE })).id).toBe(id);
+    release(t, id);
     const v = await t.wait(id);
     expect(v.result).toEqual({ before: LOWERED, class: LOWERED, encoderHangMs: 2000 * SCALE });
   });
@@ -60,16 +82,18 @@ describe("promotion on join", () => {
     const id = await started(t, 15_000);
     t.engine.promote(id);
     t.engine.promote(id); // idempotent
+    await raised(t, id);
+    release(t, id);
     const v = await t.wait(id);
     expect(v.result).toEqual({ before: LOWERED, class: "utility", encoderHangMs: 2000 });
   });
 
   test("a_normal_job_is_never_promoted", async () => {
     const t = await testEngine();
-    const v = await t.submit("test.qos", { waitMs: 1000 });
-    await until(() => t.events.some((e) => e.type === "progress" && e.job.id === v.id));
-    t.engine.promote(v.id);
-    const done = await t.wait(v.id);
+    const id = await started(t, 0);
+    t.engine.promote(id);
+    release(t, id);
+    const done = await t.wait(id);
     expect(done.result).toEqual({ before: "default", class: "default", encoderHangMs: 2000 });
   });
 
@@ -82,11 +106,12 @@ describe("promotion on join", () => {
       if (msg.t === "promote") promoted.push(proc);
       return send(proc, msg);
     };
-    const v = await t.submit("test.helper", { delayMs: 3000 });
+    const v = await t.submit("test.helper", { releaseFile: GATE });
     await until(() => t.engine.workers().processes.filter((p) => p.job === v.id && p.pid !== undefined).length === 2);
     t.engine.promote(v.id);
     // The worker's goes out at once, or at its first event when it had none yet.
     await until(() => new Set(promoted).size === 2);
+    release(t, v.id);
     expect((await t.wait(v.id)).state).toBe("succeeded");
   });
 
@@ -120,6 +145,7 @@ describe("promotion on join", () => {
     t.engine.promote(id);
     await run(t.engine.pause({ job: id }));
     expect((await run(t.engine.get(id))).state).toBe("paused");
+    release(t, id);
     await run(t.engine.resume({ job: id }));
     const v = await t.wait(id);
     expect(v.result).toEqual(UTILITY_SPAWN);

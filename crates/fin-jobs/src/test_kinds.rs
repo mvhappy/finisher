@@ -121,10 +121,16 @@ params! {
         #[schemars(with = "u32")]
         pub fail_until: Option<u32>,
     }
-    /// `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
-    /// waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+    /// `test.qos`: reports its QoS class at the start (`before`), sends a progress of 0, then
+    /// waits (checking cancel) until a `promote` raised it to utility (then sends a progress of
+    /// 1), `waitMs` passed or `releaseFile` exists in the job's `tmp/`, then until that file
+    /// (if given) exists.
     QosParams as "TestQosParams" {
         pub wait_ms: u64,
+        /// A gate the test controls: the job cannot end before the test creates this file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        pub release_file: Option<String>,
     }
     /// `test.hang`: stops `alive`, stops reading stdin (EOF unseen, the pipe fills) and blocks.
     HangParams as "TestHangParams" {}
@@ -195,6 +201,10 @@ params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "u64")]
         pub delay_ms: Option<u64>,
+        /// After `delayMs`, waits (checking cancel) until this file exists in the job's `tmp/`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "String")]
+        pub release_file: Option<String>,
     }
     /// `test.badHello` (family `testbad`): its `hello` claims another envelope.
     BadHelloParams as "TestBadHelloParams" {}
