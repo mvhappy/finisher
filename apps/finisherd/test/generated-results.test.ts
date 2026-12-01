@@ -70,7 +70,14 @@ test("status, takeover, verify, rebuild, compact and the status event keep every
   const e = await Engine.create(join(tmp, "sd"), join(tmp, "Project"), "Demo", "30");
   engines.push(e);
   const events: string[] = [];
-  e.onEvent((json) => events.push(json));
+  // The status event comes asynchronously, whenever the engine gets to it: wait for it, not for
+  // a time budget (the test's own timeout catches a hang, #1024).
+  let statusSeen!: () => void;
+  const firstStatus = new Promise<void>((r) => (statusSeen = r));
+  e.onEvent((json) => {
+    events.push(json);
+    if ((JSON.parse(json) as { type?: unknown }).type === "status") statusSeen();
+  });
   await e.commit(tx("t-asset", "main", 0, [addAsset]));
 
   const status = roundTrips("project.status", await e.status()) as { busy: unknown; fonts?: unknown; warnings: unknown[] };
@@ -84,7 +91,7 @@ test("status, takeover, verify, rebuild, compact and the status event keep every
 
   // A status `project.events` item as the engine emits it (finisherd passes it on; its
   // `status` is `projectStatus` on the wire, #571).
-  await expect.poll(() => events.some((j) => JSON.parse(j).type === "status")).toBe(true);
+  await firstStatus;
   for (const j of events.filter((j) => JSON.parse(j).type === "status")) {
     expect(roundTripsToWire("project.events", j)).toHaveProperty("projectStatus");
   }

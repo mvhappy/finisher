@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "id": "@finisher/formats",
+  "version": "1.0.0",
+  "kind": "content",
+  "hostApi": "^1.6",
+  "requires": ["kind:formatTemplates", "field:formatTemplates[].video.encoder"],
+  "license": "MIT",
+  "publisher": { "name": "Finisher" },
+  "messages": "messages",
+  "locales": ["en"],
+  "contributes": {
+    "formatTemplates": [
+      "templates/social-9x16-1080p.json",
+      "templates/master-16x9-1080p.json",
+      "templates/master-16x9-2160p.json",
+      "templates/av1-web.json"
+    ]
+  }
+}
