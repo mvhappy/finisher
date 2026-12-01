@@ -378,7 +378,10 @@ fn an_imports_tx_floor_goes_only_to_a_host_that_reads_it() {
 
     // A floor the handler names is kept for a host that reads it and dropped for one that
     // does not (the floor of this build's schema is none yet, so the default above cannot tell).
-    assert_eq!(tx_of("import-floor", reads_floor).min_schema_version, Some(1));
+    assert_eq!(
+        tx_of("import-floor", reads_floor).min_schema_version,
+        Some(1)
+    );
     assert_eq!(tx_of("import-floor", json!([])).min_schema_version, None);
 }
 
