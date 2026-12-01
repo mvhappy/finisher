@@ -3647,12 +3647,17 @@ export interface IngestPaused {
   projectId: string;
 }
 /**
- * `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.
+ * `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`. Its
+ * literal stands in fin-probe, which the media worker links, so it declares the keys a job's
+ * relays add (`job`, `asset`, `fix`; fin-errors' `job_codes` test).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "IngestPlaceRefused".
  */
 export interface IngestPlaceRefused {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   reason: IngestPlaceReason;
 }
 /**
@@ -10541,6 +10546,9 @@ export const ingestPausedMatches: Same<typeof IngestPausedSchema.Type, IngestPau
 export const IngestPlaceReasonSchema = Schema.Literals(["symlink", "notAFolder", "outsideRoot", "rootMoved", "name"]);
 export const ingestPlaceReasonMatches: Same<typeof IngestPlaceReasonSchema.Type, IngestPlaceReason> = true;
 export const IngestPlaceRefusedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: IngestPlaceReasonSchema,
 });
 export const ingestPlaceRefusedMatches: Same<typeof IngestPlaceRefusedSchema.Type, IngestPlaceRefused> = true;
