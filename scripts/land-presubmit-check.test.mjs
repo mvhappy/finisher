@@ -26,6 +26,9 @@ if [ -n "\${FAKE_FAIL:-}" ]; then
   printf '{"steps":["rust tests"],"rustCrates":["fin-a"],"vitestFiles":["apps/x/a.test.ts"],"other":false}' > "$LAND_FAILURES_OUT"
   echo "land-check: FAILED"; exit 1
 fi
+rm -f "$LAND_FAILURES_OUT"
+if [ "\${LAND_CHECK_PLAN:-0}" = 1 ]; then echo "plan only"; exit 0; fi
+: > "$LAND_FAILURES_OUT"
 echo "land-check: passed"
 `;
 
@@ -76,7 +79,7 @@ function run(s, env = {}, { heavy = true, os = LINUX } = {}) {
   });
 }
 const BRANCH = "l4/some branch";
-const DIR = (root) => `${root}/presubmit-warm`;
+const DIR = (root) => `${root}/presubmit-warm-v2`;
 const heavyCalls = (s) => (existsSync(s.heavyLog) ? readFileSync(s.heavyLog, "utf8") : "");
 const result = (s) => (existsSync(s.result) ? readFileSync(s.result, "utf8") : "");
 
@@ -164,6 +167,14 @@ test("the tree's files are touched once the lock is held, the linked node_module
 });
 
 // land's kept tree (LAND_PRESUBMIT_TREE=persistent): no touch when it built the warm dir last and completely.
+// Holds a warm dir's lock in one process (perl's flock, as on a Mac without flock(1)) until killed.
+function holdLock(file) {
+  const ready = `${file}.held`;
+  const p = spawn("perl", ["-MFcntl=:flock", "-e", 'open(my $f, ">>", $ARGV[0]) or die; flock($f, LOCK_EX) or die; open(my $r, ">", $ARGV[1]) or die; close $r; sleep 60', file, ready], { stdio: "ignore" });
+  for (let i = 0; i < 100 && !existsSync(ready); i++) spawnSync("sleep", ["0.05"]);
+  return p;
+}
+const free = (file) => { for (let i = 0; i < 100 && spawnSync("perl", ["-MFcntl=:flock", "-e", 'open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1', file]).status !== 0; i++) spawnSync("sleep", ["0.05"]); };
 const STAMP = (s) => join(DIR(`${s.home}/.cache/fin-targets`), ".land-presubmit-tree");
 const old = (s) => { const past = new Date(Date.now() - 86400e3); utimesSync(join(s.root, "package.json"), past, past); return Date.now() - 5e3; };
 const touched = (s, t0) => statSync(join(s.root, "package.json")).mtimeMs > t0;
@@ -198,33 +209,56 @@ test("the kept tree skips the touch only after its own complete build of the sam
   assert.ok(touched(s, t0));
 });
 
+test("a plan-only land-check (LAND_CHECK_PLAN=1) passes but does not stamp the dir", { skip: SKIP }, () => {
+  const s = setup();
+  const kept = { LAND_PRESUBMIT_TREE: "persistent" };
+  assert.equal(run(s, kept).status, 0);
+  assert.ok(existsSync(STAMP(s)));
+  assert.equal(run(s, { ...kept, LAND_CHECK_PLAN: "1" }).status, 0);
+  assert.equal(existsSync(STAMP(s)), false, "cleared at the start, not stamped by a plan");
+});
+
+test("the older script's warm dir goes once idle for 6 hours, and counts toward the cap until then", { skip: SKIP }, () => {
+  const s = setup();
+  const root = fixtureRoot({});
+  mkdirSync(join(root, "presubmit-warm"));
+  writeFileSync(join(root, "presubmit-warm", "x"), "");
+  assert.equal(run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, LAND_PRESUBMIT_TARGET_MAX_GB: "040" }).status, 0);
+  assert.ok(existsSync(join(root, "presubmit-warm")), "recently used: kept");
+  // 040 is read as 40 (base 10), and the old dir's few KiB count: 40 GiB less 4 KiB, in whole GB.
+  assert.match(readFileSync(s.log, "utf8"), / max=39 /);
+  const idle = new Date(Date.now() - 7 * 3600e3);
+  utimesSync(join(root, "presubmit-warm"), idle, idle);
+  assert.equal(run(s, { LAND_PRESUBMIT_TARGET_ROOT: root }).status, 0);
+  assert.equal(existsSync(join(root, "presubmit-warm")), false);
+  assert.ok(existsSync(DIR(root)));
+});
+
 test("each check holds its warm dir: a second one at once takes the next, or waits for the first", { skip: SKIP }, () => {
   const s = setup();
   const root = fixtureRoot({});
-  const hold = spawn("flock", [join(root, "presubmit-warm.lock"), "sleep", "30"], { stdio: "ignore" });
+  const lockFile = join(root, "presubmit-warm-v2.lock");
+  const hold = holdLock(lockFile);
   try {
-    for (let i = 0; i < 50 && !existsSync(join(root, "presubmit-warm.lock")); i++) spawnSync("sleep", ["0.1"]);
-    spawnSync("sleep", ["0.3"]);
     // LAND_PRESUBMIT_WARM_DIRS can lower heavy's slots, never raise them.
-    const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, HEAVY_SLOTS: "2", LAND_PRESUBMIT_WARM_DIRS: "5" });
+    const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, HEAVY_SLOTS: "02", LAND_PRESUBMIT_WARM_DIRS: "05" });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm-2 `));
+    assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm-v2-2 `));
     assert.match(readFileSync(s.log, "utf8"), / fd6=closed/, "land-check runs without the warm dir's lock");
   } finally { hold.kill(); }
-  for (let i = 0; i < 50 && spawnSync("flock", ["-n", join(root, "presubmit-warm.lock"), "true"]).status !== 0; i++) spawnSync("sleep", ["0.1"]);
+  free(lockFile);
   const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm `), "one dir (the default): the first, once free");
-  assert.equal(existsSync(join(root, "presubmit-warm-3")), false, "no dir beyond the ones used");
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm-v2 `), "one dir (the default): the first, once free");
+  assert.equal(existsSync(join(root, "presubmit-warm-v2-3")), false, "no dir beyond the ones used");
   assert.equal(run(s, { LAND_PRESUBMIT_WARM_DIRS: "0" }).status, 2);
 });
 
 test("every warm dir in use: the check waits for the first", { skip: SKIP }, () => {
   const s = setup();
   const root = fixtureRoot({});
-  const hold = spawn("flock", [join(root, "presubmit-warm.lock"), "sleep", "2"], { stdio: "ignore" });
-  for (let i = 0; i < 50 && !existsSync(join(root, "presubmit-warm.lock")); i++) spawnSync("sleep", ["0.1"]);
-  spawnSync("sleep", ["0.3"]);
+  const hold = holdLock(join(root, "presubmit-warm-v2.lock"));
+  spawn("bash", ["-c", `sleep 1.5; kill ${hold.pid}`], { stdio: "ignore", detached: true }).unref();
   const t0 = Date.now();
   // Two slots, but LAND_PRESUBMIT_WARM_DIRS=1: the one dir, waited for.
   const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, HEAVY_SLOTS: "2", LAND_PRESUBMIT_WARM_DIRS: "1" });
@@ -232,8 +266,8 @@ test("every warm dir in use: the check waits for the first", { skip: SKIP }, () 
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /every warm dir is in use: waiting for/);
   assert.ok(Date.now() - t0 > 1000, "it waited");
-  assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm `));
-  assert.equal(existsSync(join(root, "presubmit-warm-2")), false, "an extra dir is made only when used");
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm-v2 `));
+  assert.equal(existsSync(join(root, "presubmit-warm-v2-2")), false, "an extra dir is made only when used");
 });
 
 test("a plan that fails counts as code, as in land-runner", { skip: SKIP }, () => {

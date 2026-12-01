@@ -11,7 +11,7 @@
 # Inputs, from land: LAND_BASE (the target), LAND_HEAD (the merged commit), LAND_BRANCH,
 # LAND_SOURCE_TREE (the submitting checkout), LAND_SUBMITTER, and the host's presubmit.env
 # (CARGO_BUILD_JOBS, the nice level, any land-check.sh setting, LAND_PRESUBMIT_TARGET_ROOT).
-# Builds: in one warm target dir per host, $LAND_PRESUBMIT_TARGET_ROOT/presubmit-warm (root
+# Builds: in a warm target dir per host, $LAND_PRESUBMIT_TARGET_ROOT/presubmit-warm-v2 (root
 # ~/.cache/fin-targets), reused by every presubmit, red or green, so a check builds only what the
 # fresh temp tree makes cargo see as changed (its workspace crates; the dependencies stay built),
 # as land-runner's one target dir does. It is capped by land-check.sh's own rule at
@@ -28,11 +28,14 @@
 # Cargo judges freshness by mtime, and land makes the next temp tree before its check gets the lock,
 # so the check before may build after this tree's checkout: with the lock held, the tree's files are
 # touched, newer than anything in the warm dir. heavy may run two checks at once (two slots), so a warm
-# dir is also held for the whole check by a flock of its own: the first free of presubmit-warm,
-# presubmit-warm-2 .. -N, where N is heavy's HEAVY_SLOTS (heavy.env, default 1), or
+# dir is also held for the whole check by a flock of its own: the first free of presubmit-warm-v2,
+# presubmit-warm-v2-2 .. -N (new names: an older merged tree runs the older script, which builds in
+# presubmit-warm without this lock or the stamp; that dir is left to age out, removed once idle
+# 6 h), where N is heavy's HEAVY_SLOTS (heavy.env, default 1), or
 # LAND_PRESUBMIT_WARM_DIRS when that is lower; all busy: a wait for the first. Each extra dir is made
-# on first use and costs a full warm target (tens of GB); the cap (LAND_PRESUBMIT_TARGET_MAX_GB) is
-# for all of them together: this check's dir gets what the others leave. Otherwise one check could build a crate between
+# on first use and costs a full warm target (tens of GB); the cap (LAND_PRESUBMIT_TARGET_MAX_GB) is a
+# soft one for all of them together, estimated before the build: this check's dir gets what the
+# others hold less. Otherwise one check could build a crate between
 # another's touch and its build, and the other would take it as fresh: cargo's fingerprints name a
 # path crate's files relative to its package root, and its unit hash has no tree path.
 # No touch in land's kept tree (LAND_PRESUBMIT_TREE=persistent, dotfiles' LAND_PRESUBMIT_PERSISTENT):
@@ -70,6 +73,7 @@ if [ "$(uname -s)" != Linux ]; then
 fi
 max_gb=${LAND_PRESUBMIT_TARGET_MAX_GB:-40}
 [[ $max_gb =~ ^[0-9]+$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_TARGET_MAX_GB=$max_gb: use a whole number of GB" >&2; exit 2; }
+max_gb=$((10#$max_gb))
 # The warm target dir is the host's one: only under the heavy lock (see above). Always through heavy,
 # which checks an inherited HEAVY_HELD; LAND_PRESUBMIT_LOCKED marks the re-run.
 if [ "${LAND_PRESUBMIT_LOCKED:-}" != "$$" ]; then
@@ -110,11 +114,13 @@ done < <(git ls-files -- package.json '*/package.json')
 root=$(land_target_root)
 # The warm dir's lock is on fd 6 (heavy's slot lock is on 9, land's kept tree's on 8), and land-check's
 # processes run without it, so a server one leaks cannot hold the dir.
-dirs=${HEAVY_SLOTS:-1}
-[[ $dirs =~ ^[1-9][0-9]*$ ]] || dirs=1
+# heavy exports HEAVY_SLOTS from heavy.env (it accepts any digits, 02 too); 1 when unset or not a count.
+dirs=1
+if [[ ${HEAVY_SLOTS:-} =~ ^[0-9]+$ ]] && [ $((10#$HEAVY_SLOTS)) -ge 1 ]; then dirs=$((10#$HEAVY_SLOTS)); fi
 if [ -n "${LAND_PRESUBMIT_WARM_DIRS:-}" ]; then
-  [[ $LAND_PRESUBMIT_WARM_DIRS =~ ^[1-9][0-9]*$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_WARM_DIRS=$LAND_PRESUBMIT_WARM_DIRS: use a whole number, at least 1" >&2; exit 2; }
-  [ "$LAND_PRESUBMIT_WARM_DIRS" -ge "$dirs" ] || dirs=$LAND_PRESUBMIT_WARM_DIRS
+  [[ $LAND_PRESUBMIT_WARM_DIRS =~ ^[0-9]+$ ]] && [ $((10#$LAND_PRESUBMIT_WARM_DIRS)) -ge 1 ] ||
+    { echo "land-presubmit-check: LAND_PRESUBMIT_WARM_DIRS=$LAND_PRESUBMIT_WARM_DIRS: use a whole number, at least 1" >&2; exit 2; }
+  [ $((10#$LAND_PRESUBMIT_WARM_DIRS)) -ge "$dirs" ] || dirs=$((10#$LAND_PRESUBMIT_WARM_DIRS))
 fi
 mkdir -p "$root"
 lock() { # fd [-n]: an exclusive flock on the fd (flock(1), or perl's on the same fd on macOS)
@@ -123,26 +129,31 @@ lock() { # fd [-n]: an exclusive flock on the fd (flock(1), or perl's on the sam
 }
 target_dir=""
 for i in $(seq "$dirs"); do
-  d=$root/presubmit-warm; [ "$i" = 1 ] || d=$d-$i
+  d=$root/presubmit-warm-v2; [ "$i" = 1 ] || d=$d-$i
   exec 6>> "$d.lock"
   if lock 6 -n; then target_dir=$d; break; fi
   exec 6>&-
 done
 if [ -z "$target_dir" ]; then
-  target_dir=$root/presubmit-warm
+  target_dir=$root/presubmit-warm-v2
   echo "land-presubmit-check: every warm dir is in use: waiting for $target_dir"
   exec 6>> "$target_dir.lock"; lock 6
 fi
 mkdir -p "$target_dir"; touch "$target_dir"
-# The cap is for every warm dir together: this one may use what the others (as they are now) leave.
-others=0
-for d in "$root"/presubmit-warm "$root"/presubmit-warm-[0-9]*; do
+# A soft cap for every warm dir together, estimated before the build: this one may use what the
+# others hold now (in KiB; one du fails: counted as 0, with a warning). The old dir counts too.
+others_k=0
+for d in "$root"/presubmit-warm "$root"/presubmit-warm-v2*; do
   [ -d "$d" ] && [ "$d" != "$target_dir" ] || continue
-  others=$(( others + $(du -sk "$d" 2>/dev/null | awk '{ print int($1 / 1048576) }') ))
+  k=$(du -sk "$d" 2>/dev/null | awk 'NR == 1 { print $1 }') || k=""
+  if [[ $k =~ ^[0-9]+$ ]]; then others_k=$(( others_k + 10#$k )); else echo "land-presubmit-check: warning: cannot size $d: counted as 0"; fi
 done
-dir_max=$(( max_gb > others ? max_gb - others : 0 ))
-# The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).
+dir_max=$(( (max_gb * 1048576 - others_k) / 1048576 )); [ "$dir_max" -ge 0 ] || dir_max=0
+others=$(( others_k / 1048576 ))
+# The per-branch dirs of before, and the older script's warm dir (presubmit-warm, which it touches at
+# each start): once idle for 6 hours (an older script's check may still build in one).
 find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} +
+find "$root" -mindepth 1 -maxdepth 1 -type d -name presubmit-warm -mmin +360 -exec rm -rf {} +
 # Newer than the warm dir's last build (see above), the submodules' files too; not node_modules.
 # Not in land's kept tree when it built this dir last and completely (see above).
 tree=$(pwd -P); stamp=$target_dir/.land-presubmit-tree
@@ -159,7 +170,11 @@ rc=0
 LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_TARGET_MAX_GB=$dir_max LAND_FAILURES_OUT=$failures \
   bash -e -o pipefail scripts/land-check.sh 6>&- || rc=$?
 if [ "$rc" = 0 ]; then
-  [ "${LAND_PRESUBMIT_TREE:-}" != persistent ] || printf '%s\n' "$tree" > "$stamp"
+  # Stamped only when land-check ran its steps: its end writes the failure summary (removed at its
+  # start, before a LAND_CHECK_PLAN=1 exit), so a plan-only run or one that skipped its end leaves none.
+  if [ "${LAND_PRESUBMIT_TREE:-}" = persistent ] && [ "${LAND_CHECK_PLAN:-0}" != 1 ] && [ -e "$failures" ]; then
+    printf '%s\n' "$tree" > "$stamp"
+  fi
   # The merged commit is local to the submitter's temp tree: name the branch commit and the target too.
   branch_commit=$(git rev-parse -q --verify "$head^2" >/dev/null && git rev-parse "$head^1" || echo "$head")
   record "land-check green at $head (branch $branch_commit on $(git rev-parse "$LAND_BASE"))"
