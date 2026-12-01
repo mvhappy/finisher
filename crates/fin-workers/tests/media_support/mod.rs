@@ -41,11 +41,12 @@ pub const CAPS_ASKS: u32 = 5;
 /// is an ask's JSON answer. Under load the probe can run out of time (#1018): its answer is then
 /// `provisional`, a codec row whose encoder or decoder timed out says `unknown`, never `none`,
 /// and the next ask probes again, as the server's re-probe does. A provisional answer is checked
-/// for that and asked again.
+/// for that and asked again. Every answer is checked for [`known_encoders_opened`].
 pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
     for _ in 0..CAPS_ASKS {
         let got = ask();
         let a = answer(&got);
+        known_encoders_opened(&a);
         if a["provisional"] != serde_json::json!(true) {
             return got;
         }
@@ -71,9 +72,46 @@ pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_js
                 assert_ne!(row["decode"], "none", "a timeout said `none`: {row}");
             }
         }
-        eprintln!("notice: a provisional capabilities answer (a timeout under load); asking again");
+        eprintln!(
+            "notice: a provisional capabilities answer (a timeout or an open failure under load); asking again"
+        );
     }
     panic!("no final capabilities answer in {CAPS_ASKS} asks");
+}
+
+/// The hardware encoders every machine of this OS the tests run on has: VideoToolbox's on macOS
+/// (on Windows a listed vendor MFT may not open at all, #493).
+const KNOWN_HW_ENCODERS: &[&str] = if cfg!(target_os = "macos") {
+    &["videotoolbox"]
+} else {
+    &[]
+};
+
+/// A known hardware encoder ([`KNOWN_HW_ENCODERS`]) left out because its test clip's session
+/// did not open, for any reason but `CODEC_UNAVAILABLE` (a definite one), may be the machine's
+/// load (#1018, orch decision 2026-12-01, c16833): the answer is provisional and the codec's
+/// rows say `unknown`, never a final `none`.
+pub fn known_encoders_opened(a: &serde_json::Value) {
+    let opened = (a["excluded"].as_array().into_iter().flatten()).filter(|x| {
+        x["reason"] == "openFailed"
+            && x["code"] != "CODEC_UNAVAILABLE"
+            && KNOWN_HW_ENCODERS.contains(&x["backend"].as_str().unwrap_or_default())
+    });
+    for x in opened {
+        assert_eq!(
+            a["provisional"],
+            serde_json::json!(true),
+            "an open failure under load gave a final answer: {x}"
+        );
+        for row in
+            (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == x["codec"])
+        {
+            assert_ne!(
+                row["encode"], "none",
+                "an open failure said `none`: {x} {row}"
+            );
+        }
+    }
 }
 
 /// `"n"` or `"n/d"`, reduced.

@@ -375,8 +375,20 @@ fn the_check_probes_on_the_capability_probes_gpu() {
         if warm.report.is_some() {
             break;
         }
-        eprintln!("notice: a provisional probe (a timeout under load); checking again");
+        eprintln!(
+            "notice: a provisional probe (a timeout or an open failure under load); checking again"
+        );
         got = check(warm);
+    }
+    // #1018 (c16833): a kept (final) report never left VideoToolbox out for an open failure
+    // that may be the load (any but `CODEC_UNAVAILABLE`): that one is provisional, not kept.
+    for x in warm.report.iter().flat_map(|r| &r.excluded) {
+        let transient = x.reason == fin_media::jobs::ExclusionReason::OpenFailed
+            && x.code != "CODEC_UNAVAILABLE";
+        assert!(
+            !(cfg!(target_os = "macos") && x.backend == "videotoolbox" && transient),
+            "an open failure under load gave a final report: {x:?}"
+        );
     }
     assert_eq!(got.check_version, QUALITY_CHECK_VERSION);
     let Some(gpu) = warm.gpu.as_ref() else {
