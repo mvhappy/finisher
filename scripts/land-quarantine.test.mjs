@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { berlinDay, commentBody, MAX_LINES, quarantineReport, readList } from "./land-quarantine.mjs";
+import { berlinDay, commentBody, MAX_LINES, normalId, postComments, readList, report } from "./land-quarantine.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
 const ID = "apps/finisherd/test/x.test.ts > a suite a flaky test";
@@ -17,71 +17,82 @@ function recorder(answer = { ok: true }) {
   return { calls, comment: async (issue, body) => (calls.push({ issue, body }), answer) };
 }
 
-test("a listed id that passed on its rerun: its summary line, and one comment in the runner", async () => {
-  const c = recorder();
-  const r = await quarantineReport({ flaky: [ID, "unlisted > test"], entries, env: RUNNER, comment: c.comment, now: NOW });
+test("a listed id that passed on its rerun: its summary line; the runner has one comment to post", () => {
+  const r = report({ flaky: [ID, "unlisted > test"], entries, env: RUNNER });
   assert.deepEqual(r.lines, [
     `  quarantined flake: ${ID} (#77)`,
     "  flaky, not quarantined: unlisted > test: file a Flaky: issue and add it to scripts/flaky-quarantine.json",
   ]);
-  assert.equal(c.calls.length, 1, "the unlisted one gets no comment");
-  assert.equal(c.calls[0].issue, 77);
-  assert.match(c.calls[0].body, new RegExp(ID.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  assert.match(c.calls[0].body, /range `aaa\.\.bbb`, 2026-12-01/);
-  assert.deepEqual(r.commented, [77]);
+  assert.deepEqual(r.pending, [{ issue: 77, ids: [ID] }], "the unlisted one gets no comment");
 });
 
-test("two flakes of one issue: one comment naming both; two issues: one comment each", async () => {
+test("posting: one comment per issue naming its tests, the range and the day", async () => {
   const c = recorder();
-  const r = await quarantineReport({ flaky: [ID, "fin-a::t one", OTHER, ID], entries, env: RUNNER, comment: c.comment, now: NOW });
-  assert.equal(r.lines.length, 3);
+  const { pending } = report({ flaky: [ID, "fin-a::t one", OTHER, ID], entries, env: RUNNER });
+  const r = await postComments({ pending, range: "aaa..bbb", day: berlinDay(NOW), comment: c.comment });
   assert.deepEqual(c.calls.map((x) => x.issue), [77, 88]);
   assert.match(c.calls[0].body, /`fin-a::t one`/);
   assert.match(c.calls[0].body, new RegExp("x\\.test\\.ts"));
+  assert.match(c.calls[0].body, /range `aaa\.\.bbb`, 2026-12-01/);
+  assert.deepEqual(r.commented, [77, 88]);
 });
 
-test("the presubmit (LAND_PRESUBMIT_RESULT) and a check by hand (no LAND_ENTRIES) never comment, but still report", async () => {
+test("the presubmit (LAND_PRESUBMIT_RESULT) and a check by hand (no LAND_ENTRIES) post nothing, but still report", () => {
   for (const env of [{ ...RUNNER, LAND_PRESUBMIT_RESULT: "/tmp/r" }, { LAND_BASE: "a", LAND_HEAD: "b" }]) {
-    const c = recorder();
-    const r = await quarantineReport({ flaky: [ID], entries, env, comment: c.comment, now: NOW });
+    const r = report({ flaky: [ID], entries, env });
     assert.equal(r.lines.length, 1);
-    assert.equal(c.calls.length, 0, JSON.stringify(env));
+    assert.deepEqual(r.pending, [], JSON.stringify(env));
   }
 });
 
-test("an unlisted id: a line asking for an issue, no comment", async () => {
-  const c = recorder();
-  const r = await quarantineReport({ flaky: ["fin-a::t other", "apps/x.test.ts"], entries, env: RUNNER, comment: c.comment, now: NOW });
+test("an unlisted id: a line asking for an issue, nothing to post", () => {
+  const r = report({ flaky: ["fin-a::t other", "apps/x.test.ts"], entries, env: RUNNER });
   assert.deepEqual(r, {
     lines: [
       "  flaky, not quarantined: fin-a::t other: file a Flaky: issue and add it to scripts/flaky-quarantine.json",
       "  flaky, not quarantined: apps/x.test.ts: file a Flaky: issue and add it to scripts/flaky-quarantine.json",
     ],
-    warnings: [],
-    commented: [],
+    pending: [],
   });
-  assert.equal(c.calls.length, 0);
 });
 
-test("listed and unlisted together: the listed first, each named once", async () => {
-  const r = await quarantineReport({ flaky: ["new::t", ID, ID], entries, env: {}, now: NOW });
+test("listed and unlisted together: the listed first, each named once", () => {
+  const r = report({ flaky: ["new::t", ID, ID], entries, env: {} });
   assert.equal(r.lines.length, 2);
   assert.match(r.lines[0], /^  quarantined flake: /);
   assert.match(r.lines[1], /^  flaky, not quarantined: new::t: /);
 });
 
+test("a Windows vitest id (backslashes in its file part) matches the listed one; its test name is left alone", () => {
+  assert.equal(normalId("apps\\finisherd\\test\\x.test.ts > a suite a flaky test"), ID);
+  assert.equal(normalId("a\\b.test.ts > name with \\ in it"), "a/b.test.ts > name with \\ in it");
+  assert.equal(normalId("fin-a::t one"), "fin-a::t one");
+  const r = report({ flaky: ["apps\\finisherd\\test\\x.test.ts > a suite a flaky test"], entries, env: RUNNER });
+  assert.deepEqual(r.lines, [`  quarantined flake: ${ID} (#77)`]);
+  assert.deepEqual(r.pending, [{ issue: 77, ids: [ID] }]);
+});
+
+test("a Rust binary reported whole (plain cargo) matches the listed tests of that binary, once per issue", () => {
+  const r = report({ flaky: ["fin-workers::media_proxy", "fin-workers::other"], entries, env: RUNNER });
+  assert.deepEqual(r.lines, [
+    "  quarantined flake: fin-workers::media_proxy (#88, binary-level)",
+    "  flaky, not quarantined: fin-workers::other: file a Flaky: issue and add it to scripts/flaky-quarantine.json",
+  ]);
+  assert.deepEqual(r.pending, [{ issue: 88, ids: ["fin-workers::media_proxy"] }]);
+});
+
 test("a comment that fails or throws is a warning, never an error", async () => {
+  const { pending } = report({ flaky: [ID, OTHER], entries, env: RUNNER });
   for (const comment of [async () => ({ error: "gt exited 4" }), async () => { throw new Error("boom"); }]) {
-    const r = await quarantineReport({ flaky: [ID, OTHER], entries, env: RUNNER, comment, now: NOW });
-    assert.equal(r.lines.length, 2);
+    const r = await postComments({ pending, range: "a..b", day: "2026-12-01", comment });
     assert.equal(r.warnings.length, 2);
     assert.match(r.warnings[0], /could not comment on #77/);
   }
 });
 
-test("past MAX_LINES the lines are cut, with a count", async () => {
+test("past MAX_LINES the lines are cut, with a count", () => {
   const many = Array.from({ length: MAX_LINES + 3 }, (_, i) => ({ id: `t${String(i).padStart(2, "0")}`, issue: 5, added: "2026-12-01" }));
-  const r = await quarantineReport({ flaky: many.map((e) => e.id), entries: many, env: {}, now: NOW });
+  const r = report({ flaky: many.map((e) => e.id), entries: many, env: {} });
   assert.equal(r.lines.length, MAX_LINES + 1);
   assert.match(r.lines.at(-1), /and 3 more: see the FLAKY blocks/);
 });
@@ -115,7 +126,7 @@ function checkout(list) {
   const log = join(bin, "gt.log");
   writeFileSync(join(bin, "gt"), `#!/bin/sh\necho "$*" >> ${log}\ncat >> ${log}\n`);
   chmodSync(join(bin, "gt"), 0o755);
-  return { root, bin, log, target: fixtureRoot({}) };
+  return { root, bin, log, target: fixtureRoot({}), qlog: join(bin, "quarantine.log") };
 }
 
 /** Runs the check on one step that fails, and whose rerun passes the test `id` (a FLAKY line). */
@@ -123,14 +134,14 @@ function land(c, id, env = {}) {
   const steps = join(fixtureRoot({ "steps.tsv": `vitest\t-\tfalse\techo '${id}' >> "$LAND_FLAKY_FILE"\n` }), "steps.tsv");
   return spawnSync("bash", ["-e", "-o", "pipefail", "scripts/land-check.sh"], {
     cwd: c.root, encoding: "utf8",
-    env: { ...baseEnv, PATH: `${c.bin}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: steps, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: c.target, CARGO_TARGET_DIR: c.target, ...env },
+    env: { ...baseEnv, PATH: `${c.bin}:${process.env.PATH}`, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHECK_STEPS: steps, LAND_CHECK_SKIP_SETUP: "1", LAND_CARGO_TARGET_DIR: c.target, CARGO_TARGET_DIR: c.target, LAND_QUARANTINE_LOG: c.qlog, ...env },
   });
 }
 const LIST = [{ id: ID, issue: 77, added: "2026-12-01" }];
 
 test("land-check: a quarantined flake is named beside the FLAKY lines, the check still passes, and the runner comments once", { skip: SKIP }, () => {
   const c = checkout(LIST);
-  const r = land(c, ID, { LAND_ENTRIES: "e1" });
+  const r = land(c, ID, { LAND_ENTRIES: "e1", LAND_QUARANTINE_SYNC: "1" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, new RegExp(`\\n  FLAKY: ${ID.replace(/[>]/g, "\\>")}\\n  quarantined flake: ${ID.replace(/[>]/g, "\\>")} \\(#77\\)\\n$`), r.stdout.slice(-400));
   const calls = readFileSync(c.log, "utf8");
@@ -159,9 +170,21 @@ test("land-check: an unlisted flake is named as not quarantined, with no comment
   // gt failing: a warning on stderr, the same verdict.
   const d = checkout(LIST);
   writeFileSync(join(d.bin, "gt"), "#!/bin/sh\nexit 4\n");
-  const s = land(d, ID, { LAND_ENTRIES: "e1" });
+  const s = land(d, ID, { LAND_ENTRIES: "e1", LAND_QUARANTINE_SYNC: "1" });
   assert.equal(s.status, 0, s.stdout + s.stderr);
-  assert.match(s.stderr, /could not comment on #77/);
+  assert.match(s.stderr, /could not comment on #77: gt exited 4 \(no account set up\)/);
+});
+
+test("land-check: in the runner the comment is posted by a detached process the check never waits for", { skip: SKIP }, () => {
+  const c = checkout(LIST);
+  // A gt that answers only once the test lets it: if the check waited for it, spawnSync would never return.
+  const latch = join(c.bin, "go");
+  writeFileSync(join(c.bin, "gt"), `#!/bin/sh\necho started >> ${c.log}\nwhile [ ! -e ${latch} ]; do sleep 0.1; done\necho done >> ${c.log}\n`);
+  const r = land(c, ID, { LAND_ENTRIES: "e1" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /quarantined flake: .* \(#77\)/);
+  assert.ok(!existsSync(c.log) || !readFileSync(c.log, "utf8").includes("done"), "the check returned before its comment was posted");
+  writeFileSync(latch, ""); // lets the detached poster finish on its own
 });
 
 test("land-check: a broken list or a missing module is a warning, never a verdict", { skip: SKIP }, () => {

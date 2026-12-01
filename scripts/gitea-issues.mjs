@@ -20,6 +20,15 @@ export function runGt(args, { cwd, input, env = process.env } = {}) {
   });
 }
 
+/** Why `gt` gave no answer, as a category and an HTTP status only: its raw stderr may hold a URL or an
+ * account and never goes into a check's log. */
+export function failure(r) {
+  if (r.code === null) return "gt did not run (not installed, or timed out)";
+  const http = /\bHTTP (\d{3})\b/.exec(r.stderr ?? "");
+  if (http) return `gt exited ${r.code} (HTTP ${http[1]})`;
+  return r.code === 4 ? "gt exited 4 (no account set up)" : `gt exited ${r.code}`;
+}
+
 /** Issue `n`: `{ state, title }`, `{ missing: true }` for a 404, or `{ offline: <why> }` when the forge gave no answer. */
 export async function getIssue(n, opts = {}) {
   const r = await runGt(["api", `repos/{owner}/{repo}/issues/${n}`], opts);
@@ -33,11 +42,11 @@ export async function getIssue(n, opts = {}) {
     return { offline: `unreadable answer for #${n}` };
   }
   if (r.code === 1 && /HTTP 404\b/.test(r.stderr)) return { missing: true };
-  return { offline: r.code === null ? `gt did not run (${r.stderr.split("\n")[0]})` : `gt exited ${r.code} for #${n}: ${r.stderr.trim().split("\n")[0]}` };
+  return { offline: `${failure(r)} for #${n}` };
 }
 
 /** Adds `body` as a comment on issue `n`: `{ ok: true }` or `{ error }`. */
 export async function addComment(n, body, opts = {}) {
   const r = await runGt(["issue", "comment", String(n), "--body-file", "-"], { ...opts, input: body });
-  return r.code === 0 ? { ok: true } : { error: r.code === null ? `gt did not run (${r.stderr.split("\n")[0]})` : `gt exited ${r.code}: ${r.stderr.trim().split("\n")[0]}` };
+  return r.code === 0 ? { ok: true } : { error: failure(r) };
 }

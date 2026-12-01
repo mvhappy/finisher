@@ -98,7 +98,9 @@ test("a missing list file fails; only the open state passes", async () => {
   assert.match(problems[0], /is reopened/);
 });
 
-test("through a fake `gt`: its answer, a 404 and an authentication failure map to open, missing and offline", async () => {
+// The fake gt is a POSIX script found through a ':'-joined PATH: not on Windows (as land-check's own fixtures).
+const SKIP_POSIX = process.platform === "win32" && "a POSIX fake gt";
+test("through a fake `gt`: its answer, a 404 and an authentication failure map to open, missing and offline", { skip: SKIP_POSIX }, async () => {
   const bin = fixtureRoot({});
   const gt = join(bin, "gt");
   writeFileSync(gt, `#!/bin/sh
@@ -112,5 +114,7 @@ esac
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   assert.deepEqual(await getIssue(1, { env }), { state: "open", title: "Flaky: one" });
   assert.deepEqual(await getIssue(2, { env }), { missing: true });
-  assert.match((await getIssue(3, { env })).offline, /gt exited 4 for #3: Error: no account/);
+  const off = (await getIssue(3, { env })).offline;
+  assert.match(off, /gt exited 4 \(no account set up\) for #3/);
+  assert.doesNotMatch(off, /Error: no account/, "gt's raw stderr stays out of the logs");
 });
