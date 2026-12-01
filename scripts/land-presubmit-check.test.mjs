@@ -205,7 +205,8 @@ test("each check holds its warm dir: a second one at once takes the next, or wai
   try {
     for (let i = 0; i < 50 && !existsSync(join(root, "presubmit-warm.lock")); i++) spawnSync("sleep", ["0.1"]);
     spawnSync("sleep", ["0.3"]);
-    const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, LAND_PRESUBMIT_WARM_DIRS: "2" });
+    // LAND_PRESUBMIT_WARM_DIRS can lower heavy's slots, never raise them.
+    const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, HEAVY_SLOTS: "2", LAND_PRESUBMIT_WARM_DIRS: "5" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm-2 `));
     assert.match(readFileSync(s.log, "utf8"), / fd6=closed/, "land-check runs without the warm dir's lock");
@@ -214,6 +215,7 @@ test("each check holds its warm dir: a second one at once takes the next, or wai
   const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root });
   assert.equal(r.status, 0, r.stderr);
   assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm `), "one dir (the default): the first, once free");
+  assert.equal(existsSync(join(root, "presubmit-warm-3")), false, "no dir beyond the ones used");
   assert.equal(run(s, { LAND_PRESUBMIT_WARM_DIRS: "0" }).status, 2);
 });
 
@@ -224,12 +226,14 @@ test("every warm dir in use: the check waits for the first", { skip: SKIP }, () 
   for (let i = 0; i < 50 && !existsSync(join(root, "presubmit-warm.lock")); i++) spawnSync("sleep", ["0.1"]);
   spawnSync("sleep", ["0.3"]);
   const t0 = Date.now();
-  const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root });
+  // Two slots, but LAND_PRESUBMIT_WARM_DIRS=1: the one dir, waited for.
+  const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, HEAVY_SLOTS: "2", LAND_PRESUBMIT_WARM_DIRS: "1" });
   hold.kill();
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /every warm dir is in use: waiting for/);
   assert.ok(Date.now() - t0 > 1000, "it waited");
   assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm `));
+  assert.equal(existsSync(join(root, "presubmit-warm-2")), false, "an extra dir is made only when used");
 });
 
 test("a plan that fails counts as code, as in land-runner", { skip: SKIP }, () => {

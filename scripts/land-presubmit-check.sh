@@ -28,9 +28,11 @@
 # Cargo judges freshness by mtime, and land makes the next temp tree before its check gets the lock,
 # so the check before may build after this tree's checkout: with the lock held, the tree's files are
 # touched, newer than anything in the warm dir. heavy may run two checks at once (two slots), so a warm
-# dir is also held for the whole check by a flock of its own: presubmit-warm, or with
-# LAND_PRESUBMIT_WARM_DIRS=N (default 1) the first free of presubmit-warm, presubmit-warm-2 .. -N, each
-# up to the cap; all busy: a wait for the first. Otherwise one check could build a crate between
+# dir is also held for the whole check by a flock of its own: the first free of presubmit-warm,
+# presubmit-warm-2 .. -N, where N is heavy's HEAVY_SLOTS (heavy.env, default 1), or
+# LAND_PRESUBMIT_WARM_DIRS when that is lower; all busy: a wait for the first. Each extra dir is made
+# on first use and costs a full warm target (tens of GB); the cap (LAND_PRESUBMIT_TARGET_MAX_GB) is
+# for all of them together: this check's dir gets what the others leave. Otherwise one check could build a crate between
 # another's touch and its build, and the other would take it as fresh: cargo's fingerprints name a
 # path crate's files relative to its package root, and its unit hash has no tree path.
 # No touch in land's kept tree (LAND_PRESUBMIT_TREE=persistent, dotfiles' LAND_PRESUBMIT_PERSISTENT):
@@ -108,8 +110,12 @@ done < <(git ls-files -- package.json '*/package.json')
 root=$(land_target_root)
 # The warm dir's lock is on fd 6 (heavy's slot lock is on 9, land's kept tree's on 8), and land-check's
 # processes run without it, so a server one leaks cannot hold the dir.
-dirs=${LAND_PRESUBMIT_WARM_DIRS:-1}
-[[ $dirs =~ ^[1-9][0-9]*$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_WARM_DIRS=$dirs: use a whole number, at least 1" >&2; exit 2; }
+dirs=${HEAVY_SLOTS:-1}
+[[ $dirs =~ ^[1-9][0-9]*$ ]] || dirs=1
+if [ -n "${LAND_PRESUBMIT_WARM_DIRS:-}" ]; then
+  [[ $LAND_PRESUBMIT_WARM_DIRS =~ ^[1-9][0-9]*$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_WARM_DIRS=$LAND_PRESUBMIT_WARM_DIRS: use a whole number, at least 1" >&2; exit 2; }
+  [ "$LAND_PRESUBMIT_WARM_DIRS" -ge "$dirs" ] || dirs=$LAND_PRESUBMIT_WARM_DIRS
+fi
 mkdir -p "$root"
 lock() { # fd [-n]: an exclusive flock on the fd (flock(1), or perl's on the same fd on macOS)
   if command -v flock >/dev/null 2>&1; then flock ${2:+"$2"} "$1"; return; fi
@@ -128,6 +134,13 @@ if [ -z "$target_dir" ]; then
   exec 6>> "$target_dir.lock"; lock 6
 fi
 mkdir -p "$target_dir"; touch "$target_dir"
+# The cap is for every warm dir together: this one may use what the others (as they are now) leave.
+others=0
+for d in "$root"/presubmit-warm "$root"/presubmit-warm-[0-9]*; do
+  [ -d "$d" ] && [ "$d" != "$target_dir" ] || continue
+  others=$(( others + $(du -sk "$d" 2>/dev/null | awk '{ print int($1 / 1048576) }') ))
+done
+dir_max=$(( max_gb > others ? max_gb - others : 0 ))
 # The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).
 find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} +
 # Newer than the warm dir's last build (see above), the submodules' files too; not node_modules.
@@ -141,9 +154,9 @@ else
 fi
 failures=$(mktemp "${TMPDIR:-/tmp}/land-presubmit-failures.XXXXXX")
 trap 'rm -f "$failures"' EXIT
-echo "land-presubmit-check: land-check.sh on $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$head"), CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-all}, nice $(ps -o nice= -p $$ | tr -d ' '), target dir $target_dir (cap ${max_gb} GB)"
+echo "land-presubmit-check: land-check.sh on $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$head"), CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-all}, nice $(ps -o nice= -p $$ | tr -d ' '), target dir $target_dir (cap ${dir_max} GB: ${max_gb} for every warm dir, ${others} GB in the others)"
 rc=0
-LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_TARGET_MAX_GB=$max_gb LAND_FAILURES_OUT=$failures \
+LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_TARGET_MAX_GB=$dir_max LAND_FAILURES_OUT=$failures \
   bash -e -o pipefail scripts/land-check.sh 6>&- || rc=$?
 if [ "$rc" = 0 ]; then
   [ "${LAND_PRESUBMIT_TREE:-}" != persistent ] || printf '%s\n' "$tree" > "$stamp"
