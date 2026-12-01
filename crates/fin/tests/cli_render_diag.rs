@@ -89,7 +89,7 @@ fn render(sd: &Path, dir: &Path, extra: &[&str]) -> Option<Value> {
 /// The journal's `job.done` entries of `media.render`, polled until there are `n` (the server
 /// writes an entry a moment after the job ends).
 fn render_entries(sd: &Path, cwd: &Path, n: usize) -> Vec<Value> {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + support::HANG_GUARD;
     loop {
         let out = fin_cmd(sd, cwd, &["diagnostics", "export", "--kind", "job.done"])
             .output()
