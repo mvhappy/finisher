@@ -20,6 +20,7 @@ pub mod kinds;
 pub mod names;
 mod names_cli_gen;
 mod names_details;
+mod names_details_mz;
 pub mod names_jobs;
 mod names_jobs_gen;
 pub mod names_media;

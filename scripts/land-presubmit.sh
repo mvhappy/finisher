@@ -7,6 +7,9 @@
 # LAND_BASE (the target's commit) and LAND_HEAD (the merged commit), set by land, give the range
 # checks (commit messages, error ledger, SDK surface) the runner's range; by hand they fall back to
 # the fetched integration branch.
+# The line below tells land (dotfiles, read and never run) to run this phase without the heavy wrapper:
+# read-only gates, no build, so a submit never waits for a heavy slot here.
+# land-presubmit-wrap: none
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ -n "${LAND_BASE:-}" ]; then export FIN_GATE_BASE=$LAND_BASE FIN_GATE_HEAD=${LAND_HEAD:-HEAD}; fi
