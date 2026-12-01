@@ -311,6 +311,7 @@ describe("detection", () => {
     const slow = join(tmp, "slow");
     mkdirSync(slow);
     writeFileSync(join(slow, "codex"), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    writeFileSync(join(slow, "codex-code-mode-host"), "", { mode: 0o755 });
     // Its deadline held (`heldDeadlines`): fired once armed, so the sandbox's open is never timed.
     const deadlines = heldDeadlines();
     const pending = failure(detectCodex(deps(join(slow, "codex"), { timeoutMs: 300, after: deadlines.after })));

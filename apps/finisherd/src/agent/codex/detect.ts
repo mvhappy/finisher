@@ -4,8 +4,8 @@
 // - **The binary** is the user's own `codex` (#874, owner decision A of 2026-11-29; `locate.ts`):
 //   `agents.codex.path`, else the login `PATH`, the server's own, then the usual install folders,
 //   trust-checked; a test-hooks build's `FIN_CODEX_BIN` replaces the search (`pin.ts`). Not found
-//   is `PROVIDER_UNAVAILABLE {reason: notOnPath}` with the install hint. Detection resolves it and
-//   takes its identity; a launch runs that file and refuses another (`cli/locate.ts` `checkProbed`).
+//   is `PROVIDER_UNAVAILABLE {reason: notOnPath}`, one without a usable code-mode host `codeModeHost*` with the repair
+//   (`host.ts`, #831). Both are resolved, trust-checked and their identities taken; a launch refuses another file (`checkProbed`).
 // - **The version**: `codex --version` must print `codex-cli <x.y.z>` within 10 s (anything else is
 //   `PROVIDER_PROTOCOL`). It is reported, and decides nothing.
 // - **Drift against the vendored protocol** (`drift.ts`, judge decisions of 2026-11-30): the
@@ -48,6 +48,7 @@ import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
 import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, identityKey, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
 import { CODEX_SPEC, codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostRefusal } from "./host.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import { SEMVER } from "./version.ts";
@@ -85,6 +86,8 @@ export interface CodexDetection {
   readonly real?: string;
   /** `real`'s identity when probed: a launch refuses another (`checkProbed`). */
   readonly identity?: CliIdentity;
+  /** Its code-mode host, checked as it is (`host.ts`, #831): a launch refuses another file. */
+  readonly host?: Located;
   readonly version: string;
   /** The tested version (the drift reference, `pin.ts`). */
   readonly pinned: string;
@@ -365,6 +368,7 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
       yield* unchanged;
       const verdict = yield* sync(() => codexSchemaVerdict(referenceSchema(pinned), schema, version, pinned));
       if ("problem" in verdict) return yield* Effect.fail(verdict.problem);
+      yield* sync(() => checkCodeModeHostVersion(real, version, { platform: deps.platform ?? deps.sandbox.platform ?? process.platform }));
       const added = verdict.added;
       if (answer === undefined) {
         const readAt = Date.now();
@@ -407,6 +411,7 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
     const settings = (deps.settings ?? (() => codexSettings(deps.sandbox.serverData)))();
     // The file the search checked, and its identity then (review of e1c555581): never resolved afresh.
     const { path, real, identity } = yield* Effect.tryPromise({ try: () => findCodex(deps, settings, pin), catch: (e) => e as FinError });
+    const host = yield* sync(() => checkCodeModeHost(real, { platform: deps.platform ?? deps.sandbox.platform ?? process.platform, ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }), ...(deps.trust === undefined ? {} : { trust: deps.trust }), dev: devCodexBinary(pin) !== undefined }));
     // Unreadable here: nothing is kept, and the probe refuses it (`binaryChanged`).
     const key = identityKey(real, identity);
     const home = yield* Effect.tryPromise({ try: () => cliHomeKey(HARNESS, deps.sandbox.serverData, deps.platform ?? deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env), catch: (e) => toFinError(e) });
@@ -424,7 +429,7 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
     }
     const r = yield* Effect.promise(() => flight);
     const d = yield* r;
-    return { path, real, ...(identity === undefined ? {} : { identity }), pinned: pin.version, ...d } satisfies CodexDetection;
+    return { path, real, ...(identity === undefined ? {} : { identity }), host, pinned: pin.version, ...d } satisfies CodexDetection;
   });
 }
 
@@ -522,8 +527,8 @@ export function codexProviderInfo(deps: CodexDetectDeps): Effect.Effect<Provider
       ),
       Effect.catch((e: FinError) => {
         const version = (e.details as { version?: unknown } | null)?.version;
-        const detected = e.code === "PROVIDER_VERSION" || e.code === "PROVIDER_PROTOCOL";
-        const account = detected && typeof version !== "string" ? accountProblem(deps.sandbox.serverData, HARNESS) : undefined;
+        const detected = e.code === "PROVIDER_VERSION" || e.code === "PROVIDER_PROTOCOL" || codeModeHostRefusal(e);
+        const account = detected && typeof version !== "string" && !codeModeHostRefusal(e) ? accountProblem(deps.sandbox.serverData, HARNESS) : undefined;
         return Effect.succeed<ProviderInfo>({
           ...base,
           detected,

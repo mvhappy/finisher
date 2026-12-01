@@ -265,6 +265,16 @@ describe("the launch runs what detection probed (#874, review of 014e68664)", ()
     expect(changed.spawns).toEqual([]);
   });
 
+  withFake("a_changed_or_unchecked_code_mode_host_is_refused_before_any_spawn (#831)", async () => {
+    // Codex starts its host itself: the launch checks it is still the file detection trusted.
+    const swapped = await openWatched({}, { detection: { host: { path: "/h/codex-code-mode-host", real: "/h/codex-code-mode-host", identity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0 } } }, mayFail: true });
+    expect(swapped.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(swapped.spawns).toEqual([]);
+    const none = await openWatched({}, { detection: { host: undefined } as never, mayFail: true });
+    expect(none.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });
+    expect(none.spawns).toEqual([]);
+  });
+
   withFake("an_absent_identity_is_refused (review of e1c555581): never a pass", async () => {
     const absent = await openWatched({}, { detection: { identity: undefined } as never, mayFail: true });
     expect(absent.failure).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } });

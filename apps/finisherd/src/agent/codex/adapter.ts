@@ -33,6 +33,7 @@ import { join } from "node:path";
 import { checkProbed, type CliSearch } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
+import { checkHostProbed } from "./host.ts";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { KeyFs } from "../../auth/keys.ts";
@@ -224,6 +225,8 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       const mode: CodexMode = (deps.guardian ?? (() => codexGuardian(codexSettings(deps.sandbox.serverData))))() ? "auto" : "manual";
       // The file detection checked and probed, still the same one (reviews of 014e68664, e1c555581).
       const binary = yield* attempt(() => checkProbed(CODEX_SPEC, d.real, d.identity));
+      // And its code-mode host, which Codex starts itself (#831): the file detection checked.
+      yield* attempt(() => checkHostProbed(d.host));
       const found = yield* probe(binary, mode, d.version);
       const dir = sessionDir(s.id);
       // Decision 17: never a second process beside one still alive on this thread.
@@ -267,8 +270,13 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // The app server alone runs on the user's own home (`cliHome`, plan 7D Task 19).
       // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
       yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
+      yield* attempt(() => checkHostProbed(d.host));
       // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true, beforeExec: () => void checkProbed(CODEX_SPEC, binary, d.identity) });
+      const beforeExec = (): void => {
+        checkProbed(CODEX_SPEC, binary, d.identity);
+        checkHostProbed(d.host);
+      };
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true, beforeExec });
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [

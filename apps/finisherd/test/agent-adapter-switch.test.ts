@@ -69,6 +69,8 @@ function marker(name: string): { bin: string; ran: string } {
   mkdirSync(bin, { recursive: true });
   const ran = join(bin, "ran");
   writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" 2>/dev/null >> '${ran}' || echo refused\n`, { mode: 0o755 });
+  // Codex's code-mode host stand-in, which detection requires beside it (#831; never run here).
+  if (name === "codex") writeFileSync(join(bin, "codex-code-mode-host"), "", { mode: 0o755 });
   return { bin, ran };
 }
 
