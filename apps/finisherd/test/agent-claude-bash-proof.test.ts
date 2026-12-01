@@ -14,6 +14,7 @@ import { proofVerdict, readBashProof, runBashProof } from "../src/agent/claude/b
 import { sandboxKeys } from "../src/agent/claude/bash-sandbox.ts";
 import { openHostSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { lateChild } from "./support/late-child.ts";
 
 const POSIX = process.platform !== "win32";
 const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
@@ -289,5 +290,22 @@ describe.skipIf(!POSIX)("the proof through `mcp serve`", () => {
   test("no_answer_is_no_proof: a CLI without `mcp serve` leaves it unproven", async () => {
     const cli = install("exit");
     await inBox(async (box) => expect(await runBashProof({ box, plan: plan(box, cli.binary, "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 5_000 })).toBeUndefined());
+  });
+});
+
+describe.skipIf(!POSIX)("the proof's answer at the exit", () => {
+  // #1021: `exited` settles at the process's exit, not when its pipe is read; under load the
+  // answer comes after it. An answer still in the pipe is read before "no answer" is concluded.
+  test("answer_after_the_exit_is_read (#1021): the id 2 answer still in the pipe counts", async () => {
+    const fake = lateChild((line, c) => {
+      const m = JSON.parse(line) as { id?: number };
+      if (m.id === 1) c.say(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }));
+      else if (m.id === 2) c.exitThenSay(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { isError: true, content: [{ type: "text", text: "sandbox unavailable" }] } }));
+    });
+    await inBox(async (box) => {
+      const boxed = { ...box, spawn: (() => Effect.succeed(fake.child)) as SessionSandbox["spawn"] };
+      expect(await runBashProof({ box: boxed, plan: plan(box, "/cli/claude", "tcp:127.0.0.1:1"), os: "linux", kind: "tcp", timeoutMs: 20_000 })).toBe("refused");
+    });
+    expect(fake.lines.map((l) => (JSON.parse(l) as { id?: number }).id)).toEqual([1, undefined, 2]);
   });
 });
