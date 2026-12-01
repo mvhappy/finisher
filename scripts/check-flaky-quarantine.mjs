@@ -58,16 +58,21 @@ export async function issueProblems(entries, lookup) {
   const answers = new Map(await Promise.all(issues.map(async (n) => [n, await lookup(n)])));
   const problems = [];
   const offline = [];
+  const stale = [];
   for (const e of entries) {
     const a = answers.get(e.issue);
     const at = `${FILE}: ${JSON.stringify(e.id)} (#${e.issue})`;
     if (a.offline) {
       if (!offline.includes(a.offline)) offline.push(a.offline);
     } else if (a.missing) problems.push(`${at}: issue #${e.issue} does not exist`);
+    // Closed (the flake was fixed, the issue closed after it landed): a warning, not a fault, so a
+    // fix that lands elsewhere never turns every later check red; the next change removes it.
+    else if (a.state === "closed") stale.push(`${at}: issue #${e.issue} is closed: remove the entry`);
     else if (a.state !== "open") problems.push(`${at}: issue #${e.issue} is ${a.state}: remove the entry`);
     else if (!a.title.startsWith("Flaky:")) problems.push(`${at}: issue #${e.issue} is not titled "Flaky: …" (${JSON.stringify(a.title)})`);
   }
   const warnings = offline.length ? [`check-flaky-quarantine: warning: could not read the issues, so they are not checked (${offline.join("; ")})`] : [];
+  for (const w of stale) warnings.push(`check-flaky-quarantine: warning: ${w}`);
   return { problems, warnings };
 }
 

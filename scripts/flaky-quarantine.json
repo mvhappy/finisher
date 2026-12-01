@@ -30,11 +30,6 @@
     "added": "2026-12-01"
   },
   {
-    "id": "apps/finisherd/test/media-pcm.test.ts > a worker that dies a source that crashes every attempt is poisoned once the attempts are spent",
-    "issue": 1032,
-    "added": "2026-12-01"
-  },
-  {
     "id": "apps/finisherd/test/plugins-crash-loop-project.test.ts > runtime library_loop_leaves_system_jobs_running: only the processes that served the library stop",
     "issue": 1040,
     "added": "2026-12-01"
