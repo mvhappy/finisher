@@ -27,7 +27,8 @@
 //   effective `config.features.F` is `false` (`sleep_tool` is `{enabled: false}`-shaped in its
 //   origin: `features.sleep_tool.enabled`) **and** its origin is `sessionFlags`. A `default` row
 //   is the user's; so is a `role` row the role keeps on, except one the plan forces on
-//   (`enabledFeatures`: `write_stdin_approval` for a manual command role, Gitea #480), whose
+//   (`enabledFeatures`: `code_mode_host` and `code_mode_interrupt` for a command role, #831, and
+//   `write_stdin_approval` for a manual one, Gitea #480), whose
 //   effective value must be on **and** come from `sessionFlags`. A `reviewer` row in auto mode must be on
 //   (AM-10: the guardian the thread's `auto_review` relies on; the user's `config.toml` turning
 //   it off would leave the reviewer's fallback unverified on the pin). **`experimentalFeature/list` is not read**: on
@@ -199,7 +200,7 @@ export function checkConfig(raw: unknown, plan: Pick<CodexLaunch, "argv" | "tool
     if (!Object.hasOwn(features, f) || !featureOff(features[f])) return isolation(`feature:${f}`, `feature ${f} is not off`);
     if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not off by Finisher's flags`);
   }
-  // Gitea #480: every `-c features.F=true` on, from Finisher's flags (manual mode's stdin ask).
+  // Every `-c features.F=true` on, from Finisher's flags (the code-mode host, #831; manual mode's stdin ask, #480).
   for (const f of plan.enabledFeatures) {
     if (!Object.hasOwn(features, f) || !featureOn(features[f])) return isolation(`feature:${f}`, `feature ${f} is not on`);
     if (!sessionFlags(origins[`features.${f}`]) && !sessionFlags(origins[`features.${f}.enabled`])) return isolation(`feature:${f}`, `feature ${f} is not on by Finisher's flags`);

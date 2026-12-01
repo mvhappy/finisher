@@ -105,8 +105,6 @@ const OFF_0167 = [
   "browser_use_external",
   "browser_use_full_cdp_access",
   "cli_daybreak",
-  "code_mode_host",
-  "code_mode_interrupt",
   "computer_use",
   "daemon_auto_start",
   "fast_mode",
@@ -129,8 +127,14 @@ const OFF_0167 = [
   "workspace_dependencies",
 ];
 
-/** Codex's own shell and its snapshot (AM-9): on for a role that runs commands, else off. */
-const ROLE_0167 = ["shell_snapshot", "shell_tool", "unified_exec", "unified_exec_tty", "write_stdin_approval"];
+/**
+ * Codex's own shell and its snapshot (AM-9), and the code-mode host every 0.167.0 model runs its
+ * tools through (`tool_mode: code_mode_only`; the first validation run, #831): on for a role that
+ * runs commands, else off.
+ */
+const ROLE_0167 = ["code_mode_host", "code_mode_interrupt", "shell_snapshot", "shell_tool", "unified_exec", "unified_exec_tty", "write_stdin_approval"];
+/** The code-mode rows a command role has forced on with `-c` (#831). */
+const CODE_MODE = ["code_mode_host", "code_mode_interrupt"];
 /** The guardian's rows (AM-10): on in auto mode, off in manual mode. */
 const REVIEWER_0167 = ["guardian_approval", "guardian_reuse_parent_compaction"];
 /** `--disable`d for a role and mode, in `features.txt` order. */
@@ -191,6 +195,7 @@ function golden(os: Os, web: "disabled" | "live" = "disabled", mode: CodexMode =
     ...["-c", 'shell_environment_policy.inherit="none"'],
     ...["-c", tomlSet(envOf(os))],
     ...["-c", "agents.enabled=false"],
+    ...(commands ? ["-c", "features.code_mode_host=true", "-c", "features.code_mode_interrupt=true"] : []),
     ...(commands && mode === "manual" ? ["-c", "features.write_stdin_approval=true"] : []),
     ...offFor(commands, mode).flatMap((f) => ["--disable", f]),
   ];
@@ -255,12 +260,12 @@ describe("Codex launch plan", () => {
     for (const tools of [["fin"], ["Bash"], EDITOR, CRITIC]) {
       const m = launch("linux", { tools }, {}, undefined, "manual");
       expect(overrides(m.argv), tools.join(",")).toContain(FORCED);
-      expect(m.enabledFeatures).toEqual(["write_stdin_approval"]);
+      expect(m.enabledFeatures).toEqual([...CODE_MODE, "write_stdin_approval"]);
       expect(disables(m.argv)).not.toContain("write_stdin_approval");
       // Auto mode leaves it to the user or Codex (the guardian's, never judged by the backstop).
       const a = launch("linux", { tools }, {}, undefined, "auto");
       expect(overrides(a.argv), tools.join(",")).not.toContain(FORCED);
-      expect(a.enabledFeatures).toEqual([]);
+      expect(a.enabledFeatures).toEqual(CODE_MODE);
     }
     // A role without commands has the row `--disable`d in both modes, never forced on.
     for (const mode of ["auto", "manual"] as const) {
@@ -268,6 +273,30 @@ describe("Codex launch plan", () => {
       expect(overrides(l.argv).some((c) => c.startsWith("features.")), mode).toBe(false);
       expect(l.enabledFeatures).toEqual([]);
       expect(disables(l.argv)).toContain("write_stdin_approval");
+    }
+  });
+
+  test("command_role_forces_code_mode_on_over_user_config", () => {
+    // #831: every 0.167.0 model is `code_mode_only`; a user's `[features] code_mode_host = false`
+    // (or `code_mode_interrupt = false`) sits below `-c` (sessionFlags) and must not leave the
+    // session with no tools. Not `--disable`ing them is not enough: both are forced on, in both
+    // modes, and the probe reads each back (`enabledFeatures`).
+    for (const mode of ["auto", "manual"] as const) {
+      for (const tools of [["fin"], ["Bash"], EDITOR, CRITIC]) {
+        const l = launch("linux", { tools }, {}, undefined, mode);
+        for (const f of CODE_MODE) {
+          expect(overrides(l.argv), `${mode} ${tools.join(",")} ${f}`).toContain(`features.${f}=true`);
+          expect(l.enabledFeatures).toContain(f);
+          expect(disables(l.argv)).not.toContain(f);
+        }
+      }
+      // A role without commands keeps the explicit disable and forces nothing on.
+      const n = launch("linux", { tools: ["Read", "Edit"] }, {}, undefined, mode);
+      for (const f of CODE_MODE) {
+        expect(disables(n.argv)).toContain(f);
+        expect(overrides(n.argv)).not.toContain(`features.${f}=true`);
+      }
+      expect(n.enabledFeatures).toEqual([]);
     }
   });
 
@@ -286,9 +315,11 @@ describe("Codex launch plan", () => {
     for (const commands of [true, false]) {
       for (const mode of ["auto", "manual"] as const) expect(disabledFeatures(COMMITTED, { commands, mode }), `${commands} ${mode}`).toEqual(offFor(commands, mode));
     }
-    // Finisher's design, whatever the user configures: subagents, a skill's MCP install, code mode.
+    // Finisher's design, whatever the user configures: subagents, a skill's MCP install.
     const l = launch();
-    for (const f of ["multi_agent", "skill_mcp_dependency_install", "code_mode_host"]) expect(disables(l.argv), f).toContain(f);
+    for (const f of ["multi_agent", "skill_mcp_dependency_install"]) expect(disables(l.argv), f).toContain(f);
+    // A command role keeps the code-mode host its model's only tool (`exec`) runs in (#831).
+    for (const f of ["code_mode_host", "code_mode_interrupt"]) expect(disables(l.argv), f).not.toContain(f);
     // The user's extensions load (accepted trade-offs, spec §8.6.4).
     for (const f of ["hooks", "plugins", "apps", "skill_search"]) expect(disables(l.argv), f).not.toContain(f);
     // A row a re-pin turns on that the table lacks is no launch: decided at the re-pin, never by default.

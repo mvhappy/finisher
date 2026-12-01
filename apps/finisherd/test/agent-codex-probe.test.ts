@@ -664,7 +664,7 @@ describe("config/read", () => {
     const { binary } = install();
     const plantOff = (box: SessionSandbox) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\nwrite_stdin_approval = false\n");
     const { facts, plan } = await factsOf(binary, undefined, plantOff, "manual");
-    expect(plan.enabledFeatures).toEqual(["write_stdin_approval"]);
+    expect(plan.enabledFeatures).toEqual(["code_mode_host", "code_mode_interrupt", "write_stdin_approval"]);
     expect(checkConfig(facts.config, plan)).toBeNull();
     type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, { name: { type: string; file?: string }; version?: string }> };
     expect((facts.config as Raw).config.features.write_stdin_approval).toBe(true);
@@ -694,6 +694,30 @@ describe("config/read", () => {
       }
     });
     expect(got).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: "feature:write_stdin_approval" });
+  });
+
+  withFake("code_mode_forced_on_over_user_config", async () => {
+    // #831: every 0.167.0 model is `code_mode_only`; a user's `[features] code_mode_host = false`
+    // or `code_mode_interrupt = false` leaves a session with no tools unless Finisher's `-c` wins.
+    // Both modes: the check reads each back on and from Finisher's flags.
+    const { binary } = install();
+    const plantOff = (box: SessionSandbox) => writeFileSync(join(homeOf(box), "config.toml"), "[features]\ncode_mode_host = false\ncode_mode_interrupt = false\n");
+    type Raw = { config: { features: Record<string, unknown> }; origins: Record<string, { name: { type: string } }> };
+    for (const mode of ["auto", "manual"] as const) {
+      const { facts, plan } = await factsOf(binary, undefined, plantOff, mode);
+      expect(plan.enabledFeatures).toEqual(expect.arrayContaining(["code_mode_host", "code_mode_interrupt"]));
+      expect(checkConfig(facts.config, plan), mode).toBeNull();
+      for (const f of ["code_mode_host", "code_mode_interrupt"]) {
+        expect((facts.config as Raw).config.features[f], `${mode} ${f}`).toBe(true);
+        expect((facts.config as Raw).origins[`features.${f}`]?.name.type).toBe("sessionFlags");
+        // The same file without the `-c`: off, from the user's file, so the flag is what wins.
+        const bare = await factsOf(binary, (l) => without(l, { config: `features.${f}=` }), plantOff, mode);
+        expect((bare.facts.config as Raw).config.features[f], `${mode} ${f} bare`).toBe(false);
+        const off = clone(facts.config) as Raw;
+        off.config.features[f] = false;
+        expect(verdictOf(checkConfig(off, plan)), `${mode} ${f}`).toMatchObject({ code: "PROVIDER_VERSION", missing: "isolation", item: `feature:${f}` });
+      }
+    }
   });
 
   withFake("user_config_applies", async () => {
@@ -733,6 +757,8 @@ describe("requirements, lists, thread", () => {
     // Restrictions that still admit Finisher's settings.
     expect(req({ allowedApprovalPolicies: ["on-request", "never"], allowedSandboxModes: ["workspace-write", "read-only"], allowedWebSearchModes: ["disabled"], featureRequirements: { hooks: false, steer: true } })).toBeNull();
     expect(req({ checkForUpdateOnStartup: false, allowLoginShell: null })).toBeNull();
+    // A command role keeps the code-mode host on (#831): an admin requiring it on agrees.
+    expect(req({ featureRequirements: { code_mode_host: true } })).toBeNull();
     // The sign-in store and managed hooks are the user's (or their admin's) affair now; a
     // feature Finisher leaves to the user may be required on.
     expect(req({ cliAuthCredentialsStore: "keyring", allowManagedHooksOnly: true, featureRequirements: { hooks: true, plugins: true } })).toBeNull();
@@ -745,7 +771,7 @@ describe("requirements, lists, thread", () => {
       [{ allowedSandboxModes: ["read-only"] }, "allowedSandboxModes"],
       [{ allowedSandboxModes: ["danger-full-access"] }, "allowedSandboxModes"],
       [{ allowedWebSearchModes: ["live"] }, "allowedWebSearchModes"],
-      [{ featureRequirements: { code_mode_host: true } }, "featureRequirements"],
+      [{ featureRequirements: { computer_use: true } }, "featureRequirements"],
       [{ featureRequirements: { multi_agent: true } }, "featureRequirements"],
       [{ featureRequirements: { brand_new: true } }, "featureRequirements"],
       [{ checkForUpdateOnStartup: true }, "checkForUpdateOnStartup"],
@@ -1104,14 +1130,17 @@ describe("review fixes", () => {
     await withBox(sandboxDeps(), async (box) => {
       const plan = probeLaunch(box, OS, "auto", binary);
       const keys = plan.argv.flatMap((a, i) => (plan.argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : [])).filter((k) => k !== "shell_environment_policy.set");
-      // Decision 4 as amended: five keys besides the table (`--strict-config` is the probe's own).
-      expect(keys).toEqual(["check_for_update_on_startup", "project_doc_max_bytes", "web_search", "shell_environment_policy.inherit", "agents.enabled"]);
-      expect(new Set(expectedConfig(plan).map(([k]) => k))).toEqual(new Set(keys));
-      // Manual mode adds each forced feature (#480), which the check reads as `enabledFeatures`.
+      // Decision 4 as amended: five keys besides the table (`--strict-config` is the probe's own),
+      // then each forced feature (the code-mode host, #831), which the check reads as `enabledFeatures`.
+      const base = ["check_for_update_on_startup", "project_doc_max_bytes", "web_search", "shell_environment_policy.inherit", "agents.enabled"];
+      expect(plan.enabledFeatures).toEqual(["code_mode_host", "code_mode_interrupt"]);
+      expect(keys).toEqual([...base, ...plan.enabledFeatures.map((f) => `features.${f}`)]);
+      expect(new Set(expectedConfig(plan).map(([k]) => k))).toEqual(new Set(base));
+      // Manual mode adds `write_stdin_approval` (#480).
       const m = probeLaunch(box, OS, "manual", binary);
       const mkeys = m.argv.flatMap((a, i) => (m.argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : [])).filter((k) => k !== "shell_environment_policy.set");
-      expect(mkeys).toEqual([...keys, ...m.enabledFeatures.map((f) => `features.${f}`)]);
-      expect(m.enabledFeatures).toEqual(["write_stdin_approval"]);
+      expect(mkeys).toEqual([...base, ...m.enabledFeatures.map((f) => `features.${f}`)]);
+      expect(m.enabledFeatures).toEqual(["code_mode_host", "code_mode_interrupt", "write_stdin_approval"]);
     });
   });
 
