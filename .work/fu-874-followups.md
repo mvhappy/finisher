@@ -8,4 +8,4 @@ Next step: lane c: land-check on a Linux host (lavapipe); not submitted to the l
 
 Blockers/questions: land-check is not run on this Mac (no software GPU adapter: FIN_GPU=software fails the media tests here).
 
-Last verification (security-review fixes): fin-sandbox all suites and clippy clean on macOS; on Linux lib 84, escape_agent_linux 14, profiles 20, launcher 5, namespace 10, landlock 12, the rest green (spawner_linux needs the real node on PATH, not a mise shim); targeted vitest 63 files 2063 passed (short TMPDIR, CLAUDE_CONFIG_DIR unset, 60 s timeouts); typecheck clean; gates 62/62.
+Last verification (oneLink scoping, aa3699e3a): fin-sandbox all suites, clippy and fmt clean on macOS; on Linux every suite green (lib 84, linux_landlock 13, escape_agent_linux 14, spawner_linux 7 with the real node); the 4 sandbox/Codex vitest files 98 passed; gates 62/62.
