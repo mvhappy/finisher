@@ -493,6 +493,12 @@ pub mod hooks {
         at::CROSS_DEVICE.with(|c| c.set(n));
     }
 
+    /// `f` runs once in the next checked rename, after its check found the name free and before
+    /// it renames (another writer's entry appearing in that window).
+    pub fn between_check_and_rename(f: impl FnOnce() + 'static) {
+        at::BETWEEN.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
     /// How many checked renames this thread made.
     pub fn checked_renames() -> u32 {
         at::CHECKED.with(std::cell::Cell::get)

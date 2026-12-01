@@ -101,18 +101,28 @@ impl Fixture {
         name: &str,
         hash: &blake3::Hash,
     ) -> Result<Placed, CoreError> {
+        self.place_staged_as(path, name, hash, &temp_name())
+    }
+
+    /// [`Self::place_staged`] through the temporary `temp`.
+    fn place_staged_as(
+        &self,
+        path: &Path,
+        name: &str,
+        hash: &blake3::Hash,
+        temp: &str,
+    ) -> Result<Placed, CoreError> {
         let dir = open_dir(path.parent().unwrap());
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .open(path)
             .unwrap();
-        let temp = temp_name();
         ingest_place::place_into_sources(
             &Request {
                 project_root: &self.root,
                 expect: self.expect,
-                temp: &temp,
+                temp,
                 name,
                 hash: *hash,
             },
@@ -404,10 +414,9 @@ fn fallback_checked_rename_when_noreplace_and_links_refused() {
     hooks::refuse_links(0, libc::EPERM);
     assert!(first.unwrap().created);
     assert!(!second.unwrap().created);
-    assert!(
-        used >= 2,
-        "the move and the place took the checked rename ({used})"
-    );
+    // The move copies (no checked rename for the temporary, review H2); the content-named
+    // place takes it once, and the second place reuses the name.
+    assert_eq!(used, 1, "only the content-named place took the checked rename");
     assert_eq!(f.listed().len(), 1);
 }
 
@@ -736,4 +745,86 @@ fn fp2_matches_probe() {
         placed.fingerprint,
         fin_probe::fingerprint(&f.sources().join(&placed.name)).unwrap()
     );
+}
+
+/// Review H1: a temporary name already taken (another session's file) is never removed, on the
+/// copy path or the move path.
+#[test]
+fn a_taken_temp_name_survives() {
+    let f = fixture();
+    fs::create_dir(f.sources()).unwrap();
+    let temp = temp_name();
+    fs::write(f.sources().join(&temp), b"another session's bytes").unwrap();
+    let bytes = media(4000, 30);
+    let path = f.stage.join("data");
+    for cross_device in [true, false] {
+        fs::write(&path, &bytes).unwrap();
+        hooks::refuse_move_cross_device(u32::from(cross_device));
+        let e = f.place_staged_as(&path, "a.mp4", &blake3::hash(&bytes), &temp);
+        hooks::refuse_move_cross_device(0);
+        assert!(e.is_err(), "cross device: {cross_device}");
+        assert_eq!(
+            fs::read(f.sources().join(&temp)).unwrap(),
+            b"another session's bytes",
+            "cross device: {cross_device}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes, "the staging is kept");
+    }
+}
+
+/// Review H2: the move to the temporary never takes the checked (replacing) rename, whose
+/// write-once argument holds only for content names: where neither the no-replace rename nor
+/// hard links work it copies into an exclusively created file, so an entry made under the
+/// temporary's name in the meantime survives.
+#[cfg(unix)]
+#[test]
+fn the_move_to_the_temp_never_takes_the_checked_rename() {
+    let f = fixture();
+    let bytes = media(4000, 31);
+    let before = hooks::checked_renames();
+    hooks::refuse_noreplace(u32::MAX);
+    hooks::refuse_links(u32::MAX, libc::EPERM);
+    let placed = f.place(&bytes, "a.mp4");
+    hooks::refuse_noreplace(0);
+    hooks::refuse_links(0, libc::EPERM);
+    let placed = placed.unwrap();
+    assert!(!placed.moved, "copied: no no-clobber move here");
+    assert_eq!(hooks::checked_renames() - before, 1, "only the content-named place");
+    assert_eq!(fs::read(f.sources().join(&placed.name)).unwrap(), bytes);
+    // The content-named place's window: a copy of the same bytes appearing between the check
+    // and the rename is replaced by identical bytes, and the answer is still ours.
+    let g = fixture();
+    let name = format!("b-{}.mp4", hex16(&bytes));
+    let target = g.sources().join(&name);
+    let b2 = bytes.clone();
+    hooks::refuse_noreplace(u32::MAX);
+    hooks::refuse_links(u32::MAX, libc::EPERM);
+    hooks::between_check_and_rename(move || fs::write(&target, &b2).unwrap());
+    let placed = g.place(&bytes, "b.mp4");
+    hooks::refuse_noreplace(0);
+    hooks::refuse_links(0, libc::EPERM);
+    let placed = placed.unwrap();
+    assert_eq!(placed.name, name);
+    assert_eq!(fs::read(g.sources().join(&name)).unwrap(), bytes);
+}
+
+/// Review H3: a temporary replaced by other bytes before the place is never published as ours.
+#[test]
+fn a_substituted_temp_is_not_published() {
+    let f = fixture();
+    let s = f.sources();
+    hooks::before_place(move || {
+        let temp = fs::read_dir(&s)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(".~fin-"))
+            .unwrap();
+        fs::remove_file(&temp).unwrap();
+        fs::write(&temp, b"substituted bytes").unwrap();
+    });
+    let bytes = media(4000, 32);
+    let e = f.place(&bytes, "a.mp4");
+    assert!(e.is_err(), "{e:?}");
+    let name = format!("a-{}.mp4", hex16(&bytes));
+    assert!(!f.sources().join(&name).exists(), "nothing published under the content name");
 }

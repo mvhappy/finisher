@@ -59,9 +59,12 @@ pub(crate) fn remove_at(dir: &File, name: &OsStr) -> io::Result<()> {
 /// Test hooks of the chain, per thread (the place runs on its caller's thread).
 #[cfg(any(test, feature = "test-hooks"))]
 pub(crate) mod hooks {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    type Hook = RefCell<Option<Box<dyn FnOnce()>>>;
 
     thread_local! {
+        pub(crate) static BETWEEN: Hook = const { RefCell::new(None) };
         pub(crate) static REFUSE_NOREPLACE: Cell<u32> = const { Cell::new(0) };
         pub(crate) static REFUSE_LINKS: Cell<u32> = const { Cell::new(0) };
         pub(crate) static REFUSE_LINKS_WITH: Cell<i32> = const { Cell::new(0) };
@@ -227,7 +230,12 @@ mod sys {
             return Err(e);
         }
         #[cfg(any(test, feature = "test-hooks"))]
-        hooks::CHECKED.with(|c| c.set(c.get() + 1));
+        {
+            hooks::CHECKED.with(|c| c.set(c.get() + 1));
+            if let Some(f) = hooks::BETWEEN.with(|h| h.borrow_mut().take()) {
+                f();
+            }
+        }
         // SAFETY: valid descriptors and NUL-terminated names.
         check(unsafe {
             libc::renameat(
