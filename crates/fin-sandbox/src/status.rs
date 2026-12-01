@@ -158,9 +158,9 @@ pub struct LauncherProbe {
 ///   the user's Metal caches: the profile lost `com.apple.bsd.dirhelper` and read-write on
 ///   `com.apple.metal`, `com.apple.metalfe` and `com.apple.gpuarchiver`, which removed the
 ///   residual that a confined worker could write the caches the user's other apps read. A
-///   confined cold two-frame `media.look` is p50/p95 99/117 ms with the archive against 84/94 ms
-///   unconfined and 1,373/1,433 ms confined without it (20 runs each, load ~4.4; with the user's
-///   caches it was 103/149 against 88/169 ms); #810's warm scrub (`FIN_STRICT_TIMING=1 pnpm
+///   confined cold two-frame `media.look` is p50/p95 96/100 ms with the archive against 82/87 ms
+///   unconfined and 1,336/1,351 ms confined without it (20 runs each, CPU mostly idle, load
+///   average ~3.5; with the user's caches it was 103/149 against 88/169 ms); #810's warm scrub (`FIN_STRICT_TIMING=1 pnpm
 ///   --filter @finisher/preview harness budgets`, load 8 falling to 5) p95 89.0 / 90.1 / 87.4 ms
 ///   (Chromium / Electron / open-codecs; 102.8 / 97.1 / 112.8 ms before), within §14's 120 ms.
 pub const READY: &[(Profile, Os)] = &[
