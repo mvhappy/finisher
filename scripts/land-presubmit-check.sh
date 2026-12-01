@@ -30,8 +30,8 @@
 # touched, newer than anything in the warm dir. heavy may run two checks at once (two slots), so a warm
 # dir is also held for the whole check by a flock of its own: the first free of presubmit-warm-v2,
 # presubmit-warm-v2-2 .. -N (new names: an older merged tree runs the older script, which builds in
-# presubmit-warm without this lock or the stamp; that dir is left to age out, removed once idle
-# 6 h), where N is heavy's HEAVY_SLOTS (heavy.env, default 1), or
+# presubmit-warm without this lock or the stamp; that dir is left for the operator to remove by
+# hand while the queue is idle, and counts toward the cap until then), where N is heavy's HEAVY_SLOTS (heavy.env, default 1), or
 # LAND_PRESUBMIT_WARM_DIRS when that is lower; all busy: a wait for the first. Each extra dir is made
 # on first use and costs a full warm target (tens of GB); the cap (LAND_PRESUBMIT_TARGET_MAX_GB) is a
 # soft one for all of them together, estimated before the build: this check's dir gets what the
@@ -141,7 +141,8 @@ if [ -z "$target_dir" ]; then
 fi
 mkdir -p "$target_dir"; touch "$target_dir"
 # A soft cap for every warm dir together, estimated before the build: this one may use what the
-# others hold now (in KiB; one du fails: counted as 0, with a warning). The old dir counts too.
+# others hold now (in KiB; one du fails: counted as 0, with a warning). The older script's
+# presubmit-warm counts too: it is real disk until the operator removes it.
 others_k=0
 for d in "$root"/presubmit-warm "$root"/presubmit-warm-v2*; do
   [ -d "$d" ] && [ "$d" != "$target_dir" ] || continue
@@ -150,10 +151,8 @@ for d in "$root"/presubmit-warm "$root"/presubmit-warm-v2*; do
 done
 dir_max=$(( (max_gb * 1048576 - others_k) / 1048576 )); [ "$dir_max" -ge 0 ] || dir_max=0
 others=$(( others_k / 1048576 ))
-# The per-branch dirs of before, and the older script's warm dir (presubmit-warm, which it touches at
-# each start): once idle for 6 hours (an older script's check may still build in one).
+# The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).
 find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} +
-find "$root" -mindepth 1 -maxdepth 1 -type d -name presubmit-warm -mmin +360 -exec rm -rf {} +
 # Newer than the warm dir's last build (see above), the submodules' files too; not node_modules.
 # Not in land's kept tree when it built this dir last and completely (see above).
 tree=$(pwd -P); stamp=$target_dir/.land-presubmit-tree

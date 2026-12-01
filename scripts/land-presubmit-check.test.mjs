@@ -218,19 +218,19 @@ test("a plan-only land-check (LAND_CHECK_PLAN=1) passes but does not stamp the d
   assert.equal(existsSync(STAMP(s)), false, "cleared at the start, not stamped by a plan");
 });
 
-test("the older script's warm dir goes once idle for 6 hours, and counts toward the cap until then", { skip: SKIP }, () => {
+test("the older script's warm dir is left for the operator, and counts toward the cap", { skip: SKIP }, () => {
   const s = setup();
   const root = fixtureRoot({});
   mkdirSync(join(root, "presubmit-warm"));
-  writeFileSync(join(root, "presubmit-warm", "x"), "");
-  assert.equal(run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, LAND_PRESUBMIT_TARGET_MAX_GB: "040" }).status, 0);
-  assert.ok(existsSync(join(root, "presubmit-warm")), "recently used: kept");
-  // 040 is read as 40 (base 10), and the old dir's few KiB count: 40 GiB less 4 KiB, in whole GB.
-  assert.match(readFileSync(s.log, "utf8"), / max=39 /);
+  writeFileSync(join(root, "presubmit-warm", "x"), Buffer.alloc(64 * 1024, 1));   // blocks on any fs, tmpfs too
   const idle = new Date(Date.now() - 7 * 3600e3);
   utimesSync(join(root, "presubmit-warm"), idle, idle);
-  assert.equal(run(s, { LAND_PRESUBMIT_TARGET_ROOT: root }).status, 0);
-  assert.equal(existsSync(join(root, "presubmit-warm")), false);
+  assert.equal(run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, LAND_PRESUBMIT_TARGET_MAX_GB: "040" }).status, 0);
+  assert.ok(existsSync(join(root, "presubmit-warm", "x")), "idle for hours: still kept");
+  // 040 is read as 40 (base 10), less what the old dir holds, in KiB, as whole GB.
+  const k = Number(spawnSync("du", ["-sk", join(root, "presubmit-warm")], { encoding: "utf8" }).stdout.split(/\s/)[0]);
+  assert.ok(k > 0);
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(` max=${Math.floor((40 * 1048576 - k) / 1048576)} `));
   assert.ok(existsSync(DIR(root)));
 });
 
