@@ -528,8 +528,8 @@ fn remove(
     Ok(kind)
 }
 
-/// Validates the unpacked plugin in `dir` (`source`: `registry`, the default, `bundled` or
-/// `dev`); resolves to the `ValidationReport` JSON. Offline: nothing is fetched or run.
+/// Validates the unpacked plugin in `dir` (`source`: `registry`, the default, `bundled`, `dev`
+/// or `local`, a person's own pack); resolves to the `ValidationReport` JSON. Offline: nothing is fetched or run.
 #[allow(clippy::disallowed_methods)] // a plugin source directory, never a library path
 #[napi(catch_unwind, ts_return_type = "Promise<string>")]
 pub fn validate_manifest<'e>(
@@ -548,7 +548,7 @@ pub fn validate_manifest<'e>(
             Err(other) => {
                 return Err(reject(
                     CoreError::new("INVALID_OP", format!("unknown source {other:?}"))
-                        .with_fix("use registry, bundled or dev"),
+                        .with_fix("use registry, bundled, dev or local"),
                 ));
             }
         };

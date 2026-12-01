@@ -174,6 +174,13 @@ describe("Registry", () => {
     const reserved = tree("reserved", { ...manifest(), id: "@finisher/pack" });
     expect((JSON.parse(await validateManifest(reserved)) as ValidationReport).ok).toBe(false);
     expect((JSON.parse(await validateManifest(reserved, "bundled")) as ValidationReport).ok).toBe(true);
+    // The `local` source admits exactly the person's two packs; bundled may not use `@local` (8I).
+    const local = tree("local", { ...manifest(), id: "@local/user" });
+    expect((JSON.parse(await validateManifest(local, "local")) as ValidationReport).ok).toBe(true);
+    const bundledLocal = JSON.parse(await validateManifest(local, "bundled")) as ValidationReport;
+    expect(bundledLocal.errors?.map((e) => e.details.reason)).toEqual(["localReserved"]);
+    const notLocal = JSON.parse(await validateManifest(reserved, "local")) as ValidationReport;
+    expect(notLocal.errors?.map((e) => e.details.reason)).toEqual(["localPackId"]);
   });
 
   test("long_calls_do_not_block_event_loop", async () => {
