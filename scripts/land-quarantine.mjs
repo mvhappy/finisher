@@ -5,7 +5,8 @@
 // The flaky file is land-check's list of tests that failed in their group and passed on the rerun
 // (one id per line, as land-vitest.mjs and land-rust-tests.mjs write $LAND_FLAKY_FILE). Each id on
 // scripts/flaky-quarantine.json (a known flake with an open `Flaky:` issue) gets a
-// `  quarantined flake: <id> (#N)` line on stdout and, when the check runs in the merge queue's
+// `  quarantined flake: <id> (#N)` line on stdout, and each id not on it a `  flaky, not quarantined:
+// <id>: file a Flaky: issue and add it` line (a new flake must not pass unseen); and, when the check runs in the merge queue's
 // runner (LAND_ENTRIES set, LAND_PRESUBMIT_RESULT not: land submit's presubmit is a dry run), one
 // comment per issue naming the test(s), the range LAND_BASE..LAND_HEAD and the date.
 // It records and reports; it never changes a verdict: the rerun-once policy is land-check's, and a
@@ -55,9 +56,15 @@ export function commentBody(ids, range, day) {
  */
 export async function quarantineReport({ flaky, entries, env = process.env, comment = addComment, now = new Date() }) {
   const byId = new Map(entries.filter((e) => e && typeof e.id === "string" && Number.isInteger(e.issue)).map((e) => [e.id, e.issue]));
-  const hits = [...new Set(flaky)].filter((id) => byId.has(id)).map((id) => ({ id, issue: byId.get(id) }));
-  const lines = hits.slice(0, MAX_LINES).map((h) => `  quarantined flake: ${h.id} (#${h.issue})`);
-  if (hits.length > MAX_LINES) lines.push(`  … and ${hits.length - MAX_LINES} more quarantined flakes: see the FLAKY blocks in the log`);
+  const ids = [...new Set(flaky)];
+  const hits = ids.filter((id) => byId.has(id)).map((id) => ({ id, issue: byId.get(id) }));
+  const unlisted = ids.filter((id) => !byId.has(id));
+  const all = [
+    ...hits.map((h) => `  quarantined flake: ${h.id} (#${h.issue})`),
+    ...unlisted.map((id) => `  flaky, not quarantined: ${id}: file a Flaky: issue and add it to scripts/flaky-quarantine.json`),
+  ];
+  const lines = all.slice(0, MAX_LINES);
+  if (all.length > MAX_LINES) lines.push(`  … and ${all.length - MAX_LINES} more: see the FLAKY blocks in the log`);
   const warnings = [];
   const commented = [];
   // Only the merge queue's runner comments: a presubmit (land submit) is a dry run of the same check.

@@ -20,8 +20,11 @@ function recorder(answer = { ok: true }) {
 test("a listed id that passed on its rerun: its summary line, and one comment in the runner", async () => {
   const c = recorder();
   const r = await quarantineReport({ flaky: [ID, "unlisted > test"], entries, env: RUNNER, comment: c.comment, now: NOW });
-  assert.deepEqual(r.lines, [`  quarantined flake: ${ID} (#77)`]);
-  assert.equal(c.calls.length, 1);
+  assert.deepEqual(r.lines, [
+    `  quarantined flake: ${ID} (#77)`,
+    "  flaky, not quarantined: unlisted > test: file a Flaky: issue and add it to scripts/flaky-quarantine.json",
+  ]);
+  assert.equal(c.calls.length, 1, "the unlisted one gets no comment");
   assert.equal(c.calls[0].issue, 77);
   assert.match(c.calls[0].body, new RegExp(ID.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.match(c.calls[0].body, /range `aaa\.\.bbb`, 2026-12-01/);
@@ -46,11 +49,25 @@ test("the presubmit (LAND_PRESUBMIT_RESULT) and a check by hand (no LAND_ENTRIES
   }
 });
 
-test("an unlisted id: no line, no comment", async () => {
+test("an unlisted id: a line asking for an issue, no comment", async () => {
   const c = recorder();
   const r = await quarantineReport({ flaky: ["fin-a::t other", "apps/x.test.ts"], entries, env: RUNNER, comment: c.comment, now: NOW });
-  assert.deepEqual(r, { lines: [], warnings: [], commented: [] });
+  assert.deepEqual(r, {
+    lines: [
+      "  flaky, not quarantined: fin-a::t other: file a Flaky: issue and add it to scripts/flaky-quarantine.json",
+      "  flaky, not quarantined: apps/x.test.ts: file a Flaky: issue and add it to scripts/flaky-quarantine.json",
+    ],
+    warnings: [],
+    commented: [],
+  });
   assert.equal(c.calls.length, 0);
+});
+
+test("listed and unlisted together: the listed first, each named once", async () => {
+  const r = await quarantineReport({ flaky: ["new::t", ID, ID], entries, env: {}, now: NOW });
+  assert.equal(r.lines.length, 2);
+  assert.match(r.lines[0], /^  quarantined flake: /);
+  assert.match(r.lines[1], /^  flaky, not quarantined: new::t: /);
 });
 
 test("a comment that fails or throws is a warning, never an error", async () => {
@@ -66,7 +83,7 @@ test("past MAX_LINES the lines are cut, with a count", async () => {
   const many = Array.from({ length: MAX_LINES + 3 }, (_, i) => ({ id: `t${String(i).padStart(2, "0")}`, issue: 5, added: "2026-12-01" }));
   const r = await quarantineReport({ flaky: many.map((e) => e.id), entries: many, env: {}, now: NOW });
   assert.equal(r.lines.length, MAX_LINES + 1);
-  assert.match(r.lines.at(-1), /and 3 more quarantined flakes/);
+  assert.match(r.lines.at(-1), /and 3 more: see the FLAKY blocks/);
 });
 
 test("the date is Berlin's, the list reader names what is wrong, and the shipped list parses", () => {
@@ -131,12 +148,13 @@ test("land-check: the presubmit and a check by hand print the line and comment n
   }
 });
 
-test("land-check: an unlisted flake has no quarantine line and no comment; a failing comment changes nothing", { skip: SKIP }, () => {
+test("land-check: an unlisted flake is named as not quarantined, with no comment; a failing comment changes nothing", { skip: SKIP }, () => {
   const c = checkout(LIST);
   const r = land(c, "apps/finisherd/test/y.test.ts > another flake", { LAND_ENTRIES: "e1" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /FLAKY: apps\/finisherd\/test\/y\.test\.ts/);
   assert.doesNotMatch(r.stdout, /quarantined flake/);
+  assert.match(r.stdout, /flaky, not quarantined: apps\/finisherd\/test\/y\.test\.ts > another flake: file a Flaky: issue/);
   assert.equal(existsSync(c.log), false);
   // gt failing: a warning on stderr, the same verdict.
   const d = checkout(LIST);
