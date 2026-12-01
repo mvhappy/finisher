@@ -53,10 +53,13 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 [ -z "${LAND_FAILURES_OUT:-}" ] || rm -f "$LAND_FAILURES_OUT"
 die() { echo "land-check: $*" >&2; exit 1; }
+# The machine is not fit for a check (too little disk, a missing tool): exit 75 (EX_TEMPFAIL), which
+# land-runner reads as "not this branch": it requeues the batch and backs off instead of rejecting.
+machine() { echo "land-check: $*" >&2; exit 75; }
 fmt() { local s=$1; if [ "$s" -lt 60 ]; then echo "${s}s"; else printf '%dm%02ds' $((s / 60)) $((s % 60)); fi; }
 
 # The tools every check needs, before anything runs: a missing one is the machine's fault (a
-# runner started without the user's PATH), and the lane must see that it is not its branch (exit 2).
+# runner started without the user's PATH), and the lane must see that it is not its branch (exit 75).
 # The plan alone needs node and cargo. cargo-deny is skipped with FIN_SKIP_DENY=1, as the gates do;
 # cargo-nextest only when LAND_RUST_RUNNER=nextest demands it (otherwise its absence falls back).
 # The shell's own tests (LAND_CHECK_STEPS) check nothing unless LAND_CHECK_PREFLIGHT=1.
@@ -72,7 +75,7 @@ preflight() {
   for t in "${missing[@]}"; do
     echo "land-check: $t not found on PATH ($PATH): the queue machine's environment is broken, not this branch" >&2
   done
-  exit 2
+  exit 75   # as machine() does, after naming every missing tool
 }
 if [ -z "${LAND_CHECK_STEPS:-}" ] || [ "${LAND_CHECK_PREFLIGHT:-0}" = 1 ]; then preflight; fi
 
@@ -306,7 +309,7 @@ disk() {
   fi
   for d in . "$dir"; do
     gb=$(free_gb "$d")
-    [ "$gb" -ge "$need" ] || die "the machine has only ${gb} GB free where $d is (need $need): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
+    [ "$gb" -ge "$need" ] || machine "the machine has only ${gb} GB free where $d is (need $need): free space on it (old target dirs, archive/ scratch); the landing itself is not at fault"
   done
   echo "free: $(free_gb .) GB here, $(free_gb "$dir") GB at the target dir; target dir ${size:-0} GB"
 }
