@@ -8,11 +8,15 @@
 //! `kinds` list is in `ContributionKind::ALL`'s order, as the plan's `previewApi`.
 //!
 //! The surfaces typed so far (plan 8K Task 2: status items, badges, toasts, panes, inspectors and
-//! rail items) are checked in `surfaces` and `tree`, wherever listed; their message keys are
+//! rail items; Task 3: handles, tools and overlays) are checked in `surfaces`, `tree`,
+//! `gestures` and `overlays`, over `bindings`, wherever listed; their message keys are
 //! `messages::keys`, which `validate::messages` checks against the `en` catalogue.
 
+mod bindings;
+mod gestures;
 mod keys;
 pub(super) mod messages;
+mod overlays;
 mod surfaces;
 mod tree;
 
@@ -25,6 +29,8 @@ use crate::manifest::{Manifest, ui};
 pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     surfaces::check(m, out);
     keys::check(m, out);
+    gestures::check(m, out);
+    overlays::check(m, out);
     preview(m, ctx, out);
 }
 

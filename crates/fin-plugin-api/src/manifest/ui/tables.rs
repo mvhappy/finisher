@@ -11,13 +11,17 @@ use super::chords::{
 };
 use super::context::{CONTEXT_ID_PATHS, CONTEXT_PATHS, LIVE_SOURCES};
 use super::expr::{ExprOp, MAX_EXPR_DEPTH, MAX_EXPR_NODES};
+use super::handles::HANDLE_SHAPES;
 use super::keys::{MENU_LOCATIONS, TOOLBAR_ZONES};
+use super::marks::{CLIP_AS, CLIP_MARKS_MAX, LANE_MARKS_MAX, MARK_SHAPES};
+use super::spaces::{GESTURE_OPTIONS, GESTURES, Space};
 use super::vocab::{ELEMENTS, FIELD_KINDS, LIVE_ELEMENTS, RESERVED_ELEMENTS};
 use crate::icons::HOST_ICONS;
 use crate::manifest::COMMAND_CATEGORIES;
 
-/// The export's version: a mirror of another shape fails to generate.
-pub const UI_TABLES_VERSION: u32 = 1;
+/// The export's major version: bumped only on breaking shape changes (additive fields keep the
+/// same version); a mirror expecting another version fails to generate.
+pub const UI_TABLES_VERSION: u32 = 2;
 
 /// The expression form's table.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -28,7 +32,16 @@ pub struct UiExprTable {
     pub max_depth: usize,
 }
 
-/// The closed tables of declarative surfaces, menus, chords, and icons.
+/// A coordinate space and where it is drawn (fc §5.12).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UiSpaceRow {
+    pub name: String,
+    /// `preview` or `timeline`.
+    pub on: String,
+}
+
+/// The closed tables of declarative surfaces, gestures, overlays, menus, chords, and icons.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiTables {
@@ -50,6 +63,14 @@ pub struct UiTables {
     pub reserved_chords: Vec<String>,
     pub panel_escape_chord: String,
     pub trust_actions: Vec<String>,
+    pub spaces: Vec<UiSpaceRow>,
+    pub gestures: Vec<String>,
+    pub gesture_options: Vec<String>,
+    pub handle_shapes: Vec<String>,
+    pub mark_shapes: Vec<String>,
+    pub clip_as: Vec<String>,
+    pub clip_marks_max: u32,
+    pub lane_marks_max: u32,
 }
 
 /// The tables, in their own order.
@@ -78,5 +99,22 @@ pub fn export() -> UiTables {
         reserved_chords: own(RESERVED_CHORDS),
         panel_escape_chord: PANEL_ESCAPE_CHORD.to_string(),
         trust_actions: own(TRUST_ACTIONS),
+        spaces: Space::ALL
+            .iter()
+            .map(|s| UiSpaceRow {
+                name: s.as_str().into(),
+                on: match s.on() {
+                    super::spaces::On::Preview => "preview".into(),
+                    super::spaces::On::Timeline => "timeline".into(),
+                },
+            })
+            .collect(),
+        gestures: own(GESTURES),
+        gesture_options: own(GESTURE_OPTIONS),
+        handle_shapes: own(HANDLE_SHAPES),
+        mark_shapes: own(MARK_SHAPES),
+        clip_as: own(CLIP_AS),
+        clip_marks_max: CLIP_MARKS_MAX,
+        lane_marks_max: LANE_MARKS_MAX,
     }
 }

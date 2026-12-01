@@ -2,7 +2,8 @@
 //! keys in the plugin's catalogue), as (JSON pointer, key), for `validate::messages`, which
 //! checks each is well formed and in the `en` catalogue: surfaces' labels, titles and messages,
 //! every key in a tree (titles, texts, labels), inspector titles and entry labels, rail item
-//! labels, and the `description`s of state schemas.
+//! labels, the `description`s of state schemas, handles' labels, tools' titles and labels, and
+//! overlays' labels.
 
 use crate::manifest::Manifest;
 use crate::manifest::ui::vocab::{Element, Text};
@@ -122,6 +123,28 @@ pub(in crate::validate) fn keys(m: &Manifest) -> Keys {
     }
     for (i, x) in ui.keymaps.iter().flatten().enumerate() {
         key(&mut out, format!("{UI}/keymaps/{i}/title"), &x.title);
+    }
+    for (i, x) in ui.handles.iter().flatten().enumerate() {
+        key(&mut out, format!("{UI}/handles/{i}/label"), &x.label);
+    }
+    for (i, x) in ui.tools.iter().flatten().enumerate() {
+        key(&mut out, format!("{UI}/tools/{i}/title"), &x.title);
+        key(&mut out, format!("{UI}/tools/{i}/label"), &x.label);
+    }
+    if let Some(o) = &ui.overlays {
+        let lanes = [("timeline", &o.timeline), ("preview", &o.preview)];
+        for (k, list) in lanes {
+            for (i, x) in list.iter().flatten().enumerate() {
+                if let Some(l) = &x.label {
+                    key(&mut out, format!("{UI}/overlays/{k}/{i}/label"), l);
+                }
+            }
+        }
+        for (i, x) in o.clip.iter().flatten().enumerate() {
+            if let Some(l) = &x.label {
+                key(&mut out, format!("{UI}/overlays/clip/{i}/label"), l);
+            }
+        }
     }
     out
 }

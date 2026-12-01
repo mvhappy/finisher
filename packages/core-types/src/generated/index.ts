@@ -1747,6 +1747,13 @@ export type Chroma = "mono" | "yuv420" | "yuv422" | "yuv444";
  */
 export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
 /**
+ * How a clip overlay draws its marks on the clip body (fc §5.13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ClipAs".
+ */
+export type ClipAs = "strip" | "heat" | "ticks" | "keys" | "label";
+/**
  * A codec profile a capability row is about (absent: the codec as a whole).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2065,6 +2072,13 @@ export type ProjectPolicy = "default" | "never" | "unknown";
  * via the `definition` "JournalState".
  */
 export type JournalState = "off" | "on" | "suspended";
+/**
+ * A mark's shape, for timeline and preview overlays and a tool's draft (fc §5.13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MarkShape".
+ */
+export type MarkShape = ("marker" | "range" | "heat" | "box" | "path" | "polyline" | "polygon") | "label" | "thumb";
 /**
  * What a `drop` accepts: ids of these, never files or paths.
  *
@@ -2785,6 +2799,21 @@ export type FsAccess = "read" | "readWrite";
  */
 export type FsScope = "pluginData";
 /**
+ * A tool's gesture: what the host turns the pointer into.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Gesture".
+ */
+export type Gesture = "point" | "drag" | "rect" | "path" | "range" | "pick";
+/**
+ * A gesture's modifiers, by meaning: the client maps each to its own keys and buttons, so no
+ * key or button name is accepted (fc §5.12, U9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GestureOption".
+ */
+export type GestureOption = "constrain" | "alternate" | "fine";
+/**
  * What a job may do under a handle.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2798,6 +2827,13 @@ export type HandleAccess = "read" | "readWrite";
  * via the `definition` "HandleKind".
  */
 export type HandleKind = "dir" | "file";
+/**
+ * A handle's shape.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleShape".
+ */
+export type HandleShape = "point" | "box" | "path" | "angle" | "range";
 /**
  * Where [`ProbeDeepResult::hdr`] came from.
  *
@@ -3440,6 +3476,13 @@ export type WorkerSandbox = "none" | "landlock" | "worker";
  */
 export type ModelState = "fetching" | "verifying" | "ready" | "failed";
 /**
+ * Where a handle, tool or overlay is drawn.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "On".
+ */
+export type On = "preview" | "timeline";
+/**
  * The state of an asset's original file, as the worker's opener would find it.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3655,6 +3698,13 @@ export type PendingEvent =
  * via the `definition` "PendingState".
  */
 export type PendingState = "queued" | "sent" | "sentUnpredicted";
+/**
+ * What a `pick` gesture picks.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PickTarget".
+ */
+export type PickTarget = "item" | "asset" | "track" | "mark";
 /**
  * A cloud placeholder (Decision 12): catalogued from metadata only, never opened unless the
  * library has `hydrate`.
@@ -8242,6 +8292,29 @@ export interface Check {
   ok: boolean;
 }
 /**
+ * A clip overlay: a strip, heat map, ticks, keyframe marks or a label on the clip body.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ClipOverlay".
+ */
+export interface ClipOverlay {
+  artifact?: string;
+  as: ClipAs;
+  /**
+   * `item:<kind>` or `effect:<kind>`.
+   */
+  for: string;
+  id: string;
+  label?: string;
+  marks?: string;
+  slot?: string;
+  /**
+   * Always `itemTime`.
+   */
+  space: string;
+  when?: UiExpr;
+}
+/**
  * One codec (and profile and bit depth, when the row is about one) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8954,6 +9027,20 @@ export interface DolbyVision {
   level: number;
   profile: number;
   rpu: boolean;
+}
+/**
+ * What the host draws while the gesture runs: a mark shape or the plugin's handles, exactly
+ * one.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Draft".
+ */
+export interface Draft {
+  /**
+   * Ids of the plugin's `ui.handles`.
+   */
+  handles?: string[];
+  shape?: MarkShape;
 }
 /**
  * [`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned
@@ -13471,6 +13558,37 @@ export interface OriginalFact {
   state: OriginalState;
 }
 /**
+ * A timeline or preview overlay.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Overlay".
+ */
+export interface Overlay {
+  /**
+   * An artifact kind (a built-in name or `@<publisher>/<name>:<kind>`); with `marks`.
+   */
+  artifact?: string;
+  as: MarkShape;
+  id: string;
+  /**
+   * A message key naming the lane.
+   */
+  label?: string;
+  /**
+   * The artifact's mark set.
+   */
+  marks?: string;
+  /**
+   * A slot path `@<publisher>/<name>:<slot><pointer>`, instead of `artifact`.
+   */
+  slot?: string;
+  /**
+   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+   */
+  space: string;
+  when?: UiExpr;
+}
+/**
  * A state-driven side pane: a tree of the vocabulary.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16647,6 +16765,64 @@ export interface Toast {
   message: string;
 }
 /**
+ * A tool on the preview or the timeline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Tool".
+ */
+export interface Tool {
+  commit: ToolCommit;
+  /**
+   * A name from the host's cursor set (sub-project 9's).
+   */
+  cursor: string;
+  draft?: Draft;
+  gesture: Gesture;
+  /**
+   * A name from the host's icon set.
+   */
+  icon: string;
+  id: string;
+  /**
+   * A chord that activates the tool; its grammar and the reserved chords are 8K Task 5's.
+   */
+  keybinding?: string;
+  /**
+   * A message key (§5.16's lint).
+   */
+  label: string;
+  on: On;
+  options?: GestureOption[];
+  pick?: PickTarget;
+  /**
+   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+   */
+  space: string;
+  /**
+   * A message key: the tool's name in the toolbar and its tooltip.
+   */
+  title: string;
+  when?: UiExpr;
+}
+/**
+ * The command a tool runs on release.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ToolCommit".
+ */
+export interface ToolCommit {
+  /**
+   * Arguments bound as a button's; never the geometry's.
+   */
+  args?: {
+    [k: string]: Bind;
+  };
+  /**
+   * One of the plugin's own commands.
+   */
+  command: string;
+}
+/**
  * The transcript artifact (kv [`TRANSCRIPT_KV`]).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16738,7 +16914,7 @@ export interface UiContributions {
   /**
    * Kind `ui.handles`.
    */
-  handles?: unknown[];
+  handles?: UiHandle[];
   /**
    * Kind `ui.inspectors`.
    */
@@ -16784,7 +16960,31 @@ export interface UiContributions {
   /**
    * Kind `ui.tools`.
    */
-  tools?: unknown[];
+  tools?: Tool[];
+}
+/**
+ * A handle on the preview or the timeline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiHandle".
+ */
+export interface UiHandle {
+  binds: {
+    [k: string]: string;
+  };
+  for: string;
+  id: string;
+  /**
+   * A message key (§5.16's lint).
+   */
+  label: string;
+  on: On;
+  shape: HandleShape;
+  /**
+   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+   */
+  space: string;
+  when?: UiExpr;
 }
 /**
  * `contributes.ui.overlays`.
@@ -16796,9 +16996,9 @@ export interface UiOverlays {
   /**
    * Kind `ui.overlays.clip`.
    */
-  clip?: unknown[];
-  preview?: unknown[];
-  timeline?: unknown[];
+  clip?: ClipOverlay[];
+  preview?: Overlay[];
+  timeline?: Overlay[];
 }
 /**
  * `contributes.ui.surfaces`.
@@ -16828,7 +17028,20 @@ export interface UiExprTable {
   ops: ExprOp[];
 }
 /**
- * The closed tables of declarative surfaces, menus, chords, and icons.
+ * A coordinate space and where it is drawn (fc §5.12).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiSpaceRow".
+ */
+export interface UiSpaceRow {
+  name: string;
+  /**
+   * `preview` or `timeline`.
+   */
+  on: string;
+}
+/**
+ * The closed tables of declarative surfaces, gestures, overlays, menus, chords, and icons.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UiTables".
@@ -16836,19 +17049,27 @@ export interface UiExprTable {
 export interface UiTables {
   chordKeys: string[];
   chordModifiers: string[];
+  clipAs: string[];
+  clipMarksMax: number;
   commandCategories: string[];
   contextIdPaths: string[];
   contextPaths: string[];
   elements: string[];
   expr: UiExprTable;
   fieldKinds: string[];
+  gestureOptions: string[];
+  gestures: string[];
+  handleShapes: string[];
   icons: string[];
+  laneMarksMax: number;
   liveElements: string[];
   liveSources: string[];
+  markShapes: string[];
   menuLocations: string[];
   panelEscapeChord: string;
   reservedChords: string[];
   reservedElements: string[];
+  spaces: UiSpaceRow[];
   toolbarZones: string[];
   trustActions: string[];
   version: number;
