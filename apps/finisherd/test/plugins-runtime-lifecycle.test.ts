@@ -64,7 +64,7 @@ async function rig(packages: object[], opts: { cpu?: boolean } = {}): Promise<Ri
       testKinds: false,
       cgroups: "off",
       cores: opts.cpu === true ? 1 : 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(opts.cpu === true ? { ...ECHO, resources: ["cpu"] } : ECHO);

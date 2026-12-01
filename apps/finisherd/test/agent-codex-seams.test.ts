@@ -17,6 +17,7 @@ import * as sessionDirsModule from "../src/agent/session-dirs.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 const WIN = process.platform === "win32";
 const require = process.env.FIN_REQUIRE_LANDLOCK === "1" || process.env.FIN_REQUIRE_SANDBOX === "1";
@@ -86,12 +87,7 @@ const session = () => ({ id: SESSION_ID, projectId: "01P0000000000000000000000A"
 
 async function run(box: SessionSandbox, argv: readonly string[], env?: Record<string, string>) {
   const child = await Effect.runPromise(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", ...(env === undefined ? {} : { env }) }));
-  child.stdin.end();
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (b) => (stdout += String(b)));
-  child.stderr.on("data", (b) => (stderr += String(b)));
-  const exit = await child.exited;
+  const { exit, stdout, stderr } = await collectOutput(child, child.exited);
   return { code: exit.code, stdout, stderr };
 }
 
@@ -233,10 +229,7 @@ describe("Codex host sandboxes (Decisions 8, 22)", () => {
       expect(box.env.CODEX_HOME).toBeUndefined();
       expect(readdirSync(join(d.serverData, "agents", id, "provider"))).toEqual([]);
       const cli = await Effect.runPromise(box.spawn(printEnv("CODEX_HOME", "HOME"), { cwd: box.workspace, stdio: "pipe", cliHome: true }));
-      cli.stdin.end();
-      let out = "";
-      cli.stdout.on("data", (b) => (out += String(b)));
-      await cli.exited;
+      const out = (await collectOutput(cli, cli.exited)).stdout;
       expect(lines(out)).toEqual({ CODEX_HOME: codexHome, HOME: "/home/u" });
       expect(input().cliHome).toEqual([codexHome]);
       expect(() => assertSessionEnv(box.env, { id, harness: "codex" }, { host: true, expect: box.env })).not.toThrow();
@@ -249,11 +242,8 @@ describe("Codex host sandboxes (Decisions 8, 22)", () => {
       expect(box.mode).toBe("launcher");
       const sh = async (cmd: string, cliHome: boolean) => {
         const c = await Effect.runPromise(box.spawn(["/bin/sh", "-c", cmd], { cwd: box.workspace, stdio: "pipe", ...(cliHome ? { cliHome: true as const } : {}) }));
-        c.stdin.end();
-        let o = "";
-        c.stdout.on("data", (b) => (o += String(b)));
-        c.stderr.resume();
-        return { code: (await c.exited).code, stdout: o };
+        const { exit, stdout } = await collectOutput(c, c.exited);
+        return { code: exit.code, stdout };
       };
       // The CLI process reads and rewrites its own home (a token refresh), and keeps its state there.
       expect(await sh('cat "$CODEX_HOME/auth.json" && echo id > "$CODEX_HOME/installation_id"', true)).toEqual({ code: 0, stdout: '{"tokens":{}}' });
