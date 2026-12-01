@@ -160,6 +160,17 @@ fn env_on(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")
 }
 
+/// How long a condition wait in the server tests (the server's `finisherd.json`, a journal
+/// entry, a released `db.lock`) runs before the test calls it hung. Each wait ends on its
+/// condition; this bound only guards against a hang, it is no latency budget. Loading finisherd
+/// takes a CPU-second or two, but four starting at once took 23-36 s at load about 70 on 8 cores
+/// (#1022), past the 30 s these bounds once were.
+pub const HANG_GUARD: Duration = Duration::from_secs(300);
+
+/// How long a server start takes before its log is printed: a notice, the wait goes on to
+/// [`HANG_GUARD`] (#1016).
+const SLOW_START: Duration = Duration::from_secs(30);
+
 /// The body of each test binary's `server_tests_ran_or_explicitly_skipped`: passes when the
 /// server tests can run (the test-hooks binary included, so none of them skips silently), or
 /// when `FIN_SKIP_SERVER_TESTS=1` asks to skip them.
@@ -299,7 +310,13 @@ impl Server {
             .spawn()
             .expect("spawn finisherd");
         self.child = Some(child);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        // A start the host slows down (a cold target, a loaded run) shows its log after
+        // `SLOW_START`, written to the process's stderr itself (libtest captures only
+        // `eprintln!`), so a run that sits here says why (#1016).
+        use std::io::Write as _;
+        let started = Instant::now();
+        let deadline = started + HANG_GUARD;
+        let mut noted = false;
         loop {
             if let Ok(text) = std::fs::read_to_string(&info)
                 && let Ok(json) = serde_json::from_str::<Value>(&text)
@@ -312,9 +329,17 @@ impl Server {
             }
             assert!(
                 Instant::now() < deadline,
-                "finisherd did not start: {}",
+                "finisherd did not start within {HANG_GUARD:?}: {}",
                 self.log()
             );
+            if !noted && started.elapsed() > SLOW_START {
+                noted = true;
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "notice: finisherd has not started after {SLOW_START:?}; still waiting. Its log so far:\n{}",
+                    self.log()
+                );
+            }
             std::thread::sleep(Duration::from_millis(25));
         }
     }
@@ -341,7 +366,7 @@ impl Server {
         let Ok(projects) = std::fs::read_dir(self.sd.join("projects")) else {
             return;
         };
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + HANG_GUARD;
         for p in projects.flatten() {
             let lock = p.path().join("db.lock");
             let Ok(f) = std::fs::OpenOptions::new()
@@ -354,7 +379,7 @@ impl Server {
             while let Err(std::fs::TryLockError::WouldBlock) = f.try_lock() {
                 assert!(
                     Instant::now() < deadline,
-                    "{} is still held 30 s after the server stopped",
+                    "{} is still held {HANG_GUARD:?} after the server stopped",
                     lock.display()
                 );
                 std::thread::sleep(Duration::from_millis(10));

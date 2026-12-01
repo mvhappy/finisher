@@ -24,7 +24,10 @@ pub use file_commands::{
     DEFAULT_FILE_COMMAND_TIMEOUT_S, FileCommandContribution, FileDirection,
     MAX_FILE_COMMAND_TIMEOUT_S, MAX_MEDIA_TYPES,
 };
-pub use id::{DEV_PUBLISHER, IdError, PluginId, RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS};
+pub use id::{
+    DEV_PUBLISHER, IdError, LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, PluginId,
+    RESERVED_DEVICE_NAMES, RESERVED_PUBLISHERS,
+};
 pub use runtime::{Platform, Runtime};
 pub use ui::{UiContributions, UiOverlays, UiSurfaces};
 
