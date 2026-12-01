@@ -50,10 +50,9 @@ pub use manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
     CommandContribution, Contributes, FileCommandContribution, FileDirection,
     FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError,
-    LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES,
-    Manifest, ModelFile, ModelRef, Platform, PluginFilter, PluginId, PluginKind,
-    ProfileContribution, Publisher, Runtime, SettingContribution, SettingScope, SettingType,
-    SuggestionContribution,
+    LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile,
+    ModelRef, Platform, PluginFilter, PluginId, PluginKind, ProfileContribution, Publisher,
+    Runtime, SettingContribution, SettingScope, SettingType, SuggestionContribution,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{

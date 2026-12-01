@@ -6,8 +6,9 @@
 //   arm on a source name (`"bundled" =>`, `"registry" | "dev" =>`). The refused enums are derived,
 //   not listed: every enum with a `Bundled` or `Dev` variant declared in `ENUM_SOURCES`, minus
 //   `Program` (`fin-sandbox`, `fin-jobhost`: an executable, not a plugin source);
-// - P4 a publisher-scope read: `.is_reserved()`, `.is_dev()`, `RESERVED_PUBLISHERS`,
-//   `DEV_PUBLISHER` (a `fn is_reserved` definition is not a read);
+// - P4 a publisher-scope read: `.is_reserved()`, `.is_dev()`, `.is_local()`, `.is_local_pack()`,
+//   `RESERVED_PUBLISHERS`, `DEV_PUBLISHER`, `LOCAL_PUBLISHER` (a `fn is_reserved` definition is
+//   not a read);
 // - P5 a plugin-id literal (as in TypeScript); P6 a `BUNDLED_PLUGINS` read;
 // - content: host content compiled in (`include_str!("…/templates/…")`, roles, prompts, skills),
 //   which P0b moves into packs (allowed only as a debt).
@@ -110,7 +111,7 @@ export function moduleName(path) {
 const LIT = "bundled|registry|dev|local";
 const P1 = [new RegExp(String.raw`\bsource(?:\.kind)?\s*[!=]=\s*"(?:${LIT})"`), new RegExp(String.raw`"(?:${LIT})"\s*[!=]=\s*[\w.]*\bsource\b`)];
 const ARM = /(?:^|[|(,])\s*"(?:bundled|registry|dev)"\s*(?:\||=>)/;
-const P4 = [/\.is_reserved\(\)/, /\.is_dev\(\)/, /\bRESERVED_PUBLISHERS\b/, /\bDEV_PUBLISHER\b/];
+const P4 = [/\.is_reserved\(\)/, /\.is_dev\(\)/, /\.is_local(?:_pack)?\(\)/, /\bRESERVED_PUBLISHERS\b/, /\bDEV_PUBLISHER\b/, /\bLOCAL_PUBLISHER\b/];
 const P6 = /\bBUNDLED_PLUGINS\b/;
 const CONTENT = /\binclude_(?:str|bytes)!\(\s*"(?:[^"]*\/)?(?:templates|roles|prompts|skills)\//;
 
@@ -140,7 +141,7 @@ export function rustFindings(text, ctx) {
     let rule;
     if (P1.some((r) => r.test(line))) rule = "P1";
     else if (variantPath.some((r) => r.test(line)) || bareVariant.some((r) => r.test(line)) || ARM.test(line)) rule = "P2";
-    else if (P4.some((r) => r.test(line)) && !/\bfn\s+is_(?:reserved|dev)\b/.test(line)) rule = "P4";
+    else if (P4.some((r) => r.test(line)) && !/\bfn\s+is_(?:reserved|dev|local|local_pack)\b/.test(line)) rule = "P4";
     else if (ctx.p5(line)) rule = "P5";
     else if (P6.test(line)) rule = "P6";
     else if (CONTENT.test(line)) rule = "content";

@@ -49,8 +49,8 @@ fn local_is_the_two_person_packs_only_and_bundled_may_not_use_it() {
             refusals,
             [
                 Some(ScopeRefusal::LocalReserved),
-                Some(ScopeRefusal::Reserved),
-                Some(ScopeRefusal::Reserved),
+                Some(ScopeRefusal::LocalScope),
+                Some(ScopeRefusal::LocalScope),
                 None
             ],
             "{pack}"
@@ -58,7 +58,7 @@ fn local_is_the_two_person_packs_only_and_bundled_may_not_use_it() {
     }
     assert_eq!(
         provenance::scope_refusal(&id("@local/workspace"), SourceClass::Local),
-        Some(ScopeRefusal::Reserved)
+        Some(ScopeRefusal::LocalScope)
     );
     assert_eq!(
         ALL.map(provenance::content_only),

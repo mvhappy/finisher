@@ -17,12 +17,15 @@ pub fn scope_refusal(id: &PluginId, source: SourceClass) -> Option<ScopeRefusal>
     if source == SourceClass::Local {
         return match (id.is_local_pack(), id.is_local()) {
             (true, _) => None,
-            (false, true) => Some(ScopeRefusal::Reserved),
+            (false, true) => Some(ScopeRefusal::LocalScope),
             (false, false) => Some(ScopeRefusal::LocalPackId),
         };
     }
     if id.is_local() && source == SourceClass::Bundled {
         return Some(ScopeRefusal::LocalReserved);
+    }
+    if id.is_local() {
+        return Some(ScopeRefusal::LocalScope);
     }
     if id.is_reserved() && source != SourceClass::Bundled {
         return Some(ScopeRefusal::Reserved);
@@ -36,9 +39,11 @@ pub fn scope_refusal(id: &PluginId, source: SourceClass) -> Option<ScopeRefusal>
 /// Why a publisher scope is refused for a source ([`scope_refusal`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeRefusal {
-    /// A reserved publisher (`@finisher`, `@fin`, `@official`, `@system`, `@local`) outside a
-    /// bundled source.
+    /// A reserved publisher (`@finisher`, `@fin`, `@official`, `@system`) outside a bundled
+    /// source.
     Reserved,
+    /// `@local` other than the `local` source's two packs (reported as `reservedPublisher`).
+    LocalScope,
     /// `@dev` outside developer mode.
     Dev,
     /// `@local` from a bundled source: the scope is a person's own (8I).

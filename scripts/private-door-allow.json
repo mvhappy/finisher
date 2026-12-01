@@ -224,6 +224,13 @@
     },
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P4",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "@local is the local source's two packs only, and refused from every other source"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
       "rule": "P2",
       "sites": 1,
       "row": "licence",
@@ -260,9 +267,9 @@
     {
       "path": "crates/fin-plugin-api/src/manifest/id.rs",
       "rule": "P4",
-      "sites": 4,
+      "sites": 6,
       "row": "publisherScopes",
-      "why": "the reserved and @dev scopes' definition, read by PluginId::is_reserved and is_dev"
+      "why": "the reserved, @dev and @local scopes' definition, read by PluginId::is_reserved, is_dev, is_local and is_local_pack"
     },
     {
       "path": "crates/fin-plugin-api/src/manifest/id.rs",

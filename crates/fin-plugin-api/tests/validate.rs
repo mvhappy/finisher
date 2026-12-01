@@ -6,8 +6,8 @@ use std::cell::RefCell;
 
 use fin_plugin_api::features::host_features;
 use fin_plugin_api::{
-    ContentChecks, ContributionKind, LOCAL_PUBLISHER, LOCAL_SERVER_PACK, LOCAL_USER_PACK, Manifest,
-    PackageFiles, Platform, SourceClass, ValidateCtx, validate,
+    ContentChecks, ContributionKind, LOCAL_SERVER_PACK, LOCAL_USER_PACK, Manifest, PackageFiles,
+    Platform, SourceClass, ValidateCtx, validate,
 };
 use semver::Version;
 use serde_json::{Value, json};
@@ -703,7 +703,6 @@ fn check_from(v: &Value, source: SourceClass) -> Vec<String> {
 
 #[test]
 fn local_admits_only_the_two_packs() {
-    assert_eq!(LOCAL_PUBLISHER, "local");
     for id in [LOCAL_USER_PACK, LOCAL_SERVER_PACK] {
         let v = with_id(fixture("content-pack"), id);
         assert!(check_from(&v, SourceClass::Local).is_empty(), "{id}");
@@ -771,12 +770,13 @@ fn bundled_may_not_use_local() {
     assert!(check_from(&v, SourceClass::Bundled).is_empty());
 }
 
-/// A bundled tree on disk.
-struct DirFiles(std::path::PathBuf);
+/// A bundled tree on disk; `.1` are the executables the build places later (a native package's
+/// binaries are not in the repository's tree), taken as present.
+struct DirFiles(std::path::PathBuf, Vec<String>);
 
 impl PackageFiles for DirFiles {
     fn exists(&self, path: &str) -> bool {
-        self.0.join(path).is_file()
+        self.1.iter().any(|e| e == path) || self.0.join(path).is_file()
     }
 
     fn read(&self, path: &str) -> Option<Vec<u8>> {
@@ -797,18 +797,16 @@ fn bundled_tree_has_no_local_pack() {
         seen += 1;
         let bytes = std::fs::read(dir.join("finisher-plugin.json")).unwrap();
         let manifest: Manifest = serde_json::from_slice(&bytes).unwrap();
-        assert_ne!(
-            manifest.id.publisher(),
-            LOCAL_PUBLISHER,
+        assert!(
+            !manifest.id.is_local(),
             "{} uses the @local scope",
             dir.display()
         );
-        // A native package has no executable in the repository's tree (fin-node's
-        // `bundled_native` assembles it); the content packs validate as they are.
-        if manifest.executables().is_empty() {
-            validate(&bytes, &DirFiles(dir.clone()), &ctx(SourceClass::Bundled))
-                .unwrap_or_else(|e| panic!("{} does not validate: {e:?}", dir.display()));
-        }
+        // Every folder validates as bundled, a native one with its executables (built later,
+        // fin-node's `bundled_native` assembles them) taken as present.
+        let files = DirFiles(dir.clone(), manifest.executables());
+        validate(&bytes, &files, &ctx(SourceClass::Bundled))
+            .unwrap_or_else(|e| panic!("{} does not validate: {e:?}", dir.display()));
     }
     assert!(seen > 0, "no bundled trees under {}", root.display());
 }

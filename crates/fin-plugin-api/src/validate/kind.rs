@@ -21,10 +21,10 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
 
 fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     match provenance::scope_refusal(&m.id, ctx.source) {
-        Some(ScopeRefusal::Reserved) if m.id.is_local() => out.push(Invalid::manifest(
+        Some(ScopeRefusal::LocalScope) => out.push(Invalid::manifest(
             "/id",
             "reservedPublisher",
-            format!("publisher @local is reserved for a person's own packs, user and server"),
+            "publisher @local is reserved for a person's own packs, user and server",
         )),
         Some(ScopeRefusal::Reserved) => out.push(Invalid::manifest(
             "/id",
