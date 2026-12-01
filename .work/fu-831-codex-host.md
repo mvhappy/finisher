@@ -13,5 +13,4 @@ Base: home/fu-874-followups (lane c's #874 detection; lands first).
 - None.
 
 ## Last verification
-- vitest: launch 28/28; 21 codex/cli/console files (4 fixed, rerun 54/54); host+session+console 62/62.
-- cargo test -p fin-agent-fakes -p fin-errors ok; check-codex-pin ok; pnpm regen clean; gates --fast 32/32; tsc clean.
+- Review fixes (Codex FIX): vitest host/session/detect/probe/launch/probe-wiring/console 160 pass (2 pre-existing skips); adapter-switch/hermetic/auto/eval-codex 50/50; tsc clean; regen no diff; gates --fast 32/32.
