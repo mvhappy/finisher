@@ -13,4 +13,4 @@ Base: home/fu-874-followups (lane c's #874 detection; lands first).
 - None.
 
 ## Last verification
-- Review 2 fixes: vitest 12 files (host incl. confined probe/session, session, detect, probe, launch, probe-wiring, console, adapter-switch, hermetic, auto, toolchain, eval codex) pass but the real-binary launcher test (needs .cache/codex; ran only under FIN_REQUIRE_SERVER=1); tsc clean; regen no diff; gates --fast 32/32.
+- Review 3: tsc clean; regen no diff; gates --fast 32/32. Focused vitest pending a heavy slot (fake-codex rebuild).
