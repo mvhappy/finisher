@@ -10,7 +10,10 @@
 //   crash loop in the event's project only (8J Task 1, `plugins/crash-loops.ts`) is active and
 //   listed; at the run its `blockingBefore` handlers for that project's events block
 //   `crashLoop` with the project named, its others lapse, and every other project's and the
-//   server's events run as usual (a server-scoped event never meets a project's loop). An enabled
+//   server's events run as usual (a server-scoped event never meets a project's loop). A plugin a
+//   signed advisory disabled (`disabledBy: advisory`, 8I Task 9) is held as an enabled `revoked`
+//   one is, until a person disables it (`person`) or an approved reinstall clears the mark; a
+//   `storeMissing` or `person` disable holds nothing (Decision 7). An enabled
 //   plugin whose manifest cannot be read (or whose `hooks` list does not decode) stands as
 //   `plugin:<id>/.manifest` on every blocking event its grants name, blocking `unreadable` (Decision 8), until the manifest reads again;
 //   one whose store folder is gone (deleted before a start, which `store-sync.ts` keeps enabled for
@@ -179,8 +182,10 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   /** Each installed version's hooks (`<id>@<version>` and its folder), read once. */
   const manifests = new Map<string, readonly HookContribution[]>();
 
-  /** Enabled code plugins, active or not (an inactive one's blocking handlers stand: `hooks/plugin-closed.ts`). */
-  const enabled = () => d.tables.installed().filter((r) => r.kind === "code" && r.enabled);
+  /** Whether `r`'s guards stand: it is enabled, or a signed advisory disabled it (8I Decision 7). */
+  const held = (r: { readonly kind: string; readonly enabled: boolean; readonly disabledBy?: string | undefined }): boolean => r.kind === "code" && (r.enabled || r.disabledBy === "advisory");
+  /** Enabled (or advisory-held) code plugins, active or not (an inactive one's blocking handlers stand: `hooks/plugin-closed.ts`). */
+  const enabled = () => d.tables.installed().filter(held);
   const closedState = (state: InstalledFull["state"]): HookFailure["closed"] => (state === "crashLoop" || state === "revoked" ? state : undefined);
   /**
    * The handlers of `row` that apply now: all of an active plugin's; only the blocking ones of an
@@ -236,7 +241,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   const rowsOf = (): Array<{ readonly row: InstalledFull; readonly hooks: readonly HookContribution[] }> =>
     enabled()
       .map((r) => d.tables.installedFull(r.id))
-      .filter((r): r is InstalledFull => r !== undefined && r.kind === "code" && r.enabled === true)
+      .filter((r): r is InstalledFull => r !== undefined && held(r))
       .map((row) => ({ row, hooks: applying(row, hooksNow(row)) }));
 
   /** Whether `at`'s event reaches `row`'s handlers under `rights` (see the module docs). */
@@ -301,7 +306,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       enabled()
         .map((r) => {
           const full = d.tables.installedFull(r.id);
-          return `${r.id}@${r.version}:${r.source}:${r.state}${full !== undefined && filesGone(full) ? ":storeMissing" : readability(r)}`;
+          return `${r.id}@${r.version}:${r.source}:${r.state}:${r.disabledBy ?? ""}${full !== undefined && filesGone(full) ? ":storeMissing" : readability(r)}`;
         })
         .join("\n"),
     rows: (): PluginHookRow[] => rowsOf().flatMap(({ row, hooks }) => hooks.map((c) => ({ plugin: row.id, event: c.event as HookEvent, handler: c.handler, timeoutS: timeoutOfEntry(c), ...(c.onTimeout === undefined ? {} : { onTimeout: c.onTimeout }) }))),
@@ -314,7 +319,9 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     run: async (h, req, at, signal) => {
       const id = h.plugin;
       const row = id === undefined ? undefined : d.tables.installedFull(id);
-      if (row === undefined || row.kind !== "code" || row.enabled !== true) return notReceived("the plugin is not enabled");
+      if (row === undefined || !held(row)) return notReceived("the plugin is not enabled");
+      // Who disabled a held row (`advisory`), named in its block.
+      const by = row.enabled ? {} : { closedBy: "advisory" as const };
       const gone = filesGone(row);
       const hooks = gone ? undefined : hooksOf(row);
       // A crash loop in the event's project alone (8J Task 1): a server-scoped event never meets one.
@@ -341,7 +348,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
       if (closed !== undefined) {
         const where = projectLoop && closed === "crashLoop" && at.projectId !== undefined ? { closedProject: at.projectId } : {};
-        return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
+        return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...by, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
       }
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
@@ -349,6 +356,8 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       // A failure because the folder went after the check above (before or while the job ran) is
       // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass.
       if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: installedBy.facts(row) };
+      // Revoked while the job ran: an advisory's disable names itself, as at the check above.
+      if ("kind" in ran && ran.closed === "revoked" && d.tables.installedFull(row.id)?.disabledBy === "advisory") return { ...ran, closedBy: "advisory" };
       return ran;
     },
   };

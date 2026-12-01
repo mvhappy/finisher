@@ -137,7 +137,10 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (rows.length === 0) return [];
       const hits = yield* attemptJson<Revoked[]>(() => native.revocations(id, JSON.stringify(rows.map((p) => ({ id: p.id, version: p.version })))));
       for (const h of hits) {
-        tables.setState(h.id, false, "revoked", clock());
+        // A host-made disable (8I Decision 7): an enabled row's guards hold until a person acts; a
+        // row already off keeps who switched it off, so a revocation never brings guards back.
+        const on = rows.find((p) => p.id === h.id)?.enabled === true;
+        tables.setState(h.id, false, "revoked", clock(), on ? "advisory" : undefined);
         yield* stopCode(h.id, { fail: finError("PLUGIN_REVOKED", `${h.id} is revoked`, { plugin: h.id }) });
       }
       return hits;
@@ -243,6 +246,10 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const enabled = (content && !keepOff && !revokedNow) || codeOn;
       const state: InstalledRow["state"] = revokedNow ? "revoked" : codeOn && prev?.state === "crashLoop" ? "crashLoop" : enabled ? "active" : "disabled";
       const autoUpdate = content && (autoUpdateReq ?? prev?.autoUpdate ?? false);
+      // A person's approval acknowledges an advisory's disable (8I Decision 7): a row that ends off
+      // is theirs, unless this version is itself revoked and would otherwise be on (or was held).
+      const wouldBeOn = content ? !keepOff : prev?.kind === "code" && (prev.enabled || prev.disabledBy === "advisory");
+      const disabledBy = revokedNow && wouldBeOn ? ("advisory" as const) : ("person" as const);
       const fields = {
         id: placed.id,
         version: placed.version,
@@ -257,6 +264,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         state,
         autoUpdate,
         agentsUnasked: agents.value,
+        disabledBy,
       };
       const grants = (placed.permissions ?? []).map(canonical);
       yield* Effect.try({
@@ -341,7 +349,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
         deps.host?.enabled(id);
       } else {
         // A crash-looped plugin keeps its `problem`: only the owner's enable clears it (Decision 15).
-        if (row.state !== "revoked") tables.setState(id, false, "disabled", clock());
+        // A person's disable of a revoked row keeps its state and acknowledges the advisory (8I Task 9).
+        tables.setState(id, false, row.state === "revoked" ? "revoked" : "disabled", clock(), "person");
         if (row.kind === "code") yield* stopCode(id, { fail: finError(row.state === "revoked" ? "PLUGIN_REVOKED" : "PLUGIN_DISABLED", `${id} is ${row.state === "revoked" ? "revoked" : "disabled"}`, { plugin: id }) });
       }
       return tables.installedOne(id)!;
@@ -436,7 +445,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         );
         // A rebuilt pack the owner had switched off stays off.
         if (rebuilt !== undefined && !rebuilt.enabled && done.plugin.enabled) {
-          tables.setState(entry.id, false, "disabled", clock());
+          tables.setState(entry.id, false, "disabled", clock(), "person");
           return { ...done, plugin: tables.installedOne(entry.id)! };
         }
         return done;

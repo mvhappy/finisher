@@ -11,8 +11,22 @@ use crate::manifest::PluginId;
 use crate::validate::SourceClass;
 
 /// §2.3 "Publisher scopes": why `id` may not come from `source`, if it may not (the reserved
-/// scopes are a bundled plugin's only, `@dev` is developer mode's only).
+/// scopes are a bundled plugin's only, except `@local`; `@local` is the `local` source's two
+/// packs only, and that source admits nothing else; `@dev` is developer mode's only).
 pub fn scope_refusal(id: &PluginId, source: SourceClass) -> Option<ScopeRefusal> {
+    if source == SourceClass::Local {
+        return match (id.is_local_pack(), id.is_local()) {
+            (true, _) => None,
+            (false, true) => Some(ScopeRefusal::LocalScope),
+            (false, false) => Some(ScopeRefusal::LocalPackId),
+        };
+    }
+    if id.is_local() && source == SourceClass::Bundled {
+        return Some(ScopeRefusal::LocalReserved);
+    }
+    if id.is_local() {
+        return Some(ScopeRefusal::LocalScope);
+    }
     if id.is_reserved() && source != SourceClass::Bundled {
         return Some(ScopeRefusal::Reserved);
     }
@@ -25,11 +39,22 @@ pub fn scope_refusal(id: &PluginId, source: SourceClass) -> Option<ScopeRefusal>
 /// Why a publisher scope is refused for a source ([`scope_refusal`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeRefusal {
-    /// A reserved publisher (`@finisher`, `@fin`, `@official`, `@system`, `@local`) outside a
-    /// bundled source.
+    /// A reserved publisher (`@finisher`, `@fin`, `@official`, `@system`) outside a bundled
+    /// source.
     Reserved,
+    /// `@local` other than the `local` source's two packs (reported as `reservedPublisher`).
+    LocalScope,
     /// `@dev` outside developer mode.
     Dev,
+    /// `@local` from a bundled source: the scope is a person's own (8I).
+    LocalReserved,
+    /// A `local` source whose id is neither `@local/user` nor `@local/server`.
+    LocalPackId,
+}
+
+/// §2.3 "What it is": whether `source` admits content plugins only (the `local` packs).
+pub fn content_only(source: SourceClass) -> bool {
+    source == SourceClass::Local
 }
 
 /// §2.3 "Publisher scopes": the class the publishing tools (`fin-plugin`, its conformance
@@ -68,7 +93,8 @@ pub enum ModelOrigins {
 /// §2.3 "Model download origins" for `source`.
 pub fn model_origins(source: SourceClass) -> ModelOrigins {
     match source {
-        SourceClass::Bundled => ModelOrigins::Listed,
+        // A local pack is content only and names no models; the strict answer stands for it.
+        SourceClass::Bundled | SourceClass::Local => ModelOrigins::Listed,
         SourceClass::Registry | SourceClass::Dev => ModelOrigins::Any,
     }
 }
@@ -79,16 +105,18 @@ pub fn name(source: SourceClass) -> &'static str {
         SourceClass::Bundled => "bundled",
         SourceClass::Registry => "registry",
         SourceClass::Dev => "dev",
+        SourceClass::Local => "local",
     }
 }
 
-/// §2.3 "What it is": the class a wire name (`bundled | registry | dev`) names; `None` for any
+/// §2.3 "What it is": the class a wire name (`bundled | registry | dev | local`) names; `None` for any
 /// other.
 pub fn parse(name: &str) -> Option<SourceClass> {
     match name {
         "bundled" => Some(SourceClass::Bundled),
         "registry" => Some(SourceClass::Registry),
         "dev" => Some(SourceClass::Dev),
+        "local" => Some(SourceClass::Local),
         _ => None,
     }
 }

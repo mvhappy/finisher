@@ -8,8 +8,16 @@ use std::fmt;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Publishers no registry plugin may use (spec §4.1); bundled plugins may.
+/// Publishers no registry plugin may use (spec §4.1); bundled plugins may, except
+/// [`LOCAL_PUBLISHER`], which only the `local` source class's two packs use (fc §2.3).
 pub const RESERVED_PUBLISHERS: &[&str] = &["finisher", "fin", "official", "system", "local"];
+/// The person's own scope (fc §4.2): exactly [`LOCAL_USER_PACK`] and [`LOCAL_SERVER_PACK`].
+pub const LOCAL_PUBLISHER: &str = "local";
+/// A person's own content pack, in the `user` layer.
+pub const LOCAL_USER_PACK: &str = "@local/user";
+/// This server's shared content pack, in the `server` layer (8I Decided here 1; fc §4.2's
+/// `@local/workspace`).
+pub const LOCAL_SERVER_PACK: &str = "@local/server";
 /// The developer-mode scope (spec §5.5): only for plugins loaded with `--plugin-dir`.
 pub const DEV_PUBLISHER: &str = "dev";
 
@@ -107,6 +115,18 @@ impl PluginId {
 
     pub fn is_reserved(&self) -> bool {
         RESERVED_PUBLISHERS.contains(&self.publisher.as_str())
+    }
+
+    /// Whether the id is in the person's own scope, `@local`.
+    pub fn is_local(&self) -> bool {
+        self.publisher == LOCAL_PUBLISHER
+    }
+
+    /// Whether the id is one of the person's two packs, [`LOCAL_USER_PACK`] or
+    /// [`LOCAL_SERVER_PACK`].
+    pub fn is_local_pack(&self) -> bool {
+        let id = self.to_string();
+        id == LOCAL_USER_PACK || id == LOCAL_SERVER_PACK
     }
 
     pub fn is_dev(&self) -> bool {

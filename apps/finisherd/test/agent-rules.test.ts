@@ -2,7 +2,7 @@
 // names, every layer combined (a `deny` anywhere wins, then `ask`, then `allow`), `where` on
 // resolved values, and the stage-5 policy for agent principals whatever the transport.
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CredentialFile, Principal, Rule, RuleLayer, Session } from "@finisher/contracts";
@@ -460,6 +460,21 @@ describe("the policy", () => {
 
 // --- On a server --------------------------------------------------------------------------
 
+/** Waits until a change made now gets a later ctime than `path`'s (a fresh probe file's, its sibling). */
+function untilCtimeTicks(path: string): void {
+  const was = statSync(path, { bigint: true }).ctimeNs;
+  const probe = `${path}.tick`;
+  const deadline = performance.now() + 5_000;
+  try {
+    do {
+      if (performance.now() > deadline) throw new Error("the filesystem's ctime did not move in 5 s");
+      writeFileSync(probe, "");
+    } while (statSync(probe, { bigint: true }).ctimeNs <= was);
+  } finally {
+    rmSync(probe, { force: true });
+  }
+}
+
 let tmp: string;
 let server: AgentServer;
 
@@ -668,10 +683,12 @@ describe("rules on a server", () => {
       const first = settingsRules(path, "user", "settings.json");
       expect(first.map((r) => r.id)).toEqual(["u1"]);
       expect(settingsRules(path, "user", "settings.json")).toBe(first);
-      // The same size and mtime: its ctime (which no one can put back) still moves. NTFS stamps
-      // times at the system clock's tick (about 1 ms or coarser), so on Windows a tick passes
-      // first, as one always has after a real read (only `Date` is faked here; #495).
-      if (process.platform === "win32") for (const t0 = performance.now(); performance.now() - t0 < 20; );
+      // The same size and mtime: its ctime (which no one can put back) still moves, once the
+      // filesystem's clock has ticked. Only `Date` is faked here, so the real time since u1 may
+      // be under one tick (a jiffy on a Linux kernel without fine-grained ctimes, NTFS's ~1-16 ms) and
+      // u2 would stamp u1's very ctime; after a real read (kept only RACY_MS past a change) many
+      // ticks have always passed, so the test waits for one (#495, #1012).
+      untilCtimeTicks(path);
       write("u2");
       expect(settingsRules(path, "user", "settings.json").map((r) => r.id)).toEqual(["u2"]);
     } finally {

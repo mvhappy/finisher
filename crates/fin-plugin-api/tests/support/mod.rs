@@ -1,6 +1,8 @@
 //! Shared by the fin-plugin-api tests: fixtures, an in-memory package and contexts.
 #![allow(dead_code)]
 
+pub mod ui;
+
 use std::collections::BTreeMap;
 
 use fin_plugin_api::{

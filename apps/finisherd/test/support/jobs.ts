@@ -11,6 +11,7 @@ import type { EngineHost } from "../../src/jobs/host.ts";
 import { type JobEventSink, JobEventSinkTag, type MemorySink, memorySink } from "../../src/jobs/events.ts";
 import { buildJobEngine, type JobEngineOptions } from "../../src/jobs/layer.ts";
 import { JobStore } from "../../src/jobs/store.ts";
+import { deadline, guardMs } from "./hang-guard.ts";
 
 export const OWNER = { kind: "local", id: "local" } as const;
 export const WAIT_MS = 20_000;
@@ -97,7 +98,7 @@ export async function testEngine(
       return t.wait(v.id);
     },
     async wait(id, ms = WAIT_MS) {
-      const [v] = await run(engine.wait([id], { timeoutMs: ms }));
+      const [v] = await run(engine.wait([id], { timeoutMs: guardMs(ms) }));
       return v as JobView;
     },
     async crash() {
@@ -143,7 +144,7 @@ export function processGone(pid: number): boolean {
 
 /** Polls `f` until it is truthy (≤ `ms`). */
 export async function until<A>(f: () => A | undefined | false, ms = WAIT_MS): Promise<A> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = f();
     if (v !== undefined && v !== false) return v;
@@ -188,7 +189,7 @@ export function procOf(t: TestEngine, job: string): Promise<number> {
 
 /** Waits for the job's end, moving `clock` past each backoff (`nextRunAt`) on the way; `delays` records them. */
 export async function waitThroughBackoff(t: TestEngine, clock: TestClockHandle, id: string, delays: number[] = [], ms = WAIT_MS): Promise<JobView> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = t.jobs.get(id);
     if (v?.finishedAt !== undefined) return t.wait(id);
