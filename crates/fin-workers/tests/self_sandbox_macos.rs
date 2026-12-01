@@ -655,7 +655,7 @@ fn cold_look(
     );
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
-    let took = t0.elapsed();
+    let took = t0.elapsed(); // wall-clock: the cold look's time is what the test measures
     let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     assert!(res.skipped.is_empty(), "{:?}", res.skipped);
     assert_eq!(res.frames.len(), 2);
