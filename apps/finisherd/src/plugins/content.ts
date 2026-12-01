@@ -18,7 +18,11 @@
 //   by fin-node's `Registry.parseContentRef` (the parser `fin` uses). A template is exactly a
 //   first-party template file, named by its own `name` and served only under its reference, so a
 //   pack can never shadow a first-party template. Every read parses the pack's template files
-//   again (they are small); nothing is cached.
+//   again (they are small); nothing is cached. A bare name reaches a template only through the
+//   bundled-name step (fc §4.4 step 5, P0 Task 8, `template-names.ts`), over `definers`:
+//   every installed content pack's template names, whether it serves them, and whether a short
+//   name may reach it (fc §2.3 `shortName`, asked of `provenance.ts`). Two bundled packs
+//   defining one name is a build error, refused at start (`checkBundledNames`).
 //
 // Everything is read from the pack's store folder by fin-node, which validates each file again
 // as the install did: `Registry.packContent` for the font catalogs of a sync, and
@@ -39,7 +43,7 @@ import { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attemptJson, finError } from "../errors.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
-import { verifiedBy } from "./provenance.ts";
+import { shortName, verifiedBy } from "./provenance.ts";
 
 /** A pack's font catalogs, as the font manager takes them. */
 export interface FontPack {
@@ -104,6 +108,20 @@ interface PackTemplates {
   readonly id: string;
   readonly version: string;
   readonly templates: ReadonlyArray<FormatTemplate>;
+}
+
+/**
+ * An installed content pack's format template names (P0 Task 8): whether it is switched on,
+ * whether it serves them now, and whether a bare name may reach it (fc §2.3 "A short name
+ * without an alias", §4.4 step 5).
+ */
+export interface TemplateDefiner {
+  readonly id: string;
+  readonly version: string;
+  readonly enabled: boolean;
+  readonly serving: boolean;
+  readonly shortName: boolean;
+  readonly names: ReadonlyArray<string>;
 }
 
 const templateOf = (id: string, version: string, template: FormatTemplate): PluginContentTemplate => ({
@@ -245,14 +263,46 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       return out;
     });
 
-  /** The template a `@pub/pack:name` reference names; a bare name is refused (`INVALID_OP {reason: refShape}`): it is first-party. */
+  /**
+   * Every installed content pack's template names, by pack id, read from its store folder at each
+   * call (so enabling or disabling a pack needs no restart); a pack whose files do not read
+   * defines nothing.
+   */
+  const definers = (): Effect.Effect<ReadonlyArray<TemplateDefiner>> =>
+    Effect.gen(function* () {
+      const rows = tables.installed().flatMap((r) => {
+        const full = tables.installedFull(r.id);
+        return full !== undefined && full.kind === "content" ? [full] : [];
+      });
+      rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const out: TemplateDefiner[] = [];
+      for (const r of rows) {
+        const read = yield* Effect.result(attemptJson<PackTemplates>(() => native.packTemplates(r.dir)));
+        if (read._tag === "Failure" || read.success.templates.length === 0) continue;
+        out.push({ id: r.id, version: r.version, enabled: r.enabled, serving: serving(r), shortName: shortName.flag(r), names: read.success.templates.map((t) => t.name) });
+      }
+      return out;
+    });
+
+  /** Fails (`INTERNAL`) when two packs a short name reaches define one template name: a build error (fc §4.4 step 5). */
+  const checkBundledNames = (): Effect.Effect<void, FinError> =>
+    Effect.flatMap(definers(), (all) => {
+      const by = new Map<string, string[]>();
+      for (const d of all.filter((x) => x.shortName)) for (const n of d.names) by.set(n, [...(by.get(n) ?? []), d.id]);
+      const clash = [...by].find(([, ids]) => ids.length > 1);
+      if (clash === undefined) return Effect.void;
+      const [name, ids] = clash;
+      return Effect.fail(finError("INTERNAL", `format template ${name} is defined by more than one plugin that comes with the app (${ids.join(", ")}): a build error`, { kind: "formatTemplate", name, ids }));
+    });
+
+  /** The template a `@pub/pack:name` reference names; a bare name is refused (`INVALID_OP {reason: refShape}`): it goes through the bundled-name step. */
   const templateByRef = (ref: string): Effect.Effect<PluginContentTemplate, FinError> =>
     Effect.flatMap(
       Effect.try({ try: () => JSON.parse(Registry.parseContentRef(ref)) as { readonly id: string; readonly name: string }, catch: (e) => e as FinError }),
       ({ id, name }) => getTemplate({ id, kind: "formatTemplate", name }),
     );
 
-  return { sync, get, templates, templateByRef, problems: (): ReadonlyArray<ContentProblem> => problems };
+  return { sync, get, templates, templateByRef, definers, checkBundledNames, problems: (): ReadonlyArray<ContentProblem> => problems };
 }
 
 export type Content = ReturnType<typeof makeContent>;
