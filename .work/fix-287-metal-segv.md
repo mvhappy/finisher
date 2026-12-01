@@ -10,12 +10,12 @@ Status: not reproduced. 32 loaded rounds of all 58 fin-workers release test bina
 
 Tooling on this branch (test-hooks builds only): the worker prints a symbolised backtrace on
 SIGSEGV/SIGBUS (`test_family/segv_trace.rs`); `FIN_TEST_WORKER_STDERR_DIR=<dir>` keeps each
-worker's stderr in `<dir>/<test pid>-<n>.log` (`tests/support/mod.rs`).
+worker's stderr in a new `<dir>/<test pid>-<n>-<k>.log` (`tests/support/mod.rs`).
 
-Next step: codex_o review of the tooling, Linux land-check on pc-worker, then
+Next step: codex_o review of the tooling, Linux land-check, then
 `land submit --lane a` without --task (#287 stays open); post the cold-cache numbers on #287.
 
 Blockers/questions: none.
 
-Last verification: family_test 17/17 (3 runs; the new fatal-signal test failed before the
-handler re-raised), clippy -D warnings clean, fmt clean.
+Last verification: family_test 18/18 (3 runs) with the review fixes (lock-free frame walk,
+synchronous-fault test with deadlines); clippy -D warnings and fmt clean.

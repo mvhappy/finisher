@@ -131,14 +131,23 @@ pub fn spawn(family: &str) -> Proc {
 
 /// `fin-workers <args…>` with a cleared environment plus `env`. Its stderr is dropped, unless
 /// the test runs with `FIN_TEST_WORKER_STDERR_DIR=<dir>`: then each worker's stderr is kept in
-/// `<dir>/<test pid>-<n>.log` (#287: a test worker's backtrace on a fatal signal).
+/// a new `<dir>/<test pid>-<n>-<k>.log` (#287: a test worker's backtrace on a fatal signal).
 pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
     let stderr = match std::env::var_os("FIN_TEST_WORKER_STDERR_DIR") {
         Some(d) => {
             static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let p = std::path::Path::new(&d).join(format!("{}-{n}.log", std::process::id()));
-            Stdio::from(std::fs::File::create(p).unwrap())
+            // A new file each time: a reused test pid never truncates an earlier worker's log.
+            let pid = std::process::id();
+            let file = (0..)
+                .map(|k| {
+                    let p = std::path::Path::new(&d).join(format!("{pid}-{n}-{k}.log"));
+                    std::fs::File::create_new(p)
+                })
+                .find(|f| !matches!(f, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists))
+                .unwrap()
+                .unwrap();
+            Stdio::from(file)
         }
         None => Stdio::null(),
     };

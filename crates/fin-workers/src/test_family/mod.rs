@@ -315,13 +315,16 @@ pub(crate) fn start_cgroup() -> Option<String> {
 }
 
 /// The hidden entries of the test binary: `--test-spawn-mid <none|setsid> <ms>` and
-/// `--test-sleep <ms>`, and on Windows those of [`windows`]. `None` for anything else.
+/// `--test-sleep <ms>`, on macOS `--test-fault [wait]` (`segv_trace::test_fault`), and on Windows those
+/// of [`windows`]. `None` for anything else.
 pub fn hidden_main(args: &[String]) -> Option<i32> {
     #[cfg(windows)]
     if let Some(code) = windows::hidden_main(args) {
         return Some(code);
     }
     match args.first().map(String::as_str)? {
+        #[cfg(target_os = "macos")]
+        "--test-fault" => segv_trace::test_fault(args),
         "--test-spawn-mid" => {
             #[cfg(unix)]
             if args.get(1).map(String::as_str) == Some("setsid") {

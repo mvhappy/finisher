@@ -392,42 +392,118 @@ fn signal_of(s: ExitStatus) -> Option<i32> {
     std::os::unix::process::ExitStatusExt::signal(&s)
 }
 
-/// #287: a test worker on macOS writes its frames to stderr on `SIGSEGV`, then still dies by
-/// it (`src/test_family/segv_trace.rs`).
+/// A worker started with `args` (stdin piped and held, stderr read): `ready` sees each stderr
+/// line until it returns true, then `act` runs; the worker must then exit within [`WAIT`]. Its
+/// whole stderr and exit status; on a deadline it is killed and reaped before the panic.
 #[cfg(target_os = "macos")]
-#[test]
-fn a_fatal_signal_writes_a_backtrace_and_still_kills() {
-    use std::io::Read;
+fn traced_exit(
+    args: &[&str],
+    ready: impl Fn(&str) -> bool,
+    act: impl FnOnce(u32),
+) -> (String, ExitStatus) {
+    struct Reap(Child);
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            if self.0.try_wait().ok().flatten().is_none() {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
     let mut cmd = Command::new(BIN);
-    cmd.arg("test")
+    cmd.args(args)
         .env_clear()
         .env("FIN_TEST_MARKER", "1")
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().unwrap();
-    // `hello` is written after the handler is installed (`test_family::capture_start`).
-    let mut hello = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut hello)
-        .unwrap();
-    assert!(hello.contains("hello"), "{hello}");
-    // SAFETY: signals the child this test spawned and has not reaped.
-    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGSEGV) }, 0);
+    let mut child = Reap(cmd.spawn().unwrap());
+    let stderr = child.0.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
     let mut err = String::new();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut err)
-        .unwrap();
-    assert_eq!(signal_of(child.wait().unwrap()), Some(libc::SIGSEGV));
+    let next = |err: &mut String| {
+        let line = rx
+            .recv_timeout(WAIT)
+            .unwrap_or_else(|e| panic!("stderr within 10 s ({e:?}): {err}"));
+        err.push_str(&line);
+        err.push('\n');
+        line
+    };
+    while !ready(&next(&mut err)) {}
+    act(child.0.id());
+    let deadline = Instant::now() + WAIT;
+    while let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        err.push_str(&line);
+        err.push('\n');
+    }
+    loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            return (err, status);
+        }
+        assert!(Instant::now() < deadline, "the worker did not exit: {err}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// #287: a synchronous fault in a test worker on macOS writes the fault address and frames
+/// starting at the faulting instruction to stderr, then still kills the worker by `SIGSEGV`
+/// (`src/test_family/segv_trace.rs`).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_fault_writes_its_frames_and_still_kills() {
+    let (err, status) = traced_exit(&["--test-fault"], |l| l.starts_with("fault fn "), |_| {});
+    assert_eq!(signal_of(status), Some(libc::SIGSEGV), "{err}");
+    let hex = |line: &str, prefix: &str| {
+        let v = line.strip_prefix(prefix)?.split(' ').next()?;
+        usize::from_str_radix(v.strip_prefix("0x")?, 16).ok()
+    };
+    let find = |prefix: &str| {
+        err.lines()
+            .find_map(|l| hex(l, prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} line: {err}"))
+    };
+    let (fault_fn, pc) = (find("fault fn "), find("pc "));
     assert!(err.contains("fin-workers: fatal signal 11\n"), "{err}");
+    assert_eq!(find("fault address "), 0x287, "{err}");
     assert!(
-        err.contains("on_fatal_signal"),
-        "the handler's own frame: {err}"
+        (fault_fn..fault_fn + 64).contains(&pc),
+        "pc {pc:#x} is in fault_here ({fault_fn:#x}): {err}"
     );
-    assert!(err.contains("fin-workers: end of backtrace"), "{err}");
+    let frame0 = format!("  #0 {pc:#x} (main executable) +");
+    assert!(err.contains(&frame0), "{err}");
+    assert!(err.contains("  #1 0x"), "its caller's frame: {err}");
+    assert!(err.contains("fin-workers: end of backtrace\n"), "{err}");
+}
+
+/// #287: a `SIGSEGV` another process sends faults nothing on return; the handler raises it
+/// again, so the worker still dies by it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sent_fatal_signal_writes_frames_and_still_kills() {
+    let (err, status) = traced_exit(
+        &["--test-fault", "wait"],
+        |l| l == "waiting",
+        |pid| {
+            // SAFETY: signals the child this test spawned and has not reaped.
+            assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSEGV) }, 0);
+        },
+    );
+    assert_eq!(signal_of(status), Some(libc::SIGSEGV), "{err}");
+    assert!(err.contains("fin-workers: fatal signal 11\n"), "{err}");
+    // The sleeping thread is in the kernel's `nanosleep`: a system image, named.
+    assert!(
+        err.contains(" /usr/lib/system/"),
+        "a system image's frame: {err}"
+    );
+    assert!(err.contains("fin-workers: end of backtrace\n"), "{err}");
 }
 
 #[test]
