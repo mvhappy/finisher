@@ -12,18 +12,18 @@
 //! (another plugin's effect param or slot); the tree's own in [`super::tree`].
 //!
 //! Surface ids are unique across the plugin's surfaces, read in this order: `statusItems`,
-//! `badges`, `toasts`, `panes`, `inspectors`, `railItems`, each list by index; a repeated id is
+//! `badges`, `toasts`, `panes`, `inspectors`, `railItems`, `handles`, `tools`, and the overlays'
+//! `timeline`, `preview` and `clip` (plan 8K Task 3), each list by index; a repeated id is
 //! `duplicateSurface` at its second occurrence in that order.
 
 use std::collections::BTreeMap;
 
-use fin_core::params::{Scope as ParamScope, effect_kinds, specs};
-
 use super::super::Invalid;
+use super::bindings::{Target, kernel_param, target};
 use super::tree::{Scope, bind, call, element, input, text, when};
 use crate::content_ref::is_content_name;
 use crate::manifest::Manifest;
-use crate::manifest::ui::context::{PathClass, classify, qualified, slot_plugin, slot_target};
+use crate::manifest::ui::context::{PathClass, classify, slot_plugin, slot_target};
 use crate::manifest::ui::surfaces::{Inspector, RailTarget};
 use crate::schema_subset::SchemaSubset;
 
@@ -156,6 +156,36 @@ fn ids(m: &Manifest, out: &mut Vec<Invalid>) {
     for (i, x) in ui.rail_items.iter().flatten().enumerate() {
         all.push((format!("{UI}/railItems/{i}/id"), x.id.as_str()));
     }
+    for (i, x) in ui.handles.iter().flatten().enumerate() {
+        all.push((format!("{UI}/handles/{i}/id"), x.id.as_str()));
+    }
+    for (i, x) in ui.tools.iter().flatten().enumerate() {
+        all.push((format!("{UI}/tools/{i}/id"), x.id.as_str()));
+    }
+    if let Some(o) = &ui.overlays {
+        for (key, ids) in [
+            (
+                "timeline",
+                o.timeline
+                    .iter()
+                    .flatten()
+                    .map(|x| x.id.as_str())
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "preview",
+                o.preview.iter().flatten().map(|x| x.id.as_str()).collect(),
+            ),
+            (
+                "clip",
+                o.clip.iter().flatten().map(|x| x.id.as_str()).collect(),
+            ),
+        ] {
+            for (i, id) in ids.into_iter().enumerate() {
+                all.push((format!("{UI}/overlays/{key}/{i}/id"), id));
+            }
+        }
+    }
     let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
     for (at, id) in &all {
         if !is_content_name(id) {
@@ -224,58 +254,6 @@ fn state(schema: Option<&SchemaSubset>, deps: Option<&[String]>, at: &str, out: 
     }
 }
 
-/// What an inspector is for.
-enum Target<'a> {
-    Asset,
-    Item(&'a str),
-    KernelEffect(&'a str),
-    PackEffect { own: bool },
-}
-
-fn target<'a>(m: &Manifest, t: &'a str) -> Option<Target<'a>> {
-    if t == "asset" {
-        return Some(Target::Asset);
-    }
-    if let Some(k) = t.strip_prefix("item:") {
-        let known = specs()
-            .iter()
-            .any(|s| matches!(s.scope, ParamScope::Item { kinds } if kinds.contains(&k)));
-        return known.then_some(Target::Item(k));
-    }
-    let k = t.strip_prefix("effect:")?;
-    if effect_kinds().contains(&k) {
-        Some(Target::KernelEffect(k))
-    } else if qualified(k) {
-        let own = k
-            .split_once(':')
-            .is_some_and(|(id, _)| id == m.id.to_string());
-        Some(Target::PackEffect { own })
-    } else {
-        None
-    }
-}
-
-/// The kernel param path an entry's `param` names, when it is a kernel param that exists.
-fn kernel_param(t: &Target, p: &str) -> Option<String> {
-    let found = |path: String, ok: &dyn Fn(&ParamScope) -> bool| {
-        specs()
-            .iter()
-            .any(|s| s.path == path && ok(&s.scope))
-            .then_some(path)
-    };
-    match *t {
-        Target::Item(k) => found(
-            p.to_string(),
-            &|s| matches!(s, ParamScope::Item { kinds } if kinds.contains(&k)),
-        ),
-        Target::KernelEffect(k) => found(
-            format!("{k}.{p}"),
-            &|s| matches!(s, ParamScope::Effect { kind } if *kind == k),
-        ),
-        Target::Asset | Target::PackEffect { .. } => None,
-    }
-}
-
 /// Whose an inspector entry's param or slot is.
 enum Owner {
     /// A kernel param, by its full path.
@@ -290,7 +268,7 @@ enum Owner {
 
 fn inspector(m: &Manifest, x: &Inspector, at: &str, out: &mut Vec<Invalid>) {
     when(x.when.as_ref(), &format!("{at}/when"), out);
-    let Some(t) = target(m, &x.target) else {
+    let Some(t) = target(m, &x.target).filter(|t| !matches!(t, Target::Slot(_))) else {
         return out.push(Invalid::manifest(
             &format!("{at}/for"),
             "inspectorTarget",
@@ -329,6 +307,7 @@ fn inspector(m: &Manifest, x: &Inspector, at: &str, out: &mut Vec<Invalid>) {
                 Target::PackEffect { own: false } => {
                     Owner::Foreign(format!("{} is another plugin's effect", x.target))
                 }
+                Target::Slot(_) => unreachable!("refused above"),
             },
             (None, Some(s)) if !slot_target(s) => {
                 out.push(Invalid::manifest(

@@ -4,7 +4,6 @@
 //        node apps/finisherd/src/main.ts <command> …   (the owner's console, `console/main.ts`)
 // Serving logs to stderr only; stdout stays empty. Console commands answer on stdout.
 import "./threadpool.ts"; // First: sizes the libuv pool before anything uses it (NODE-3).
-import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer } from "effect";
 import {
@@ -96,6 +95,7 @@ import type { AgentListener } from "./agent/listener.ts";
 import { serveAgentListener } from "./agent/listener-serve.ts";
 import { start } from "./run-serve.ts";
 import type { ServeOptions } from "./serve-options.ts";
+import { realPathNative } from "./real-path.ts";
 export type { ServeOptions };
 export { StderrLogger } from "./run-serve.ts";
 
@@ -209,7 +209,7 @@ export const serve = ({
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
-      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realpathSync(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
+      const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realPathNative(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
         layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, reservedTxId: media.reservedTxId, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
@@ -218,7 +218,7 @@ export const serve = ({
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
       // the engine's other families (a restart reconciles jobs against them), then bound to it;
       // plugin commands (Task 9) are the enabled plugins' `commands`, run as `plugin.command` jobs.
-      const plugins = yield* pluginWiring({ serverData: realpathSync(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, dev, egress: pluginOptions?.egress });
+      const plugins = yield* pluginWiring({ serverData: realPathNative(serverData), control: controlStore, credentials, audit: Context.get(control, AuditTag), journal: diagnostics.journal, log: logSink, projects, analyses, rootDirs: media.rootDirs, rootsChanged: pluginRootsChanged, dev, egress: pluginOptions?.egress });
       // #365: a look's frames go to the server-only held folder while `agents.frames` withholds them.
       const mediaKinds = { serverData, projects, credentials, libraryRoots: () => libraryRoots(), looked, framesHeld: (id: string) => framesHeld(serverData, id) };
       const register = serverKinds({ plugins, media, mediaKinds, extra: jobOptions?.register, libraries });
@@ -395,7 +395,7 @@ export const serve = ({
       // and the library stage per analyzer, which `models.rm` asks (`MODEL_IN_USE`).
       let analysisStages: AnalysisStages | undefined;
       const models = yield* Effect.acquireRelease(
-        Effect.sync(() => lazyModels({ serverData: realpathSync(serverData), db: controlStore.db, log: (m) => logSink("warning", m), stageOf: (sha) => analysisStages?.stageOf(sha) })),
+        Effect.sync(() => lazyModels({ serverData: realPathNative(serverData), db: controlStore.db, log: (m) => logSink("warning", m), stageOf: (sha) => analysisStages?.stageOf(sha) })),
         (m) => Effect.sync(() => m.close()),
       );
       analysisStages = yield* Effect.acquireRelease(

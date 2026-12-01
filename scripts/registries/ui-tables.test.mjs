@@ -1,4 +1,4 @@
-// Tests for the closed UI tables' mirror emitter (8K plan Task 2): run through gen-registries.mjs
+// Tests for the closed UI tables' mirror emitter (8K plan Tasks 2–3): run through gen-registries.mjs
 // against fixture roots holding only this emitter and a schema export.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ const SCHEMA = "packages/core-types/schema/fin-core.schema.json";
 const TS = "packages/contracts/src/generated/ui-tables.ts";
 
 const TABLE = {
-  version: 1,
+  version: 2,
   expr: { ops: ["path", "eq", "not"], maxNodes: 32, maxDepth: 8 },
   contextPaths: ["playhead"],
   liveSources: ["transport.time"],
@@ -19,6 +19,14 @@ const TABLE = {
   reservedElements: ["view"],
   liveElements: ["text", "meter"],
   fieldKinds: ["bool"],
+  spaces: [{ name: "canvas", on: "preview" }, { name: "time", on: "timeline" }],
+  gestures: ["point", "rect"],
+  gestureOptions: ["fine"],
+  handleShapes: ["box"],
+  markShapes: ["marker", "box"],
+  clipAs: ["strip"],
+  clipMarksMax: 200,
+  laneMarksMax: 2000,
 };
 
 const root = (schema) =>
@@ -39,7 +47,9 @@ test("ui_tables_mirror_the_export", () => {
 });
 
 test("ui_tables_refuse_another_version_or_shape", () => {
-  for (const bad of [{ ...TABLE, version: 2 }, { ...TABLE, expr: { ops: [] } }, { ...TABLE, elements: "text" }, undefined]) {
+  const bads = [{ ...TABLE, version: 1 }, { ...TABLE, expr: { ops: [] } }, { ...TABLE, elements: "text" }, undefined];
+  bads.push({ ...TABLE, spaces: [{ name: "canvas", on: "elsewhere" }] }, { ...TABLE, gestures: "point" }, { ...TABLE, clipMarksMax: "200" });
+  for (const bad of bads) {
     const r = root({ title: "FinCore", "x-ui": bad, $defs: {} });
     const out = gen(r);
     assert.notEqual(out.code, 0, JSON.stringify(bad));
