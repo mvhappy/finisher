@@ -12,8 +12,8 @@
 //   (`projectFolder`, before the handler is called); the name, NFC, placeable once sanitised
 //   (`ingestPlacedName`, else `INGEST_PLACE_REFUSED {reason: name}`); a file of the same hash
 //   already placed in the project and still those bytes on disk (by `fp2`): `{kind: "existing"}`;
-//   the same device's open session of the same project and hash: that session, with a fresh
-//   token; else the limits (`quota.ts`: open-session counts and the disk headroom, no byte cap,
+//   the same device's open (or placing) session of the same project and hash: that session,
+//   with a fresh token, looked up again inside the transaction below; else the limits (`quota.ts`: open-session counts and the disk headroom, no byte cap,
 //   Owner decision 3) and the insert in one control.db transaction, then the staging file, the
 //   token, the sync notice and the audit row.
 // - **The token** lives as long as its session (Decision 1): `end` drops it, as `resume` and a
@@ -123,7 +123,11 @@ export class IngestApi {
     this.#newId = deps.newId ?? (() => ulid(deps.now()).toLowerCase());
   }
 
-  /** The caller as a live device, or its refusal. */
+  /** The caller as a live device, or its refusal: the first check of every `ingest.*` call. */
+  device(tag: string, p: Principal): Effect.Effect<string, FinError> {
+    return this.#device(tag, p);
+  }
+
   #device(tag: string, p: Principal): Effect.Effect<string, FinError> {
     if (!isDevice(p)) return Effect.fail(notADevice(tag, p));
     return this.#d.deviceLive(p.id) ? Effect.succeed(p.id) : Effect.fail(credentialRevoked());
@@ -197,21 +201,28 @@ export class IngestApi {
       const existing = yield* tryAsync(() => self.#existing(project.id, project.dir, req.contentHash));
       if (existing !== undefined) return existing;
       const storage = yield* tryAsync(() => d.storageOf(project.dir).catch(() => "local"));
+      // The same device's open session of this file (or one being placed: a fresh token for it
+      // takes no chunks, which is harmless) answers before the probes; looked up again below.
       const resumed = d.store.openFor(device, project.id, req.contentHash);
       if (resumed !== undefined) return self.#sessionAnswer(resumed, d.tokens.mint(p, resumed.id), storage);
       const [staging, destination, identity] = yield* tryAsync(() => Promise.all([d.volume(d.stagingDir), d.volume(project.dir), d.rootIdentity(project.dir)]));
       const settings = d.settings();
       const id = self.#newId();
-      // The caps and the insert in one transaction: nothing between them (the reads above are
-      // done), so two begins racing for the last free byte are decided here, one after the other.
-      const refused = d.control.tx(() => {
+      // The session lookup, the caps and the insert in one transaction: nothing between them (the
+      // reads above are done), so two begins racing for the last free byte, or of the same file,
+      // are decided here, one after the other. A begin that loses the same-file race answers the
+      // winner's session (made nothing yet: the staging file comes after).
+      const decided = d.control.tx((): { readonly refused: FinError } | { readonly resumed: IngestSessionRow } | undefined => {
+        const open = d.store.openFor(device, project.id, req.contentHash);
+        if (open !== undefined) return { resumed: open };
         const use = d.store.reserved(device);
         const refusal = countRefusal({ device: use.device.sessions, server: use.server.sessions }) ?? headroomRefusal({ settings, staging, destination, unwritten: d.store.unwritten(), bytes: req.bytes });
-        if (refusal !== undefined) return refusal;
+        if (refusal !== undefined) return { refused: refusal };
         d.store.insert({ id, device, projectId: project.id, name, bytes: req.bytes, contentHash: req.contentHash, mtimeMs: req.mtimeMs ?? null, chunkBytes: settings.chunkBytes, rootIdentity: JSON.stringify({ dev: String(identity.dev), ino: String(identity.ino) }) });
         return undefined;
       });
-      if (refused !== undefined) return yield* Effect.fail(refused);
+      if (decided !== undefined && "resumed" in decided) return self.#sessionAnswer(decided.resumed, d.tokens.mint(p, decided.resumed.id), storage);
+      if (decided !== undefined) return yield* Effect.fail(decided.refused);
       const opened = yield* Effect.exit(tryAsync(() => d.staging.open(d.stagingDir, id, req.bytes)));
       if (opened._tag === "Failure") {
         d.store.end(id, "failed", { error: { code: "IO_ERROR", message: "the staging file could not be made" } });
@@ -262,7 +273,7 @@ export class IngestApi {
 
   /**
    * `ingest.cancel`: an open session ends, its token dies and its staging is deleted at once.
-   * A placing session is being placed (its finish ends it), an ended one is left: `cancelled: false`.
+   * A placing session is not cancelled, it finishes; an ended one is left: `cancelled: false`.
    */
   cancel(p: Principal, session: string) {
     return Effect.flatMap(this.#own("ingest.cancel", p, session), (row) =>

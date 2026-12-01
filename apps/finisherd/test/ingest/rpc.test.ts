@@ -20,12 +20,10 @@ import { IngestStore } from "../../src/ingest/store.ts";
 import { IngestTokens } from "../../src/ingest/tokens.ts";
 import { wireIngest } from "../../src/ingest/wiring.ts";
 import { CONSOLE, LOCAL } from "../../src/principal.ts";
-import { CAPABILITIES } from "../../src/server-rpc.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const GIB = 2 ** 30;
-const TAGS = ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"] as const;
 
 const device = (n: number): Principal => ({ kind: "device", id: `01device${String(n).padStart(18, "0")}`, scopes: [...SCOPES], projects: "*", branches: "*", human: true });
 const DEV_A = device(1);
@@ -190,6 +188,17 @@ describe("ingest.begin", () => {
     expect((await session(DEV_B)).session).not.toBe(first.session);
   });
 
+  test("parallel_begins_same_hash_one_session", async () => {
+    // Both begins pass their probes before either inserts: the second finds the first's session
+    // inside the transaction (no second row against the unique index), with its own token.
+    const [a, b] = await Promise.all([session(DEV_A), session(DEV_A)]);
+    expect(b.session).toBe(a.session);
+    expect(b.token).not.toBe(a.token);
+    expect(store.list(DEV_A.id)).toHaveLength(1);
+    expect(readdirSync(stagingDir)).toEqual([a.session]);
+    expect(audits.filter((e) => e.kind === "ingest.begin")).toHaveLength(1);
+  });
+
   test("begin_known_hash_answers_existing", async () => {
     const path = "sources/clip-0000000000000000.mp4";
     const fp = `fp2:${"c".repeat(64)}`;
@@ -288,7 +297,7 @@ describe("ingest.begin", () => {
     expect(list.sessions[0]?.name).toBe("Café clip.mov");
   });
 
-  test("begin_name_sanitising_to_nothing_refused", async () => {
+  test("begin_name_too_long_after_nfc_refused", async () => {
     // 85 × U+0958 is 255 bytes as sent; NFC decomposes each (a composition exclusion) to 6 bytes:
     // past one component's 255, so the name cannot be placed and no session is made.
     expect(await fail(begin(DEV_A, { name: "क़".repeat(85) }))).toMatchObject({ code: "INGEST_PLACE_REFUSED", details: { reason: "name" } });
@@ -431,9 +440,5 @@ describe("ingest.list and capabilities", () => {
     expect(all.sessions[0]).toEqual({ session: a1.session, projectId: PROJECT, name: "clip.mp4", state: "open", offset: 0, bytes: 10 << 20, contentHash: hash(1), createdAt: now - 1, expiresAt: now - 1 + 48 * HOUR, sessionExpiresAt: now - 1 + 30 * DAY });
     expect((await run(api.list(DEV_A, PROJECT))).sessions.map((s) => s.session)).toEqual([a1.session]);
     expect((await run(api.list(DEV_B))).sessions).toHaveLength(1);
-  });
-
-  test("capabilities_list_ingest_rpcs", () => {
-    for (const tag of TAGS) expect(CAPABILITIES, tag).toContain(tag);
   });
 });

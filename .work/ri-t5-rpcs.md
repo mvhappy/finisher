@@ -6,15 +6,15 @@ over the session store, session-count caps (8/device, 64/server), free-disk head
 Owner decision 3), `IngestTokens` bound to {session, device}, audit rows. Base `home/ri-t3-place`.
 
 ## Status
-- Implemented and verified locally; pushed to `home/ri-t5-rpcs`, not merged.
+- Implemented; review findings fixed (parallel same-file begins, `ingest.*` hidden until Task 6).
+- Pushed to `home/ri-t5-rpcs`, not merged.
 
 ## Next step
-- Review, then land after Task 3/4 (#954) lands; Task 6 builds the chunk route on `api.check`/`end`.
+- Re-review, then land after Task 3/4 (#954) lands; Task 6 builds the chunk route on `api.check`/`end`
+  and removes `UNBUILT_RPCS`.
 
 ## Blockers/questions
-- `server.hello` now lists `ingest.*` though the chunk route is Task 6: land 5 and 6 together.
-- `scripts/check-test-waits.mjs` is not on this base (ran integration's copy).
+- `scripts/check-test-waits.mjs` is not on this base.
 
 ## Last verification
-- vitest apps/finisherd/test/ingest + contracts audit/ingest + chain/protocol/handlers-assembly/
-  device-roots/tx-dry-run/preview wire: pass; finisherd typecheck clean; regen no diff.
+- See the fix commit's report: vitest ingest + contracts, finisherd typecheck, regen, gates --fast.
