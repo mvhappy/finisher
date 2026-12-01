@@ -25,6 +25,7 @@ import { PAGE_BYTES, pinOf } from "../src/plugins/host/calls.ts";
 import { coldPluginKind } from "../src/plugins/host/cold.ts";
 import { registerPluginFamily } from "../src/plugins/host/family.ts";
 import { LOCAL } from "../src/principal.ts";
+import { until } from "./support/jobs.ts";
 import { type ColdRig, closeColdRigs, coldRig, GRANTS, ID, PERSON, probeDir, SYSTEM, VERSION } from "./support/plugin-cold-rig.ts";
 
 const scratch: string[] = [];
@@ -140,13 +141,9 @@ async function personSource(f: FileRig, rel: string, accepts: ReadonlyArray<stri
 /** `job` once its worker has recorded what it saw (it is then held on its gate), and what it saw. */
 async function runningHeld(f: FileRig, job: JobView): Promise<NonNullable<ReturnType<typeof seen>>> {
   // Well inside the test's own deadline, so a job that never runs fails here, naming itself.
-  const until = Date.now() + LONG / 2;
-  for (;;) {
-    const got = seen(f, job);
-    if (got !== undefined) return got;
-    if (Date.now() > until) throw new Error(`job ${job.id} never ran`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
+  return until(() => seen(f, job), LONG / 2).catch(() => {
+    throw new Error(`job ${job.id} never ran`);
+  });
 }
 
 /** What the probe saw of `job` (its `observed-<job>.json`), or `undefined` when it never ran. */
@@ -447,8 +444,7 @@ describe("plugin.file v1", () => {
       const calls = [{ method: "project.snapshot", params: { page: 0 } }, { waitFor: "released-937" }, { method: "project.snapshot", params: { page: 1 } }, { method: "project.view", params: {} }];
       const job = await f.submit({ command: "vtt", direction: "export", args: { probe: { calls } }, snapshot: held });
       // Its first page read and pinned, the hold goes, then the job reads on.
-      const until = Date.now() + LONG;
-      while (f.rig.host.calls.pinnedJobs() === 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      await until(() => f.rig.host.calls.pinnedJobs() > 0, LONG);
       release();
       writeFileSync(join(probeDir(f.rig.serverData), "released-937"), "");
       const done = await f.wait(job);
