@@ -81,7 +81,6 @@ interface E2eLib {
   socketCall(server: ServerRef, tag: string, payload: unknown, credential?: string, options?: { confirm?: boolean }): Promise<unknown>;
   socketSession<T>(server: ServerRef, credential: string, f: (s: Session) => Promise<T>): Promise<T>;
   consoleRpc(server: ServerRef, tag: string, payload: unknown, options?: { confirm?: boolean }): Promise<unknown>;
-  START_TIMEOUT_MS: number;
 }
 
 let libs: Promise<{ lib: E2eLib }> | undefined;
@@ -511,6 +510,8 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
     }
   };
   let info: ServerRef["info"];
+  // Ready is an event, not a deadline (#1051: tens of seconds on a loaded host): the file, or the child's exit. Only `E2E_START_TIMEOUT_MS` (a test of a server never ready) bounds it.
+  const bound = Number(process.env.E2E_START_TIMEOUT_MS) || Number.POSITIVE_INFINITY;
   try {
     info = await lib.waitFor(
       "finisherd.json",
@@ -523,7 +524,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
           return undefined; // mid-write
         }
       },
-      lib.START_TIMEOUT_MS,
+      bound,
       tail,
     );
   } catch (e) {
