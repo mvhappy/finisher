@@ -2,7 +2,7 @@
 //! follows the key it met in its own frame, not its time, so trims around another author's
 //! edit of that key cannot hide the conflict.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

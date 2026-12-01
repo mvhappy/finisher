@@ -4,7 +4,7 @@
 //! applies store them with their shape checked, so a later schema's records never fail or
 //! skip on them.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{
