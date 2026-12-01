@@ -10,7 +10,8 @@
 //   (bg_h): it outlived its call, which on Codex is most runs longer than its ~1 s yield.
 // T3 child threads run as such sessions, or as Claude projects of their own worktree.
 //
-// Usage: node scripts/dev/measure-agent-test-time.mjs [--hours 24] [--json] [--cwd <regex>] <dirs or files...>
+// Usage: node scripts/dev/measure-agent-test-time.mjs [--hours 24] [--json] [--cwd <regex>] [--split <ISO time>] <dirs or files...>
+// --split prints each category's run count and p50/p75 minutes before and after that time.
 // Example: node scripts/dev/measure-agent-test-time.mjs --cwd finisher ~/.claude*/projects/*finisher* ~/.codex*/sessions
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -114,7 +115,7 @@ export function measureTranscript(lines, { since = 0, cwdFilter = null } = {}) {
   };
   const record = (cmd, start, end, bg) => {
     const cat = classify(cmd);
-    if (cat) runs.push({ cat, ms: end - start, bg, cmd: cmd.slice(0, 300) });
+    if (cat) runs.push({ cat, start: new Date(start).toISOString(), ms: end - start, bg, cmd: cmd.slice(0, 300) });
   };
   const pending = new Map();
   const meta = lines.find((d) => d.type === "session_meta");
@@ -200,15 +201,17 @@ function main(args) {
   let hours = 24;
   let json = false;
   let cwdFilter = null;
+  let split = null;
   const roots = [];
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--hours") hours = Number(args[++i]);
     else if (args[i] === "--json") json = true;
     else if (args[i] === "--cwd") cwdFilter = new RegExp(args[++i]);
+    else if (args[i] === "--split") split = Date.parse(args[++i]);
     else roots.push(args[i]);
   }
   if (roots.length === 0) {
-    console.error("usage: measure-agent-test-time.mjs [--hours N] [--json] [--cwd <regex>] <dirs|files...>");
+    console.error("usage: measure-agent-test-time.mjs [--hours N] [--json] [--cwd <regex>] [--split <ISO time>] <dirs|files...>");
     process.exit(2);
   }
   const since = Date.now() - hours * 3600e3;
@@ -229,6 +232,10 @@ function main(args) {
     by.set(r.cat, e);
   }
   const rows = [...by.entries()].sort((a, b) => b[1].ms - a[1].ms);
+  if (split !== null) {
+    printSplit(runs, split);
+    return;
+  }
   if (json) {
     console.log(JSON.stringify({ hours, activeH: activeMs / 3600e3, rows: Object.fromEntries(rows), runs }, null, 1));
     return;
@@ -240,6 +247,39 @@ function main(args) {
   console.log("category".padEnd(44), "runs  total_h  fg_h   bg_h   avg_min  max_min");
   for (const [k, e] of rows) {
     console.log(k.slice(0, 44).padEnd(44), String(e.n).padStart(4), h(e.ms).padStart(8), h(e.fg).padStart(6), h(e.bg).padStart(6), m(e.ms / e.n).padStart(8), m(e.max).padStart(8));
+  }
+}
+
+/** Run count and p50/p75 minutes per category, before and after `at` (epoch ms). */
+export function splitRows(runs, at) {
+  const by = new Map();
+  for (const r of runs) {
+    const e = by.get(r.cat) ?? { before: [], after: [] };
+    (Date.parse(r.start) < at ? e.before : e.after).push(r.ms);
+    by.set(r.cat, e);
+  }
+  const q = (a, p) => {
+    if (a.length === 0) return null;
+    const s = [...a].sort((x, y) => x - y);
+    return s[Math.min(s.length - 1, Math.floor(p * s.length))] / 60e3;
+  };
+  return [...by.entries()]
+    .map(([cat, e]) => ({
+      cat,
+      before: { n: e.before.length, p50: q(e.before, 0.5), p75: q(e.before, 0.75) },
+      after: { n: e.after.length, p50: q(e.after, 0.5), p75: q(e.after, 0.75) },
+    }))
+    .sort((a, b) => b.before.n + b.after.n - (a.before.n + a.after.n));
+}
+
+function printSplit(runs, at) {
+  const f = (v) => (v === null ? "-" : v.toFixed(1)).padStart(6);
+  console.log(`split at ${new Date(at).toISOString()}`);
+  console.log("category".padEnd(44), " n_bef   p50   p75 |  n_aft   p50   p75  (min)");
+  for (const r of splitRows(runs, at)) {
+    const b = r.before;
+    const a = r.after;
+    console.log(r.cat.slice(0, 44).padEnd(44), String(b.n).padStart(6), f(b.p50), f(b.p75), "|", String(a.n).padStart(6), f(a.p50), f(a.p75));
   }
 }
 

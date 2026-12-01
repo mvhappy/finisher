@@ -376,6 +376,17 @@ pub fn open_decoder(
 /// policy refuses every one; `ENCODE_FAILED {reason: bFrames}` for B-frames (`Gop::b_frames`)
 /// outside a test fixture (frame-accurate seeks, Decision 8).
 pub fn open_encoder(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSession, CoreError> {
+    open_encoder_within(cfg, caps, None)
+}
+
+/// [`open_encoder`], its session's `ENCODER_HUNG` deadline `deadline` when given instead of
+/// the config's (the capability probe's retry of a test clip that missed it, #1018; never a
+/// job's encoder).
+pub(crate) fn open_encoder_within(
+    cfg: &EncoderConfig,
+    caps: &ProbeResult,
+    deadline: Option<std::time::Duration>,
+) -> Result<EncoderSession, CoreError> {
     if cfg.gop.b_frames && !cfg.purpose.test_fixture() {
         return Err(CoreError::new(
             "ENCODE_FAILED",
@@ -403,7 +414,7 @@ pub fn open_encoder(cfg: &EncoderConfig, caps: &ProbeResult) -> Result<EncoderSe
     if allowed.is_empty() {
         return Err(refusal.expect("the first candidate was refused"));
     }
-    EncoderSession::start(cfg, Allowed(allowed.into()))
+    EncoderSession::start(cfg, Allowed(allowed.into()), deadline)
 }
 
 /// The policy table's entry for `name` (a backend's own `entry()`).
