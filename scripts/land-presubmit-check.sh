@@ -50,9 +50,10 @@
 # own pnpm install, hard links from the store). The submodules come from the submitting checkout's
 # clones when it has them in full (--reference). Linux only, as CI's Linux job whose GPU settings it uses.
 # The line below tells land (dotfiles, read and never run) not to wrap this script in heavy: it takes the
-# host's heavy lock itself, only for a code range's land-check, and a range that builds nothing (docs only,
-# --skip-check, not Linux) writes heavy's grant line to HEAVY_GRANT_FILE itself, so land's limit starts
-# then and the check never waits for a slot it does not use. An older land wraps it whole, as before.
+# host's heavy lock itself (land's LAND_HEAVY), only for a code range's land-check, and a range that
+# builds nothing (docs only, --skip-check, not Linux) writes heavy's grant line to HEAVY_GRANT_FILE
+# itself, so land's limit starts then and the check never waits for a slot it does not use. An older
+# land wraps it whole, as before.
 # land-presubmit-wrap: self
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -85,13 +86,17 @@ max_gb=${LAND_PRESUBMIT_TARGET_MAX_GB:-40}
 [[ $max_gb =~ ^[0-9]+$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_TARGET_MAX_GB=$max_gb: use a whole number of GB" >&2; exit 2; }
 max_gb=$((10#$max_gb))
 # The warm target dir is the host's one: only under the heavy lock (see above). Always through heavy,
-# which checks an inherited HEAVY_HELD; LAND_PRESUBMIT_LOCKED marks the re-run.
+# which checks an inherited HEAVY_HELD; LAND_PRESUBMIT_LOCKED marks the re-run. The heavy is land's
+# LAND_HEAVY when set (the wrapper whose grant support land checked, so its grant line is the one land
+# waits for), never another copy on PATH; else the one on PATH.
 if [ "${LAND_PRESUBMIT_LOCKED:-}" != "$$" ]; then
-  if ! command -v heavy >/dev/null 2>&1; then
-    echo "land-presubmit-check: no heavy on PATH: the host's warm target dir is used only under its heavy lock (install dotfiles' heavy)" >&2; exit 2
+  hv=${LAND_HEAVY:-heavy}
+  if ! command -v "$hv" >/dev/null 2>&1; then
+    if [ -n "${LAND_HEAVY:-}" ]; then what="LAND_HEAVY=$LAND_HEAVY is not an executable heavy"; else what="no heavy on PATH"; fi
+    echo "land-presubmit-check: $what: the host's warm target dir is used only under its heavy lock (install dotfiles' heavy)" >&2; exit 2
   fi
   echo "land-presubmit-check: taking the host's heavy lock (heavy waits while another heavy build holds it)"
-  LAND_PRESUBMIT_LOCKED=$$ exec heavy bash scripts/land-presubmit-check.sh
+  LAND_PRESUBMIT_LOCKED=$$ exec "$hv" bash scripts/land-presubmit-check.sh
 fi
 
 src=${LAND_SOURCE_TREE:-}

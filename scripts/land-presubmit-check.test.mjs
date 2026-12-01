@@ -270,9 +270,35 @@ test("every warm dir in use: the check waits for the first", { skip: SKIP }, () 
   assert.equal(existsSync(join(root, "presubmit-warm-v2-2")), false, "an extra dir is made only when used");
 });
 
+// land reads the line only in a script's leading comment block (shebang, `#` lines, blank lines).
+const header = (f) => { const l = here(f).split("\n"); const n = l.findIndex((x) => !/^(#.*|\s*)$/.test(x)); return l.slice(0, n < 0 ? l.length : n).join("\n"); };
 test("land runs both phases without its heavy wrapper: their land-presubmit-wrap lines", () => {
-  assert.match(here("land-presubmit.sh"), /^# land-presubmit-wrap: none$/m, "the fast gates build nothing");
-  assert.match(here("land-presubmit-check.sh"), /^# land-presubmit-wrap: self$/m, "the check takes heavy itself");
+  assert.match(header("land-presubmit.sh"), /^# land-presubmit-wrap: none$/m, "the fast gates build nothing");
+  assert.match(header("land-presubmit-check.sh"), /^# land-presubmit-wrap: self$/m, "the check takes heavy itself");
+});
+
+test("the check runs land's LAND_HEAVY, never another heavy on PATH; one that does not resolve is refused", { skip: SKIP }, () => {
+  const s = setup();
+  const own = fixtureRoot({ heavy: HEAVY.replace("FAKE_HEAVY_LOG", "OWN_HEAVY_LOG") });
+  chmodSync(join(own, "heavy"), 0o755);
+  const ownLog = join(own, "heavy.log");
+  const r = run(s, { LAND_HEAVY: join(own, "heavy"), OWN_HEAVY_LOG: ownLog });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(ownLog, "utf8"), "heavy bash scripts/land-presubmit-check.sh held=\n", "land's heavy took the lock");
+  assert.equal(heavyCalls(s), "", "the PATH heavy never ran");
+  assert.match(readFileSync(s.log, "utf8"), / held=fake-\d+ /);
+  rmSync(s.log);
+  // LAND_HEAVY names no executable: refused, not replaced by the PATH heavy.
+  const n = run(s, { LAND_HEAVY: join(own, "missing") });
+  assert.equal(n.status, 2);
+  assert.match(n.stderr, /LAND_HEAVY=.*missing is not an executable heavy: the host's warm target dir is used only under its heavy lock/);
+  assert.equal(heavyCalls(s), "");
+  assert.equal(existsSync(s.log), false, "nothing ran");
+  // Neither LAND_HEAVY nor a heavy on PATH: refused.
+  const none = run(s, {}, { heavy: false });
+  assert.equal(none.status, 2);
+  assert.match(none.stderr, /no heavy on PATH/);
+  assert.equal(existsSync(s.log), false, "nothing ran");
 });
 
 test("a range that builds nothing writes heavy's grant line itself; a code range's is heavy's", { skip: SKIP }, () => {
