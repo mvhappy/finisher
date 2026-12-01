@@ -6200,6 +6200,38 @@
       },
       "type": "object"
     },
+    "FileCloudOnly": {
+      "additionalProperties": false,
+      "description": "`FILE_CLOUD_ONLY`: a placeholder whose data is not on this machine. A media job's opener names\nthe file's `library` (`media/job_sources.rs` `open_library`); `asset.probe`'s own refusal\nsends none.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FileInputTooLarge": {
       "additionalProperties": false,
       "description": "`FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).",
@@ -6258,6 +6290,31 @@
           ]
         },
         "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FileNotListed": {
+      "additionalProperties": false,
+      "description": "`FILE_NOT_LISTED`: a library job's item has no line in the batch file. Raised with no details\nof its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -10313,6 +10370,31 @@
       "required": [
         "reason"
       ],
+      "type": "object"
+    },
+    "LibraryBatchRefused": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_BATCH_REFUSED`: a library scan stopped because the host refused a batch. Raised with no\ndetails of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LibraryIdTaken": {
@@ -24231,8 +24313,7 @@
       "class": "conflict",
       "code": "FILE_CLOUD_ONLY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileCloudOnly"
       },
       "feature": "library"
     },
@@ -24256,8 +24337,7 @@
       "class": "internal",
       "code": "FILE_NOT_LISTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileNotListed"
       },
       "feature": "library"
     },
@@ -24934,8 +25014,7 @@
       "class": "internal",
       "code": "LIBRARY_BATCH_REFUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryBatchRefused"
       },
       "feature": "library"
     },
