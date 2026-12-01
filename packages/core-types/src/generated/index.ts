@@ -1519,6 +1519,13 @@ export type BadgeTarget = "item" | "asset" | "track" | "rail";
  */
 export type UiExpr = unknown;
 /**
+ * A value assigned to a theme token.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenValue".
+ */
+export type TokenValue = boolean | number | string;
+/**
  * Where a bound value comes from.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2051,6 +2058,14 @@ export type ProjectPolicy = "default" | "never" | "unknown";
  * via the `definition` "JournalState".
  */
 export type JournalState = "off" | "on" | "suspended";
+/**
+ * The closed set of shell dock zones (fc §5.7, §5.16; preview).
+ * Never includes a layer over the preview canvas (fc §5.8).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DockZone".
+ */
+export type DockZone = "left" | "right" | "bottom" | "top" | "floating" | "window:secondary";
 /**
  * What a `drop` accepts: ids of these, never files or paths.
  *
@@ -3299,6 +3314,13 @@ export type JobSpawnProgram =
  */
 export type JobSpawnRole = "worker" | "helper";
 /**
+ * Why [`resolve_ui_layout`] fell back to [`default_layout`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LayoutFallbackReason".
+ */
+export type LayoutFallbackReason = "unset" | "invalidRef" | "unknownRef";
+/**
  * What a scan lists (`WalkMode`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3340,6 +3362,13 @@ export type ListenNote =
  * via the `definition` "Platform".
  */
 export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
+/**
+ * Why a token is locked and unthemeable (fc §5.6, §5.16, U5).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LockedCategory".
+ */
+export type LockedCategory = "trustDialog" | "attributionChrome" | "destructive" | "focusRing";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "LogLevel".
@@ -3893,6 +3922,20 @@ export type TestGarbage = "json" | "seq" | "long" | "otherJob" | "unknownType";
  */
 export type TestHelperBehaviour = "ok" | "exitEarly" | "hang" | "spawn" | "call";
 /**
+ * Base palette a theme inherits omitted tokens from (fc §5.6).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeBase".
+ */
+export type ThemeBase = "light" | "dark";
+/**
+ * Why [`resolve_ui_theme`] fell back to the built-in base theme.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeFallbackReason".
+ */
+export type ThemeFallbackReason = "unset" | "invalidRef" | "unknownRef";
+/**
  * What `media.thumbs` makes.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3921,6 +3964,20 @@ export type ThumbsMode =
  * via the `definition` "ToastLevel".
  */
 export type ToastLevel = "info" | "success" | "warning" | "error";
+/**
+ * High-level group of a themeable token role (fc §5.6).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenCategory".
+ */
+export type TokenCategory = "color" | "typography" | "radius" | "density" | "motion";
+/**
+ * Value grammar a token role accepts.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenKind".
+ */
+export type TokenKind = "color" | "fontFamily" | "dimension" | "ratio" | "durationMs" | "bool";
 /**
  * How a word's times were found.
  *
@@ -7550,6 +7607,20 @@ export interface Badge {
   when?: UiExpr;
 }
 /**
+ * Complete base token maps for the built-in dark and light themes (never holding locked tokens).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BaseThemesTable".
+ */
+export interface BaseThemesTable {
+  dark: {
+    [k: string]: TokenValue;
+  };
+  light: {
+    [k: string]: TokenValue;
+  };
+}
+/**
  * This server's beat in the project (`beat` in spec 4 §4.9.3 "Status").
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8549,6 +8620,18 @@ export interface ContentLight {
   maxFall: number;
 }
 /**
+ * One failing foreground/background pair on a theme.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ContrastIssue".
+ */
+export interface ContrastIssue {
+  against: string;
+  ratio: number;
+  required: number;
+  role: string;
+}
+/**
  * Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
  * other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
  *
@@ -8739,6 +8822,16 @@ export interface DecoderUsed {
   class: VendorClass;
 }
 /**
+ * Minimum or preferred size of a pane or panel in the host's density units (fc §5.16).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DensitySize".
+ */
+export interface DensitySize {
+  height: number;
+  width: number;
+}
+/**
  * Where the export would be written and the room there (Decision 17; `finisherd` checks the
  * rules and measures the volumes).
  *
@@ -8904,6 +8997,24 @@ export interface SampleEntry {
   fileId?: string;
   mtimeNs: string;
   size: number;
+}
+/**
+ * One dock zone's assignment inside a layout (fc §5.7): names a closed [`DockZone`], ordered
+ * surface references, and an optional fractional size in `(0, 1]`. Never carries coordinates.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DockAssignment".
+ */
+export interface DockAssignment {
+  /**
+   * Optional fraction of the available dock axis, strictly greater than 0 and at most 1.
+   */
+  sizeFraction?: number;
+  /**
+   * Surface refs (`@<publisher>/<pack>:<surface>` or bare content name for a kernel/own surface).
+   */
+  surfaces: string[];
+  zone: DockZone;
 }
 /**
  * A Dolby Vision configuration record (`dvcC`/`dvvC`).
@@ -11481,7 +11592,8 @@ export interface PlanSource {
  * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
  * {names}` (one the planned version lists as a retired alias: it stops running), `previewApi
  * {kinds}` (the preview contribution kinds it contributes, which the host may change in a
- * minor, fc §3.14).
+ * minor, fc §3.14), `lowContrast {theme, roles}` (a theme whose resolved tokens fall below
+ * WCAG AA, fc §5.6).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -11979,6 +12091,26 @@ export interface LayerFact {
     [k: string]: unknown;
   };
   item?: string;
+}
+/**
+ * One layout contribution under `contributes.ui.layouts` (fc §5.7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LayoutContribution".
+ */
+export interface LayoutContribution {
+  /**
+   * Dock zone arrangements (each zone at most once).
+   */
+  docks: DockAssignment[];
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  /**
+   * Optional message key in the plugin's `en` catalogue.
+   */
+  title?: string;
 }
 /**
  * The `library.batch` call's params.
@@ -12488,6 +12620,16 @@ export interface PlatformExcluded {
   platforms: (Platform | string)[];
 }
 /**
+ * One locked token role that plugins cannot override and panels never receive.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LockedToken".
+ */
+export interface LockedToken {
+  category: LockedCategory;
+  name: string;
+}
+/**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never
  * journaled.
  *
@@ -12689,6 +12831,27 @@ export interface LookStats {
    * Jobs this worker ran, this one included.
    */
   workerJobs: number;
+}
+/**
+ * One `lowContrast` warning for a theme whose resolved tokens fail WCAG AA on at least one pair.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LowContrastWarning".
+ */
+export interface LowContrastWarning {
+  /**
+   * Always `"lowContrast"`.
+   */
+  code: string;
+  /**
+   * Detailed failing pairs with measured and required contrast ratios.
+   */
+  pairs: ContrastIssue[];
+  /**
+   * Unique failing foreground role names in [`CONTRAST_PAIRS`] order.
+   */
+  roles: string[];
+  theme: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -13360,13 +13523,29 @@ export interface OriginalFact {
  * via the `definition` "Pane".
  */
 export interface Pane {
+  /**
+   * Default dock zone for this pane (must be in `zones` when `zones` is listed).
+   */
+  defaultZone?: DockZone;
   dependsOn?: string[];
   icon?: string;
   id: string;
+  /**
+   * Minimum size in the host's density units (fc §5.16).
+   */
+  minSize?: DensitySize;
+  /**
+   * Preferred size in the host's density units (fc §5.16).
+   */
+  preferredSize?: DensitySize;
   state?: SchemaSubset;
   title: string;
   tree: Element[];
   when?: UiExpr;
+  /**
+   * Dock zones this pane supports (fc §5.7).
+   */
+  zones?: DockZone[];
 }
 /**
  * One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
@@ -16367,6 +16546,32 @@ export interface TestWarmResult {
   value: unknown;
 }
 /**
+ * One theme entry under `contributes.ui.themes` (fc §5.6).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeContribution".
+ */
+export interface ThemeContribution {
+  /**
+   * Base palette (`light` or `dark`); missing tokens fall back to it.
+   */
+  base: ThemeBase;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  /**
+   * Optional message key in the plugin's `en` catalogue.
+   */
+  title?: string;
+  /**
+   * Token overrides over [`super::tokens::TOKEN_ROLES`].
+   */
+  tokens?: {
+    [k: string]: TokenValue;
+  };
+}
+/**
  * What a thumbnail item reports (`item` value): its file in the entry and what it shows.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16525,6 +16730,17 @@ export interface Toast {
   message: string;
 }
 /**
+ * One themeable role in the closed seed table.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenRole".
+ */
+export interface TokenRole {
+  category: TokenCategory;
+  kind: TokenKind;
+  name: string;
+}
+/**
  * The transcript artifact (kv [`TRANSCRIPT_KV`]).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16632,7 +16848,7 @@ export interface UiContributions {
   /**
    * Kind `ui.layouts`.
    */
-  layouts?: unknown[];
+  layouts?: LayoutContribution[];
   /**
    * Kind `ui.menus`.
    */
@@ -16658,7 +16874,7 @@ export interface UiContributions {
   /**
    * Kind `ui.themes`.
    */
-  themes?: unknown[];
+  themes?: ThemeContribution[];
   /**
    * Kind `ui.tools`.
    */
@@ -16706,19 +16922,23 @@ export interface UiExprTable {
   ops: ExprOp[];
 }
 /**
- * The closed tables of declarative surfaces.
+ * The closed tables of declarative surfaces, themes and dock zones.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UiTables".
  */
 export interface UiTables {
+  baseThemes: BaseThemesTable;
   contextPaths: string[];
+  dockZones: DockZone[];
   elements: string[];
   expr: UiExprTable;
   fieldKinds: string[];
   liveElements: string[];
   liveSources: string[];
+  lockedTokens: LockedToken[];
   reservedElements: string[];
+  themeTokens: TokenRole[];
   version: number;
 }
 /**

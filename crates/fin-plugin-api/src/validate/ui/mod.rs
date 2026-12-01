@@ -11,18 +11,28 @@
 //! rail items) are checked in `surfaces` and `tree`, wherever listed; their message keys are
 //! `messages::keys`, which `validate::messages` checks against the `en` catalogue.
 
+pub mod contrast;
+mod layouts;
 pub(super) mod messages;
 mod surfaces;
+mod themes;
 mod tree;
 
 use std::collections::BTreeSet;
 
-use super::{Invalid, ValidateCtx};
+use super::{Invalid, PackageFiles, ValidateCtx};
 use crate::contribution::{ContributionKind, Stability, consumable};
 use crate::manifest::{Manifest, ui};
 
-pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
+pub(super) fn check(
+    m: &Manifest,
+    files: &dyn PackageFiles,
+    ctx: &ValidateCtx,
+    out: &mut Vec<Invalid>,
+) {
     surfaces::check(m, out);
+    themes::check(m, files, ctx, out);
+    layouts::check(m, out);
     preview(m, ctx, out);
 }
 

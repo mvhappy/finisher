@@ -40,6 +40,61 @@ impl ContentChecks for Checks {
             .map(|_| ())
             .map_err(|e| format!("{}: {}", e.code, e.message))
     }
+
+    fn font_families(&self) -> Vec<String> {
+        catalog_families(FontCatalog::builtin())
+    }
+}
+
+/// Content checks backed by the server's store so theme font checks also see installed packs'
+/// font catalogs (fc §5.6; plan 8K Task 4).
+pub(crate) struct StoreChecks {
+    families: Vec<String>,
+}
+
+impl StoreChecks {
+    pub(crate) fn from_store(store: &Store) -> Self {
+        let others = store
+            .installed_manifests()
+            .into_iter()
+            .filter(|(_, m)| m.kind == PluginKind::Content)
+            .map(|(dir, m)| (m.id.clone(), pack_catalogs(&dir, &m)))
+            .collect();
+        Self {
+            families: catalog_families(&installed_catalog(others)),
+        }
+    }
+}
+
+impl ContentChecks for StoreChecks {
+    fn font_catalog(&self, bytes: &[u8]) -> Result<(), String> {
+        Checks.font_catalog(bytes)
+    }
+
+    fn caption_style(&self, bytes: &[u8]) -> Result<(), String> {
+        Checks.caption_style(bytes)
+    }
+
+    fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
+        Checks.format_template(bytes)
+    }
+
+    fn font_families(&self) -> Vec<String> {
+        self.families.clone()
+    }
+}
+
+fn catalog_families(catalog: &FontCatalog) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in &catalog.entries {
+        out.push(entry.family.clone());
+        for style in &entry.styles {
+            for face in &style.file.faces {
+                out.push(face.family.clone());
+            }
+        }
+    }
+    out
 }
 
 fn parse_catalog(bytes: &[u8]) -> Option<FontCatalog> {
@@ -130,13 +185,21 @@ pub(crate) fn platform() -> Option<Platform> {
 }
 
 pub(crate) fn ctx(source: SourceClass, node: Option<semver::Version>) -> ValidateCtx<'static> {
+    ctx_with(source, node, &Checks)
+}
+
+pub(crate) fn ctx_with<'a>(
+    source: SourceClass,
+    node: Option<semver::Version>,
+    checks: &'a dyn ContentChecks,
+) -> ValidateCtx<'a> {
     ValidateCtx {
         host_api: host_api(),
         features: fin_plugin_api::host_features(),
         platform: platform(),
         source,
         node,
-        content_checks: &Checks,
+        content_checks: checks,
     }
 }
 

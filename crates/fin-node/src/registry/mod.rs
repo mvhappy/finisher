@@ -389,7 +389,8 @@ fn plan(
 ) -> std::result::Result<fin_registry::plan::InstallPlan, RegistryError> {
     let class = provenance::class_of(&source);
     let (src, fetched) = resolve(inner, source, req)?;
-    let ctx = host::ctx(class, inner.node.clone());
+    let checks = host::StoreChecks::from_store(&inner.store);
+    let ctx = host::ctx_with(class, inner.node.clone(), &checks);
     let plan_host = host::Host {
         store: &inner.store,
     };

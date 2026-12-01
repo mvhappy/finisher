@@ -32,6 +32,19 @@ impl ContentChecks for HostChecks {
             .map(|_| ())
             .map_err(|e| format!("{}: {}", e.code, e.message))
     }
+
+    fn font_families(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for entry in &FontCatalog::builtin().entries {
+            out.push(entry.family.clone());
+            for style in &entry.styles {
+                for face in &style.file.faces {
+                    out.push(face.family.clone());
+                }
+            }
+        }
+        out
+    }
 }
 
 /// `PLUGIN_MANIFEST_INVALID {path, reason: catalogIdTaken|catalogMerge, rule, entry?, file}`

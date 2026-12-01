@@ -3,12 +3,17 @@
 //! mirrors it into `@finisher/contracts` (`generated/ui-tables.ts`), so the TypeScript twins
 //! never copy a table by hand.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::context::{CONTEXT_PATHS, LIVE_SOURCES};
 use super::expr::{ExprOp, MAX_EXPR_DEPTH, MAX_EXPR_NODES};
+use super::themes::ThemeBase;
+use super::tokens::{LOCKED_TOKENS, LockedToken, TOKEN_ROLES, TokenRole, TokenValue, base_tokens};
 use super::vocab::{ELEMENTS, FIELD_KINDS, LIVE_ELEMENTS, RESERVED_ELEMENTS};
+use super::zones::DockZone;
 
 /// The export's version: a mirror of another shape fails to generate.
 pub const UI_TABLES_VERSION: u32 = 1;
@@ -22,7 +27,15 @@ pub struct UiExprTable {
     pub max_depth: usize,
 }
 
-/// The closed tables of declarative surfaces.
+/// Complete base token maps for the built-in dark and light themes (never holding locked tokens).
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseThemesTable {
+    pub dark: BTreeMap<String, TokenValue>,
+    pub light: BTreeMap<String, TokenValue>,
+}
+
+/// The closed tables of declarative surfaces, themes and dock zones.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UiTables {
@@ -34,6 +47,10 @@ pub struct UiTables {
     pub reserved_elements: Vec<String>,
     pub live_elements: Vec<String>,
     pub field_kinds: Vec<String>,
+    pub theme_tokens: Vec<TokenRole>,
+    pub locked_tokens: Vec<LockedToken>,
+    pub dock_zones: Vec<DockZone>,
+    pub base_themes: BaseThemesTable,
 }
 
 /// The tables, in their own order.
@@ -52,5 +69,12 @@ pub fn export() -> UiTables {
         reserved_elements: own(RESERVED_ELEMENTS),
         live_elements: own(LIVE_ELEMENTS),
         field_kinds: own(FIELD_KINDS),
+        theme_tokens: TOKEN_ROLES.to_vec(),
+        locked_tokens: LOCKED_TOKENS.to_vec(),
+        dock_zones: DockZone::ALL.to_vec(),
+        base_themes: BaseThemesTable {
+            dark: base_tokens(ThemeBase::Dark),
+            light: base_tokens(ThemeBase::Light),
+        },
     }
 }

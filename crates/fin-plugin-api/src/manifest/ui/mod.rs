@@ -17,7 +17,10 @@ pub mod expr;
 pub mod state;
 pub mod surfaces;
 pub mod tables;
+pub mod themes;
+pub mod tokens;
 pub mod vocab;
+pub mod zones;
 
 use std::collections::BTreeSet;
 
@@ -30,6 +33,9 @@ pub use surfaces::{
     Badge, BadgeTarget, Inspector, InspectorEntry, Pane, RailBrowser, RailItem, RailTarget,
     StatusItem, Toast, ToastLevel,
 };
+pub use themes::{ThemeBase, ThemeContribution};
+pub use tokens::{LockedCategory, LockedToken, TokenCategory, TokenKind, TokenRole, TokenValue};
+pub use zones::{DensitySize, DockAssignment, DockZone, LayoutContribution};
 
 /// The keys of `contributes.ui`.
 pub const UI_KEYS: &[&str] = &[
@@ -135,16 +141,16 @@ pub struct UiContributions {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub themes: Option<Vec<Value>>,
+    #[schemars(with = "Vec<ThemeContribution>")]
+    pub themes: Option<Vec<ThemeContribution>>,
     /// Kind `ui.layouts`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub layouts: Option<Vec<Value>>,
+    #[schemars(with = "Vec<LayoutContribution>")]
+    pub layouts: Option<Vec<LayoutContribution>>,
     /// Kind `ui.panels`.
     #[serde(
         default,

@@ -1,0 +1,539 @@
+//! Theme tokens, the locked set, CSS/URL rejection, font catalog checks, base fallback, WCAG AA
+//! contrast lint, and the `ui.theme` class-V key consumer (plan 8K Task 4; first-class spec §4.3,
+//! §5.6, §5.16, §9).
+
+mod support;
+
+use std::collections::BTreeSet;
+
+use fin_plugin_api::customise::{PrecedenceClass, check_value, kernel_key};
+use fin_plugin_api::features::{Feature, PREVIEW};
+use fin_plugin_api::manifest::ui::themes::{
+    InstalledTheme, ThemeBase, ThemeContribution, ThemeFallbackReason, resolve_theme_tokens,
+    resolve_ui_theme,
+};
+use fin_plugin_api::manifest::ui::tokens::{
+    LOCKED_TOKENS, LockedCategory, TOKEN_ROLES, TokenCategory, TokenKind, TokenValue, base_tokens,
+    is_locked_token, token_role,
+};
+use fin_plugin_api::validate::ui::contrast::{
+    AA_LARGE_OR_UI, AA_NORMAL_TEXT, contrast_ratio, relative_luminance, theme_warnings,
+};
+use fin_plugin_api::{
+    ContentChecks, ContributionKind, Invalid, Manifest, SourceClass, ValidateCtx,
+};
+use serde_json::{Value, json};
+use support::{MemFiles, check_with, ctx_with, fixture, set};
+
+struct ExtraFontChecks {
+    families: Vec<String>,
+}
+
+impl ContentChecks for ExtraFontChecks {
+    fn font_catalog(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_plugin_api::StructuralChecks.font_catalog(bytes)
+    }
+
+    fn caption_style(&self, bytes: &[u8]) -> Result<(), String> {
+        fin_plugin_api::StructuralChecks.caption_style(bytes)
+    }
+
+    fn font_families(&self) -> Vec<String> {
+        let mut all = fin_plugin_api::StructuralChecks.font_families();
+        all.extend(self.families.iter().cloned());
+        all
+    }
+}
+
+fn consuming_themes(checks: &dyn ContentChecks) -> ValidateCtx<'_> {
+    let mut c = ctx_with(SourceClass::Registry, checks);
+    c.features
+        .insert(Feature::Kind(ContributionKind::UiThemes).id());
+    c
+}
+
+fn theme_pack(themes: Value) -> Value {
+    let mut v = fixture("content-pack");
+    v = set(v, "/contributes/ui", json!({ "themes": themes }));
+    v = set(v, "/preview", json!(["ui.themes"]));
+    v = set(
+        v,
+        "/requires",
+        json!([
+            "kind:fontCatalogs",
+            "kind:captionStyles",
+            "kind:ui.themes",
+            PREVIEW.id().as_str()
+        ]),
+    );
+    v
+}
+
+fn files_with_en(extra_en: Value, catalog: Option<Value>) -> MemFiles {
+    let mut en = json!({
+        "style.boldPop": "Bold pop",
+        "model.tiny": "Finds things",
+        "theme.midnight": "Midnight",
+        "theme.daylight": "Daylight",
+    });
+    if let (Some(dst), Some(src)) = (en.as_object_mut(), extra_en.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    let mut f = MemFiles::full().with("i18n/en.json", en.to_string().as_bytes());
+    if let Some(cat) = catalog {
+        f = f.with("fonts/catalog.json", cat.to_string().as_bytes());
+    }
+    f
+}
+
+fn validate_themes(themes: Value) -> Result<Manifest, Vec<Invalid>> {
+    let v = theme_pack(themes);
+    let c = consuming_themes(&fin_plugin_api::StructuralChecks);
+    check_with(&v, &files_with_en(json!({}), None), &c)
+}
+
+#[test]
+fn token_table_closed() {
+    // Seed roles cover all five categories fc §5.6 names: colour, typography, radius, density,
+    // motion. Names are unique and kebab-case (valid `--fin-<role>` custom property suffixes).
+    let mut names = BTreeSet::new();
+    let mut categories = BTreeSet::new();
+    for role in TOKEN_ROLES {
+        assert!(
+            names.insert(role.name),
+            "duplicate token role {}",
+            role.name
+        );
+        assert!(
+            !role.name.is_empty()
+                && role
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "role {:?} is not a CSS custom property suffix",
+            role.name
+        );
+        assert_eq!(token_role(role.name), Some(role));
+        categories.insert(role.category);
+    }
+    for cat in [
+        TokenCategory::Color,
+        TokenCategory::Typography,
+        TokenCategory::Radius,
+        TokenCategory::Density,
+        TokenCategory::Motion,
+    ] {
+        assert!(categories.contains(&cat), "missing token category {cat:?}");
+    }
+    assert!(TOKEN_ROLES.iter().any(|r| r.kind == TokenKind::FontFamily));
+    assert!(TOKEN_ROLES.iter().any(|r| r.kind == TokenKind::Color));
+
+    // A valid theme using roles from the table passes.
+    let ok = json!([{
+        "name": "midnight",
+        "title": "theme.midnight",
+        "base": "dark",
+        "tokens": {
+            "bg-canvas": "#101216",
+            "fg-primary": "#f5f7fa",
+            "font-ui": "Inter",
+            "font-size-md": 14,
+            "radius-md": 6,
+            "density-scale": 1.0,
+            "motion-duration-fast-ms": 100,
+            "motion-reduced": false
+        }
+    }]);
+    validate_themes(ok).expect("valid theme passes");
+
+    // An unknown token role (e.g. a Tailwind variable name or invented key) is refused.
+    let bad = json!([{
+        "name": "midnight",
+        "base": "dark",
+        "tokens": { "bg-slate-950": "#020617" }
+    }]);
+    let errs = validate_themes(bad).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("tokenUnknown"));
+    assert_eq!(
+        errs[0].path(),
+        Some("/contributes/ui/themes/0/tokens/bg-slate-950")
+    );
+    assert_eq!(errs[0].details["token"], json!("bg-slate-950"));
+}
+
+#[test]
+fn locked_tokens_unthemeable() {
+    // All four locked categories (fc §5.6, §5.16): trust dialogs, attribution chrome, destructive
+    // actions, focus rings. Locked tokens are disjoint from themeable roles and never appear in
+    // base theme token maps.
+    let locked_categories: BTreeSet<LockedCategory> =
+        LOCKED_TOKENS.iter().map(|t| t.category).collect();
+    for cat in [
+        LockedCategory::TrustDialog,
+        LockedCategory::AttributionChrome,
+        LockedCategory::Destructive,
+        LockedCategory::FocusRing,
+    ] {
+        assert!(
+            locked_categories.contains(&cat),
+            "missing locked category {cat:?}"
+        );
+    }
+    for locked in LOCKED_TOKENS {
+        assert!(is_locked_token(locked.name));
+        assert!(
+            token_role(locked.name).is_none(),
+            "locked token {} must not be in TOKEN_ROLES",
+            locked.name
+        );
+        assert!(!base_tokens(ThemeBase::Dark).contains_key(locked.name));
+        assert!(!base_tokens(ThemeBase::Light).contains_key(locked.name));
+    }
+
+    // Attempting to override any locked token is refused with `tokenLocked`.
+    for locked in LOCKED_TOKENS {
+        let bad = json!([{
+            "name": "spoof",
+            "base": "dark",
+            "tokens": { locked.name: "#00ff00" }
+        }]);
+        let errs = validate_themes(bad).unwrap_err();
+        assert_eq!(errs.len(), 1, "{}: {errs:?}", locked.name);
+        assert_eq!(errs[0].reason(), Some("tokenLocked"), "{}", locked.name);
+        assert_eq!(
+            errs[0].path(),
+            Some(format!("/contributes/ui/themes/0/tokens/{}", locked.name).as_str())
+        );
+        assert_eq!(errs[0].details["token"], json!(locked.name));
+    }
+}
+
+#[test]
+fn no_css_url_or_font_url() {
+    // CSS syntax, selectors, `url(...)`, `var(...)`, `@import`, `@font-face`, and font URLs are
+    // refused everywhere in theme tokens (fc §5.6).
+    let css_color_attacks = [
+        "url(https://evil.example/a.png)",
+        "var(--fin-focus-ring)",
+        "calc(100% - 10px)",
+        "#111111; background: url(https://evil.example/x)",
+        "@import url(https://evil.example/x.css)",
+        "https://evil.example/theme.css",
+        "data:text/css,body{}",
+        "body { color: red; }",
+    ];
+    for attack in css_color_attacks {
+        let bad = json!([{
+            "name": "bad-css",
+            "base": "dark",
+            "tokens": { "bg-canvas": attack }
+        }]);
+        let errs = validate_themes(bad).unwrap_err();
+        assert_eq!(
+            errs[0].reason(),
+            Some("tokenCssOrUrl"),
+            "attack {attack:?}: {errs:?}"
+        );
+    }
+
+    let font_url_attacks = [
+        "https://fonts.example/inter.woff2",
+        "http://fonts.example/inter.ttf",
+        "url(https://fonts.example/inter.woff2)",
+        "data:font/woff2;base64,AAAA",
+        "file:///usr/share/fonts/a.ttf",
+        "@font-face { font-family: x; }",
+        "Inter; color: red",
+    ];
+    for attack in font_url_attacks {
+        let bad = json!([{
+            "name": "bad-font-url",
+            "base": "dark",
+            "tokens": { "font-ui": attack }
+        }]);
+        let errs = validate_themes(bad).unwrap_err();
+        assert_eq!(
+            errs[0].reason(),
+            Some("tokenCssOrUrl"),
+            "font attack {attack:?}: {errs:?}"
+        );
+    }
+
+    // Non-hex colour strings (e.g. CSS named colours or `rgb(...)`) and wrong value types are
+    // refused as `tokenValue`.
+    for bad_color in ["red", "rgb(10, 20, 30)", "#123", "#zzzzzz", ""] {
+        let bad = json!([{
+            "name": "bad-color",
+            "base": "dark",
+            "tokens": { "bg-canvas": bad_color }
+        }]);
+        let errs = validate_themes(bad).unwrap_err();
+        assert_eq!(
+            errs[0].reason(),
+            Some("tokenValue"),
+            "color {bad_color:?}: {errs:?}"
+        );
+    }
+
+    // Extra top-level CSS fields on a theme object are refused by `deny_unknown_fields`.
+    let with_css_field = json!([{
+        "name": "bad-css-key",
+        "base": "dark",
+        "css": "body { color: red; }",
+        "tokens": {}
+    }]);
+    let errs = validate_themes(with_css_field).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("schema"), "{errs:?}");
+
+    // Font family must exist in an installed catalog (built-in or installed packs) or in a font
+    // catalog declared by this manifest.
+    let unknown_font = json!([{
+        "name": "unlisted-font",
+        "base": "dark",
+        "tokens": { "font-ui": "Unlisted Display" }
+    }]);
+    let errs = validate_themes(unknown_font.clone()).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("fontFamilyUnknown"), "{errs:?}");
+    assert_eq!(errs[0].details["family"], json!("Unlisted Display"));
+
+    // Declared in this manifest's `fontCatalogs`: passes.
+    let declared_catalog = json!({
+        "entries": [{ "id": "unlisted-display", "family": "Unlisted Display", "styles": [] }]
+    });
+    let v = theme_pack(unknown_font.clone());
+    let c = consuming_themes(&fin_plugin_api::StructuralChecks);
+    check_with(&v, &files_with_en(json!({}), Some(declared_catalog)), &c)
+        .expect("font declared in manifest's fontCatalogs is accepted");
+
+    // Provided by an installed font catalog via `ContentChecks::font_families`: passes.
+    let extra = ExtraFontChecks {
+        families: vec!["Unlisted Display".into()],
+    };
+    let c = consuming_themes(&extra);
+    check_with(&v, &files_with_en(json!({}), None), &c)
+        .expect("font from installed catalog is accepted");
+}
+
+#[test]
+fn missing_tokens_fall_back_to_base() {
+    // Both built-in base palettes define every themeable role, contain no locked tokens, and
+    // pass WCAG AA themselves.
+    for base in [ThemeBase::Dark, ThemeBase::Light] {
+        let map = base_tokens(base);
+        assert_eq!(map.len(), TOKEN_ROLES.len(), "{base:?}");
+        for role in TOKEN_ROLES {
+            assert!(
+                map.contains_key(role.name),
+                "{base:?} missing {}",
+                role.name
+            );
+        }
+        let empty_theme = ThemeContribution {
+            name: "empty".into(),
+            title: None,
+            base,
+            tokens: Default::default(),
+        };
+        let issues = fin_plugin_api::validate::ui::contrast::check_theme(&empty_theme);
+        assert!(
+            issues.is_empty(),
+            "base theme {base:?} must pass WCAG AA: {issues:?}"
+        );
+    }
+
+    // A theme overriding only one token gets all remaining tokens from its base.
+    let mut partial = ThemeContribution {
+        name: "warm-dark".into(),
+        title: None,
+        base: ThemeBase::Dark,
+        tokens: Default::default(),
+    };
+    partial.tokens.insert(
+        "accent-primary".into(),
+        TokenValue::String("#e07a5f".into()),
+    );
+    let resolved = resolve_theme_tokens(&partial);
+    assert_eq!(resolved.len(), TOKEN_ROLES.len());
+    assert_eq!(
+        resolved.get("accent-primary"),
+        Some(&TokenValue::String("#e07a5f".into()))
+    );
+    assert_eq!(
+        resolved.get("bg-canvas"),
+        base_tokens(ThemeBase::Dark).get("bg-canvas")
+    );
+    assert_eq!(
+        resolved.get("fg-primary"),
+        base_tokens(ThemeBase::Dark).get("fg-primary")
+    );
+
+    // Same for a light base.
+    partial.base = ThemeBase::Light;
+    let resolved_light = resolve_theme_tokens(&partial);
+    assert_eq!(
+        resolved_light.get("bg-canvas"),
+        base_tokens(ThemeBase::Light).get("bg-canvas")
+    );
+}
+
+#[test]
+fn contrast_below_aa_warns_low_contrast() {
+    // WCAG 2.x luminance and ratio sanity checks.
+    assert!((relative_luminance([0, 0, 0]) - 0.0).abs() < 1e-9);
+    assert!((relative_luminance([255, 255, 255]) - 1.0).abs() < 1e-9);
+    assert!((contrast_ratio([0, 0, 0, 255], [255, 255, 255, 255]) - 21.0).abs() < 1e-6);
+    assert!(contrast_ratio([0x76, 0x76, 0x76, 255], [255, 255, 255, 255]) >= AA_NORMAL_TEXT);
+    assert!(contrast_ratio([0x77, 0x77, 0x77, 255], [255, 255, 255, 255]) < AA_NORMAL_TEXT);
+    assert_eq!(AA_NORMAL_TEXT, 4.5);
+    assert_eq!(AA_LARGE_OR_UI, 3.0);
+
+    // A theme with low-contrast text is STILL valid (contrast is a plan warning, fc §5.6), and
+    // `theme_warnings` emits `lowContrast {theme, roles, pairs}`.
+    let low_text = json!([{
+        "name": "murky",
+        "base": "dark",
+        "tokens": {
+            "bg-surface": "#181b22",
+            "fg-primary": "#333845"
+        }
+    }]);
+    let manifest = validate_themes(low_text).expect("low contrast is a warning, not a refusal");
+    let warnings = theme_warnings(&manifest);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].code, "lowContrast");
+    assert_eq!(warnings[0].theme, "murky");
+    assert!(warnings[0].roles.contains(&"fg-primary".to_string()));
+    assert!(
+        warnings[0].pairs.iter().any(|p| p.role == "fg-primary"
+            && p.against == "bg-surface"
+            && p.required == 4.5
+            && p.ratio < 4.5),
+        "{:?}",
+        warnings[0].pairs
+    );
+
+    // Large text (`fg-heading`) and UI roles (`accent-primary`, `border-default`) use 3.0:1:
+    // a colour at ~3.5:1 against `#ffffff` (`#808080` is 3.95:1) passes large/UI (3.0) while
+    // failing normal text (4.5).
+    let mid_gray = "#808080";
+    let r = contrast_ratio([0x80, 0x80, 0x80, 255], [0xff, 0xff, 0xff, 255]);
+    assert!((3.0..4.5).contains(&r), "expected 3.0 <= {r} < 4.5");
+    let ui_ok_text_bad = json!([{
+        "name": "split-aa",
+        "base": "light",
+        "tokens": {
+            "fg-heading": mid_gray,
+            "border-default": mid_gray,
+            "fg-muted": mid_gray
+        }
+    }]);
+    let m = validate_themes(ui_ok_text_bad).unwrap();
+    let w = theme_warnings(&m);
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0].roles, vec!["fg-muted"]);
+
+    // Overriding `bg-surface` to white on a dark base makes fallback `fg-primary` fail contrast.
+    let mismatched_base = json!([{
+        "name": "wrong-base",
+        "base": "dark",
+        "tokens": { "bg-surface": "#ffffff" }
+    }]);
+    let m = validate_themes(mismatched_base).unwrap();
+    let w = theme_warnings(&m);
+    assert_eq!(w.len(), 1);
+    assert!(w[0].roles.contains(&"fg-primary".to_string()));
+}
+
+#[test]
+fn ui_theme_key_resolves_theme_ref() {
+    // 8I Task 1's kernel key row for `ui.theme`: class V, project-settable, ref of `theme`.
+    let key = kernel_key("ui.theme").expect("ui.theme is in KERNEL_KEYS");
+    assert_eq!(key.class, PrecedenceClass::V);
+    assert!(key.project_settable);
+    assert!(!key.guarded);
+    assert!(check_value("ui.theme", &json!("@acme/brand:midnight")).is_ok());
+
+    let mut custom = ThemeContribution {
+        name: "midnight".into(),
+        title: None,
+        base: ThemeBase::Dark,
+        tokens: Default::default(),
+    };
+    custom
+        .tokens
+        .insert("bg-canvas".into(), TokenValue::String("#050608".into()));
+    let installed = [InstalledTheme {
+        id: "@acme/brand:midnight".into(),
+        theme: &custom,
+    }];
+
+    // Project-layer `ui.theme` naming an installed theme selects it and resolves missing tokens
+    // from its base.
+    let picked = resolve_ui_theme(
+        Some(&json!("@acme/brand:midnight")),
+        &installed,
+        ThemeBase::Light,
+    );
+    assert_eq!(picked.selected.as_deref(), Some("@acme/brand:midnight"));
+    assert_eq!(picked.requested.as_deref(), Some("@acme/brand:midnight"));
+    assert_eq!(picked.base, ThemeBase::Dark);
+    assert_eq!(picked.fallback, None);
+    assert_eq!(
+        picked.tokens.get("bg-canvas"),
+        Some(&TokenValue::String("#050608".into()))
+    );
+    assert_eq!(
+        picked.tokens.get("fg-primary"),
+        base_tokens(ThemeBase::Dark).get("fg-primary")
+    );
+
+    // An unknown ref falls back to the base theme and says so.
+    let missing = resolve_ui_theme(
+        Some(&json!("@acme/brand:gone")),
+        &installed,
+        ThemeBase::Dark,
+    );
+    assert_eq!(missing.selected, None);
+    assert_eq!(missing.requested.as_deref(), Some("@acme/brand:gone"));
+    assert_eq!(missing.base, ThemeBase::Dark);
+    assert_eq!(missing.fallback, Some(ThemeFallbackReason::UnknownRef));
+    assert_eq!(missing.tokens, base_tokens(ThemeBase::Dark));
+
+    // Unset (`None` or `null`) and malformed values fall back with their reasons.
+    let unset = resolve_ui_theme(None, &installed, ThemeBase::Light);
+    assert_eq!(unset.fallback, Some(ThemeFallbackReason::Unset));
+    assert_eq!(unset.base, ThemeBase::Light);
+    let invalid = resolve_ui_theme(Some(&json!(42)), &installed, ThemeBase::Dark);
+    assert_eq!(invalid.fallback, Some(ThemeFallbackReason::InvalidRef));
+}
+
+#[test]
+fn theme_names_and_title_keys_checked() {
+    // Duplicate theme name refused.
+    let dup = json!([
+        { "name": "midnight", "base": "dark", "tokens": {} },
+        { "name": "midnight", "base": "light", "tokens": {} }
+    ]);
+    let errs = validate_themes(dup).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("duplicateTheme"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/themes/1/name"));
+
+    // Invalid theme name refused.
+    let bad_name = json!([{ "name": "Bad Theme", "base": "dark", "tokens": {} }]);
+    let errs = validate_themes(bad_name).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("themeName"));
+
+    // Missing message key on `title` refused by `validate::messages`.
+    let missing_title = json!([{
+        "name": "midnight",
+        "title": "theme.missing",
+        "base": "dark",
+        "tokens": {}
+    }]);
+    let errs = validate_themes(missing_title).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("messageKeyMissing"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/themes/0/title"));
+}

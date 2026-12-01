@@ -85,6 +85,7 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
             ..plain
         };
         state(p.state.as_ref(), p.depends_on.as_deref(), &at, out);
+        super::layouts::check_pane_geometry(p, &at, out);
         for (j, e) in p.tree.iter().enumerate() {
             element(e, &format!("{at}/tree/{j}"), sc, out);
         }
@@ -99,19 +100,36 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
         .flatten()
         .map(|p| p.id.as_str())
         .collect();
+    let panels: Vec<&str> = ui
+        .panels
+        .iter()
+        .flatten()
+        .filter_map(|p| p.get("id").and_then(serde_json::Value::as_str))
+        .collect();
     for (i, r) in ui.rail_items.iter().flatten().enumerate() {
         let at = format!("{UI}/railItems/{i}");
-        if let RailTarget::Pane(id) = &r.opens
-            && !panes.contains(&id.as_str())
-        {
-            out.push(
-                Invalid::manifest(
-                    &format!("{at}/opens"),
-                    "surfaceUnknown",
-                    format!("{id:?} is not one of the plugin's panes"),
-                )
-                .with("surface", id.as_str()),
-            );
+        match &r.opens {
+            RailTarget::Pane(id) if !panes.contains(&id.as_str()) => {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{at}/opens"),
+                        "surfaceUnknown",
+                        format!("{id:?} is not one of the plugin's panes"),
+                    )
+                    .with("surface", id.as_str()),
+                );
+            }
+            RailTarget::Panel(id) if !panels.contains(&id.as_str()) => {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{at}/opens"),
+                        "surfaceUnknown",
+                        format!("{id:?} is not one of the plugin's panels"),
+                    )
+                    .with("surface", id.as_str()),
+                );
+            }
+            _ => {}
         }
         when(r.when.as_ref(), &format!("{at}/when"), out);
     }

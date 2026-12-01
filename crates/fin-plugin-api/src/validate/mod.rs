@@ -35,7 +35,7 @@ mod kind;
 mod messages;
 pub mod models;
 mod permissions;
-mod ui;
+pub mod ui;
 
 use std::collections::BTreeSet;
 
@@ -73,6 +73,14 @@ pub trait ContentChecks {
     /// the template parser.
     fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
         json_object(bytes)
+    }
+    /// Font family names available in the host's installed font catalogs (built-in plus
+    /// installed packs), for checking theme font tokens (fc §5.6; plan 8K Task 4).
+    fn font_families(&self) -> Vec<String> {
+        crate::manifest::ui::tokens::BUILTIN_FONT_FAMILIES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
     }
 }
 
@@ -229,7 +237,7 @@ pub fn validate(
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
-    ui::check(&manifest, ctx, &mut out);
+    ui::check(&manifest, files, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)
     } else {

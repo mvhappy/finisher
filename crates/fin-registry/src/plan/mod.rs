@@ -242,6 +242,7 @@ fn build(
     warnings.append(&mut registry_warnings);
     warnings.extend(checks::licence_warning(&licence));
     warnings.extend(checks::preview_warning(&manifest));
+    warnings.extend(checks::contrast_warnings(&manifest));
     // The model licence gate's plan half (plan 8C Decision 9): validation already refused a
     // bundled manifest with such a model.
     warnings.extend(

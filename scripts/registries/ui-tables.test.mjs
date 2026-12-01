@@ -19,6 +19,10 @@ const TABLE = {
   reservedElements: ["view"],
   liveElements: ["text", "meter"],
   fieldKinds: ["bool"],
+  themeTokens: [{ name: "bg-canvas", category: "color", kind: "color" }],
+  lockedTokens: [{ name: "focus-ring", category: "focusRing" }],
+  dockZones: ["left", "right", "floating", "window:secondary"],
+  baseThemes: { dark: { "bg-canvas": "#111318" }, light: { "bg-canvas": "#f7f8fa" } },
 };
 
 const root = (schema) =>

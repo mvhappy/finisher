@@ -30,6 +30,10 @@ const EMPTY = {
   reservedElements: [],
   liveElements: [],
   fieldKinds: [],
+  themeTokens: [],
+  lockedTokens: [],
+  dockZones: [],
+  baseThemes: { dark: {}, light: {} },
 };
 
 export function renderTs(t) {
@@ -52,12 +56,26 @@ export function table(root) {
   const t = JSON.parse(readFileSync(path, "utf8"))["x-ui"];
   if (!t || typeof t !== "object") throw new Error(`${SCHEMA} has no x-ui (fin-store's export_schema writes it)`);
   if (t.version !== VERSION) throw new Error(`${SCHEMA}: x-ui version ${t.version}, this emitter reads version ${VERSION}`);
-  for (const f of ["contextPaths", "liveSources", "elements", "reservedElements", "liveElements", "fieldKinds"]) {
+  for (const f of [
+    "contextPaths",
+    "liveSources",
+    "elements",
+    "reservedElements",
+    "liveElements",
+    "fieldKinds",
+    "themeTokens",
+    "lockedTokens",
+    "dockZones",
+  ]) {
     if (!Array.isArray(t[f])) throw new Error(`${SCHEMA}: x-ui.${f} is not an array`);
   }
   const e = t.expr;
   if (!e || !Array.isArray(e.ops) || !Number.isInteger(e.maxNodes) || !Number.isInteger(e.maxDepth)) {
     throw new Error(`${SCHEMA}: x-ui.expr is not {ops, maxNodes, maxDepth}`);
+  }
+  const bt = t.baseThemes;
+  if (!bt || typeof bt.dark !== "object" || bt.dark === null || typeof bt.light !== "object" || bt.light === null) {
+    throw new Error(`${SCHEMA}: x-ui.baseThemes is not {dark, light}`);
   }
   // Key order as the export writes it, so the mirror is a function of the table alone.
   return {
@@ -69,6 +87,10 @@ export function table(root) {
     reservedElements: t.reservedElements,
     liveElements: t.liveElements,
     fieldKinds: t.fieldKinds,
+    themeTokens: t.themeTokens,
+    lockedTokens: t.lockedTokens,
+    dockZones: t.dockZones,
+    baseThemes: { dark: bt.dark, light: bt.light },
   };
 }
 
