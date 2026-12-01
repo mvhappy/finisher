@@ -80,3 +80,82 @@ export declare function ingestResume(dir: string, sessionId: string, bytes: numb
  * another `dir`.
  */
 export declare function ingestDiscard(dir: string, sessionId: string): Promise<void>;
+
+/** A folder's identity as a bigint `fs.stat` reports it, recorded at begin. */
+export interface IngestRootIdentity {
+  dev: bigint;
+  ino: bigint;
+}
+
+/** What `ingestFinish` places. */
+export interface IngestFinishRequest {
+  /** The staging root the session was opened under. */
+  dir: string;
+  sessionId: string;
+  /** The declared content hash, `blake3:` and 64 lower-case hex digits. */
+  expected: string;
+  /** The project folder, canonical, and its identity recorded at begin. */
+  projectRoot: string;
+  rootIdentity: IngestRootIdentity;
+  /** The client's file name (the asset's display name). */
+  name: string;
+  /** `.~fin-<ulid>.tmp` (26 Crockford base-32 digits), recorded in the session row first. */
+  tempName: string;
+}
+
+/** What `ingestFinish` placed. */
+export interface IngestPlaced {
+  /** The file's name in `sources/`, as on disk. */
+  name: string;
+  /** `false`: the same bytes were already there under that name. */
+  created: boolean;
+  /** `fp2:…` of the placed file. */
+  fingerprint: string;
+  /** `blake3:…`. */
+  contentHash: string;
+  bytes: number;
+  /** The staging file was moved (same volume), not copied. */
+  moved: boolean;
+}
+
+/**
+ * Places the session's whole upload write-once beneath `<projectRoot>/sources/` (plan
+ * 2026-11-28-remote-ingest Task 3). The session is held throughout. Its whole BLAKE3 must equal
+ * `expected` (`INGEST_HASH_MISMATCH {expected, actual}`: the session stays open with its staging,
+ * for `ingestDiscard`). Its first bytes decide its kind (`ASSET_TYPE_UNSUPPORTED {detected?}`;
+ * `ASSET_TOO_LARGE {size, max, kind}` over the table's linked limit: none for media and images,
+ * 16 MiB for SVG and Lottie). The project root, opened without following a link, must still be
+ * `rootIdentity`, and `sources` is reached or made relative to its handle, never through a link
+ * (`INGEST_PLACE_REFUSED {reason: rootMoved | symlink | notAFolder}`); these refusals leave the
+ * session open with its staging. Then the staging file becomes `tempName` in `sources` (moved by
+ * rename on the same volume, else copied) and is placed as `<stem>-<blake3:16>.<ext>` without
+ * replacing, relative to the folder's handle; a name holding the same bytes is reused (`created:
+ * false`), other bytes send it to `<stem>-<blake3:64>.<ext>`, and that one held by other bytes
+ * too is `INGEST_PLACE_REFUSED {reason: name}`. A failure from the move on removes the temporary
+ * and poisons the session (only `ingestDiscard` is taken). Placed, the session ends and its
+ * staging folder is removed. Also rejects `INVALID_REQUEST` (a bad hash, root identity or
+ * `tempName`), `INGEST_NOT_FOUND`, `INGEST_BUSY`, `INGEST_OFFSET {expected}` (not all bytes are
+ * committed), `IO_ERROR {reason: poisoned}`, `SERVER_DATA_UNSAFE`, `IO_ERROR`.
+ */
+export declare function ingestFinish(request: IngestFinishRequest): Promise<IngestPlaced>;
+
+/**
+ * The name a file of `contentHash` sent as `name` places under first, `<stem>-<blake3:16>.<ext>`:
+ * the name in NFC, each character outside `[A-Za-z0-9._-]` replaced by `_`, a leading dot by `_`,
+ * trailing dots trimmed, the stem cut to 120 bytes, a Windows reserved name before the first dot
+ * followed by `_`. Throws `INGEST_PLACE_REFUSED {reason: name}` for a name that is not one plain
+ * path component, `INVALID_REQUEST` for a bad hash.
+ */
+export declare function ingestPlacedName(name: string, contentHash: string): string;
+
+/**
+ * Removes each `.~fin-<ulid>.tmp` in `<projectRoot>/sources/` not named in `keep` and unchanged
+ * for 10 minutes, through the folder's handle (each checked again just before its removal, never
+ * through a link); resolves to the names removed (none when there is no `sources`). Rejects
+ * `INGEST_PLACE_REFUSED {reason: rootMoved | symlink | notAFolder}`, `INVALID_REQUEST`, `IO_ERROR`.
+ */
+export declare function ingestSweepTemps(
+  projectRoot: string,
+  rootIdentity: IngestRootIdentity,
+  keep: string[],
+): Promise<string[]>;
