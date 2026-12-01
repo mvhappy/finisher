@@ -107,7 +107,8 @@ impl Conn {
         let stream = Stream::connect(name).unwrap();
         #[cfg(unix)]
         stream
-            .set_recv_timeout(Some(Duration::from_secs(30)))
+            // A hang guard, not a timing bound: a slow CI runner's purge or seed can pass 30 s (#228).
+            .set_recv_timeout(Some(Duration::from_secs(120)))
             .unwrap();
         let mut io = BufReader::new(stream);
         support::auth::prove(&mut io, &server.sd, &server.socket, "local");

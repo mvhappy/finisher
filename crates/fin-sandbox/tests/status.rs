@@ -112,6 +112,7 @@ fn ready_holds_the_rows_whose_suites_passed() {
             (Profile::Plugin, Os::Macos),
             (Profile::Plugin, Os::Windows),
             (Profile::Worker, Os::Linux),
+            (Profile::Worker, Os::Macos),
             (Profile::Hook, Os::Linux),
             (Profile::Hook, Os::Macos),
             (Profile::Agent, Os::Linux),
@@ -153,6 +154,7 @@ fn the_stub_drives_self_apply() {
         tmp: t.join("srv/jobs/j1/tmp"),
         caches: vec![],
         devices: vec![],
+        gpu_caches: vec![],
         server_data: t.join("srv"),
         scope: WorkerScope::Cold {
             job_dir: t.join("srv/jobs/j1"),

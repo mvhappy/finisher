@@ -64,6 +64,8 @@ impl Server {
             tmp: job.path("tmp"),
             caches: vec![],
             devices: vec![],
+            // As the job host's spawner gives a media worker (owner option (b), #189).
+            gpu_caches: fin_sandbox::macos::gpu_cache::metal_caches(),
             server_data: self.root.clone(),
             scope: WorkerScope::Cold {
                 job_dir: job.dir.path().to_path_buf(),
@@ -427,4 +429,160 @@ fn landlock_disabled_runs_unconfined_and_unavailable_refuses() {
     assert!(out.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("Seatbelt"), "{stderr}");
+}
+
+/// `media.capabilities`' report from a media worker, confined (the macOS `worker` profile) or
+/// not: the backends a job would choose from.
+fn capabilities(server: &Server, job: &Job, confined: bool) -> serde_json::Value {
+    // #1018: a final answer (a provisional one, under load, is asked for again), each ask from
+    // a worker of its own: a confined worker runs the one job its sandbox request names.
+    let ask = || {
+        let mut p = if confined {
+            sandboxed("media", &server.input(job, vec![]), &worker_env())
+        } else {
+            let mut p = spawn_with(&["media"], &worker_env());
+            p.hello();
+            p
+        };
+        let mut start = job.start("media.capabilities", json!({}), &[]);
+        start.diagnostics = true;
+        p.send(&HostMsg::Start(start));
+        p.drive(no_calls)
+    };
+    let run = media_support::final_caps(ask, |r| r.result().clone());
+    let mut caps = run.diags("media.capabilities")[0].clone();
+    // The fields that name the run, not the machine.
+    if let Some(o) = caps.as_object_mut() {
+        o.remove("sandbox");
+    }
+    caps
+}
+
+/// The `worker` row on macOS (#189): a confined media worker has every backend an unconfined
+/// one has, VideoToolbox's hardware decoders and encoders among them (its `mach-lookup`
+/// services, `data/macos/mach-worker.txt`), so a job never drops to software for the profile.
+#[test]
+fn a_confined_media_worker_keeps_videotoolbox() {
+    if !seatbelt("a_confined_media_worker_keeps_videotoolbox") {
+        return;
+    }
+    let server = Server::new();
+    let job = server.job();
+    let open = capabilities(&server, &job, false);
+    let vt = |c: &serde_json::Value| c["codecs"].to_string().contains("\"videotoolbox\"");
+    if !vt(&open) {
+        eprintln!("a_confined_media_worker_keeps_videotoolbox: skipped, no VideoToolbox here");
+        return;
+    }
+    let confined = capabilities(&server, &job, true);
+    assert!(
+        vt(&confined),
+        "VideoToolbox lost under the profile: {confined}"
+    );
+    assert_eq!(confined["codecs"], open["codecs"]);
+    assert_eq!(confined["audio"], open["audio"]);
+}
+
+/// One `media.proxy` of the H.264 clip `clip` to an H.264 proxy, confined or not: its result.
+fn h264_proxy(clip: &Path, server: &Server, confined: bool) -> fin_media::jobs::ProxyResult {
+    use fin_media::jobs::{ProxyCodec, ProxyParams, ProxySourceAudio, ProxyTier, proxy_key};
+    let job = server.job();
+    let asset = fin_media::jobs::ManifestAsset {
+        asset: "a1".into(),
+        kind: fin_core::AssetKind::Media,
+        fingerprint: "fp-h264".into(),
+        input: fin_media::jobs::InputName::asset("a1").unwrap(),
+        proxies: Vec::new(),
+    };
+    let manifest = fin_media::jobs::RenderManifest {
+        version: fin_media::jobs::MANIFEST_VERSION,
+        assets: vec![asset.clone()],
+        fonts: Default::default(),
+        pcm: Default::default(),
+    };
+    let b = support::binding([(asset.input.clone(), support::bound_file(clip))]);
+    support::write_manifest(&job, &manifest, &b);
+    let (tier, class) = (ProxyTier::Scrub, fin_media::backend::VendorClass::Os);
+    let audio = ProxySourceAudio::None;
+    let params = ProxyParams {
+        fingerprint: "fp-h264".into(),
+        tier,
+        codec: ProxyCodec::H264,
+        decoder_class: class,
+        audio,
+        key: proxy_key("fp-h264", tier, ProxyCodec::H264, class, audio).to_string(),
+        asset: Some(asset.asset.clone()),
+        file: None,
+        project_id: None,
+        branch: None,
+        display: None,
+        intra_ok: false,
+    };
+    let sources = vec![clip.to_path_buf()];
+    let mut p = if confined {
+        sandboxed("media", &server.input(&job, sources), &worker_env())
+    } else {
+        let mut p = spawn_with(&["media"], &worker_env());
+        p.hello();
+        p
+    };
+    let start = job.start(
+        "media.proxy",
+        serde_json::to_value(&params).unwrap(),
+        &["in/manifest.json", "out/"],
+    );
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    for e in &run.events {
+        match e {
+            support::Ev::Item(i, Some(v)) if i == "fp-h264" => {
+                return serde_json::from_value(v.clone()).unwrap();
+            }
+            support::Ev::ItemFailed(i, code) if i == "fp-h264" => {
+                panic!(
+                    "confined={confined}: the proxy failed {code}: {:?}",
+                    run.events
+                )
+            }
+            _ => {}
+        }
+    }
+    panic!("confined={confined}: no outcome: {:?}", run.end)
+}
+
+/// VideoToolbox decodes the H.264 original and encodes the H.264 proxy inside the `worker`
+/// profile as it does outside (#189): the same backends, frames and size.
+#[test]
+fn videotoolbox_decodes_and_encodes_under_the_worker_profile() {
+    if !seatbelt("videotoolbox_decodes_and_encodes_under_the_worker_profile")
+        || !gpu_or_skip("videotoolbox_decodes_and_encodes_under_the_worker_profile")
+    {
+        return;
+    }
+    // A real H.264 clip, made by the OS encoder (VideoToolbox) outside the sandbox.
+    let dir = tempfile::tempdir().unwrap();
+    let clip = std::fs::canonicalize(dir.path()).unwrap().join("clip.mp4");
+    let spec = fin_codecs::fixture::ClipSpec {
+        codec: fin_media::VideoCodec::H264,
+        frames: 12,
+        size: fin_media::Size::new(320, 180),
+        keyint: 6,
+        ..Default::default()
+    };
+    std::fs::write(&clip, fin_codecs::fixture::pattern_clip(&spec).unwrap()).unwrap();
+    let server = Server::new();
+    let open = h264_proxy(&clip, &server, false);
+    if open.backend != "videotoolbox" {
+        eprintln!("videotoolbox_decodes_and_encodes_under_the_worker_profile: skipped, {open:?}");
+        return;
+    }
+    let confined = h264_proxy(&clip, &server, true);
+    assert_eq!(
+        (confined.backend.as_str(), confined.decoder.as_str()),
+        (open.backend.as_str(), open.decoder.as_str()),
+        "{confined:?}"
+    );
+    assert_eq!(confined.decoder, "videotoolbox");
+    assert_eq!((confined.frames, confined.size), (open.frames, open.size));
+    assert!(confined.fell_back.is_empty(), "{confined:?}");
 }

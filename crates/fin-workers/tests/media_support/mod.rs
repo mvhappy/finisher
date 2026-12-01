@@ -33,6 +33,88 @@ pub const CLIP_SIZE: Size = Size::new(320, 180);
 /// Every look renders at this size (the 1920×1080 timeline at a third).
 pub const OUT: Size = Size::new(640, 360);
 
+/// Asks for `media.capabilities` at most this many times for an answer that is not
+/// provisional ([`final_caps`]).
+pub const CAPS_ASKS: u32 = 5;
+
+/// The first of up to [`CAPS_ASKS`] `media.capabilities` answers (`ask`'s) that is final; `answer`
+/// is an ask's JSON answer. Under load the probe can run out of time (#1018): its answer is then
+/// `provisional`, a codec row whose encoder or decoder timed out says `unknown`, never `none`,
+/// and the next ask probes again, as the server's re-probe does. A provisional answer is checked
+/// for that and asked again. Every answer is checked for [`known_encoders_opened`].
+pub fn final_caps<T>(mut ask: impl FnMut() -> T, answer: impl Fn(&T) -> serde_json::Value) -> T {
+    for _ in 0..CAPS_ASKS {
+        let got = ask();
+        let a = answer(&got);
+        known_encoders_opened(&a);
+        if a["provisional"] != serde_json::json!(true) {
+            return got;
+        }
+        let hung = (a["excluded"].as_array().into_iter().flatten())
+            .filter(|x| x["reason"] == "hung")
+            .map(|x| x["codec"].clone());
+        for codec in hung {
+            for row in
+                (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == codec)
+            {
+                assert_ne!(row["encode"], "none", "a timeout said `none`: {row}");
+            }
+        }
+        // A decoder dropped as hung timed out on its codec's fixture row (8-bit), which it
+        // serves: that row is not `none` either.
+        let dropped = (a["dropped"].as_array().into_iter().flatten())
+            .filter(|x| x["reason"] == "hung")
+            .map(|x| x["codec"].clone());
+        for codec in dropped {
+            for row in (a["codecs"].as_array().into_iter().flatten())
+                .filter(|r| r["codec"] == codec && r["bitDepth"] == 8)
+            {
+                assert_ne!(row["decode"], "none", "a timeout said `none`: {row}");
+            }
+        }
+        eprintln!(
+            "notice: a provisional capabilities answer (a timeout or an open failure under load); asking again"
+        );
+    }
+    panic!("no final capabilities answer in {CAPS_ASKS} asks");
+}
+
+/// The hardware encoders every machine of this OS the tests run on has: VideoToolbox's on macOS
+/// (on Windows a listed vendor MFT may not open at all, #493).
+const KNOWN_HW_ENCODERS: &[&str] = if cfg!(target_os = "macos") {
+    &["videotoolbox"]
+} else {
+    &[]
+};
+
+/// A known hardware encoder ([`KNOWN_HW_ENCODERS`]) left out because its test clip's session
+/// did not open may be the machine's load, whatever its code (#1018, orch decision 2026-12-01,
+/// c16833): the exclusion only lists the code, not the status, and VideoToolbox's -12915 ("not
+/// available now") reads `CODEC_UNAVAILABLE` too, while a machine that has the encoder never
+/// has a definite open failure. The answer is provisional and the codec's rows say `unknown`,
+/// never a final `none`.
+pub fn known_encoders_opened(a: &serde_json::Value) {
+    let opened = (a["excluded"].as_array().into_iter().flatten()).filter(|x| {
+        x["reason"] == "openFailed"
+            && KNOWN_HW_ENCODERS.contains(&x["backend"].as_str().unwrap_or_default())
+    });
+    for x in opened {
+        assert_eq!(
+            a["provisional"],
+            serde_json::json!(true),
+            "an open failure under load gave a final answer: {x}"
+        );
+        for row in
+            (a["codecs"].as_array().into_iter().flatten()).filter(|r| r["codec"] == x["codec"])
+        {
+            assert_ne!(
+                row["encode"], "none",
+                "an open failure said `none`: {x} {row}"
+            );
+        }
+    }
+}
+
 /// `"n"` or `"n/d"`, reduced.
 pub fn r(s: &str) -> Rational {
     let (n, d) = s.split_once('/').unwrap_or((s, "1"));
@@ -135,6 +217,27 @@ pub fn worker_env() -> Vec<(&'static str, String)> {
     env
 }
 
+/// `FIN_TEST_HANG_SCALE` (#982, test-hooks builds only): every media test's worker multiplies its
+/// encoder and decoder sessions' hang deadlines (`ENCODER_HUNG`, `DECODER_HUNG`: both read
+/// `fin_codecs::scaled_hang_deadline`) by it, so a test beside every other test binary on a loaded
+/// host is not cut by the product's wall-clock watchdog (Decision 20). 150 makes a proxy's 4 s
+/// deadline the fixtures' 600 s (`fin_codecs::FIXTURE_HANG_DEADLINE`), and an export's 30 s floor
+/// 75 min: an encoder really stuck in a render test still fails it, late. The product limits are
+/// unchanged. A test whose hang is the point takes [`unscaled_worker_env`].
+pub const TEST_HANG_SCALE: u32 = 150;
+
+/// [`worker_env`] without [`TEST_HANG_SCALE`]: for a test that waits out a session's hang
+/// deadline (a fake decoder that hangs, `FIN_TEST_FAKE_DECODER=…:hang`, until it falls back),
+/// which runs at the product's own deadline. A test that only cancels a hanging session keeps
+/// the scale, so the deadline never fires before its cancel on a loaded host.
+pub fn unscaled_worker_env() -> Vec<(&'static str, String)> {
+    let env: Vec<_> = (worker_env().into_iter())
+        .filter(|(k, _)| *k != "FIN_TEST_HANG_SCALE")
+        .collect();
+    assert!(env.iter().all(|(k, _)| *k != "FIN_TEST_HANG_SCALE"));
+    env
+}
+
 /// The variables `finisherd` passes every child on Windows: `ALLOWED_WINDOWS` of
 /// `apps/finisherd/src/env.ts`, which `windows_child_env_is_finisherds` holds this copy to.
 pub const WINDOWS_CHILD_ENV: [&str; 7] = [
@@ -149,7 +252,8 @@ pub const WINDOWS_CHILD_ENV: [&str; 7] = [
 
 /// `FIN_GPU` and `FIN_GPU_ADAPTER` when set, and the Vulkan loader's ICD variables when the test
 /// run names a driver (a software one on a host without a GPU): what a worker has before
-/// `finisherd`'s first capability answer pins it (the probe's own job runs so).
+/// `finisherd`'s first capability answer pins it (the probe's own job runs so); and
+/// [`TEST_HANG_SCALE`].
 pub fn host_env() -> Vec<(&'static str, String)> {
     // On Windows also what `finisherd` gives every child (`apps/finisherd/src/env.ts`
     // `ALLOWED_WINDOWS`): without `SystemRoot` and the rest, Microsoft's AVC DX12 encoder MFT is
@@ -169,6 +273,7 @@ pub fn host_env() -> Vec<(&'static str, String)> {
     .into_iter()
     .chain(windows.iter().copied())
     .filter_map(|k| std::env::var(k).ok().map(|v| (k, v)))
+    .chain([("FIN_TEST_HANG_SCALE", TEST_HANG_SCALE.to_string())])
     .collect()
 }
 

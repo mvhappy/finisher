@@ -230,3 +230,112 @@ test("real_tree_passes", () => {
   const root = fileURLToPath(new URL("..", import.meta.url));
   assert.deepEqual(check(root), []);
 });
+
+// Rust (P0 Task 2): the source enums the fixtures declare, where the gate looks for them.
+const ENUMS = {
+  "crates/fin-plugin-api/src/validate/mod.rs": "pub enum SourceClass {\n    Bundled,\n    Registry,\n    /// developer mode\n    Dev,\n}\n",
+  "crates/fin-registry/src/plan/types.rs": "#[derive(Debug)]\npub enum SourceKind {\n    Bundled,\n    Registry,\n    Dev,\n}\npub enum PlanInput {\n    Registry(Box<T>),\n    Bundled { dir: PathBuf },\n}\n",
+  "crates/fin-node/src/registry/req.rs": "enum SourceReq {\n    Registry { registry: String },\n    Bundled { root: String },\n}\npub enum Program {\n    Bundled(String),\n    Path(String),\n}\n",
+  "crates/fin-core/src/events/payloads/plugin.rs": "pub enum PluginRef {\n    Bundled(Name),\n    Hashed(Hash),\n}\npub enum PluginSourceName {\n    Bundled,\n    Registry,\n    Dev,\n}\n",
+};
+const RS = "crates/fin-media/src/x.rs";
+const rust = (text, entries, extra = {}) => run({ ...ENUMS, [RS]: text, ...extra }, entries);
+
+test("rust_source_class_refused", () => {
+  const out = rust(["match c {", "    SourceClass::Bundled => 1,", "    _ => 2,", "}", "let b = matches!(c, SourceClass::Dev);", "if let SourceClass::Registry = c {}", "let made = SourceClass::Registry;", "let other = Other::Bundled;"].join("\n"));
+  assert.deepEqual(rules(out), ["2 P2", "5 P2", "6 P2", "7 P2"]);
+});
+
+test("rust_alias_refused", () => {
+  assert.deepEqual(rules(rust(["use fin_plugin_api::SourceClass as Sc;", "fn f(c: Sc) -> bool { c == Sc::Bundled }"].join("\n"))), ["2 P2"]);
+});
+
+test("rust_glob_variant_refused", () => {
+  const out = rust(["use fin_registry::plan::SourceKind::*;", "fn f(k: SourceKind) -> u8 {", "    match k {", "        Bundled => 1,", "        _ => 2,", "    }", "}"].join("\n"));
+  assert.deepEqual(rules(out), ["4 P2"]);
+  // Without the glob, a bare `Bundled` is another type's.
+  assert.deepEqual(rules(rust("fn f() { let x = Bundled; }\n")), []);
+});
+
+test("rust_other_provenance_enum_refused", () => {
+  const out = rust(["let a = SourceReq::Bundled { root };", "let b = PlanInput::Bundled { dir };", "let c = PluginRef::Bundled(n);", "let d = PluginSourceName::Dev;", "let e = PluginRef::of(id, hash);"].join("\n"));
+  assert.deepEqual(rules(out), ["1 P2", "2 P2", "3 P2", "4 P2"]);
+});
+
+test("refused_enums_derived_from_types", () => {
+  const extra = { "crates/fin-registry/src/new.rs": "pub enum Channel {\n    Stable,\n    Dev,\n}\n" };
+  const out = rust(["let a = Channel::Stable;", "let b = Program::Bundled(p);"].join("\n"), [], extra);
+  assert.deepEqual(rules(out), ["1 P2"]);
+});
+
+test("rust_string_arm_refused", () => {
+  const out = rust(['match s.as_str() {', '    "bundled" => {}', '    "registry" | "dev" => return,', '    _ => {}', '}', 'let k = matches!(s, "bundled" | "dev");', 'match m { "bundles" => 1, _ => 2 }'].join("\n"));
+  assert.deepEqual(rules(out), ["2 P2", "3 P2", "6 P2"]);
+});
+
+test("rust_local_alias_refused", () => {
+  const out = rust(["let bundled = ctx.source == SourceClass::Bundled;", "let other = 1;", "if bundled { go(); }"].join("\n"));
+  assert.deepEqual(rules(out), ["1 P2", "3 taint"]);
+});
+
+test("rust_reserved_publisher_read_refused", () => {
+  const out = rust(["if id.is_reserved() { go(); }", "let ok = m.id.is_dev();", "for p in RESERVED_PUBLISHERS {}", "let d = DEV_PUBLISHER;", "pub fn is_reserved(&self) -> bool { true }", 'let s = spec.source == "bundled";'].join("\n"));
+  assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4", "4 P4", "6 P1"]);
+});
+
+test("rust_local_scope_read_refused", () => {
+  const out = rust(["if id.is_local() { go(); }", "let ok = m.id.is_local_pack();", "let l = LOCAL_PUBLISHER;", "pub fn is_local_pack(&self) -> bool { true }", "pub fn is_local(&self) -> bool { true }"].join("\n"));
+  assert.deepEqual(rules(out), ["1 P4", "2 P4", "3 P4"]);
+});
+
+test("rust_bundled_plugins_read_refused", () => {
+  assert.deepEqual(rules(rust("let all = BUNDLED_PLUGINS.iter();\n")), ["1 P6"]);
+  // fin-core's diagnostics name tables are exempt (fc §2.4).
+  assert.deepEqual(run({ ...ENUMS, "crates/fin-core/src/events/names.rs": "pub static T: &NameTable = &BUNDLED_PLUGINS;\n" }), []);
+});
+
+test("rust_public_name_followed_through_use", () => {
+  const out = run({
+    ...ENUMS,
+    "crates/fin-media/src/ids.rs": 'pub const SPEECH: &str = "@finisher/speech";\n',
+    "crates/fin-media/src/a.rs": ["use crate::ids::SPEECH;", "fn f(id: &str) -> bool { id == SPEECH }"].join("\n"),
+    "crates/fin-media/src/b.rs": "fn f(id: &str) -> bool { id == ids::SPEECH }\n",
+    "crates/fin-media/src/c.rs": "const SPEECH: u8 = 1;\nfn f() -> u8 { SPEECH }\n",
+  });
+  assert.deepEqual(out.map((v) => v.split(": ").slice(0, 2).join(": ")), [
+    "PRIVATE_DOOR crates/fin-media/src/a.rs:2: taint",
+    "PRIVATE_DOOR crates/fin-media/src/b.rs:1: taint",
+    "PRIVATE_DOOR crates/fin-media/src/ids.rs:1: P5",
+  ]);
+});
+
+test("test_only_rust_not_read", () => {
+  const bad = "let a = SourceClass::Bundled;";
+  const out = run({
+    ...ENUMS,
+    [RS]: ["#[cfg(test)]", "mod tests {", `    fn t() { ${bad} }`, "}", '#[cfg(feature = "testing")]', 'const T: &str = include_str!("templates/t.json");', '#[cfg(feature = "testing")]', "pub mod testing;"].join("\n"),
+    "crates/fin-media/src/x/testing.rs": `pub const ID: &str = "@finisher/testing:identity";\nfn f() { ${bad} }\n`,
+    "crates/fin-media/src/y_tests.rs": `fn f() { ${bad} }\n`,
+  });
+  assert.deepEqual(out, []);
+});
+
+test("client_bundled_id_refused_with_no_allow_list_in_rust", () => {
+  const out = run({ ...ENUMS, "crates/fin/src/a.rs": 'let id = "@finisher/speech";\n' }, [{ path: "crates/fin/src/a.rs", rule: "P5", sites: 1, row: "whatItIs", why: "x" }]);
+  assert.deepEqual(rules(out).sort(), ["1 P5", "PRIVATE_DOOR crates/fin/src/a.rs: P5: a client path is never allowed a plugin id or BUNDLED_PLUGINS (fc §14.0 answer 6)"].sort());
+});
+
+test("new_host_content_dir_refused", () => {
+  const out = run({
+    ...ENUMS,
+    [RS]: 'const T: &str = include_str!("export/templates/a.json");\nconst U: &str = include_str!("data/table.json");\n',
+    [ELSEWHERE]: 'const roles = new URL("./roles/", import.meta.url);\nconst other = new URL("../../resources/x", import.meta.url);\n',
+  });
+  assert.deepEqual(rules(out), ["1 content", "1 content"]);
+});
+
+test("content_debt_stale_when_files_gone", () => {
+  const debt = { path: ELSEWHERE, rule: "content", sites: 1, row: "debt", closes: "P0 Task 11", why: "the role files" };
+  assert.deepEqual(run({ [ELSEWHERE]: 'const roles = new URL("./roles/", import.meta.url);\n' }, [debt]), []);
+  assert.deepEqual(run({ [ELSEWHERE]: "const roles = loadFromPack();\n" }, [debt]), ["PRIVATE_DOOR apps/finisherd/src/agent/x.ts: content: the entry matches no site (stale)"]);
+});

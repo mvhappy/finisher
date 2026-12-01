@@ -24,7 +24,8 @@
 //! results (`JobDone` and `WorkerExit` are fin-core payloads, registered with the others),
 //! the JSON shapes of fin-node's `JobHost` (`fin-jobhost`'s `wire`),
 //! the plugin model's (`fin-plugin-api`: `Manifest`, `Permission`, `PermissionDiff`, `Risk`,
-//! `LicenceClass`, `ContributionKind`, `Invalid`, the `commands` and `hooks` contributions,
+//! `LicenceClass`, `ContributionKind` and its `Stability`, `Invalid`, the `commands` and `hooks`
+//! contributions, `contributes.ui` by surface (`UiContributions`, plan 8K),
 //! the argument schema subset's `SchemaSubset`, `SchemaError` and `ArgProblem`, and the plugin
 //! protocol's context, command, call, rights and error types, by `schema::register_schemas`) and its
 //! store's (`fin-registry`: `InstallPlan`, `InstalledPlugin`, `Accept`, `ValidationReport`,
@@ -35,7 +36,8 @@
 //! `library` family's params, results and calls; sub-project 5D), and fin-core's analysis
 //! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C), and the pending queue's wire shapes of `fin-wasm` (`PendingEvent`, `PendingRow`, `PendingSendForm`, `PendingProposed`; arch D50, #321).
 //! The root also carries the kernel key table of `fin-plugin-api`'s `customise` as `x-customise`
-//! (8I Task 1), which the `customise-keys` mirror emitter reads.
+//! (8I Task 1), which the `customise-keys` mirror emitter reads, and its closed UI tables as `x-ui`
+//! (8K Task 2), which the `ui-tables` mirror emitter reads.
 //! `@finisher/core-types` is generated from it (`packages/core-types/scripts/generate.mjs`).
 //! Here, not in `fin-core`, because `fin-core` cannot depend on the crates above it.
 
@@ -164,6 +166,10 @@ fn main() {
     // `scripts/registries/customise-keys.mjs` mirrors it into the contracts and the docs.
     schema["x-customise"] =
         serde_json::to_value(fin_plugin_api::customise::export()).expect("the table serializes");
+    // 8K Task 2: the closed UI tables (vocabulary, host-context paths, live sources, the
+    // expression form); `scripts/registries/ui-tables.mjs` mirrors them into the contracts.
+    schema["x-ui"] = serde_json::to_value(fin_plugin_api::manifest::ui::tables::export())
+        .expect("the tables serialize");
     println!(
         "{}",
         serde_json::to_string_pretty(&schema).expect("schema serializes")

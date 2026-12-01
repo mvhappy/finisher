@@ -13,8 +13,12 @@ pub mod auth;
 pub mod cli;
 #[path = "core.rs"]
 pub mod core;
+#[path = "customise.rs"]
+pub mod customise;
 #[path = "devices.rs"]
 pub mod devices;
+#[path = "ingest.rs"]
+pub mod ingest;
 #[path = "jobs.rs"]
 pub mod jobs;
 #[path = "library.rs"]
@@ -39,7 +43,9 @@ pub const ALL: &[&[Entry]] = &[
     auth::CODES,
     cli::CODES,
     core::CODES,
+    customise::CODES,
     devices::CODES,
+    ingest::CODES,
     jobs::CODES,
     library::CODES,
     media::CODES,

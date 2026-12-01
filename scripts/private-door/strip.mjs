@@ -64,3 +64,60 @@ export function stripComments(text) {
   }
   return out;
 }
+
+/**
+ * Rust `text` with its comments blanked (line, block, nested block and doc comments). Strings,
+ * raw strings (`r"…"`, `r#"…"#`, `b"…"`) and char literals are kept; a lifetime (`'a`) is not a
+ * char literal.
+ */
+export function stripRustComments(text) {
+  let out = "";
+  let i = 0;
+  const blank = (c) => (c === "\n" ? "\n" : " ");
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+    } else if (c === "/" && text[i + 1] === "*") {
+      let depth = 0;
+      do {
+        if (text[i] === "/" && text[i + 1] === "*") {
+          depth++;
+          out += "  ";
+          i += 2;
+        } else if (text[i] === "*" && text[i + 1] === "/") {
+          depth--;
+          out += "  ";
+          i += 2;
+        } else {
+          out += blank(text[i]);
+          i++;
+        }
+      } while (depth > 0 && i < text.length);
+    } else if ((c === "r" || (c === "b" && text[i + 1] === "r")) && /^b?r#*"/.test(text.slice(i, i + 40)) && !/[\w$]/.test(text[i - 1] ?? "")) {
+      const m = /^b?r(#*)"/.exec(text.slice(i));
+      const end = text.indexOf(`"${m[1]}`, i + m[0].length);
+      const stop = end === -1 ? text.length : end + 1 + m[1].length;
+      out += text.slice(i, stop);
+      i = stop;
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === "'") {
+      // A char literal (`'a'`, `'\n'`, `'\u{1F600}'`), else a lifetime or a label.
+      const m = /^'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/.exec(text.slice(i, i + 12));
+      const len = m ? m[0].length : 1;
+      out += text.slice(i, i + len);
+      i += len;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}

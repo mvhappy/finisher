@@ -75,7 +75,8 @@ export interface TableOptions {
 
 /**
  * Grants a launch's table (`sandboxAgentGrants`, `sandboxHookGrants`): every entry inherited
- * by its subtree; `static` entries under the static owner, the others under `opts.owner`. An
+ * by its subtree unless it says `inherit: false` (a cold job directory's traverse entry, #870);
+ * `static` entries under the static owner, the others under `opts.owner`. An
  * entry whose path does not exist (a session's `credential.json` before it is written, a
  * sign-in store before the first sign-in) is skipped, as Landlock skips a missing root.
  */
@@ -98,7 +99,7 @@ export async function grantTable(broker: AclBroker, table: readonly AclGrant[], 
     }
     const owner = g.scope === "static" ? STATIC_OWNER : opts.owner;
     try {
-      await broker.grant({ path: g.path, sid, mask: g.mask, inherit: true, owner });
+      await broker.grant({ path: g.path, sid, mask: g.mask, inherit: g.inherit ?? true, owner });
     } catch (e) {
       if ((e as { code?: unknown }).code !== "NOT_FOUND") throw e;
     }

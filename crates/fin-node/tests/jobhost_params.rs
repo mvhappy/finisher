@@ -108,3 +108,48 @@ fn analyze_result_checked_without_echoing_the_plugin() {
         );
     }
 }
+
+/// `plugin.file` v1 (8L Task 2, Decision 3): the engine validates every submit with `FileRun`
+/// and its direction rule, so a submit carrying an unknown field, or a field its direction does
+/// not read, is refused before any job exists.
+#[test]
+fn jobhost_validates_file_params() {
+    use fin_plugin_api::protocol::{FILE_KIND, FILE_KIND_VERSION};
+    let k = find(&[plugin_params::PLUGIN], FILE_KIND, FILE_KIND_VERSION)
+        .expect("plugin.file@1 is registered");
+    let input = json!({ "name": "talk.srt", "mediaType": "application/x-subrip", "bytes": 3, "blake3": "0".repeat(64) });
+    let snapshot = json!({ "project": "p1", "branch": "main", "rev": 2, "held": "s1" });
+    let import = json!({ "command": "srt", "direction": "import", "args": { "lang": "en" }, "input": input, "snapshot": snapshot });
+    let ok = (k.validate)(&import).expect("a well-formed import validates");
+    assert_eq!(ok, import);
+    let export =
+        json!({ "command": "vtt", "direction": "export", "args": {}, "snapshot": snapshot });
+    assert!((k.validate)(&export).is_ok());
+    let publish = json!({ "command": "up", "direction": "publish", "args": {}, "input": input });
+    assert!((k.validate)(&publish).is_ok());
+    // An unknown field is refused, naming it.
+    let mut extra = import.clone();
+    extra["sourcePath"] = json!("/srv/talk.srt");
+    let errors = (k.validate)(&extra).expect_err("unknown field");
+    assert!(
+        errors.iter().any(|e| e.contains("sourcePath")),
+        "{errors:?}"
+    );
+    // A field the direction does not read, or one it needs missing, is refused.
+    let mut export_input = export.clone();
+    export_input["input"] = input.clone();
+    assert!((k.validate)(&export_input).is_err());
+    let mut publish_snap = publish.clone();
+    publish_snap["snapshot"] = snapshot.clone();
+    assert!((k.validate)(&publish_snap).is_err());
+    let mut import_bare = import.clone();
+    import_bare.as_object_mut().unwrap().remove("snapshot");
+    assert!((k.validate)(&import_bare).is_err());
+    // A name that would leave `in/` is refused.
+    let mut escape = import.clone();
+    escape["input"]["name"] = json!("../x.srt");
+    assert!((k.validate)(&escape).is_err());
+    // The schema is the type's.
+    let schema = serde_json::to_value((k.schema)()).unwrap();
+    assert_eq!(schema["additionalProperties"], json!(false));
+}

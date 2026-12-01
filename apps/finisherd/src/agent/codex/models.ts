@@ -74,12 +74,12 @@ export type CodexAccess =
       readonly authMethod?: string;
       readonly planType?: string;
       readonly chargePlanMoney?: boolean;
-      /** With nothing discovered yet: runs the capability probe, which seeds the list, and reads it again (#834). */
+      /** With nothing discovered yet: runs (or shares, `sharedSeed`) the capability probe, which seeds the list, and reads it again (#834). */
       readonly seed?: () => Promise<readonly CliModel[]>;
     }
   | { readonly refused: { readonly code: string; readonly message: string; readonly fix?: string } }
   | { readonly signedOut: { readonly signedIn: boolean | null } }
-  | { readonly versionMismatch: { readonly version?: string } }
+  | { readonly versionMismatch: { readonly version?: string; readonly message?: string; readonly fix?: string } }
   | { readonly accountChanged: { readonly accountHash?: string } }
   | undefined;
 
@@ -100,7 +100,11 @@ export async function codexAccess(
   probe?: () => Promise<void>,
 ): Promise<CodexAccess> {
   if (!codexHarnessAvailable(info)) return undefined;
-  if (info.problem?.code === "PROVIDER_VERSION") return { versionMismatch: info.version === undefined ? {} : { version: info.version } };
+  // Detection's own words (#874: an older Codex, or a newer one whose handshake failed), never a bundled build's.
+  if (info.problem?.code === "PROVIDER_VERSION") {
+    const { message, fix } = info.problem;
+    return { versionMismatch: { ...(info.version === undefined ? {} : { version: info.version }), message, ...(fix === undefined ? {} : { fix }) } };
+  }
   if (info.problem?.code === "PROVIDER_ACCOUNT_CHANGED") return { accountChanged: info.accountHash === undefined ? {} : { accountHash: info.accountHash } };
   // Any other detection problem (noAccountLabel, unsupportedAccount, a protocol error) refuses.
   if (info.problem !== undefined) return { refused: info.problem };
@@ -121,6 +125,22 @@ export async function codexAccess(
     ...(seed === undefined ? {} : { seed }),
     ...(info.authMethod === undefined ? {} : { authMethod: info.authMethod }),
     ...(info.planType === undefined ? {} : { planType: info.planType }),
+  };
+}
+
+/**
+ * The capability probe shared by planners (#834): each planner takes its seed before it reads the
+ * cache; a seed called while a probe runs joins it, and one taken before a probe that has since
+ * succeeded runs none (#1025: that probe has written the list it reads next). A failed probe is
+ * shared by the seeds that joined it only; the next one probes again.
+ */
+export function sharedSeed(probe: () => Promise<void>): () => () => Promise<void> {
+  let flight: Promise<void> | undefined;
+  let succeeded = 0;
+  const run = () => (flight ??= probe().then(() => void (succeeded += 1)).finally(() => (flight = undefined)));
+  return () => {
+    const since = succeeded;
+    return () => (succeeded > since ? Promise.resolve() : run());
   };
 }
 

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { openControlStore } from "../src/control/db.ts";
+import { type CpuWait, openCpuWait, timedLessWait } from "./cpu-wait.ts";
 
 export interface AgentBudgetResult {
   readonly sessions: number;
@@ -21,22 +22,26 @@ function pct(samples: number[], p: number): number {
   return Number((sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0).toFixed(3));
 }
 
-async function time(n: number, f: (i: number) => unknown): Promise<number[]> {
+/** Each call's time in ms: wall time, less the CPU wait within it with `w` (#991). */
+async function time(n: number, f: (i: number) => unknown, w?: CpuWait): Promise<number[]> {
   const out: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const t = process.hrtime.bigint();
-    await f(i);
-    out.push(Number(process.hrtime.bigint() - t) / 1e6);
-  }
+  for (let i = 0; i < n; i++) out.push(await timedLessWait(w, () => f(i)));
   return out;
 }
 
 const id = (prefix: string, i: number): string => `${prefix}${String(i).padStart(24, "0")}`;
 
+export interface AgentBudgetOptions {
+  /** Takes the time each call waited for a CPU off its wall time (Linux; elsewhere wall time only). */
+  readonly lessWait?: boolean;
+}
+
 /** Seeds `sessions` sessions holding `nodes` nodes in all, then times the per-request calls. */
-export async function measureAgentStoreBudget(dir: string, sessions = 10_000, nodes = 1_000_000): Promise<AgentBudgetResult> {
+export async function measureAgentStoreBudget(dir: string, sessions = 10_000, nodes = 1_000_000, o: AgentBudgetOptions = {}): Promise<AgentBudgetResult> {
   const control = openControlStore(dir, { serverId: "budget", checkpoint: false });
+  let w: CpuWait | undefined;
   try {
+    w = o.lessWait === true ? openCpuWait() : undefined;
     const clock = manualClock();
     const store = new AgentStore(control, dir, clock, systemIds(clock));
     const perSession = Math.max(1, Math.floor(nodes / sessions));
@@ -78,20 +83,21 @@ export async function measureAgentStoreBudget(dir: string, sessions = 10_000, no
       p99Ms[name] = pct(samples, 0.99);
       p50Ms[name] = pct(samples, 0.5);
     };
-    record("get", await time(2000, (i) => store.get(id("S", i % sessions))));
-    record("nodesPage", await time(1000, (i) => store.nodes(id("S", i % sessions), 1, 50)));
-    record("appendNode", await time(2000, (i) => store.appendNode({ sessionId: live, runId, kind: "assistantMessage", payload: { i } })));
-    record("appendCall", await time(500, (i) => store.appendNode({ sessionId: live, runId, kind: "toolCall", callId: id("X", i), payload: {} })));
-    record("addUsage", await time(1000, () => store.addUsage(runId, { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 1 })));
-    record("recordTx", await time(2000, (i) => store.recordTx({ txId: id("Y", i), sessionId: live, callId: null, attribution: "none", at: i })));
-    record("sessionOfTx", await time(1000, (i) => store.sessionOfTx([id("T", (i * 4 + 1) % nodes), id("Y", i), "unknown"])));
-    record("txsOfCall", await time(1000, (i) => store.txsOfCall(id("C", (i * 4) % nodes))));
-    record("state", await time(2000, (i) => store.state(id("S", i % sessions))));
-    record("ledger", await time(2000, (i) => store.ledger().add(live, "tokens", { used: i })));
-    record("listPage", await time(500, () => store.list({ projectId: "P1", limit: 50 })));
-    record("transition", await time(500, (i) => store.apply(live, i % 2 === 0 ? { kind: "runEnded", runId, stop: "end" } : { kind: "resumed" })));
+    record("get", await time(2000, (i) => store.get(id("S", i % sessions)), w));
+    record("nodesPage", await time(1000, (i) => store.nodes(id("S", i % sessions), 1, 50), w));
+    record("appendNode", await time(2000, (i) => store.appendNode({ sessionId: live, runId, kind: "assistantMessage", payload: { i } }), w));
+    record("appendCall", await time(500, (i) => store.appendNode({ sessionId: live, runId, kind: "toolCall", callId: id("X", i), payload: {} }), w));
+    record("addUsage", await time(1000, () => store.addUsage(runId, { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, moneyMicros: 1 }), w));
+    record("recordTx", await time(2000, (i) => store.recordTx({ txId: id("Y", i), sessionId: live, callId: null, attribution: "none", at: i }), w));
+    record("sessionOfTx", await time(1000, (i) => store.sessionOfTx([id("T", (i * 4 + 1) % nodes), id("Y", i), "unknown"]), w));
+    record("txsOfCall", await time(1000, (i) => store.txsOfCall(id("C", (i * 4) % nodes)), w));
+    record("state", await time(2000, (i) => store.state(id("S", i % sessions)), w));
+    record("ledger", await time(2000, (i) => store.ledger().add(live, "tokens", { used: i }), w));
+    record("listPage", await time(500, () => store.list({ projectId: "P1", limit: 50 }), w));
+    record("transition", await time(500, (i) => store.apply(live, i % 2 === 0 ? { kind: "runEnded", runId, stop: "end" } : { kind: "resumed" }), w));
     return { sessions, nodes, p99Ms, p50Ms };
   } finally {
+    w?.close();
     await control.close();
   }
 }

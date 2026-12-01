@@ -53,8 +53,33 @@ async function project(): Promise<{ e: Engine; side: string }> {
   await e.commit(tx("t0", "main", 0, [addAsset(0)]));
   const made = await json(e.branchCreate(JSON.stringify({ txId: "b1", author: "test", name: "side", from: "main" })));
   const side: string = made.branchInfo.id;
+  // Every poll takes the lease of a branch with rows to export (an export is a write), and a
+  // write to a branch held already has no acquisition (nor its pass) for the hold to stop
+  // (#1014): `side`'s rows are exported (2 s after its write) before its lease goes, so only the
+  // write under test takes it again.
+  const exported = (s: Status) => s.branches.some((b) => b.branch === side && b.exportedThrough === b.head);
+  while (!exported(await json<Status>(e.status()))) await new Promise((r) => setTimeout(r, 50));
   e.releaseLeaseForTest(side);
+  expect((await json<Status>(e.status())).leases[side]).toBeUndefined();
   return { e, side };
+}
+
+type Status = { branches: { branch: string; head: number; exportedThrough: number }[]; leases: Record<string, unknown> };
+
+/**
+ * Until `write` stops at the step `holdNextWritePhaseForTest` armed. No deadline (the test's
+ * timeout guards a hang): a write that ends without stopping there fails here at once (#1014).
+ */
+async function heldUntil(e: Engine, write: Promise<unknown>, what: string): Promise<void> {
+  let ended = false;
+  void write.then(
+    () => (ended = true),
+    () => (ended = true),
+  );
+  while (!e.writePhaseHeldForTest()) {
+    if (ended) throw new Error(`${what} ended without stopping at its held step`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
 }
 
 describe("a write's folder phase holds no store", () => {
@@ -63,7 +88,7 @@ describe("a write's folder phase holds no store", () => {
       const { e, side } = await project();
       e.holdNextWritePhaseForTest(step);
       const held = e.commit(tx("w1", side, 2, [addAsset(1)]));
-      await until(`the phase at ${step}`, () => e.writePhaseHeldForTest());
+      await heldUntil(e, held, `the write held at ${step}`);
       const other = await json(e.commit(tx("m1", "main", 1, [addAsset(2)])));
       expect(other.rev).toBe(2);
       expect((await json(e.snapshot("main"))).rev).toBe(2);

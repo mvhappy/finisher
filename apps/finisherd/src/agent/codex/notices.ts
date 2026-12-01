@@ -37,6 +37,19 @@ export function codexSandboxNotices(n: ServerNotification): ProviderEvent[] {
   return [];
 }
 
+/**
+ * `notice {untestedVersion}` for a Codex newer than the tested one (#874), the first time each
+ * version starts on this server (one source per adapter); none later.
+ */
+export function codexUntestedNotices(): (version: string, pinned: string) => ProviderEvent[] {
+  const seen = new Set<string>();
+  return (version, pinned) => {
+    if (seen.has(version)) return [];
+    seen.add(version);
+    return [{ type: "notice", name: "untestedVersion", details: { harness: "codex", version, tested: pinned } }];
+  };
+}
+
 /** The notices one instance starts with: its mode, and AM-8's fallback where it applies. */
 export function codexInstanceNotices(i: { readonly mode: CodexMode; readonly codexSandbox: CodexProbe["codexSandbox"] }): ProviderEvent[] {
   const out: ProviderEvent[] = [{ type: "notice", name: "permissionMode", details: { harness: "codex", mode: i.mode } }];

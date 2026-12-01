@@ -52,6 +52,11 @@ pub fn create_new(path: &Path) -> io::Result<File> {
     imp::create_new(path)
 }
 
+/// Windows: the owner-only descriptor for a folder or file created by handle
+/// (`OwnerOnly::new(kind)`), and [`check`] of an open handle (`check_handle(file, path, kind)`).
+#[cfg(windows)]
+pub use imp::{OwnerOnly, check_handle};
+
 /// `Ok(None)` when only the current user (and the OS) can reach `path`.
 pub fn check(path: &Path, kind: Kind) -> io::Result<Option<Unprotected>> {
     imp::check(path, kind)

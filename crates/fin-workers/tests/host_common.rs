@@ -526,6 +526,32 @@ fn exit_reports_code_and_signal() {
     }
 }
 
+/// A worker's last line reaches the host before its `Exit`, however long the stdout reader
+/// goes unscheduled after its pipe filled: the exit drain ends only on an empty pipe, never
+/// on a reader that is still marked waiting while the line sits in the pipe.
+#[test]
+fn last_line_before_exit_survives_a_stalled_reader() {
+    let mut h = host_with(|o| {
+        o.timing.exit_drain_ms = 20;
+        // Each stdout read starts 600 ms after the reader marks itself waiting: the worker
+        // writes `begin` and exits inside that stall, 30 drain windows before the read.
+        o.reader_stall_for_test = Some(Duration::from_millis(600));
+    });
+    let g = h.group();
+    let p = h.worker(g);
+    h.hello(p);
+    h.start(
+        p,
+        "test.crash",
+        json!({ "items": ["a"], "poison": ["a"], "how": "exit" }),
+    );
+    assert!(
+        matches!(h.message(p), WorkerMsg::Begin { .. }),
+        "the line written before the exit comes before it"
+    );
+    assert_eq!(h.exit(p).code, Some(3));
+}
+
 #[test]
 fn spawner_prepare_can_rewrite_args() {
     let mut h = host_with(|o| o.spawner = rewrite(|cmd| cmd.args.push("--warm".into())));

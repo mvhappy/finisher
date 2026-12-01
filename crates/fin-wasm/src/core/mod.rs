@@ -18,6 +18,9 @@ pub mod transient;
 /// The crate's name as the wasm module's hosts report it.
 pub const NAME: &str = "fin-wasm";
 
+/// The caption input limits of the render worker (#860 review).
+#[cfg(feature = "main")]
+pub mod caption_limits;
 /// Caption layers in the browser compositor: the requests, the rasters and their cache (#860).
 #[cfg(feature = "main")]
 pub mod captions;

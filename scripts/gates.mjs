@@ -41,6 +41,8 @@ export const steps = [
   ["node", ["scripts/check-generated-types.mjs"]],
   // The exported command registry (7B Decision 1): regenerated with `fin schema --registry`.
   ["node", ["scripts/check-registry.mjs"]],
+  // The plugin handbook's page is the one `export_handbook` renders from HOST_FEATURES (fc §2.4 gate 4). Serial: it runs cargo.
+  ["node", ["scripts/check-handbook.mjs"]],
   // Registry indexes and mirrors (#230): `scripts/registries/*.mjs` regenerated into a temp copy.
   ro("scripts/check-registries.mjs"),
   ["node", ["scripts/check-typecheck.mjs"], { alone: true }],
@@ -62,6 +64,8 @@ export const steps = [
   // Test servers keep their secrets in files, never the OS keychain (6F Task 25).
   // Serial: it reads vitest configs (gate-runner.test.mjs keeps any script naming vitest out of the parallel ones).
   ["node", ["scripts/check-test-secrets.mjs"]],
+  // No new wall-clock waits in tests: a per-file ratchet (owner 2026-11-30, no flaky tests).
+  ro("scripts/check-test-waits.mjs"),
   ro("scripts/check-agent-spawn.mjs"),
   // The pinned Codex keeps only Apache-2.0 files (never bwrap) and its committed schema is the pin's (7E Task 2).
   ro("scripts/check-codex-pin.mjs"),
