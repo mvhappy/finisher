@@ -19,6 +19,7 @@ import type { StartedReviews } from "../src/reviews/service.ts";
 import { addAsset, commit, connectProved, credentialClient, type MintedFile, type NdjsonClient, ok, proveMinted, type ServerInfo, tx } from "./support/ndjson-client.ts";
 import { open, useRegistry } from "./support/agent-open.ts";
 import { fakeFp2 } from "./support/media.ts";
+import { until } from "./support/jobs.ts";
 
 let tmp: string;
 let serverData: string;
@@ -131,13 +132,14 @@ async function reload(projectId: string, how: "restart" | "close"): Promise<Wire
  * and every one has finished: the re-derivation runs in the background (#1023).
  */
 async function settled(projectId: string, before: number): Promise<WireReviewItem[]> {
-  const end = Date.now() + 60_000;
-  for (;;) {
+  const finished = () => {
     const p = running!.reviews.passes(projectId);
-    if (p.started > before && p.started === p.done) return items(projectId);
-    if (Date.now() > end) throw new Error(`no load pass of ${projectId} finished (${JSON.stringify(p)}, ${before} begun before)`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
+    return p.started > before && p.started === p.done;
+  };
+  await until(finished, 60_000).catch((e: unknown) => {
+    throw new Error(`no load pass of ${projectId} finished (${JSON.stringify(running!.reviews.passes(projectId))}, ${before} begun before)`, { cause: e });
+  });
+  return items(projectId);
 }
 
 describe("re-derivation", () => {
