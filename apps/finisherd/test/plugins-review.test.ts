@@ -37,9 +37,11 @@ describe("M1: a registry id is not a trust root", () => {
     // Another folder, another root, the same id; it lists a newer pack and an advisory.
     const other = f.registry({ packages: ["@acme/pack@2.0.0"], advisories: [advisory("@acme/pack", "1.0.0")] });
     await swapRegistry(s, other);
-    // A person's refresh: no automatic update, and the advisory of a root that never signed the package revokes nothing.
+    // A person's refresh: no automatic update, no pending one (#877: a root that never signed
+    // the installed package offers it nothing), and its advisory revokes nothing.
     const refreshed = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
-    expect(refreshed.applied).toEqual({ revocations: [], updates: [] });
+    expect(refreshed.applied).toEqual({ revocations: [], updates: [], pending: [] });
+    expect((await run(s.h["plugin.list"]())).plugins.find((p) => p.id === "@acme/pack")).not.toHaveProperty("pendingUpdate");
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ version: "1.0.0", state: "active", enabled: true });
     // A manual plan has to name the registry; naming it carries the warning.
     const e = await failure(s.life.plan({ id: "@acme/pack", update: true }, CONSOLE));
