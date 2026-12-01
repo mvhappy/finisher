@@ -316,7 +316,9 @@ fn resume_a_child_the_parent_interrupted_only() {
     assert_eq!(resumed["session"], c.as_str(), "{resumed}");
     assert!(resumed["run"].is_string(), "{resumed}");
     // Again, with text: each argument one steer, joined by a blank line.
-    host.request(json!({ "op": "waitNode", "sessionId": c, "kind": "assistantMessage", "count": 2 }));
+    host.request(
+        json!({ "op": "waitNode", "sessionId": c, "kind": "assistantMessage", "count": 2 }),
+    );
     assert_eq!(interrupt(Some(&p.id)), "parentInterrupt");
     let texted = ok(host.agent(&p, &wp, &["agent", "resume", &c, "one", "two"]));
     assert!(texted["run"].is_string(), "{texted}");
