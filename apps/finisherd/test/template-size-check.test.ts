@@ -12,14 +12,15 @@ import type { FinError, JobView } from "@finisher/contracts";
 import { probe as fileProbe, stagedBlake3, validateJobParams } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { finError } from "../src/errors.ts";
 import { mediaTemplateSizeCheckKind, TEMPLATE_SIZE_CHECK_TIMEOUT_S } from "../src/jobs/kinds/media.templateSizeCheck.ts";
 import type { CheckEngine } from "../src/media/look-check-wait.ts";
 import { makeTemplateChecks, templateVerdictOf } from "../src/media/template-check.ts";
 import { MEDIA_TEMPLATE_SIZE_CHECK, noteTemplateSizeSkips, templateCheckKey, templateSizeMemory } from "../src/media/template-size-check.ts";
-import { finError } from "../src/errors.ts";
 import { writeBoundManifest } from "./support/bound-manifest.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
 import { type FakeJob, fakeCheckEngine, templatePass } from "./support/fake-check-engine.ts";
+import { deadline } from "./support/hang-guard.ts";
 
 let work: string;
 beforeAll(() => {
@@ -37,12 +38,13 @@ async function template() {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Polls `f` until it holds; past 2 s (strict) or the test's timeout (`hang-guard.ts`) it fails. */
 async function until(f: () => boolean, what: string) {
-  for (let i = 0; i < 400; i++) {
-    if (f()) return;
+  const end = deadline(2_000);
+  while (!f()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
     await sleep(5);
   }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 interface Sub {
