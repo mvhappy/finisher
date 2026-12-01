@@ -12,7 +12,7 @@ use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
 use fin_store::lease::authority::HeldLease;
 use fin_store::lease::{LeaseState, LostKind, names, record};
 use fin_store::{BranchCreate, MAIN, Store};
-use integration_support::{Env, asset, env};
+use integration_support::{Env, asset, env, tables};
 
 fn held(s: &Store, branch: &str) -> Option<u64> {
     match s.lease_state_of(branch) {
@@ -88,38 +88,17 @@ fn branch(s: &mut Store, tx_id: &str, name: &str) -> String {
     .id
 }
 
-/// Advances the fake clock `secs` seconds while `s`'s lease of `branch` beats (as
-/// `Env::advance_held`, without its binding: a loaded host's beat thread is waited for, so no
-/// self-fence ends the lease), then, while its table holds a lease, lets it run two more idle
-/// steps (none runs in a table with nothing held).
-fn advance_beating(e: &Env, s: &Store, branch: &str, secs: u64) {
-    let Some(l) = s.lease_of(branch) else {
-        return e.advance(secs);
-    };
-    let (mut seen, mut since) = (l.heartbeats(), 0);
-    for _ in 0..secs {
-        if since >= 6 && matches!(l.state(), LeaseState::Held { .. }) {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while l.heartbeats() == seen && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        }
-        e.clock.advance(Duration::from_secs(1));
-        std::thread::sleep(Duration::from_millis(5));
-        if l.heartbeats() == seen {
-            since += 1;
-        } else {
-            (seen, since) = (l.heartbeats(), 0);
-        }
-    }
-    if l.scheduler().held() > 0 {
-        l.scheduler().wait_idle_steps(2);
-    }
+/// Advances the fake clock `secs` seconds a second at a time, `s`'s lease table judging every
+/// second ([`Env::advance_stepped`]): its beats keep its leases (no self-fence on a loaded host)
+/// and an idle window ends within the advance on the fake clock (#990).
+fn advance_beating(e: &Env, s: &Store, secs: u64) {
+    e.advance_stepped(&tables(&[s]), secs);
 }
 
-/// Waits (real time, up to 5 s) for `branch`'s idle release.
+/// Advances 40 s ([`advance_beating`]), then waits (real time, up to 5 s) for `branch`'s idle
+/// release.
 fn wait_idle_released(e: &Env, s: &Store, branch: &str) {
-    advance_beating(e, s, branch, 40);
+    advance_beating(e, s, 40);
     let until = Instant::now() + Duration::from_secs(5);
     while !idle_released(s, branch) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(2));
@@ -141,7 +120,7 @@ fn a_bound_branch_keeps_its_lease_past_the_idle_window() {
     let mut a = idle_store(&e);
     let epoch = held(&a, MAIN).unwrap();
     let bound = a.bind(MAIN).unwrap();
-    advance_beating(&e, &a, MAIN, 45);
+    advance_beating(&e, &a, 45);
     assert_eq!(held(&a, MAIN), Some(epoch), "bound: kept");
     assert!(!released_record(&e, MAIN));
     assert_eq!(a.lease_of(MAIN).unwrap().scheduler().idle_released(), 0);
@@ -162,7 +141,7 @@ fn several_bindings_keep_the_lease_while_any_lives() {
     let activity = HeldLease::activity(a.lease().unwrap()).unwrap();
     assert_eq!(activity.bindings(), 2);
     drop(first);
-    advance_beating(&e, &a, MAIN, 45);
+    advance_beating(&e, &a, 45);
     assert_eq!(held(&a, MAIN), Some(epoch), "one binding left: kept");
     assert_eq!(activity.bindings(), 1);
     drop(second);
@@ -197,7 +176,7 @@ fn a_binding_acquires_nothing_and_keeps_the_lease_the_next_write_takes() {
     on(&e, &mut a, "t1", MAIN, vec![asset("/m/1.mov")]);
     assert_eq!(held(&a, MAIN), Some(epoch + 1));
     e.flush(&mut a);
-    advance_beating(&e, &a, MAIN, 45);
+    advance_beating(&e, &a, 45);
     assert_eq!(held(&a, MAIN), Some(epoch + 1), "bound: kept");
     drop(bound);
     wait_idle_released(&e, &a, MAIN);
@@ -217,7 +196,7 @@ fn a_binding_names_its_branch_by_name_or_id_and_keeps_only_that_one() {
     let side_epoch = held(&a, &side).unwrap();
     // `main` is not bound: released after its window; `side` is kept.
     wait_idle_released(&e, &a, MAIN);
-    advance_beating(&e, &a, &side, 5);
+    advance_beating(&e, &a, 5);
     assert_eq!(held(&a, &side), Some(side_epoch));
     drop((by_name, by_id));
     wait_idle_released(&e, &a, &side);

@@ -3031,7 +3031,9 @@ export interface FileNotFound {
  */
 export interface FileOutputInvalid {
   /**
-   * The output's name as the plugin declared it (a plain name, never a server path).
+   * The output's name as the plugin declared it (a plain name, never a server path), or
+   * `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
+   * (reason `name`): such a name is never echoed.
    */
   file: string;
   /**
@@ -3459,12 +3461,14 @@ export interface RewoundSetAside {
  * (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
  * names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
  * the plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one
- * project's crash loop.
+ * project's crash loop; `disabledBy` when a host-made disable holds the guard (`advisory`: a
+ * signed advisory revoked it, 8I Task 9).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HookBlocked".
  */
 export interface HookBlocked {
+  disabledBy?: string | null;
   event: string;
   failure?: string | null;
   handler?: string | null;
@@ -6130,6 +6134,10 @@ export interface PluginManifestInvalid {
    * An analyzer's artifact kind.
    */
   kind?: string | null;
+  /**
+   * `previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).
+   */
+  kinds?: string[] | null;
   license?: string | null;
   max?: number | null;
   /**
@@ -10379,6 +10387,7 @@ export const HistoryRewoundSchema = Schema.Struct({
 });
 export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
 export const HookBlockedSchema = Schema.Struct({
+  disabledBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   event: Schema.String,
   failure: Schema.optionalKey(Schema.NullOr(Schema.String)),
   handler: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11847,6 +11856,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kinds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   mediaType: Schema.optionalKey(Schema.NullOr(Schema.String)),

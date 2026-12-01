@@ -234,7 +234,7 @@ fn font_catalogs_must_merge_into_the_built_in_one() {
 fn format_templates_get_the_hosts_parser() {
     let tmp = tempfile::tempdir().unwrap();
     let first_party: Value = serde_json::from_str(include_str!(
-        "../../fin-media/src/export/templates/av1-web.json"
+        "../../../resources/plugins/bundled/formats/templates/av1-web.json"
     ))
     .unwrap();
     let pack = |name: &str, template: &Value| {

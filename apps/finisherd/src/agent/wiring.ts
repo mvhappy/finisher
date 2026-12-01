@@ -77,7 +77,7 @@ import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings }
 import { CodexAdapter } from "./codex/adapter.ts";
 import { codexProviderInfo } from "./codex/detect.ts";
 import { codexSearch } from "./codex/locate.ts";
-import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
+import { type CodexAccess, CodexModelCache, codexAccess, sharedSeed, withCodexPricing } from "./codex/models.ts";
 import { codexProbeWiring } from "./codex/probe-wiring.ts";
 import { remainingIn } from "./claude/usage.ts";
 import { type ClaudeAccess, ClaudeModelCache, claudeAccess, withClaudePricing } from "./claude/models.ts";
@@ -274,13 +274,13 @@ export function claudeWiring(info: () => Promise<ProviderInfo>, serverData: stri
  * `model/list` there), what the planner may know of it (absent unless detected and enabled, the
  * models of the detected version and account, with the account's method) and `openai` pricing.
  * `probe` (the capability probe of the detected binary in the sessions' mode) seeds an empty list
- * when no model is named (#834); planners at once share one run.
+ * when no model is named (#834); planners share one run (`sharedSeed`).
  */
 export function codexWiring(info: () => Promise<ProviderInfo>, serverData: string, chargePlanMoney: () => boolean = () => codexSettings(serverData).chargePlanMoney === true, probe?: () => Promise<void>): { cache: CodexModelCache; planning: () => Promise<CodexAccess>; pricing: (base: Pricing) => Pricing } {
   const cache = new CodexModelCache(serverData);
-  let flight: Promise<void> | undefined;
-  const seed = probe === undefined ? undefined : () => (flight ??= probe().finally(() => (flight = undefined)));
-  return { cache, planning: async () => codexAccess(await info(), cache, chargePlanMoney(), seed), pricing: withCodexPricing };
+  const seeds = probe === undefined ? undefined : sharedSeed(probe);
+  // Each planning takes its seed before it reads the cache (`sharedSeed`).
+  return { cache, planning: () => { const seed = seeds?.(); return info().then((i) => codexAccess(i, cache, chargePlanMoney(), seed)); }, pricing: withCodexPricing };
 }
 
 export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntimeParts, never, Scope.Scope> =>

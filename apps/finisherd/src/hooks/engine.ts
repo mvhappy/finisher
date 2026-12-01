@@ -125,7 +125,7 @@ export interface HookBlock {
   readonly reason: string;
   readonly layer: HookLayer;
   /** A plugin's handler that stands as a blocker because the plugin is not active (`reason` is its state). */
-  readonly plugin?: { readonly id: string; readonly state: PluginBlockState; readonly install?: { readonly version: string; readonly bundled: boolean }; readonly projectId?: string };
+  readonly plugin?: { readonly id: string; readonly state: PluginBlockState; readonly install?: { readonly version: string; readonly bundled: boolean }; readonly projectId?: string; readonly disabledBy?: "advisory" };
   /** A failure resolved to a block (`reason` is `timeout` or `failed`): what failed. */
   readonly failure?: HookBlockFailure;
   /** The project's hooks did not answer in time (`reason` is `late`, #781). */
@@ -450,7 +450,7 @@ class Engine implements HookEngineImpl {
           if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined) {
             // A plugin that is not active: its blocking handler stands as a blocker (`plugin-closed.ts`).
             reason = r.closed;
-            plugin = { id: h.plugin, state: r.closed, ...(r.closedInstall === undefined ? {} : { install: r.closedInstall }), ...(r.closedProject === undefined ? {} : { projectId: r.closedProject }) };
+            plugin = { id: h.plugin, state: r.closed, ...(r.closedInstall === undefined ? {} : { install: r.closedInstall }), ...(r.closedProject === undefined ? {} : { projectId: r.closedProject }), ...(r.closedBy === undefined ? {} : { disabledBy: r.closedBy }) };
           } else if ("kind" in r) {
             this.#failed(h, at, r, tag, dir);
             if (!failsClosed(h, event)) continue;

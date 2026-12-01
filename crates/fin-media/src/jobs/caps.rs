@@ -15,13 +15,26 @@ use crate::format::{AudioCodec, Chroma, VideoCodec};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilitiesParams {}
 
-/// How a codec direction is served (v2): in hardware, in software, or not at all.
+/// How a codec direction is served (v2): in hardware, in software, not at all, or not known
+/// yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CapLevel {
     Hw,
     Sw,
     None,
+    /// Nothing confirmed, but only because the probe ran out of time (#1018): a backend's test
+    /// clip or fixture missed its deadline twice, which a busy machine can cause. Not evidence
+    /// of no capability: the answer is `provisional`, and the codec is asked about again.
+    Unknown,
+}
+
+impl CapLevel {
+    /// Whether the probe confirmed a backend for the direction (`hw` or `sw`); `none` and
+    /// `unknown` are not.
+    pub fn available(self) -> bool {
+        matches!(self, CapLevel::Hw | CapLevel::Sw)
+    }
 }
 
 /// A codec profile a capability row is about (absent: the codec as a whole).

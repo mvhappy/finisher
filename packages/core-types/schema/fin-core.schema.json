@@ -1692,6 +1692,23 @@
       ],
       "type": "object"
     },
+    "ArgTarget": {
+      "additionalProperties": false,
+      "description": "A pending argument of one of the plugin's commands, named by a JSON pointer into its `args`\nschema (the plan's open point: nested arguments bind too).",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "pointer"
+      ],
+      "type": "object"
+    },
     "ArgsOmitted": {
       "description": "Why `args` is absent although training is on.",
       "enum": [
@@ -2636,6 +2653,43 @@
       ],
       "type": "object"
     },
+    "Badge": {
+      "additionalProperties": false,
+      "description": "A mark on an item, asset, track or rail entry, shown while `when` holds.",
+      "properties": {
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/BadgeTarget"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "label"
+      ],
+      "type": "object"
+    },
+    "BadgeTarget": {
+      "description": "What a badge marks.",
+      "enum": [
+        "item",
+        "asset",
+        "track",
+        "rail"
+      ],
+      "type": "string"
+    },
     "Basis": {
       "description": "What decided a purpose (Decision 8): the build default, the environment, or the user's\nsettings. Ordered weakest first; a stamp with two bases carries the weaker\n([`Basis::weaker`]).",
       "enum": [
@@ -2741,6 +2795,63 @@
         "bin"
       ],
       "type": "object"
+    },
+    "Bind": {
+      "description": "Where a bound value comes from.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A JSON pointer into the surface's state document.",
+          "properties": {
+            "state": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A host-context path.",
+          "properties": {
+            "context": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "context"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A live source: drawn by the host, never sent to the plugin.",
+          "properties": {
+            "live": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "live"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A JSON pointer into the current item of a list's item template.",
+          "properties": {
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Blake3Hex": {
       "pattern": "^blake3:[0-9a-f]{64}$",
@@ -3270,13 +3381,22 @@
       "type": "object"
     },
     "CapLevel": {
-      "description": "How a codec direction is served (v2): in hardware, in software, or not at all.",
-      "enum": [
-        "hw",
-        "sw",
-        "none"
-      ],
-      "type": "string"
+      "description": "How a codec direction is served (v2): in hardware, in software, not at all, or not known\nyet.",
+      "oneOf": [
+        {
+          "enum": [
+            "hw",
+            "sw",
+            "none"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "Nothing confirmed, but only because the probe ran out of time (#1018): a backend's test\nclip or fixture missed its deadline twice, which a busy machine can cause. Not evidence\nof no capability: the answer is `provisional`, and the codec is asked about again.",
+          "type": "string"
+        }
+      ]
     },
     "CapabilitiesParams": {
       "additionalProperties": false,
@@ -4227,6 +4347,25 @@
       ],
       "type": "string"
     },
+    "CommandCall": {
+      "additionalProperties": false,
+      "description": "One of the plugin's own commands, with arguments bound by name.",
+      "properties": {
+        "args": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Bind"
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
     "CommandContribution": {
       "additionalProperties": false,
       "description": "A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes\narguments checked against its `args` schema, and may return a transaction.",
@@ -4873,7 +5012,7 @@
       "type": "object"
     },
     "ContributionKind": {
-      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; `fileCommands`\nreplaced the cut `importers` (§3.11; audit PLUG-6).",
+      "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds\ninside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`\nand `ui.surfaces.cards` is `contributes.ui.surfaces.cards`. `fileCommands` replaced the cut\n`importers` (§3.11; audit PLUG-6).",
       "enum": [
         "fontCatalogs",
         "captionStyles",
@@ -4907,6 +5046,11 @@
         "ui.themes",
         "ui.layouts",
         "ui.panels",
+        "ui.handles",
+        "ui.tools",
+        "ui.overlays.clip",
+        "ui.editors",
+        "ui.surfaces.cards",
         "agentProviders",
         "slots",
         "fileCommands",
@@ -5492,6 +5636,16 @@
       ],
       "type": "object"
     },
+    "DropAccept": {
+      "description": "What a `drop` accepts: ids of these, never files or paths.",
+      "enum": [
+        "asset",
+        "item",
+        "track",
+        "mark"
+      ],
+      "type": "string"
+    },
     "DropManyReport": {
       "additionalProperties": false,
       "description": "[`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned\nand rolled back for a dry run); a retry answers the stored ones.",
@@ -5802,6 +5956,278 @@
         "index"
       ],
       "type": "object"
+    },
+    "Element": {
+      "description": "One element of a declarative tree.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/Element"
+              },
+              "type": "array"
+            },
+            "title": {
+              "$ref": "#/$defs/Text"
+            },
+            "type": {
+              "const": "section",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "children"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/Element"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "row",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "children"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "$ref": "#/$defs/Text"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "empty": {
+              "$ref": "#/$defs/Element"
+            },
+            "item": {
+              "$ref": "#/$defs/Element"
+            },
+            "items": {
+              "$ref": "#/$defs/Bind"
+            },
+            "type": {
+              "const": "list",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "items",
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bind": {
+              "$ref": "#/$defs/FieldTarget"
+            },
+            "input": {
+              "$ref": "#/$defs/FieldInput"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "const": "field",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "label",
+            "input",
+            "bind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "$ref": "#/$defs/CommandCall"
+            },
+            "icon": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "const": "button",
+              "type": "string"
+            },
+            "url": {
+              "description": "A fixed URL under one of the plugin's `net` origins, opened in the system browser.",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "const": "progress",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Bind"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ref": {
+              "$ref": "#/$defs/ThumbRef"
+            },
+            "type": {
+              "const": "thumb",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "ref"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "$ref": "#/$defs/Text"
+            },
+            "type": {
+              "const": "empty",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "const": "meter",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/$defs/Bind"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "accept": {
+              "items": {
+                "$ref": "#/$defs/DropAccept"
+              },
+              "type": "array"
+            },
+            "command": {
+              "$ref": "#/$defs/CommandCall"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "const": "drop",
+              "type": "string"
+            },
+            "when": {
+              "$ref": "#/$defs/UiExpr"
+            }
+          },
+          "required": [
+            "type",
+            "label",
+            "accept",
+            "command"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "EncoderCaps": {
       "description": "An encoder that encoded the capability probe's test clip (plan 6B-1 Decision 19).",
@@ -7726,6 +8152,57 @@
       ],
       "type": "object"
     },
+    "ExprOp": {
+      "description": "An expression's operators: the keys a node object may have.",
+      "enum": [
+        "path",
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "and",
+        "or",
+        "not"
+      ],
+      "type": "string"
+    },
+    "ExprProblem": {
+      "description": "What is wrong with an expression's form.",
+      "oneOf": [
+        {
+          "const": "operator",
+          "description": "A key that is no operator (a call, arithmetic).",
+          "type": "string"
+        },
+        {
+          "const": "shape",
+          "description": "Not a literal or a one-key operator object, or an operator with the wrong operands.",
+          "type": "string"
+        },
+        {
+          "const": "nodes",
+          "description": "More than [`MAX_EXPR_NODES`] nodes.",
+          "type": "string"
+        },
+        {
+          "const": "depth",
+          "description": "Deeper than [`MAX_EXPR_DEPTH`].",
+          "type": "string"
+        },
+        {
+          "const": "path",
+          "description": "A path outside the host-context table.",
+          "type": "string"
+        },
+        {
+          "const": "liveSource",
+          "description": "A path that is a live source.",
+          "type": "string"
+        }
+      ]
+    },
     "FeatureId": {
       "description": "A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from\nany string so a manifest's `requires` reports a bad entry at its index\n(`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and\n`is_valid` check the grammar.",
       "type": "string"
@@ -7946,6 +8423,157 @@
       ],
       "type": "string"
     },
+    "FieldInput": {
+      "description": "A `field`'s input, by kind. Every variant is a struct, `Bool {}` included: serde ignores the\nextra keys of an internally tagged unit variant, which `deny_unknown_fields` refuses only on\na struct variant.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bool",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "int",
+              "type": "string"
+            },
+            "max": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "number",
+              "type": "string"
+            },
+            "max": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "string",
+              "type": "string"
+            },
+            "maxLength": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "enum",
+              "type": "string"
+            },
+            "values": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "values"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FieldTarget": {
+      "description": "What a `field` edits.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A param of the selection, by its path.",
+          "properties": {
+            "param": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "param"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A slot path, `@<publisher>/<name>:<slot><pointer>`.",
+          "properties": {
+            "slot": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "slot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One of the plugin's settings.",
+          "properties": {
+            "setting": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "setting"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A pending command argument.",
+          "properties": {
+            "arg": {
+              "$ref": "#/$defs/ArgTarget"
+            }
+          },
+          "required": [
+            "arg"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FileCommandContribution": {
       "additionalProperties": false,
       "description": "One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.",
@@ -8040,6 +8668,37 @@
       ],
       "type": "object"
     },
+    "FileInput": {
+      "additionalProperties": false,
+      "description": "The file the host staged in this job's `in/` before the process started.",
+      "properties": {
+        "blake3": {
+          "description": "BLAKE3 of its bytes as staged, 64 lower-case hex digits.",
+          "type": "string"
+        },
+        "bytes": {
+          "description": "Its size as staged, at most [`MAX_FILE_INPUT_BYTES`].",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "Its type, a row of the host's table that the command `accepts`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The file's name in `in/` ([`file_name_ok`]); its extension is `mediaType`'s.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes",
+        "blake3"
+      ],
+      "type": "object"
+    },
     "FileMode": {
       "description": "How a mapped file may be used.",
       "enum": [
@@ -8048,6 +8707,48 @@
         "readWrite"
       ],
       "type": "string"
+    },
+    "FileOutput": {
+      "additionalProperties": false,
+      "description": "One file an export wrote to its `out/`.",
+      "properties": {
+        "bytes": {
+          "description": "The file's size, as written through the SDK's declared-size writer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mediaType": {
+          "description": "One of the command's `produces`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "A plain name in `out/` ([`file_name_ok`]) with an extension of `mediaType`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "mediaType",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "FileReceipt": {
+      "additionalProperties": false,
+      "description": "What a publish target answered: data shown to the invoker (scrubbed for agents, M2).",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "FileRef": {
       "description": "A file under a handle: `path` relative to its root (the relative-path rule,\n[`relative_path_ok`]).",
@@ -8062,6 +8763,131 @@
       "required": [
         "handle",
         "path"
+      ],
+      "type": "object"
+    },
+    "FileResult": {
+      "description": "A `plugin.file` v1 job's answer, one per direction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "import",
+              "type": "string"
+            },
+            "tx": {
+              "$ref": "#/$defs/FileTx"
+            }
+          },
+          "required": [
+            "direction",
+            "tx"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "export",
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "$ref": "#/$defs/FileOutput"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "direction",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "const": "publish",
+              "type": "string"
+            },
+            "receipt": {
+              "$ref": "#/$defs/FileReceipt"
+            }
+          },
+          "required": [
+            "direction",
+            "receipt"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FileRun": {
+      "additionalProperties": false,
+      "description": "A `plugin.file` v1 job's params.",
+      "properties": {
+        "args": {
+          "description": "The arguments, checked by the host against the command's `args` schema."
+        },
+        "command": {
+          "description": "The file command's name in the manifest (not the `plugin:<id>/` registry name).",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/FileDirection"
+        },
+        "input": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileInput"
+            }
+          ],
+          "description": "Import and publish only."
+        },
+        "snapshot": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/FileSnapshot"
+            }
+          ],
+          "description": "Import and export only."
+        }
+      },
+      "required": [
+        "command",
+        "direction",
+        "args"
+      ],
+      "type": "object"
+    },
+    "FileSnapshot": {
+      "additionalProperties": false,
+      "description": "The branch state the run reads, held by the host from submit to the job's end.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "held": {
+          "description": "The host's handle on the snapshot it held at submit (opaque to plugins, as\n`CommandRun.snapshot`): every `project.snapshot` page of this job is that snapshot's.",
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "rev": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "project",
+        "branch",
+        "rev",
+        "held"
       ],
       "type": "object"
     },
@@ -8152,6 +8978,34 @@
           "type": "object"
         }
       ]
+    },
+    "FileTx": {
+      "additionalProperties": false,
+      "description": "An import's transaction: fin-core ops, read and committed exactly as a command's\n`CommandOut::Tx` (Decision 5).",
+      "properties": {
+        "minSchemaVersion": {
+          "description": "As `CommandOut::Tx.minSchemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/$defs/Op"
+          },
+          "type": "array"
+        },
+        "schemaVersion": {
+          "description": "As `CommandOut::Tx.schemaVersion`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ops"
+      ],
+      "type": "object"
     },
     "Filter": {
       "description": "Which entries to read. Empty fields match everything.",
@@ -10880,6 +11734,57 @@
         "overwrite"
       ],
       "type": "string"
+    },
+    "Inspector": {
+      "additionalProperties": false,
+      "description": "A section of the inspector for a kind of selection: `item:<kind>`, `effect:<kind>` (a kernel\nkind or a pack's qualified one) or `asset`. It groups, orders and labels params and slots;\nthe client writes them with ordinary ops as the person.",
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/InspectorEntry"
+          },
+          "type": "array"
+        },
+        "for": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "for",
+        "entries"
+      ],
+      "type": "object"
+    },
+    "InspectorEntry": {
+      "additionalProperties": false,
+      "description": "One entry of an inspector section: a param (kernel or the plugin's own effect's) or a slot\npath, exactly one.",
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/FieldInput"
+        },
+        "label": {
+          "description": "Only for the plugin's own params and slots; a kernel param keeps the host's title.",
+          "type": "string"
+        },
+        "param": {
+          "type": "string"
+        },
+        "slot": {
+          "description": "`@<publisher>/<name>:<slot><pointer>`.",
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "InstallPlan": {
       "additionalProperties": false,
@@ -15590,6 +16495,13 @@
           },
           "type": "array"
         },
+        "preview": {
+          "description": "The `preview` contribution kinds it contributes (fc §3.14's stability marks; every\n`ui.*` kind), each once: exactly those, else `PLUGIN_MANIFEST_INVALID {path: /preview,\nreason: previewUndeclared | previewUnused, kinds}`. The install plan warns `previewApi\n{kinds}`, since the host may change such a kind in a minor. Host feature\n`field:preview`; an explicit `null` is refused, as for `requires`.",
+          "items": {
+            "$ref": "#/$defs/ContributionKind"
+          },
+          "type": "array"
+        },
         "publisher": {
           "$ref": "#/$defs/Publisher"
         },
@@ -19010,6 +19922,45 @@
       ],
       "type": "object"
     },
+    "Pane": {
+      "additionalProperties": false,
+      "description": "A state-driven side pane: a tree of the vocabulary.",
+      "properties": {
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tree": {
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "type": "array"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "tree"
+      ],
+      "type": "object"
+    },
     "PanicThread": {
       "description": "The thread that panicked (the plan's `thread: Name`, as a closed enum).",
       "enum": [
@@ -20558,7 +21509,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14).",
       "properties": {
         "code": {
           "type": "string"
@@ -23609,6 +24560,88 @@
         "reasons"
       ],
       "type": "object"
+    },
+    "RailBrowser": {
+      "description": "The host browsers a rail item may open on the plugin's content.",
+      "enum": [
+        "styles",
+        "templates",
+        "effects",
+        "presets"
+      ],
+      "type": "string"
+    },
+    "RailItem": {
+      "additionalProperties": false,
+      "description": "A left-rail entry.",
+      "properties": {
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "opens": {
+          "$ref": "#/$defs/RailTarget"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "icon",
+        "opens"
+      ],
+      "type": "object"
+    },
+    "RailTarget": {
+      "description": "What a rail item opens.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "One of the plugin's panes, by id.",
+          "properties": {
+            "pane": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pane"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "One of the plugin's panels, by id.",
+          "properties": {
+            "panel": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "panel"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A host-drawn browser of the plugin's content.",
+          "properties": {
+            "browser": {
+              "$ref": "#/$defs/RailBrowser"
+            }
+          },
+          "required": [
+            "browser"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Range": {
       "oneOf": [
@@ -26976,6 +28009,21 @@
       "type": "string",
       "x-fin-class": "meta"
     },
+    "Stability": {
+      "description": "A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind\nlists it in its `preview` key, and its install plan warns `previewApi {kinds}`.",
+      "oneOf": [
+        {
+          "const": "stable",
+          "description": "Covered by the one-major-back promise (fc §7.5).",
+          "type": "string"
+        },
+        {
+          "const": "preview",
+          "description": "May change in a minor.",
+          "type": "string"
+        }
+      ]
+    },
     "Stacks": {
       "description": "A stack's undo and redo stacks on a branch, bottom first (the top is the last entry).",
       "properties": {
@@ -27097,6 +28145,47 @@
         "kindVersion",
         "params",
         "attempt"
+      ],
+      "type": "object"
+    },
+    "StatusItem": {
+      "additionalProperties": false,
+      "description": "A status-bar entry: an icon, text and progress, and a command its click runs.",
+      "properties": {
+        "command": {
+          "$ref": "#/$defs/CommandCall"
+        },
+        "dependsOn": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/Bind"
+        },
+        "state": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "label"
       ],
       "type": "object"
     },
@@ -27358,11 +28447,12 @@
       "type": "object"
     },
     "SupportClass": {
-      "description": "How a codec direction is served: hardware, software, or not at all.",
+      "description": "How a codec direction is served: hardware, software, not at all, or not known yet (the\nprobe ran out of time, #1018: asked again).",
       "enum": [
         "hw",
         "sw",
-        "none"
+        "none",
+        "unknown"
       ],
       "type": "string"
     },
@@ -27986,9 +29076,15 @@
     },
     "TestCheckpointParams": {
       "additionalProperties": false,
-      "description": "`test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at\n`crashAt`.",
+      "description": "`test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at\n`crashAt`; holds at `holdAt`.",
       "properties": {
         "crashAt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holdAt": {
+          "description": "A run that resumes no checkpoint holds before this step until it is cancelled or\npaused (a pause that always finds the job running, however slow the machine).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -28716,6 +29812,25 @@
       ],
       "type": "object"
     },
+    "Text": {
+      "additionalProperties": false,
+      "description": "Text: a message key with bound parameters, or a bound value shown as plain text.",
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/Bind"
+        },
+        "key": {
+          "type": "string"
+        },
+        "params": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Bind"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "TextLayout": {
       "description": "A measured layout, all lengths in 1/64 px. `width` is the widest line's ink, `height` the\nlines' total advance. `overflow` is set when a line's ink box reaches outside\n`0..max_width` (on either side) or there are more lines than `max_lines`. `missing` lists the code points no face maps (ascending);\n`faces` the sha256s whose glyphs the layout uses, in request order.\n\nA text with more lines than `max_lines` is laid out to `max_lines + 1` lines only: the\nwords after them are not laid out (each a zero box at `x` 0 on line `lines.len()`, one past\nthe last), and `width`, `height`, `missing` and `faces` are those of the lines laid out.",
       "properties": {
@@ -28857,6 +29972,17 @@
         "height"
       ],
       "type": "object"
+    },
+    "ThumbRef": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Bind"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "A thumbnail's reference: a bound value, or a literal asset id or artifact reference."
     },
     "ThumbsMode": {
       "description": "What `media.thumbs` makes.",
@@ -29245,6 +30371,36 @@
         "entry"
       ],
       "type": "object"
+    },
+    "Toast": {
+      "additionalProperties": false,
+      "description": "A transient notice, raised by the `ui.notify` host call.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "level": {
+          "$ref": "#/$defs/ToastLevel"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ToastLevel": {
+      "description": "A toast's level.",
+      "enum": [
+        "info",
+        "success",
+        "warning",
+        "error"
+      ],
+      "type": "string"
     },
     "ToneMapped": {
       "description": "How an HDR source was brought to SDR (Decision 9).",
@@ -29934,6 +31090,234 @@
       "type": "object"
     },
     "UiAction": {
+      "type": "object"
+    },
+    "UiContributions": {
+      "additionalProperties": false,
+      "description": "`contributes.ui`: the UI contributions by surface.",
+      "properties": {
+        "editors": {
+          "description": "Kind `ui.editors`.",
+          "items": true,
+          "type": "array"
+        },
+        "handles": {
+          "description": "Kind `ui.handles`.",
+          "items": true,
+          "type": "array"
+        },
+        "inspectors": {
+          "description": "Kind `ui.inspectors`.",
+          "items": {
+            "$ref": "#/$defs/Inspector"
+          },
+          "type": "array"
+        },
+        "keybindings": {
+          "description": "Kind `ui.keybindings`.",
+          "items": true,
+          "type": "array"
+        },
+        "keymaps": {
+          "description": "Kind `ui.keymaps`.",
+          "items": true,
+          "type": "array"
+        },
+        "layouts": {
+          "description": "Kind `ui.layouts`.",
+          "items": true,
+          "type": "array"
+        },
+        "menus": {
+          "description": "Kind `ui.menus`.",
+          "items": true,
+          "type": "array"
+        },
+        "overlays": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiOverlays"
+            }
+          ],
+          "description": "Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind\n`ui.overlays.clip`)."
+        },
+        "panels": {
+          "description": "Kind `ui.panels`.",
+          "items": true,
+          "type": "array"
+        },
+        "railItems": {
+          "description": "Kind `ui.railItems`.",
+          "items": {
+            "$ref": "#/$defs/RailItem"
+          },
+          "type": "array"
+        },
+        "surfaces": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/UiSurfaces"
+            }
+          ],
+          "description": "Status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards\n(kind `ui.surfaces.cards`)."
+        },
+        "themes": {
+          "description": "Kind `ui.themes`.",
+          "items": true,
+          "type": "array"
+        },
+        "tools": {
+          "description": "Kind `ui.tools`.",
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiExpr": {
+      "description": "A `when` expression (first-class spec §5.4): a literal, `{path}`, a comparison `{eq|ne|lt|le|gt|ge: [a, b]}`, `{and|or: [...]}` or `{not: e}`; at most 32 nodes and depth 8."
+    },
+    "UiExprTable": {
+      "description": "The expression form's table.",
+      "properties": {
+        "maxDepth": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxNodes": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/$defs/ExprOp"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ops",
+        "maxNodes",
+        "maxDepth"
+      ],
+      "type": "object"
+    },
+    "UiOverlays": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.overlays`.",
+      "properties": {
+        "clip": {
+          "description": "Kind `ui.overlays.clip`.",
+          "items": true,
+          "type": "array"
+        },
+        "preview": {
+          "items": true,
+          "type": "array"
+        },
+        "timeline": {
+          "items": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiSurfaces": {
+      "additionalProperties": false,
+      "description": "`contributes.ui.surfaces`.",
+      "properties": {
+        "badges": {
+          "items": {
+            "$ref": "#/$defs/Badge"
+          },
+          "type": "array"
+        },
+        "cards": {
+          "description": "Kind `ui.surfaces.cards`.",
+          "items": true,
+          "type": "array"
+        },
+        "panes": {
+          "items": {
+            "$ref": "#/$defs/Pane"
+          },
+          "type": "array"
+        },
+        "statusItems": {
+          "items": {
+            "$ref": "#/$defs/StatusItem"
+          },
+          "type": "array"
+        },
+        "toasts": {
+          "items": {
+            "$ref": "#/$defs/Toast"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiTables": {
+      "description": "The closed tables of declarative surfaces.",
+      "properties": {
+        "contextPaths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "elements": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "expr": {
+          "$ref": "#/$defs/UiExprTable"
+        },
+        "fieldKinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "liveElements": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "liveSources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reservedElements": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "expr",
+        "contextPaths",
+        "liveSources",
+        "elements",
+        "reservedElements",
+        "liveElements",
+        "fieldKinds"
+      ],
       "type": "object"
     },
     "Ulid": {
@@ -31793,5 +33177,71 @@
     "version": 1
   },
   "x-minReaderSchema": 14,
-  "x-schemaVersion": 14
+  "x-schemaVersion": 14,
+  "x-ui": {
+    "contextPaths": [
+      "selection.kinds",
+      "selection.count",
+      "selection.ids",
+      "playhead",
+      "project.id",
+      "branch.id",
+      "jobs.<kind>.progress",
+      "artifact.<kind>.present",
+      "settings.<key>",
+      "slot.<qualified><pointer>"
+    ],
+    "elements": [
+      "section",
+      "row",
+      "text",
+      "list",
+      "field",
+      "button",
+      "progress",
+      "thumb",
+      "empty",
+      "meter",
+      "drop"
+    ],
+    "expr": {
+      "maxDepth": 8,
+      "maxNodes": 32,
+      "ops": [
+        "path",
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "and",
+        "or",
+        "not"
+      ]
+    },
+    "fieldKinds": [
+      "bool",
+      "int",
+      "number",
+      "string",
+      "enum"
+    ],
+    "liveElements": [
+      "text",
+      "progress",
+      "meter"
+    ],
+    "liveSources": [
+      "transport.time",
+      "transport.playing",
+      "audio.levels.<track|master>",
+      "job.progress",
+      "render.progress"
+    ],
+    "reservedElements": [
+      "view"
+    ],
+    "version": 1
+  }
 }
