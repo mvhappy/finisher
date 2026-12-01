@@ -46,6 +46,8 @@ is taken at landing time (0014 today).
 
 **The contract in one place** (each task builds a part; the reasons are in the tasks).
 
+Superseded: see sub-project 4 §4.3 and sub-project 7 §5.5 (the window, own records compared under #746 and #760, `seenThrough`).
+
 - `Tx.seenRev?: u64`: the rev the write's author last read on that branch. Stored as stamped;
   `baseRev` stays the head the tx was applied to.
 - A write with `seenRev` is judged over the **window** `(w, head]`, `w = min(seenRev, baseRev)`,
@@ -475,6 +477,7 @@ out); `packages/contracts/src/branch-seen.ts` (new: payload and success), `rpc.t
     session's other state is purged; no TTL.
 
 **Review fixes (Codex, 2026-11-23).** They replace points 3, 4, 6 and 7 where they differ.
+Superseded: see sub-project 7 §5.5 (the keys are `fromRev` and `moreTotal`; a kept reader's list also holds its own merges and cherry-picks, #746, #760).
 - *Finding 2, holds* (a mark at any rev, a summary cut at 20 records, or a lost reply could
   move the cursor past records never delivered). `branch.seen` becomes two calls:
   - **`branch.seen {projectId, branch, upTo, from?}`** moves nothing. It answers `{kept,
@@ -825,9 +828,9 @@ never move the session's read cursor.
 - [x] 10.2 Sub-project 7 §19 table row "arch D41" (line 1197): built, with the task commits.
 - [x] 10.3 The corrections of "Spec corrections" below (1–3 and 5 applied; 4 and 6 decided by the owner 2026-11-25, #703, and applied).
 - [x] 10.4 #303 and #350 are closed.
-- [x] 10.5 The spec changes landed in `6ccd82a69`; the Batch 4 fixes are `docs(specs): D41 as built (#303, #350)`, checked with `node scripts/gates.mjs --fast`.
+- [x] 10.5 The spec changes landed in `6ccd82a69`; the Batch 4 fixes are `docs(specs): D41 as built (#303, #350)` and, after the second review round, `docs(specs): D41 as built, review fixes (#303, #350)`, checked with `node scripts/gates.mjs --fast`.
 
-- [x] **Batch 4 review:** Codex review of the spec text against the code, run 2026-12-01; its findings are applied.
+- [x] **Batch 4 review:** Codex review of the spec text against the code, run 2026-12-01 in two rounds; its findings are applied.
 
 ---
 
