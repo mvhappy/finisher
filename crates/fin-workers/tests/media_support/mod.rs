@@ -217,6 +217,27 @@ pub fn worker_env() -> Vec<(&'static str, String)> {
     env
 }
 
+/// `FIN_TEST_HANG_SCALE` (#982, test-hooks builds only): every media test's worker multiplies its
+/// encoder and decoder sessions' hang deadlines (`ENCODER_HUNG`, `DECODER_HUNG`: both read
+/// `fin_codecs::scaled_hang_deadline`) by it, so a test beside every other test binary on a loaded
+/// host is not cut by the product's wall-clock watchdog (Decision 20). 150 makes a proxy's 4 s
+/// deadline the fixtures' 600 s (`fin_codecs::FIXTURE_HANG_DEADLINE`), and an export's 30 s floor
+/// 75 min: an encoder really stuck in a render test still fails it, late. The product limits are
+/// unchanged. A test whose hang is the point takes [`unscaled_worker_env`].
+pub const TEST_HANG_SCALE: u32 = 150;
+
+/// [`worker_env`] without [`TEST_HANG_SCALE`]: for a test that waits out a session's hang
+/// deadline (a fake decoder that hangs, `FIN_TEST_FAKE_DECODER=…:hang`, until it falls back),
+/// which runs at the product's own deadline. A test that only cancels a hanging session keeps
+/// the scale, so the deadline never fires before its cancel on a loaded host.
+pub fn unscaled_worker_env() -> Vec<(&'static str, String)> {
+    let env: Vec<_> = (worker_env().into_iter())
+        .filter(|(k, _)| *k != "FIN_TEST_HANG_SCALE")
+        .collect();
+    assert!(env.iter().all(|(k, _)| *k != "FIN_TEST_HANG_SCALE"));
+    env
+}
+
 /// The variables `finisherd` passes every child on Windows: `ALLOWED_WINDOWS` of
 /// `apps/finisherd/src/env.ts`, which `windows_child_env_is_finisherds` holds this copy to.
 pub const WINDOWS_CHILD_ENV: [&str; 7] = [
@@ -231,7 +252,8 @@ pub const WINDOWS_CHILD_ENV: [&str; 7] = [
 
 /// `FIN_GPU` and `FIN_GPU_ADAPTER` when set, and the Vulkan loader's ICD variables when the test
 /// run names a driver (a software one on a host without a GPU): what a worker has before
-/// `finisherd`'s first capability answer pins it (the probe's own job runs so).
+/// `finisherd`'s first capability answer pins it (the probe's own job runs so); and
+/// [`TEST_HANG_SCALE`].
 pub fn host_env() -> Vec<(&'static str, String)> {
     // On Windows also what `finisherd` gives every child (`apps/finisherd/src/env.ts`
     // `ALLOWED_WINDOWS`): without `SystemRoot` and the rest, Microsoft's AVC DX12 encoder MFT is
@@ -251,6 +273,7 @@ pub fn host_env() -> Vec<(&'static str, String)> {
     .into_iter()
     .chain(windows.iter().copied())
     .filter_map(|k| std::env::var(k).ok().map(|v| (k, v)))
+    .chain([("FIN_TEST_HANG_SCALE", TEST_HANG_SCALE.to_string())])
     .collect()
 }
 
