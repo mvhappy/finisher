@@ -1201,7 +1201,8 @@ describe("the pinned binary", () => {
         expect(r.version).toBe(PIN);
         expect(r).toMatchObject({ mode, finServer: WIN ? "pipe" : "socket" });
         if (WIN) expect(r.codexSandbox).toBe("notProbed");
-        else if (!bwrap) expect(r.codexSandbox, `no bwrap on this host: ${mode}`).toBe("unavailable");
+        // bubblewrap is Codex's sandbox on Linux only; on macOS it is Seatbelt, always there (#228).
+        else if (!bwrap && OS === "linux") expect(r.codexSandbox, `no bwrap on this host: ${mode}`).toBe("unavailable");
         else expect(["ok", "unavailable", "blocksFin"]).toContain(r.codexSandbox);
         expect(r.initPending).toBeUndefined();
         expect(r.models.length).toBeGreaterThan(0);
@@ -1228,7 +1229,7 @@ describe("the pinned binary", () => {
         expect(verdict.codexSandbox, mode).toBe(r.codexSandbox);
         expect(runs.length, mode).toBe(1);
         const printed = readProof({ stdout: runs[0]! });
-        if (!bwrap) expect(printed.started, `exit 101 without bwrap: ${mode}`).toBe(false);
+        if (!bwrap && OS === "linux") expect(printed.started, `exit 101 without bwrap: ${mode}`).toBe(false);
         if (verdict.codexSandbox === "ok") {
           expect(printed.b, mode).not.toBe("ok");
           expect(printed.a === "ok", mode).toBe(mode === "auto");

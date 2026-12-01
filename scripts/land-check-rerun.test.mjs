@@ -6,6 +6,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
+import { fileURLToPath } from "node:url";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
 // setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
@@ -304,7 +305,8 @@ function onlyTools(tools) {
   }
   return dir;
 }
-const BASH = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
+// At load, so it must not throw where there is no `sh` (Windows, whose tests skip: SKIP).
+const BASH = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout?.trim() ?? "bash";
 const broken = (path, env = {}) => {
   const s = setup();
   return spawnSync(BASH, ["-e", "-o", "pipefail", "scripts/land-check.sh"], { cwd: s.root, encoding: "utf8", env: { HOME: process.env.HOME, PATH: path, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", ...env } });
@@ -352,8 +354,8 @@ test("too little free disk fails the disk step first with exit 75, naming the ma
   assert.match(ok.stdout, /--- land-check: disk ok/, ok.stdout + ok.stderr);
 });
 
-test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", () => {
-  const r = spawnSync(process.execPath, [new URL("./land-plan.mjs", import.meta.url).pathname, "--changed", "/dev/null"], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: { PATH: onlyTools([]) } });
+test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", { skip: process.platform === "win32" && "/dev/null and a PATH-only environment (land runs on POSIX queue machines)" }, () => {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL("./land-plan.mjs", import.meta.url)), "--changed", "/dev/null"], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", env: { PATH: onlyTools([]) } });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /^land-check: cargo not found on PATH \(.*\): the queue machine's environment is broken, not this branch$/m);
 });
@@ -378,8 +380,8 @@ test("FIN_NODE_TEST_PREBUILT=1 reaches the test group only, and only after a fin
 });
 
 test("packages/fin-node/test/build.ts under FIN_NODE_TEST_PREBUILT=1: no build, the sweep still runs, missing files fail", { skip: SKIP }, () => {
-  const build = new URL("../packages/fin-node/test/build.ts", import.meta.url).pathname;
-  const native = new URL("../packages/fin-node/test/native/", import.meta.url).pathname;
+  const build = fileURLToPath(new URL("../packages/fin-node/test/build.ts", import.meta.url));
+  const native = fileURLToPath(new URL("../packages/fin-node/test/native/", import.meta.url));
   const run = (env, code = "m.default();") => {
     const bin = fixtureRoot({});
     const log = join(bin, "pnpm.log");

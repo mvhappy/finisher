@@ -10,7 +10,6 @@
 // session's processes have a `HOME` of their own, where the shims would look. Only on this host's
 // own OS (a test's simulated OS keeps its input), and not on Windows, which has no login shell and
 // whose rows wait.
-import { realpathSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { finError } from "../errors.ts";
 import type { AgentInput } from "@finisher/core-types";
@@ -18,6 +17,7 @@ import { sandboxUserToolchains } from "@finisher/fin-node";
 import { join } from "node:path";
 import { mergePath, secretFile, secretFilesOf } from "../sandbox/login-path.ts";
 import { TOOLCHAIN_ROOT_ENV } from "./sandbox-env.ts";
+import { realPathNative } from "../real-path.ts";
 
 export interface UserToolchainDeps {
   /** The user's login `PATH` (the server's `loginPathResolver`); absent or `undefined`: `finisherd`'s own. */
@@ -84,7 +84,7 @@ export function pathThroughGrants(path: string, granted: readonly string[], real
 
 function realOrUndefined(p: string): string | undefined {
   try {
-    return realpathSync(p);
+    return realPathNative(p);
   } catch {
     return undefined;
   }
