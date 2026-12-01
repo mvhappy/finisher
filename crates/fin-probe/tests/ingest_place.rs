@@ -477,6 +477,25 @@ fn cross_volume_copy() {
     assert_eq!(f.listed(), vec![placed.name]);
 }
 
+/// Review 3: a copy whose new file's identity cannot be read removes that file (on Windows
+/// through its creating handle) and leaves the staging.
+#[test]
+fn a_copy_without_its_identity_leaves_no_temp() {
+    let f = fixture();
+    let bytes = media(4000, 32);
+    hooks::refuse_move_cross_device(1);
+    hooks::unreadable_copy_identity();
+    let placed = f.place(&bytes, "a.mp4");
+    hooks::refuse_move_cross_device(0);
+    assert!(placed.is_err());
+    assert!(f.listed().is_empty(), "{:?}", f.listed());
+    assert_eq!(
+        fs::read(f.stage.join("data")).unwrap(),
+        bytes,
+        "the staging is kept"
+    );
+}
+
 /// A real second volume where the host has one (`/dev/shm`, a tmpfs); else skipped with a
 /// notice.
 #[cfg(target_os = "linux")]

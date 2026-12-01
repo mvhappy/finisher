@@ -49,7 +49,7 @@ use crate::create::folder_id;
 use crate::create::{FolderId, root_handle};
 use crate::open::{self, Refused};
 use crate::place::{Use, limit};
-use crate::place_at::{Found, Name, lookup, place_at, remove_at, remove_if};
+use crate::place_at::{Found, Name, create_new, discard_new, lookup, place_at, remove_if};
 use crate::tree::{self, Hash, Removed};
 use crate::{FileMeta, fp2_reader, io_error};
 
@@ -321,14 +321,18 @@ fn into_temp(
 /// `size` bytes of `from`, from its start, into `temp` created exclusively in `sources`, synced
 /// with the folder; its identity. Only a file this call created is removed on failure.
 fn copy_into(from: &File, sources: &File, temp: &OsStr, size: u64) -> io::Result<FolderId> {
-    let mut to = open::create_in(sources, Path::new(temp)).map_err(io::Error::from)?;
-    let ours = match folder_id(&to) {
+    let mut to = create_new(sources, temp)?;
+    let id = folder_id(&to);
+    #[cfg(any(test, feature = "test-hooks"))]
+    let id = id.and_then(|i| match hooks::take(&hooks::NO_COPY_IDENTITY) {
+        true => Err(io::Error::other("the copy's identity (test hook)")),
+        false => Ok(i),
+    });
+    let ours = match id {
         Ok(id) => id,
         Err(e) => {
-            // The empty file this call just created exclusively, removed by name (its identity
-            // unreadable, the name is all there is).
-            drop(to);
-            let _ = remove_at(sources, temp);
+            // The empty file this call just made, its identity unreadable ([`discard_new`]).
+            let _ = discard_new(sources, temp, to);
             return Err(e);
         }
     };
@@ -440,9 +444,11 @@ fn place_temp(
                             Ok((name.clone(), true, file))
                         }
                         // Published, but something else holds the name now: an error, never
-                        // success; the caller's cleanup removes only the temporary's name (gone
-                        // by now), never the published one (review H3: whoever can write to
-                        // `sources/` can change a placed file at any time; not a boundary).
+                        // success; the caller's identity-checked cleanup removes only the
+                        // temporary's name, never the published one (the `linkat` fallback
+                        // reports success even when unlinking the temporary failed, so it may
+                        // still be there). Review H3: whoever can write to `sources/` can change
+                        // a placed file at any time; not a boundary.
                         _ => Err(replaced("the placed file").into()),
                     };
                 }
@@ -516,7 +522,7 @@ pub fn sweep_temps(
 /// Test hooks, per thread (a placement runs on its caller's thread).
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod hooks {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use crate::place_at::hooks as at;
 
@@ -525,6 +531,16 @@ pub mod hooks {
     thread_local! {
         pub(crate) static AFTER_ROOT_OPEN: Hook = const { RefCell::new(None) };
         pub(crate) static BEFORE_PLACE: Hook = const { RefCell::new(None) };
+        pub(crate) static NO_COPY_IDENTITY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn take(flag: &'static std::thread::LocalKey<Cell<bool>>) -> bool {
+        flag.with(|c| c.replace(false))
+    }
+
+    /// The next copy into the temporary cannot read its new file's identity.
+    pub fn unreadable_copy_identity() {
+        NO_COPY_IDENTITY.with(|c| c.set(true));
     }
 
     pub(crate) fn run(hook: &'static std::thread::LocalKey<Hook>) {

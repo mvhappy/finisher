@@ -153,8 +153,16 @@ fn delete(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn remove_at(dir: &File, name: &OsStr) -> io::Result<()> {
-    delete(&deletable(dir, name)?)
+pub(super) fn create_new(dir: &File, name: &OsStr) -> io::Result<File> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE;
+    let access = FILE_GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+    crate::open::new_entry(dir, name, access, FILE_NON_DIRECTORY_FILE)
+}
+
+/// Deleted through the creating handle: the file removed is the file made, whatever the name
+/// holds by now.
+pub(super) fn discard_new(_dir: &File, _name: &OsStr, file: File) -> io::Result<()> {
+    delete(&file)
 }
 
 /// The identity is read from, and the deletion set through, one handle: the file checked is the
