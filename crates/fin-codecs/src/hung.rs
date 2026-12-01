@@ -42,6 +42,7 @@ use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
 
+pub(crate) mod abandoned;
 pub(crate) mod cancel;
 pub(crate) mod scale;
 use cancel::{cancelled, is_set, wait};
@@ -269,13 +270,14 @@ pub struct EncoderSession {
 
 impl EncoderSession {
     /// Opens the first of `candidates` that opens: only `open_encoder` has an [`Allowed`],
-    /// the candidates the policy let through.
+    /// the candidates the policy let through. `deadline` replaces the config's (the probe's).
     pub(crate) fn start(
         cfg: EncoderConfig,
         candidates: Allowed,
+        deadline: Option<Duration>,
     ) -> Result<EncoderSession, CoreError> {
         let mut candidates = candidates.into_inner();
-        let deadline = cfg.hang_deadline();
+        let deadline = deadline.unwrap_or_else(|| cfg.hang_deadline());
         let mut notes = Vec::new();
         let mut hangs = 0;
         let (entry, (hw, reported), runner) = open_next(

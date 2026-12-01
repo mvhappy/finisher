@@ -4,7 +4,7 @@
 //! `media.render` job on the server's media worker. `fin` links no media crate: it sends the
 //! request, follows the job and prints the export report.
 //!
-//! - `--template` takes a first-party name (`av1-web`) or a content pack's `@<pub>/<pack>:<name>`
+//! - `--template` takes a bundled pack's bare name (`av1-web`) or a content pack's `@<pub>/<pack>:<name>`
 //!   (checked here with `fin-plugin-api`'s `ContentRef`: a malformed reference is a usage error,
 //!   exit 2, before anything is sent). Without it the server picks by the timeline's aspect
 //!   among the templates this machine supports (9:16 → `social-9x16-1080p`, else
@@ -47,7 +47,7 @@ use crate::output::{unavailable, usage};
 #[derive(Debug, Clone, Default, Args, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderArgs {
-    /// A first-party template (`av1-web`) or a pack's `@<pub>/<pack>:<name>`; default: picked
+    /// A bundled pack's template by its bare name (`av1-web`) or any pack's `@<pub>/<pack>:<name>`; default: picked
     /// by the timeline's aspect among the templates this machine supports.
     #[arg(long, value_name = "name")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -276,6 +276,11 @@ pub fn template_lines(answer: &Value) -> Vec<String> {
             } else {
                 ""
             };
+            // P0 Task 8: the bare name that reaches it, beside its qualified id.
+            let alias = t["alias"]
+                .as_str()
+                .map(|a| format!(", short name {a}"))
+                .unwrap_or_default();
             let here = if t["supported"] == true {
                 "supported here".to_string()
             } else {
@@ -285,7 +290,7 @@ pub fn template_lines(answer: &Value) -> Vec<String> {
                 )
             };
             format!(
-                "{} v{} ({}): {}/{}{encoder}{pack}; {here}",
+                "{} v{} ({}): {}/{}{encoder}{pack}{alias}; {here}",
                 text(&t["name"]),
                 t["templateVersion"],
                 text(&t["title"]),

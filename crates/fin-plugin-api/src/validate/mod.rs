@@ -1,5 +1,6 @@
 //! Manifest validation in Rust (spec §4.1), one module per rule family:
-//! - [`kind`]: id, version, publisher, per-kind fields, runtimes, and compatibility with this
+//! - [`kind`]: id (reserved scopes by source: `@local` only from the `local` source, which
+//!   admits exactly the two person packs, content only), version, publisher, per-kind fields, runtimes, and compatibility with this
 //!   host (`PLUGIN_HOST_API` through [`compat::incompatible`], shared with registry search;
 //!   `PLUGIN_PLATFORM`, `PLUGIN_NODE_VERSION`);
 //! - [`host_api`]: `requires` lists every derivable feature used (`featureUndeclared`); without
@@ -9,10 +10,11 @@
 //! - [`messages`]: catalogues and message keys in the `en` catalogue;
 //! - [`content`]: contributions: unconsumable kinds refused, consumable ones checked through
 //!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas, format
-//!   templates' size and unique names;
+//!   templates' size and unique names, and file commands ([`file_commands`]) where consumed;
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
+//! - `ui`: the UI contributions and the `preview` key (plan 8K);
 //! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
 //!   refused for bundled plugins (installed with no one to accept them); a model off the
 //!   gate's list refused for bundled plugins (`MODEL_LICENCE_REFUSED`) and a plan warning
@@ -26,12 +28,14 @@
 mod analyzers;
 pub mod compat;
 mod content;
+mod file_commands;
 mod files;
 pub(crate) mod host_api;
 mod kind;
 mod messages;
 pub mod models;
 mod permissions;
+mod ui;
 
 use std::collections::BTreeSet;
 
@@ -101,6 +105,8 @@ pub enum SourceClass {
     Registry,
     /// `finisherd --plugin-dir` (developer mode, spec §5.5).
     Dev,
+    /// A person's own content packs in server data (fc §2.3, §4.2).
+    Local,
 }
 
 pub struct ValidateCtx<'a> {
@@ -198,10 +204,11 @@ pub fn validate(
     // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
     // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
     let manifest: Manifest = serde_json::from_str(text).map_err(|e| {
-        vec![
-            host_api::pre_read(text, ctx)
-                .unwrap_or_else(|| Invalid::manifest("", "schema", e.to_string())),
-        ]
+        vec![host_api::pre_read(text, ctx).unwrap_or_else(|| {
+            let message = e.to_string();
+            let path = ui::schema_path(text, &message).unwrap_or_default();
+            Invalid::manifest(&path, "schema", message)
+        })]
     })?;
     if manifest.manifest_version != 1 {
         return Err(vec![Invalid::manifest(
@@ -222,6 +229,7 @@ pub fn validate(
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
+    ui::check(&manifest, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)
     } else {

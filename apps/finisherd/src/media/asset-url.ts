@@ -108,6 +108,8 @@ export interface AssetUrls extends AssetUrlService {
   readonly file: (name: string) => string | undefined;
   /** Removes the staged files no live token names. */
   readonly sweep: () => Promise<void>;
+  /** The requests waiting on a copy now, every one sharing a copy counted (diagnostics, tests). */
+  readonly pending: () => number;
 }
 
 interface AssetJson {
@@ -457,5 +459,6 @@ export function makeAssetUrls(deps: AssetUrlsDeps): AssetUrls {
     url,
     file: (name) => (STAGED.test(name) ? join(deps.stageDir, name) : undefined),
     sweep: () => serial(sweepNow),
+    pending: () => [...jobs.values()].reduce((n, j) => n + j.on.length, 0),
   };
 }

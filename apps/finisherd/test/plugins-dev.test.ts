@@ -107,7 +107,7 @@ async function rig(): Promise<Rig> {
       testKinds: false,
       cgroups: "off",
       cores: 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(pluginCommandKind({ contextOf: (j, o) => host.contextOf(j, o), timeoutOf: registry.timeoutOf }) as never);

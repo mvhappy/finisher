@@ -6200,6 +6200,22 @@
       },
       "type": "object"
     },
+    "FileInputTooLarge": {
+      "additionalProperties": false,
+      "description": "`FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).",
+      "properties": {
+        "max": {
+          "description": "The limit, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "type": "object"
+    },
     "FileNotFound": {
       "additionalProperties": false,
       "description": "`FILE_NOT_FOUND`: a library file that is gone (`reason`: `gone`, a binding's why, `unmapped` with the worker's `fix`), with its `library`; the catalog's `fp` or `dir` (`null` when the request named none).",
@@ -6250,6 +6266,25 @@
       },
       "type": "object"
     },
+    "FileOutputInvalid": {
+      "additionalProperties": false,
+      "description": "`FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses\nafter the plugin exited; nothing of the export is placed.",
+      "properties": {
+        "file": {
+          "description": "The output's name as the plugin declared it (a plain name, never a server path), or\n`#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar\n(reason `name`): such a name is never echoed.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`\ntype has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a\nregular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16\nfiles), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "reason"
+      ],
+      "type": "object"
+    },
     "FileTooLarge": {
       "additionalProperties": false,
       "description": "`FILE_TOO_LARGE`: the file at `path` passes its `limit` (bytes); `size`, its size when known.\n`fin-probe`'s read is linked by the workers, so the job relays' `job`, `asset` and `fix` too.",
@@ -6292,6 +6327,23 @@
       "required": [
         "path",
         "limit"
+      ],
+      "type": "object"
+    },
+    "FileTypeRefused": {
+      "additionalProperties": false,
+      "description": "`FILE_TYPE_REFUSED` (8L Decision 4): an import's or a publish's input whose extension maps to\nnone of the command's `accepts` (the host's media-type table, `fin-plugin-api::media_types`).",
+      "properties": {
+        "accepts": {
+          "description": "The command's `accepts`, as declared.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "accepts"
       ],
       "type": "object"
     },
@@ -7402,8 +7454,14 @@
     },
     "HookBlocked": {
       "additionalProperties": false,
-      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one\nproject's crash loop.",
+      "description": "`HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`\n(`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed\nnames its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or\nthe plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one\nproject's crash loop; `disabledBy` when a host-made disable holds the guard (`advisory`: a\nsigned advisory revoked it, 8I Task 9).",
       "properties": {
+        "disabledBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "event": {
           "type": "string"
         },
@@ -15224,6 +15282,16 @@
             "null"
           ]
         },
+        "kinds": {
+          "description": "`previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "license": {
           "type": [
             "string",
@@ -15238,6 +15306,13 @@
             "null"
           ]
         },
+        "mediaType": {
+          "description": "A file command's media type that is not in the host's table (`mediaType`) or is listed\ntwice (`duplicateMediaType`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -15245,21 +15320,21 @@
           ]
         },
         "name": {
-          "description": "A template, alias or command name.",
+          "description": "A template, alias, command or file command name.",
           "type": [
             "string",
             "null"
           ]
         },
         "needs": {
-          "description": "`hostApiTooLow`: the host API the features need and the lowest one the range admits.",
+          "description": "`hostApiTooLow`: the host API the features need (the lowest one the range admits is\n`admits`); a file command's `permissionMissing`: the permission its direction needs\n(`project:write`, `project:read` or `net`).",
           "type": [
             "string",
             "null"
           ]
         },
         "owner": {
-          "description": "The pointer of the name an alias collides with.",
+          "description": "The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)\ncollides with.",
           "type": [
             "string",
             "null"
@@ -24030,6 +24105,14 @@
     },
     {
       "class": "validation",
+      "code": "FILE_INPUT_TOO_LARGE",
+      "details": {
+        "$ref": "#/$defs/FileInputTooLarge"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
       "code": "FILE_NOT_FOUND",
       "details": {
         "$ref": "#/$defs/FileNotFound"
@@ -24046,12 +24129,28 @@
       "feature": "library"
     },
     {
+      "class": "conflict",
+      "code": "FILE_OUTPUT_INVALID",
+      "details": {
+        "$ref": "#/$defs/FileOutputInvalid"
+      },
+      "feature": "plugins"
+    },
+    {
       "class": "validation",
       "code": "FILE_TOO_LARGE",
       "details": {
         "$ref": "#/$defs/FileTooLarge"
       },
       "feature": "agent"
+    },
+    {
+      "class": "validation",
+      "code": "FILE_TYPE_REFUSED",
+      "details": {
+        "$ref": "#/$defs/FileTypeRefused"
+      },
+      "feature": "plugins"
     },
     {
       "class": "unavailable",

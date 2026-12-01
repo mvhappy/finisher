@@ -20,7 +20,9 @@ fn one_row_per_host_feature_in_order() {
 #[test]
 fn every_consumed_kind_has_a_summary() {
     let kinds: Vec<_> = rows().into_iter().filter(|r| r.area == "kind").collect();
-    assert_eq!(kinds.len(), 6, "the six consumed kinds");
+    let served = kinds.iter().filter(|r| r.reserved.is_none()).count();
+    assert_eq!(served, 6, "the six consumed kinds");
+    // A kind typed before it is served (`PENDING_FEATURES`) carries its text all the same.
     for r in kinds {
         assert!(
             !r.summary.trim().is_empty(),
@@ -60,7 +62,7 @@ fn every_served_method_has_a_summary() {
 #[test]
 fn every_field_has_a_summary() {
     let fields: Vec<_> = rows().into_iter().filter(|r| r.area == "field").collect();
-    assert_eq!(fields.len(), 6);
+    assert_eq!(fields.len(), 7);
     for r in fields {
         assert!(
             !r.summary.trim().is_empty(),

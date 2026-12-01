@@ -174,7 +174,9 @@ describe("the HTTP front", () => {
     const tmp = mkdtempSync(join(tmpdir(), "finisherd-front-"));
     try {
       const store = openControlStore(tmp, { serverId: "sid-1", checkpoint: false });
-      const audit = new Audit(store);
+      // Aggregation is per wall-clock minute (5B spec); a fixed clock keeps every append in one
+      // minute, so a rollover mid-test cannot split a row or reset the address cap (#1013).
+      const audit = new Audit(store, () => 1_800_000_000_000);
       const f = await serveFront(routes, loop, (r) =>
         audit.append({ kind: "auth.fail", principal: { kind: "anonymous", id: "" }, credentialKind: r.credentialKind, outcome: "failed", code: r.code, details: { reason: r.reason, address: r.remote } }),
       );

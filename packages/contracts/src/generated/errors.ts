@@ -310,11 +310,14 @@ export interface ErrorDetails {
   FILE_CLOUD_ONLY: {
     [k: string]: unknown;
   };
+  FILE_INPUT_TOO_LARGE: FileInputTooLarge;
   FILE_NOT_FOUND: FileNotFound;
   FILE_NOT_LISTED: {
     [k: string]: unknown;
   };
+  FILE_OUTPUT_INVALID: FileOutputInvalid;
   FILE_TOO_LARGE: FileTooLarge;
+  FILE_TYPE_REFUSED: FileTypeRefused;
   FONTS_DAMAGED: FontsDamaged;
   FONT_CATALOG_INVALID: FontCatalogInvalid;
   FONT_FETCH_FAILED: FontFetchFailed;
@@ -2990,6 +2993,18 @@ export interface FileChanged {
   reason?: string | null;
 }
 /**
+ * `FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileInputTooLarge".
+ */
+export interface FileInputTooLarge {
+  /**
+   * The limit, in bytes.
+   */
+  max: number;
+}
+/**
  * `FILE_NOT_FOUND`: a library file that is gone (`reason`: `gone`, a binding's why, `unmapped` with the worker's `fix`), with its `library`; the catalog's `fp` or `dir` (`null` when the request named none).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -3008,6 +3023,28 @@ export interface FileNotFound {
   reason?: string | null;
 }
 /**
+ * `FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses
+ * after the plugin exited; nothing of the export is placed.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileOutputInvalid".
+ */
+export interface FileOutputInvalid {
+  /**
+   * The output's name as the plugin declared it (a plain name, never a server path), or
+   * `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
+   * (reason `name`): such a name is never echoed.
+   */
+  file: string;
+  /**
+   * Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`
+   * type has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a
+   * regular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16
+   * files), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).
+   */
+  reason: string;
+}
+/**
  * `FILE_TOO_LARGE`: the file at `path` passes its `limit` (bytes); `size`, its size when known.
  * `fin-probe`'s read is linked by the workers, so the job relays' `job`, `asset` and `fix` too.
  *
@@ -3021,6 +3058,19 @@ export interface FileTooLarge {
   limit: number;
   path: string;
   size?: number | null;
+}
+/**
+ * `FILE_TYPE_REFUSED` (8L Decision 4): an import's or a publish's input whose extension maps to
+ * none of the command's `accepts` (the host's media-type table, `fin-plugin-api::media_types`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileTypeRefused".
+ */
+export interface FileTypeRefused {
+  /**
+   * The command's `accepts`, as declared.
+   */
+  accepts: string[];
 }
 /**
  * `FONTS_DAMAGED`: the error that made the cache or catalog unusable, whole.
@@ -3411,12 +3461,14 @@ export interface RewoundSetAside {
  * (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
  * names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
  * the plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one
- * project's crash loop.
+ * project's crash loop; `disabledBy` when a host-made disable holds the guard (`advisory`: a
+ * signed advisory revoked it, 8I Task 9).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HookBlocked".
  */
 export interface HookBlocked {
+  disabledBy?: string | null;
   event: string;
   failure?: string | null;
   handler?: string | null;
@@ -6082,19 +6134,31 @@ export interface PluginManifestInvalid {
    * An analyzer's artifact kind.
    */
   kind?: string | null;
+  /**
+   * `previewUndeclared`, `previewUnused`, `duplicatePreview`: the contribution kinds (plan 8K).
+   */
+  kinds?: string[] | null;
   license?: string | null;
   max?: number | null;
+  /**
+   * A file command's media type that is not in the host's table (`mediaType`) or is listed
+   * twice (`duplicateMediaType`).
+   */
+  mediaType?: string | null;
   model?: string | null;
   /**
-   * A template, alias or command name.
+   * A template, alias, command or file command name.
    */
   name?: string | null;
   /**
-   * `hostApiTooLow`: the host API the features need and the lowest one the range admits.
+   * `hostApiTooLow`: the host API the features need (the lowest one the range admits is
+   * `admits`); a file command's `permissionMissing`: the permission its direction needs
+   * (`project:write`, `project:read` or `net`).
    */
   needs?: string | null;
   /**
-   * The pointer of the name an alias collides with.
+   * The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)
+   * collides with.
    */
   owner?: string | null;
   /**
@@ -10080,6 +10144,10 @@ export const FileChangedSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileChangedMatches: Same<typeof FileChangedSchema.Type, FileChanged> = true;
+export const FileInputTooLargeSchema = Schema.Struct({
+  max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+});
+export const fileInputTooLargeMatches: Same<typeof FileInputTooLargeSchema.Type, FileInputTooLarge> = true;
 export const FileNotFoundSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -10090,6 +10158,11 @@ export const FileNotFoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileNotFoundMatches: Same<typeof FileNotFoundSchema.Type, FileNotFound> = true;
+export const FileOutputInvalidSchema = Schema.Struct({
+  file: Schema.String,
+  reason: Schema.String,
+});
+export const fileOutputInvalidMatches: Same<typeof FileOutputInvalidSchema.Type, FileOutputInvalid> = true;
 export const FileTooLargeSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -10099,6 +10172,10 @@ export const FileTooLargeSchema = Schema.Struct({
   size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const fileTooLargeMatches: Same<typeof FileTooLargeSchema.Type, FileTooLarge> = true;
+export const FileTypeRefusedSchema = Schema.Struct({
+  accepts: Schema.mutable(Schema.Array(Schema.String)),
+});
+export const fileTypeRefusedMatches: Same<typeof FileTypeRefusedSchema.Type, FileTypeRefused> = true;
 export const FontCatalogInvalidSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   family: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -10310,6 +10387,7 @@ export const HistoryRewoundSchema = Schema.Struct({
 });
 export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
 export const HookBlockedSchema = Schema.Struct({
+  disabledBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   event: Schema.String,
   failure: Schema.optionalKey(Schema.NullOr(Schema.String)),
   handler: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11778,8 +11856,10 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  kinds: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   license: Schema.optionalKey(Schema.NullOr(Schema.String)),
   max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  mediaType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   needs: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -13397,8 +13477,11 @@ export const ERROR_DETAILS_SCHEMA = {
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
   FILE_CHANGED: FileChangedSchema,
+  FILE_INPUT_TOO_LARGE: FileInputTooLargeSchema,
   FILE_NOT_FOUND: FileNotFoundSchema,
+  FILE_OUTPUT_INVALID: FileOutputInvalidSchema,
   FILE_TOO_LARGE: FileTooLargeSchema,
+  FILE_TYPE_REFUSED: FileTypeRefusedSchema,
   FONTS_DAMAGED: FontsDamagedSchema,
   FONT_CATALOG_INVALID: FontCatalogInvalidSchema,
   FONT_FETCH_FAILED: FontFetchFailedSchema,

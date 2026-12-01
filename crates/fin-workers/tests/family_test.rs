@@ -392,6 +392,150 @@ fn signal_of(s: ExitStatus) -> Option<i32> {
     std::os::unix::process::ExitStatusExt::signal(&s)
 }
 
+/// A worker started with `args` (stdin piped and held, stderr read): `ready` sees each stderr
+/// line until it returns true, then `act` runs; the worker must then exit within [`WAIT`]. Its
+/// whole stderr and exit status; on a deadline it is killed and reaped before the panic.
+#[cfg(target_os = "macos")]
+fn traced_exit(
+    args: &[&str],
+    ready: impl Fn(&str) -> bool,
+    act: impl FnOnce(u32),
+) -> (String, ExitStatus) {
+    struct Reap(Child);
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            if self.0.try_wait().ok().flatten().is_none() {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+    let mut cmd = Command::new(BIN);
+    cmd.args(args)
+        .env_clear()
+        .env("FIN_TEST_MARKER", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = Reap(cmd.spawn().unwrap());
+    let stderr = child.0.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let mut err = String::new();
+    let ready_by = Instant::now() + WAIT;
+    loop {
+        let left = ready_by.saturating_duration_since(Instant::now());
+        let line = rx
+            .recv_timeout(left)
+            .unwrap_or_else(|e| panic!("the ready line within 10 s ({e:?}): {err}"));
+        err.push_str(&line);
+        err.push('\n');
+        assert!(
+            Instant::now() <= ready_by,
+            "the ready line within 10 s: {err}"
+        );
+        if ready(&line) {
+            break;
+        }
+    }
+    act(child.0.id());
+    let deadline = Instant::now() + WAIT;
+    while let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        err.push_str(&line);
+        err.push('\n');
+    }
+    loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            return (err, status);
+        }
+        assert!(Instant::now() < deadline, "the worker did not exit: {err}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// #287: a synchronous fault in a test worker on macOS writes the fault address and frames
+/// starting at the faulting instruction to stderr, then still kills the worker by `SIGSEGV`
+/// (`src/test_family/segv_trace.rs`).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_fault_writes_its_frames_and_still_kills() {
+    let (err, status) = traced_exit(&["--test-fault"], |l| l.starts_with("fault fn "), |_| {});
+    assert_eq!(signal_of(status), Some(libc::SIGSEGV), "{err}");
+    let hex = |line: &str, prefix: &str| {
+        let v = line.strip_prefix(prefix)?.split(' ').next()?;
+        usize::from_str_radix(v.strip_prefix("0x")?, 16).ok()
+    };
+    let find = |prefix: &str| {
+        err.lines()
+            .find_map(|l| hex(l, prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} line: {err}"))
+    };
+    let (fault_fn, pc) = (find("fault fn "), find("pc "));
+    assert!(err.contains("fin-workers: fatal signal 11\n"), "{err}");
+    assert_eq!(find("fault address "), 0x287, "{err}");
+    assert!(
+        (fault_fn..fault_fn + 64).contains(&pc),
+        "pc {pc:#x} is in fault_here ({fault_fn:#x}): {err}"
+    );
+    let frame = |n: usize| {
+        err.lines()
+            .find(|l| l.starts_with(&format!("  #{n} 0x")))
+            .unwrap_or_else(|| panic!("no frame {n}: {err}"))
+    };
+    assert!(frame(0).starts_with(&format!("  #0 {pc:#x} ")), "{err}");
+    // The faulting frame and two read from the frame-pointer chain, all in this binary.
+    for n in 0..3 {
+        assert!(frame(n).contains("fin-workers +0x"), "frame {n}: {err}");
+    }
+    assert!(err.contains("fin-workers: end of backtrace\n"), "{err}");
+}
+
+/// #287: a fault inside a system library (`strlen` reading `0x287`) names that library as frame
+/// 0 and the caller in this binary after it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_fault_in_a_system_library_names_it() {
+    let (err, status) = traced_exit(&["--test-fault", "libc"], |l| l == "fault in libc", |_| {});
+    assert_eq!(signal_of(status), Some(libc::SIGSEGV), "{err}");
+    // `strlen` reads whole aligned words: the fault is at or below `0x287`, in the null page.
+    assert!(err.contains("fault address 0x28"), "{err}");
+    let frames: Vec<&str> = err.lines().filter(|l| l.starts_with("  #")).collect();
+    assert!(
+        frames.first().is_some_and(|f| f.contains("libsystem_")),
+        "{err}"
+    );
+    assert!(
+        frames[1..].iter().any(|f| f.contains("fin-workers +0x")),
+        "{err}"
+    );
+}
+
+/// #287: a `SIGSEGV` another process sends faults nothing on return; the handler raises it
+/// again, so the worker still dies by it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sent_fatal_signal_writes_frames_and_still_kills() {
+    let (err, status) = traced_exit(
+        &["--test-fault", "wait"],
+        |l| l == "waiting",
+        |pid| {
+            // SAFETY: signals the child this test spawned and has not reaped.
+            assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGSEGV) }, 0);
+        },
+    );
+    assert_eq!(signal_of(status), Some(libc::SIGSEGV), "{err}");
+    assert!(err.contains("fin-workers: fatal signal 11\n"), "{err}");
+    assert!(err.contains("  #0 0x"), "{err}");
+    assert!(err.contains("fin-workers: end of backtrace\n"), "{err}");
+}
+
 #[test]
 fn crash_kinds_die_as_asked() {
     let (begun, s) = crash_exit("exit", json!({}));
@@ -559,6 +703,50 @@ fn files_checkpoint_oom_call_diag_and_exit() {
     assert!(matches!(p.recv(), WorkerMsg::Checkpoint { .. }));
     assert!(matches!(p.recv(), WorkerMsg::Progress(_)));
     assert_eq!(p.result(), json!({ "steps": 3, "resumedFrom": 2 }));
+
+    // `holdAt` (#1004): the run from the start holds before that step until it is paused, and
+    // checkpoints there; the run resumed at it goes on to the end.
+    let mut p = run(
+        "test.checkpoint",
+        json!({ "steps": 4, "stepMs": 1, "holdAt": 2 }),
+    );
+    for step in 1..=2 {
+        assert_eq!(
+            p.recv(),
+            WorkerMsg::Checkpoint {
+                job: "j1".into(),
+                data: json!({ "step": step })
+            }
+        );
+        assert!(matches!(p.recv(), WorkerMsg::Progress(_)));
+    }
+    p.send(&HostMsg::Cancel {
+        job: "j1".into(),
+        reason: CancelReason::Pause,
+    });
+    assert_eq!(
+        p.recv(),
+        WorkerMsg::Checkpoint {
+            job: "j1".into(),
+            data: json!({ "step": 2 })
+        }
+    );
+    let WorkerMsg::Error { error, .. } = p.recv() else {
+        panic!()
+    };
+    assert_eq!(error.code, "JOB_CANCELLED");
+    let mut s = start(
+        "j1",
+        "test.checkpoint",
+        json!({ "steps": 4, "stepMs": 1, "holdAt": 2 }),
+    );
+    s.job.checkpoint = Some(json!({ "step": 2 }));
+    let mut p = run_start(s);
+    for _ in 3..=4 {
+        assert!(matches!(p.recv(), WorkerMsg::Checkpoint { .. }));
+        assert!(matches!(p.recv(), WorkerMsg::Progress(_)));
+    }
+    assert_eq!(p.result(), json!({ "steps": 4, "resumedFrom": 2 }));
 
     assert_eq!(
         run("test.oom", json!({ "mib": 8 })).result(),

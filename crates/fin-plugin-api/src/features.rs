@@ -159,6 +159,10 @@ pub const COMMAND_ALIASES: Feature = Feature::Field("commands[].aliases");
 /// rather than drop the field (owner, 2026-11-28). Added after the freeze: no legacy row.
 pub const MODEL_LANGUAGES: Feature = Feature::Field("models[].languages");
 
+/// A manifest's `preview`, the preview kinds it contributes (fc §3.14, plan 8K Task 1): an
+/// older host refuses the key rather than ignore it. Added after the freeze: no legacy row.
+pub const PREVIEW: Feature = Feature::Field("preview");
+
 /// The host reads a `tx` command result's `minSchemaVersion` (#720, owner ruling option 1): the
 /// reader floor beside the plugin's `schemaVersion`, which lets a host one additive model step
 /// behind the plugin read its ops strictly and commit them at the host's version. A host built
@@ -177,6 +181,7 @@ pub const DERIVED_FIELDS: &[Feature] = &[
     ANALYZER_ARTIFACT_SCHEMA,
     COMMAND_ALIASES,
     MODEL_LANGUAGES,
+    PREVIEW,
 ];
 
 /// The handbook's text for the rows whose subject has no schema to read it from (`field:`,
@@ -208,6 +213,10 @@ pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
     (
         MODEL_LANGUAGES,
         "A model's `languages`: the host runs an analysis on the models that serve its language and fetches only the models a person chose. An older host refuses the pack rather than drop the field.",
+    ),
+    (
+        PREVIEW,
+        "A manifest's `preview`: the preview contribution kinds it contributes (every `ui.*` kind), each once. The host may change a preview kind in a minor, and the install plan says so (`previewApi`).",
     ),
     (
         TX_FLOOR,
@@ -292,7 +301,7 @@ pub fn feature_summary(f: Feature) -> Option<&'static str> {
 }
 
 /// Every feature this host has (first-class §3's Feature column for its built rows): the six
-/// kinds it consumes, the six fields, the nine methods it serves, the model step of host API
+/// kinds it consumes, the seven fields, the nine methods it serves, the model step of host API
 /// 1.5 (`asset.update`, model schema 8, 7G Task 9) and model schema 9's and 10's members. It is the one availability set: what a
 /// manifest's `requires` is validated against ([`host_features`]) and what the host announces
 /// (`PluginContext.features`, through `fin-node`'s `pluginHostFeatures`). A batch adds its row
@@ -310,6 +319,8 @@ pub const HOST_FEATURES: &[Feature] = &[
     ANALYZER_ARTIFACT_SCHEMA,
     COMMAND_ALIASES,
     MODEL_LANGUAGES,
+    // 8K Task 1: a manifest's `preview` list.
+    PREVIEW,
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),
@@ -355,9 +366,15 @@ pub const HOST_FEATURES: &[Feature] = &[
 /// `(feature, batch)`: features `fin-plugin-api` already types that the host does not serve
 /// yet, with the batch that serves them. They are in neither [`host_features`] nor the
 /// announcement, so a manifest requiring one is `PLUGIN_HOST_API {missing}` and a call answers
-/// `featureMissing`; the batch moves its rows into [`HOST_FEATURES`] in one commit.
-/// None since 8C Task 16 served the analysis calls.
-pub const PENDING_FEATURES: &[(Feature, &str)] = &[];
+/// `featureMissing`; the batch moves its rows into [`HOST_FEATURES`] in one commit. A pending
+/// kind is typed and validated where a host consumes it, and refused here as
+/// `PLUGIN_CONTRIBUTION_UNSUPPORTED`; its row is the id that covers its manifest fields
+/// (`tests/manifest_freeze.rs`). No method has been pending since 8C Task 16 served the analysis
+/// calls.
+pub const PENDING_FEATURES: &[(Feature, &str)] = &[
+    // File commands (8L Task 1 types them; Task 7 serves `plugin.file.run` and consumes them).
+    (Feature::Kind(ContributionKind::FileCommands), "8L Task 7"),
+];
 
 /// Whether `m` is a typed method the host does not serve yet ([`PENDING_FEATURES`]).
 pub fn pending_method(m: HostMethod) -> bool {

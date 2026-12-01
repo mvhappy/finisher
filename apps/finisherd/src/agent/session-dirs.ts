@@ -179,6 +179,16 @@ export function hostProjectDir(root: string, serverData: string): string {
 }
 
 /**
+ * The host project folder a host sandbox's `workspace` (`<project>/workspace/<host id>`) sits in,
+ * or undefined for any other workspace (a session's). Unix paths: the proofs' socket folders.
+ */
+export function hostProjectOf(workspace: string): string | undefined {
+  const workspaces = posix.dirname(workspace);
+  const project = posix.dirname(workspaces);
+  return posix.basename(workspaces) === "workspace" && posix.basename(project).startsWith("fin-host-") ? project : undefined;
+}
+
+/**
  * Makes (once) or checks the host project folder of `hostProjectDir(root, serverData)` and
  * answers it: a real directory (never a link, a junction or a file planted at its name, which is
  * refused, not followed or removed), owned by this user and private (0700, made so again), whose
