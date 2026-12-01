@@ -2,19 +2,24 @@
 //! listed. Besides [`super::bindings`]' space and slot reasons, all `PLUGIN_MANIFEST_INVALID` at
 //! the offending pointer:
 //! - handles: `handleTarget` (not `item:<kind>`, `effect:<kind>` or `slot:<qualified>`),
-//!   `shapeTarget` (a shape not drawn where the handle is), `handleParts {shape}` (`binds` is not
-//!   exactly one of the shape's part sets), `paramUnknown`, `bindType {param}` (a kernel param
-//!   of another type than the part takes: a position for a preview point's `at`, a time for a
-//!   timeline's, numbers for `x y w h` and `angle`, times for `start end`; no kernel param is a
-//!   path);
-//! - tools: `gestureTarget` (a gesture not drawn where the tool is), `toolPick` (a pick without
-//!   what it picks, a `pick` on another gesture, or a track picked on the preview),
-//!   `toolOptions` (an option listed twice), `toolDraft` (a draft that is not exactly a mark
-//!   shape or handles), `reserved {name: draft.call}` (fc §5.17), `surfaceUnknown {surface}` (a
+//!   `shapeTarget` (a shape not drawn where the handle is), `spaceTarget` (also a range or a
+//!   timeline point, which are over time, in `track` space), `handleParts {shape}` (`binds` is
+//!   not exactly one of the shape's part sets; on the timeline a point is `at` only),
+//!   `paramUnknown`, `foreignParam {param}` (another plugin's effect: a handle writes only the
+//!   plugin's own, as with slots), `slotTarget {slot}` (a slot handle binding another slot's
+//!   paths), `bindType {param}` (a kernel param of another type than the part takes: a position
+//!   for a preview point's `at`, a time for a timeline's, numbers for `x y w h` and `angle`, times
+//!   for `start end`; no kernel param is a path);
+//! - tools: `gestureTarget` (a gesture not drawn where the tool is), `spaceTarget` (also a range
+//!   in `track` space), `toolPick` (a pick without what it picks, a `pick` on another gesture, or
+//!   a track picked on the preview), `toolOptions` (an option listed twice), `toolDraft` (a draft
+//!   that is not exactly a mark shape or handles), `shapeTarget` (a draft shape or handle drawn on
+//!   the other side), `reserved {name: draft.call}` (fc §5.17), `surfaceUnknown {surface}` (a
 //!   draft handle the plugin lacks), `commandUnknown {command}` (not one of the plugin's own),
 //!   `toolGeometry {command, geometry}` (the command has no argument named after the gesture's
-//!   geometry, the argument holds anything but numbers (an id for `pick`), or `commit.args`
-//!   binds it), `argUnknown`, and a bound argument's own reasons ([`super::tree::bind`]).
+//!   geometry, the argument holds anything but numbers (in closed objects; an id for `pick`), or
+//!   `commit.args` binds it), `argUnknown`, and a bound argument's own reasons
+//!   ([`super::tree::bind`]).
 
 use std::collections::BTreeSet;
 
@@ -26,8 +31,8 @@ use super::bindings::{Target, kernel_spec, on_name, slot, space, target};
 use super::tree::{Scope, bind, esc, when};
 use crate::manifest::Manifest;
 use crate::manifest::ui::context::dotted;
-use crate::manifest::ui::handles::Handle;
-use crate::manifest::ui::spaces::{Gesture, On};
+use crate::manifest::ui::handles::{Handle, HandleShape};
+use crate::manifest::ui::spaces::{Gesture, On, Space};
 use crate::manifest::ui::tools::{PickTarget, Tool};
 
 const UI: &str = "/contributes/ui";
@@ -38,7 +43,7 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
     for (i, h) in handles.iter().enumerate() {
         handle(m, h, &format!("{UI}/handles/{i}"), out);
     }
-    let ids: Vec<&str> = handles.iter().map(|h| h.id.as_str()).collect();
+    let ids: Vec<(&str, On)> = handles.iter().map(|h| (h.id.as_str(), h.on)).collect();
     for (i, t) in ui.tools.iter().flatten().enumerate() {
         tool(m, t, &ids, &format!("{UI}/tools/{i}"), out);
     }
@@ -46,7 +51,10 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
 
 fn handle(m: &Manifest, h: &Handle, at: &str, out: &mut Vec<Invalid>) {
     when(h.when.as_ref(), &format!("{at}/when"), out);
-    space(&h.space, h.on, &format!("{at}/space"), out);
+    let over_time = h.shape == HandleShape::Range || h.on == On::Timeline;
+    if space(&h.space, h.on, &format!("{at}/space"), out) == Some(Space::Track) && over_time {
+        out.push(time_space(&format!("{at}/space"), "the handle"));
+    }
     if !h.shape.drawn_on(h.on) {
         out.push(Invalid::manifest(
             &format!("{at}/shape"),
@@ -79,7 +87,9 @@ fn handle(m: &Manifest, h: &Handle, at: &str, out: &mut Vec<Invalid>) {
         Some(t) => t,
     };
     let parts: Vec<&str> = h.binds.keys().map(String::as_str).collect();
-    if !h.shape.parts().contains(&parts.as_slice()) {
+    // On the timeline a point is a time (`at`), never an `x y` pair.
+    let timeline_xy = h.shape == HandleShape::Point && h.on == On::Timeline && parts != ["at"];
+    if !h.shape.parts().contains(&parts.as_slice()) || timeline_xy {
         let sets: Vec<String> = h.shape.parts().iter().map(|s| s.join(" ")).collect();
         return out.push(
             Invalid::manifest(
@@ -97,7 +107,19 @@ fn handle(m: &Manifest, h: &Handle, at: &str, out: &mut Vec<Invalid>) {
     for (part, b) in &h.binds {
         let ptr = format!("{at}/binds/{}", esc(part));
         if b.starts_with('@') {
-            slot(m, b, false, &ptr, out);
+            if slot(m, b, false, &ptr, out)
+                && let Target::Slot(own) = &t
+                && !(b.as_str() == *own || b.starts_with(&format!("{own}/")))
+            {
+                out.push(
+                    Invalid::manifest(
+                        &ptr,
+                        "slotTarget",
+                        format!("a handle for {own} binds paths of that slot"),
+                    )
+                    .with("slot", b.as_str()),
+                );
+            }
             continue;
         }
         let unknown = |why: String| Invalid::manifest(&ptr, "paramUnknown", why);
@@ -117,13 +139,33 @@ fn handle(m: &Manifest, h: &Handle, at: &str, out: &mut Vec<Invalid>) {
             Target::PackEffect { .. } if !dotted(b) => {
                 out.push(unknown(format!("{b:?} is not a param name")))
             }
-            Target::PackEffect { .. } => {}
+            Target::PackEffect { own: false } => out.push(
+                Invalid::manifest(
+                    &ptr,
+                    "foreignParam",
+                    format!(
+                        "{} is another plugin's effect: a plugin's handle writes only its own",
+                        h.target
+                    ),
+                )
+                .with("param", b.as_str()),
+            ),
+            Target::PackEffect { own: true } => {}
             Target::Slot(_) => out.push(unknown(format!(
                 "{b:?}: a slot handle binds slot paths (@<publisher>/<name>:<slot><pointer>)"
             ))),
             Target::Asset => unreachable!("refused above"),
         }
     }
+}
+
+/// `spaceTarget` for a time geometry (a range, a timeline point) in track units.
+fn time_space(at: &str, what: &str) -> Invalid {
+    Invalid::manifest(
+        at,
+        "spaceTarget",
+        format!("{what} is over time: its space is time or itemTime, not track"),
+    )
 }
 
 /// Whether a kernel param of type `ty` fits a part.
@@ -147,19 +189,26 @@ fn geometry_ok(geometry: &str, node: &Value) -> bool {
 fn numbers_only(node: &Value) -> bool {
     match node.get("type").and_then(Value::as_str) {
         Some("number" | "integer") => true,
-        Some("object") => node
-            .get("properties")
-            .and_then(Value::as_object)
-            .is_none_or(|p| p.values().all(numbers_only)),
+        // Closed (`additionalProperties: false`) and with every property numbers only.
+        Some("object") => {
+            node.get("additionalProperties") == Some(&Value::Bool(false))
+                && node
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .is_some_and(|p| !p.is_empty() && p.values().all(numbers_only))
+        }
         Some("array") => node.get("items").is_some_and(numbers_only),
         _ => false,
     }
 }
 
-fn tool(m: &Manifest, t: &Tool, handles: &[&str], at: &str, out: &mut Vec<Invalid>) {
+fn tool(m: &Manifest, t: &Tool, handles: &[(&str, On)], at: &str, out: &mut Vec<Invalid>) {
     when(t.when.as_ref(), &format!("{at}/when"), out);
-    space(&t.space, t.on, &format!("{at}/space"), out);
+    let sp = space(&t.space, t.on, &format!("{at}/space"), out);
     let geometry = t.gesture.geometry(t.on);
+    if geometry == Some("range") && sp == Some(Space::Track) {
+        out.push(time_space(&format!("{at}/space"), "a range"));
+    }
     if geometry.is_none() {
         out.push(Invalid::manifest(
             &format!("{at}/gesture"),
@@ -210,15 +259,25 @@ fn tool(m: &Manifest, t: &Tool, handles: &[&str], at: &str, out: &mut Vec<Invali
             (None, Some(_), None) => {}
             (None, None, Some(hs)) => {
                 for (i, h) in hs.iter().enumerate() {
-                    if !handles.contains(&h.as_str()) {
-                        out.push(
+                    let hat = format!("{dat}/handles/{i}");
+                    match handles.iter().find(|(id, _)| id == h) {
+                        None => out.push(
                             Invalid::manifest(
-                                &format!("{dat}/handles/{i}"),
+                                &hat,
                                 "surfaceUnknown",
                                 format!("{h:?} is not one of the plugin's handles"),
                             )
                             .with("surface", h.as_str()),
-                        );
+                        ),
+                        Some((_, on)) if *on != t.on => out.push(
+                            Invalid::manifest(
+                                &hat,
+                                "shapeTarget",
+                                format!("handle {h} is not drawn on the {}", on_name(t.on)),
+                            )
+                            .with("surface", h.as_str()),
+                        ),
+                        Some(_) => {}
                     }
                 }
             }

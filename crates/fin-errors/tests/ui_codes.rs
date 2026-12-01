@@ -42,6 +42,10 @@ fn ui_details_are_typed() {
         "UI_TOOL_GESTURE_UNSUPPORTED",
         json!({"tool": "crop-tool", "gesture": "rect"}),
     );
+    ok(
+        "UI_TOOL_GESTURE_UNSUPPORTED",
+        json!({"tool": "crop-tool", "gesture": "rect", "plugin": "@acme/glue"}),
+    );
     bad("UI_TOOL_GESTURE_UNSUPPORTED", json!({"tool": "crop-tool"}));
     bad(
         "UI_TOOL_GESTURE_UNSUPPORTED",
@@ -65,6 +69,8 @@ fn ui_manifest_refusals_are_declared() {
         json!({"path": "/p", "reason": "handleParts", "shape": "box"}),
         json!({"path": "/p", "reason": "bindType", "param": "opacity"}),
         json!({"path": "/p", "reason": "slotUndeclared", "slot": "@acme/glue:look"}),
+        json!({"path": "/p", "reason": "slotTarget", "slot": "@acme/glue:other/x"}),
+        json!({"path": "/p", "reason": "foreignParam", "param": "rot"}),
         json!({"path": "/p", "reason": "toolGeometry", "command": "crop", "geometry": "rect"}),
     ] {
         ok("PLUGIN_MANIFEST_INVALID", details);

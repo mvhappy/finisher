@@ -283,10 +283,14 @@ fn handle_shape_matches_bind_parts() {
     }
     // A shape drawn where the handle is not: a range on the preview, a box on the timeline.
     refused(
-        &set(
-            with("/handles/5/on", json!("preview")),
-            "/contributes/ui/handles/5/space",
-            json!("canvas"),
+        // (Without tool 1's draft, which names this handle: it would be drawn on its other side.)
+        &support::remove(
+            set(
+                with("/handles/5/on", json!("preview")),
+                "/contributes/ui/handles/5/space",
+                json!("canvas"),
+            ),
+            "/contributes/ui/tools/1/draft",
         ),
         KEYS,
         &format!("{UI}/handles/5/shape"),
@@ -583,5 +587,99 @@ fn handle_and_tool_ids_and_keys() {
         KEYS,
         &format!("{UI}/handles/2/when/path"),
         "liveSource",
+    );
+}
+
+#[test]
+fn review_round_one_rules() {
+    // Another plugin's effect is never a handle's, as another plugin's slot is not.
+    let v = with(
+        "/handles/4",
+        json!({ "id": "glow", "on": "preview", "for": "effect:@other/fx:glow", "shape": "angle",
+                "space": "canvas", "binds": { "angle": "rot" }, "label": "handle.grade" }),
+    );
+    let e = refused(
+        &v,
+        KEYS,
+        &format!("{UI}/handles/4/binds/angle"),
+        "foreignParam",
+    );
+    assert_eq!(e.details["param"], json!("rot"));
+    // A range, or a point on the timeline, is over time: never in track units.
+    refused(
+        &with("/handles/5/space", json!("track")),
+        KEYS,
+        &format!("{UI}/handles/5/space"),
+        "spaceTarget",
+    );
+    refused(
+        &with("/tools/1/space", json!("track")),
+        KEYS,
+        &format!("{UI}/tools/1/space"),
+        "spaceTarget",
+    );
+    // On the timeline a point is a time (`at`), not `x y`.
+    let v = set(
+        set(
+            with("/handles/0/on", json!("timeline")),
+            "/contributes/ui/handles/0/space",
+            json!("time"),
+        ),
+        "/contributes/ui/handles/0/binds",
+        json!({ "x": "opacity", "y": "opacity" }),
+    );
+    refused(&v, KEYS, &format!("{UI}/handles/0/binds"), "handleParts");
+    let v = set(
+        set(
+            with("/handles/0/on", json!("timeline")),
+            "/contributes/ui/handles/0/space",
+            json!("itemTime"),
+        ),
+        "/contributes/ui/handles/0/binds",
+        json!({ "at": "audio.fadeIn" }),
+    );
+    run(&v, KEYS).unwrap();
+    // A draft handle drawn on the other side of the tool.
+    let e = refused(
+        &with("/tools/0/draft", json!({ "handles": ["fade"] })),
+        KEYS,
+        &format!("{UI}/tools/0/draft/handles/0"),
+        "shapeTarget",
+    );
+    assert_eq!(e.details["surface"], json!("fade"));
+    // A geometry argument is a closed object of numbers: open or property-less ones let other
+    // values through.
+    for bad in [
+        json!({ "type": "object" }),
+        json!({ "type": "object", "additionalProperties": false, "properties": {} }),
+        json!({ "type": "object", "properties": { "x": num() }, "additionalProperties": { "type": "string" } }),
+    ] {
+        let mut cmds = commands();
+        cmds[0]["args"]["properties"]["rect"] = bad.clone();
+        let errs = run(&pack(cmds, ui()), KEYS).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.reason() == Some("toolGeometry")),
+            "{bad}: {errs:#?}"
+        );
+    }
+    // A slot handle binds paths of its own slot only.
+    let v = set(
+        set(
+            with("/handles/3/for", json!("slot:@acme/glue:look")),
+            "/contributes/ui/handles/3/binds",
+            json!({ "x": "@acme/glue:other/x", "y": "@acme/glue:look/y" }),
+        ),
+        "/contributes/slots",
+        json!([]),
+    );
+    let errs = run(&v, KEYS).unwrap_err();
+    let hits: Vec<_> = errs
+        .iter()
+        .filter(|e| e.reason() == Some("slotTarget"))
+        .collect();
+    assert_eq!(hits.len(), 1, "{errs:#?}");
+    assert_eq!(
+        hits[0].path(),
+        Some(format!("{UI}/handles/3/binds/x").as_str())
     );
 }

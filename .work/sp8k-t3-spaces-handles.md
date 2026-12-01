@@ -7,14 +7,14 @@ shapes (fin-plugin-api `manifest/ui/{spaces,marks,handles,tools,overlays}.rs`,
 `UI_TOOL_GESTURE_UNSUPPORTED` (`fin-errors` `codes/plugins/ui.rs`), `x-ui` v2 and its mirror.
 
 ## Status
-- Implemented and green; awaiting review.
+- Review round 1 fixed (findings 1–4, optional 1, 3, 4); one optional rejected (commit).
 
 ## Next step
-- Opus review via delegate_task; fix findings; merge home/sp4c-edit-breadth if moved.
+- Lane lands the branch.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- `cargo test -p fin-plugin-api -p fin-errors` 308 pass; clippy both `-D warnings` clean; fmt clean.
+- `cargo test -p fin-plugin-api -p fin-errors` 309 pass; clippy both `-D warnings` clean; fmt clean.
 - `pnpm regen` fixpoint; ui-tables node test 2/2; contracts vitest 23/23, tsc clean; gates --fast 32/32.

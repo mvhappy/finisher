@@ -1,9 +1,9 @@
 // Mirror emitter (8K plan Tasks 2–3; first-class spec §5.3, §5.4, §5.12, §5.13): the closed UI
 // tables of `fin-plugin-api`'s `manifest::ui::tables` (the vocabulary, host-context paths, live
 // sources, the expression form's operators and limits, coordinate spaces, gestures and their
-// options, handle and mark shapes, clip overlay styles and the overlay mark budgets), which fin-store's `export_schema` writes into the
-// schema export as its root `x-ui` (stage 2, `pnpm --filter @finisher/core-types generate`). One
-// output, a function of that export only: `packages/contracts/src/generated/ui-tables.ts`, the
+// options, handle and mark shapes, clip overlay styles and the overlay mark budgets), which
+// fin-store's `export_schema` writes into the schema export as its root `x-ui` (stage 2, `pnpm
+// --filter @finisher/core-types generate`). One output, a function of that export only: `packages/contracts/src/generated/ui-tables.ts`, the
 // tables as data typed by the generated `@finisher/core-types` `UiTables`, read by the TypeScript
 // twins (`ui-expr.ts`) instead of a hand copy.
 // Ordered (table order): no `merge=union`; `pnpm regen --merge` resolves a conflict.
