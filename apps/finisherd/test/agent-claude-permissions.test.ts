@@ -630,7 +630,7 @@ describe("through the runtime", () => {
     expect(approvalNodes(s.id).at(-1)).toMatchObject({ approvalId: card.id, requestId: ofCli(obs.cancelled![0]!), status: "expired", reason: "withdrawn" });
     // A late answer reaches no one.
     expect((await confirmed(r.owner, "agent.approval.answer", { id: card.id, decision: "allow" })).ok).toBe(false);
-  }, 20_000);
+  });
 
   withFake("interrupt_drops_waiting_request (review of 7D Task 13): the card is expired, nothing waits on it, a late answer reaches no one", async () => {
     const r = await claudeServer(asks({ tool: "Bash", input: { command: "git status" } }), { rules: [{ effect: "ask", command: "tool:Bash" }] });
