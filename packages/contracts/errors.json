@@ -7895,8 +7895,26 @@
     },
     "IngestPlaceRefused": {
       "additionalProperties": false,
-      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.",
+      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`. Its\nliteral stands in fin-probe, which the media worker links, so it declares the keys a job's\nrelays add (`job`, `asset`, `fix`; fin-errors' `job_codes` test).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reason": {
           "$ref": "#/$defs/IngestPlaceReason"
         }
