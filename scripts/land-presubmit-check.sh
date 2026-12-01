@@ -27,7 +27,18 @@
 # LAND_CHECK_TIMEOUT. The per-branch presubmit-<branch>-<hash> dirs of before go once idle for 6 hours.
 # Cargo judges freshness by mtime, and land makes the next temp tree before its check gets the lock,
 # so the check before may build after this tree's checkout: with the lock held, the tree's files are
-# touched, newer than anything in the warm dir. For the same reason never the submitter's
+# touched, newer than anything in the warm dir. heavy may run two checks at once (two slots), so a warm
+# dir is also held for the whole check by a flock of its own: presubmit-warm, or with
+# LAND_PRESUBMIT_WARM_DIRS=N (default 1) the first free of presubmit-warm, presubmit-warm-2 .. -N, each
+# up to the cap; all busy: a wait for the first. Otherwise one check could build a crate between
+# another's touch and its build, and the other would take it as fresh: cargo's fingerprints name a
+# path crate's files relative to its package root, and its unit hash has no tree path.
+# No touch in land's kept tree (LAND_PRESUBMIT_TREE=persistent, dotfiles' LAND_PRESUBMIT_PERSISTENT):
+# git checkout gives only the files that changed new times. That is safe only when this tree built the
+# dir last and completely, so the dir's stamp (.land-presubmit-tree) names the tree, is cleared when a
+# check starts and is written when land-check passes: any other tree's build, or a check that stopped
+# part way (red, timed out, killed), forces the touch. Without that land (an older one, or the
+# setting off), LAND_PRESUBMIT_TREE is unset and every check touches as before. For the same reason never the submitter's
 # CARGO_TARGET_DIR: the merged tree's build there would pass for the checkout's own (AGENTS.md: one
 # target dir per worktree). The node_modules land linked from the submitting checkout resolve
 # workspace packages to that checkout's copies: they are replaced by a real install (land-check's
@@ -95,19 +106,47 @@ done < <(git ls-files -- package.json '*/package.json')
 # shellcheck source=scripts/land-target-root.sh
 . scripts/land-target-root.sh
 root=$(land_target_root)
-target_dir=$root/presubmit-warm
+# The warm dir's lock is on fd 6 (heavy's slot lock is on 9, land's kept tree's on 8), and land-check's
+# processes run without it, so a server one leaks cannot hold the dir.
+dirs=${LAND_PRESUBMIT_WARM_DIRS:-1}
+[[ $dirs =~ ^[1-9][0-9]*$ ]] || { echo "land-presubmit-check: LAND_PRESUBMIT_WARM_DIRS=$dirs: use a whole number, at least 1" >&2; exit 2; }
+mkdir -p "$root"
+lock() { # fd [-n]: an exclusive flock on the fd (flock(1), or perl's on the same fd on macOS)
+  if command -v flock >/dev/null 2>&1; then flock ${2:+"$2"} "$1"; return; fi
+  perl -MFcntl=:flock -e 'open(my $f, ">>&=", $ARGV[0]) or exit 2; flock($f, LOCK_EX | ($ARGV[1] ? LOCK_NB : 0)) or exit 1' "$1" "${2:+1}"
+}
+target_dir=""
+for i in $(seq "$dirs"); do
+  d=$root/presubmit-warm; [ "$i" = 1 ] || d=$d-$i
+  exec 6>> "$d.lock"
+  if lock 6 -n; then target_dir=$d; break; fi
+  exec 6>&-
+done
+if [ -z "$target_dir" ]; then
+  target_dir=$root/presubmit-warm
+  echo "land-presubmit-check: every warm dir is in use: waiting for $target_dir"
+  exec 6>> "$target_dir.lock"; lock 6
+fi
 mkdir -p "$target_dir"; touch "$target_dir"
 # The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).
 find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} +
 # Newer than the warm dir's last build (see above), the submodules' files too; not node_modules.
-find . -mindepth 1 \( -name .git -o -name node_modules \) -prune -o -type f -exec touch -c -- {} +
+# Not in land's kept tree when it built this dir last and completely (see above).
+tree=$(pwd -P); stamp=$target_dir/.land-presubmit-tree
+last=$(cat "$stamp" 2>/dev/null || true); rm -f "$stamp"
+if [ "${LAND_PRESUBMIT_TREE:-}" = persistent ] && [ "$last" = "$tree" ]; then
+  echo "land-presubmit-check: land's kept tree built $target_dir last: only the files git changed are new (no touch)"
+else
+  find . -mindepth 1 \( -name .git -o -name node_modules \) -prune -o -type f -exec touch -c -- {} +
+fi
 failures=$(mktemp "${TMPDIR:-/tmp}/land-presubmit-failures.XXXXXX")
 trap 'rm -f "$failures"' EXIT
 echo "land-presubmit-check: land-check.sh on $(git rev-parse --short "$LAND_BASE")..$(git rev-parse --short "$head"), CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-all}, nice $(ps -o nice= -p $$ | tr -d ' '), target dir $target_dir (cap ${max_gb} GB)"
 rc=0
 LAND_HEAD=$head LAND_CARGO_TARGET_DIR=$target_dir LAND_TARGET_MAX_GB=$max_gb LAND_FAILURES_OUT=$failures \
-  bash -e -o pipefail scripts/land-check.sh || rc=$?
+  bash -e -o pipefail scripts/land-check.sh 6>&- || rc=$?
 if [ "$rc" = 0 ]; then
+  [ "${LAND_PRESUBMIT_TREE:-}" != persistent ] || printf '%s\n' "$tree" > "$stamp"
   # The merged commit is local to the submitter's temp tree: name the branch commit and the target too.
   branch_commit=$(git rev-parse -q --verify "$head^2" >/dev/null && git rev-parse "$head^1" || echo "$head")
   record "land-check green at $head (branch $branch_commit on $(git rev-parse "$LAND_BASE"))"

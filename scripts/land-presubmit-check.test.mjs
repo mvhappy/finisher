@@ -2,8 +2,8 @@
 // skip, the host's warm target dir and its heavy lock, with a fake planner, land-check.sh and heavy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 
@@ -21,7 +21,7 @@ const PLAN = `if (process.env.FAKE_PLAN_FAIL) process.exit(2);
 if (!process.argv.includes("--class")) process.exit(9);
 console.log(process.env.FAKE_CLASS);
 `;
-const CHECK = `printf 'base=%s head=%s target=%s linked=%s max=%s held=%s\\n' "$LAND_BASE" "$LAND_HEAD" "$LAND_CARGO_TARGET_DIR" "$(test -L node_modules && echo yes || echo no)" "$LAND_TARGET_MAX_GB" "\${HEAVY_HELD:-}" > "$FAKE_LOG"
+const CHECK = `printf 'base=%s head=%s target=%s linked=%s max=%s held=%s fd6=%s\\n' "$LAND_BASE" "$LAND_HEAD" "$LAND_CARGO_TARGET_DIR" "$(test -L node_modules && echo yes || echo no)" "$LAND_TARGET_MAX_GB" "\${HEAVY_HELD:-}" "$( { true >&6; } 2>/dev/null && echo open || echo closed)" > "$FAKE_LOG"
 if [ -n "\${FAKE_FAIL:-}" ]; then
   printf '{"steps":["rust tests"],"rustCrates":["fin-a"],"vitestFiles":["apps/x/a.test.ts"],"other":false}' > "$LAND_FAILURES_OUT"
   echo "land-check: FAILED"; exit 1
@@ -94,7 +94,7 @@ test("a code range runs land-check under heavy in the host's warm target dir, ca
   const r = run(s, { CARGO_TARGET_DIR: "/lane/target" });
   assert.equal(r.status, 0, r.stderr);
   const dir = DIR(`${s.home}/.cache/fin-targets`);
-  assert.match(readFileSync(s.log, "utf8"), new RegExp(`^base=${s.head} head=${s.head} target=${dir} linked=no max=40 held=fake-\\d+\n$`));
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`^base=${s.head} head=${s.head} target=${dir} linked=no max=40 held=fake-\\d+ fd6=closed\n$`));
   assert.equal(heavyCalls(s), "heavy bash scripts/land-presubmit-check.sh held=\n");
   assert.match(r.stdout, /taking the host's heavy lock/);
   assert.equal(result(s), `Check: land-check green at ${s.head} (branch ${s.head} on ${s.head})\n`);
@@ -161,6 +161,75 @@ test("the tree's files are touched once the lock is held, the linked node_module
   assert.equal(run(s).status, 0);
   assert.ok(statSync(join(s.root, "package.json")).mtimeMs > t0);
   assert.ok(statSync(marker).mtimeMs < t0, "the submitting checkout's node_modules are not touched");
+});
+
+// land's kept tree (LAND_PRESUBMIT_TREE=persistent): no touch when it built the warm dir last and completely.
+const STAMP = (s) => join(DIR(`${s.home}/.cache/fin-targets`), ".land-presubmit-tree");
+const old = (s) => { const past = new Date(Date.now() - 86400e3); utimesSync(join(s.root, "package.json"), past, past); return Date.now() - 5e3; };
+const touched = (s, t0) => statSync(join(s.root, "package.json")).mtimeMs > t0;
+test("the kept tree skips the touch only after its own complete build of the same warm dir", { skip: SKIP }, () => {
+  const s = setup();
+  const kept = { LAND_PRESUBMIT_TREE: "persistent" };
+  let t0 = old(s);
+  assert.equal(run(s, kept).status, 0);
+  assert.ok(touched(s, t0), "no stamp yet: touched");
+  assert.equal(readFileSync(STAMP(s), "utf8"), `${realpathSync(s.root)}\n`, "a green check stamps the dir with its tree");
+  t0 = old(s);
+  const r = run(s, kept);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /land's kept tree built .* last: only the files git changed are new \(no touch\)/);
+  assert.ok(!touched(s, t0), "its own last build: not touched");
+  // A red check (or one killed part way) leaves no stamp: the next one touches.
+  assert.equal(run(s, { ...kept, FAKE_FAIL: "1" }).status, 1);
+  assert.equal(existsSync(STAMP(s)), false, "cleared at the start, not written when red");
+  t0 = old(s);
+  assert.equal(run(s, kept).status, 0);
+  assert.ok(touched(s, t0), "after a red check: touched");
+  // A temp tree's check in between clears it too, and stamps nothing.
+  assert.equal(run(s).status, 0);
+  assert.equal(existsSync(STAMP(s)), false);
+  t0 = old(s);
+  assert.equal(run(s, kept).status, 0);
+  assert.ok(touched(s, t0), "after another tree's build: touched");
+  // Another kept tree's stamp is not this one's.
+  writeFileSync(STAMP(s), "/elsewhere/tree\n");
+  t0 = old(s);
+  assert.equal(run(s, kept).status, 0);
+  assert.ok(touched(s, t0));
+});
+
+test("each check holds its warm dir: a second one at once takes the next, or waits for the first", { skip: SKIP }, () => {
+  const s = setup();
+  const root = fixtureRoot({});
+  const hold = spawn("flock", [join(root, "presubmit-warm.lock"), "sleep", "30"], { stdio: "ignore" });
+  try {
+    for (let i = 0; i < 50 && !existsSync(join(root, "presubmit-warm.lock")); i++) spawnSync("sleep", ["0.1"]);
+    spawnSync("sleep", ["0.3"]);
+    const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, LAND_PRESUBMIT_WARM_DIRS: "2" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm-2 `));
+    assert.match(readFileSync(s.log, "utf8"), / fd6=closed/, "land-check runs without the warm dir's lock");
+  } finally { hold.kill(); }
+  for (let i = 0; i < 50 && spawnSync("flock", ["-n", join(root, "presubmit-warm.lock"), "true"]).status !== 0; i++) spawnSync("sleep", ["0.1"]);
+  const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm `), "one dir (the default): the first, once free");
+  assert.equal(run(s, { LAND_PRESUBMIT_WARM_DIRS: "0" }).status, 2);
+});
+
+test("every warm dir in use: the check waits for the first", { skip: SKIP }, () => {
+  const s = setup();
+  const root = fixtureRoot({});
+  const hold = spawn("flock", [join(root, "presubmit-warm.lock"), "sleep", "2"], { stdio: "ignore" });
+  for (let i = 0; i < 50 && !existsSync(join(root, "presubmit-warm.lock")); i++) spawnSync("sleep", ["0.1"]);
+  spawnSync("sleep", ["0.3"]);
+  const t0 = Date.now();
+  const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root });
+  hold.kill();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /every warm dir is in use: waiting for/);
+  assert.ok(Date.now() - t0 > 1000, "it waited");
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm `));
 });
 
 test("a plan that fails counts as code, as in land-runner", { skip: SKIP }, () => {
