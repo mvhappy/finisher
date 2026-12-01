@@ -18,6 +18,7 @@ use crate::registry::{DecoderBackend, entry};
 use crate::traits::{BackendId, VideoDecoder};
 
 mod encoder;
+pub mod gate;
 pub use encoder::{EncodeBehaviour, FakeEncoderBackend, H264Script, Late, LatePhase};
 
 /// Blocks the calling thread for good (a stalled hardware session).
