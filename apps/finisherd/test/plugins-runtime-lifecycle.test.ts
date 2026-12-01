@@ -19,6 +19,7 @@ import { CRASH_LOOP_WINDOW_MS, makeCrashLoop } from "../src/plugins/host/crash-l
 import { bareKey, keyTmpDir } from "../src/plugins/host/keys.ts";
 import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
+import { deadline } from "./support/hang-guard.ts";
 import { advisory, as, code, CONSOLE, codeOf, NET, plugins, run } from "./support/plugins-fixture.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
 import { currentSandboxStatus } from "../src/sandbox/status.ts";
@@ -120,9 +121,15 @@ const exists = (pid: number): boolean => {
     return false;
   }
 };
-/** Whether `pid` is still there after up to 2 s (its exit is reaped just after the pool lets it go). */
+/**
+ * Whether `pid` is still there once its stop has had time: every caller expects it gone, so this
+ * waits for the exit (it is reaped just after the pool lets it go). Bounded by 2 s on a quiet
+ * machine (FIN_STRICT_TIMING), else by the test's own timeout: under load the stop (exit drain,
+ * then the kill after `killWaitMs`) took longer than 2 s and the test failed (1 Dec queue run).
+ */
 const alive = async (pid: number): Promise<boolean> => {
-  for (let i = 0; i < 100 && exists(pid); i++) await new Promise((x) => setTimeout(x, 20));
+  const end = deadline(2_000);
+  while (exists(pid) && Date.now() < end) await new Promise((x) => setTimeout(x, 20));
   return exists(pid);
 };
 
