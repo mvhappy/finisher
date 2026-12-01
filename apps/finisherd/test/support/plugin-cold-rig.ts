@@ -25,6 +25,7 @@ import { makePluginHost, type PluginHost } from "../../src/plugins/host/processe
 import { rightsFor } from "../../src/plugins/host/rights.ts";
 import { finError } from "../../src/errors.ts";
 import { PluginTables } from "../../src/plugins/tables.ts";
+import { guardMs } from "./hang-guard.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "plugins", "probe");
 export const ID = "@test/probe";
@@ -139,7 +140,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
       testKinds: false,
       cgroups: "off",
       cores: 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(analyzeKind(deps) as unknown as KindSpec);
@@ -184,7 +185,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
         }),
       ),
     async wait(id, ms = 30_000) {
-      const [v] = await Effect.runPromise(engine.wait([id], { timeoutMs: ms }));
+      const [v] = await Effect.runPromise(engine.wait([id], { timeoutMs: guardMs(ms) }));
       return v as JobView;
     },
     observed(job) {
