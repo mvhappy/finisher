@@ -26,7 +26,7 @@ export interface PluginRecord {
   /** The granted permissions' names. */
   readonly perms: readonly string[];
   readonly unasked: boolean;
-  /** The tick's epoch (plugins 0012): renewed on every change of `unasked`; what a remembered egress lift is bound to. Absent: none can be. */
+  /** The tick's epoch (plugins 0013): renewed on every change of `unasked`; what a remembered egress lift is bound to. Absent: none can be. */
   readonly tick?: string;
   /** `grantsDigest` of its grants (`egress-authorization.ts`). */
   readonly grants: string;

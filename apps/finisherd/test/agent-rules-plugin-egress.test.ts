@@ -199,7 +199,7 @@ describe("the rule's names and patterns", () => {
 describe("a remembered allow lifts the ask for one plugin and one project", () => {
   const remembered = (command: string, projectId: string): { rule: Rule; lifts: Lifts } => {
     const rule: Rule = { id: `r-${command}`, effect: "allow", command, layer: "local", source: "approval:x", createdAt: 1 };
-    // As a remember of the egress card writes it: bound to the plugin's version, egress and tick epoch then (agent 0023, plugins 0012).
+    // As a remember of the egress card writes it: bound to the plugin's version, egress and tick epoch then (agent 0023, plugins 0013).
     const plugin = /^plugin:(@[^/]+\/[^/]+)\//.exec(command)?.[1];
     const approved = plugin === undefined ? undefined : records.get(plugin);
     const egress = plugin === undefined ? {} : { egress: { plugin, version: "1.0.0", tokens: typeof approved === "object" ? approved.egress : [], tick: "e1" } };

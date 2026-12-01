@@ -167,6 +167,17 @@ impl Writer {
             }
             PurgeSelector::Before(ts) => {
                 let ts = *ts;
+                // An open stats window or a drop count begun before the cutoff may cover what
+                // came before it, and its entry, written later, would come after the purge
+                // (#995): it goes too (neither can be split at the cutoff). The process's drop
+                // total stays.
+                if self.windows.started_before(ts) {
+                    self.windows.drop_open();
+                }
+                if self.drops_since < ts {
+                    self.sh.take_drops();
+                    self.drops_since = self.now();
+                }
                 self.rewrite_each(|f| (f.end_ts < ts, &[], f.start_ts < ts), |e| e.ts < ts)?
             }
         };

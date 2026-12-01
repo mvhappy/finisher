@@ -719,12 +719,16 @@ describe("the re-check's fixes", () => {
   test(
     "a prioritized file whose feed was evicted keeps its priority (finding 5)",
     async () => {
-      // `a.wav`'s analysis holds the library's one background slot; `b.wav`'s feed is evicted once it is made.
+      // `a.wav`'s analysis holds the library's one background slot until the test releases it;
+      // `b.wav`'s feed is evicted once it is made. `b.wav` is added only once `a.wav`'s job runs:
+      // with both there at the start, their `pcm16m` jobs run side by side and either analysis
+      // could take the slot first, and a hold timed in wall-clock could end before the prioritize
+      // on a loaded host. Either way `b.wav` would get a `background` job first (#989).
       const evicted = new Set<string>();
       const runs = new Map<string, number>();
       const rig = await stageRig({
-        analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(15_000) }],
-        files: ["a.wav", "b.wav"],
+        analyzers: [{ ...STAGE_ANALYZER, defaults: sleeping(T, "held") }],
+        files: ["a.wav"],
         entriesFor: (fp) => (evicted.has(fp) ? [] : [pcmEntry(fp)]),
         pcm16m: (files) => {
           const f = files[0]!;
@@ -737,15 +741,19 @@ describe("the re-check's fixes", () => {
       await rig.stages.start();
       const fa = await rig.fp("a.wav");
       await eventually(() => jobsOf(rig, fa).find((j) => j.state === "running"));
+      writeWav(join(rig.root, "b.wav"), 98);
+      await scanLibrary(rig.live.svc, rig.lib, { full: true });
       const fb = await rig.fp("b.wav");
       await eventually(async () => (await run(rig.live.svc.stageStates(fb))).some((r) => r.stage === "pcm16m" && r.state === "done"));
       evicted.add(fb);
       await run(rig.live.svc.prioritize(fb, STAGE));
       // Its feed is made again and it runs at `normal`, while `a.wav`'s job still holds the slot.
       const jb = await eventually(() => jobsOf(rig, fb)[0]);
+      expect(jobsOf(rig, fb)).toHaveLength(1);
       expect(jb.priority).toBe("normal");
       expect(runs.get("b.wav")).toBe(2);
       expect(jobsOf(rig, fa)[0]!.state).toBe("running");
+      rig.release("held");
     },
     T,
   );

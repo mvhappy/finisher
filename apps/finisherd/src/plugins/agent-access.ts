@@ -75,7 +75,7 @@ export const agentsSettable = (row: InstalledRow, grants: ReadonlyArray<string>)
  * The records `default.plugin-egress` reads (`agent/rules-plugin-holds.ts`, 8J Task 4): an
  * installed plugin's version, granted permissions (their digest, and the egress they reach) and
  * whether agents may call it unasked (a developer plugin never: its row is always ask), with the
- * tick's epoch (plugins 0012); none for
+ * tick's epoch (plugins 0013); none for
  * an id with no row. A read that throws, a grant entry without its `perm` included, is the
  * caller's to treat as unresolvable (it holds).
  */

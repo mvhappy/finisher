@@ -19,7 +19,7 @@
 //     its rules and layer (`approvals.ts` `cardOf`).
 //  9. A plugin update: the version in every decision (`drift`, `versionRefusal`) and binding; a
 //     widening update a person accepts resets the tick (`plugins/agent-access.ts`).
-// 10. Clearing (or setting) the tick: a new epoch (plugins 0012) ends bindings, cards, grants and
+// 10. Clearing (or setting) the tick: a new epoch (plugins 0013) ends bindings, cards, grants and
 //     `tick`/`remembered`-basis jobs at dispatch. A hook's job is an event's, never an agent's call.
 //
 // What `default.plugin-egress` decided a call may run: the plugin the policy resolved, bound so

@@ -3,7 +3,7 @@
 // `agent_remembered.egressBinding`: for a record of an allow remembered from a card of
 // `default.plugin-egress` (or any card of a call into a plugin that can send data out), the
 // plugin and the egress it was approved for, JSON `{plugin, version, tokens, tick}` (`tick`: the plugin's
-// tick epoch then, plugins 0012; `version`: its version then, round 4) (`egress-authorization.ts`
+// tick epoch then, plugins 0013; `version`: its version then, round 4) (`egress-authorization.ts`
 // `egressTokens`: `net:<origin>`, `secrets(<mode>):<name>`). Such a record lifts a `where.pluginHolds`
 // ask only for that plugin at that version while its grants reach exactly those tokens (`rules.ts`
 // `egressCovered`): any update asks again, as Task 2 resets

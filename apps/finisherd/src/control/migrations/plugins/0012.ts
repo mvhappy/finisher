@@ -1,25 +1,22 @@
-// plugins 0012 (8J Task 4 review, round 3; plugins-first-class §6.3 M5): `agentsEpoch`, the tick
-// state "agents may call this plugin unasked" is in. A random token, new on every install and on
-// every change of `agentsUnasked` (triggers, so every writer, an older server's too, renews it);
-// an allow remembered from a card that asked `default.plugin-egress` is bound to the token it
-// was given under (`agent/rules.ts` `egressCovered`), so ticking or clearing the tick since then
-// leaves it lifting nothing. Rows already installed get a token here.
+// plugins 0012 (8I Task 9, Decision 7; first-class spec §4.6 part 3): who disabled a plugin.
+// `disabledBy` is `person` (a person's disable, the owner's switch, or a row a person never
+// enabled), `advisory` (a signed `disable` advisory's revocation: the one host-made disable that
+// keeps the plugin's blocking hooks failing closed) or `storeMissing` (the start disabled a row
+// without guards whose store folder is gone: a plain record); NULL while the row is enabled.
+// Existing rows: a registry row both revoked and disabled was disabled by an advisory (only a
+// revocation sets both); every other disabled row reads `person`, so nothing that exists changes
+// behaviour apart from those rows, whose guards hold again until a person acknowledges them.
 // Frozen once merged: never edit.
 import type { DatabaseSync } from "node:sqlite";
 import type { Migration } from "../../migrations.ts";
 
-const TOKEN = "lower(hex(randomblob(16)))";
-
 export const plugins0012: Migration = {
   n: 12,
   up: (db: DatabaseSync) => {
-    db.exec(`ALTER TABLE plugins ADD COLUMN agentsEpoch TEXT;
-UPDATE plugins SET agentsEpoch = ${TOKEN};
-CREATE TRIGGER plugins_agents_epoch_insert AFTER INSERT ON plugins BEGIN
-  UPDATE plugins SET agentsEpoch = ${TOKEN} WHERE id = NEW.id;
-END;
-CREATE TRIGGER plugins_agents_epoch_update AFTER UPDATE OF agentsUnasked ON plugins WHEN OLD.agentsUnasked IS NOT NEW.agentsUnasked BEGIN
-  UPDATE plugins SET agentsEpoch = ${TOKEN} WHERE id = NEW.id;
-END;`);
+    db.exec(`
+      ALTER TABLE plugins ADD COLUMN disabledBy TEXT CHECK (disabledBy IN ('person', 'advisory', 'storeMissing'));
+      UPDATE plugins SET disabledBy = 'advisory' WHERE enabled = 0 AND state = 'revoked' AND source = 'registry';
+      UPDATE plugins SET disabledBy = 'person' WHERE enabled = 0 AND disabledBy IS NULL;
+    `);
   },
 };
