@@ -5,15 +5,11 @@ import { Effect } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { serverStatus, serverStop } from "./server-admin.ts";
 import { type HandlerCtx, handlersOf } from "./handler-ctx.ts";
-import { UNBUILT_RPCS } from "./ingest/rpc.ts";
 
 /** The RPC tags this server implements. */
 export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
-/**
- * Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted;
- * not the RPCs whose handlers are stubs (`UNBUILT_RPCS`, remote ingest until its Task 5).
- */
-export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS.filter((t) => !UNBUILT_RPCS.has(t)), ...SERVER_FEATURES].sort();
+/** Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted. */
+export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS, ...SERVER_FEATURES].sort();
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {

@@ -186,7 +186,9 @@
 
 **Failing tests first:** `begin_by_device_answers_token`, `begin_by_console_local_agent_refused`, `begin_outside_allowed_roots_refused`, `begin_same_hash_returns_same_session`, `begin_known_hash_answers_existing`, `begin_over_file_cap`, `begin_over_device_cap`, `begin_over_server_cap`, `begin_disk_headroom` (a fake `freeBytes`; a half-written session counts only its unwritten bytes), `begin_same_volume_counts_once`, `begin_sync_folder_answers_sync_notice` (a project folder classified `sync:icloud` by a fake classifier; a local one has no `syncNotice`), `begin_by_unpaired_or_revoked_device_refused`, `begin_name_nfc_normalised`, `begin_name_sanitising_to_nothing_refused`, `ninth_open_session_refused`, `parallel_begins_race_one_wins` (two begins for the last free bytes), `status_of_other_device_not_found`, `cancel_of_other_device_not_found`, `cancel_frees_reservation_and_staging`, `resume_renews_token_old_one_dies`, `token_outlives_hours_between_chunks` (fake clock, 30 hours idle: still accepted), `token_dies_with_session` (`done`, `failed`, `cancel`, `expired`), `list_only_own`, `capabilities_list_ingest_rpcs`.
 
-- [ ] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `rtk pnpm gates` → PASS. **Commit** `feat(ingest): begin, resume, status, list and cancel`.
+*Note (Task 5, as built):* the three `begin_over_{file,device,server}_cap` rows predate Owner decision 3 (no byte cap per file, device or server); they assert it instead: a 3 TB file is refused only by the headroom, and the caps per device and per server count open sessions (8, 64), not bytes. The `INGEST_QUOTA` reasons `file|device|server` stay in the catalogue unused.
+
+- [x] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `rtk pnpm gates` → PASS. **Commit** `feat(ingest): begin, resume, status, list and cancel`. *Built:* `ingest/{api,rpc,quota,tokens,wiring}.ts` (`tokens.ts`: `IngestTokens`), `IngestTag` in the handlers' context, one line in `main.ts`, `ingest.*` audit kinds in `contracts/audit.ts`; `server.hello` lists the RPCs (Task 1's `UNBUILT_RPCS` removed).
 
 ### Task 6: The chunk route `PUT`/`HEAD /ingest/<sessionId>` — tier: opus — B
 
