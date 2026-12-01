@@ -112,7 +112,32 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     let deny = cli_home(i, agent_deny_read(os, i))?;
     // Only the session's own files (and a CLI process's home) are holes in the denied paths.
     not_under("projectDir", [&i.project_dir], &deny)?;
-    not_under("toolchains", &i.toolchains, &deny)?;
+    // A CLI installed inside its own home while that home stays denied (Codex's standalone
+    // installer: `~/.codex/packages/standalone/releases/<release>/bin/codex`, for the probe or a
+    // session on another `CODEX_HOME`; #874) is granted as that one regular file (`files`:
+    // Seatbelt's `literal`, Landlock's file rule), never its folder: the rest of the home stays
+    // denied. Not on Windows, whose layer does not hold a file root to one file (owner O10).
+    let own_home: Vec<PathBuf> = if os == Os::Windows {
+        vec![]
+    } else {
+        cli_homes(i.harness)
+            .iter()
+            .map(|f| under(&i.home, f))
+            .filter(|h| deny.contains(h))
+            .collect()
+    };
+    let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) = i
+        .toolchains
+        .iter()
+        .partition(|t| own_home.iter().any(|h| t.starts_with(h) && *t != h));
+    not_under("toolchains", toolchains, &deny)?;
+    let beside: Vec<PathBuf> = deny
+        .iter()
+        .filter(|d| !own_home.contains(d))
+        .cloned()
+        .collect();
+    not_under("toolchains", install.iter().copied(), &beside)?;
+    let files: Vec<PathBuf> = install.into_iter().cloned().collect();
     // Nor above one, or the home: a process's `extraRead` (the CLI's install, plan 7D Task 14)
     // is a toolchain, and `$HOME` or `/` there would grant all of it but `deny_read`. A secret
     // file (`secretFiles`, #189) may lie in one: it is carved out (Seatbelt's deeper deny,
@@ -192,7 +217,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         profile: Profile::Agent,
         write,
         read: ReadPolicy::Only(read),
-        files: vec![],
+        files,
         protect,
         deny_read: deny,
         unix_sockets,
@@ -463,3 +488,7 @@ mod tests {
         assert!(!other.read_roots().contains(&PathBuf::from("/proc/stat")));
     }
 }
+
+#[cfg(test)]
+#[path = "agent_install_tests.rs"]
+mod install_tests;

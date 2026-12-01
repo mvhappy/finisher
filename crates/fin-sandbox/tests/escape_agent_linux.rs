@@ -153,8 +153,13 @@ fn launched(req: &LaunchRequest, op: &[String]) -> Outcome {
 
 /// [`launched`] with `env` instead (the gap cases leave the namespace on).
 fn launched_env(req: &LaunchRequest, op: &[String], env: &[(&str, &str)]) -> Outcome {
+    launched_as(req, PROBE, op, env)
+}
+
+/// [`launched_env`] with the probe run from `program` (a copy of it elsewhere).
+fn launched_as(req: &LaunchRequest, program: &str, op: &[String], env: &[(&str, &str)]) -> Outcome {
     let bytes = serde_json::to_vec(req).unwrap();
-    let mut args = vec!["--policy-fd", "3", "--", PROBE, "--none"];
+    let mut args = vec!["--policy-fd", "3", "--", program, "--none"];
     args.extend(op.iter().map(String::as_str));
     let out = launch_raw(Some(&bytes), &args, env);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -697,4 +702,49 @@ fn a_secret_file_inside_the_cli_home_is_carved_out() {
         std::fs::read_to_string(t.p("home/.claude/age/keys.txt")).unwrap(),
         "AGE-SECRET-KEY-1"
     );
+}
+
+/// A CLI installed inside its own denied home (#874): Codex's standalone installer puts `codex`
+/// at `~/.codex/packages/standalone/releases/<release>/bin/codex`. Without the CLI home (the
+/// probe, detection's `--version`) that one file is granted, under Landlock alone and with the
+/// namespace: it runs, while its folder, its release's other files and `auth.json` stay denied.
+#[test]
+fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
+    let Some(_) = abi("a_cli_installed_in_its_denied_home_runs_as_one_file") else {
+        return;
+    };
+    let t = Tree::new();
+    let release = "home/.codex/packages/standalone/releases/0.167.0-x86_64-unknown-linux-musl";
+    std::fs::create_dir_all(t.p(&format!("{release}/bin"))).unwrap();
+    write(&t.p(&format!("{release}/codex-path/rg")), "rg");
+    let bin = t.p(&format!("{release}/bin/codex"));
+    std::fs::copy(PROBE, &bin).unwrap();
+    let LaunchRequest::Agent(mut i) = t.agent(Harness::Codex, None) else {
+        unreachable!()
+    };
+    i.toolchains.push(std::fs::canonicalize(&bin).unwrap());
+    let req = LaunchRequest::Agent(i);
+    let bin = s(&bin);
+    for env in [&[NS_OFF][..], &[][..]] {
+        let run = |v: &[&str]| launched_as(&req, &bin, &op(v), env);
+        assert_eq!(
+            run(&["read", &t.ps("p/workspace/s2/draft.txt")]),
+            Outcome::Ran(None),
+            "{env:?}"
+        );
+        for v in [
+            vec!["read", &t.ps("home/.codex/auth.json") as &str],
+            vec!["read", &t.ps(&format!("{release}/codex-path/rg"))],
+            vec!["list", &t.ps(&format!("{release}/bin"))],
+        ] {
+            let o = op(&v);
+            assert_eq!(
+                probe(&["--none".into()], &o),
+                Outcome::Ran(None),
+                "control {v:?}"
+            );
+            let got = run(&v);
+            assert!(got.denied(&o), "{env:?} {v:?} was not denied: {got:?}");
+        }
+    }
 }

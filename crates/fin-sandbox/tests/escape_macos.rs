@@ -183,7 +183,12 @@ fn launch_program(req: &LaunchRequest, argv: &[&str], env: &[(&str, &str)]) -> O
 
 /// Runs the probe's `op` through the launcher under `req`.
 fn launched(req: &LaunchRequest, op: &[String]) -> Outcome {
-    let mut argv = vec![PROBE, "--none"];
+    launched_as(req, PROBE, op)
+}
+
+/// [`launched`] with the probe run from `program` (a copy of it elsewhere).
+fn launched_as(req: &LaunchRequest, program: &str, op: &[String]) -> Outcome {
+    let mut argv = vec![program, "--none"];
     argv.extend(op.iter().map(String::as_str));
     let out = launch_program(req, &argv, &[]);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -1056,4 +1061,50 @@ fn a_secret_file_inside_the_cli_home_is_carved_out() {
         std::fs::read_to_string(t.p("home/.claude/age/keys.txt")).unwrap(),
         "AGE-SECRET-KEY-1"
     );
+}
+
+/// A CLI installed inside its own denied home (#874): Codex's standalone installer puts `codex`
+/// at `~/.codex/packages/standalone/releases/<release>/bin/codex`. Without the CLI home (the
+/// probe, detection's `--version`) that one file is granted: it runs, while its folder, its
+/// release's other files and the home's `auth.json` stay unreadable.
+#[test]
+fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
+    let t = Tree::new();
+    let release = "home/.codex/packages/standalone/releases/0.167.0-aarch64-apple-darwin";
+    std::fs::create_dir_all(t.p(&format!("{release}/bin"))).unwrap();
+    write(&t.p(&format!("{release}/codex-path/rg")), "rg");
+    let bin = t.p(&format!("{release}/bin/codex"));
+    std::fs::copy(PROBE, &bin).unwrap();
+    let mut i = t.agent_input(Harness::Codex, None);
+    i.toolchains.push(std::fs::canonicalize(&bin).unwrap());
+    let req = LaunchRequest::Agent(i);
+    let bin = s(&bin);
+    let run = |v: &[&str]| launched_as(&req, &bin, &op(v));
+    assert_eq!(
+        run(&["read", &t.ps("p/workspace/s2/draft.txt")]),
+        Outcome::Ran(None)
+    );
+    for v in [
+        vec!["read", &t.ps("home/.codex/auth.json") as &str],
+        vec!["read", &t.ps(&format!("{release}/codex-path/rg"))],
+        vec!["list", &t.ps(&format!("{release}/bin"))],
+        vec!["list", &t.ps("home/.codex")],
+    ] {
+        assert_eq!(
+            probe(&["--none".into()], &op(&v)),
+            Outcome::Ran(None),
+            "control {v:?}"
+        );
+        let got = run(&v);
+        assert!(got.denied(), "{v:?} was not denied: {got:?}");
+    }
+    // Another harness's process is granted nothing there: the same binary does not start.
+    let mut claude = t.agent_input(Harness::ClaudeCode, None);
+    claude.toolchains.push(std::fs::canonicalize(&bin).unwrap());
+    let out = launch_program(
+        &LaunchRequest::Agent(claude),
+        &[&bin, "--none", "read", "/"],
+        &[],
+    );
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
 }

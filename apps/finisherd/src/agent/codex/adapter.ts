@@ -31,7 +31,7 @@
 // at boot.
 import { join } from "node:path";
 import { checkProbed, type CliSearch } from "../cli/locate.ts";
-import { codexInstallRead } from "./install.ts";
+import { binaryDeniedRefusal, codexInstallRead } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -268,7 +268,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // Again just before the spawn, after the probe's and the policy's awaits (spec 7 §4.5).
       yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
       // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true, beforeExec: () => void checkProbed(CODEX_SPEC, binary, d.identity) });
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: codexInstallRead(binary, os), cliHome: true, beforeExec: () => void checkProbed(CODEX_SPEC, binary, d.identity) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, binary)));
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [
