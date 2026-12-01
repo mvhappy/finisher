@@ -281,8 +281,10 @@ describe("the probe", () => {
     const r = await run(probeCodex(probeDeps(binary)));
     expect(r.initPending).toBeUndefined();
     const [p] = observed(obs);
-    // No `CODEX_HOME` (plan 7D Task 19): the throwaway `HOME`'s `.codex`.
-    expect(p!.envNames).not.toContain("CODEX_HOME");
+    // No `CODEX_HOME` (plan 7D Task 19): the throwaway `HOME`'s `.codex`; on Windows (#861) it is
+    // named, since Codex reads its home through the profile API there.
+    if (WIN) expect(p!.envNames).toContain("CODEX_HOME");
+    else expect(p!.envNames).not.toContain("CODEX_HOME");
     expect(p!.envNames.filter((n) => /AUTH|TOKEN|API_KEY|STORE/i.test(n))).toEqual([]);
     // Directly: the probe launch adds no variable but NO_COLOR, and the Codex home is the box's
     // own throwaway one with no auth.json in it.

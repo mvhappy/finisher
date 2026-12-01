@@ -362,6 +362,14 @@ test("features_pin_on_windows_without_a_committed_list_writes_it_whole", () => {
   assert.ok(!existsSync(join(out, "features.win32.txt")));
 });
 
+test("features_drift_sees_a_reordered_list_and_windows_refuses_to_drop_a_row", () => {
+  const { check, pin, snap } = featureSnap("a stable true\nb stable true\n");
+  assert.ok(check("b stable true\na stable true\n", "linux").some((d) => /row order/.test(d)));
+  assert.throws(() => pin("a stable true\n", "win32"), /lacks b/);
+  assert.equal(readFileSync(join(snap, "features.txt"), "utf8"), "a stable true\nb stable true\n");
+  assert.ok(!existsSync(join(snap, "features.win32.txt")));
+});
+
 test("features_committed_win32_merges_over_the_default: replaced in place, new rows appended", () => {
   const { snap } = featureSnap("a stable true\nb under development false\n", "b under development true\nc stable true\n");
   assert.equal(committedFeatures(snap, "win32"), "a stable true\nb under development true\nc stable true\n");

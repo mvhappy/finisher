@@ -4,12 +4,14 @@
 //    session never has one (plan 7D Task 19), and the isolation check still refuses the user's own.
 // 2. `secret_auth_storage`, on by default in the Windows build: a per-OS section of the pinned
 //    features (`features.win32.txt`), classified for Windows alone (`FEATURE_POLICY_WIN32`).
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
 import { describe, expect, test } from "vitest";
 import { mergeFeatureRows } from "../src/agent/codex/features-os.ts";
 import { codexLaunch, codexPinFacts, disabledFeatures, FEATURE_POLICY, FEATURE_POLICY_WIN32, featurePolicy, pinnedFeatures } from "../src/agent/codex/launch.ts";
-import { probeLaunch, probeSpawnEnv } from "../src/agent/codex/probe.ts";
+import { probeLaunch, probeSpawnEnv, windowsHomeSpellings } from "../src/agent/codex/probe.ts";
 import { checkInitialize } from "../src/agent/codex/probe-check.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, probeCodexHome, sessionEnv } from "../src/agent/sandbox-env.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
@@ -87,6 +89,24 @@ describe("the probe's CODEX_HOME on Windows (#861)", () => {
     }
   });
 
+  test("the_throwaway_home_is_made_and_named_as_codex_resolves_it", async () => {
+    // `CODEX_HOME` must exist (the real binary refuses a missing one), and Codex answers it resolved.
+    const dir = mkdtempSync(join(tmpdir(), "fin-codexhome-"));
+    try {
+      mkdirSync(join(dir, "real"));
+      symlinkSync(join(dir, "real"), join(dir, "link"), "dir");
+      const home = join(dir, "link", "tmp", "home", ".codex");
+      mkdirSync(join(dir, "real", "tmp", "home"), { recursive: true });
+      const spellings = await windowsHomeSpellings(home);
+      expect(existsSync(home)).toBe(true);
+      expect(spellings).toEqual([home, realpathSync.native(home)]);
+      expect(spellings[1]).toBe(join(dir, "real", "tmp", "home", ".codex"));
+      expect(checkInitialize({ userAgent: `codex_cli_rs/${codexPinFacts().version} (Linux)`, codexHome: spellings[1] } as never, codexPinFacts().version, spellings)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("the_isolation_check_still_refuses_the_users_real_home", () => {
     const throwaway = THROWAWAY(hostEnvOf("win32"));
     const answer = (codexHome: string) => ({ userAgent: `codex_cli_rs/${codexPinFacts().version} (Windows 11; x86_64) WindowsTerminal`, codexHome }) as never;
@@ -142,6 +162,11 @@ describe("the Windows section of the pinned features (#861)", () => {
     expect(() => disabledFeatures(another, { commands: true, mode: "auto", os: "win32" })).toThrow(/turns on brand_new_windows_row, which Finisher has not classified/);
     // The row on Linux's own list is no more allowed than before.
     expect(() => disabledFeatures(mergeFeatureRows(RAW, "brand_new stable true\n"), { commands: true, mode: "auto", os: "linux" })).toThrow(/brand_new/);
+  });
+
+  test("the_merge_equals_scripts_codex_pin_mjs", () => {
+    // `scripts/codex-pin.test.mjs` asserts the same case against the script's own copy of the merge.
+    expect(mergeFeatureRows("a stable true\nb under development false\n", "b under development true\nc stable true\n")).toBe("a stable true\nb under development true\nc stable true\n");
   });
 
   test("a_windows_launch_reads_the_windows_list", () => {

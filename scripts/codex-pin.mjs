@@ -83,7 +83,10 @@ export function committedFeatures(dir, platform = process.platform) {
 export function featureDrift(a, b) {
   const x = featureRows(a);
   const y = featureRows(b);
-  return [...new Set([...x.keys(), ...y.keys()])].filter((n) => x.get(n) !== y.get(n)).sort();
+  const names = [...new Set([...x.keys(), ...y.keys()])].filter((n) => x.get(n) !== y.get(n)).sort();
+  // The `--disable` order follows the list's (and so the flags hash): a reordered list is drift too.
+  if (names.length === 0 && [...x.keys()].join("\n") !== [...y.keys()].join("\n")) return ["row order"];
+  return names;
 }
 
 export function readPin(root) {
@@ -286,7 +289,11 @@ export function writeFeatures(outDir, fresh, platform = process.platform) {
   const base = join(outDir, "features.txt");
   const over = join(outDir, FEATURES_WIN32);
   if (platform !== "win32" || !existsSync(base)) return void writeFileSync(base, fresh);
-  const rows = featureOverrides(readFileSync(base, "utf8"), fresh);
+  const committed = readFileSync(base, "utf8");
+  // A row this OS's list lacks cannot be written as an override: refuse, rather than write what `--check` rejects.
+  const missing = [...featureRows(committed).keys()].filter((n) => !featureRows(fresh).has(n));
+  if (missing.length) throw new Error(`the ${platform} feature list lacks ${missing.join(", ")}, which features.txt has: a row Windows drops needs a decision, not an override`);
+  const rows = featureOverrides(committed, fresh);
   if (rows.length) writeFileSync(over, `${rows.join("\n")}\n`);
   else rmSync(over, { force: true });
 }
@@ -380,7 +387,7 @@ export async function main(argv, root = join(dirname(fileURLToPath(import.meta.u
         else console.log("codex-pin: the fresh schema and features equal the committed snapshot");
       } else {
         generateArtifacts({ bin, outDir: snapshotDir, workDir });
-        console.log(`codex-pin: wrote ${relative(root, snapshotDir)}/{schema, schema-experimental, features.txt}`);
+        console.log(`codex-pin: wrote ${relative(root, snapshotDir)}/{schema, schema-experimental, ${process.platform === "win32" && existsSync(join(snapshotDir, "features.txt")) ? FEATURES_WIN32 : "features.txt"}}`);
       }
     } finally {
       rmSync(workDir, { recursive: true, force: true });
