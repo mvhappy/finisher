@@ -182,13 +182,14 @@ touch 16 s (no-op 1 s, cold 58 s). Dependencies stay built.
 
 **Problem.** Most flaky tests of the week failed only beside other tests under load: fixed
 sleeps, real-time deadlines and timing asserts that a loaded machine overruns. **Change.**
-`scripts/check-test-waits.mjs`, in the gates, counts such waits per test file against
-`scripts/test-waits-baseline.json` (435 files, 1599 waits) and fails a file whose count rises.
+`scripts/check-test-waits.mjs`, in the gates, counts such waits in each test file a change touches
+and fails a file that has more than where the change starts (the merge base with the target).
 A wait that is the test's point is marked `// wall-clock: <why>`. Shared harness waits take the
 test's own timeout as their floor under load. **Numbers.** Not a speed change; it stops new
 flakes, whose reruns and hunts cost lanes hours. **Trade-off.** A file that gains a wait needs a
-condition or event to wait on instead. The baseline moves down with `--update`, and once had to
-move up when two files gained waits in the target branch while this one was in review.
+condition or event to wait on instead. **A first design that failed.** A stored per-file baseline
+raced the queue: twice, a wait that landed in the target while this branch waited failed the
+branch's own check. Comparing each change with its own starting point has no such race.
 
 ### 2026-12-01: where a 138-minute land check went
 
@@ -218,7 +219,10 @@ per machine for these checks, moved with `git checkout` so only changed files ge
 used one check at a time beside the warm target dir. Expected about 17 min less build per
 non-Rust check, and shorter slot holds, so less waiting for everyone. The wait itself (the full
 check runs once before queueing and again in the queue) is a policy question.
-**Status** (approved; in review): land keeps one checkout per repository (opt-in), and the check
+**Status**: land's part is live on the 14-vCPU VM (opt-in, dotfiles 1a3a6de); the check's part is in
+the queue. land keeps one checkout per repository, moves it to the target and merges the branch for
+real (the queue runner's parent order), falls back to a temp checkout when a submodule pin changed on
+both sides or attributes changed, and the check
 skips its touch there only when a stamp in the warm dir says this checkout built it last and
 completely (cleared when a check starts, written when land-check ran and passed). **A hazard found
 on the way.** The touch made a fresh checkout safe only while checks ran one at a time. With two
