@@ -8,6 +8,7 @@ shapes (fin-plugin-api `manifest/ui/{spaces,marks,handles,tools,overlays}.rs`,
 
 ## Status
 - Review round 1 fixed (findings 1–4, optional 1, 3, 4); one optional rejected (commit).
+- Presubmit fixes: six detail keys added to `DETAIL_KEYS` (now split `names_details.rs` A–L / `names_details_mz.rs` M–Z for the size limit); manifest `Handle` schema renamed `UiHandle` (clashed with the protocol `Handle`); regenerated.
 
 ## Next step
 - Lane lands the branch.
@@ -16,5 +17,4 @@ shapes (fin-plugin-api `manifest/ui/{spaces,marks,handles,tools,overlays}.rs`,
 - None.
 
 ## Last verification
-- `cargo test -p fin-plugin-api -p fin-errors` 309 pass; clippy both `-D warnings` clean; fmt clean.
-- `pnpm regen` fixpoint; ui-tables node test 2/2; contracts vitest 23/23, tsc clean; gates --fast 32/32.
+- `catalogue_details` 8/8, `fin-jobs --test envelope` 9/9, `fin-core --lib` 83, `-p fin-plugin-api -p fin-errors` pass; clippy `-D warnings` and fmt clean; `pnpm regen` fixpoint; gates --fast 33/33.

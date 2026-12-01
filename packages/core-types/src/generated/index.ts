@@ -2800,20 +2800,6 @@ export type Gesture = "point" | "drag" | "rect" | "path" | "range" | "pick";
  */
 export type GestureOption = "constrain" | "alternate" | "fine";
 /**
- * Where a handle, tool or overlay is drawn.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "On".
- */
-export type On = "preview" | "timeline";
-/**
- * A handle's shape.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "HandleShape".
- */
-export type HandleShape = "point" | "box" | "path" | "angle" | "range";
-/**
  * What a job may do under a handle.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2827,6 +2813,13 @@ export type HandleAccess = "read" | "readWrite";
  * via the `definition` "HandleKind".
  */
 export type HandleKind = "dir" | "file";
+/**
+ * A handle's shape.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleShape".
+ */
+export type HandleShape = "point" | "box" | "path" | "angle" | "range";
 /**
  * Where [`ProbeDeepResult::hdr`] came from.
  *
@@ -3468,6 +3461,13 @@ export type WorkerSandbox = "none" | "landlock" | "worker";
  * via the `definition` "ModelState".
  */
 export type ModelState = "fetching" | "verifying" | "ready" | "failed";
+/**
+ * Where a handle, tool or overlay is drawn.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "On".
+ */
+export type On = "preview" | "timeline";
 /**
  * The state of an asset's original file, as the worker's opener would find it.
  *
@@ -10907,30 +10907,6 @@ export interface GpuAdapter {
   vendor: number;
 }
 /**
- * A handle on the preview or the timeline.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "Handle2".
- */
-export interface Handle2 {
-  binds: {
-    [k: string]: string;
-  };
-  for: string;
-  id: string;
-  /**
-   * A message key (§5.16's lint).
-   */
-  label: string;
-  on: On;
-  shape: HandleShape;
-  /**
-   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
-   */
-  space: string;
-  when?: UiExpr;
-}
-/**
  * One handle a job may use (`PluginContext.handles`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16816,7 +16792,7 @@ export interface UiContributions {
   /**
    * Kind `ui.handles`.
    */
-  handles?: Handle2[];
+  handles?: UiHandle[];
   /**
    * Kind `ui.inspectors`.
    */
@@ -16863,6 +16839,30 @@ export interface UiContributions {
    * Kind `ui.tools`.
    */
   tools?: Tool[];
+}
+/**
+ * A handle on the preview or the timeline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiHandle".
+ */
+export interface UiHandle {
+  binds: {
+    [k: string]: string;
+  };
+  for: string;
+  id: string;
+  /**
+   * A message key (§5.16's lint).
+   */
+  label: string;
+  on: On;
+  shape: HandleShape;
+  /**
+   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+   */
+  space: string;
+  when?: UiExpr;
 }
 /**
  * `contributes.ui.overlays`.

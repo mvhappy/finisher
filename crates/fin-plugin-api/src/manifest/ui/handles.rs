@@ -71,6 +71,8 @@ impl HandleShape {
 /// A handle on the preview or the timeline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+// `Handle` is the protocol's file-handle scheme in the shared schema.
+#[schemars(rename = "UiHandle")]
 pub struct Handle {
     pub id: String,
     pub on: On,

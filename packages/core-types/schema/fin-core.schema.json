@@ -10703,51 +10703,6 @@
       "pattern": "^(pkg|data|tmp|in|out|(model|runtime):[a-z0-9._-]{1,128})$",
       "type": "string"
     },
-    "Handle2": {
-      "additionalProperties": false,
-      "description": "A handle on the preview or the timeline.",
-      "properties": {
-        "binds": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "for": {
-          "type": "string"
-        },
-        "id": {
-          "type": "string"
-        },
-        "label": {
-          "description": "A message key (§5.16's lint).",
-          "type": "string"
-        },
-        "on": {
-          "$ref": "#/$defs/On"
-        },
-        "shape": {
-          "$ref": "#/$defs/HandleShape"
-        },
-        "space": {
-          "description": "A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.",
-          "type": "string"
-        },
-        "when": {
-          "$ref": "#/$defs/UiExpr"
-        }
-      },
-      "required": [
-        "id",
-        "on",
-        "for",
-        "shape",
-        "space",
-        "binds",
-        "label"
-      ],
-      "type": "object"
-    },
     "HandleAccess": {
       "description": "What a job may do under a handle.",
       "enum": [
@@ -31438,7 +31393,7 @@
         "handles": {
           "description": "Kind `ui.handles`.",
           "items": {
-            "$ref": "#/$defs/Handle2"
+            "$ref": "#/$defs/UiHandle"
           },
           "type": "array"
         },
@@ -31539,6 +31494,51 @@
         "ops",
         "maxNodes",
         "maxDepth"
+      ],
+      "type": "object"
+    },
+    "UiHandle": {
+      "additionalProperties": false,
+      "description": "A handle on the preview or the timeline.",
+      "properties": {
+        "binds": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "for": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "description": "A message key (§5.16's lint).",
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/On"
+        },
+        "shape": {
+          "$ref": "#/$defs/HandleShape"
+        },
+        "space": {
+          "description": "A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.",
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/UiExpr"
+        }
+      },
+      "required": [
+        "id",
+        "on",
+        "for",
+        "shape",
+        "space",
+        "binds",
+        "label"
       ],
       "type": "object"
     },
