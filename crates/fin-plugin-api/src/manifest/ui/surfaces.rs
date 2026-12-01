@@ -104,7 +104,7 @@ pub struct Pane {
     /// Dock zones this pane supports (fc §5.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zones: Option<Vec<DockZone>>,
-    /// Default dock zone for this pane (must be in `zones` when `zones` is listed).
+    /// Default dock zone for this pane (requires `zones` and must be in `zones`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_zone: Option<DockZone>,
     /// Minimum size in the host's density units (fc §5.16).

@@ -13,11 +13,12 @@ use fin_plugin_api::manifest::ui::themes::{
     resolve_ui_theme,
 };
 use fin_plugin_api::manifest::ui::tokens::{
-    LOCKED_TOKENS, LockedCategory, TOKEN_ROLES, TokenCategory, TokenKind, TokenValue, base_tokens,
-    is_locked_token, token_role,
+    BUILTIN_FONT_FAMILIES, LOCKED_TOKENS, LockedCategory, TOKEN_ROLES, TokenCategory, TokenKind,
+    TokenValue, base_tokens, is_locked_token, token_role,
 };
 use fin_plugin_api::validate::ui::contrast::{
-    AA_LARGE_OR_UI, AA_NORMAL_TEXT, contrast_ratio, relative_luminance, theme_warnings,
+    AA_LARGE_OR_UI, AA_NORMAL_TEXT, LowContrastWarning, check_theme, contrast_ratio,
+    relative_luminance, theme_warnings,
 };
 use fin_plugin_api::{
     ContentChecks, ContributionKind, Invalid, Manifest, SourceClass, ValidateCtx,
@@ -384,9 +385,13 @@ fn contrast_below_aa_warns_low_contrast() {
     // WCAG 2.x luminance and ratio sanity checks.
     assert!((relative_luminance([0, 0, 0]) - 0.0).abs() < 1e-9);
     assert!((relative_luminance([255, 255, 255]) - 1.0).abs() < 1e-9);
-    assert!((contrast_ratio([0, 0, 0, 255], [255, 255, 255, 255]) - 21.0).abs() < 1e-6);
-    assert!(contrast_ratio([0x76, 0x76, 0x76, 255], [255, 255, 255, 255]) >= AA_NORMAL_TEXT);
-    assert!(contrast_ratio([0x77, 0x77, 0x77, 255], [255, 255, 255, 255]) < AA_NORMAL_TEXT);
+    assert!((contrast_ratio([0, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0]) - 21.0).abs() < 1e-6);
+    assert!(
+        contrast_ratio([0x76, 0x76, 0x76, 255], [255, 255, 255, 255], [0, 0, 0]) >= AA_NORMAL_TEXT
+    );
+    assert!(
+        contrast_ratio([0x77, 0x77, 0x77, 255], [255, 255, 255, 255], [0, 0, 0]) < AA_NORMAL_TEXT
+    );
     assert_eq!(AA_NORMAL_TEXT, 4.5);
     assert_eq!(AA_LARGE_OR_UI, 3.0);
 
@@ -419,7 +424,7 @@ fn contrast_below_aa_warns_low_contrast() {
     // a colour at ~3.5:1 against `#ffffff` (`#808080` is 3.95:1) passes large/UI (3.0) while
     // failing normal text (4.5).
     let mid_gray = "#808080";
-    let r = contrast_ratio([0x80, 0x80, 0x80, 255], [0xff, 0xff, 0xff, 255]);
+    let r = contrast_ratio([0x80, 0x80, 0x80, 255], [0xff, 0xff, 0xff, 255], [0, 0, 0]);
     assert!((3.0..4.5).contains(&r), "expected 3.0 <= {r} < 4.5");
     let ui_ok_text_bad = json!([{
         "name": "split-aa",
@@ -536,4 +541,131 @@ fn theme_names_and_title_keys_checked() {
     let errs = validate_themes(missing_title).unwrap_err();
     assert_eq!(errs[0].reason(), Some("messageKeyMissing"));
     assert_eq!(errs[0].path(), Some("/contributes/ui/themes/0/title"));
+}
+
+#[test]
+fn translucent_background_composited_over_canvas() {
+    // Translucent light tint over dark canvas (`#ffffff14` over `#111318` composites to `#24262a`)
+    // keeps high contrast with `fg-primary` (`#f0f2f7`): no false `lowContrast` warning.
+    let dark_tint = json!([{
+        "name": "dark-tint",
+        "base": "dark",
+        "tokens": { "bg-selected": "#ffffff14" }
+    }]);
+    let m = validate_themes(dark_tint).expect("translucent bg-selected is valid");
+    assert!(
+        theme_warnings(&m).is_empty(),
+        "translucent light bg over dark canvas should not trigger false lowContrast: {:?}",
+        theme_warnings(&m)
+    );
+
+    // Translucent dark tint over light canvas (`#00000014` over `#f7f8fa` composites to light gray)
+    // keeps high contrast with dark `fg-primary` (`#12151c`): no false `lowContrast` warning.
+    let light_tint = json!([{
+        "name": "light-tint",
+        "base": "light",
+        "tokens": { "bg-selected": "#00000014" }
+    }]);
+    let m = validate_themes(light_tint).expect("translucent dark bg-selected is valid");
+    assert!(
+        theme_warnings(&m).is_empty(),
+        "translucent dark bg over light canvas should not trigger false lowContrast: {:?}",
+        theme_warnings(&m)
+    );
+
+    // Conversely, a translucent dark surface over a light canvas paired with white text fails
+    // contrast once composited over `bg-canvas` (scoring it as opaque `#000000` would miss this).
+    let light_with_translucent_dark = json!([{
+        "name": "washed-out",
+        "base": "light",
+        "tokens": {
+            "bg-surface": "#00000020",
+            "fg-primary": "#ffffff"
+        }
+    }]);
+    let m = validate_themes(light_with_translucent_dark).unwrap();
+    let w = theme_warnings(&m);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].pairs
+            .iter()
+            .any(|p| p.role == "fg-primary" && p.against == "bg-surface" && p.ratio < 4.5),
+        "{:?}",
+        w[0].pairs
+    );
+
+    // Translucent `bg-canvas` itself composites over the base theme's opaque `bg-canvas`.
+    let translucent_canvas = json!([{
+        "name": "glass-dark",
+        "base": "dark",
+        "tokens": { "bg-canvas": "#ffffff14" }
+    }]);
+    let m = validate_themes(translucent_canvas).unwrap();
+    assert!(
+        theme_warnings(&m).is_empty(),
+        "translucent bg-canvas should composite over base bg-canvas: {:?}",
+        theme_warnings(&m)
+    );
+}
+
+#[test]
+fn failing_ratio_never_rounds_up_to_required_and_warning_round_trips() {
+    // `#767776` on `#ffffff` has true contrast ratio ~4.49617 (< 4.5); reported ratio must stay
+    // strictly below `required` (never rounded up to 4.5).
+    let mut theme = ThemeContribution {
+        name: "borderline".into(),
+        title: None,
+        base: ThemeBase::Light,
+        tokens: Default::default(),
+    };
+    theme
+        .tokens
+        .insert("fg-muted".into(), TokenValue::String("#767776".into()));
+    let issues = check_theme(&theme);
+    let issue = issues
+        .iter()
+        .find(|i| i.role == "fg-muted" && i.against == "bg-surface")
+        .expect("borderline #767776 on #ffffff fails AA 4.5:1");
+    assert!(
+        issue.ratio < issue.required,
+        "failing ratio {} must stay strictly below required {}",
+        issue.ratio,
+        issue.required
+    );
+
+    // `LowContrastWarning` must round-trip through owned JSON deserialization.
+    let manifest = validate_themes(json!([{
+        "name": "borderline",
+        "base": "light",
+        "tokens": { "fg-muted": "#767776" }
+    }]))
+    .unwrap();
+    let warnings = theme_warnings(&manifest);
+    assert_eq!(warnings.len(), 1);
+    let encoded = serde_json::to_string(&warnings[0]).unwrap();
+    let decoded: LowContrastWarning = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, warnings[0]);
+}
+
+#[test]
+fn builtin_font_families_matches_catalog_json() {
+    let catalog: Value = serde_json::from_str(include_str!("../../fin-fonts/catalog/catalog.json"))
+        .expect("builtin catalog.json parses");
+    let mut seen = BTreeSet::new();
+    let mut expected = Vec::new();
+    for entry in catalog["entries"].as_array().unwrap() {
+        let fam = entry["family"].as_str().unwrap();
+        if seen.insert(fam) {
+            expected.push(fam);
+        }
+        for style in entry["styles"].as_array().unwrap() {
+            for face in style["file"]["faces"].as_array().unwrap() {
+                let face_fam = face["family"].as_str().unwrap();
+                if seen.insert(face_fam) {
+                    expected.push(face_fam);
+                }
+            }
+        }
+    }
+    assert_eq!(BUILTIN_FONT_FAMILIES, expected.as_slice());
 }

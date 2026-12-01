@@ -301,3 +301,93 @@ fn validate_refuses_an_unserved_method() {
     assert_eq!(p["code"], "PLUGIN_HOST_API", "{doc}");
     assert_eq!(p["details"]["missing"], json!(["call:media.frames"]));
 }
+
+#[test]
+fn theme_font_families_from_installed_plugins_or_declared_catalog() {
+    let tmp = tempfile::tempdir().unwrap();
+    let custom_cat = catalog("acme-custom", Some(11));
+    let custom_family = "Acme acme-custom";
+
+    // A theme pack referencing a non-built-in font family.
+    let make_theme_pack = |name: &str| {
+        let dir = scaffold(tmp.path(), name);
+        let mut m = manifest(&dir);
+        m["contributes"]["ui"] = json!({
+            "themes": [{
+                "name": "brand",
+                "base": "dark",
+                "tokens": { "font-ui": custom_family }
+            }]
+        });
+        m["preview"] = json!(["ui.themes"]);
+        m["requires"] = json!(["kind:captionStyles", "kind:ui.themes", "field:preview"]);
+        write_json(&dir, "finisher-plugin.json", &m);
+        dir
+    };
+
+    let has_font_unknown = |doc: &Value| {
+        doc["details"]["problems"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p["details"]["reason"] == "fontFamilyUnknown")
+    };
+
+    // Without `--plugins` and without declaring the catalog: `fontFamilyUnknown` is reported.
+    let bare = make_theme_pack("theme-bare");
+    let (_, doc) = validate(&bare);
+    assert!(has_font_unknown(&doc), "expected fontFamilyUnknown: {doc}");
+
+    // Declaring the font catalog in the same pack satisfies the font check.
+    let declared = make_theme_pack("theme-declared");
+    let mut m = manifest(&declared);
+    m["contributes"]["fontCatalogs"] = json!([{ "file": "fonts/0.json" }]);
+    m["requires"] = json!([
+        "kind:captionStyles",
+        "kind:fontCatalogs",
+        "kind:ui.themes",
+        "field:preview"
+    ]);
+    write_json(&declared, "finisher-plugin.json", &m);
+    write_json(&declared, "fonts/0.json", &custom_cat);
+    let (_, doc) = validate(&declared);
+    assert!(
+        !has_font_unknown(&doc),
+        "declared font catalog should satisfy font check: {doc}"
+    );
+
+    // Passing `--plugins <plugins-dir>` with an installed content pack that provides the catalog
+    // satisfies the font check too (matching `plan()`'s StoreChecks rule).
+    let plugins_dir = tmp.path().join("server/plugins");
+    let installed_pkg = plugins_dir.join("store/@acme/fonts/1.0.0-000000000000");
+    let font_pack = scaffold(tmp.path(), "installed-fonts");
+    with_catalogs(&font_pack, &[custom_cat]);
+    let mut fm = manifest(&font_pack);
+    fm["id"] = json!("@acme/fonts");
+    write_json(&font_pack, "finisher-plugin.json", &fm);
+    std::fs::create_dir_all(installed_pkg.parent().unwrap()).unwrap();
+    std::fs::rename(&font_pack, &installed_pkg).unwrap();
+
+    let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+        .args(["validate"])
+        .arg(&bare)
+        .args(["--plugins"])
+        .arg(&plugins_dir)
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    let text = if o.status.success() {
+        o.stdout
+    } else {
+        o.stderr
+    };
+    let doc: Value = serde_json::from_slice(&text).unwrap();
+    assert_ne!(
+        doc["code"], "USAGE",
+        "--plugins must be accepted by validate: {doc}"
+    );
+    assert!(
+        !has_font_unknown(&doc),
+        "installed pack in --plugins should satisfy font check: {doc}"
+    );
+}

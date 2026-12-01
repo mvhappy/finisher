@@ -133,6 +133,6 @@ export class Registry {
   }
 }
 
-export function validateManifest(dir, source) {
-  return call(native.validateManifest(dir, source ?? null));
+export function validateManifest(dir, source, serverData) {
+  return call(native.validateManifest(dir, source ?? null, serverData ?? null));
 }

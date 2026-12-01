@@ -9007,7 +9007,8 @@ export interface SampleEntry {
  */
 export interface DockAssignment {
   /**
-   * Optional fraction of the available dock axis, strictly greater than 0 and at most 1.
+   * Optional fraction of the available dock axis, strictly greater than 0 and at most 1; not
+   * allowed on `floating` or `window:secondary`.
    */
   sizeFraction?: number;
   /**
@@ -11592,8 +11593,8 @@ export interface PlanSource {
  * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
  * {names}` (one the planned version lists as a retired alias: it stops running), `previewApi
  * {kinds}` (the preview contribution kinds it contributes, which the host may change in a
- * minor, fc §3.14), `lowContrast {theme, roles}` (a theme whose resolved tokens fall below
- * WCAG AA, fc §5.6).
+ * minor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall
+ * below WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -13524,7 +13525,7 @@ export interface OriginalFact {
  */
 export interface Pane {
   /**
-   * Default dock zone for this pane (must be in `zones` when `zones` is listed).
+   * Default dock zone for this pane (requires `zones` and must be in `zones`).
    */
   defaultZone?: DockZone;
   dependsOn?: string[];

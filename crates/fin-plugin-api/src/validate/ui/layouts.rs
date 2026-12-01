@@ -60,7 +60,19 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
                 );
             }
             if let Some(frac) = dock.size_fraction {
-                if !frac.is_finite() || frac <= 0.0 || frac > 1.0 {
+                if matches!(dock.zone, DockZone::Floating | DockZone::WindowSecondary) {
+                    out.push(
+                        Invalid::manifest(
+                            &format!("{dock_at}/sizeFraction"),
+                            "sizeFraction",
+                            format!(
+                                "sizeFraction is not allowed on {:?} docks",
+                                dock.zone.as_str()
+                            ),
+                        )
+                        .with("zone", dock.zone.as_str()),
+                    );
+                } else if !frac.is_finite() || frac <= 0.0 || frac > 1.0 {
                     out.push(Invalid::manifest(
                         &format!("{dock_at}/sizeFraction"),
                         "sizeFraction",
@@ -150,6 +162,18 @@ pub(super) fn check_pane_geometry(pane: &Pane, at: &str, out: &mut Vec<Invalid>)
                 .with("zone", def.as_str()),
             );
         }
+    } else if let Some(def) = pane.default_zone {
+        out.push(
+            Invalid::manifest(
+                &format!("{at}/defaultZone"),
+                "defaultZoneOutsideZones",
+                format!(
+                    "defaultZone {:?} requires zones to be declared",
+                    def.as_str()
+                ),
+            )
+            .with("zone", def.as_str()),
+        );
     }
     check_size(pane.min_size, &format!("{at}/minSize"), out);
     check_size(pane.preferred_size, &format!("{at}/preferredSize"), out);

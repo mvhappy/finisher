@@ -5666,7 +5666,7 @@
       "description": "One dock zone's assignment inside a layout (fc §5.7): names a closed [`DockZone`], ordered\nsurface references, and an optional fractional size in `(0, 1]`. Never carries coordinates.",
       "properties": {
         "sizeFraction": {
-          "description": "Optional fraction of the available dock axis, strictly greater than 0 and at most 1.",
+          "description": "Optional fraction of the available dock axis, strictly greater than 0 and at most 1; not\nallowed on `floating` or `window:secondary`.",
           "format": "double",
           "type": "number"
         },
@@ -20142,7 +20142,7 @@
               "$ref": "#/$defs/DockZone"
             }
           ],
-          "description": "Default dock zone for this pane (must be in `zones` when `zones` is listed)."
+          "description": "Default dock zone for this pane (requires `zones` and must be in `zones`)."
         },
         "dependsOn": {
           "items": {
@@ -21750,7 +21750,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles}` (a theme whose resolved tokens fall below\nWCAG AA, fc §5.6).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`).",
       "properties": {
         "code": {
           "type": "string"

@@ -51,7 +51,7 @@ impl DockZone {
     ];
 
     /// Its wire name.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             DockZone::Left => "left",
             DockZone::Right => "right",
@@ -63,15 +63,16 @@ impl DockZone {
     }
 }
 
-/// Wire names of [`DockZone::ALL`].
-pub const DOCK_ZONES: &[&str] = &[
-    "left",
-    "right",
-    "bottom",
-    "top",
-    "floating",
-    "window:secondary",
-];
+/// Wire names of [`DockZone::ALL`], derived directly from [`DockZone::as_str`].
+pub const DOCK_ZONES: &[&str] = &{
+    let mut out = [""; DockZone::ALL.len()];
+    let mut i = 0;
+    while i < DockZone::ALL.len() {
+        out[i] = DockZone::ALL[i].as_str();
+        i += 1;
+    }
+    out
+};
 
 /// Minimum or preferred size of a pane or panel in the host's density units (fc §5.16).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -97,7 +98,8 @@ pub struct DockAssignment {
     pub zone: DockZone,
     /// Surface refs (`@<publisher>/<pack>:<surface>` or bare content name for a kernel/own surface).
     pub surfaces: Vec<String>,
-    /// Optional fraction of the available dock axis, strictly greater than 0 and at most 1.
+    /// Optional fraction of the available dock axis, strictly greater than 0 and at most 1; not
+    /// allowed on `floating` or `window:secondary`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_fraction: Option<f64>,
 }

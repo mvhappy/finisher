@@ -90,7 +90,7 @@ export function makeCommandRegistry(d: CommandRegistryDeps) {
       let p = versions.get(key);
       if (p === undefined) {
         p = (async () => {
-          const report = JSON.parse(await validateManifest(storeDirOf(d.serverData, row), whatItIs.validateClass(row))) as ValidationReport;
+          const report = JSON.parse(await validateManifest(storeDirOf(d.serverData, row), whatItIs.validateClass(row), d.serverData)) as ValidationReport;
           if (!report.ok || report.manifest === undefined) {
             throw finError("PLUGIN_MANIFEST_INVALID", `${row.id}@${row.version}'s manifest no longer validates`, { plugin: row.id, version: row.version });
           }

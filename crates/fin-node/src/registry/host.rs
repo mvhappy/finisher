@@ -5,14 +5,16 @@
 // Reads an installed plugin's manifest from the plugin store; never a library path.
 #![allow(clippy::disallowed_methods)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fin_fonts::FontCatalog;
 use fin_plugin_api::{
-    ContentChecks, Manifest, Platform, PluginId, PluginKind, SourceClass, ValidateCtx, host_api,
+    ContentChecks, MANIFEST_FILE, Manifest, Platform, PluginId, PluginKind, SourceClass,
+    ValidateCtx, host_api, validate,
 };
 use fin_registry::Store;
-use fin_registry::plan::{CatalogClash, DirFiles, PlanHost};
+use fin_registry::plan::{CatalogClash, DirFiles, PlanHost, ValidationReport};
+use serde_json::json;
 
 /// Font catalogs are parsed and validated as `fin-fonts` reads them (the built-in catalog's
 /// rules: licences, https and immutable source URLs, source hosts, SHA-256 pins); a caption
@@ -42,7 +44,7 @@ impl ContentChecks for Checks {
     }
 
     fn font_families(&self) -> Vec<String> {
-        catalog_families(FontCatalog::builtin())
+        FontCatalog::builtin().families()
     }
 }
 
@@ -54,14 +56,17 @@ pub(crate) struct StoreChecks {
 
 impl StoreChecks {
     pub(crate) fn from_store(store: &Store) -> Self {
-        let others = store
-            .installed_manifests()
+        Self::from_plugins_dir(store.base())
+    }
+
+    pub(crate) fn from_plugins_dir(plugins_dir: &Path) -> Self {
+        let others = Store::installed_manifests_in(plugins_dir)
             .into_iter()
             .filter(|(_, m)| m.kind == PluginKind::Content)
             .map(|(dir, m)| (m.id.clone(), pack_catalogs(&dir, &m)))
             .collect();
         Self {
-            families: catalog_families(&installed_catalog(others)),
+            families: installed_catalog(others).families(),
         }
     }
 }
@@ -82,19 +87,6 @@ impl ContentChecks for StoreChecks {
     fn font_families(&self) -> Vec<String> {
         self.families.clone()
     }
-}
-
-fn catalog_families(catalog: &FontCatalog) -> Vec<String> {
-    let mut out = Vec::new();
-    for entry in &catalog.entries {
-        out.push(entry.family.clone());
-        for style in &entry.styles {
-            for face in &style.file.faces {
-                out.push(face.family.clone());
-            }
-        }
-    }
-    out
 }
 
 fn parse_catalog(bytes: &[u8]) -> Option<FontCatalog> {
@@ -118,13 +110,79 @@ fn pack_catalogs(dir: &Path, m: &Manifest) -> Vec<FontCatalog> {
 /// whole, as `plugins/content.ts` hands them to the font manager.
 fn installed_catalog(mut packs: Vec<(PluginId, Vec<FontCatalog>)>) -> FontCatalog {
     packs.sort_by_key(|p| p.0.to_string());
-    let mut catalog = FontCatalog::builtin().clone();
-    for (_, catalogs) in packs.iter().filter(|(_, c)| !c.is_empty()) {
-        if let Ok(merged) = catalog.merged(catalogs) {
-            catalog = merged;
+    let ordered: Vec<Vec<FontCatalog>> = packs.into_iter().map(|(_, c)| c).collect();
+    FontCatalog::builtin().merged_packs(&ordered)
+}
+
+/// Finds the `<server-data>/plugins` directory for `validateManifest`: `<server_data>/plugins`
+/// when given, otherwise inferred when `root` sits at `<plugins>/store/@<publisher>/<name>/<ver>`.
+pub(crate) fn plugins_dir_for_validate(root: &Path, server_data: Option<&str>) -> Option<PathBuf> {
+    if let Some(sd) = server_data {
+        return Some(Path::new(sd).join("plugins"));
+    }
+    let name = root.parent()?;
+    let publisher = name.parent()?;
+    if !publisher
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.starts_with('@'))
+    {
+        return None;
+    }
+    let store = publisher.parent()?;
+    if store.file_name().and_then(|s| s.to_str()) != Some("store") {
+        return None;
+    }
+    store.parent().map(Path::to_path_buf)
+}
+
+/// Validates an unpacked plugin directory using installed packs' font catalogs when a store is
+/// available (`server_data` or a store path), matching `plan()`'s [`StoreChecks`] rule.
+pub(crate) fn validate_dir(
+    root: &Path,
+    source: SourceClass,
+    node: Option<semver::Version>,
+    server_data: Option<&str>,
+) -> ValidationReport {
+    let store_checks = plugins_dir_for_validate(root, server_data)
+        .map(|plugins| StoreChecks::from_plugins_dir(&plugins));
+    let checks: &dyn ContentChecks = match &store_checks {
+        Some(sc) => sc,
+        None => &Checks,
+    };
+    validate_dir_with(root, &ctx_with(source, node, checks))
+}
+
+pub(crate) fn validate_dir_with(root: &Path, ctx: &ValidateCtx) -> ValidationReport {
+    match std::fs::read(root.join(MANIFEST_FILE)) {
+        Err(_) => ValidationReport {
+            ok: false,
+            manifest: None,
+            errors: vec![fin_plugin_api::Invalid {
+                code: "PLUGIN_MANIFEST_INVALID".into(),
+                message: format!("{}: no {MANIFEST_FILE}", root.display()),
+                details: json!({ "path": "", "reason": "missing" })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            }],
+        },
+        Ok(bytes) => {
+            let files = DirFiles(root);
+            match validate(&bytes, &files, ctx) {
+                Ok(m) => ValidationReport {
+                    ok: true,
+                    manifest: Some(m),
+                    errors: Vec::new(),
+                },
+                Err(errors) => ValidationReport {
+                    ok: false,
+                    manifest: None,
+                    errors,
+                },
+            }
         }
     }
-    catalog
 }
 
 /// The first of `mine` that does not merge into `base` after the ones before it.
@@ -182,10 +240,6 @@ pub(crate) fn platform() -> Option<Platform> {
         _ => return None,
     };
     serde_json::from_value(serde_json::Value::String(s.into())).ok()
-}
-
-pub(crate) fn ctx(source: SourceClass, node: Option<semver::Version>) -> ValidateCtx<'static> {
-    ctx_with(source, node, &Checks)
 }
 
 pub(crate) fn ctx_with<'a>(

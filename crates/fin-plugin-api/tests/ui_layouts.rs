@@ -56,7 +56,8 @@ fn validate_ui(ui: Value, kinds: &[ContributionKind]) -> Result<Manifest, Vec<In
 fn zones_closed_with_floating_and_secondary_window() {
     // Closed zone set includes `floating` and `window:secondary` from the start (fc §5.7, §5.16),
     // and excludes preview/overlay layers.
-    assert_eq!(DOCK_ZONES.len(), DockZone::ALL.len());
+    let expected_zones: Vec<&str> = DockZone::ALL.iter().map(|z| z.as_str()).collect();
+    assert_eq!(DOCK_ZONES, expected_zones.as_slice());
     assert!(DockZone::ALL.contains(&DockZone::Left));
     assert!(DockZone::ALL.contains(&DockZone::Right));
     assert!(DockZone::ALL.contains(&DockZone::Bottom));
@@ -150,7 +151,7 @@ fn layout_names_zones_and_surfaces_never_coordinates() {
         assert_eq!(errs[0].reason(), Some("schema"), "{errs:?}");
     }
 
-    // Invalid size fractions (<= 0, > 1, or opposing docks summing > 1).
+    // Invalid size fractions (<= 0, > 1, on non-axis zones, or opposing docks summing > 1).
     for frac in [0.0, -0.2, 1.01] {
         let ui = json!({
             "layouts": [{
@@ -163,6 +164,24 @@ fn layout_names_zones_and_surfaces_never_coordinates() {
             errs[0].reason(),
             Some("sizeFraction"),
             "frac={frac}: {errs:?}"
+        );
+    }
+    for zone in ["floating", "window:secondary"] {
+        let ui = json!({
+            "layouts": [{
+                "name": "non-axis-frac",
+                "docks": [{ "zone": zone, "surfaces": ["looks"], "sizeFraction": 0.3 }]
+            }]
+        });
+        let errs = validate_ui(ui, &[ContributionKind::UiLayouts]).unwrap_err();
+        assert_eq!(
+            errs[0].reason(),
+            Some("sizeFraction"),
+            "zone={zone}: {errs:?}"
+        );
+        assert_eq!(
+            errs[0].path(),
+            Some("/contributes/ui/layouts/0/docks/0/sizeFraction")
         );
     }
     let over_one = json!({
@@ -290,6 +309,21 @@ fn min_and_preferred_size_in_density_units() {
         errs[0].reason(),
         Some("defaultZoneOutsideZones"),
         "{errs:?}"
+    );
+
+    // `defaultZone` without `zones` refused.
+    let default_without_zones = pane(json!({
+        "defaultZone": "right"
+    }));
+    let errs = validate_ui(default_without_zones, &[ContributionKind::UiSurfaces]).unwrap_err();
+    assert_eq!(
+        errs[0].reason(),
+        Some("defaultZoneOutsideZones"),
+        "{errs:?}"
+    );
+    assert_eq!(
+        errs[0].path(),
+        Some("/contributes/ui/surfaces/panes/0/defaultZone")
     );
 
     // Duplicate zone in pane's `zones` refused.
@@ -424,4 +458,58 @@ fn ui_layout_key_resolves_layout_ref() {
     assert_eq!(unset.fallback, Some(LayoutFallbackReason::Unset));
     let invalid = resolve_ui_layout(Some(&json!(true)), &installed, None);
     assert_eq!(invalid.fallback, Some(LayoutFallbackReason::InvalidRef));
+}
+
+#[test]
+fn layout_title_message_key_checked() {
+    // Missing message key on layout `title` refused by `validate::messages`.
+    let missing = json!({
+        "layouts": [{
+            "name": "edit",
+            "title": "layout.missing",
+            "docks": [{ "zone": "left", "surfaces": ["looks"] }]
+        }]
+    });
+    let errs = validate_ui(missing, &[ContributionKind::UiLayouts]).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("messageKeyMissing"), "{errs:?}");
+    assert_eq!(errs[0].path(), Some("/contributes/ui/layouts/0/title"));
+
+    // Malformed message key on layout `title` refused.
+    let malformed = json!({
+        "layouts": [{
+            "name": "edit",
+            "title": "Not A Key",
+            "docks": [{ "zone": "left", "surfaces": ["looks"] }]
+        }]
+    });
+    let errs = validate_ui(malformed, &[ContributionKind::UiLayouts]).unwrap_err();
+    assert_eq!(errs[0].reason(), Some("messageKey"), "{errs:?}");
+    assert_eq!(errs[0].path(), Some("/contributes/ui/layouts/0/title"));
+}
+
+#[test]
+fn place_in_supported_zones_edge_cases() {
+    let layout = LayoutContribution {
+        name: "multi".into(),
+        title: None,
+        docks: vec![DockAssignment {
+            zone: DockZone::WindowSecondary,
+            surfaces: vec!["@acme/pack:monitor".into()],
+            size_fraction: None,
+        }],
+    };
+
+    // When a surface's declared default zone is also unsupported by the client, fall back to the
+    // first supported zone.
+    let mut defaults = BTreeMap::new();
+    defaults.insert("@acme/pack:monitor".into(), DockZone::Floating);
+    let supported = [DockZone::Left, DockZone::Right];
+    let placed = place_in_supported_zones(&layout, &supported, &defaults);
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].zone, DockZone::Left);
+    assert_eq!(placed[0].surfaces, vec!["@acme/pack:monitor"]);
+
+    // When `supported_zones` is empty, nothing is placed.
+    let none = place_in_supported_zones(&layout, &[], &defaults);
+    assert!(none.is_empty());
 }

@@ -255,7 +255,7 @@ pub(super) fn contrast_warnings(m: &Manifest) -> Vec<PlanWarning> {
         .into_iter()
         .map(|w| {
             PlanWarning::new(
-                w.code,
+                &w.code,
                 json!({
                     "theme": w.theme,
                     "roles": w.roles,
