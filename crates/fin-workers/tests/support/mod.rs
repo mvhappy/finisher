@@ -129,7 +129,9 @@ pub fn spawn(family: &str) -> Proc {
     spawn_with(&[family], &[])
 }
 
-/// `fin-workers <args…>` with a cleared environment plus `env`.
+/// `fin-workers <args…>` with a cleared environment plus `env`. Its stderr is dropped, unless
+/// the test runs with `FIN_TEST_WORKER_STDERR_DIR=<dir>`: then each worker's stderr is kept in
+/// `<dir>/<test pid>-<n>.log` (#287: a test worker's backtrace on a fatal signal).
 pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
     let stderr = match std::env::var_os("FIN_TEST_WORKER_STDERR_DIR") {
         Some(d) => {

@@ -392,6 +392,44 @@ fn signal_of(s: ExitStatus) -> Option<i32> {
     std::os::unix::process::ExitStatusExt::signal(&s)
 }
 
+/// #287: a test worker on macOS writes its frames to stderr on `SIGSEGV`, then still dies by
+/// it (`src/test_family/segv_trace.rs`).
+#[cfg(target_os = "macos")]
+#[test]
+fn a_fatal_signal_writes_a_backtrace_and_still_kills() {
+    use std::io::Read;
+    let mut cmd = Command::new(BIN);
+    cmd.arg("test")
+        .env_clear()
+        .env("FIN_TEST_MARKER", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    // `hello` is written after the handler is installed (`test_family::capture_start`).
+    let mut hello = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut hello)
+        .unwrap();
+    assert!(hello.contains("hello"), "{hello}");
+    // SAFETY: signals the child this test spawned and has not reaped.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGSEGV) }, 0);
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    assert_eq!(signal_of(child.wait().unwrap()), Some(libc::SIGSEGV));
+    assert!(err.contains("fin-workers: fatal signal 11\n"), "{err}");
+    assert!(
+        err.contains("on_fatal_signal"),
+        "the handler's own frame: {err}"
+    );
+    assert!(err.contains("fin-workers: end of backtrace"), "{err}");
+}
+
 #[test]
 fn crash_kinds_die_as_asked() {
     let (begun, s) = crash_exit("exit", json!({}));
