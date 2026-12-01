@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_20975612",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Добробут","startMs":800,"endMs":1400},
+    {"text":"і","startMs":1400,"endMs":1470},
+    {"text":"щастя","startMs":1470,"endMs":1870},
+    {"text":"країни","startMs":1870,"endMs":2380},
+    {"text":"з","startMs":2380,"endMs":2450},
+    {"text":"найбільшим","startMs":2450,"endMs":3010},
+    {"text":"населенням","startMs":3010,"endMs":3690},
+    {"text":"у","startMs":3690,"endMs":3740},
+    {"text":"світі","startMs":3740,"endMs":4240},
+    {"text":"залежить","startMs":4430,"endMs":5030},
+    {"text":"від","startMs":5030,"endMs":5160},
+    {"text":"цього.","startMs":5160,"endMs":5540}
+  ]
+}

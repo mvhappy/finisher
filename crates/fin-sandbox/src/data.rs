@@ -12,6 +12,8 @@ const PLUGIN_SYSTEM_MACOS: &str = include_str!("../data/macos/plugin-system.txt"
 const PLUGIN_SYSTEM_WINDOWS: &str = include_str!("../data/windows/plugin-system.txt");
 const HOME_LINUX: &str = include_str!("../data/linux/toolchain-home.txt");
 const ROOTS_LINUX: &str = include_str!("../data/linux/toolchain-roots.txt");
+const HOME_MACOS: &str = include_str!("../data/macos/toolchain-home.txt");
+const ROOTS_MACOS: &str = include_str!("../data/macos/toolchain-roots.txt");
 const CLAUDE_LINUX: &str = include_str!("../data/linux/toolchain-claudeCode.txt");
 const CLAUDE_MACOS: &str = include_str!("../data/macos/toolchain-claudeCode.txt");
 const CLAUDE_WINDOWS: &str = include_str!("../data/windows/toolchain-claudeCode.txt");
@@ -64,22 +66,24 @@ pub fn toolchain_base(os: Os) -> Vec<&'static str> {
 }
 
 /// The user's own toolchain roots under the home on `os`, relative to it, `/`-separated
-/// (`data/linux/toolchain-home.txt`; owner answer O11, spec 7 §8.6.5). Only Linux has one: the
-/// `agent` row waits for it there; macOS and Windows get theirs with their rows.
+/// (`data/<os>/toolchain-home.txt`; owner answer O11, spec 7 §8.6.5). Linux and macOS have one;
+/// Windows gets its own with its row.
 pub fn toolchain_home(os: Os) -> Vec<&'static str> {
     match os {
         Os::Linux => entries(HOME_LINUX).collect(),
-        Os::Macos | Os::Windows => Vec::new(),
+        Os::Macos => entries(HOME_MACOS).collect(),
+        Os::Windows => Vec::new(),
     }
 }
 
 /// The install roots of toolchain managers on `os` (`data/linux/toolchain-roots.txt`; spec 7
 /// §8.6.5): `~/…` under the home, else absolute. Each is granted whole when a login `PATH` entry
-/// lies in it (`profile::user_toolchains`). Linux only, as the home list.
+/// lies in it (`profile::user_toolchains`). Linux and macOS, as the home list.
 pub fn toolchain_roots(os: Os) -> Vec<&'static str> {
     match os {
         Os::Linux => entries(ROOTS_LINUX).collect(),
-        Os::Macos | Os::Windows => Vec::new(),
+        Os::Macos => entries(ROOTS_MACOS).collect(),
+        Os::Windows => Vec::new(),
     }
 }
 

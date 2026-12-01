@@ -85,7 +85,7 @@ export interface EnsureOptions {
  * Windows: `lstat` of the name itself (a junction or a link reads as a link); anything but a
  * real directory is removed and the directory made, inheriting server data's owner-only DACL.
  */
-async function privateDir(p: string, platform: NodeJS.Platform): Promise<void> {
+export async function privateDir(p: string, platform: NodeJS.Platform): Promise<void> {
   if (platform === "win32") {
     const st = await lstat(p).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return undefined;
@@ -176,6 +176,16 @@ export async function removeHostDirs(agentsRoot: string, id: string): Promise<vo
 export function hostProjectDir(root: string, serverData: string): string {
   const { join } = process.platform === "win32" ? win32 : posix;
   return join(root, `fin-host-${createHash("sha256").update(serverData).digest("hex").slice(0, 16)}`);
+}
+
+/**
+ * The host project folder a host sandbox's `workspace` (`<project>/workspace/<host id>`) sits in,
+ * or undefined for any other workspace (a session's). Unix paths: the proofs' socket folders.
+ */
+export function hostProjectOf(workspace: string): string | undefined {
+  const workspaces = posix.dirname(workspace);
+  const project = posix.dirname(workspaces);
+  return posix.basename(workspaces) === "workspace" && posix.basename(project).startsWith("fin-host-") ? project : undefined;
 }
 
 /**

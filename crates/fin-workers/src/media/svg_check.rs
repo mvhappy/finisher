@@ -211,6 +211,59 @@ mod hooks {
 
     const MARK: &[u8] = b"<!--fin-test:svgCheck:";
 
+    /// The most re-touch passes `all_resident` makes before it gives up on `mincore`.
+    #[cfg(unix)]
+    const PASSES: usize = 50;
+
+    /// Makes every page of `buf` resident at the same time: `mlock` pins them where the
+    /// memlock limit allows it; otherwise up to `PASSES` passes touch every page again until
+    /// `mincore` finds them all in memory, then it goes on (the peak assertion reports the
+    /// measured value, rather than the worker spinning).
+    #[cfg(unix)]
+    fn all_resident(buf: &mut [u8]) {
+        let page = page_size();
+        // SAFETY: `buf` is a live allocation of `buf.len()` bytes; `mlock` only pins it, and
+        // `drop` (`munmap` or `free`) releases the lock with the memory.
+        if unsafe { libc::mlock(buf.as_ptr().cast(), buf.len()) } == 0 {
+            return;
+        }
+        for _ in 0..PASSES {
+            for i in (0..buf.len()).step_by(page) {
+                // SAFETY: `i` is inside `buf`; a volatile read-write keeps the touch.
+                unsafe {
+                    let p = buf.as_mut_ptr().add(i);
+                    std::ptr::write_volatile(p, std::ptr::read_volatile(p));
+                }
+            }
+            if resident(buf, page) {
+                return;
+            }
+        }
+    }
+
+    /// Windows charges the commit, not the resident set: nothing to pin.
+    #[cfg(not(unix))]
+    fn all_resident(_buf: &mut [u8]) {}
+
+    /// Whether `mincore` finds every page of `buf` in memory.
+    #[cfg(unix)]
+    fn resident(buf: &[u8], page: usize) -> bool {
+        // `mincore` takes a page-aligned start: from the page `buf` begins in.
+        let start = buf.as_ptr() as usize & !(page - 1);
+        let len = buf.as_ptr() as usize + buf.len() - start;
+        let mut vec = vec![0; len.div_ceil(page)];
+        // SAFETY: `start..start + len` covers only pages of `buf`'s mapping; `vec` holds one
+        // byte per page of it.
+        let r = unsafe { libc::mincore(start as *mut _, len, vec.as_mut_ptr()) };
+        r == 0 && vec.iter().all(|&v| v & 1 == 1)
+    }
+
+    #[cfg(unix)]
+    fn page_size() -> usize {
+        // SAFETY: `sysconf` reads a constant of the system.
+        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096)
+    }
+
     /// The marker's action: `crash` aborts, `hang` sleeps for good, `grow` touches 8 MiB every
     /// 10 ms up to 2 GiB (the host's memory limit ends it), `burst` lowers the address-space
     /// limit to 512 MiB and allocates past it at once, `peak<N>` touches N MiB, holds it for
@@ -255,11 +308,22 @@ mod hooks {
                         .ok()
                         .and_then(|n| n.parse().ok())
                         .unwrap_or(0);
+                    // Every word distinct (xorshift): a page holding one byte compresses to
+                    // nearly nothing, and under memory pressure macOS's compressor can take it
+                    // out of the resident set while it is held, so a fresh worker's `ru_maxrss`
+                    // would read below the peak (#189: seen with cold checks under load).
                     let mut held = vec![0u8; mib << 20];
-                    for i in (0..held.len()).step_by(4096) {
-                        held[i] = 1;
+                    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+                    for w in held.as_chunks_mut::<8>().0 {
+                        x ^= x << 13;
+                        x ^= x >> 7;
+                        x ^= x << 17;
+                        *w = x.to_ne_bytes();
                     }
                     std::hint::black_box(&mut held);
+                    // Distinct words alone still page out under pressure (#1020: 110 of 200 MiB
+                    // resident): the peak is reached only once every page is resident at once.
+                    all_resident(&mut held);
                     std::thread::sleep(Duration::from_millis(300));
                     drop(held);
                     Ok(())

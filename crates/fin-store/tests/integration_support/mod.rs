@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use fin_core::{CommittedTx, CoreError, Op, Rational, SCHEMA_VERSION, Tx, VideoInfo};
+use fin_store::lease::scheduler::Handle;
 use fin_store::lease::{FakeClock, LeaseState, MonoClock};
 use fin_store::names::SegmentName;
 use fin_store::segment::{self, Segment};
@@ -17,6 +18,10 @@ use fin_store::{MAIN, OpenOptions, Store, TickReport};
 use tempfile::TempDir;
 
 pub mod diverge;
+mod move_folder;
+
+#[allow(unused_imports)] // Only the targets that move a project folder use it.
+pub use move_folder::move_folder;
 
 pub struct Env {
     _tmp: TempDir,
@@ -90,6 +95,21 @@ impl Env {
         }
     }
 
+    /// Advances the fake clock by `secs` a second at a time, and after each second waits until
+    /// every table of `tables` has run step 5 twice (the second poll reads the moved clock; a
+    /// table with nothing held, or whose thread ended, is not waited for). Each table so judges
+    /// every second on the fake clock, whenever its thread gets the CPU: its beats are on time
+    /// (no self-fence), and an idle window starts at the second its activity changed and ends
+    /// within the advance. With [`Env::advance`] a thread starved on a loaded host can see an
+    /// export late, or never poll past the window, and keep a lease the test expects released
+    /// (#990).
+    pub fn advance_stepped(&self, tables: &[Arc<Handle>], secs: u64) {
+        for _ in 0..secs {
+            self.clock.advance(Duration::from_secs(1));
+            settle(tables);
+        }
+    }
+
     /// [`Env::advance`] for a test whose store `s` must keep its lease across the advance: past
     /// 6 s with no successful beat (one is due every 5 s), it waits up to 5 s of real time for
     /// `s`'s heartbeat thread before moving on. On a loaded host (Windows, a file's tests in
@@ -137,19 +157,21 @@ impl Env {
     }
 
     /// Takes `branch`'s lease as a writer retrying would: an attempt every 2 s (fake), polling
-    /// between, until held (at most 120 s).
+    /// between, until held (at most 120 s). The 2 s are stepped ([`Env::advance_stepped`]) over
+    /// `s`'s tables: the leases `s` holds beat, and idle-release when due, on the fake clock
+    /// through the wait (#990).
     pub fn take_branch(&self, s: &mut Store, branch: &str) {
         let mut waited = 0;
         while !s.acquire_for_test(branch) {
             assert!(waited <= 120, "not taken: {:?}", s.lease_state_of(branch));
-            self.advance(2);
+            self.advance_stepped(&tables(&[s]), 2);
             waited += 2;
             self.poll(s);
         }
         // Until U2 stage 3 Task 7 one gate blocks every branch after an acquisition: caught up.
         while s.read_only_for(branch).is_some() {
             assert!(waited <= 120, "not writable: {:?}", s.read_only_for(branch));
-            self.advance(2);
+            self.advance_stepped(&tables(&[s]), 2);
             waited += 2;
             self.poll(s);
         }
@@ -162,6 +184,30 @@ impl Env {
         self.advance(3);
         first + self.poll(s).export.segments_written
     }
+}
+
+/// Waits until every table of `tables` has run step 5 twice (the second poll reads the clock as
+/// it is now; a table with nothing held, or whose thread ended, is not waited for): whatever is
+/// due at the fake clock's now (a beat, an idle release) has run.
+pub fn settle(tables: &[Arc<Handle>]) {
+    for t in tables {
+        t.wait_idle_steps_while_held(2);
+    }
+}
+
+/// The lease tables of `stores`' leases (one per store and run), each once.
+pub fn tables(stores: &[&Store]) -> Vec<Arc<Handle>> {
+    let mut out: Vec<Arc<Handle>> = vec![];
+    for s in stores {
+        for b in s.held_branches_for_test() {
+            if let Some(l) = s.lease_of(&b)
+                && !out.iter().any(|t| Arc::ptr_eq(t, l.scheduler()))
+            {
+                out.push(l.scheduler().clone());
+            }
+        }
+    }
+    out
 }
 
 pub fn asset(path: &str) -> Op {
@@ -254,9 +300,10 @@ pub fn catch_up(s: &mut Store) {
     let clock = CLOCK
         .with(|c| c.borrow().clone())
         .expect("an Env on this thread");
+    let held = tables(&[&*s]);
     for _ in 0..11 {
         clock.advance(Duration::from_secs(1));
-        std::thread::sleep(Duration::from_millis(5));
+        settle(&held);
     }
     s.poll_now_for_test();
     s.tick_report(clock.now()).unwrap();

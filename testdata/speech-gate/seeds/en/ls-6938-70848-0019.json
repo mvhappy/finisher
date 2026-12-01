@@ -1,0 +1,33 @@
+{
+  "clip": "ls-6938-70848-0019",
+  "source": "mfa-3.4.4/english_mfa-v3.1.0",
+  "words": [
+    {"text":"ON","startMs":230,"endMs":430},
+    {"text":"THE","startMs":430,"endMs":530},
+    {"text":"TWENTY","startMs":530,"endMs":860},
+    {"text":"SEVENTH","startMs":860,"endMs":1290},
+    {"text":"OCCURRED","startMs":1360,"endMs":1720},
+    {"text":"THE","startMs":1720,"endMs":1800},
+    {"text":"DEBATE","startMs":1800,"endMs":2330},
+    {"text":"ON","startMs":2470,"endMs":2700},
+    {"text":"THE","startMs":2700,"endMs":2800},
+    {"text":"LAND","startMs":2800,"endMs":3140},
+    {"text":"QUESTION","startMs":3140,"endMs":3740},
+    {"text":"WHICH","startMs":4210,"endMs":4440},
+    {"text":"REVEALED","startMs":4490,"endMs":4860},
+    {"text":"THE","startMs":4860,"endMs":4970},
+    {"text":"DIFFERENCES","startMs":4970,"endMs":5620},
+    {"text":"BETWEEN","startMs":5660,"endMs":5980},
+    {"text":"THE","startMs":5980,"endMs":6070},
+    {"text":"AGRARIAN","startMs":6070,"endMs":6710},
+    {"text":"PROGRAMME","startMs":6710,"endMs":7310},
+    {"text":"OF","startMs":7370,"endMs":7550},
+    {"text":"THE","startMs":7590,"endMs":7690},
+    {"text":"BOLSHEVIKI","startMs":7690,"endMs":8620},
+    {"text":"AND","startMs":8620,"endMs":8880},
+    {"text":"THE","startMs":8880,"endMs":8980},
+    {"text":"LEFT","startMs":8980,"endMs":9280},
+    {"text":"SOCIALIST","startMs":9280,"endMs":9840},
+    {"text":"REVOLUTIONARIES","startMs":9840,"endMs":10690}
+  ]
+}

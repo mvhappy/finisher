@@ -136,6 +136,24 @@ pub struct ProjectStatusView {
     /// `status()` only (absent elsewhere): the long call running now, `null` when none is. The
     /// rest is then the status cached after the last tick or long call.
     pub busy: Option<Busy>,
+    /// `project.status` only (absent elsewhere; finisherd adds it): the automatic refreshes of a
+    /// changed original committed since the project opened on this server, oldest first (the
+    /// `system:refresh` records, 6E Task 29).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_refreshed: Option<Vec<Refreshed>>,
+}
+
+/// One automatic refresh in a status (`ProjectStatusView::auto_refreshed`): the asset, when it
+/// was committed here, its record's txId and the branch id it was written on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Refreshed {
+    pub asset: String,
+    /// A timestamp (the output conventions, #571): `format: unix-ms`.
+    #[schemars(extend("format" = "unix-ms"))]
+    pub refreshed_at: i64,
+    pub tx_id: String,
+    pub branch: String,
 }
 
 /// The long call a status was answered during (`status()`'s `busy`).

@@ -170,7 +170,9 @@ describe("agent migration 0019", () => {
       ["Q", "OTHER"],
     ]);
     for (const r of rows) expect(r.endedAt).toBeGreaterThanOrEqual(before);
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 20, minReaderVersion: 15 });
+    // Additive, so 0019 left readers from 15; agent 0022 (8J Task 5) raised them to 22.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ minReaderVersion: 22 });
+    expect(CONTROL_CHAINS.get("agent")!.formatVersion).toBeGreaterThanOrEqual(19);
     db.close();
   });
 });

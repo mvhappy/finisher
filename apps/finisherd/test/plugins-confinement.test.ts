@@ -57,7 +57,6 @@ async function engine(): Promise<{ t: TestEngine; submit: (op: Record<string, un
   const t = await testEngine({
     serverData,
     testKinds: false,
-    timing: { hungMs: 1500 },
     register: (r) => {
       registerPluginFamily(r, { serverData, installed: (id) => tables?.installedFull(id), generations: gens });
       r.registerKind(ECHO);
@@ -98,12 +97,12 @@ describe.skipIf(!UNIX || !LANDLOCK)("plugins under the plugin profile (sp8b Task
     const port = await listener();
     const first = await submit({ op: "connect", port });
     expect(first.state, JSON.stringify(first.error)).toBe("succeeded");
-    // Refused: by the profile (EACCES, EPERM) or, on a Node whose permission model controls the
-    // network (Node 25+), by Node first; Node 24 has no network control, so there only the
-    // profile refuses it. fin-sandbox's spawner tests observe the profile's own denials with
-    // these grants (`a_plugin_with_finisherds_grants_starts_native_and_node`).
+    // Refused: Node 26's permission model refuses sockets (ERR_ACCESS_DENIED) before the profile
+    // (EACCES, EPERM) sees them; under Node 24 it did not, so there only the profile refused it.
+    // fin-sandbox's spawner tests observe the profile's own denials with these grants
+    // (`a_plugin_with_finisherds_grants_starts_native_and_node`).
     expect(first.result).toMatchObject({ connected: false });
-    expect((first.result as { error: string }).error).toMatch(/EACCES|EPERM|ERR_ACCESS_DENIED/);
+    expect((first.result as { error: string }).error).toBe("ERR_ACCESS_DENIED");
     // warm_plugin_stays_warm_under_profile: the next job is served by the same process.
     const a = (await submit({ op: "env" })).result as { pid: number };
     const b = (await submit({ op: "env" })).result as { pid: number };
@@ -119,6 +118,10 @@ describe.skipIf(!UNIX || !LANDLOCK)("plugins under the plugin profile (sp8b Task
     expect(t.engine.workers().caps.profiles.plugin).toBe("disabled");
     const v = await submit({ op: "env" });
     expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
+    // Unconfined, Node 26's permission model still refuses a socket (under Node 24 it connected).
+    const c = await submit({ op: "connect", port: await listener() });
+    expect(c.state, JSON.stringify(c.error)).toBe("succeeded");
+    expect(c.result).toMatchObject({ connected: false, error: "ERR_ACCESS_DENIED" });
   });
 
   test("landlock_disabled_runs_with_warning: in READY but the mechanism disabled, plugins run unconfined", async () => {

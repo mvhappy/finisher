@@ -28,7 +28,8 @@ import type { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import { attemptJson } from "../errors.ts";
-import { BUNDLED_BY, type Installed, type Lifecycle } from "./lifecycle.ts";
+import type { Installed, Lifecycle } from "./lifecycle.ts";
+import { installedBy, verifiedBy } from "./provenance.ts";
 import { actorOf } from "./tables.ts";
 import type { PluginTables } from "./tables.ts";
 
@@ -91,8 +92,8 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   /** The compiled-in native packages (those with a platform-free hash). */
   const nativeIds = new Set((JSON.parse(native.bundledList()) as Array<{ id: string; restHash?: string }>).filter((e) => e.restHash !== undefined).map((e) => e.id));
   let status: BundledStatus = { integrity: bundledIntegrity(), executables, plugins: [] };
-  const by = BUNDLED_BY;
-  const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable", details: Record<string, unknown>, code?: string) =>
+  const by = installedBy.app;
+  const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable" | "plugin.agents", details: Record<string, unknown>, code?: string) =>
     audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", ...(code === undefined ? {} : { code }), details: code === undefined ? details : { ...details, code } });
 
   /** The audit rows of an install or update: the permission count is the diff. */
@@ -102,6 +103,8 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
     const base = { pluginId: p.plugin.id, version: p.plugin.version };
     record(done.action === "install" ? "plugin.install" : "plugin.update", { ...base, permissionsAdded: added, risk: p.risk, auto: true });
     if (added > 0) record("plugin.grant", { ...base, permissionsAdded: added, auto: true });
+    // The preset of a first install, or the reset of a widening replacement (8J Task 2).
+    if (done.agents !== undefined) record("plugin.agents", { ...base, ...done.agents, auto: true });
   };
 
   const one = (v: Verified, folders: ReadonlySet<string>): Effect.Effect<BundledItem, FinError> =>
@@ -112,7 +115,7 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
         if (yield* lifecycle.revokeBundled(v.id)) record("plugin.revoke", { pluginId: v.id, version: row?.version ?? v.version }, "PLUGIN_BUNDLED_MISMATCH");
         return item;
       }
-      if (row !== undefined && row.source === "bundled" && row.version === v.version && row.treeHash === v.treeHash) {
+      if (row !== undefined && verifiedBy.compiledHash(row) && row.version === v.version && row.treeHash === v.treeHash) {
         // Its store folder is gone (#192): placed again from the app, the row's switch kept.
         if (!folders.has(row.dir)) {
           yield* lifecycle.installBundled(root, v, { refill: true });

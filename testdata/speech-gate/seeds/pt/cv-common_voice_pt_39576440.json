@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_pt_39576440",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Usamos","startMs":790,"endMs":1380},
+    {"text":"o","startMs":1380,"endMs":1440},
+    {"text":"Lean","startMs":1440,"endMs":1670},
+    {"text":"Canvas","startMs":1940,"endMs":2670},
+    {"text":"para","startMs":2730,"endMs":2940},
+    {"text":"planejar","startMs":2940,"endMs":3560},
+    {"text":"nosso","startMs":3560,"endMs":3840},
+    {"text":"modelo","startMs":3840,"endMs":4240},
+    {"text":"de","startMs":4240,"endMs":4390},
+    {"text":"negócios.","startMs":4390,"endMs":5260}
+  ]
+}

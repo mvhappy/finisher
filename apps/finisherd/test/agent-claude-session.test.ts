@@ -5,7 +5,7 @@
 // wrap the sandbox's `spawn` to see every signal and option.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -31,6 +31,7 @@ import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { claudeHomeOf, signInClaude } from "./support/claude-sign-in.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { located } from "./support/located.ts";
 
 const WIN = process.platform === "win32";
 const FAKE = debugBin("fake-claude");
@@ -38,7 +39,6 @@ const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolv
 const REQUIRE = process.env.FIN_REQUIRE_SERVER === "1";
 const withFake = test.skipIf(WIN || (!existsSync(FAKE) && !REQUIRE));
 const VERSION = "2.1.321";
-
 const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
 beforeAll(() => {
   process.env.FIN_TEST_HOOKS = "1";
@@ -661,7 +661,7 @@ async function openWatched(script: Record<string, unknown>, opts: WatchOptions &
     ...(opts.toolRules === undefined ? {} : { toolRules: () => opts.toolRules! }),
     ...(opts.os === undefined ? {} : { os: opts.os }),
     ...(opts.initializeTimeoutMs === undefined ? {} : { initializeTimeoutMs: opts.initializeTimeoutMs }),
-    detect: () => Effect.succeed({ path: binary, version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
+    detect: () => Effect.succeed({ ...located(binary), version: opts.version ?? VERSION, floor: CLAUDE_FLOOR, signedIn: opts.signedIn ?? true, ...(opts.accountHash === undefined ? {} : { accountHash: opts.accountHash }), ...(opts.authMethod === undefined ? {} : { authMethod: opts.authMethod }), ...(opts.gitBash === undefined ? {} : { gitBash: opts.gitBash }) }),
   });
   const ref = opts.resume === true ? { kind: "claudeCode", id: sessionUuid(s.id) } : null;
   const spec: SessionSpec = { sessionId: s.id, projectId: s.projectId, model: "default", role: "editor", mode: "draft", system: "You edit.", cwd: box.workspace, env: box.env, providerRef: ref, tools: opts.tools ?? ["Read", "Bash"], sandbox: watched, ...(opts.gate === undefined ? {} : { gate: opts.gate }) };
@@ -1411,6 +1411,39 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
     expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "unavailable", reason: "loosened", loosened, sites: ["example.com"], unconfined: true })]);
   });
 
+  withFake("read_denies_wired (#189): an unconfined session's settings deny server data, its own folders the holes; both reach its own check", async () => {
+    const restrictions = { fs_allow_write: [], unix_sockets: [], allow_all_unix_sockets: false, network_allowed_domains: [] };
+    const dialog = (r: Record<string, unknown>) => ({ enabled: true, mode: "regular", unsandboxed_fallback: false, excluded_commands: [], policy_origins: [], restrictions: { ...restrictions, ...r } });
+    const open = (r: Record<string, unknown>) => openWatched({ ...oneTurn, sandboxDialog: dialog(r) }, { autoMode: true, bashSandbox: true, version: SANDBOX_STATUS_SINCE, bashSandboxProof: async () => "pass" });
+    const turn = async (w: Watched) => {
+      await run(w.provider.startTurn({ runId: "r1", text: "go" })).then(() => waitFor(w, "turnCompleted"));
+      const argv = w.spawns.at(-1)!.argv;
+      return JSON.parse(readFileSync(argv[argv.indexOf("--settings") + 1]!, "utf8")) as { permissions: { deny?: string[] }; sandbox?: { filesystem?: { allowRead: string[] } } };
+    };
+    const data = (mkdirSync(join(tmp, "data"), { recursive: true }), realpathSync(join(tmp, "data")));
+    // 1. Server data denied in full; the session's own folders (its credential, its CLI temporary directory) the holes; on.
+    const w = await open({}), s = await turn(w);
+    expect(s.permissions.deny).toEqual(expect.arrayContaining([`Read(/${data})`, `Read(/${data}/**)`]));
+    // Its CLI temporary directory outside server data (#189): read and written, its parent the shell's denyRead, no Read rule.
+    const [own, holes] = [realpathSync(String(w.spawns.at(-1)!.opts.env?.CLAUDE_CODE_TMPDIR)), s.sandbox?.filesystem?.allowRead ?? []];
+    expect([holes.includes(own), holes.some((h) => h.startsWith(join(data, "agents")) && h.endsWith("/credential.json"))]).toEqual([true, true]);
+    expect([own.startsWith(data), holes.includes(data), s.permissions.deny!.some((r) => r.includes(basename(dirname(own))))]).toEqual([false, false, false]);
+    expect(s.sandbox?.filesystem).toMatchObject({ denyRead: expect.arrayContaining([dirname(own)]), allowWrite: expect.arrayContaining([own]) });
+    expect(named(w, "bashSandbox")).toEqual([expect.objectContaining({ state: "on", unconfined: false })]);
+    await w.close();
+    // 2. Holes and rules reach the check: exactly the holes loosen nothing, another is loosened, an ignored rule is read open.
+    const checks: [Record<string, unknown>, Record<string, unknown>][] = [
+      [{ fs_allow_read: holes }, { state: "on" }],
+      [{ fs_allow_read: [...holes, "/u/.ssh"] }, { state: "unavailable", reason: "loosened", unconfined: true }],
+      [{ ignored_glob_patterns: [`${data}/**`] }, { state: "unavailable", reason: "readOpen", unconfined: true }],
+    ];
+    for (const [r, want] of checks) {
+      const v = await open(r);
+      await turn(v).then(() => expect(named(v, "bashSandbox")).toEqual([expect.objectContaining(want)]));
+      await v.close();
+    }
+  });
+
   withFake("bash_sandbox_status_skipped_before_2_1_321 (review S5): no keys, unavailable, the reason named", async () => {
     const w = await openWatched(oneTurn, { autoMode: true, bashSandbox: true, version: "2.1.320" });
     await run(w.provider.startTurn({ runId: "r1", text: "go" }));
@@ -1445,7 +1478,8 @@ describe("auto mode's start notices and Windows' Git Bash (7D Task 20)", () => {
       const role = readFileSync(argv[argv.indexOf("--append-system-prompt-file") + 1]!, "utf8");
       expect(named(w, "framesWithheld")).toEqual(withheld ? [{ harness: "claudeCode", reason: "off" }] : []);
       expect(role.endsWith(FRAMES_CLI_NOTE)).toBe(withheld);
-      if (!withheld) expect(deny).toBeUndefined();
+      // Frames sent: no image rule; the read denies of the unconfined CLI (#189) may be there.
+      if (!withheld) expect((deny ?? []).filter((r) => r.endsWith(".png)"))).toEqual([]);
       else {
         // The CLI runs in the session workspace (its cwd): all of `workspace/`, and the resolved `shared/`.
         const ws = String(w.spawns.at(-1)!.opts.cwd);

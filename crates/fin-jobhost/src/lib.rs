@@ -76,7 +76,8 @@ pub struct Timing {
     pub kill_wait_ms: u32,
     /// The memory sampling interval (process groups: the host checks group limits).
     pub rss_sample_ms: u32,
-    /// After an exit, how long stdout may stay silent before `Exit` is sent anyway.
+    /// After an exit, how long stdout may stay silent (its reader waiting on an empty pipe)
+    /// before `Exit` is sent anyway.
     pub exit_drain_ms: u32,
 }
 
@@ -165,6 +166,10 @@ pub struct HostOptions {
     /// dropped callback is the caller's to answer).
     #[cfg(feature = "test-hooks")]
     pub panic_on_spawn_for_test: bool,
+    /// How long the stdout reader sleeps after it marks itself waiting and before each read
+    /// (tests: a reader that a loaded host does not schedule while its pipe fills).
+    #[cfg(feature = "test-hooks")]
+    pub reader_stall_for_test: Option<std::time::Duration>,
 }
 
 /// See [`HostOptions::after_send_for_test`].
@@ -222,6 +227,8 @@ impl HostOptions {
             panic_on_start_for_test: false,
             #[cfg(feature = "test-hooks")]
             panic_on_spawn_for_test: false,
+            #[cfg(feature = "test-hooks")]
+            reader_stall_for_test: None,
         }
     }
 }

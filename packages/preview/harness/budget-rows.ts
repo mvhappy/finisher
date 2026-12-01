@@ -7,6 +7,7 @@
 import { measureQuanta, QuantumBudget } from "./audio/mix-ahead.ts";
 import { instantiate, MixerCore, QUANTUM } from "./audio/worklet.ts";
 import { tone, wholeRing } from "./audio-rows.ts";
+import { AudioClock } from "./clock/scheduler.ts";
 import { mount } from "./mount.ts";
 import type { Player, PlayerReport } from "./player.ts";
 import type { FrameSeen } from "./player-rows.ts";
@@ -16,8 +17,16 @@ export interface BudgetMount {
   ws: string;
   projectId: string;
   timeline: string;
+  /** The canvas's pixel size (the composite's output). */
   width: number;
   height: number;
+  /** Its CSS size (default the pixel size). */
+  cssWidth?: number;
+  cssHeight?: number;
+  /** The providers the player is offered (default the player's own order). */
+  providers?: Array<"compositor" | "serverFrames">;
+  /** Time each composite on the GPU (`PlayerOptions.gpuTiming`, #860). */
+  gpuTiming?: boolean;
 }
 
 export interface Beep {
@@ -37,6 +46,17 @@ export interface Played {
   startedAt: number;
   stoppedAt: number;
   report: PlayerReport;
+  /**
+   * The context's `outputLatency` and `baseLatency` at the run's end, and the mean `contextTime ×
+   * 1000 − performanceTime` over the run's distinct `getOutputTimestamp` pairs (#810), ms; null
+   * where the browser has no such field or no pair came.
+   */
+  audio: { outputLatencyMs: number | null; baseLatencyMs: number | null; timestampOffsetMs: number | null; pairs: number };
+}
+
+/** How a run ends: `suspend` suspends the context after the pause (the long-pause path, #810). */
+export interface PlayOptions {
+  suspend?: boolean;
 }
 
 const RATE = 48_000;
@@ -72,6 +92,8 @@ interface Live {
   mixer: { ctx: AudioContext; node: AudioWorkletNode } | undefined;
   beeps: Beep[];
   tap?: AudioWorkletNode;
+  /** The timer that feeds the tap's clock a timestamp pair every few ms (`attachTap`). */
+  feed?: ReturnType<typeof setInterval>;
 }
 let live: Live | undefined;
 const need = (): Live => {
@@ -88,7 +110,7 @@ async function mountPlayer(o: BudgetMount): Promise<PlayerReport> {
   const canvas = document.createElement("canvas");
   canvas.width = o.width;
   canvas.height = o.height;
-  Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", width: `${o.width}px`, height: `${o.height}px` });
+  Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", width: `${o.cssWidth ?? o.width}px`, height: `${o.cssHeight ?? o.height}px` });
   document.body.append(canvas);
   const Native = globalThis.AudioWorkletNode;
   let mixer: Live["mixer"];
@@ -101,7 +123,7 @@ async function mountPlayer(o: BudgetMount): Promise<PlayerReport> {
   globalThis.AudioWorkletNode = Spy;
   let player: Player;
   try {
-    player = await mount({ canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline });
+    player = await mount({ canvas, rpc: client, projectId: o.projectId, branch: "main", timeline: o.timeline, ...(o.providers === undefined ? {} : { providers: o.providers }), ...(o.gpuTiming === true ? { gpuTiming: true } : {}) });
   } finally {
     globalThis.AudioWorkletNode = Native;
   }
@@ -122,10 +144,18 @@ async function attachTap(l: Live): Promise<void> {
     URL.revokeObjectURL(url);
   }
   const tap = new AudioWorkletNode(ctx, "fin-beep-tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+  // Each beep is mapped to performance time through the averaged clock (`AudioClock`), not one raw
+  // `getOutputTimestamp` pair: on Windows a single pair is off the true line by up to ±5 ms (6F Task
+  // 25), which spread the beeps' mapping past this row's 5 ms bound. The clock is fed every 5 ms
+  // (it averages the pairs it has seen), so its average is full from the first beep, not only after
+  // a pair per beep has been taken.
+  const clock = new AudioClock(ctx);
+  l.feed = setInterval(() => clock.at(performance.now()), 5);
   tap.port.onmessage = (e: MessageEvent<{ frame: number }>) => {
-    const ts = ctx.getOutputTimestamp();
-    if (ts.contextTime === undefined || ts.performanceTime === undefined) return;
-    l.beeps.push({ frame: e.data.frame, perfMs: ts.performanceTime + (e.data.frame / ctx.sampleRate - ts.contextTime) * 1000 });
+    const now = performance.now();
+    const heard = clock.at(now);
+    if (heard === undefined) return;
+    l.beeps.push({ frame: e.data.frame, perfMs: now + (e.data.frame / ctx.sampleRate - heard) * 1000 });
   };
   node.connect(tap);
   tap.connect(ctx.destination);
@@ -138,8 +168,27 @@ const seconds = (r: string): number => {
   return Number(n) / Number(d);
 };
 
+const ms = (x: number | undefined): number | null => (typeof x === "number" && Number.isFinite(x) ? x * 1000 : null);
+
+/** Every new `getOutputTimestamp` pair's `contextTime × 1000 − performanceTime` until `stop`, read every 10 ms. */
+function samplePairs(ctx: AudioContext | undefined): () => { timestampOffsetMs: number | null; pairs: number } {
+  const offsets: number[] = [];
+  let last: number | undefined;
+  const timer = setInterval(() => {
+    const ts = ctx?.getOutputTimestamp();
+    const c = ts?.contextTime ?? 0;
+    if (!(c > 0) || c === last) return;
+    last = c;
+    offsets.push(c * 1000 - (ts?.performanceTime ?? 0));
+  }, 10);
+  return () => {
+    clearInterval(timer);
+    return { timestampOffsetMs: offsets.length === 0 ? null : offsets.reduce((a, x) => a + x, 0) / offsets.length, pairs: offsets.length };
+  };
+}
+
 /** Plays from 0 for `forSeconds` of timeline, recording every rAF, frame event and beep; then pauses. */
-async function play(forSeconds: number): Promise<Played> {
+async function play(forSeconds: number, o: PlayOptions = {}): Promise<Played> {
   const l = need();
   await attachTap(l);
   await l.player.seek("0");
@@ -153,6 +202,7 @@ async function play(forSeconds: number): Promise<Played> {
     requestAnimationFrame(loop);
   };
   const startedAt = performance.now();
+  const pairs = samplePairs(l.mixer?.ctx);
   l.player.play();
   requestAnimationFrame(loop);
   // Until the audio clock has run `forSeconds` (the scheduler's frames say how far it is).
@@ -165,10 +215,37 @@ async function play(forSeconds: number): Promise<Played> {
   }
   const stoppedAt = performance.now();
   on = false;
+  const sampled = pairs();
   l.player.pause();
+  const ctx = l.mixer?.ctx;
+  const audio = { outputLatencyMs: ms(ctx?.outputLatency), baseLatencyMs: ms(ctx?.baseLatency), ...sampled };
+  if (o.suspend === true) await ctx?.suspend();
   const report = l.player.report();
   const lastTime = l.frames.at(-1)?.time;
-  return { rafs, frames: [...l.frames], beeps: [...l.beeps], tapped: l.tap !== undefined, played: lastTime == null ? 0 : seconds(lastTime), startedAt, stoppedAt, report };
+  return { rafs, frames: [...l.frames], beeps: [...l.beeps], tapped: l.tap !== undefined, played: lastTime == null ? 0 : seconds(lastTime), startedAt, stoppedAt, report, audio };
+}
+
+/**
+ * `n` short plays from 0 (`playMs` each, then a pause and `gapMs`), before the measured runs, so
+ * a glass check runs after many plays after a pause (#810); with `suspend` each pause suspends
+ * the context, so each play resumes it (the path a long pause or a hidden page takes).
+ */
+async function cycle(n: number, o: PlayOptions & { playMs?: number; gapMs?: number } = {}): Promise<{ cycles: number; suspended: number }> {
+  const l = need();
+  await attachTap(l);
+  let suspended = 0;
+  for (let k = 0; k < n; k++) {
+    await l.player.seek("0");
+    l.player.play();
+    await sleep(o.playMs ?? 600);
+    l.player.pause();
+    if (o.suspend === true && l.mixer !== undefined) {
+      await l.mixer.ctx.suspend();
+      suspended++;
+    }
+    await sleep(o.gapMs ?? 200);
+  }
+  return { cycles: n, suspended };
 }
 
 /** Seeks each of `times` in turn: the time from the call to the drawn frame (the seek's own promise), ms. */
@@ -213,11 +290,17 @@ async function close(): Promise<void> {
   const l = live;
   live = undefined;
   if (l === undefined) return;
+  if (l.feed !== undefined) clearInterval(l.feed);
   l.tap?.disconnect();
   await l.player.close();
   l.client.close();
   l.canvas.remove();
 }
 
-export const budgetRows = { mount: mountPlayer, play, scrub, quantum, close };
+/** The mixer's context state and the page's visibility (the power check, `specs/power.spec.ts`). */
+function audioState(): { context: AudioContextState | "none"; visibility: DocumentVisibilityState } {
+  return { context: live?.mixer?.ctx.state ?? "none", visibility: document.visibilityState };
+}
+
+export const budgetRows = { mount: mountPlayer, play, cycle, scrub, quantum, audioState, close };
 export type BudgetRows = typeof budgetRows;

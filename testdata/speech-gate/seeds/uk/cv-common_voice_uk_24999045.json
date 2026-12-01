@@ -1,0 +1,11 @@
+{
+  "clip": "cv-common_voice_uk_24999045",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Чого","startMs":800,"endMs":1210},
+    {"text":"ж","startMs":1210,"endMs":1400},
+    {"text":"я","startMs":1400,"endMs":1510},
+    {"text":"смутна,","startMs":1510,"endMs":2340},
+    {"text":"невесела","startMs":2480,"endMs":3460}
+  ]
+}

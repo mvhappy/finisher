@@ -25,6 +25,23 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
+/**
+ * The user's move of a folder. Windows refuses it (`EPERM`) for a moment after an engine wrote in
+ * it (a closing handle, a scanner, #861), as Explorer would; the move is tried again for 2 s there.
+ */
+function move(from: string, to: string): void {
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || i >= 40 || !(code === "EPERM" || code === "EACCES" || code === "EBUSY")) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 async function registry(options?: RegistryOptions): Promise<ProjectRegistryShape> {
   scope = Effect.runSync(Scope.make());
   return Effect.runPromise(Scope.provide(scope)(makeProjectRegistry(join(tmp, "sd"), options)));
@@ -168,7 +185,7 @@ describe("ProjectRegistry", () => {
     const seen: Array<{ type: string; fromRev?: number }> = [];
     const events = Effect.runFork(r.events(projectId).pipe(Stream.runForEach((e) => Effect.sync(() => seen.push(e as never)))));
     while (seen.length === 0) await new Promise((res) => setTimeout(res, 20));
-    renameSync(from, to);
+    move(from, to);
     expect((await run(r.open(to))).projectId).toBe(projectId);
     expect(r.engineOf(projectId)).not.toBe(old);
     expect(r.dirOf(projectId)).toBe(to);
@@ -197,7 +214,7 @@ describe("ProjectRegistry", () => {
     const { projectId } = await run(r.create(from, "Demo", "30"));
     await run(r.create(other, "Other", "30"));
     expect([...r.knownDirs()].sort()).toEqual([from, other].sort());
-    renameSync(from, to);
+    move(from, to);
     await run(r.open(to));
     expect(r.dirOf(projectId)).toBe(to);
     expect([...r.knownDirs()].sort()).toEqual([to, other].sort());
@@ -210,7 +227,7 @@ describe("ProjectRegistry", () => {
     const r = await registry();
     const [from, to] = [join(tmp, "a"), join(tmp, "b")];
     const { projectId } = await run(r.create(from, "Demo", "30"));
-    renameSync(from, to);
+    move(from, to);
     const other = (await run(r.create(from, "Other", "30"))).projectId;
     expect((await run(r.open(to))).projectId).toBe(projectId);
     expect(r.dirOf(projectId)).toBe(to);
@@ -222,7 +239,7 @@ describe("ProjectRegistry", () => {
     const r = await registry();
     const [from, to, link] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "link")];
     const { projectId } = await run(r.create(from, "Demo", "30"));
-    renameSync(from, to);
+    move(from, to);
     symlinkSync(to, link, DIR_LINK);
     const [x, y] = await Promise.all([run(r.open(to)), run(r.open(link))]);
     expect([x.projectId, y.projectId]).toEqual([projectId, projectId]);
@@ -365,8 +382,8 @@ describe("ProjectRegistry", () => {
     const copied = lease(copy);
     const r = await registry({
       openedForTest: swapOnce(dir, () => {
-        renameSync(dir, original);
-        renameSync(copy, dir);
+        move(dir, original);
+        move(copy, dir);
       }),
     });
     const failed = await failure(r.open(dir));
@@ -377,8 +394,8 @@ describe("ProjectRegistry", () => {
     expect(lease(original)).toEqual(copied);
     expect(r.isOpen(projectId)).toBe(false);
     expect(r.engineOf(projectId)).toBeUndefined();
-    renameSync(dir, copy);
-    renameSync(original, dir);
+    move(dir, copy);
+    move(original, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
     expect(await run(r.rootOf(projectId))).toMatchObject({ real: realpathSync(dir), ino: originalIno });
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
@@ -387,11 +404,15 @@ describe("ProjectRegistry", () => {
   test("a project folder removed while it opens fails the open; put back, it opens writable", async () => {
     const [dir, away] = [join(tmp, "p"), join(tmp, "away")];
     const projectId = await closedProject(dir);
-    const r = await registry({ openedForTest: swapOnce(dir, () => renameSync(dir, away)) });
+    const closed = lease(dir);
+    const r = await registry({ openedForTest: swapOnce(dir, () => move(dir, away)) });
     expect(await failure(r.open(dir))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir, projectId, reason: "changed" } });
     expect(r.isOpen(projectId)).toBe(false);
-    expect(lease(away)?.released).toBe(releasedThroughHandle || undefined);
-    renameSync(away, dir);
+    // The failed engine took no lease (leases are taken on demand, U2 stage 3 Task 6), so it
+    // has nothing to release, through a handle or not: the record is as the close left it, on
+    // every platform (#861).
+    expect(lease(away)).toEqual(closed);
+    move(away, dir);
     expect((await run(r.open(dir))).projectId).toBe(projectId);
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
   });
@@ -407,7 +428,7 @@ describe("ProjectRegistry", () => {
     mkdirSync(dir);
     const r = await registry({
       openedForTest: swapOnce(dir, () => {
-        renameSync(dir, join(tmp, "created"));
+        move(dir, join(tmp, "created"));
         mkdirSync(dir);
       }),
     });
@@ -421,7 +442,7 @@ describe("ProjectRegistry", () => {
     const [from, to, aside] = [join(tmp, "a"), join(tmp, "b"), join(tmp, "aside")];
     const r = await registry({
       openedForTest: swapOnce(to, () => {
-        renameSync(to, aside);
+        move(to, aside);
         mkdirSync(to);
       }),
     });
@@ -429,7 +450,7 @@ describe("ProjectRegistry", () => {
     await run(r.commit(projectId, tx("tx-0", 0, [addAsset("$a0")])));
     const ops = Effect.runFork(Effect.flip(r.subscribe(projectId, "main", 1).pipe(Stream.runDrain)));
     await new Promise((res) => setTimeout(res, 20));
-    renameSync(from, to);
+    move(from, to);
     expect(await failure(r.open(to))).toMatchObject({ code: "PROJECT_NOT_FOUND", details: { dir: to, projectId, reason: "changed" } });
     expect(await Effect.runPromise(Fiber.join(ops))).toMatchObject({ code: "ENGINE_CLOSED", details: { reason: "closed" } });
     // Its commit never reached a folder (the move came first), so neither close released: a
@@ -441,7 +462,7 @@ describe("ProjectRegistry", () => {
     expect(r.engineOf(projectId)).toBeUndefined();
     expect([r.isOpen(projectId), r.dirOf(projectId)]).toEqual([true, to]);
     rmSync(to, { recursive: true });
-    renameSync(aside, to);
+    move(aside, to);
     expect((await run(r.open(to))).projectId).toBe(projectId);
     await run(r.commit(projectId, tx("tx-1", 1, [addAsset("$a1")])));
   });
@@ -465,13 +486,24 @@ describe("ProjectRegistry", () => {
 
 describe("commit locks per branch (U2 stage 3 Task 10)", () => {
   const settle = (ms = 200) => new Promise((res) => setTimeout(res, ms));
-  async function heldUntil(e: Engine, what: string): Promise<void> {
-    const end = Date.now() + 10_000;
+  /**
+   * Until `write` stops at the step `holdNextWritePhaseForTest` armed. No deadline (the test's
+   * timeout guards a hang): a write that ends without stopping there fails here at once (#1014).
+   */
+  async function heldUntil(e: Engine, write: Promise<unknown>, what: string): Promise<void> {
+    let ended = false;
+    void write.then(
+      () => (ended = true),
+      () => (ended = true),
+    );
     while (!e.writePhaseHeldForTest()) {
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+      if (ended) throw new Error(`${what} ended without stopping at its held step`);
       await settle(5);
     }
   }
+
+  type Status = { branches: { branch: string; head: number; exportedThrough: number }[]; leases: Record<string, unknown> };
+  const status = async (e: Engine): Promise<Status> => JSON.parse(await e.status()) as Status;
 
   /** A project with `main` written and a branch `side` whose lease the engine let go. */
   async function twoBranches(r: ProjectRegistryShape): Promise<{ projectId: string; side: string; e: Engine }> {
@@ -480,7 +512,14 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     const made = await run(r.history(projectId, "branchCreate", { projectId, txId: "b1", author: "test", name: "side", from: "main" }));
     const side = made.branchInfo.id;
     const e = r.engineOf(projectId)!;
+    // Every poll takes the lease of a branch with rows to export (an export is a write), and a
+    // write to a branch held already has no acquisition for the hold to stop (#1014): `side`'s
+    // rows are exported (2 s after its write) before its lease goes, so only the write under
+    // test takes it again.
+    const exported = (s: Status) => s.branches.some((b) => b.branch === side && b.exportedThrough === b.head);
+    while (!exported(await status(e))) await settle(50);
     e.releaseLeaseForTest(side);
+    expect((await status(e)).leases[side]).toBeUndefined();
     return { projectId, side, e };
   }
 
@@ -490,7 +529,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     e.holdNextWritePhaseForTest("acquire");
     // By name: it resolves to `side`'s id, whose lock it holds while its phase is held.
     const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
-    await heldUntil(e, "the write on side");
+    await heldUntil(e, held, "the write on side");
     const other = await run(r.commit(projectId, tx("m1", 1, [addAsset("$m1", "media/m1.mov")])));
     expect(other.rev).toBe(2);
     e.releaseWritePhaseForTest();
@@ -503,7 +542,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     const { projectId, side, e } = await twoBranches(r);
     e.holdNextWritePhaseForTest("acquire");
     const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
-    await heldUntil(e, "the first write");
+    await heldUntil(e, first, "the first write");
     let secondDone = false;
     // The same branch by name: the same lock.
     const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: "side" })).then((c) => ((secondDone = true), c));
@@ -525,7 +564,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     // By name, while the engine is busy with the registry's long call.
     const first = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: "side" }));
     await long;
-    await heldUntil(e, "the write by name");
+    await heldUntil(e, first, "the write by name");
     let secondDone = false;
     // By id: the same branch, so the same lock.
     const second = run(r.commit(projectId, { ...tx("w2", 2, [addAsset("$w2", "media/w2.mov")]), branch: side })).then((c) => ((secondDone = true), c));
@@ -541,7 +580,7 @@ describe("commit locks per branch (U2 stage 3 Task 10)", () => {
     const { projectId, side, e } = await twoBranches(r);
     e.holdNextWritePhaseForTest("fence");
     const held = run(r.commit(projectId, { ...tx("w1", 2, [addAsset("$w1", "media/w1.mov")]), branch: side }));
-    await heldUntil(e, "the write");
+    await heldUntil(e, held, "the write");
     let closed = false;
     const closing = run(r.close(projectId)).then((c) => ((closed = c.closed), c));
     await settle();
@@ -602,7 +641,9 @@ describe("session bindings", () => {
     const engine = r.engineOf(projectId)!;
     await until("bound on the new engine", () => engine.bindingsForTest("main") === 1);
     bound.release();
-    expect(engine.bindingsForTest("main")).toBe(0);
+    // The count is 1 as soon as the rebind's native call made its binding, which may be before
+    // that call has handed it back: such a release lands with the call (`ProjectBindings.add`, #862).
+    await until("released", () => engine.bindingsForTest("main") === 0);
   });
 
   /** A client's long call (`verify`, held 1.5 s) running on `projectId`: the engine reports `busy`. */
@@ -633,8 +674,13 @@ describe("session bindings", () => {
     const bound = await run(r.bind(projectId, "main"));
     await v;
     await until("bound after the long call", () => e.bindingsForTest("main") === 1, 5_000);
+    // The store counts the retry's binding once its bind runs on the libuv pool, a turn before
+    // the registry holds it in JS; a release in that turn is the registry's to apply when it
+    // arrives (`#attach`), so the binding goes soon after, not at once (#861: Windows' coarse
+    // timers make the poll land in that turn).
     bound.release();
-    expect(e.bindingsForTest("main")).toBe(0);
+    // (#862 found the same race under load on Linux.)
+    await until("released", () => e.bindingsForTest("main") === 0, 5_000);
   });
 
   test("a release while the bind waits out a long call leaves nothing bound", async () => {

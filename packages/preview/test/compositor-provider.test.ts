@@ -53,6 +53,8 @@ function fakeCompositor(calls: Calls, render: (plan: string) => Promise<{ skippe
     adapterJson: () => JSON.stringify({ vendor: 4318, device: 7, name: "fake" }),
     warm: o.warm ?? (async () => 31),
     free: () => void calls.freed++,
+    setCaptionFonts: () => undefined,
+    setCaptions: () => undefined,
   };
 }
 
@@ -64,6 +66,8 @@ interface SetupOptions {
   lottieModule?: () => Promise<WebAssembly.Module>;
   importTexture?: () => void;
   seek?: (asset: string, t: { num: number; den: number }, o: { reader?: string }) => Promise<unknown>;
+  /** An injected pool reporting this codec for its open entries. */
+  poolCodec?: "av1" | "h264";
   fonts?: Record<string, Uint8Array>;
   /** The first compositor's readbacks (the ingest measure's). */
   readback?: () => Promise<unknown>;
@@ -129,7 +133,7 @@ function setup(o: SetupOptions = {}) {
     fetchBytes: o.fetchBytes ?? (async (url: string) => fonts[url.split("/").pop()!]!),
     ...(o.now === undefined ? {} : { now: o.now }),
     ...(o.codec === undefined ? {} : { codec: o.codec }),
-    ...(o.seek === undefined ? {} : { pool: { seek: o.seek as never, close: () => undefined } }),
+    ...(o.seek === undefined && o.poolCodec === undefined ? {} : { pool: { seek: (o.seek ?? (async () => ({ frame: null, stale: true }))) as never, close: () => undefined, ...(o.poolCodec === undefined ? {} : { report: () => ({ codec: o.poolCodec!, codecFallback: [], decoders: 0, ringFrames: [], lanes: 0 }) }) } }),
     ...(o.lottieModule === undefined ? {} : { lottieModule: o.lottieModule, lottieWorker: () => ({}) as Worker }),
     ...(o.lottie === undefined ? { lottie: o.lottieModule !== undefined } : { lottie: true, lottieHost: { draw: o.lottie, close: () => undefined } }),
   };
@@ -143,9 +147,17 @@ const req = (seq: number, plan: unknown = PLAN): DrawRequest => ({ seq, tick: se
 
 describe("compositor provider", () => {
   it("reports_the_proxy_codec_it_asks_for", async () => {
-    // Decision 8 (6F Task 24): the pool asks `media.proxy` for the probed codec; the report says which.
+    // Decision 8 (6F Task 24): before any proxy is open, the report names the probed preference.
     const p = await setup({ codec: "h264" }).open();
     expect(p.report().codec).toBe("h264");
+    p.close();
+  });
+
+  it("reports_the_codec_of_the_open_proxies_not_the_preference", async () => {
+    // 6F Task 25: a pool that accepts H.264 takes the server's own proxy, which may be AV1; the
+    // report is the pool's (the open entries' codec), never the preference alone.
+    const p = await setup({ codec: "h264", poolCodec: "av1" }).open();
+    expect(p.report().codec).toBe("av1");
     p.close();
   });
 

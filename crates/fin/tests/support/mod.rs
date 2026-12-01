@@ -1,7 +1,7 @@
 //! A real `finisherd` for `fin`'s online tests, and a `fin` runner.
 //!
 //! `Server::start()` spawns `node apps/finisherd/src/main.ts --server-data <tmp>` and waits for
-//! `finisherd.json`. When Node 24+, `pnpm install` or the fin-node binary is missing it returns
+//! `finisherd.json`. When Node 26+, `pnpm install` or the fin-node binary is missing it returns
 //! `None` (after printing why) — but never silently: each test binary also has
 //! `server_tests_ran_or_explicitly_skipped`, which fails in that case (or when the test-hooks
 //! binary is missing) with one message naming the build to run (`SETUP_COMMAND`), unless
@@ -82,8 +82,8 @@ fn node_problem() -> Option<String> {
         .next()
         .and_then(|m| m.parse().ok())
         .unwrap_or(0);
-    (major < 24)
-        .then(|| format!("finisherd needs Node 24+, found {version} (source .superpowers/env.sh)"))
+    (major < 26)
+        .then(|| format!("finisherd needs Node 26+, found {version} (source .superpowers/env.sh)"))
 }
 
 /// Whether `dir` holds a napi `.node` binary.
@@ -159,6 +159,13 @@ pub const SKIP_ENV: &str = "FIN_SKIP_SERVER_TESTS";
 fn env_on(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")
 }
+
+/// How long a condition wait in the server tests (the server's `finisherd.json`, a journal
+/// entry, a released `db.lock`) runs before the test calls it hung. Each wait ends on its
+/// condition; this bound only guards against a hang, it is no latency budget. Loading finisherd
+/// takes a CPU-second or two, but four starting at once took 23-36 s at load about 70 on 8 cores
+/// (#1022), past the 30 s these bounds once were.
+pub const HANG_GUARD: Duration = Duration::from_secs(300);
 
 /// The body of each test binary's `server_tests_ran_or_explicitly_skipped`: passes when the
 /// server tests can run (the test-hooks binary included, so none of them skips silently), or
@@ -286,19 +293,20 @@ impl Server {
             .arg(&self.sd)
             .args(&self.args)
             .env_remove("FIN_SERVER")
-            // Tests never touch the OS keychain (5B Decision 4); a test's own env may override it.
-            .env("FIN_SECRETS", "file")
             // Writers are strict in tests (arch D51, #323): the server checks every error it sends
             // against the error catalogue; a refused one answers `INTERNAL` naming code and path.
             .env("FIN_STRICT_ERRORS", "1")
             .envs(self.env.iter().map(|(k, v)| (k, v)))
+            // Tests never touch the OS keychain (5B Decision 4; 6F Task 25): set after the test's
+            // own env, so nothing overrides it (`scripts/check-test-secrets.mjs`).
+            .env("FIN_SECRETS", "file")
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .spawn()
             .expect("spawn finisherd");
         self.child = Some(child);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + HANG_GUARD;
         loop {
             if let Ok(text) = std::fs::read_to_string(&info)
                 && let Ok(json) = serde_json::from_str::<Value>(&text)
@@ -311,7 +319,7 @@ impl Server {
             }
             assert!(
                 Instant::now() < deadline,
-                "finisherd did not start: {}",
+                "finisherd did not start within {HANG_GUARD:?}: {}",
                 self.log()
             );
             std::thread::sleep(Duration::from_millis(25));
@@ -340,7 +348,7 @@ impl Server {
         let Ok(projects) = std::fs::read_dir(self.sd.join("projects")) else {
             return;
         };
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + HANG_GUARD;
         for p in projects.flatten() {
             let lock = p.path().join("db.lock");
             let Ok(f) = std::fs::OpenOptions::new()
@@ -353,7 +361,7 @@ impl Server {
             while let Err(std::fs::TryLockError::WouldBlock) = f.try_lock() {
                 assert!(
                     Instant::now() < deadline,
-                    "{} is still held 30 s after the server stopped",
+                    "{} is still held {HANG_GUARD:?} after the server stopped",
                     lock.display()
                 );
                 std::thread::sleep(Duration::from_millis(10));

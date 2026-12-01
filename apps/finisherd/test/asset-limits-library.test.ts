@@ -1,5 +1,6 @@
 // `assetLimits` for a catalogued library file (#668, from #502): its catalogue row's size is
-// checked before the library's opener opens (and may hydrate) anything.
+// checked before the library's opener opens (and may hydrate) anything. A library file is linked,
+// never copied, so only the kinds with a linked limit (SVG, Lottie template) are refused (#869).
 import type { Principal } from "@finisher/contracts";
 import { Effect } from "effect";
 import { expect, test, vi } from "vitest";
@@ -24,17 +25,9 @@ const depsOf = (row: CataloguedFile): ChainProjects =>
 /** As `asset.probe` links a file: the limits, then the probe. */
 const link = (row: CataloguedFile, name = "big.mp4") => Effect.andThen(assetLimits(principal, depsOf(row), undefined, `/lib/${name}`), Effect.suspend(() => probeFor(principal, depsOf(row), undefined, `/lib/${name}`)));
 
-test("a catalogued file whose row is over the largest asset limit is ASSET_TOO_LARGE before its opener runs", async () => {
+test.each([2 ** 31 + 1, 2 ** 32 + 1, 5 * 2 ** 30])("a catalogued %i-byte .mp4 is opened by its catalogue's opener: a linked media file has no limit", async (size) => {
   opened.n = 0;
-  const e = await Effect.runPromise(Effect.flip(link(rowOf(2 ** 31 + 1))));
-  expect(e.code).toBe("ASSET_TOO_LARGE");
-  expect(e.details).toMatchObject({ path: "/lib/big.mp4", size: 2 ** 31 + 1, max: 2 ** 31, reason: "catalogued" });
-  expect(opened.n).toBe(0);
-});
-
-test("a catalogued file within the limit is opened by its catalogue's opener", async () => {
-  opened.n = 0;
-  await Effect.runPromise(link(rowOf(2 ** 31)));
+  await Effect.runPromise(link(rowOf(size)));
   expect(opened.n).toBe(1);
 });
 
@@ -49,7 +42,7 @@ test.each(["a.svg", "a.svgz", "a.lottie", "a.json", "A.SVG"])("a catalogued 20 M
   expect(opened.n).toBe(0);
 });
 
-test("a catalogued 20 MiB .mp4 is opened (media limit 2 GiB)", async () => {
+test("a catalogued 20 MiB .mp4 is opened", async () => {
   opened.n = 0;
   await Effect.runPromise(link(rowOf(20 * MIB, "a.mp4"), "a.mp4"));
   expect(opened.n).toBe(1);

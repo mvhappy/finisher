@@ -4,6 +4,8 @@
 // package, `pnpm gates`) compares the values `index.d.ts` declares with the same literal and
 // names every type-only export, so a dropped declaration fails to compile. Adding an export
 // means adding it here.
+import { readFileSync } from "node:fs";
+
 import { expect, test } from "vitest";
 
 import * as finNode from "../index.js";
@@ -37,6 +39,7 @@ const EXPORT_NAMES = [
   "assetStageRewriteForTest",
   "blake3Hex",
   "blake3KeyedHex",
+  "canonicalSha256",
   "checkExportOutput",
   "checkPrivateDir",
   "checkServerDataLocal",
@@ -54,6 +57,10 @@ const EXPORT_NAMES = [
   "exportVideoHardware",
   "generateIdentityKey",
   "identityKey",
+  "ingestDiscard",
+  "ingestOpen",
+  "ingestResume",
+  "ingestWrite",
   "jobKindVersions",
   "keychainAtStart",
   "keychainFakeCallsForTest",
@@ -111,10 +118,13 @@ const EXPORT_NAMES = [
   "sandboxContainerDeleteForTest",
   "sandboxContainerSid",
   "sandboxExecPath",
+  "sandboxHardenProcess",
   "sandboxHookCheck",
   "sandboxHookGrants",
   "sandboxPluginPackageCheck",
   "sandboxProjectContainer",
+  "sandboxProtectSecret",
+  "sandboxProtectServerData",
   "sandboxSessionGitConfig",
   "sandboxStatus",
   "sandboxToolchainBase",
@@ -146,6 +156,17 @@ const DECLARED_ONLY = ["PrivateFile", "ServerLock"] as const;
 
 test("export_names_pin", async () => {
   expect(Object.keys(await import("../index.js")).sort()).toEqual([...EXPORT_NAMES]);
+});
+
+/**
+ * Test hooks ship in no release: the package exports only its root, and the ingest hooks' wrapper
+ * lives under `test/` (`ingest-hooks.ts`), outside `files`.
+ */
+test("test_hooks_not_shipped", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  expect(Object.keys(pkg.exports)).toEqual(["."]);
+  expect(pkg.files.some((f: string) => f.startsWith("test"))).toBe(false);
+  expect(EXPORT_NAMES).not.toContain("ingestPushGateForTest");
 });
 
 // The type pin: checked at compile time. `Extra` and `Missing` name the difference in the error.
@@ -188,6 +209,7 @@ export const VALUE_EXPORTS = [
   finNode.assetStageRewriteForTest,
   finNode.blake3Hex,
   finNode.blake3KeyedHex,
+  finNode.canonicalSha256,
   finNode.checkExportOutput,
   finNode.checkPrivateDir,
   finNode.checkServerDataLocal,
@@ -205,6 +227,10 @@ export const VALUE_EXPORTS = [
   finNode.exportVideoHardware,
   finNode.generateIdentityKey,
   finNode.identityKey,
+  finNode.ingestDiscard,
+  finNode.ingestOpen,
+  finNode.ingestResume,
+  finNode.ingestWrite,
   finNode.jobKindVersions,
   finNode.keychainAtStart,
   finNode.keychainFakeCallsForTest,
@@ -260,10 +286,13 @@ export const VALUE_EXPORTS = [
   finNode.sandboxContainerDeleteForTest,
   finNode.sandboxContainerSid,
   finNode.sandboxExecPath,
+  finNode.sandboxHardenProcess,
   finNode.sandboxHookCheck,
   finNode.sandboxHookGrants,
   finNode.sandboxPluginPackageCheck,
   finNode.sandboxProjectContainer,
+  finNode.sandboxProtectSecret,
+  finNode.sandboxProtectServerData,
   finNode.sandboxSessionGitConfig,
   finNode.sandboxStatus,
   finNode.sandboxToolchainBase,

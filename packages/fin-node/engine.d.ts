@@ -90,6 +90,12 @@ export declare class Engine {
   planCommit(txJson: string, generationJson?: string, metaJson?: string): Promise<string>;
   /** Resolves to `{ rev, project, generation: { incarnation, n } }` JSON, read together. */
   snapshot(branch: string): Promise<string>;
+  /**
+   * As `snapshot`, for the project after `rev` (rebuilt in memory, nothing written); its
+   * `generation` is the branch's now. `REV_UNAVAILABLE {reason: afterHead | folded}` for a rev
+   * past the head or one the store can no longer rebuild.
+   */
+  snapshotAt(branch: string, rev: number): Promise<string>;
   /** Resolves to the `CommittedTx[]` JSON with `rev > rev`. */
   opsSince(branch: string, rev: number): Promise<string>;
   /**
@@ -130,6 +136,12 @@ export declare class Engine {
    * (absent: through the head), oldest first (`history.log`, review batch L).
    */
   log(branch: string, before: number | undefined | null, limit: number): Promise<string>;
+  /**
+   * As `log`, with only the records whose stored record or diff names `asset` (its id as a JSON
+   * string): an asset's refreshes and what undoes or reverts them, without the rest of the log
+   * (6E Task 29). Each lineage branch is checked contiguous (`DB_ERROR` for a gap).
+   */
+  logOfAsset(branch: string, asset: string, before: number | undefined | null, limit: number): Promise<string>;
   /**
    * Stops status reporting the rewind of `branch` that started `generation`; `false` if none.
    * `metaJson`'s guard names the caller's credential, refused once ended (`CREDENTIAL_REVOKED`).
@@ -281,6 +293,12 @@ export declare class Engine {
   panicNextTickForTest(): void;
   /** @internal Test builds only: the next long call keeps the store `ms` longer. */
   delayNextLongCallForTest(ms: number): void;
+  /** @internal Test builds only: the next long call keeps the store until `releaseLongCallForTest` (#986). */
+  holdNextLongCallForTest(): void;
+  /** @internal Test builds only: whether a long call is held now by `holdNextLongCallForTest`. */
+  longCallHeldForTest(): boolean;
+  /** @internal Test builds only: lets the held long call go on. */
+  releaseLongCallForTest(): void;
   /** @internal Test builds only: automatic work starts once the engine has been quiet for `ms` (30 s otherwise). */
   setAutoIdleForTest(ms: number): void;
   /** @internal Test builds only: each automatic backup waits `ms` between its copy and its checks. */

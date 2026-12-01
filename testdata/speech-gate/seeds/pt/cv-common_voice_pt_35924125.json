@@ -1,0 +1,16 @@
+{
+  "clip": "cv-common_voice_pt_35924125",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Na","startMs":1030,"endMs":1150},
+    {"text":"minha","startMs":1150,"endMs":1490},
+    {"text":"casa,","startMs":1490,"endMs":2090},
+    {"text":"eu","startMs":2210,"endMs":2370},
+    {"text":"não","startMs":2370,"endMs":2600},
+    {"text":"vejo","startMs":2600,"endMs":2970},
+    {"text":"quem","startMs":2970,"endMs":3230},
+    {"text":"tem","startMs":3230,"endMs":3380},
+    {"text":"muitos","startMs":3380,"endMs":3810},
+    {"text":"olhos.","startMs":3810,"endMs":4330}
+  ]
+}

@@ -15,7 +15,7 @@ const WHAT: Partial<Record<Scope, string>> = {
   "settings.admin": "change this server's settings",
   "auth.admin": "manage credentials, devices and this server",
   "plugin.install": "install plugins",
-  "plugin.admin": "add, remove or distrust plugin registries and turn plugins on or off",
+  "plugin.admin": "add, remove or distrust plugin registries, turn plugins on or off, and set whether agents may call a plugin unasked",
 };
 
 export function humanOnly(tag: string, scope: Scope, principal: Principal): FinError {
@@ -74,9 +74,11 @@ export function wrongKind(tag: string, principal: Principal, who: RuleWho): FinE
     "SCOPE_DENIED",
     `${tag} is not available to a ${principal.kind} principal`,
     { tag, scopes: [], principal: principal.kind, allowed: [...allowed], reason: "principalKind" },
-    allowed.includes("agent")
-      ? "This call is for a running agent session's own credential only."
-      : "Agent sessions are started and driven by a person, from the Finisher app or the console.",
+    who === "pairedDevices"
+      ? "This call is for the Finisher app on a paired device only."
+      : allowed.includes("agent")
+        ? "This call is for a running agent session's own credential only."
+        : "Agent sessions are started and driven by a person, from the Finisher app or the console.",
   );
 }
 

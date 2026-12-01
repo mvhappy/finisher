@@ -189,7 +189,7 @@ describe("old servers and the store", () => {
     expect(portable(withoutEntry(next as never, "d"))).toHaveLength(2);
     expect(skippedLines([{ id: "x", reason: "refusedSegment", effect: "deny", command: `tool:Read(\${folder:${F1}}/a:b)` }])[0]).toContain(`<absolute path of folder ${F1}>/a:b`);
   });
-  test("agent migration 0020 adds a nullable rootBinding; format 20, readers from 15", () => {
+  test("agent migration 0020 adds a nullable rootBinding; format 20 or later, readers from 15", () => {
     const db = new DatabaseSync(":memory:");
     for (const m of AGENT_MIGRATIONS.filter((m) => m.n < 20)) m.up(db);
     db.prepare("INSERT INTO agent_remembered (ruleId, layer, projectId, sessionId, effect, command, approvalId, createdAt, file) VALUES ('old', 'project', 'P', NULL, 'allow', 'checkpoint', 'A', 1, 'remembered')").run();
@@ -199,7 +199,9 @@ describe("old servers and the store", () => {
       { ruleId: "new", rootBinding: "b" },
       { ruleId: "old", rootBinding: null },
     ]);
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 20, minReaderVersion: 15 });
+    // Additive, so 0020 left readers from 15; agent 0022 (8J Task 5) raised them to 22.
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ minReaderVersion: 22 });
+    expect(CONTROL_CHAINS.get("agent")!.formatVersion).toBeGreaterThanOrEqual(20);
     db.close();
   });
   test("over the server's registry: a registered folder maps the id, a remap through media.folder.map changes its binding", async () => {

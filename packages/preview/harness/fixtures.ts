@@ -14,13 +14,17 @@ import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, expect, type Page, test as base } from "@playwright/test";
 import { swappedElectron } from "../../../scripts/fetch-electron-ffmpeg.mjs";
 import { agentSettings, fakeAgentScripts } from "./presence-agent.ts";
-import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, makeRunRoot, removeRunDirs } from "./run-env.ts";
+import { FIN_BUILD, failAfterRemoving, finBinary, finEnv, gpuArgs, makeRunRoot, removeRunDirs, serverLaunch } from "./run-env.ts";
+
+export { gpuArgs };
 
 export type Shell = "chromium" | "electron" | "electron-open-codecs";
 export interface HarnessOptions {
   shell: Shell;
   /** The server runs the scripted agent (`StartOptions.fakeAgent`); the client-path spec's `presence` step needs it. */
   fakeAgent: boolean;
+  /** The page in a shown, visible window (the glass capture, `specs/glass.spec.ts`): headed Chromium, a shown Electron window. */
+  visible: boolean;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,21 +45,6 @@ export interface RunningHarness {
   fin(args: readonly string[], opts?: { cwd?: string }): unknown;
 }
 
-/**
- * The flags that give WebGPU on a box with no GPU: the SwiftShader adapter of Task 2's findings.
- * A WebGPU canvas also needs Vulkan and ANGLE on SwiftShader there (6F Task 9, measured on the
- * pinned headless shell): without both, `getCurrentTexture()` on a WebGPU `OffscreenCanvas` throws
- * "A valid external Instance reference no longer exists" (and the device is lost); without
- * `--use-vulkan=swiftshader` the page never shows it (a screenshot or `drawImage` reads nothing).
- */
-export function gpuArgs(platform = process.platform, env = process.env): string[] {
-  const args = ["--enable-unsafe-webgpu", "--autoplay-policy=no-user-gesture-required"];
-  if (platform === "linux" || env.FIN_HARNESS_SWIFTSHADER === "1") args.push("--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--use-vulkan=swiftshader");
-  // macOS: the headless shell keeps its GPU off and WebGPU falls back to SwiftShader unless it is
-  // enabled; with `--enable-gpu` the adapter is the Mac's own (Metal). 6F Task 24.
-  else if (platform === "darwin") args.push("--enable-gpu");
-  return args;
-}
 
 /** A Linux box with no display server (CI without xvfb) runs Electron on Ozone's headless platform; it must be a command-line flag, Chromium reads it before any script runs. */
 export function displayArgs(platform = process.platform, env = process.env): string[] {
@@ -134,8 +123,8 @@ interface Launch {
 
 async function launchServer({ root, serverData, projectRoot, dist, binaryDir, env: extra }: Launch): Promise<Started> {
   if (binaryDir !== undefined && !existsSync(binaryDir)) throw new Error(`the fin-node build ${binaryDir} is missing`);
-  const env = { ...process.env, ...extra, ...(binaryDir === undefined ? {} : { FIN_NODE_BINARY_DIR: binaryDir }) };
-  const child: ChildProcess = spawn(process.execPath, [join(repo, "apps/finisherd/src/main.ts"), "--server-data", serverData, "--preview-harness", dist], { stdio: ["ignore", "pipe", "pipe"], env });
+  const launch = serverLaunch(repo, { serverData, dist, binaryDir, extra });
+  const child: ChildProcess = spawn(launch.command, launch.args, { stdio: ["ignore", "pipe", "pipe"], env: launch.env });
   let stderr = "";
   child.stderr?.setEncoding("utf8").on("data", (d: string) => (stderr += d));
   child.stdout?.resume();
@@ -209,11 +198,13 @@ async function electronExecutable(shell: Shell): Promise<string> {
   return swappedElectron({ exe, root: repo });
 }
 
-async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(): Promise<void> }> {
+async function open(shell: Shell, url: string, visible = false): Promise<{ opened: Opened; close(): Promise<void> }> {
   if (shell === "chromium") {
-    const browser = await chromium.launch({ headless: true, args: gpuArgs() });
+    // A visible window (the glass capture) keeps the window's own size and scale: no emulated
+    // viewport, which would pin the content to a guessed inset at a device pixel ratio of 1.
+    const browser = await chromium.launch({ headless: !visible, args: [...gpuArgs(), ...(visible ? ["--window-size=1280,860"] : [])] });
     try {
-      const page = await browser.newPage();
+      const page = await browser.newPage(visible ? { viewport: null } : {});
       await page.goto(url);
       return { opened: { page }, close: () => browser.close() };
     } catch (e) {
@@ -227,17 +218,20 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
   const cleanUp = () => removeRunDirs([userData]);
   // Playwright's Electron launch handshake sometimes never completes on a heavily loaded machine
   // (the app itself is up); a failed launch kills the process, so it is tried again with more time.
-  // The attempts (60 + 90 + 120 s of launch, 30 s for the window each) fit the test's timeout.
+  // The attempts (60 + 90 + 120 s of launch, 30 s for the window and 30 s for the page each) fit
+  // the test's timeout.
   for (let attempt = 1; ; attempt++) {
     let app: ElectronApplication | undefined;
     try {
       app = await _electron.launch({
         executablePath,
         args: ["--no-sandbox", ...displayArgs(), join(here, "electron-main.mjs")],
-        env: { ...(process.env as Record<string, string>), FIN_HARNESS_URL: url, FIN_HARNESS_USER_DATA: userData },
+        env: { ...(process.env as Record<string, string>), FIN_HARNESS_USER_DATA: userData, ...(visible ? { FIN_HARNESS_SHOW: "1" } : {}) },
         timeout: 30_000 + attempt * 30_000,
       });
       const page = await app.firstWindow({ timeout: 30_000 });
+      // The window waits on about:blank (electron-main.mjs): the page is loaded once Playwright is attached.
+      await page.goto(url, { timeout: 30_000 });
       const launched = app;
       return {
         opened: { page, app: launched },
@@ -254,8 +248,8 @@ async function open(shell: Shell, url: string): Promise<{ opened: Opened; close(
 }
 
 /** The harness page of the server at `origin` in `shell`, once its `window.__harness` is up. */
-export async function openHarness(shell: Shell, origin: string): Promise<{ opened: Opened; close(): Promise<void> }> {
-  const o = await open(shell, `${origin}/harness/`);
+export async function openHarness(shell: Shell, origin: string, visible = false): Promise<{ opened: Opened; close(): Promise<void> }> {
+  const o = await open(shell, `${origin}/harness/`, visible);
   try {
     await o.opened.page.waitForFunction(() => (window as unknown as { __harness?: unknown }).__harness !== undefined);
     return o;
@@ -268,6 +262,7 @@ export async function openHarness(shell: Shell, origin: string): Promise<{ opene
 export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: RunningHarness }>({
   shell: ["chromium", { option: true, scope: "worker" }],
   fakeAgent: [false, { option: true, scope: "worker" }],
+  visible: [false, { option: true, scope: "worker" }],
   harness: [
     async ({ fakeAgent }, use) => {
       const started = await startHarness({ fakeAgent });
@@ -279,10 +274,8 @@ export const test = base.extend<{ opened: Opened }, HarnessOptions & { harness: 
     },
     { scope: "worker", timeout: 180_000 },
   ],
-  opened: async ({ harness, shell }, use, testInfo) => {
-    // The swapped copy of Electron is verified on Linux and macOS (6F Task 24); the Windows row is Task 25.
-    testInfo.skip(shell === "electron-open-codecs" && process.platform === "win32", "the open-codecs Electron copy is verified on Linux and macOS only (the Windows row: 6F Task 25)");
-    const { opened, close } = await openHarness(shell, harness.origin);
+  opened: async ({ harness, shell, visible }, use) => {
+    const { opened, close } = await openHarness(shell, harness.origin, visible);
     try {
       await use(opened);
     } finally {

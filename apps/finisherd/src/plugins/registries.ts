@@ -26,6 +26,7 @@ import { actorOf, PluginTables, type RegistryRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import { ReviewStore } from "../reviews/store.ts";
 import { type PluginSuggestions, pluginSuggestions } from "../reviews/suggestions.ts";
+import { whatItIs } from "./provenance.ts";
 
 export { actorOf, PluginTables } from "./tables.ts";
 
@@ -229,7 +230,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         // Rows of plugins no longer installed run nothing (an uninstall by an older build left them live).
         Effect.ignore(Effect.try({ try: () => commandNamesOf(tables.store).clearExcept(new Set(tables.installed().map((p) => p.id))), catch: toFinError })),
         Effect.forEach(
-        tables.installed().filter((p) => p.kind === "code" && p.source !== "dev"),
+        tables.installed().filter((p) => p.kind === "code" && !whatItIs.oneRun(p)),
         (p) =>
           Effect.flatMap(commandsOf(tables.installedFull(p.id)!), (commands) => Effect.try({ try: () => tables.store.tx(() => commandNamesOf(tables.store).record(p.id, commands)), catch: toFinError })).pipe(
             Effect.catch((e) => Effect.logWarning(`finisherd: the command names of ${p.id} could not be recorded: ${e.code}: ${e.message}`)),
@@ -244,7 +245,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         const confined = options.host?.confined() ?? false;
         return tables.installed().map((p) => {
           const days = p.registryId === undefined ? undefined : stale.get(p.registryId);
-          return { ...p, ...(days === undefined ? {} : { registryStaleDays: days }), ...(p.kind === "code" ? { confined } : {}) };
+          return withLoops(tables, { ...p, ...(days === undefined ? {} : { registryStaleDays: days }), ...(p.kind === "code" ? { confined } : {}) });
         });
       }),
     search: (q) => attemptJson<Listing[]>(() => native.search(JSON.stringify(q))),
@@ -255,9 +256,15 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
         if (registries.length === 0 && installed === undefined) {
           return yield* Effect.fail(finError("PLUGIN_NOT_FOUND", `no registry lists ${id} and it is not installed`, { id }, "Check the plugin's id, or add the registry that offers it."));
         }
-        return { id, ...(installed === undefined ? {} : { installed }), registries };
+        return { id, ...(installed === undefined ? {} : { installed: withLoops(tables, installed) }), registries };
       }),
   };
+}
+
+/** A row with its project's and library's crash loops as `problems` (8J Task 1), when it has any. */
+function withLoops(tables: PluginTables, row: InstalledRow): InstalledRow {
+  const problems = tables.crashLoops.problemsOf(row.id);
+  return problems.length === 0 ? row : { ...row, problems };
 }
 
 /** Aligns the `registries` rows with the folders fin-registry has (see the file comment). */
@@ -303,6 +310,8 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       yield* plugins.reconcileStore({ bundled: "only" });
       // The enabled packs' font catalogs join the server's before anything is served.
       yield* plugins.content.sync();
+      // Two bundled packs defining one template name is a build error (fc §4.4 step 5): no start.
+      yield* plugins.content.checkBundledNames();
       // Every plan a previous process stored goes, unexpired or not (#242 review): an older
       // build stored a plan as a person's under an older maker rule, and a row cannot tell.
       // A sweep that fails does not block start (#580): the lifecycle refuses those plans instead.

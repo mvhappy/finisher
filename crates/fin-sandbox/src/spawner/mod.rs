@@ -187,6 +187,20 @@ impl SandboxSpawner {
     }
 }
 
+/// The worker builds its policy with the same test hook as this spawner (#850): its own
+/// environment is explicit, so the hook's value (or its absence) is passed on.
+#[cfg(feature = "test-hooks")]
+fn pass_test_write(
+    env: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+    value: Option<std::ffi::OsString>,
+) {
+    let k = crate::profile::TEST_WORKER_WRITE_ENV;
+    env.retain(|(name, _)| name != k);
+    if let Some(v) = value {
+        env.push((k.into(), v));
+    }
+}
+
 impl Spawner for SandboxSpawner {
     fn name(&self) -> &'static str {
         "fin-sandbox"
@@ -204,13 +218,14 @@ impl Spawner for SandboxSpawner {
     }
 
     /// Where the `worker` profile confines a warm worker to the job visiting it (Decision 19):
-    /// on Linux by a restriction made once at start that names paths (Landlock: its own
-    /// `jobs/`); on Windows by the ACL broker, which `finisherd` asks to grant each visiting
-    /// job's directory to the worker's capability for the attempt ([`crate::windows::
-    /// job_grants::visit`]: a moved directory keeps its own access). macOS follows once Task 8's
-    /// Seatbelt worker profile exists; it stays false there, so warm kinds run cold.
+    /// on Linux and macOS by a restriction made once at start that names paths (Landlock,
+    /// Seatbelt: its own `jobs/`, where each job's directory is moved for its attempt; both judge
+    /// the path at each access, so no grant changes while it runs, #189); on Windows by the ACL
+    /// broker, which `finisherd` asks to grant each visiting job's directory to the worker's
+    /// capability for the attempt ([`crate::windows::job_grants::visit`]: a moved directory
+    /// keeps its own access).
     fn per_job_grants(&self) -> bool {
-        self.worker == Decision::Apply && cfg!(any(target_os = "linux", windows))
+        self.worker == Decision::Apply
     }
 
     fn prepare(&self, req: &SpawnRequest, cmd: &mut PlatformCommand) -> Result<(), SpawnError> {
@@ -265,6 +280,11 @@ impl Spawner for SandboxSpawner {
                 }
                 cmd.self_sandbox = Some(req);
                 cmd.job_limits.active_processes = Some(1);
+                #[cfg(feature = "test-hooks")]
+                pass_test_write(
+                    &mut cmd.env,
+                    std::env::var_os(crate::profile::TEST_WORKER_WRITE_ENV),
+                );
                 Ok(())
             }
             _ => {
@@ -464,6 +484,25 @@ fn plugin_steps(_policy: &crate::SandboxPolicy, _cmd: &mut PlatformCommand) -> R
 mod tests {
     use super::*;
     use crate::status::DisabledReason;
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn the_test_write_hook_reaches_the_worker_once() {
+        let k = crate::profile::TEST_WORKER_WRITE_ENV;
+        let mut env = vec![("PATH".into(), "/bin".into()), (k.into(), "/stale".into())];
+        pass_test_write(&mut env, Some("/tmp/e2e/log".into()));
+        let mine = |env: &Vec<(std::ffi::OsString, std::ffi::OsString)>| {
+            env.iter()
+                .filter(|(n, _)| n == k)
+                .map(|(_, v)| v.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(mine(&env), ["/tmp/e2e/log"]);
+        // Unset here: a value the request carried is not the spawner's, so it goes.
+        pass_test_write(&mut env, None);
+        assert!(mine(&env).is_empty());
+        assert_eq!(env.len(), 1);
+    }
 
     #[test]
     fn decide_follows_decision_5() {

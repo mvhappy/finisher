@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_pt_25445585",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"A","startMs":1470,"endMs":1550},
+    {"text":"aventura","startMs":1550,"endMs":2050},
+    {"text":"das","startMs":2050,"endMs":2280},
+    {"text":"crianças","startMs":2280,"endMs":2730},
+    {"text":"salvou","startMs":2730,"endMs":3090},
+    {"text":"nosso","startMs":3090,"endMs":3370},
+    {"text":"dia.","startMs":3370,"endMs":3770}
+  ]
+}

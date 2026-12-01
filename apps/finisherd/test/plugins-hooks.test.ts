@@ -492,7 +492,7 @@ describe("reach of an event (the source alone)", () => {
       wait: (ids) => Effect.succeed(ids.map((j) => ({ id: j, state: "succeeded", result: { reply: "allow" } }) as unknown as JobView)),
       cancel: () => Effect.die("not cancelled"),
     });
-    return { host, submitted, close: async () => (await Effect.runPromise(host.close()), await control.close()) };
+    return { host, tables, submitted, close: async () => (await Effect.runPromise(host.close()), await control.close()) };
   }
 
   const req = (event: HookEvent, projectId?: string): PluginHookRequest => ({ event, v: 1, ...(projectId === undefined ? {} : { project: { id: projectId } }), payload: {} });
@@ -522,6 +522,30 @@ describe("reach of an event (the source alone)", () => {
       expect(await s.host.pluginHooks.run(row("PreCommand", "nope"), req("PreCommand"), system)).toMatchObject({ kind: "unavailable", detail: "the plugin's files changed during this event" });
       expect(await s.host.pluginHooks.run(row("JobDone", "nope"), req("JobDone"), system)).toMatchObject({ notRun: "notReceived" });
       expect(s.submitted).toHaveLength(2);
+    } finally {
+      await s.close();
+    }
+  });
+
+  // 8I Task 9 (Decision 7): a signed advisory's disable keeps the guards; only they stand.
+  test("observe_handlers_lapse_after_advisory: an advisory-disabled plugin lists its blocking handlers alone; its observe handler lapses, its guard blocks revoked; nothing runs", async () => {
+    const s = await source();
+    try {
+      s.tables.setState(PLUGIN, false, "revoked", 1, "advisory");
+      expect(s.host.pluginHooks.rows()).toEqual([{ plugin: PLUGIN, event: "PreCommand", handler: "cmd", timeoutS: 7 }]);
+      const system: HookAt = { principal: systemInvoker("library") };
+      expect(await s.host.pluginHooks.run(row("JobDone", "done"), req("JobDone"), system)).toMatchObject({ notRun: "notReceived" });
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), req("PreCommand"), system)).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory" });
+      expect(s.submitted).toHaveLength(0);
+      // A person's disable of the revoked row lifts the guard.
+      s.tables.setState(PLUGIN, false, "revoked", 2, "person");
+      expect(s.host.pluginHooks.rows()).toEqual([]);
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), req("PreCommand"), system)).toMatchObject({ notRun: "notReceived" });
+      // `storeMissing` holds nothing (Decision 7): the row is disabled, its guards gone.
+      s.tables.setState(PLUGIN, true, "active", 3);
+      s.tables.setState(PLUGIN, false, "disabled", 4, "storeMissing");
+      expect(s.host.pluginHooks.rows()).toEqual([]);
+      expect(s.submitted).toHaveLength(0);
     } finally {
       await s.close();
     }
@@ -649,7 +673,8 @@ describe("reach of an event (the source alone)", () => {
 // but not active (`crashLoop`, `revoked`), each of its blocking handlers that would receive the
 // event stands as a synthetic blocker (as `<layer>.unreadable` does, Decision 8): `HOOK_BLOCKED
 // {reason: <state>}` naming the plugin, with the fix. Observe-only handlers lapse. Only a person's
-// disable or removal lifts them.
+// disable or removal lifts them. An agent's crashes in a project loop that project alone (8J
+// Task 1): the row stays `active`, and the block names the project.
 describe("a plugin that is not active keeps its blocking hooks (fail closed)", () => {
   const CRASH = { type: "object", properties: { op: { type: "string", enum: ["crash"] } }, required: ["op"], additionalProperties: false };
   const spec: ProbeSpec = {
@@ -663,6 +688,7 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     commands: [{ name: "boom", args: CRASH }],
   };
   const state = () => withTables((t) => t.installedOne(PLUGIN)?.state);
+  const projectLooped = (projectId: string) => withTables((t) => t.crashLoops.looped(PLUGIN, projectId));
   const pluginRows = async (b: Booted) => ok<{ hooks: Array<{ layer: string; id: string; event: string }> }>(await (await srv().console()).call("agent.hooks.list", { projectId: b.projectId })).hooks.filter((h) => h.layer === "plugin");
 
   test("agent_driven_crash_loop_keeps_guards: crashing the plugin through its own commands blocks merges and commands until a person disables it", { timeout: 60_000 }, async () => {
@@ -676,20 +702,21 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
       const crashed = await a.call("plugin.command.run", { projectId: b.projectId, name: `plugin:${PLUGIN}/boom`, args: { op: "crash" }, branch: root });
       expect(code(crashed)).toBe("PLUGIN_CRASHED");
     }
-    await until(() => state() === "crashLoop", "the crash loop");
+    await until(() => projectLooped(b.projectId), "the crash loop");
+    expect(state()).toBe("active");
     const jobs = (await hookJobs(b)).length;
 
     // The person's merge: the guard still stands, failing closed, and says why and what to do.
     const e = await merge(b);
     expect(code(e)).toBe("HOOK_BLOCKED");
-    expect(details(e)).toMatchObject({ hook: name("gate"), reason: "crashLoop", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "crashLoop" });
-    expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin enable ${PLUGIN}`);
+    expect(details(e)).toMatchObject({ hook: name("gate"), reason: "crashLoop", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "crashLoop", projectId: b.projectId });
+    expect(e.ok ? "" : e.error.fix).toContain(`finisherd plugin enable ${PLUGIN} --project ${b.projectId}`);
     expect(e.ok ? "" : e.error.message).toContain(PLUGIN);
     // The agent's commands too; no handler job runs for either (the plugin is not running).
     expect(details(await edit(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
     expect((await hookJobs(b)).length).toBe(jobs);
-    // Listed: the blocking handlers stand, the observe-only one lapses.
-    expect((await pluginRows(b)).map((h) => [h.id, h.event])).toEqual([["gate", "PreMerge"], ["guard", "PreCommand"]]);
+    // Listed as an active plugin's (other projects run them); in this project the observe-only one lapses at its run.
+    expect((await pluginRows(b)).map((h) => [h.id, h.event])).toEqual([["gate", "PreMerge"], ["guard", "PreCommand"], ["seen", "SessionEnd"]]);
     expect(auditRows("hook.block").at(-1)).toMatchObject({ details: { event: "PreCommand", hookId: "guard", layer: "plugin", pluginId: PLUGIN } });
 
     // Only a person's disable lifts them.
@@ -708,6 +735,35 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     expect(details(e)).toMatchObject({ hook: name("gate"), reason: "revoked", pluginState: "revoked" });
     withTables((t) => t.setState(PLUGIN, false, "revoked", Date.now()));
     ok(await merge(b));
+  });
+
+  // 8I Task 9 (Decision 7, fc §4.6 part 3): a host-made disable keeps the guards failing closed
+  // until a person acknowledges it; a person's own disable lifts them.
+  test("advisory_disable_keeps_guard_failing_closed: a signed advisory's disable blocks merges and commands with reason revoked, disabledBy advisory", { timeout: 30_000 }, async () => {
+    const b = await boot(spec);
+    ok(await merge(b));
+    const jobs = (await hookJobs(b)).length;
+    withTables((t) => t.setState(PLUGIN, false, "revoked", Date.now(), "advisory"));
+    const e = await merge(b);
+    expect(code(e)).toBe("HOOK_BLOCKED");
+    expect(details(e)).toMatchObject({ hook: name("gate"), reason: "revoked", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "revoked", disabledBy: "advisory" });
+    expect(e.ok ? "" : e.error.message).toContain("signed advisory");
+    expect(e.ok ? "" : e.error.fix).toBe(
+      `a signed advisory revoked the plugin ${PLUGIN} and disabled it, and its blocking hooks fail closed until a person acknowledges it: disable it yourself (finisherd plugin disable ${PLUGIN}), or update it to a version the advisory does not name (finisherd plugin update ${PLUGIN})`,
+    );
+    // Nothing of the plugin runs; only its blocking handlers are listed.
+    expect((await hookJobs(b)).length).toBe(jobs);
+    expect((await pluginRows(b)).map((h) => h.id)).toEqual(["gate", "guard"]);
+  });
+
+  test("person_disable_lifts_guard: a person's disable of an advisory-revoked plugin records person and lifts its guards", { timeout: 30_000 }, async () => {
+    const b = await boot(spec);
+    withTables((t) => t.setState(PLUGIN, false, "revoked", Date.now(), "advisory"));
+    expect(code(await merge(b))).toBe("HOOK_BLOCKED");
+    ok(await confirmed(await srv().console(), "plugin.disable", { id: PLUGIN }));
+    expect(withTables((t) => t.installedOne(PLUGIN))).toMatchObject({ enabled: false, state: "revoked", disabledBy: "person" });
+    ok(await merge(b));
+    expect(await pluginRows(b)).toEqual([]);
   });
 
   test("unreadable_manifest_keeps_guards: an enabled plugin whose manifest cannot be read blocks its granted blocking events until it reads again", { timeout: 30_000 }, async () => {
@@ -919,8 +975,9 @@ describe("a plugin's failing guard blocks (fail closed)", () => {
       expect(e.ok ? "" : e.error.fix).toContain('"onTimeout": "allow"');
     }
     expect(await head(b.local, b.projectId, root)).toBe(before);
-    // Three crashes make a crash loop: the guard still stands (`plugin-closed.ts`), for any call.
-    await until(() => state() === "crashLoop", "the crash loop");
+    // Three crashes make the project's crash loop (8J Task 1): the guard still stands (`plugin-closed.ts`), for any call.
+    await until(() => withTables((t) => t.crashLoops.looped(PLUGIN, b.projectId)), "the crash loop");
+    expect(state()).toBe("active");
     expect(details(await crafted(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
     expect(details(await edit(a, b.projectId, root))).toMatchObject({ hook: name("guard"), reason: "crashLoop" });
     expect(await head(b.local, b.projectId, root)).toBe(before);

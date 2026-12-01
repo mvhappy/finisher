@@ -68,7 +68,9 @@ impl Details for RuleDenied {
 /// `HOOK_BLOCKED`: the `event` hook `hook` (its `layer`) blocked the call, with its `reason`
 /// (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
 /// names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
-/// the plugin's `pluginState` when the plugin cannot run.
+/// the plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one
+/// project's crash loop; `disabledBy` when a host-made disable holds the guard (`advisory`: a
+/// signed advisory revoked it, 8I Task 9).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct HookBlocked {
@@ -86,6 +88,12 @@ pub struct HookBlocked {
     pub failure: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<f64>,
+    /// The project whose crash loop blocks the plugin's handler (8J Task 1); absent for a
+    /// server-wide one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled_by: Option<String>,
 }
 
 impl Details for HookBlocked {

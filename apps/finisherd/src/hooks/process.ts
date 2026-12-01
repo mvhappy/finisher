@@ -84,6 +84,10 @@ export interface HookFailure {
   readonly closed?: "crashLoop" | "revoked" | "unreadable" | "storeMissing";
   /** The plugin's installed version and whether it comes with the app, for a `storeMissing` block's fix. */
   readonly closedInstall?: { readonly version: string; readonly bundled: boolean };
+  /** The project whose crash loop it is, for a `crashLoop` of one project (8J Task 1). */
+  readonly closedProject?: string;
+  /** A host-made disable holds the plugin's guards (8I Task 9): a signed advisory revoked it. */
+  readonly closedBy?: "advisory";
 }
 
 /**

@@ -2,9 +2,9 @@
 export type AssetLimitKind = "media" | "image" | "svg" | "lottieTemplate" | "font" | "lut";
 
 /**
- * The limits of the file at `path`, opened as the probe opens it (beneath the canonical `root`
- * when given, with no link on the way, never blocking on a FIFO), from its size and first bytes
- * only: 2 GiB a media file or image, 16 MiB an SVG or Lottie template. Rejects with
+ * The linked-file limits of the file at `path` (#869), opened as the probe opens it (beneath the
+ * canonical `root` when given, with no link on the way, never blocking on a FIFO), from its size
+ * and first bytes only: none for a media file or image, 16 MiB an SVG or Lottie template. Rejects with
  * `ASSET_TOO_LARGE {path, size, max, kind}`, `ASSET_TYPE_UNSUPPORTED {path, detected?}` or the
  * open's error (`PATH_NOT_ALLOWED {reason}` beneath a root, `ASSET_NOT_FOUND`).
  */
@@ -13,7 +13,7 @@ export declare function assetCheck(root: string | undefined, path: string): Prom
 /**
  * Copies `path` (a regular file beneath the canonical `root`, each component opened without
  * following a link) into the new, owner-only file `dest` while hashing it, bounded by its kind's
- * limit (decided from the first bytes, before anything is written), then syncs it. Rejects as
+ * placed limit (2 GiB a media file or image, 16 MiB an SVG or Lottie template; decided from the first bytes, before anything is written), then syncs it. Rejects as
  * `assetCheck` does, also `ASSET_TOO_LARGE` for a file that grows past its limit meanwhile, and
  * `IO_ERROR` for the staging file; a refusal leaves no `dest`.
  */

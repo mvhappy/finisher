@@ -25,8 +25,10 @@ pub(crate) enum Call {
         /// `planCommit`: the plan, nothing kept (spec 4 §4.9.7 question 10).
         plan: bool,
     },
+    /// `rev`: the project after that rev (`snapshotAt`, `Store::project_at`), else at the head.
     Snapshot {
         branch: String,
+        rev: Option<f64>,
     },
     OpsSince {
         branch: String,
@@ -55,6 +57,13 @@ pub(crate) enum Call {
     },
     Log {
         branch: String,
+        before: Option<f64>,
+        limit: f64,
+    },
+    /// `logOfAsset`: only the records naming `asset` (`Store::log_of_asset`, 6E Task 29).
+    LogOfAsset {
+        branch: String,
+        asset: String,
         before: Option<f64>,
         limit: f64,
     },
@@ -347,8 +356,14 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
                 )?))
             })
         }
-        Call::Snapshot { branch } => with_store(store, |s| {
-            let (rev, project) = s.snapshot(&branch).map_err(reject)?;
+        Call::Snapshot { branch, rev } => with_store(store, |s| {
+            let (rev, project) = match rev {
+                None => s.snapshot(&branch).map_err(reject)?,
+                Some(r) => {
+                    let r = parse_count("rev", r)?;
+                    (r, s.project_at(&branch, r).map_err(reject)?)
+                }
+            };
             // With its reader floor, as the stored row carries it (arch D39, #637).
             let project = fin_core::upgrade::served_project(&project).map_err(|e| {
                 reject(CoreError::new(
@@ -420,6 +435,21 @@ fn run(store: &Shared, call: Call) -> Result<Reply> {
             with_store(store, |s| {
                 Ok(Reply::Json(encode(
                     &s.log(&branch, before, limit).map_err(reject)?,
+                )?))
+            })
+        }
+        Call::LogOfAsset {
+            branch,
+            asset,
+            before,
+            limit,
+        } => {
+            let before = before.map(|b| parse_count("before", b)).transpose()?;
+            let limit = parse_count("limit", limit)?;
+            with_store(store, |s| {
+                Ok(Reply::Json(encode(
+                    &s.log_of_asset(&branch, &asset, before, limit)
+                        .map_err(reject)?,
                 )?))
             })
         }
@@ -496,7 +526,7 @@ impl Call {
             Call::PatchesPageAt { .. } => "patches.subscribe",
             Call::Status { .. } => "project.status",
             Call::TxGet { .. } => "tx.get",
-            Call::Log { .. } => "history.log",
+            Call::Log { .. } | Call::LogOfAsset { .. } => "history.log",
             Call::BranchSeen { .. } => "branch.seen",
             Call::AcknowledgeRewind { .. } => "project.acknowledgeRewind",
             Call::AcknowledgeSalvage { .. } => "project.acknowledgeSalvage",

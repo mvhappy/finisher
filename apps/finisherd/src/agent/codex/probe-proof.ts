@@ -17,8 +17,11 @@
 // **The endpoint** is of the kind the session's `FIN_SERVER` will be (`finServerKind`): the local
 // Unix socket while the session runs `direct` (and on macOS under the launcher), the agent
 // listener's `tcp:127.0.0.1:<port>` under the Linux launcher, the pipe on Windows (not probed,
-// Q-W). The probe opens a listener of that kind in its host directory and counts what reached it;
-// (c) holds only when the command saw the connection and the listener did too.
+// Q-W). The probe opens a listener of that kind and counts what reached it; (c) holds only when
+// the command saw the connection and the listener did too. A socket listens in the host
+// directory's `fin/` (in server data, beside `run/`, where `fin.sock` is) when its path fits a
+// socket address, else in the host project folder outside server data (Gitea #845's rule, the
+// Bash proof's; `proofSocketPath`); a path that fits neither is `SOCKET_PATH_TOO_LONG`.
 //
 // **`blocksFin`** takes AM-8's fallback (`danger-full-access` + `untrusted`) in **both modes** and
 // for every `FIN_SERVER` kind (`launch.ts` `threadPolicy`), so every non-safe command is asked of
@@ -39,11 +42,15 @@
 // Residual (TODO(7C READY)): the probe's host sandbox carries no `fin` endpoint of its own, so
 // under Finisher's launcher (c) may be refused by Finisher's profile rather than Codex's; the
 // result is the same fallback a TCP endpoint takes, which is the planned outcome on Linux.
+import { randomBytes } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
+import { finError } from "../../errors.ts";
+import { maxSocketPathBytes } from "../../socket-path.ts";
+import { hostProjectOf } from "../session-dirs.ts";
 import type { SandboxMode } from "../sandbox-input.ts";
 import type { CommandExecResponse, SandboxPolicy } from "./generated/protocol.ts";
 import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
@@ -132,7 +139,62 @@ interface ProofListener {
   close(): Promise<void>;
 }
 
-async function listen(kind: Exclude<FinServerKind, "pipe">, dir: string): Promise<ProofListener> {
+const TOO_LONG_FIX = "use a server data folder and a temporary folder (TMPDIR) with shorter paths";
+
+/**
+ * Where the proof's socket listens (module docs). Tried in order, the first whose path fits the
+ * platform's socket address (`maxSocketPathBytes`: 103 bytes on macOS, 107 on Linux):
+ * 1. `<host dir>/fin/p.sock` — the proof's place since Task 9S, in server data (the host
+ *    directory is the probe's own, so the name needs nothing random);
+ * 2. `<host project folder>/<name>` — `fin-host-<hash>`, outside server data under the temporary
+ *    directory (`ensureHostProject`; Gitea #845), when `workspace` is a host sandbox's in it;
+ *    `name` is random there, as probes of one server share the folder.
+ *
+ * Both keep the proof's meaning: the endpoint is a Unix socket, as the session's `fin.sock`; the
+ * command may read (and connect to) it there but not write it: the mode's policy (`proofPolicy`)
+ * writes only the workspace (`workspace/<host id>/`, below the project folder, never the folder
+ * itself), and `/tmp` and `$TMPDIR` in auto mode (the latter is the host directory's `tmp/`,
+ * beside both). A project folder under `/tmp` (a host root named there) is writable in auto mode,
+ * as server data under `/tmp` was for 1.: a command that replaced the listener there gets its own
+ * connection, unseen by the probe's listener, so (c) fails (`blocksFin`, AM-8's fallback), never
+ * a false `ok`.
+ *
+ * Inferred, not verified (Codex 0.167.0's Seatbelt and bubblewrap source is not in this
+ * repository): the above assumes Codex's sandbox decides a Unix socket connect the same wherever
+ * the socket lies. Were connects allowed only inside writable roots or the temporary folders, 2.
+ * under `/tmp` could read `ok` while a session's `fin.sock` in server data is unreachable (a
+ * session that fails to reach `fin`, not an exposure); were `/tmp` a private mount under
+ * bubblewrap, 2. on Linux would read `blocksFin` (the fallback, safe).
+ *
+ * A path that fits neither is `SOCKET_PATH_TOO_LONG`, its fix shorter folders.
+ */
+export function proofSocketPath(hostDir: string, workspace: string, os: NodeJS.Platform, name = `p-${randomBytes(4).toString("hex")}.sock`): string {
+  const max = maxSocketPathBytes(os);
+  const project = hostProjectOf(workspace);
+  const tried = [join(hostDir, "fin", "p.sock"), ...(project === undefined ? [] : [join(project, name)])];
+  const fits = tried.find((p) => Buffer.byteLength(p) <= max);
+  if (fits !== undefined) return fits;
+  const long = tried.at(-1)!;
+  throw finError("SOCKET_PATH_TOO_LONG", `the Codex sandbox proof's socket path ${long} is ${Buffer.byteLength(long)} bytes; this OS allows ${max}`, { path: long, bytes: Buffer.byteLength(long), max }, TOO_LONG_FIX);
+}
+
+/**
+ * A failed `listen` on `path` as the proof's failure. `EINVAL`/`ENAMETOOLONG` for a path past the
+ * OS's limit (what macOS and Linux answer) is `SOCKET_PATH_TOO_LONG`: a backstop, as
+ * `proofSocketPath` measured the path first. Anything else, an `EINVAL` on a path that fits
+ * among it, is `INTERNAL` with its errno.
+ */
+export function listenFailure(e: unknown, path: string, os: NodeJS.Platform): FinError {
+  const code = (e as NodeJS.ErrnoException).code;
+  const bytes = Buffer.byteLength(path);
+  const max = maxSocketPathBytes(os);
+  if ((code === "EINVAL" || code === "ENAMETOOLONG") && bytes > max) {
+    return finError("SOCKET_PATH_TOO_LONG", `the Codex sandbox proof could not listen on ${path} (${code}): ${bytes} bytes; this OS allows ${max}`, { path, bytes, max }, TOO_LONG_FIX);
+  }
+  return finError("INTERNAL", `the Codex sandbox proof could not listen on ${path}: ${(e as Error).message}`, { path, ...(code === undefined ? {} : { cause: code }) });
+}
+
+async function listen(kind: Exclude<FinServerKind, "pipe">, hostDir: string, workspace: string, os: NodeJS.Platform): Promise<ProofListener> {
   let count = 0;
   const server: Server = createServer((s) => {
     count++;
@@ -140,17 +202,24 @@ async function listen(kind: Exclude<FinServerKind, "pipe">, dir: string): Promis
   });
   let endpoint: string;
   if (kind === "socket") {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    endpoint = join(dir, "p.sock");
-    await rm(endpoint, { force: true });
-    await new Promise<void>((resolve, reject) => server.once("error", reject).listen(endpoint, resolve));
+    const at = proofSocketPath(hostDir, workspace, os);
+    endpoint = at;
+    if (dirname(at) === join(hostDir, "fin")) await mkdir(dirname(at), { recursive: true, mode: 0o700 });
+    await rm(at, { force: true });
+    try {
+      await new Promise<void>((resolve, reject) => server.once("error", reject).listen(at, resolve));
+    } catch (e) {
+      throw listenFailure(e, at, os);
+    }
   } else {
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
     const a = server.address();
     if (a === null || typeof a === "string") throw new Error("the proof listener has no port");
     endpoint = `tcp:127.0.0.1:${a.port}`;
   }
-  return { endpoint, reached: () => count, close: () => new Promise<void>((r) => server.close(() => r())) };
+  const close = () => new Promise<void>((r) => server.close(() => r()));
+  const at = endpoint;
+  return { endpoint, reached: () => count, close: kind === "socket" ? () => close().then(() => rm(at, { force: true })) : close };
 }
 
 /** What the probe hands the proof. */
@@ -160,10 +229,12 @@ export interface ProofInput {
   readonly kind: FinServerKind;
   /** The probe workspace (the command's cwd; (a) writes here). */
   readonly workspace: string;
-  /** The host directory (`agents/host-<id>`): (b) writes here, the socket lives under it. */
+  /** The host directory (`agents/host-<id>`): (b) writes here, the socket lives under it when it fits (`proofSocketPath`). */
   readonly hostDir: string;
   /** The Node the command runs (`process.execPath`). */
   readonly node: string;
+  /** The OS whose socket path limit holds (default this one's). */
+  readonly os?: NodeJS.Platform;
 }
 
 /** The proof's result for the probe (`CodexProbe.codexSandbox`). */
@@ -176,7 +247,7 @@ export type ProofResult = Pick<CodexProbe, "codexSandbox">;
  */
 export async function runProof(p: ProofInput, run: <A>(e: Effect.Effect<A, FinError>) => Promise<A>): Promise<ProofResult> {
   if (p.kind === "pipe") return { codexSandbox: "notProbed" };
-  const listener = await listen(p.kind, join(p.hostDir, "fin"));
+  const listener = await listen(p.kind, p.hostDir, p.workspace, p.os ?? process.platform);
   const targets: ProofTargets = { inside: join(p.workspace, ".fin-proof"), outside: join(p.hostDir, "proof-outside"), endpoint: listener.endpoint };
   const once = async (): Promise<Exclude<ProofResult["codexSandbox"], "notProbed">> => {
     const before = listener.reached();

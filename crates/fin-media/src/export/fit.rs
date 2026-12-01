@@ -343,6 +343,46 @@ pub fn h264_peak(level: H264Level, bps: u32, profile: Profile) -> u64 {
 /// The highest H.264 level (`level_idc`): Table A-1 ends at 6.2.
 pub const H264_MAX_LEVEL: u8 = 62;
 
+/// The highest H.264 level an export's mux writes when its stream breaks the level its record
+/// signals (6E Task 35, owner decision 2026-11-28): 5.1, the highest Microsoft's H.264 decoder
+/// documents. A record that already signals more is held to its own level.
+pub const H264_EXPORT_CEILING: H264Level = H264Level { idc: 51 };
+
+/// `LEVEL_RAISED {derived, written, limit}` when the export's mux `written` a level above the
+/// one its template `derived` (`limit`: the derived level's limit the stream broke, `hrd` or
+/// `minCr`; `record` when the encoder's record signalled more itself); `None` otherwise.
+pub fn level_raised_warning(
+    derived: H264Level,
+    written: H264Level,
+    limit: &str,
+) -> Option<CoreError> {
+    (written > derived).then(|| {
+        // `record`: the encoder signalled more itself, and nothing was measured against the
+        // derived level (review of 6E Task 35).
+        let message = if limit == "record" {
+            format!(
+                "the export's H.264 encoder signals level {written}, above the {derived} its \
+                 template derives; the stream is held to {written}"
+            )
+        } else {
+            format!(
+                "the export's H.264 stream breaks level {derived}, which its template derives \
+                 ({limit}), so it signals {written}, the smallest level it fits"
+            )
+        };
+        CoreError::new("LEVEL_RAISED", message)
+        .with_details(json!({
+            "derived": derived.to_string(),
+            "written": written.to_string(),
+            "limit": limit,
+        }))
+        .with_fix(format!(
+            "to keep level {derived}, export at a lower bitrate or from less grainy footage, or \
+             with `av1-web`"
+        ))
+    })
+}
+
 /// The highest H.264 level (`level_idc`) encoder `backend` signals: VideoToolbox names High
 /// 3.0 to 5.2 only (6E Task 20; a level past it fails at open); any other, [`H264_MAX_LEVEL`].
 pub fn h264_ceiling(backend: &str) -> u8 {

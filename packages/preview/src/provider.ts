@@ -21,6 +21,7 @@
 import lottieClient from "./lottie/client.json" with { type: "json" };
 import type { CapTarget } from "./session/cap-urls.ts";
 import type { FinErrorLike, PreviewRpc } from "./session/rpc.ts";
+import type { GpuTimeReport } from "./gpu-time.ts";
 import type { FramePlanLike, PlanLayerLike } from "./notices.ts";
 
 export type ProviderName = "compositor" | "serverFrames";
@@ -47,6 +48,12 @@ export interface DrawRequest {
    * or an applied record). A provider that holds pictures keys them by it; absent: one state.
    */
   readonly state?: number;
+  /**
+   * `Session.captionRequestsJson(planJson)`: the request each measured caption of the plan was
+   * measured with, by item (#860). Given only to a provider that draws captions itself (the
+   * compositor's); absent: none.
+   */
+  readonly captionsJson?: string;
 }
 
 /** One layer the picture left out, as `fin look` reports it (`LookSkipped`). */
@@ -67,6 +74,11 @@ export interface Drawn {
   /** The canvas does not show this request's frame. */
   readonly stale: boolean;
   readonly skipped: readonly Skipped[];
+  /**
+   * The render worker's own time for the draw, ms: from taking the request to just before it
+   * posts the reply, so not the reply's way back (the canvas hold's send-ahead, `draw-hold.ts`).
+   */
+  readonly workMs?: number;
 }
 
 export interface Adapter {
@@ -85,8 +97,10 @@ export interface ProviderReport {
    * `FONT_UNPINNED`); and size refusals at a side already past the gate.
    */
   readonly lottieDraws?: { readonly drawn: number; readonly pastSizeGate: number; readonly sizeRefusedAfterPass: number };
-  /** The proxy codec the provider's decoder pool asks `media.proxy` for (Decision 8), where it has one. */
+  /** The codec of the proxies the provider's decoder pool has open (its `report().codec`: H.264 if any is; the preference while none is), where it has a pool (Decision 8). */
   readonly codec?: "av1" | "h264";
+  /** The composite GPU time per frame (spec §14), while asked for (`ProviderContext.gpuTiming`, the compositor's): `gpu-time.ts`. */
+  readonly gpuTime?: GpuTimeReport;
 }
 
 export interface FrameProvider {
@@ -110,7 +124,7 @@ export interface FrameBytes {
 }
 
 export interface ProviderContext {
-  readonly rpc: Pick<PreviewRpc, "mediaPreviewFrames" | "mediaUrl" | "mediaProxy" | "jobsWatch">;
+  readonly rpc: Pick<PreviewRpc, "mediaPreviewFrames" | "mediaUrl" | "mediaProxy" | "jobsWatch" | "mediaSvgVerdict">;
   readonly bytes: FrameBytes;
   readonly projectId: string;
   readonly branch: string;
@@ -129,16 +143,20 @@ export interface ProviderContext {
   readonly fontPins?: string;
   /** Said once a compositor holds the canvas's WebGPU context (a later provider's surface then goes through a compositor). */
   readonly onCanvasTaken?: () => void;
+  /** Time each composite on the GPU (the harness's budget rows; `ProviderReport.gpuTime`). */
+  readonly gpuTiming?: boolean;
+  /** The provider would draw the current frame differently now (a late font file landed): the player draws a paused picture again. */
+  readonly onChanged?: () => void;
 }
 
 export type ProviderFactory = (ctx: ProviderContext) => Promise<FrameProvider>;
 
 /**
  * Whether the player tries the compositor provider without being asked (`PlayerOptions.providers`):
- * false until it draws every kind of layer the server's frames do. Today it leaves out measured
- * captions (no caption raster in the client yet) and checked SVGs (the raster worker is not wired
- * to it), which server frames draw (6F Task 9). Lottie layers it draws through the Lottie worker
- * while `LOTTIE_CLIENT` is on (Task 18's passing pair).
+ * false until the owner turns it on. Since #860 it draws every kind of layer the server's frames
+ * do: measured captions in `fin-wasm` (`compositor-captions.ts`), checked SVGs through the raster
+ * worker, Lottie layers through the Lottie worker while `LOTTIE_CLIENT` is on (Task 18's
+ * passing pair).
  */
 export const COMPOSITOR_BY_DEFAULT = false;
 
@@ -198,7 +216,7 @@ interface LayerOf extends PlanLayerLike {
  * items}` (`captions_src.rs`); an SVG without a passing check of its bytes is `LAYER_UNAVAILABLE
  * {reason: svgUnchecked, asset, why: noVerdict, retryable: true}` (`svgs.rs`: no passing check is
  * listed for its bytes, a failed one included; look's one non-retryable case, `otherBytes`, is a
- * file that changed after its check, which the client never reads); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
+ * file that changed after its check, which the raster worker answers and `svg-layers.ts` forwards); a graphic with no Lottie raster is `LAYER_UNAVAILABLE {reason:
  * lottieUnmeasured, asset}` (Decision 20 (4)). A clip whose proxy is not ready is the reused
  * `PROXY_UNAVAILABLE {asset, tier}`: look falls back to the original there, which the browser is
  * never served (Decision 17). A nested item's children are walked.

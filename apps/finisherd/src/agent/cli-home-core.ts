@@ -57,6 +57,63 @@ export function cliEnv(harness: Harness, platform: NodeJS.Platform = process.pla
   return env;
 }
 
+/** Where the chosen home came from (#874, owner decision B). */
+export type HomeSource = "setting" | "finisherd" | "loginShell" | "default";
+
+const SOURCE_FIX: Readonly<Record<Exclude<HomeSource, "default">, (name: string, key: string) => string>> = {
+  setting: (_n, key) => `Set ${key} in settings.json to an absolute path (or ~/…).`,
+  finisherd: (name) => `Set ${name} to an absolute path in finisherd's environment, then restart finisherd.`,
+  loginShell: (name) => `Set ${name} to an absolute path in your shell's startup files (Finisher reads it from your login shell).`,
+};
+
+/**
+ * The CLI home for `harness` (#874, owner decision B): `setting` (`agents.<harness>.home`), else
+ * `finisherd`'s own variable (`CLI_HOME_ENV`), else the login shell's, else the CLI's default (no
+ * value). A relative value from any of them is refused `relativeHome`, its fix naming the source
+ * (the CLI would take it inside the session's workspace, review 7D-4); one with a CR or LF in it
+ * `homeHasNewline` (review of e1c555581).
+ */
+export function chooseCliHome(
+  harness: Harness,
+  platform: NodeJS.Platform,
+  parent: NodeJS.ProcessEnv,
+  o: { readonly setting?: string | undefined; readonly login?: Readonly<Partial<Record<string, string>>> | undefined } = {},
+): { readonly value?: string; readonly source: HomeSource } {
+  const name = CLI_HOME_ENV[harness];
+  if (name === undefined) return { source: "default" };
+  const given = (v: string | undefined) => (v !== undefined && v.trim() !== "" ? v : undefined);
+  const pick: Array<[Exclude<HomeSource, "default">, string | undefined]> = [
+    ["setting", given(o.setting)],
+    ["finisherd", given(parent[name])],
+    ["loginShell", given(o.login?.[name])],
+  ];
+  const hit = pick.find(([, v]) => v !== undefined);
+  if (hit === undefined) return { source: "default" };
+  const [source, value] = hit as [Exclude<HomeSource, "default">, string];
+  const label = source === "setting" ? `agents.${harness}.home` : name;
+  // Review of e1c555581: refused with a reason, never read as another home or the default.
+  if (/[\r\n]/.test(value)) {
+    throw finError("PROVIDER_UNAVAILABLE", `${label} has a line break in it, which no home folder's path has`, { harness, reason: "homeHasNewline", name: label }, SOURCE_FIX[source](name, `agents.${harness}.home`));
+  }
+  if (!pathOf(platform).isAbsolute(value)) {
+    const key = `agents.${harness}.home`;
+    throw finError(
+      "PROVIDER_UNAVAILABLE",
+      `${source === "setting" ? key : name} is a relative path, which the CLI would take inside the session's workspace`,
+      { harness, reason: "relativeHome", name: source === "setting" ? key : name },
+      SOURCE_FIX[source](name, key),
+    );
+  }
+  return { value, source };
+}
+
+/** `parent` with the harness's home variable set to the chosen home (`chooseCliHome`), or as it is for the default. */
+export function withCliHome(harness: Harness, parent: NodeJS.ProcessEnv, choice: { readonly value?: string }): NodeJS.ProcessEnv {
+  const name = CLI_HOME_ENV[harness];
+  if (name === undefined || choice.value === undefined || parent[name] === choice.value) return parent;
+  return { ...parent, [name]: choice.value };
+}
+
 /**
  * `p` resolved as far as it exists: its nearest existing ancestor's `realpath`, the components
  * past it as written (a grant through a link is refused by Landlock, `ELOOP`; review 7D-1 S6).

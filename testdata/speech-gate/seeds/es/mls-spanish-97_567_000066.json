@@ -1,0 +1,32 @@
+{
+  "clip": "mls-spanish-97_567_000066",
+  "source": "mfa-3.4.4/spanish_mfa-v3.3.0",
+  "words": [
+    {"text":"quisiera","startMs":450,"endMs":930},
+    {"text":"hallarme","startMs":930,"endMs":1320},
+    {"text":"en","startMs":1320,"endMs":1430},
+    {"text":"términos","startMs":1430,"endMs":2050},
+    {"text":"fermosa","startMs":2050,"endMs":2680},
+    {"text":"y","startMs":2680,"endMs":2810},
+    {"text":"alta","startMs":2810,"endMs":3090},
+    {"text":"señora","startMs":3090,"endMs":3700},
+    {"text":"de","startMs":4140,"endMs":4230},
+    {"text":"poder","startMs":4230,"endMs":4590},
+    {"text":"pagar","startMs":4590,"endMs":5080},
+    {"text":"tamaña","startMs":5080,"endMs":5510},
+    {"text":"merced","startMs":5510,"endMs":5970},
+    {"text":"como","startMs":5970,"endMs":6200},
+    {"text":"la","startMs":6200,"endMs":6340},
+    {"text":"que","startMs":6340,"endMs":6450},
+    {"text":"con","startMs":6450,"endMs":6750},
+    {"text":"la","startMs":6750,"endMs":6850},
+    {"text":"vista","startMs":6850,"endMs":7270},
+    {"text":"de","startMs":7270,"endMs":7360},
+    {"text":"vuestra","startMs":7360,"endMs":7750},
+    {"text":"gran","startMs":7750,"endMs":8020},
+    {"text":"fermosura","startMs":8020,"endMs":8710},
+    {"text":"me","startMs":8710,"endMs":8860},
+    {"text":"habedes","startMs":8860,"endMs":9310},
+    {"text":"fecho","startMs":9310,"endMs":9690}
+  ]
+}

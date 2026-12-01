@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_pt_27400473",
+  "source": "mfa-3.4.4/portuguese_mfa-v2.0.0a",
+  "words": [
+    {"text":"Eu","startMs":420,"endMs":630},
+    {"text":"guardei","startMs":730,"endMs":1160},
+    {"text":"um","startMs":1190,"endMs":1350},
+    {"text":"quarto.","startMs":1390,"endMs":1960}
+  ]
+}

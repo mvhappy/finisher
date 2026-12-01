@@ -12,34 +12,56 @@ import { VideoPlayback, videoBeside } from "./fallback/video-element.ts";
 import { missingApis, unsupported } from "./notices.ts";
 import { createPlayer, type Player, type PlayerOptions, type SessionLike, type TimelineInfo } from "./player.ts";
 import type { AssetInfo } from "./compositor-provider.ts";
+import { FontFiles, pinShas } from "./font-files.ts";
 import { engineOrder } from "./provider.ts";
 import { type AudioTarget, canvasSurface, RenderWorkerClient } from "./render-worker.ts";
 import { CapUrls } from "./session/cap-urls.ts";
+import { type FetchedFontsLike, type FontsTarget, SessionFonts } from "./session/fonts.ts";
 import type { FinErrorLike } from "./session/rpc.ts";
 import { PreviewSession } from "./session/snapshot.ts";
 
 interface Glue {
   default(o: { module_or_path: URL }): Promise<unknown>;
   Session: { fromSnapshot(projectJson: string, rev: number, generationJson: string | undefined): SessionHandleOf };
+  FetchedFonts: new () => FetchedFontsLike;
 }
-type SessionHandleOf = ReturnType<SessionLike["current"]> & { readonly rev: number; readonly generation: string | undefined; apply(json: string): number; free(): void };
+type SessionHandleOf = ReturnType<SessionLike["current"]> & FontsTarget & { readonly rev: number; readonly generation: string | undefined; apply(json: string): number; free(): void };
 
 /** Not a literal: `dist/wasm/`'s glue, which the type check never sees. */
 const WASM_GLUE: string = "./wasm/fin_wasm.js";
 
-async function session(o: PlayerOptions, onProject: (project: unknown) => void): Promise<SessionLike> {
+/**
+ * The wasm session over `snapshot.get` and `ops.subscribe`. With `fonts`, every handle measures
+ * captions with the project's pinned font files (`session/fonts.ts`, #860); the fallback, which
+ * draws the server's frames, fetches none.
+ */
+async function session(o: PlayerOptions, onProject: (project: unknown) => void, fonts = true): Promise<SessionLike> {
   const g = (await import(new URL(WASM_GLUE, import.meta.url).href)) as Glue;
   await g.default({ module_or_path: new URL("./wasm/fin_wasm_bg.wasm", import.meta.url) });
-  const s = PreviewSession.start({
+  let s: PreviewSession<SessionHandleOf> | undefined;
+  const measure = fonts ? new SessionFonts({ files: new FontFiles({ rpc: o.rpc, projectId: o.projectId, branch: o.branch }), fonts: new g.FetchedFonts(), changed: () => s?.changed() }) : undefined;
+  s = PreviewSession.start({
     rpc: o.rpc,
     projectId: o.projectId,
     branch: o.branch,
     fromSnapshot: (p, rev, gen) => {
-      onProject(JSON.parse(p));
-      return g.Session.fromSnapshot(p, rev, gen);
+      const project = JSON.parse(p) as { fonts?: unknown };
+      onProject(project);
+      const h = g.Session.fromSnapshot(p, rev, gen);
+      return measure === undefined ? h : measure.track(h, pinShas(project.fonts));
     },
   });
-  return s as unknown as SessionLike;
+  const started = s;
+  return {
+    ready: started.ready,
+    current: () => started.current(),
+    on: (f) => started.on(f),
+    // A closed session asks for no font file again (`SessionFonts.close`).
+    close: async () => {
+      measure?.close();
+      await started.close();
+    },
+  } satisfies SessionLike;
 }
 
 /** Each asset's audio as the snapshot holds it (the feeder's routing, `sourcesFor`). */
@@ -49,7 +71,7 @@ function audioAssets(project: Project): AudioTarget["assets"] {
   return out;
 }
 
-/** What the compositor provider reads of the project at mount: each asset's kind, a video's display size, the font pins. */
+/** What the compositor provider reads of the project at mount: each asset's kind, a video's display size, an SVG's size, the font pins. */
 export function pictureContext(project: Project | undefined): { assets: Record<string, AssetInfo>; fontPins: string } {
   const assets: Record<string, AssetInfo> = {};
   for (const [id, a] of Object.entries(project?.assets ?? {}) as Array<[string, Asset]>) {
@@ -57,9 +79,12 @@ export function pictureContext(project: Project | undefined): { assets: Record<s
     const turned = v?.rotation === 90 || v?.rotation === 270;
     const display = v === undefined ? undefined : (v.display ?? (turned ? { width: v.height, height: v.width } : { width: v.width, height: v.height }));
     const lottie = a.lottie;
+    // An SVG's intrinsic size: its raster's effective scale (#860).
+    const image = a.kind === "svg" ? a.image : undefined;
     assets[id] = {
       kind: a.kind,
       ...(display === undefined ? {} : { display: { width: display.width, height: display.height } }),
+      ...(image === undefined ? {} : { size: { width: image.width, height: image.height } }),
       ...(lottie === undefined ? {} : { size: { width: lottie.width, height: lottie.height }, ...(lottie.fonts === undefined ? {} : { fontFamilies: [...lottie.fonts] }) }),
     };
   }
@@ -111,7 +136,7 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
     await client.canvas(o.canvas.transferControlToOffscreen());
     const names = await client.providers();
     const info = JSON.parse(s.current().timelineJson(o.timeline)) as TimelineInfo;
-    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, ...pictureContext(project()) };
+    const ctx = { projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, ...pictureContext(project()), ...(o.gpuTiming === true ? { gpuTiming: true } : {}) };
     const engine = engineOrder(names, o.providers).map((n) => () => client.provider(n, ctx));
     audio = await WorkletAudio.open({ client, target: () => ({ projectId: o.projectId, branch: o.branch, assets: assets() }) });
     const el = (video = videoBeside(o.canvas));
@@ -119,6 +144,8 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
     let add: ((n: FinErrorLike) => void) | undefined;
     const notice = (n: FinErrorLike): void => add?.(n);
     client.onNotice = notice;
+    let redraw: (() => void) | undefined;
+    client.onChanged = () => redraw?.();
     audio.onNotice = notice;
     const out = audio;
     return await createPlayer({
@@ -130,6 +157,7 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
       serverFrames: () => client.provider("serverFrames", ctx),
       video: () => new VideoPlayback({ video: el, canvas: o.canvas, rpc: o.rpc, caps, projectId: o.projectId, branch: o.branch, timeline: o.timeline, fps: info.rate, end: info.end, plan: (t) => s.current().frameJson(o.timeline, t), onNotice: notice }),
       connect: (a) => (add = a),
+      invalidate: (f) => (redraw = f),
       onClose: () => {
         client.close();
         worker.terminate();
@@ -152,7 +180,7 @@ async function mountEngine(o: PlayerOptions, s: SessionLike, assets: () => Audio
  * `reason` is the refusal that led here (`PREVIEW_UNSUPPORTED`), kept as the first notice.
  */
 export async function mountFallback(o: PlayerOptions & { reason?: FinErrorLike }): Promise<Player> {
-  const s = await session(o, () => undefined);
+  const s = await session(o, () => undefined, false);
   let video: HTMLVideoElement | undefined;
   try {
     await s.ready;

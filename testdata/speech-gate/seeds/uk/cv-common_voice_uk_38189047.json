@@ -1,0 +1,10 @@
+{
+  "clip": "cv-common_voice_uk_38189047",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Вільгельм","startMs":830,"endMs":1550},
+    {"text":"спустився","startMs":1580,"endMs":2380},
+    {"text":"на","startMs":2380,"endMs":2520},
+    {"text":"дорогу.","startMs":2520,"endMs":3050}
+  ]
+}

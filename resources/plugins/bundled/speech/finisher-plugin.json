@@ -6,7 +6,8 @@
   "hostApi": "^1.6",
   "requires": [
     "kind:analyzers",
-    "call:media.pcm"
+    "call:media.pcm",
+    "field:models[].languages"
   ],
   "license": "MIT",
   "publisher": {
@@ -86,7 +87,8 @@
       "license": "CC-BY-4.0",
       "attribution": "Parakeet-TDT 0.6B v2 by NVIDIA (huggingface.co/nvidia/parakeet-tdt-0.6b-v2), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: converted from the NeMo checkpoint to ONNX (fp32) by the Finisher project; weights unchanged.",
       "provenance": "converted to ONNX by Finisher (scripts/models/convert) from huggingface:nvidia/parakeet-tdt-0.6b-v2@ae9ad07059c7c739ffaf932226a8fe64ae2620b0, published at huggingface:finisher-editor/finisher-parakeet-tdt-0.6b-v2-onnx@13bbdb2266ce91b0dc34cdab6ff4fe493af8fb1f",
-      "purpose": "model.asrEn"
+      "purpose": "model.asrEn",
+      "languages": ["en"]
     },
     {
       "id": "whisper-large-v3-turbo",
@@ -163,7 +165,8 @@
       "license": "MIT",
       "attribution": "Whisper large-v3-turbo by OpenAI (huggingface.co/openai/whisper-large-v3-turbo), Copyright (c) 2022 OpenAI, MIT. Changes: converted to ONNX (fp32) by the Finisher project; vocabulary files as published.",
       "provenance": "converted to ONNX by Finisher (scripts/models/convert) from huggingface:openai/whisper-large-v3-turbo@41f01f3fe87f28c78e2fbf8b568835947dd65ed9, published at huggingface:finisher-editor/finisher-whisper-large-v3-turbo-onnx@fbf469778a099c7f0345a61b2b61fab48b830923",
-      "purpose": "model.asr"
+      "purpose": "model.asr",
+      "languages": ["uk", "de", "es", "fr", "pt"]
     },
     {
       "id": "wav2vec2-base-960h",
@@ -205,7 +208,7 @@
     "analyzers": [
       {
         "id": "speech",
-        "version": "0.1.0+s5",
+        "version": "0.2.0+s5",
         "artifact": "transcript",
         "kv": 1,
         "inputs": {

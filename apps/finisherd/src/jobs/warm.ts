@@ -15,7 +15,7 @@
 // granted that directory, never the jobs root: each job visits its `jobs/` for the attempt and
 // leaves after (plan 7C Decision 19, `warm-run.ts`). Under an applied profile a warm key is per
 // project and the worker reads only that project's roots (`FamilySpec.warmReads`); with the
-// host's `perJobGrants` (the `worker` profile on Linux) warm kinds run warm, without them
+// host's `perJobGrants` (the `worker` profile on Linux and macOS) warm kinds run warm, without them
 // (Windows until the ACL broker's per-job grants, warm plugins) they run cold (owner decision,
 // H3; `warm-policy.ts`). Times come from the engine's clock.
 import { randomBytes } from "node:crypto";

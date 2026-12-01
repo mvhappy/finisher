@@ -310,7 +310,9 @@ pub fn write_dotlottie(path: &Path, animation: &serde_json::Value, deflated: boo
     write_zip(path, &members, deflated);
 }
 
-/// A zip of `members`, stored or deflated, with fixed timestamps.
+/// A zip of `members`, stored or deflated, the same bytes on every OS: fixed timestamps, and
+/// "made by" Unix with mode 0644 (the zip crate otherwise writes the building OS there, DOS on
+/// Windows, and fin-wasm's committed Lottie golden holds these bytes; #861).
 pub fn write_zip(path: &Path, members: &[(&str, String)], deflated: bool) {
     let method = if deflated {
         zip::CompressionMethod::Deflated
@@ -319,7 +321,9 @@ pub fn write_zip(path: &Path, members: &[(&str, String)], deflated: bool) {
     };
     let opts = zip::write::SimpleFileOptions::default()
         .compression_method(method)
-        .last_modified_time(zip::DateTime::default());
+        .last_modified_time(zip::DateTime::default())
+        .system(zip::System::Unix)
+        .unix_permissions(0o644);
     let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, body) in members {
         w.start_file(*name, opts).unwrap();

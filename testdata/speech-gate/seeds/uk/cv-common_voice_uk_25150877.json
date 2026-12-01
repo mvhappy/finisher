@@ -1,0 +1,18 @@
+{
+  "clip": "cv-common_voice_uk_25150877",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Він","startMs":1040,"endMs":1320},
+    {"text":"одразу","startMs":1360,"endMs":1850},
+    {"text":"ж","startMs":1850,"endMs":1930},
+    {"text":"послав","startMs":1930,"endMs":2340},
+    {"text":"челядника","startMs":2340,"endMs":2920},
+    {"text":"по","startMs":2920,"endMs":3050},
+    {"text":"них.","startMs":3050,"endMs":3430},
+    {"text":"Незабаром","startMs":4240,"endMs":4940},
+    {"text":"прийшов","startMs":4940,"endMs":5330},
+    {"text":"старіший","startMs":5330,"endMs":5960},
+    {"text":"сивовусий","startMs":6320,"endMs":6990},
+    {"text":"гайдар.","startMs":6990,"endMs":7450}
+  ]
+}

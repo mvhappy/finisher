@@ -24,13 +24,15 @@ import type { InstallPlan, InstalledPlugin } from "@finisher/core-types";
 import { Effect, Semaphore } from "effect";
 import { ulid } from "../control/ulid.ts";
 import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
-import { autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
+import { agentsBase, autoUpdatable, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import { commandNamesOf, type ManifestCommand } from "./command-names.ts";
 import type { CommandsOf, ManifestCheck } from "./manifest-check.ts";
 import type { PluginSuggestions } from "../reviews/suggestions.ts";
+import { type AgentsChange, type AgentsPrior, agentsRecord, agentsSettable } from "./agent-access.ts";
+import { egressDefault, installedBy, publisherScopes, removable, verifiedBy, whatItIs } from "./provenance.ts";
 
 /** A version a refresh revoked. */
 export type Revoked = RefreshApplied["revocations"][number];
@@ -42,6 +44,15 @@ export interface Installed {
   readonly plan: InstallPlan;
   /** Set for third-party code (spec §3.1). */
   readonly thirdPartyCode?: { readonly accepted: boolean; readonly confined: boolean };
+  /** "Agents may call this plugin unasked" changed (8J Task 2): audited `plugin.agents`. */
+  readonly agents?: AgentsChange;
+}
+
+/** What an approval passes to `place` beyond the plan: the acceptances, and the agent-access answer. */
+interface Acceptance {
+  readonly copyleft: boolean;
+  readonly thirdPartyCode: boolean;
+  readonly agentsUnasked?: boolean | undefined;
 }
 
 export interface LifecycleDeps extends PlanDeps {
@@ -70,10 +81,32 @@ export interface LifecycleDeps extends PlanDeps {
   readonly suggestions: PluginSuggestions;
 }
 
-/** Who installs the plugins that come with Finisher. */
-export const BUNDLED_BY: Asker = { kind: "system", id: "bundled", human: false, present: false };
-
 const notInstalled = (id: string) => finError("PLUGIN_NOT_INSTALLED", `${id} is not installed`, { id }, "Check the plugin's id in the list of installed plugins.");
+
+/** `plugin.enable {id, projectId}`: the project, and whether this server knows it. */
+export interface ProjectEnable {
+  readonly projectId: string;
+  readonly known: boolean;
+}
+
+/**
+ * Why `plugin.enable {id, projectId}` cannot end a crash loop in that project (8J Task 1), or
+ * `undefined`: it ends one project's loop of an active, enabled plugin, nothing else. A revoked,
+ * disabled or server-wide crash-looped plugin is refused with what is true of it; a project
+ * with no loop of the plugin is refused `INVALID_REQUEST` (`unknownProject` when this server
+ * does not know it either). A loop of a project since deleted still ends.
+ */
+export function projectEnableRefusal(row: InstalledRow, project: ProjectEnable, looped: boolean): FinError | undefined {
+  const { id } = row;
+  const p = project.projectId;
+  if (row.state === "revoked") return finError("PLUGIN_REVOKED", `${id} ${row.version} was revoked by a signed advisory, in every project`, { id, version: row.version }, "Install a version the advisory does not name.");
+  if (row.state === "crashLoop") return finError("PLUGIN_CRASH_LOOP", `${id} is in a crash loop on the whole server, not in one project`, { plugin: id }, `fix the plugin's crash and enable it again (finisherd plugin enable ${id}); this ends its crash loop everywhere`);
+  if (!row.enabled || row.state !== "active") return finError("PLUGIN_DISABLED", `${id} is disabled on the whole server, not in one project`, { id }, `enable it (finisherd plugin enable ${id})`);
+  if (looped) return undefined;
+  return project.known
+    ? finError("INVALID_REQUEST", `${id} is not in a crash loop in project ${p}: it already runs there`, { field: "projectId", reason: "noCrashLoop", projectId: p }, "Nothing to enable; `finisherd plugin ls` lists the projects a plugin is looped in.")
+    : finError("INVALID_REQUEST", `there is no project ${p} on this server`, { field: "projectId", reason: "unknownProject", projectId: p }, "Check the project's id (`fin project list`).");
+}
 
 export function makeLifecycle(deps: LifecycleDeps) {
   const { native, tables, clock } = deps;
@@ -101,7 +134,10 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (rows.length === 0) return [];
       const hits = yield* attemptJson<Revoked[]>(() => native.revocations(id, JSON.stringify(rows.map((p) => ({ id: p.id, version: p.version })))));
       for (const h of hits) {
-        tables.setState(h.id, false, "revoked", clock());
+        // A host-made disable (8I Decision 7): an enabled row's guards hold until a person acts; a
+        // row already off keeps who switched it off, so a revocation never brings guards back.
+        const on = rows.find((p) => p.id === h.id)?.enabled === true;
+        tables.setState(h.id, false, "revoked", clock(), on ? "advisory" : undefined);
         yield* stopCode(h.id, { fail: finError("PLUGIN_REVOKED", `${h.id} is revoked`, { plugin: h.id }) });
       }
       return hits;
@@ -153,7 +189,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       if (row.registryId !== undefined && tables.rootOf(row.registryId) !== row.rootSha256) {
         return yield* Effect.fail(finError("PLAN_MISMATCH", `registry ${row.registryId} is not the registry the plan was made from`, { reason: "registry" }, "Make a new plan."));
       }
-      const accept = { copyleft: req.accept?.copyleft === true, thirdPartyCode: req.accept?.thirdPartyCode === true };
+      const accept = { copyleft: req.accept?.copyleft === true, thirdPartyCode: req.accept?.thirdPartyCode === true, agentsUnasked: req.accept?.agentsUnasked };
       return yield* place(row, accept, req.autoUpdate, by);
     });
 
@@ -161,18 +197,24 @@ export function makeLifecycle(deps: LifecycleDeps) {
    * Steps 2–4 of an approval for a plan row that passed the checks of its maker: re-checks the
    * installed state, places the version in the store and writes the row and grants in one
    * transaction. Bundled installs at start come here too (Task 10), with the same lock and
-   * the same rows; the caller holds the lock.
+   * the same rows; the caller holds the lock. `replaced`: a bundled rebuild's row, deleted before
+   * its plan is placed, whose agent-access record the new row keeps (8J Task 2).
    */
-  const place = (row: PlanRow, accept: { copyleft: boolean; thirdPartyCode: boolean }, autoUpdateReq: boolean | undefined, by: Asker): Effect.Effect<Installed, FinError> =>
+  const place = (row: PlanRow, accept: Acceptance, autoUpdateReq: boolean | undefined, by: Asker, replaced?: AgentsPrior): Effect.Effect<Installed, FinError> =>
     Effect.gen(function* () {
       const changed = () => finError("PLAN_MISMATCH", `${row.pluginId}'s installed version or grants changed since the plan was made`, { reason: "installed" }, "Make a new plan.");
       if (baseOf(tables, row.pluginId) !== row.base) return yield* Effect.fail(changed());
       const staged = yield* attemptJson<InstallPlan>(() => native.stagedPlan(row.id));
+      // "Agents may call this plugin unasked" from the plan and the installed row (8J Decision 4).
+      const before = tables.installedOne(row.pluginId);
+      const prior: AgentsPrior = replaced ?? { exists: before !== undefined, unasked: before?.agentsUnasked };
+      const agents = agentsRecord(staged, accept.agentsUnasked, prior, installedBy.isApp(by));
+      if ("code" in agents) return yield* Effect.fail(agents);
       const dirs = tables.installed().flatMap((p) => {
-        const full = p.id === row.pluginId || p.source === "dev" ? undefined : tables.installedFull(p.id);
+        const full = p.id === row.pluginId || !whatItIs.hasStoreFolder(p) ? undefined : tables.installedFull(p.id);
         return full === undefined ? [] : [full.dir];
       });
-      const placed = yield* attemptJson<InstalledPlugin>(() => native.commit(row.id, row.digest, JSON.stringify(accept), JSON.stringify({ installedDirs: dirs }))).pipe(
+      const placed = yield* attemptJson<InstalledPlugin>(() => native.commit(row.id, row.digest, JSON.stringify({ copyleft: accept.copyleft, thirdPartyCode: accept.thirdPartyCode }), JSON.stringify({ installedDirs: dirs }))).pipe(
         Effect.tapError((e) => Effect.sync(() => (e.code === "PLAN_EXPIRED" || (e.code === "PLAN_MISMATCH" && (e.details as { reason?: unknown } | undefined)?.reason !== "digest") ? tables.deletePlan(row.id) : undefined))),
       );
       const prev = tables.installedFull(row.pluginId);
@@ -193,7 +235,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const content = placed.kind === "content";
       // The owner's switch survives an update: a pack they turned off stays off, also a bundled
       // one that was revoked meanwhile (its `enabled` is still their choice, review M2).
-      const keepOff = content && prev !== undefined && (prev.state === "disabled" || (prev.state === "revoked" && prev.source === "bundled" && !prev.enabled));
+      const keepOff = content && prev !== undefined && (prev.state === "disabled" || (prev.state === "revoked" && installedBy.byApp(prev) && !prev.enabled));
       // A code plugin installs disabled (8A); an approved update of one keeps what it had: an
       // enabled one stays enabled (the person approved the new version's plan), one in a crash
       // loop stays there until its owner enables it (sp8b Task 5).
@@ -201,6 +243,10 @@ export function makeLifecycle(deps: LifecycleDeps) {
       const enabled = (content && !keepOff && !revokedNow) || codeOn;
       const state: InstalledRow["state"] = revokedNow ? "revoked" : codeOn && prev?.state === "crashLoop" ? "crashLoop" : enabled ? "active" : "disabled";
       const autoUpdate = content && (autoUpdateReq ?? prev?.autoUpdate ?? false);
+      // A person's approval acknowledges an advisory's disable (8I Decision 7): a row that ends off
+      // is theirs, unless this version is itself revoked and would otherwise be on (or was held).
+      const wouldBeOn = content ? !keepOff : prev?.kind === "code" && (prev.enabled || prev.disabledBy === "advisory");
+      const disabledBy = revokedNow && wouldBeOn ? ("advisory" as const) : ("person" as const);
       const fields = {
         id: placed.id,
         version: placed.version,
@@ -214,6 +260,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
         enabled,
         state,
         autoUpdate,
+        agentsUnasked: agents.value,
+        disabledBy,
       };
       const grants = (placed.permissions ?? []).map(canonical);
       yield* Effect.try({
@@ -242,6 +290,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
         plugin: tables.installedOne(placed.id)!,
         plan: staged,
         ...(third === undefined ? {} : { thirdPartyCode: { accepted: accept.thirdPartyCode, confined: third.details?.confined === true } }),
+        ...(agents.change === undefined ? {} : { agents: agents.change }),
       };
     });
 
@@ -253,7 +302,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       // Only what was verified under the root `id` has now updates by itself (review M1).
       const rows = tables
         .installed()
-        .filter((p) => p.registryId === id && p.source === "registry" && p.kind === "content" && p.autoUpdate && p.state !== "revoked")
+        .filter((p) => p.registryId === id && installedBy.byRegistry(p) && p.kind === "content" && p.autoUpdate && p.state !== "revoked")
         .filter((p) => tables.installedRootMatches(p.id));
       for (const p of rows) {
         const staged = yield* Effect.option(stagedHere(stagePlan(deps, { id: p.id, update: true, registry: id }, by, id, true)));
@@ -270,10 +319,18 @@ export function makeLifecycle(deps: LifecycleDeps) {
       return out;
     });
 
-  const changeState = (id: string, enable: boolean): Effect.Effect<InstalledRow, FinError> =>
+  const changeState = (id: string, enable: boolean, project?: ProjectEnable): Effect.Effect<InstalledRow, FinError> =>
     Effect.gen(function* () {
       const row = tables.installedOne(id);
       if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      if (enable && project !== undefined) {
+        const refused = projectEnableRefusal(row, project, tables.crashLoops.looped(id, project.projectId));
+        if (refused !== undefined) return yield* Effect.fail(refused);
+        // One project's crash loop ends, and its count (8J Task 1, Decision 3); nothing else changes.
+        tables.crashLoops.clear(id, project.projectId);
+        deps.host?.enabled(id, project.projectId);
+        return tables.installedOne(id)!;
+      }
       if (enable) {
         if (row.state === "revoked") {
           return yield* Effect.fail(finError("PLUGIN_REVOKED", `${id} ${row.version} was revoked by a signed advisory`, { id, version: row.version }, "Install a version the advisory does not name."));
@@ -287,17 +344,34 @@ export function makeLifecycle(deps: LifecycleDeps) {
           );
         }
         yield* deps.manifestCheck(tables.installedFull(id)!);
-        // The owner's enable also clears a crash loop and its count.
+        // The owner's enable also clears a crash loop and its count: the server's, and every
+        // project's and library's (8J Task 1).
         tables.store.tx(() => {
           tables.setState(id, true, "active", clock());
           tables.setProblem(id, null);
+          tables.crashLoops.clear(id);
         });
         deps.host?.enabled(id);
       } else {
         // A crash-looped plugin keeps its `problem`: only the owner's enable clears it (Decision 15).
-        if (row.state !== "revoked") tables.setState(id, false, "disabled", clock());
+        // A person's disable of a revoked row keeps its state and acknowledges the advisory (8I Task 9).
+        tables.setState(id, false, row.state === "revoked" ? "revoked" : "disabled", clock(), "person");
         if (row.kind === "code") yield* stopCode(id, { fail: finError(row.state === "revoked" ? "PLUGIN_REVOKED" : "PLUGIN_DISABLED", `${id} is ${row.state === "revoked" ? "revoked" : "disabled"}`, { plugin: id }) });
       }
+      return tables.installedOne(id)!;
+    });
+
+  /** `plugin.agents.set` (8J Task 2): the person's "agents may call this plugin unasked". */
+  const setAgents = (id: string, unasked: boolean): Effect.Effect<InstalledRow, FinError> =>
+    Effect.gen(function* () {
+      const row = tables.installedOne(id);
+      if (row === undefined) return yield* Effect.fail(notInstalled(id));
+      // A developer plugin stays ask (8J Task 2 review): its tree changes under the record with no
+      // plan to reset it, so no one may set it unasked.
+      if (!egressDefault.offered(row)) return yield* Effect.fail(finError("INVALID_REQUEST", `${id} is a developer plugin, so agents are always asked before calling it`, { field: "id", reason: "devPlugin" }, "Install it from a registry to choose."));
+      const refused = agentsSettable(row, tables.grants(id));
+      if (refused !== undefined) return yield* Effect.fail(refused);
+      tables.setAgentsUnasked(id, unasked, clock());
       return tables.installedOne(id)!;
     });
 
@@ -305,12 +379,13 @@ export function makeLifecycle(deps: LifecycleDeps) {
     Effect.gen(function* () {
       const row = tables.installedOne(id);
       if (row === undefined) return yield* Effect.fail(notInstalled(id));
-      if (row.source === "bundled") return yield* Effect.fail(finError("PLUGIN_BUNDLED", `${id} comes with Finisher and cannot be removed`, { id }, "Disable it instead."));
+      if (removable.disableOnly(row)) return yield* Effect.fail(finError("PLUGIN_BUNDLED", `${id} comes with Finisher and cannot be removed`, { id }, "Disable it instead."));
       if (row.kind === "code") yield* stopCode(id, { fail: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) });
       // A row whose store directory is already gone (a removal interrupted after it) is removed too.
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
       // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
-      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), names.uninstalled(id))), catch: toFinError });
+      // Its per-project crash loops go with it (8J Task 1); an update keeps them.
+      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id))), catch: toFinError });
       return row;
     });
 
@@ -325,7 +400,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     locked(
       Effect.gen(function* () {
         let prev = tables.installedFull(entry.id);
-        if (prev !== undefined && prev.source !== "bundled") {
+        if (prev !== undefined && publisherScopes.heldElsewhere(prev)) {
           return yield* Effect.fail(finError("PLUGIN_ALREADY_INSTALLED", `${entry.id} is installed from elsewhere`, { id: entry.id }, "Remove it to use the one that comes with Finisher."));
         }
         // `refill` (#192): the installed version and tree, whose store folder is gone, placed again;
@@ -339,12 +414,14 @@ export function makeLifecycle(deps: LifecycleDeps) {
         const rebuilt = !refill && prev !== undefined && prev.version === entry.version ? prev : undefined;
         const body = {
           id: entry.id,
-          source: { kind: "bundled", root },
+          source: installedBy.appPlanSource(root),
           update: prev !== undefined && rebuilt === undefined && !refill,
           // An older app than the installed version (a rollback) installs its own version.
           allowDowngrade: prev !== undefined && rebuilt === undefined && !refill,
           ...(prev === undefined || rebuilt !== undefined || refill ? {} : { installed: installedPlugin(prev, tables.grants(entry.id), names.running(entry.id)) }),
           commandSets: names.sets(entry.id),
+          // The record a replacement keeps unless the new version widens what agents reach (8J Task 2).
+          ...(prev === undefined ? {} : { agents: agentsBase(tables, prev.id) }),
         };
         const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));
         if (rebuilt !== undefined) {
@@ -356,11 +433,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
           digest: plan.digest,
           pluginId: plan.plugin.id,
           version: plan.plugin.version,
-          source: "bundled",
+          ...installedBy.appPlanRow,
           action: plan.action,
-          byKind: BUNDLED_BY.kind,
-          byId: BUNDLED_BY.id,
-          human: false,
           base: baseOf(tables, entry.id),
           unusable: false,
           createdAt: clock(),
@@ -368,14 +442,15 @@ export function makeLifecycle(deps: LifecycleDeps) {
         };
         yield* Effect.try({ try: () => tables.addPlan(row), catch: toFinError });
         // `undefined` keeps the owner's automatic-update choice of the installed version.
-        const done = yield* place(row, { copyleft: false, thirdPartyCode: false }, rebuilt?.autoUpdate, BUNDLED_BY).pipe(
+        const kept: AgentsPrior | undefined = rebuilt === undefined ? undefined : { exists: true, unasked: rebuilt.agentsUnasked };
+        const done = yield* place(row, { copyleft: false, thirdPartyCode: false }, rebuilt?.autoUpdate, installedBy.app, kept).pipe(
           Effect.tapError(() =>
             Effect.sync(() => tables.deletePlan(row.id)).pipe(Effect.andThen(Effect.ignore(attempt(() => native.discardPlan(row.id))))),
           ),
         );
         // A rebuilt pack the owner had switched off stays off.
         if (rebuilt !== undefined && !rebuilt.enabled && done.plugin.enabled) {
-          tables.setState(entry.id, false, "disabled", clock());
+          tables.setState(entry.id, false, "disabled", clock(), "person");
           return { ...done, plugin: tables.installedOne(entry.id)! };
         }
         return done;
@@ -387,7 +462,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     locked(
       Effect.sync(() => {
         const row = tables.installedOne(id);
-        if (row === undefined || row.source !== "bundled" || row.state === "revoked") return false;
+        if (row === undefined || !verifiedBy.compiledHash(row) || row.state === "revoked") return false;
         // Only `state` changes: `enabled` stays the owner's choice, so the restore below puts
         // back what they had (review M2). Nothing is served while the state is `revoked`.
         return tables.setState(id, row.enabled, "revoked", clock());
@@ -404,7 +479,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     locked(
       Effect.gen(function* () {
         const row = tables.installedOne(id);
-        if (row === undefined || row.source !== "bundled" || row.state !== "revoked") return false;
+        if (row === undefined || !verifiedBy.compiledHash(row) || row.state !== "revoked") return false;
         const on = row.kind === "content" && row.enabled;
         // A refusal leaves it revoked and fails the sync's item, so the status names why.
         if (on) yield* deps.manifestCheck(tables.installedFull(id)!);
@@ -420,8 +495,10 @@ export function makeLifecycle(deps: LifecycleDeps) {
     restoreBundled,
     install: (req: PluginInstallRequest, by: Asker) => locked(commit(req, by)),
     remove: (id: string, purgeData: boolean) => locked(remove(id, purgeData)),
-    enable: (id: string) => locked(changeState(id, true)),
+    /** `project`: ends that project's crash loop alone (8J Task 1; `projectEnableRefusal`). */
+    enable: (id: string, project?: ProjectEnable) => locked(changeState(id, true, project)),
     disable: (id: string) => locked(changeState(id, false)),
+    setAgents: (id: string, unasked: boolean) => locked(setAgents(id, unasked)),
     /** After a successful refresh of `id`: revocations for anyone, automatic updates for a person. */
     afterRefresh: (id: string, by: Asker): Effect.Effect<{ revoked: Revoked[]; updated: Installed[] }, FinError> =>
       locked(Effect.gen(function* () {

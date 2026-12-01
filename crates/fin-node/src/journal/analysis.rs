@@ -5,7 +5,7 @@
 //! non-bundled plugin reaches the journal.
 //!
 //! - `analysis.run` kv 1, source `finisherd`;
-//! - `model.fetch` kv 1 is recorded by the model fetcher itself (`models/fetch_log.rs`, source
+//! - `model.fetch` kv 2 (8C Task 29: a `cancelled` outcome) is recorded by the model fetcher itself (`models/fetch_log.rs`, source
 //!   `finNode`); this call refuses it, so `finisherd` cannot write an entry that claims to come
 //!   from fin-node.
 //!

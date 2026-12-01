@@ -10,6 +10,7 @@ export const SCOPES = [
   "project.create",
   "project.write",
   "project.admin",
+  "project.ingest",
   "project.confirm",
   "fonts.fetch",
   "branch.protected",
@@ -42,6 +43,9 @@ export type Scope = typeof ScopeSchema.Type;
 /** Scopes only a person holds (spec §4.6): never `local`, `agent` or `mcp`. */
 export const HUMAN_ONLY: ReadonlySet<Scope> = new Set<Scope>([
   "project.confirm",
+  // Remote ingest (Decision 5): a paired device's own uploads into a project's `sources/`; no agent,
+  // MCP or `local` credential ever holds it.
+  "project.ingest",
   "library.admin",
   "diagnostics.admin",
   "settings.admin",

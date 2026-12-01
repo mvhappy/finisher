@@ -81,13 +81,16 @@ describe("plugins chain", () => {
     // 8A's code opens the same database: the chain is added, nothing else is touched.
     control = openControlStore(serverData, { serverId: "sid-1", checkpoint: false });
     expect(control.envId).toBe(env);
-    for (const t of ["registries", "plugins", "plugin_grants", "plugin_plans", "plugin_authority", "models", "model_uses", "plugin_command_names"]) {
+    for (const t of ["registries", "plugins", "plugin_grants", "plugin_plans", "plugin_authority", "models", "model_uses", "plugin_command_names", "plugin_crash_loops", "model_choices"]) {
       expect(control.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get(), t).toEqual({ n: 0 });
     }
     const meta = (k: string) => (control.db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string } | undefined)?.value;
-    expect(meta("formatVersion.plugins")).toBe("8");
-    expect(meta("minReaderVersion.plugins")).toBe("1");
-    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }]);
+    expect(meta("formatVersion.plugins")).toBe("12");
+    // 0009 (8J Task 1): a reader before it would run crash-looped projects again; 0010 (8J Task 2):
+    // one before it would keep the agents tick through a widening update. 0011 (8C Task 29) only
+    // adds `model_choices`, and 0012 (8I Task 9) the `disabledBy` column, so the bar stays.
+    expect(meta("minReaderVersion.plugins")).toBe("10");
+    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }, { n: 12 }]);
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM audit WHERE kind = 'listener.start'").get()).toEqual({ n: 1 });
   });
 
@@ -97,7 +100,7 @@ describe("plugins chain", () => {
     tables.addPlugin(row);
     expect(() => tables.addPlugin(row)).toThrow();
     expect(() => tables.addPlugin({ ...row, id: "@acme/b", source: "git" as never })).toThrow();
-    expect(tables.installedOne("@acme/pack")).toEqual({ id: "@acme/pack", version: "1.0.0", source: "registry", kind: "content", enabled: false, state: "active", autoUpdate: false, installedBy: "console:console", installedAt: now });
+    expect(tables.installedOne("@acme/pack")).toEqual({ id: "@acme/pack", version: "1.0.0", source: "registry", kind: "content", enabled: false, state: "active", autoUpdate: false, installedBy: "console:console", installedAt: now, disabledBy: "person" });
   });
 });
 

@@ -1,0 +1,13 @@
+{
+  "clip": "cv-common_voice_uk_40255084",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Справу","startMs":550,"endMs":1160},
+    {"text":"ту","startMs":1160,"endMs":1340},
+    {"text":"зрозумів","startMs":1340,"endMs":1960},
+    {"text":"він","startMs":1960,"endMs":2270},
+    {"text":"тепер","startMs":2270,"endMs":2720},
+    {"text":"цілком","startMs":2720,"endMs":3400},
+    {"text":"добре.","startMs":3400,"endMs":3880}
+  ]
+}

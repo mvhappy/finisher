@@ -127,6 +127,10 @@ export class FakeRpc implements PreviewRpc {
     throw new Error("no media.templateVerdict here (the Lottie host's tests take verdicts as given)");
   }
 
+  async mediaSvgVerdict(): Promise<never> {
+    throw new Error("no media.svgVerdict here (the compositor provider's tests give their own)");
+  }
+
   async fontsUrl(): Promise<never> {
     throw new Error("no fonts.url here (the compositor provider's tests give their own)");
   }

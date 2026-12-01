@@ -74,7 +74,7 @@ keychain access.
 
 Sub-projects 2, 4A, 4B and 4C ship the core with durable storage, history and the full edit model: `finisherd` (the local server)
 and `fin` (the agent CLI, JSON on stdout). Build both, start the server, then edit through `fin`.
-Node 24, pnpm 12.15.0 (`npm install -g pnpm@12.15.0`) and the Rust toolchain from
+Node 26.13.1 LTS (`.node-version`), pnpm 12.15.0 (`npm install -g pnpm@12.15.0`) and the Rust toolchain from
 `rust-toolchain.toml` are required.
 
 macOS / Linux:
@@ -612,14 +612,18 @@ fin merge <branch>                           # take its work into your branch
 **Claude Code.** A session can instead drive the Claude Code CLI you already have installed
 (version 2.1.321 or later; Finisher never bundles it), on **your own sign-in**. It is on by
 default; set `agents.claudeCode.enabled` to `false` in `settings.json` to turn it off (and
-`agents.claudeCode.path` if `claude` is not on the server's `PATH`). The bundled Codex has the same
-switch, `agents.codex.enabled`, also on by default. Off, a harness's `finisherd agent providers`
+`agents.claudeCode.path` if your login shell's `PATH` and the usual install folders do not hold
+`claude`). Codex is likewise the one you installed (`npm install -g @openai/codex`), found the same
+way or at `agents.codex.path`, with the same switch, `agents.codex.enabled`, also on by default.
+Finisher is tested with the Codex version in `vendor/codex/pin.json`: a newer one runs with an
+"untested Codex version" warning, an older one is refused. Off, a harness's `finisherd agent providers`
 line says so, detection never runs the CLI, and sessions refuse to start on it; a value other
 than `true` or `false` counts as off. While Claude Code has documented residual risks, its
 providers line and each session start on it list them as a warning. Sign in once, in a terminal on the server: the command
 below only prints what to run, runs nothing, and Finisher never reads, copies or stores the
 credential. Detection and sign-in use the CLI's own home, as the plain CLI does: `~/.claude`
-(or `CLAUDE_CONFIG_DIR` if you set it) for Claude Code, `~/.codex` (or `CODEX_HOME`) for Codex.
+for Claude Code, `~/.codex` for Codex; `agents.claudeCode.home` or `agents.codex.home` overrides it,
+else `CLAUDE_CONFIG_DIR` or `CODEX_HOME` from finisherd's environment or your login shell's.
 
 ```bash
 finisherd provider signin claudeCode             # prints the command; run it yourself, then answer the CLI's login

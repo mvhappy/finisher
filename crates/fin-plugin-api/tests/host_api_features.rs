@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, five fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -183,6 +183,9 @@ fn the_host_announces_the_built_rows() {
             "field:analyzers[].artifact.qualified",
             "field:analyzers[].artifactSchema",
             "field:commands[].aliases",
+            "field:models[].languages",
+            // 8K Task 1: a manifest's `preview` list.
+            "field:preview",
             "call:project.snapshot",
             "call:project.view",
             "call:net.fetch",
@@ -210,6 +213,8 @@ fn the_host_announces_the_built_rows() {
             "model:mask.move",
             "model:mask.drop",
             "model:common.masks",
+            // Model schema 14 (6E Task 28, OD2d): `item.relink`.
+            "model:item.relink",
         ])
     );
 }
@@ -217,8 +222,14 @@ fn the_host_announces_the_built_rows() {
 #[test]
 fn the_analysis_methods_are_hosted_not_pending() {
     // 8C Task 16 serves the methods `fin-plugin-api` types for analysis: they moved out of
-    // `PENDING_FEATURES` into the host's table, announced and validated against.
-    assert!(PENDING_FEATURES.is_empty());
+    // `PENDING_FEATURES` into the host's table, announced and validated against; no method is
+    // pending (a pending kind, 8L's `fileCommands` until its Task 7, is not a call).
+    assert!(
+        PENDING_FEATURES
+            .iter()
+            .all(|(f, _)| !matches!(f, Feature::Call(_))),
+        "{PENDING_FEATURES:?}"
+    );
     for m in [
         "call:media.pcm",
         "call:analysis.get",
@@ -253,6 +264,8 @@ fn host_features_equal_the_legacy_baseline() {
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
         "field:commands[].aliases",
+        "field:models[].languages",
+        "field:preview",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()

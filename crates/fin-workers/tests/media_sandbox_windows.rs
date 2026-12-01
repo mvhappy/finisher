@@ -1,0 +1,305 @@
+//! Media workers under the Windows `worker` profile (spec 7 §25.3, #189: the Windows `worker`
+//! row): a real `fin-workers media` started by the job host in the `media` family's
+//! AppContainer through `SandboxSpawner` (the profile forced ready by the test hook,
+//! `FIN_TEST_SANDBOX_READY=worker`), its request's ACL table granted as `finisherd` grants it
+//! through the broker. `media.look` and `media.thumbs` run there on the GPU `FIN_GPU` names
+//! and their results and every output byte equal an unconfined run's; the worker's token is the
+//! container's, and what it was not granted (server data's key, another job) is computed with
+//! `AccessCheck` on it, never opened (plan 7C Decision 27). Skipped without a GPU adapter unless
+//! `FIN_REQUIRE_GPU=1`. The gate of the Windows `worker` row (#870: inside the container
+//! `fin-shm` walks from the job directory and `fin-library` opens a granted source by its full
+//! path).
+#![cfg(windows)]
+// Tests build fixtures and read outputs by path (`clippy-allow.json`).
+#![allow(clippy::disallowed_methods)]
+
+mod container_support;
+mod host_support;
+mod media_support;
+mod support;
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use container_support::{FILE_READ_DATA, FILE_WRITE_DATA, Granted, access, container_of, token_of};
+use fin_jobhost::spawner::{PathGrant, Profile, Program, Qos, Role, SpawnRequest};
+use fin_jobhost::{ExitReason, ProfileState};
+use fin_jobs::{FileMode, HostMsg, WorkerMsg};
+use fin_media::jobs::{RenderManifest, ThumbsMode, ThumbsParams, thumbs_key};
+use fin_sandbox::SandboxSpawner;
+use fin_sandbox::windows::capability;
+use fin_sandbox::windows::sid::current_user;
+use fin_sandbox::windows::{acl, appcontainer};
+use host_support::{bin_dir, host_with};
+use media_support::{Fixture, av1_decoder, gpu_or_skip, r, worker_env};
+use serde_json::{Value, json};
+use support::{End, Job, no_calls, spawn_with};
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+/// Server data with a protected owner-only DACL (nothing inherited by a container), a key and
+/// another job. Paths in Windows' own form (never `canonicalize`'s `\\?\` one).
+struct Server {
+    _d: tempfile::TempDir,
+    sd: PathBuf,
+}
+
+impl Server {
+    fn new() -> Server {
+        let _d = tempfile::tempdir().unwrap();
+        let sd = _d.path().to_path_buf();
+        let user = current_user().unwrap().string();
+        acl::set_sddl(
+            &sd,
+            &format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"),
+        )
+        .unwrap();
+        for d in ["auth", "jobs\\other\\in"] {
+            std::fs::create_dir_all(sd.join(d)).unwrap();
+        }
+        std::fs::write(sd.join("auth\\local.key"), b"key").unwrap();
+        std::fs::write(sd.join("jobs\\other\\in\\manifest.json"), b"{}").unwrap();
+        Server { _d, sd }
+    }
+
+    /// A job directory under `jobs/` holding `plain`'s inputs.
+    fn job(&self, plain: &Job) -> Job {
+        let dir = tempfile::Builder::new()
+            .prefix("job-")
+            .tempdir_in(self.sd.join("jobs"))
+            .unwrap();
+        for d in ["in", "out", "tmp"] {
+            std::fs::create_dir_all(dir.path().join(d)).unwrap();
+        }
+        let job = Job { dir };
+        for f in [
+            "in/snapshot.json",
+            "in/manifest.json",
+            fin_media::jobs::INPUTS_FILE,
+            fin_media::jobs::BINDING_FILE,
+        ] {
+            if plain.path(f).exists() {
+                std::fs::copy(plain.path(f), job.path(f)).unwrap();
+            }
+        }
+        job
+    }
+}
+
+/// The spawn request `finisherd` makes for a cold media job reading `reads`.
+fn media_request(job: &Job, reads: &[PathBuf]) -> SpawnRequest {
+    let g = |path: PathBuf, mode| PathGrant { path, mode };
+    let mut grants = vec![
+        g(job.path("in/manifest.json"), FileMode::Read),
+        g(job.path("in/snapshot.json"), FileMode::Read),
+        g(job.path(fin_media::jobs::INPUTS_FILE), FileMode::Read),
+        g(job.path(fin_media::jobs::BINDING_FILE), FileMode::Read),
+        g(job.out(), FileMode::ReadWrite),
+        g(job.path("tmp"), FileMode::ReadWrite),
+    ];
+    grants.extend(reads.iter().map(|p| g(p.clone(), FileMode::Read)));
+    let mut env: Vec<(OsString, OsString)> = worker_env()
+        .into_iter()
+        .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+        .collect();
+    env.push((OsString::from("TMPDIR"), job.path("tmp").into_os_string()));
+    SpawnRequest {
+        role: Role::Worker,
+        profile: Profile::Worker,
+        family: "media".into(),
+        program: Program::Bundled("fin-workers".into()),
+        args: vec!["media".into()],
+        env,
+        cwd: job.dir.path().to_path_buf(),
+        grants,
+        qos: Qos::Normal,
+        label: "media".into(),
+        limits: Default::default(),
+    }
+}
+
+/// What a run gave: its result and every file below `out/`.
+type Outcome = (Value, Vec<(String, Vec<u8>)>);
+
+/// Every file below `dir`, by relative path, with its bytes (a cache entry's creation time
+/// removed: the one field a second run may not repeat).
+fn tree_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = vec![];
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let rel = p
+                .strip_prefix(dir)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/");
+            let mut bytes = std::fs::read(&p).unwrap();
+            if rel.ends_with("meta.json") {
+                let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+                v.as_object_mut().unwrap().remove("createdAt");
+                bytes = serde_json::to_vec(&v).unwrap();
+            }
+            out.push((rel, bytes));
+        }
+    }
+    out.sort();
+    out
+}
+
+const FILES: [&str; 3] = ["in/snapshot.json", "in/manifest.json", "out/"];
+
+/// `kind` in the `media` container, started by the job host through the real spawner.
+fn confined(fx: &Fixture, manifest: Option<&RenderManifest>, kind: &str, params: Value) -> Outcome {
+    let s = Server::new();
+    let job = s.job(&fx.job(manifest));
+    let req = media_request(&job, &[fx.av1.clone(), fx.h264.clone()]);
+    // SAFETY: every test of this binary sets the same value before it reads it.
+    unsafe { std::env::set_var("FIN_TEST_SANDBOX_READY", "worker") };
+    let spawner = SandboxSpawner::new(Some(s.sd.clone()));
+    let table = spawner
+        .acl_grants(&req, &bin_dir().join("fin-workers.exe"))
+        .expect("the spawner maps a media job");
+    let family = capability::worker_container("media").unwrap();
+    let _granted = Granted::new(&table, std::slice::from_ref(&family));
+    let inner = spawner.clone();
+    let mut h = host_with(move |o| o.spawner = Arc::new(inner));
+    assert_eq!(h.host.caps().profiles.worker, ProfileState::Enforced);
+    let g = h.group();
+    let p = h.spawn(g, req).expect("spawns");
+    let hello = h.hello(p);
+    assert_eq!(hello.self_sandbox.as_deref(), Some("worker"), "{kind}");
+    let tok = token_of(hello.pid);
+    let (ac, _) = container_of(&tok).expect("an AppContainer token");
+    assert_eq!(ac, appcontainer::sid(&family).unwrap().string(), "{kind}");
+    // Its job's files are its own; server data's key and another job are not.
+    assert_eq!(access(&tok, &job.out()) & FILE_WRITE_DATA, FILE_WRITE_DATA);
+    assert_eq!(access(&tok, &fx.av1) & FILE_READ_DATA, FILE_READ_DATA);
+    for path in [
+        s.sd.join("auth\\local.key"),
+        s.sd.join("jobs\\other\\in\\manifest.json"),
+        s.sd.join("jobs"),
+    ] {
+        assert_eq!(
+            access(&tok, &path) & (FILE_READ_DATA | FILE_WRITE_DATA),
+            0,
+            "{kind}: {}",
+            path.display()
+        );
+    }
+    drop(tok);
+    let start = job.start(kind, params, &FILES);
+    h.host.send(p, &HostMsg::Start(start)).unwrap();
+    let value = loop {
+        match h.message(p) {
+            WorkerMsg::Result { value, .. } => break value,
+            WorkerMsg::Error { error, .. } => panic!("{kind} confined: {error:?}"),
+            WorkerMsg::Item {
+                item,
+                error: Some(e),
+                ..
+            } => panic!("{kind} confined: item {item} failed: {e:?}"),
+            WorkerMsg::Call { id, .. } => h
+                .host
+                .send(
+                    p,
+                    &HostMsg::Reply {
+                        id,
+                        value: Some(json!({})),
+                        error: None,
+                    },
+                )
+                .unwrap(),
+            _ => {}
+        }
+    };
+    // A cold worker exits after its job; the host goes before the grants do.
+    assert_eq!(h.exit(p).reason, ExitReason::Exited, "{kind}");
+    drop(h);
+    (value, tree_bytes(&job.out()))
+}
+
+/// `kind` in an unconfined media worker.
+fn unconfined(
+    fx: &Fixture,
+    manifest: Option<&RenderManifest>,
+    kind: &str,
+    params: Value,
+) -> Outcome {
+    let job = fx.job(manifest);
+    let mut p = spawn_with(&["media"], &worker_env());
+    assert_eq!(p.hello().self_sandbox, None);
+    p.send(&HostMsg::Start(job.start(kind, params, &FILES)));
+    let run = p.drive(no_calls);
+    let End::Result(value) = run.end else {
+        panic!("{kind} unconfined: {:?}", run.end)
+    };
+    assert!(run.item_errors.is_empty(), "{kind}: {:?}", run.item_errors);
+    (value, tree_bytes(&job.out()))
+}
+
+fn same_bytes(fx: &Fixture, manifest: Option<&RenderManifest>, kind: &str, params: Value) {
+    let a = confined(fx, manifest, kind, params.clone());
+    let b = unconfined(fx, manifest, kind, params);
+    assert!(!a.1.is_empty(), "{kind}: no output");
+    assert_eq!(a.0, b.0, "{kind}: the results");
+    assert_eq!(
+        a.1.iter().map(|f| &f.0).collect::<Vec<_>>(),
+        b.1.iter().map(|f| &f.0).collect::<Vec<_>>(),
+        "{kind}: the files"
+    );
+    for ((name, x), (_, y)) in a.1.iter().zip(&b.1) {
+        assert!(x == y, "{kind}: {name} differs from the unconfined run");
+    }
+}
+
+#[test]
+fn look_and_thumbs_run_in_the_media_container_with_identical_bytes() {
+    let test = "look_and_thumbs_run_in_the_media_container_with_identical_bytes";
+    if !gpu_or_skip(test) {
+        return;
+    }
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = Fixture::new();
+    let look = serde_json::to_value(fx.params(&[r("0"), r("1")])).unwrap();
+    same_bytes(&fx, None, "media.look", look);
+    let one_asset = RenderManifest {
+        assets: vec![fx.manifest().asset(&fx.av1_id).unwrap().clone()],
+        ..fx.manifest()
+    };
+    let fp = one_asset.assets[0].fingerprint.clone();
+    for mode in [
+        ThumbsMode::Thumbs {
+            times: vec![r("0"), r("1")],
+            max_side: 256,
+        },
+        ThumbsMode::Strip {
+            tile_height: 90,
+            sprites: 1,
+        },
+    ] {
+        let t = ThumbsParams {
+            fingerprint: fp.clone(),
+            asset: fx.av1_id.clone(),
+            key: thumbs_key(&fp, &mode, av1_decoder().1).to_string(),
+            mode,
+            decoder_class: av1_decoder().1,
+            only: None,
+            project_id: None,
+            branch: None,
+            display: None,
+        };
+        same_bytes(
+            &fx,
+            Some(&one_asset),
+            "media.thumbs",
+            serde_json::to_value(&t).unwrap(),
+        );
+    }
+}

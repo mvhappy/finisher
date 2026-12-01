@@ -13,6 +13,7 @@ import { rpcHandlers as m_diagnostics_rpc } from "../diagnostics-rpc.ts";
 import { rpcHandlers as m_env$rpc } from "../env/rpc.ts";
 import { rpcHandlers as m_history_rpc } from "../history-rpc.ts";
 import { rpcHandlers as m_hooks$rpc } from "../hooks/rpc.ts";
+import { rpcHandlers as m_ingest$rpc } from "../ingest/rpc.ts";
 import { rpcHandlers as m_jobs$rpc } from "../jobs/rpc.ts";
 import { rpcHandlers as m_library$rpc } from "../library/rpc.ts";
 import { rpcHandlers as m_media$asset_file_rpc } from "../media/asset-file-rpc.ts";
@@ -42,6 +43,7 @@ export const HANDLER_MODULES = [
   ["env/rpc.ts", m_env$rpc],
   ["history-rpc.ts", m_history_rpc],
   ["hooks/rpc.ts", m_hooks$rpc],
+  ["ingest/rpc.ts", m_ingest$rpc],
   ["jobs/rpc.ts", m_jobs$rpc],
   ["library/rpc.ts", m_library$rpc],
   ["media/asset-file-rpc.ts", m_media$asset_file_rpc],

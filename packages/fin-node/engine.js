@@ -53,6 +53,10 @@ export class Engine {
     return call(this.#native.snapshot(branch));
   }
 
+  snapshotAt(branch, rev) {
+    return call(this.#native.snapshotAt(branch, rev));
+  }
+
   opsSince(branch, rev) {
     return call(this.#native.opsSince(branch, rev));
   }
@@ -76,6 +80,10 @@ export class Engine {
 
   log(branch, before, limit) {
     return call(this.#native.log(branch, before ?? null, limit));
+  }
+
+  logOfAsset(branch, asset, before, limit) {
+    return call(this.#native.logOfAsset(branch, asset, before ?? null, limit));
   }
 
   acknowledgeRewind(branch, generation, metaJson) {
@@ -219,6 +227,21 @@ export class Engine {
   /** @internal Test builds only: the next long call keeps the store `ms` longer. */
   delayNextLongCallForTest(ms) {
     this.#hook("delayNextLongCallForTest")(ms);
+  }
+
+  /** @internal Test builds only: the next long call keeps the store until `releaseLongCallForTest` (#986). */
+  holdNextLongCallForTest() {
+    this.#hook("holdNextLongCallForTest")();
+  }
+
+  /** @internal Test builds only: whether a long call is held now by `holdNextLongCallForTest`. */
+  longCallHeldForTest() {
+    return this.#hook("longCallHeldForTest")();
+  }
+
+  /** @internal Test builds only: lets the held long call go on. */
+  releaseLongCallForTest() {
+    this.#hook("releaseLongCallForTest")();
   }
 
   /** @internal Test builds only: automatic work starts once the engine has been quiet for `ms` (30 s otherwise). */

@@ -25,9 +25,14 @@
  *
  * It runs on the **main thread**: `AudioContext.getOutputTimestamp()` and Element Timing exist
  * only there. The probe measures the DOM paint path (a text element painted by the document's
- * compositor frame), not the render worker's `OffscreenCanvas` path; relating the two (the canvas
- * is committed in the same compositor frame or not) is the player's concern (Task 16), which
- * passes the worker the `Tick` it computed here.
+ * compositor frame), not the render worker's `OffscreenCanvas` path, which Element Timing cannot
+ * see. On the glass the canvas reaches the composite a refresh after the probe's frame on macOS
+ * (spec 6 §30.7), so the platform row's `canvasLagRefreshes` adds it to the delay. That lag is a
+ * race, though: a draw the worker finished before the first vsync after rAF often makes the
+ * probe's refresh instead. So on such a platform a playing tick names `holdUntilMs`, just after
+ * that vsync, and the player sends a playing draw so it commits after it (`draw-hold.ts`): the
+ * lag is then always the row's.
+ * The player passes the worker the `Tick` it computed here (Task 16).
  */
 import type { Rational } from "@finisher/core-types";
 import { displayNotice, type DisplayConstant, type DisplayUnmeasuredNotice } from "./display-constants.ts";
@@ -50,14 +55,28 @@ export interface AudioClockSource {
 /** How far past its last fresh timestamp the clock extrapolates before it holds (a stopped device). */
 const MAX_EXTRAPOLATION_MS = 250;
 
+/** How far past the vsync before the probe's composite a held draw waits (spec 6 §30.7), ms. */
+export const HOLD_MARGIN_MS = 1;
+
+/** The new timestamp pairs whose offsets the clock averages. */
+const PAIR_WINDOW = 32;
+/** A new pair this far off the average is a real move of the context (a seek, a glitch): the average restarts. */
+const PAIR_JUMP_MS = 15;
+
 /**
  * §27.2: "The player interpolates the audio clock between render callbacks (Windows steps it every
- * 10 ms)". The clock anchors on each new `contextTime` and runs linearly (rate 1) from that anchor's
- * `performanceTime`, so a stepped source reads as a line, never a staircase; it never runs backwards
- * between resets.
+ * 10 ms)". Each new `contextTime` gives one offset, `contextTime − performanceTime`; the clock is
+ * the mean of the last `PAIR_WINDOW` offsets, run at rate 1 from the newest pair's
+ * `performanceTime`, so a stepped source reads as a line, never a staircase. The mean matters on
+ * Windows, whose pairs are themselves off the true line by a slow ±5 ms sawtooth (6F Task 25,
+ * spec §31): re-anchoring on each pair carried it into every frame time. A pair more than
+ * `PAIR_JUMP_MS` off the mean restarts it, so a real move is followed at the next pair. The clock
+ * never runs backwards between resets.
  */
 export class AudioClock {
-  #anchor: { ctx: number; perf: number } | undefined;
+  #offsets: number[] = [];
+  #lastCtx: number | undefined;
+  #lastPerf = 0;
   #last: number | undefined;
 
   readonly source: AudioClockSource;
@@ -66,10 +85,20 @@ export class AudioClock {
     this.source = source;
   }
 
-  /** Forgets the anchor (play, pause, seek: the context may have been suspended or restarted). */
+  /** Forgets the pairs (play, pause, seek: the context may have been suspended or restarted). */
   reset(): void {
-    this.#anchor = undefined;
+    this.#offsets = [];
+    this.#lastCtx = undefined;
     this.#last = undefined;
+  }
+
+  /**
+   * Forgets the pairs but not the last value (a resume, an output-device change, #810): the next
+   * pair is the clock at once, and it still never runs backwards.
+   */
+  reanchor(): void {
+    this.#offsets = [];
+    this.#lastCtx = undefined;
   }
 
   /** The context time heard at performance time `atMs`, or undefined before output has started. */
@@ -78,13 +107,23 @@ export class AudioClock {
     const ctx = ts.contextTime ?? 0;
     const perf = ts.performanceTime ?? 0;
     if (!(ctx > 0) && !(perf > 0)) return undefined;
-    if (this.#anchor === undefined || ctx !== this.#anchor.ctx) this.#anchor = { ctx, perf };
-    let v = this.#anchor.ctx + Math.min(atMs - this.#anchor.perf, MAX_EXTRAPOLATION_MS) / 1000;
+    if (ctx !== this.#lastCtx) {
+      const offsetMs = ctx * 1000 - perf;
+      if (this.#offsets.length > 0 && Math.abs(offsetMs - mean(this.#offsets)) > PAIR_JUMP_MS) this.#offsets = [];
+      this.#offsets.push(offsetMs);
+      if (this.#offsets.length > PAIR_WINDOW) this.#offsets.shift();
+      this.#lastCtx = ctx;
+      this.#lastPerf = perf;
+    }
+    const runMs = this.#lastPerf + Math.min(atMs - this.#lastPerf, MAX_EXTRAPOLATION_MS);
+    let v = (runMs + mean(this.#offsets)) / 1000;
     if (this.#last !== undefined && v < this.#last) v = this.#last;
     this.#last = v;
     return v;
   }
 }
+
+const mean = (xs: readonly number[]): number => xs.reduce((a, x) => a + x, 0) / xs.length;
 
 /** Below this many rAF deltas the injected display interval is used. */
 const CADENCE_MIN_SAMPLES = 5;
@@ -209,6 +248,13 @@ export interface Tick {
   windowMs: number;
   /** A probe id to insert with this frame, or null. */
   probe: number | null;
+  /**
+   * A playing draw's canvas commit comes no earlier than this (performance ms): just after the
+   * first vsync after rAF, so the canvas's lag is always `canvasLagRefreshes` (spec 6 §30.7).
+   * Only while playing, on a platform with a lag of one refresh, once the probe is measured, and
+   * only inside the first refresh after rAF.
+   */
+  holdUntilMs?: number;
 }
 
 export interface SchedulerReport {
@@ -272,6 +318,11 @@ export class Scheduler {
     this.#playing = false;
     this.#startCtx = undefined;
     this.#audio.reset();
+  }
+
+  /** The audio side's context resumed or its output device changed: the clock restarts its average (`AudioClock.reanchor`). */
+  reanchor(): void {
+    this.#audio.reanchor();
   }
 
   /** An exact position. While playing, the scheduler waits for the audio side's next `play`. */
@@ -338,7 +389,9 @@ export class Scheduler {
     if (!running) {
       tick = { ...this.#atPosition(), state: this.#playing ? "waiting" : "paused", ...base };
     } else if (this.#stalledSince !== undefined) {
-      tick = { ...(this.#last ?? this.#atPosition()), state: "stalled", ...base };
+      // The last tick's frame, not its hold: a stalled tick draws nothing new.
+      const { frame, time, seconds } = this.#last ?? this.#atPosition();
+      tick = { frame, time, seconds, state: "stalled", ...base };
     } else {
       // §27.2: "samples the audio clock at rAF + the running median … + scan-out + panel response".
       const ctx = this.#audio.at(base.displayAtMs);
@@ -348,7 +401,8 @@ export class Scheduler {
         const p = parseQ(this.#pos);
         const seconds = Number(p.n) / Number(p.d) + (ctx - this.#startCtx!);
         const frame = Math.max(nearestFrame(seconds, this.#fpsText, this.#nominalMs), frameOf(p, this.#fps));
-        tick = { frame, time: frameTime(frame, this.#fps), seconds, state: "playing", ...base };
+        const hold = this.#holdUntilMs(rafTs);
+        tick = { frame, time: frameTime(frame, this.#fps), seconds, state: "playing", ...base, ...(hold === undefined ? {} : { holdUntilMs: hold }) };
       }
     }
     this.#last = tick;
@@ -372,12 +426,28 @@ export class Scheduler {
 
   /**
    * rAF → glass (§27.2 S3b): the median of the last 9 `presentationTime − rAF`, corrected by the
-   * platform's measured `presentationTime − display` offset, plus scan-out and panel response.
-   * No `outputLatency` term: `getOutputTimestamp` already includes it.
+   * platform's measured `presentationTime − display` offset, plus the canvas path's measured lag
+   * behind the probe in whole refreshes (spec 6 §30.7), scan-out and panel response. No
+   * `outputLatency` term: `getOutputTimestamp` already includes it.
    */
   #delayMs(): number {
     const d = this.#display;
-    return (this.#probe.medianMs() ?? 0) - d.offsetMs + d.scanOutFraction * this.#nominalMs + d.panelResponseMs;
+    return (this.#probe.medianMs() ?? 0) - d.offsetMs + d.canvasLagRefreshes * this.#nominalMs + d.scanOutFraction * this.#nominalMs + d.panelResponseMs;
+  }
+
+  /**
+   * The probe's composite P (rAF + its median − the platform offset) less one refresh T, on the
+   * same nominal refresh as `#delayMs`: the vsync a canvas draw must miss not to share P, plus
+   * `HOLD_MARGIN_MS`. Defined for a lag of one refresh only, the one measured (macOS). Skipped
+   * when it falls outside the first refresh after rAF: a probe median far off (load, the first
+   * probes) would put it past the next rAF, which would then find the draw still held.
+   */
+  #holdUntilMs(rafTs: number): number | undefined {
+    const d = this.#display;
+    const median = this.#probe.medianMs();
+    if (d.canvasLagRefreshes !== 1 || median === undefined) return undefined;
+    const after = median - d.offsetMs - this.#nominalMs + HOLD_MARGIN_MS;
+    return after > 0 && after < this.#nominalMs ? rafTs + after : undefined;
   }
 
   #atPosition(): Pick<Tick, "frame" | "time" | "seconds"> {

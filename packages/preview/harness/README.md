@@ -34,8 +34,10 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
 - The drawn half is `client-frame.ts`: `mountOnSession` puts the player on the run's session
   (closing it keeps the session), and the canvas is read back by drawing its placeholder onto a
   2D canvas of the page, so no compositing of the page is needed (Electron's hidden window has
-  none). Frame ids are read with `scripts/e2e/look-lib.mjs` `readFrameId`. Until 6F Task 9's
-  compositor provider lands, the engine's picture is the server-frames provider's.
+  none). Frame ids are read with `scripts/e2e/look-lib.mjs` `readFrameId`. The player's engine
+  list is the compositor only (#317); its server-frames fallback stays wired, so every drawn
+  half asserts the compositor drew it, since server frames pass a picture check with nothing
+  composited in the client.
 - The `pending` step (#321, arch D50) is `client-pending.ts`: a `PendingQueue` on the run's
   session edits while the page holds both the commit's reply and its record on the stream (the
   session's `ops.subscribe` goes through `holdable`), so the changed plan hash and the changed
@@ -45,12 +47,10 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
 - The `presence` step (#321, arch D50) is `client-presence.ts` and `presence-agent.ts`: a second
   harness page (another person's client, its own connection, session and core) drags the clip's
   edge, and this page's frame hash shows the drag and reverts on the drop while its committed and
-  queue hashes stay put (its canvas does too once the compositor provider draws, 6F Task 9: the
-  server-frames provider draws committed state only, so until then the step asserts the canvas
-  keeps the committed picture and records an annotation); that page's playhead and selection are listed here; an
-  agent session of the scripted `fake` harness (its turn trims the clip with `fin` on its own
-  branch and waits while `presence-agent.json` is in the project folder) is listed with its
-  `focus`, then leaves; and no file of the server's data or the project holds the probe id the
+  queue hashes stay put, and its canvas, drawn by the compositor, shows the drag; that page's
+  playhead and selection are listed here; an agent session of the scripted `fake` harness (its
+  turn trims the clip with `fin` on its own branch and waits while `presence-agent.json` is in
+  the project folder) is listed with its `focus`, then leaves; and no file of the server's data or the project holds the probe id the
   selection carried. The server runs with the test-hooks fin-node (`FIN_TEST_HOOKS=1`,
   `fixtures.ts` `fakeAgent`). This step unmounts the player.
 - It needs the wasm and preview builds (`pnpm --filter @finisher/preview build`), `fin` and
@@ -72,8 +72,14 @@ order; the spec fails unless every one ran. Nothing in it skips: a step that can
   user cache dir; `scripts/cache-root.mjs`), never inside the checkout; in the user cache dir
   the copy and the results get a folder per checkout.
 - Hosts (#593): macOS and Windows run the Chromium and Electron rows; the open-codecs Electron
-  row runs on Linux and macOS (6F Task 24) and skips on Windows until Task 25. On macOS the
-  headless shell needs `--enable-gpu` for Metal WebGPU (`fixtures.ts` `gpuArgs` passes it). On Windows the server data's temp folder inherits
+  row runs on Linux, macOS (6F Task 24) and Windows (Task 25). On macOS the
+  headless shell needs `--enable-gpu` for Metal WebGPU (`fixtures.ts` `gpuArgs` passes it); on
+  Windows it needs `--enable-gpu` and Dawn's `use_dxc` off (the shell ships no `dxcompiler.dll`),
+  and the Electron window is shown, inactive (a hidden one gets one frame a second once it draws a
+  canvas). Harness servers keep their secrets in files (`FIN_SECRETS=file`, `run-env.ts`
+  `serverEnv`), never in the OS keychain. On Windows the skew rows read the checkout's history: a
+  checkout on a volume owned by Administrators needs `safe.directory` there, as git refuses its
+  "dubious ownership" in an unelevated session. On Windows the server data's temp folder inherits
   its parent's access: a TEMP that grants another account or an AppContainer capability (some
   sandboxing tools add such entries) makes finisherd refuse it (`SERVER_DATA_UNSAFE`), as it
   would its own server data; point TEMP at a folder only you can open. The run's folders are

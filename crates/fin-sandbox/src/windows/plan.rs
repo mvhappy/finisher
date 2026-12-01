@@ -225,6 +225,8 @@ mod tests {
             library_roots: vec![],
             session_dir: r.join("data").join("agents").join("s1"),
             cli_home: vec![],
+            secret_files: vec![],
+            cli_tmp: None,
             toolchains: vec![],
             server_data: r.join("data"),
             home: r.join("home"),
@@ -287,6 +289,7 @@ mod tests {
             tmp: r.join("data").join("jobs").join("j1").join("tmp"),
             caches: vec![],
             devices: vec![],
+            gpu_caches: vec![],
             server_data: r.join("data"),
             scope: WorkerScope::Cold {
                 job_dir: r.join("data").join("jobs").join("j1"),

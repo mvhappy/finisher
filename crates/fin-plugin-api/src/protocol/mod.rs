@@ -14,6 +14,8 @@
 //!   and [`calls_analysis`]: 8C's (`media.pcm`, `analysis.get|find`, `job.submit`);
 //! - [`AnalyzeRun`] and [`AnalyzeResult`] ([`analyze`]): an `analyze` v1 job's params and
 //!   result (8C; its params are the engine's, so they refuse unknown fields);
+//! - [`FileRun`] and [`FileResult`] ([`file`]): a `plugin.file` v1 job's params and answer (8L:
+//!   a file command's import, export or publish; the params refuse unknown fields, as analyze's);
 //! - [`JobRights`] ([`rights`]): a plugin job's invoker ∩ grants (Decision 8);
 //! - the client RPCs of commands ([`rpc`]): `plugin.commands`, `plugin.command.run`;
 //! - [`PluginError`] ([`errors`]): the `{code, message, details, fix?}` a failed call, job or
@@ -32,6 +34,7 @@ pub mod calls_analysis;
 pub mod command;
 pub mod context;
 pub mod errors;
+pub mod file;
 pub mod handles;
 pub mod hook;
 pub mod rights;
@@ -45,6 +48,11 @@ pub use calls::HostMethod;
 pub use command::{CommandOut, CommandRun};
 pub use context::{CallLimits, PluginContext, PluginRefFull, RuntimeInfo};
 pub use errors::PluginError;
+pub use file::{
+    FILE_KIND, FILE_KIND_VERSION, FileInput, FileOutput, FileReceipt, FileResult, FileRun,
+    FileSnapshot, FileTx, MAX_EXPORT_BYTES, MAX_EXPORT_FILES, MAX_FILE_INPUT_BYTES,
+    MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
+};
 pub use handles::{FileRef, Handle, HandleAccess, HandleInfo, HandleKind};
 pub use hook::{
     DEFAULT_HOOK_TIMEOUT_S, HOOK_KIND, HOOK_KIND_VERSION, HookClass, HookEvent, HookHarness,
@@ -55,7 +63,7 @@ pub use hook::{
 pub use rights::{JobRights, PluginScope, Reach, ReachAll, RightsBranch, RightsPrincipal};
 pub use rpc::{
     CommandDeprecated, CommandOutcome, PluginCommandInfo, PluginCommandList,
-    PluginCommandRunRequest, PluginCommandRunResult, SeenGeneration,
+    PluginCommandRunRequest, PluginCommandRunResult, SeenGeneration, SpilledData,
 };
 
 /// The job kind of a command run (Decision 7).

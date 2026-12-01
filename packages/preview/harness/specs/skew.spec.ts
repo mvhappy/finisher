@@ -12,7 +12,8 @@
 // | S6 | one synthetic step ahead, breaking (`n+1/`, #720) | this tree |
 //
 // S1 asserts codes and behaviour only, never wording or details newer than the pin (a frozen
-// client); S2 and S3 assert the details too. The drawn-frame halves of S2 come with Task 3.
+// client); S2 and S3 assert the details too. S2's drawn half (#317): through the partial record the
+// client's compositor still draws the clip's frames.
 // S1's expectation follows the pin: one from before the tolerant client read (the schema-9 pin)
 // is told "update needed" through any step; one with it keeps working through an additive step.
 // The strict expectation through an additive step is a one-time exception for 9 → 10 (owner,
@@ -31,8 +32,10 @@ import { SCHEMA_VERSION } from "@finisher/core-types";
 import type { Page } from "@playwright/test";
 import { CLIENT_PROTOCOL } from "../../src/rpc/wire.ts";
 import type { CommitReport, ProbeReport } from "../client-path.ts";
+import { CANVAS_LONG, frameIdOf, lookLib, type Picture, pictureOf, uniform } from "../drawn.ts";
 import type {} from "../harness.ts";
 import { expect, openHarness, type Shell, type Started, test } from "../fixtures.ts";
+import { CLIP, makeProxies, seedProject } from "../project.ts";
 import { AHEAD, edits, lastStepClass, PREVIOUS, previousClientDist, readPin, readsNewerModels, startSkew, type StepClass } from "../skew.ts";
 import { openWriter, type Writer } from "../skew-writer.ts";
 import { TOLERANT_READ_SCHEMA } from "../../../../scripts/check-skew-pin.mjs";
@@ -49,6 +52,8 @@ interface Row {
   readonly writer: Writer;
   readonly projectId: string;
   readonly timeline: string;
+  /** The project's folder, in the server's project root. */
+  readonly dir: string;
 }
 
 /** Starts the row's server, opens the page on it, connects and makes a project. */
@@ -61,10 +66,11 @@ async function withRow(shell: Shell, o: { cls?: StepClass; previous?: string; ah
       const page = opened.page;
       await page.exposeFunction("__finTicket", () => server.ticket());
       await page.evaluate((url) => window.__harness.clientPath.connect(url), wsUrl(server));
-      const { created } = await page.evaluate(() => window.__harness.clientPath.open("Skew"));
+      const { created, listed } = await page.evaluate(() => window.__harness.clientPath.open("Skew"));
       const head = await writer.head(created.projectId);
       const timeline = (head.project.timelines as Array<{ id: string }>)[0]!.id;
-      await body({ server, page, writer, projectId: created.projectId, timeline });
+      if (listed?.dir === undefined) throw new Error("project.list names no folder for the row's project");
+      await body({ server, page, writer, projectId: created.projectId, timeline, dir: listed.dir });
     } finally {
       writer.close();
       await close();
@@ -133,6 +139,48 @@ async function assertUnharmed(server: Started, projectId: string, rev: number): 
   for (const k of ["readOnly", "importError", "exportError"]) expect(status[k] ?? null, `project.status ${k}`).toBeNull();
   // `main`'s own reason (its lease held elsewhere or lost: U2 stage 3 Task 12) is `branches[].readOnly`.
   expect((status.branches as Array<{ branch: string; readOnly?: unknown }>).find((b) => b.branch === "main")?.readOnly ?? null, "project.status main readOnly").toBeNull();
+}
+
+/**
+ * The drawn half's set-up: a generated clip, added and placed at 0 by this client (at its own
+ * version, which the server accepts), its proxy made, and the player mounted on the row's session
+ * (the compositor only, `client-frame.ts`) with a first frame drawn at 0.
+ */
+async function clipOnPlayer(row: Row): Promise<void> {
+  const { server, page, projectId, dir } = row;
+  const seeded = await seedProject(server, { projectId, dir });
+  // Sent at this client's own version (`guarded`), not the snapshot's: the row's older-client
+  // write path, which a commit at the server's version would bypass.
+  const sentBefore = (await probe(page)).txCommitSchemas.length;
+  const added = await guarded(page, [{ ...seeded.assetAdd, id: "$a" }]);
+  const asset = added.bindings["$a"]!;
+  expect(asset, "asset.add bound the asset").toBeDefined();
+  await guarded(page, [{ op: "item.insert", id: "$c", track: seeded.track, at: "0", duration: CLIP.duration, mode: "overwrite", kind: "clip", asset, sourceIn: "0" }]);
+  expect((await probe(page)).txCommitSchemas.slice(sentBefore), "the set-up's edits, at the client's own version").toEqual([SCHEMA_VERSION, SCHEMA_VERSION]);
+  makeProxies(server, dir, asset);
+  const timelines = (await row.writer.head(projectId)).project.timelines as Array<{ id: string; resolution: { width: number; height: number } }>;
+  const { resolution } = timelines.find((t) => t.id === row.timeline)!;
+  const k = CANVAS_LONG / Math.max(resolution.width, resolution.height);
+  const mounted = await page.evaluate((size) => window.__harness.clientPath.mountPlayer(size), { width: Math.round(resolution.width * k), height: Math.round(resolution.height * k) });
+  expect(mounted.mode).toBe("engine");
+  // Not 0: frame id 0 is all-dark sample blocks, which a wrong dark picture reads as too.
+  await assertDrawn(row, "1/30", 1, pictureOf(mounted.clear));
+}
+
+/**
+ * The compositor drew a new frame at `t`, the clip's source frame `id` (the clip starts at 0, its
+ * source at 0), and not `clear` (the canvas before the first draw) when given.
+ */
+async function assertDrawn(row: Row, t: string, id: number, clear?: Picture): Promise<void> {
+  const d = await row.page.evaluate((at) => window.__harness.clientPath.drawAt(at), t);
+  expect([d.mode, d.provider], `the provider that drew ${t}`).toEqual(["engine", "compositor"]);
+  expect(d.drawnAfter, `the presented-frame counter at ${t}`).toBeGreaterThan(d.drawnBefore);
+  expect(d.shown, `the frame shown at ${t}`).toMatchObject({ time: t });
+  expect(d.shown?.stale ?? false).toBe(false);
+  const p = pictureOf(d.picture);
+  expect(uniform(p), `the canvas at ${t} is not one colour`).toBe(false);
+  if (clear !== undefined) expect(Buffer.from(p.rgba).equals(Buffer.from(clear.rgba)), `the canvas at ${t} is not the clear one`).toBe(false);
+  expect(frameIdOf(await lookLib(), p), `the frame id drawn at ${t}`).toBe(id);
 }
 
 /** The final error of a refused first read, and that nothing looped. */
@@ -264,6 +312,7 @@ test.describe("skew", () => {
       const { page, writer, projectId, timeline } = row;
       expect(await servedFloor(row), "the served floor: one this client meets").toBeLessThanOrEqual(SCHEMA_VERSION);
       expect(await subscribe(page, projectId)).toBe("subscribed");
+      await clipOnPlayer(row);
       const probed = await writer.commit(projectId, NEXT, edits(NEXT, "new", timeline));
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), probed.rev);
       // Partial from that record: it follows, and its own core refuses its writes.
@@ -283,6 +332,9 @@ test.describe("skew", () => {
       await page.evaluate((rev) => window.__harness.clientPath.follow(rev, { patches: false }), later.rev);
       const state = await page.evaluate(() => window.__harness.clientPath.state());
       expect(state.hash).toBe(state.freshHash);
+      // It still draws: the clip's frame three frames on, composited here from the partial state.
+      await assertDrawn(row, "1/10", 3);
+      await page.evaluate(() => window.__harness.clientPath.unmountPlayer());
       // Reconnected onto the partial branch, it is read-only again.
       const epoch = await page.evaluate(() => window.__harness.clientPath.epoch());
       await page.evaluate(() => window.__harness.clientPath.holdTickets());

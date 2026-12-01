@@ -53,11 +53,10 @@ pub const REFUSED_EXEC: &[&str] = &[
 ];
 /// mDNSResponder's socket: name resolution for the `agent` profile (spike S9 B6).
 pub const MDNS_SOCKET: &str = "/private/var/run/mDNSResponder";
-/// The IOKit user clients of a media worker: the Apple GPU (wgpu on Metal). Apple silicon only
-/// (spike S9 B6); Intel and AMD Macs use other classes. VideoToolbox adds
-/// `IOSurfaceRootUserClient` (without it decode silently delivers no frame) when sub-project 6
-/// uses it.
-pub const WORKER_IOKIT: &[&str] = &["AGXDeviceUserClient"];
+/// The IOKit user clients of a media worker: the Apple GPU (wgpu on Metal) and IOSurface, whose
+/// buffers VideoToolbox decodes into and encodes from (without it VideoToolbox is not found, #189).
+/// Apple silicon only (spike S9 B6); Intel and AMD Macs use other GPU classes.
+pub const WORKER_IOKIT: &[&str] = &["AGXDeviceUserClient", "IOSurfaceRootUserClient"];
 
 /// One profile rule: `(<allow|deny> <ops…> <filter…>)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,13 +147,6 @@ pub fn rules_for(
     resolve: &Resolve,
     program: Option<&Path>,
 ) -> Result<Vec<Rule>, ApplyError> {
-    // Seatbelt grants a path as a subpath: a file root could become a directory's subtree, so a
-    // policy with file roots (a helper's files) is refused for every caller (#424).
-    if !policy.files.is_empty() {
-        return Err(ApplyError::NotSupported(
-            "a file root (a helper's files) is not mapped on macOS".into(),
-        ));
-    }
     let res = |ps: &[PathBuf], u| -> Result<Vec<PathBuf>, ApplyError> {
         ps.iter().map(|p| resolve(p, u)).collect()
     };
@@ -171,6 +163,9 @@ pub fn rules_for(
         .collect::<Result<Vec<(PathBuf, DeviceAccess)>, ApplyError>>()?;
     let system: Vec<PathBuf> = SYSTEM_READ.iter().map(PathBuf::from).collect();
     let program = program.map(|p| resolve(p, Use::Other)).transpose()?;
+    // A file root (a helper's files, #189) is granted as that one path (`literal`), never as a
+    // subpath, which would hand over a directory's subtree if the file became one.
+    let files = res(&policy.files, Use::Other)?;
     let exec_reads = profile != Profile::Worker;
     let exec_writes = profile == Profile::Agent;
 
@@ -183,11 +178,12 @@ pub fn rules_for(
     // exclusions at one depth.
     let mut paths: Vec<(usize, bool, Rule)> = Vec::new();
     let mut push = |p: &PathBuf, deny: bool, ops: &[&'static str]| {
-        paths.push((
-            depth(p),
-            deny,
-            rule(!deny, ops, vec![Filter::Subpath(p.clone())]),
-        ));
+        let f = if !deny && files.contains(p) {
+            Filter::Literal(p.clone())
+        } else {
+            Filter::Subpath(p.clone())
+        };
+        paths.push((depth(p), deny, rule(!deny, ops, vec![f])));
     };
     for p in system.iter().filter(|p| !reads.contains(p)) {
         push(p, false, &["file-read*"]);
@@ -377,7 +373,10 @@ fn processes(profile: Profile) -> Vec<Rule> {
 /// filtered allow wins over a filtered deny whichever comes last, and a filtered deny wins over
 /// an unfiltered allow (observed on macOS 27). So open egress is an unfiltered allow, the
 /// refusals (loopback, every Unix socket) are filtered denies, and the exceptions (the
-/// listener's ports, the granted sockets, mDNSResponder) filtered allows.
+/// listener's ports, the granted sockets, mDNSResponder, and for the `agent` profile every
+/// loopback port, as on Linux: owner answer O11, local MCP servers connect, #551, #189)
+/// filtered allows. Nothing binds or listens: no rule allows `network-bind`. (Dropping the
+/// loopback deny instead hung a refused `exec` in the kernel on macOS 27; the deny stays.)
 fn net_rules(policy: &SandboxPolicy, sockets: &[PathBuf]) -> Vec<Rule> {
     let out_ip = |host, port| rule(true, &["network-outbound"], vec![Filter::Ip(host, port)]);
     let mut out = Vec::new();
@@ -390,6 +389,9 @@ fn net_rules(policy: &SandboxPolicy, sockets: &[PathBuf]) -> Vec<Rule> {
                 vec![Filter::Ip("localhost", None), Filter::AnyUnixSocket],
             ));
             out.extend(loopback.iter().map(|p| out_ip("localhost", Some(*p))));
+            if policy.profile == Profile::Agent {
+                out.push(out_ip("localhost", None));
+            }
         }
         Net::Loopback { ports } => out.extend(ports.iter().map(|p| out_ip("localhost", Some(*p)))),
         Net::None => {}

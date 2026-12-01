@@ -308,6 +308,8 @@ impl Tree {
             library_roots: vec![],
             session_dir: self.p("data/agents/s1"),
             cli_home: vec![],
+            secret_files: vec![],
+            cli_tmp: None,
             toolchains,
             server_data: self.p("data"),
             home: self.p("home"),
@@ -342,6 +344,7 @@ impl Tree {
             tmp: self.p("data/jobs/j1/tmp"),
             caches: vec![],
             devices: vec![],
+            gpu_caches: vec![],
             server_data: self.p("data"),
             scope: WorkerScope::Cold {
                 job_dir: self.p("data/jobs/j1"),

@@ -24,11 +24,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};
+#[cfg(unix)] // Only the tests that deny a delete with chmod wait for a parked retry.
+use fin_store::COMPACT_PARKED_RETRY;
 use fin_store::lease::{LeaseState, MonoClock, names, record};
-use fin_store::{
-    BranchCreate, COMPACT_PARKED_RETRY, CompactFail, MAIN, ReadOnlyReason, Store, TickOptions,
-};
-use integration_support::{Env, asset, commit, edit_project_file, env};
+use fin_store::{BranchCreate, CompactFail, MAIN, ReadOnlyReason, Store, TickOptions};
+use integration_support::{Env, asset, commit, edit_project_file, env, tables};
 
 const OFF: TickOptions = TickOptions {
     backup: true,
@@ -328,7 +328,7 @@ fn a_branch_taken_for_phase_2_is_released_when_the_run_ends() {
     s.set_compaction_grace_for_test(Duration::from_secs(3600));
     let side = side_with_manifest(&e, &mut s);
     // S stops: its leases idle-release.
-    e.advance(35);
+    e.advance_stepped(&tables(&[&s]), 35);
     poll_with(&e, &mut s, OFF);
     assert!(
         released_within(&s, &side, 5),
@@ -374,7 +374,7 @@ fn a_run_takes_no_lease_of_a_conflict_copied_branch() {
         .unwrap();
     let copy = leases(&e).join(format!("{stem} (Bob's conflicted copy 2026-11-27).{ext}"));
     fs::copy(&rec, &copy).unwrap();
-    e.advance(35);
+    e.advance_stepped(&tables(&[&a]), 35);
     poll_with(&e, &mut a, OFF);
     assert_eq!(
         a.read_only_for(&side),
@@ -442,13 +442,18 @@ fn a_lease_whose_gate_is_pending_is_not_idle_released() {
     assert!(a.acquire_for_test(MAIN));
     assert_eq!(a.read_only_for(MAIN), Some(ReadOnlyReason::CatchingUp));
     // No pass lifts the gate (no poll): past the 30 s window, the lease is kept.
-    e.advance(35);
-    assert!(!released_within(&a, MAIN, 1), "released while catching up");
+    e.advance_stepped(&tables(&[&a]), 35);
+    assert!(
+        !released_within(&a, MAIN, 1),
+        "released while catching up: {:?}, {:?}",
+        a.lease_state(),
+        a.read_only_for(MAIN)
+    );
     assert!(held(&a, MAIN).is_some());
     // The gate lifts at the next poll; then the window runs.
     poll_with(&e, &mut a, OFF);
     assert_eq!(a.read_only_for(MAIN), None);
-    e.advance(35);
+    e.advance_stepped(&tables(&[&a]), 35);
     assert!(released_within(&a, MAIN, 5), "{:?}", a.lease_state());
 }
 
@@ -459,7 +464,7 @@ fn handed_over(e: &Env) -> (Store, Store, String) {
     let mut s = e.open("a");
     s.set_compaction_grace_for_test(Duration::from_secs(3600));
     let side = side_with_manifest(e, &mut s);
-    e.advance(35);
+    e.advance_stepped(&tables(&[&s]), 35);
     poll_with(e, &mut s, OFF);
     assert!(
         released_within(&s, &side, 5),
@@ -534,11 +539,13 @@ fn set_mode(dir: &std::path::Path, mode: u32) {
 }
 
 /// The steps of `r` that waited because a delete failed.
+#[cfg(unix)]
 fn failed_deletes(r: &fin_store::TickReport) -> usize {
     failed_deletes_in(&r.compact)
 }
 
 /// The steps of a run's report `r` that waited because a delete failed.
+#[cfg(unix)]
 fn failed_deletes_in(r: &fin_store::CompactReport) -> usize {
     let w = &r.waiting;
     w.iter()

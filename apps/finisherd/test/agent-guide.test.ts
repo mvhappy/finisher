@@ -114,12 +114,12 @@ async function promptsOf(role: Role, fin: string, project: string): Promise<Arra
     const system = (await env.prepare(s)).system;
     const spec: SessionSpec = { sessionId: SID, projectId: "P1", model: "default", role: role.name, mode: "draft", system, cwd: `${PROJECT}/workspace/${SID}`, env: {}, providerRef: null, tools: role.tools.allow };
     if (harness === "claudeCode") {
-      const p = launchPlan(s, { ...spec, env: { TMPDIR: `${ROOT}/${SID}/tmp` } }, { version: "2.1.321", permissionPath: "stdio", tools: [], models: [], capabilities: [] }, "linux", { binary: "/opt/claude", remainingMoneyMicros: null, planSignIn: true });
+      const p = launchPlan(s, { ...spec, env: { TMPDIR: `${ROOT}/${SID}/tmp` } }, { version: "2.1.321", permissionPath: "stdio", tools: [], models: [], capabilities: [] }, "linux", { binary: "/opt/claude", cliTmp: "/t/fin-cli-ab/S", remainingMoneyMicros: null, planSignIn: true });
       out.push([harness, p.files.find((f) => f.path.endsWith("role.md"))!.body]);
     } else if (harness === "codex") {
       const parent = { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: "/home/u", SHELL: "/bin/zsh" };
       const cenv = sessionEnv({ session: s, server: "/run/fin.sock", projectDir: PROJECT, dirs: sessionDirs(ROOT, SID, "linux"), parent, platform: "linux" });
-      const probe: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", codexSandbox: "ok", models: [{ id: "m", displayName: "M", isDefault: true }] };
+      const probe: CodexProbe = { version: "0.167.0", mode: "auto", finServer: "socket", sandbox: "direct", codexSandbox: "ok", models: [{ id: "m", displayName: "M", isDefault: true }] };
       out.push([harness, codexLaunch(s, { ...spec, env: cenv }, probe, "linux", { binary: "/opt/codex", mode: "auto" }).startParams.developerInstructions as string]);
     } else {
       out.push([harness, system]);

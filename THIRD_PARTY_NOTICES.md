@@ -1022,7 +1022,11 @@ tag `v1.31.0`, commit `402979ac1bef89dcd55add41eaa7277c407599eb`, released 2026-
 shared library per platform (macOS arm64, Linux x64 and arm64, Windows x64), pinned by archive
 and library SHA-256 in `third_party/onnxruntime.json` and placed by
 `scripts/fetch-onnxruntime.mjs` together with the release's `LICENSE` and
-`ThirdPartyNotices.txt`, which ship beside the library. Analyzer plugins load it by absolute path
+`ThirdPartyNotices.txt`, which ship beside the library. When neither the release nor its forge
+backup can be reached, the same library comes from NuGet's `Microsoft.ML.OnnxRuntime` 1.31.0
+(same SHA-256; never for macOS, whose NuGet build differs, #791, #228); its notices are then
+NuGet's copies, the Windows archive's CRLF files, so Linux gets those instead of the Linux
+archive's LF ones. They are pinned separately, by SHA-256 and size, in `nuget.notices`. Analyzer plugins load it by absolute path
 through the `ort` crate 2.0.0-rc.15 (`ort` and `ort-sys`, MIT OR Apache-2.0, `load-dynamic`, no
 downloaded binaries; plan Decision 12). The library is MIT, "Copyright (c) Microsoft
 Corporation"; its `LICENSE` (the MIT text with that notice) is placed beside it.
@@ -1065,6 +1069,21 @@ own model card and `conversion.json`: `finisher-editor/finisher-parakeet-tdt-0.6
 `13bbdb22`, `finisher-editor/finisher-whisper-large-v3-turbo-onnx` at `fbf46977` and
 `finisher-editor/finisher-wav2vec2-base-960h-onnx` at `3d182528`; the lock pins those commits and
 each file's SHA-256 (`scripts/check-model-pins.mjs`).
+
+## Word-boundary models (sub-project 8C Task 24) — in the repository, in the bundled speech package
+status: used (8C Task 24): the analyzer applies the start model to every word start; the end model ships as a Task 25 candidate only.
+`data/boundary-start-v1.bin` and `data/boundary-end-v1.bin` in `resources/plugins/bundled/speech/`
+are Finisher's own gradient-boosted tree models (MIT, this repository's `LICENSE`), trained by the
+project. Training data, all permissively licensed: LibriSpeech train-clean-100 and
+train-clean-360 (OpenSLR 12, CC BY 4.0, by Vassil Panayotov, Guoguo Chen, Daniel Povey and
+Sanjeev Khudanpur), Multilingual LibriSpeech train de/es/fr/pt (OpenSLR 94, CC BY 4.0, Pratap
+et al.) and 327 MUSAN music files (OpenSLR 17, CC BY 4.0, by David Snyder, Guoguo Chen and Daniel
+Povey; each file public domain or CC BY under its own LICENSE entry). The reference timings came
+from Montreal Forced Aligner (MIT) runs with acoustic models the project trained. No third-party
+file is included in either model. The data cards `cards/boundary-start.md` and
+`cards/boundary-end.md` list every corpus archive, the music files with their licences and
+sources, the training tools and the validation results; `models.lock.json` pins both files by
+SHA-256 (`source: trained`).
 
 ## LanceDB (Apache-2.0)
 status: planned

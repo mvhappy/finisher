@@ -28,6 +28,8 @@ export interface CodexProbe {
   readonly mode: CodexMode;
   /** The `FIN_SERVER` kind its proof reached (review S4: `codexLaunch` refuses another kind's). */
   readonly finServer: FinServerKind;
+  /** Whether it ran under Finisher's launcher (`probeSandbox`; #189): the key's, carried for the instance's completion. */
+  readonly sandbox: "launcher" | "direct";
   /**
    * The sandbox proof for the probed mode (AM-8 reads it: `unavailable`/`blocksFin` → the
    * fallback, in both modes and for every `FIN_SERVER` kind; review B1, #292).

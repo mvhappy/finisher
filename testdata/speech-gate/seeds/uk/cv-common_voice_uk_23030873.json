@@ -1,0 +1,19 @@
+{
+  "clip": "cv-common_voice_uk_23030873",
+  "source": "mfa-3.4.4/ukrainian_mfa-v3.0.0",
+  "words": [
+    {"text":"Але","startMs":520,"endMs":770},
+    {"text":"псковитяни","startMs":770,"endMs":1530},
+    {"text":"не","startMs":1530,"endMs":1640},
+    {"text":"послухалися","startMs":1640,"endMs":2330},
+    {"text":"митрополита,","startMs":2330,"endMs":3180},
+    {"text":"хоча","startMs":3430,"endMs":3700},
+    {"text":"той","startMs":3700,"endMs":3900},
+    {"text":"прокляв","startMs":3900,"endMs":4440},
+    {"text":"їх","startMs":4440,"endMs":4760},
+    {"text":"і","startMs":4760,"endMs":4790},
+    {"text":"відлучив","startMs":4790,"endMs":5420},
+    {"text":"від","startMs":5420,"endMs":5610},
+    {"text":"церкви","startMs":5610,"endMs":6070}
+  ]
+}
