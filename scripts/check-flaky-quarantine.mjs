@@ -67,7 +67,7 @@ export async function issueProblems(entries, lookup) {
     } else if (a.missing) problems.push(`${at}: issue #${e.issue} does not exist`);
     // Closed (the flake was fixed, the issue closed after it landed): a warning, not a fault, so a
     // fix that lands elsewhere never turns every later check red; the next change removes it.
-    else if (a.state === "closed") stale.push(`${at}: issue #${e.issue} is closed: remove the entry`);
+    else if (a.state === "closed") stale.push(`${at}: issue #${e.issue} is closed: remove it in your next change to scripts/flaky-quarantine.json`);
     else if (a.state !== "open") problems.push(`${at}: issue #${e.issue} is ${a.state}: remove the entry`);
     else if (!a.title.startsWith("Flaky:")) problems.push(`${at}: issue #${e.issue} is not titled "Flaky: …" (${JSON.stringify(a.title)})`);
   }

@@ -24,7 +24,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addComment } from "./gitea-issues.mjs";
+import { addComment, getIssue } from "./gitea-issues.mjs";
 
 export const LIST = new URL("./flaky-quarantine.json", import.meta.url);
 /** Most summary lines printed: land-runner mails only the last 60 lines of a check. */
@@ -107,11 +107,26 @@ export function report({ flaky, entries, env = process.env }) {
   return { lines, pending };
 }
 
-/** Posts `pending` (`comment(issue, body)` resolves `{ ok }` or `{ error }`): `{ warnings, commented }`. */
-export async function postComments({ pending, range, day, comment = addComment }) {
+/**
+ * Posts `pending` (`comment(issue, body)` resolves `{ ok }` or `{ error }`), skipping an issue that
+ * `lookup(n)` finds closed (its fix landed; the entry is stale, the gate already says so): no noise.
+ * `{ warnings, commented, skipped }`.
+ */
+export async function postComments({ pending, range, day, comment = addComment, lookup = getIssue }) {
   const warnings = [];
   const commented = [];
+  const skipped = [];
   for (const { issue, ids } of pending) {
+    let state;
+    try {
+      state = (await lookup(issue))?.state;
+    } catch {
+      state = undefined; // no answer: comment as before
+    }
+    if (state === "closed") {
+      skipped.push(issue);
+      continue;
+    }
     let r;
     try {
       r = await comment(issue, commentBody(ids, range, day));
@@ -121,7 +136,7 @@ export async function postComments({ pending, range, day, comment = addComment }
     if (r?.ok) commented.push(issue);
     else warnings.push(`land-quarantine: could not comment on #${issue}: ${r?.error ?? "no answer"}`);
   }
-  return { warnings, commented };
+  return { warnings, commented, skipped };
 }
 
 /** Where the detached posting writes its lines. */
@@ -146,9 +161,10 @@ async function post(file) {
     console.log(`land-quarantine: gave up posting after ${POST_LIMIT_MS / 1000} s (range ${job.range})`);
     process.exit(0);
   }, POST_LIMIT_MS);
-  const { warnings, commented } = await postComments(job);
+  const { warnings, commented, skipped } = await postComments(job);
   clearTimeout(cap);
   for (const w of warnings) console.log(w);
+  if (skipped.length) console.log(`land-quarantine: no comment on ${skipped.map((n) => `#${n}`).join(", ")}: closed (remove the entry)`);
   if (commented.length) console.log(`land-quarantine: commented on ${commented.map((n) => `#${n}`).join(", ")} (range ${job.range}, ${job.day})`);
 }
 

@@ -29,7 +29,7 @@ test("a listed id that passed on its rerun: its summary line; the runner has one
 test("posting: one comment per issue naming its tests, the range and the day", async () => {
   const c = recorder();
   const { pending } = report({ flaky: [ID, "fin-a::t one", OTHER, ID], entries, env: RUNNER });
-  const r = await postComments({ pending, range: "aaa..bbb", day: berlinDay(NOW), comment: c.comment });
+  const r = await postComments({ pending, range: "aaa..bbb", day: berlinDay(NOW), comment: c.comment, lookup: async () => ({ state: "open" }) });
   assert.deepEqual(c.calls.map((x) => x.issue), [77, 88]);
   assert.match(c.calls[0].body, /`fin-a::t one`/);
   assert.match(c.calls[0].body, new RegExp("x\\.test\\.ts"));
@@ -81,10 +81,20 @@ test("a Rust binary reported whole (plain cargo) matches the listed tests of tha
   assert.deepEqual(r.pending, [{ issue: 88, ids: ["fin-workers::media_proxy"] }]);
 });
 
+test("no comment on a closed issue (its fix landed); an unreadable state comments as before", async () => {
+  const c = recorder();
+  const { pending } = report({ flaky: [ID, OTHER], entries, env: RUNNER });
+  const lookup = async (n) => (n === 77 ? { state: "closed", title: "Flaky: x" } : { offline: "no answer" });
+  const r = await postComments({ pending, range: "a..b", day: "2026-12-01", comment: c.comment, lookup });
+  assert.deepEqual(c.calls.map((x) => x.issue), [88]);
+  assert.deepEqual(r.skipped, [77]);
+  assert.deepEqual(r.commented, [88]);
+});
+
 test("a comment that fails or throws is a warning, never an error", async () => {
   const { pending } = report({ flaky: [ID, OTHER], entries, env: RUNNER });
   for (const comment of [async () => ({ error: "gt exited 4" }), async () => { throw new Error("boom"); }]) {
-    const r = await postComments({ pending, range: "a..b", day: "2026-12-01", comment });
+    const r = await postComments({ pending, range: "a..b", day: "2026-12-01", comment, lookup: async () => ({ state: "open" }) });
     assert.equal(r.warnings.length, 2);
     assert.match(r.warnings[0], /could not comment on #77/);
   }

@@ -59,13 +59,13 @@ test("an issue that is missing or not titled Flaky: fails, naming the entry; a c
   });
   assert.equal(g.code, 1);
   assert.match(g.out, /"a > t" \(#1\): issue #1 does not exist/);
-  assert.match(g.out, /warning: .*"b > t" \(#2\): issue #2 is closed: remove the entry/);
+  assert.match(g.out, /warning: .*"b > t" \(#2\): issue #2 is closed: remove it in your next change to scripts\/flaky-quarantine\.json/);
   assert.match(g.out, /"c > t" \(#3\): issue #3 is not titled "Flaky: …"/);
   assert.doesNotMatch(g.out, /"d > t"/);
   // Closed alone: a fix that landed elsewhere and closed its issue never turns a later check red.
   const c = gate([entry("b > t", 2), entry("d > t", 4)], { 2: { state: "closed", title: "Flaky: b" }, 4: open() });
   assert.equal(c.code, 0, c.out);
-  assert.match(c.out, /warning: .*issue #2 is closed: remove the entry/);
+  assert.match(c.out, /warning: .*issue #2 is closed: remove it in your next change/);
 });
 
 test("an injected lookup stands in for the forge, one call per issue", async () => {
