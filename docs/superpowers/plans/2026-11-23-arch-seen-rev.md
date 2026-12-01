@@ -828,9 +828,9 @@ never move the session's read cursor.
 - [x] 10.2 Sub-project 7 §19 table row "arch D41" (line 1197): built, with the task commits.
 - [x] 10.3 The corrections of "Spec corrections" below (1–3 and 5 applied; 4 and 6 decided by the owner 2026-11-25, #703, and applied).
 - [x] 10.4 #303 and #350 are closed.
-- [x] 10.5 The spec changes landed in `6ccd82a69`; the Batch 4 fixes are `docs(specs): D41 as built (#303, #350)` and, after the second review round, `docs(specs): D41 as built, review fixes (#303, #350)`, checked with `node scripts/gates.mjs --fast`.
+- [x] 10.5 The spec changes landed in `6ccd82a69`; the Batch 4 fixes are `docs(specs): D41 as built (#303, #350)` and the two review-fix commits after it, checked with `node scripts/gates.mjs --fast`.
 
-- [x] **Batch 4 review:** Codex review of the spec text against the code, run 2026-12-01 in two rounds; its findings are applied.
+- [x] **Batch 4 review:** Codex review of the spec text against the code, run 2026-12-01 in three rounds; its findings are applied.
 
 ---
 
