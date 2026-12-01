@@ -21,6 +21,7 @@ import { makePluginHost, type PluginHost } from "../src/plugins/host/processes.t
 import { PluginTables } from "../src/plugins/tables.ts";
 import { advisory, as, code, CONSOLE, codeOf, NET, plugins, run } from "./support/plugins-fixture.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
+import { guardMs } from "./support/hang-guard.ts";
 import { currentSandboxStatus } from "../src/sandbox/status.ts";
 
 /** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
@@ -45,6 +46,8 @@ interface Rig {
   readonly sink: ReturnType<typeof memorySink>;
   readonly s: Awaited<ReturnType<typeof f.setup>>;
   readonly clock: { now: number };
+  /** Resolves once `cond` holds, checked now and after each `worker.exit` the pool sends (no clock). */
+  exited(cond: () => boolean): Promise<void>;
   /** Submits without waiting. */
   start(op: Record<string, unknown>, o?: RunOpts): Promise<JobView>;
   submit(op: Record<string, unknown>, o?: RunOpts): Promise<JobView>;
@@ -58,7 +61,17 @@ async function rig(packages: object[], opts: { cpu?: boolean } = {}): Promise<Ri
   const clock = { now: Date.now() };
   const tables = new PluginTables(f.control);
   const host = makePluginHost({ serverData, control: f.control, tables, audit: new Audit(f.control, () => f.now), clock: () => clock.now });
-  const sink = memorySink();
+  // The pool's `worker.exit`, sent in the step that drops the worker from `workers().warm` (after
+  // its process has exited): what a test waits on for a process to be gone (#1036), not the clock.
+  const recorded = memorySink();
+  const exitWake: (() => void)[] = [];
+  const sink: typeof recorded = {
+    ...recorded,
+    workerExit: (e) => {
+      recorded.workerExit(e);
+      for (const wake of exitWake.splice(0)) wake();
+    },
+  };
   const engine = await Effect.runPromise(
     buildJobEngine(serverData, {
       testKinds: false,
@@ -80,6 +93,9 @@ async function rig(packages: object[], opts: { cpu?: boolean } = {}): Promise<Ri
     sink,
     s,
     clock,
+    async exited(cond) {
+      while (!cond()) await new Promise<void>((wake) => exitWake.push(wake));
+    },
     start: (op, o = {}) =>
       run(
         engine.submit(PERSON, {
@@ -242,16 +258,18 @@ describe("crash loop", () => {
     const queued = await r.start({ op: "pid" }, { priority: "normal" });
     // Three warm crashes (warm dispatches overrun the pool), each on a fresh process.
     for (let i = 0; i < 3; i++) expect((await r.submit({ op: "crash" })).error?.code).toBe("PLUGIN_CRASHED");
-    for (let i = 0; i < 100 && (await run(r.engine.get(queued.id))).state === "queued"; i++) await new Promise((x) => setTimeout(x, 20));
+    // The crash loop fails the queued job: its end, waited for.
+    const [failed] = await run(r.engine.wait([queued.id], { timeoutMs: guardMs(20_000) }));
     expect(r.s.tables.installedOne(ID)?.state).toBe("crashLoop");
-    expect(await run(r.engine.get(queued.id))).toMatchObject({ state: "failed", error: { code: "PLUGIN_CRASH_LOOP" } });
+    expect(failed).toMatchObject({ state: "failed", error: { code: "PLUGIN_CRASH_LOOP" } });
     expect((await run(r.engine.get(holder.id))).state).toBe("running");
-    // The idle process of another key of the plugin is stopped too.
-    expect(await alive(other)).toBe(false);
-    // A retiring process leaves the table once it has exited, which takes a while on Windows.
+    // The idle process of another key of the plugin is stopped too. It is asked to shut down and
+    // killed only after the retire grace (`RETIRE_GRACE_MS`), so on a loaded host it may take that
+    // long: the test waits for the pool's `worker.exit` of each of the plugin's workers (#1036),
+    // and the process is gone by then.
     const mine = () => plugin(r).filter((w) => bareKey(w.key).startsWith(`${ID}@`));
-    for (let i = 0; process.platform === "win32" && i < 100 && mine().length > 0; i++) await new Promise((x) => setTimeout(x, 20));
-    expect(mine()).toEqual([]);
+    await r.exited(() => mine().length === 0);
+    expect(exists(other)).toBe(false);
     await run(r.engine.cancel(holder.id));
   });
 
