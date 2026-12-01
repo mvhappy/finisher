@@ -498,10 +498,25 @@ fn remove_name_in_removes_only_beneath_its_folder_handle() {
         std::os::unix::fs::symlink(r.join("other/in/t.srt"), r.join("job/in/l.srt")).unwrap();
         assert!(at("job/in", "l.srt").unwrap());
         assert!(r.join("other/in/t.srt").exists());
-        // A link to a folder at the name is refused and kept.
+        // A link to a folder at the name is unlinked itself: its target and what it holds stay.
         std::os::unix::fs::symlink(r.join("other"), r.join("job/in/d")).unwrap();
-        assert!(at("job/in", "d").is_err());
-        assert!(std::fs::symlink_metadata(r.join("job/in/d")).is_ok());
+        assert!(at("job/in", "d").unwrap());
+        assert!(std::fs::symlink_metadata(r.join("job/in/d")).is_err());
+        assert!(r.join("other/in/t.srt").exists());
+        // A FIFO at the name is refused and kept (never opened, so never waited on).
+        let fifo = r.join("job/in/f.srt");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(at("job/in", "f.srt").is_err());
+        assert!(
+            std::fs::symlink_metadata(&fifo)
+                .is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_fifo(&m.file_type()))
+        );
         // A link at any component on the way, the folder or an ancestor, is refused: the file
         // behind it stays.
         std::os::unix::fs::symlink(r.join("other/in"), r.join("linked")).unwrap();

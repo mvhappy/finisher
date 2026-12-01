@@ -6,7 +6,7 @@ use std::path::Path;
 
 use fin_core::CoreError;
 
-use super::{Mode, create_new, io_refusal, open_checked, os, refusal, to_error};
+use super::{Mode, create_new_input, io_refusal, open_checked, os, refusal, to_error};
 use crate::checks::{Fail, Reason};
 
 /// The buffer a streamed input is copied through.
@@ -34,14 +34,19 @@ pub fn write_input_from(
         ));
     }
     let path = dir.join(name);
-    let mut opened = create_new(&path)?;
+    let mut opened = create_new_input(&path)?;
     let done = fill(&mut opened.file, len, src).map_err(|f| to_error(&path, f));
-    if done.is_err() {
-        // Through the file's own handle where the system allows it (Windows), else by a
-        // no-follow walk: never by a path that a link swapped in meanwhile could redirect.
-        os::discard(opened, &path);
+    let Err(mut e) = done else { return Ok(()) };
+    // Through the file's own handle where the system allows it (Windows), else by a no-follow
+    // walk: never by a path that a link swapped in meanwhile could redirect.
+    if os::discard(opened, &path).is_err() {
+        // The caller must not take the input as gone (`leftover`).
+        e.message = format!("{}; the partial input may remain", e.message);
+        if let Some(d) = e.details.as_object_mut() {
+            d.insert("leftover".into(), true.into());
+        }
     }
-    done
+    Err(e)
 }
 
 fn fill(file: &mut std::fs::File, len: u64, src: &mut impl Read) -> Result<(), Fail> {

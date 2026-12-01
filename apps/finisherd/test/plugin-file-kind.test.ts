@@ -139,7 +139,8 @@ async function personSource(f: FileRig, rel: string, accepts: ReadonlyArray<stri
 
 /** `job` once its worker has recorded what it saw (it is then held on its gate), and what it saw. */
 async function runningHeld(f: FileRig, job: JobView): Promise<NonNullable<ReturnType<typeof seen>>> {
-  const until = Date.now() + LONG;
+  // Well inside the test's own deadline, so a job that never runs fails here, naming itself.
+  const until = Date.now() + LONG / 2;
   for (;;) {
     const got = seen(f, job);
     if (got !== undefined) return got;
@@ -515,7 +516,9 @@ describe("plugin.file v1", () => {
           r.registerKind(coldPluginKind({ kind: "test.echo", version: 1, timeoutS: 1, stallS: 1, maxAttempts: 1, defaultPriority: "normal", jobsRoot: join(serverData, "jobs"), contextOf: (job, o) => host.contextOf(job, o), onOutput: ({ result }) => Effect.succeed(result) }) as unknown as KindSpec),
       });
       // It sends `alive`, never progress, for longer than both.
-      const job = await rig.wait((await rig.submit("test.echo", { value: { op: "cold", sleepMs: 600_000 } })).id, LONG);
+      // Held until a gate the test opens (after the job ended: nothing waits on the clock).
+      const job = await rig.wait((await rig.submit("test.echo", { value: { op: "cold", sleepMs: 600_000, release: "gate-tie-937" } })).id, LONG);
+      writeFileSync(join(probeDir(rig.serverData), "gate-tie-937"), "");
       expect(errorOf(job), JSON.stringify(job.error)).toMatchObject({ code: "PLUGIN_TIMEOUT", details: { cause: "JOB_TIMEOUT" } });
     },
     LONG,

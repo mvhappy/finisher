@@ -103,11 +103,12 @@ pub(super) fn rename_relative(
     }
 }
 
-/// Deletes the file behind `h` (opened with `DELETE`) when the handle closes.
-pub(super) fn delete_on_close(h: &File) {
+/// Deletes the file behind `h` (opened with `DELETE`) when the handle closes; `Err` when the
+/// system refused the mark (a read-only file, another handle without delete sharing).
+pub(super) fn delete_on_close(h: &File) -> io::Result<()> {
     let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-    // SAFETY: a valid handle and a FILE_DISPOSITION_INFO. Best effort.
-    unsafe {
+    // SAFETY: a valid handle and a FILE_DISPOSITION_INFO.
+    let ok = unsafe {
         SetFileInformationByHandle(
             h.as_raw_handle() as HANDLE,
             FileDispositionInfo,
@@ -115,4 +116,9 @@ pub(super) fn delete_on_close(h: &File) {
             size_of::<FILE_DISPOSITION_INFO>() as u32,
         )
     };
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }

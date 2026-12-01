@@ -232,10 +232,13 @@ pub fn remove_folders_beneath(
 /// component (as `remove_beneath` reaches a folder); a link anywhere on the way is `PATH_NOT_ALLOWED
 /// {reason: symlink}` and nothing behind it is touched. Then the name is removed relative to that
 /// folder's handle: Unix `unlinkat`, Windows the name opened as itself with `DELETE`
-/// (`FILE_NON_DIRECTORY_FILE`), then `FILE_DISPOSITION_INFO`. Only a regular file or a link to a
-/// file (or a dangling one) is removed, the link itself; a folder, a link or junction to a folder,
-/// or any other kind of entry at the name is refused and kept. `Ok(false)`: nothing of that name
-/// (8L Task 4: a file command's staged input in its job's `in/`).
+/// (`FILE_NON_DIRECTORY_FILE`), then `FILE_DISPOSITION_INFO`. What is removed at the name, never
+/// followed: on Unix a regular file or a symbolic link of any target (the link itself; unlinking
+/// it never touches its target), while a folder, FIFO, socket or device is refused and kept; on
+/// Windows a regular file or a file symbolic link (`IO_REPARSE_TAG_SYMLINK`, the link itself),
+/// while a folder, a folder link or junction (refused by the open) and any other reparse point
+/// (an AF_UNIX socket entry, a mount point, a cloud placeholder) are refused and kept.
+/// `Ok(false)`: nothing of that name (8L Task 4: a file command's staged input in its job's `in/`).
 pub fn remove_name_in(root: &Path, dir: &Path, name: &std::ffi::OsStr) -> Result<bool, CoreError> {
     let mut parts = Path::new(name).components();
     let one = matches!(
@@ -262,33 +265,36 @@ mod sys {
 
     use super::{Removed, Want};
 
-    /// `unlinkat` of `name` relative to `dir`: a regular file, or a link that does not lead to a
-    /// folder (removed itself, never followed); anything else refused; `false` when nothing has
-    /// that name.
+    /// `unlinkat` of `name` relative to `dir`: a regular file, or a symbolic link of any target
+    /// (removed itself, never followed); a folder, FIFO, socket or device refused; `false` when
+    /// nothing has that name.
     pub(super) fn unlink_in(dir: &File, name: &OsStr) -> io::Result<bool> {
         let c = CString::new(name.as_bytes())
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-        let kind = |flags: libc::c_int| -> io::Result<libc::mode_t> {
-            // SAFETY: an all-zero `stat` is valid; it is only written by the call.
-            let mut st: libc::stat = unsafe { std::mem::zeroed() };
-            // SAFETY: valid fd, NUL-terminated name and a `stat` to fill.
-            if unsafe { libc::fstatat(dir.as_raw_fd(), c.as_ptr(), &mut st, flags) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(st.st_mode & libc::S_IFMT)
-        };
-        let refused = || io::Error::new(io::ErrorKind::InvalidInput, "not a file or a link to one");
-        match kind(libc::AT_SYMLINK_NOFOLLOW) {
-            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(false),
-            Err(e) => return Err(e),
-            Ok(libc::S_IFREG) => {}
-            // A link to a folder is kept; a dangling one goes.
-            Ok(libc::S_IFLNK) => {
-                if let Ok(libc::S_IFDIR) = kind(0) {
-                    return Err(refused());
-                }
-            }
-            Ok(_) => return Err(refused()),
+        // SAFETY: an all-zero `stat` is valid; it is only written by the call.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: valid fd, NUL-terminated name and a `stat` to fill.
+        if unsafe {
+            libc::fstatat(
+                dir.as_raw_fd(),
+                c.as_ptr(),
+                &mut st,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } < 0
+        {
+            let e = io::Error::last_os_error();
+            return if e.raw_os_error() == Some(libc::ENOENT) {
+                Ok(false)
+            } else {
+                Err(e)
+            };
+        }
+        if !matches!(st.st_mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFLNK) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file or a symbolic link",
+            ));
         }
         // SAFETY: valid fd and NUL-terminated name.
         if unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) } < 0 {
@@ -389,8 +395,8 @@ mod sys {
 
     /// The name opened as itself relative to `dir` with `DELETE` and `FILE_NON_DIRECTORY_FILE`
     /// (a reparse point is the link itself, never its target; a folder, a folder link or a
-    /// junction is refused by the open), then marked for deletion; `false` when nothing has
-    /// that name.
+    /// junction is refused by the open); a reparse point other than a file symbolic link is
+    /// refused; then marked for deletion; `false` when nothing has that name.
     pub(super) fn unlink_in(dir: &File, name: &OsStr) -> io::Result<bool> {
         let file = match crate::open::open_for_delete(dir, name) {
             Ok(f) => f,
@@ -400,11 +406,33 @@ mod sys {
             }
             Err(e) => return Err(e),
         };
-        let attrs = file.metadata()?.file_attributes();
-        if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_TAG_INFO, FileAttributeTagInfo, GetFileInformationByHandleEx,
+        };
+        /// `IO_REPARSE_TAG_SYMLINK` (winnt.h): a symbolic link.
+        const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+        // SAFETY: an all-zero FILE_ATTRIBUTE_TAG_INFO is valid; it is only written by the call.
+        let mut tag: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY: a live handle and a struct of the size given.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileAttributeTagInfo,
+                (&raw mut tag).cast(),
+                std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let attrs = tag.FileAttributes;
+        let reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        if attrs & FILE_ATTRIBUTE_DIRECTORY != 0
+            || (reparse && tag.ReparseTag != IO_REPARSE_TAG_SYMLINK)
+        {
             return Err(io::Error::new(
-                io::ErrorKind::IsADirectory,
-                "a folder is not removed",
+                io::ErrorKind::InvalidInput,
+                "not a regular file or a file symbolic link",
             ));
         }
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };

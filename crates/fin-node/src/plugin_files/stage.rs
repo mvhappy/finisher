@@ -87,6 +87,14 @@ fn changed(name: &str) -> CoreError {
     .with_fix("run the file command again")
 }
 
+fn leftover(name: &str) -> CoreError {
+    CoreError::new(
+        "IO_ERROR",
+        format!("in/{name} could not be copied, and the partial copy could not be removed: it may remain"),
+    )
+    .with_details(json!({ "path": format!("in/{name}"), "reason": "leftover" }))
+}
+
 /// The lower-case extension of `path`, when it has one.
 fn extension(path: &Path) -> Option<String> {
     path.extension()
@@ -292,14 +300,21 @@ pub fn stage_input(
     at.remove(&input.name)?;
     let dir = at.path();
     let mut hashing = Hashing::new(file);
-    fin_shm::write_input_from(&dir, &input.name, input.bytes, &mut hashing).map_err(|e| {
-        // The source shrank while it was copied (the copy is gone).
-        if e.code == fin_shm::SHM_REFUSED && e.details["reason"] == "truncated" {
-            changed(&input.name)
-        } else {
-            e
+    if let Err(e) = fin_shm::write_input_from(&dir, &input.name, input.bytes, &mut hashing) {
+        // fin-shm discards a refused copy itself; when it could not (`leftover`: Windows refused
+        // the mark), the confined removal tries, and failing that the job is refused saying so.
+        if e.details["leftover"] == true && at.remove(&input.name).is_err() {
+            return Err(leftover(&input.name));
         }
-    })?;
+        // The source shrank while it was copied (the copy is gone).
+        return Err(
+            if e.code == fin_shm::SHM_REFUSED && e.details["reason"] == "truncated" {
+                changed(&input.name)
+            } else {
+                e
+            },
+        );
+    }
     hook("copy", in_dir);
     // The declared bytes are the run's, and the source ends there: one that grew after the open
     // (an append keeps the prefix and its hash) is not the file the run measured.
