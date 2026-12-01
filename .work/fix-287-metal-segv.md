@@ -12,8 +12,8 @@ Tooling on this branch (test-hooks builds only): the worker prints a symbolised 
 SIGSEGV/SIGBUS (`test_family/segv_trace.rs`); `FIN_TEST_WORKER_STDERR_DIR=<dir>` keeps each
 worker's stderr in a new `<dir>/<test pid>-<n>-<k>.log` (`tests/support/mod.rs`).
 
-Next step: codex_o review of the tooling, Linux land-check, then
-`land submit --lane a` without --task (#287 stays open).
+Next step: after a clean codex_o re-check, `land submit --lane a` (no --task: #287 stays open)
+and `land wait`.
 
 Blockers/questions: none.
 
