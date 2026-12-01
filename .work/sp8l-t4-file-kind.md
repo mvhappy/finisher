@@ -1,7 +1,7 @@
 # sp8l-t4-file-kind (#937, 8L Task 4)
 
 Goal: the `plugin.file` cold kind and input staging (plan 8L Task 4), test-first; stacked on sp8l-t3-sdk-file-commands.
-Status: implemented; reviews 1-4 fixed and verified (round 4: input-only DELETE create, checked discard + leftover fallback, narrowed leaf contract); awaiting review.
-Next step: re-review; then 8L Task 5 plugs into `fileKind`'s `directions` (rerun: idempotent by job id).
+Status: four review rounds fixed; verified on integration; submitted to the land queue (--skip-check), after #936.
+Next step: land wait; then 8L Task 6 (export) after Task 5.
 Blockers/questions: none.
-Last verification: file_stage 12/12; fin-probe 148/148 (leaf test fails on the round-3 tree.rs); fin-shm 68/68; clippy -D warnings Linux (fin-node, fin-probe, fin-shm) and x86_64-pc-windows-gnu (fin-shm, fin-probe) clean; fmt clean; tsc clean; plugin-file-kind 20/20; gates 62/62. Windows runtime not run.
+Last verification: file_stage, fin-probe, fin-shm, clippy, fin-node build:test, finisherd vitest 193/193, plugin-file-kind 20/20, tsc, gates 63/63 on integration merged. Windows-only paths compiled (clippy x86_64-pc-windows-gnu), never run.
