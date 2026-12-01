@@ -29,8 +29,12 @@ pub enum EncodeBehaviour {
     FailAfter(u32),
     /// Frames from `n` on are accepted but never produce a packet; `finish` blocks for good.
     StallAfter(u32),
-    /// `open` fails.
+    /// `open` fails (`ENCODE_FAILED` without a reason: a transient failure to the probe,
+    /// `probe/open_failure.rs`).
     FailOpen,
+    /// `open` fails as VideoToolbox does with no encoder for the codec:
+    /// `CODEC_UNAVAILABLE {status: -12908}` (`kVTCouldNotFindVideoEncoderErr`), a definite failure.
+    UnsupportedOpen,
     /// `open` blocks for good.
     HangOpen,
     /// Frames come out in B-frame order, two by two: frame `2k + 1` (dts `2k`) before frame
@@ -125,6 +129,8 @@ pub struct FakeEncoderBackend {
     pub session_hw: Option<bool>,
     /// Sessions opened.
     pub opened: AtomicU32,
+    /// Opens asked for, those that failed included.
+    pub attempts: AtomicU32,
     /// Frames its sessions were sent, all told.
     pub frames: Arc<AtomicU32>,
     /// Sessions open now, and how many may be (`open` fails past it; `None`: no limit).
@@ -145,6 +151,8 @@ pub struct FakeEncoderBackend {
     pub script: Option<Arc<H264Script>>,
     /// Sessions still to hang at their first frame ([`Self::hanging_first`]).
     pub hang_first: AtomicU32,
+    /// Opens still to fail as a busy VideoToolbox does ([`Self::failing_open_first`]).
+    pub fail_open_first: AtomicU32,
     /// Sessions still to open, if limited ([`Self::opening_at_most`]).
     pub opens_left: Option<AtomicU32>,
     /// The session late on its first frame ([`Self::late_first`]).
@@ -215,6 +223,7 @@ impl FakeEncoderBackend {
             behaviour: EncodeBehaviour::Correct,
             session_hw: Some(hw),
             opened: AtomicU32::new(0),
+            attempts: AtomicU32::new(0),
             frames: Arc::new(AtomicU32::new(0)),
             live: Arc::new(AtomicU32::new(0)),
             session_limit: None,
@@ -225,6 +234,7 @@ impl FakeEncoderBackend {
             held: None,
             script: None,
             hang_first: AtomicU32::new(0),
+            fail_open_first: AtomicU32::new(0),
             opens_left: None,
             late: Arc::default(),
         }
@@ -248,6 +258,14 @@ impl FakeEncoderBackend {
     /// busy machine starves for a while, #1018).
     pub fn hanging_first(self, n: u32) -> Self {
         self.hang_first.store(n, Ordering::SeqCst);
+        self
+    }
+
+    /// Its next `n` opens fail as VideoToolbox's did under contention (#1018 c16810): `quality`
+    /// refused with `kVTPropertyNotSupportedErr`, `ENCODE_FAILED {reason: property, property:
+    /// quality, status: -12900}`; the later ones behave.
+    pub fn failing_open_first(self, n: u32) -> Self {
+        self.fail_open_first.store(n, Ordering::SeqCst);
         self
     }
 
@@ -341,6 +359,7 @@ impl EncoderBackend for FakeEncoderBackend {
     }
 
     fn open(&self, cfg: &EncoderConfig, _: OpenToken) -> Result<Box<dyn VideoEncoder>, CoreError> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         if self.behaviour == EncodeBehaviour::HangOpen {
             block_forever();
         }
@@ -348,6 +367,23 @@ impl EncoderBackend for FakeEncoderBackend {
             n.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_err()
         });
+        if self.behaviour == EncodeBehaviour::UnsupportedOpen {
+            return Err(
+                CoreError::new("CODEC_UNAVAILABLE", "no encoder for the codec")
+                    .with_details(json!({ "backend": self.name, "status": -12908 })),
+            );
+        }
+        let busy = (self.fail_open_first)
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if busy {
+            return Err(
+                CoreError::new("ENCODE_FAILED", "refused the configuration").with_details(json!({
+                    "backend": self.name, "reason": "property", "property": "quality",
+                    "status": -12900,
+                })),
+            );
+        }
         if self.behaviour == EncodeBehaviour::FailOpen || taken {
             return Err(
                 CoreError::new("ENCODE_FAILED", "the fake encoder did not open")

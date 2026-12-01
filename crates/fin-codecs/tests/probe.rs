@@ -230,6 +230,7 @@ fn guidance_rows_name_their_direction() {
         | Gap::HeAacPluginLinux => Some(Decode),
         Gap::EncoderFailedClip
         | Gap::EncoderHungClip
+        | Gap::EncoderBusyOpen
         | Gap::HevcExportPlugin
         | Gap::H264ExportPluginLinux => Some(Encode),
         Gap::MediaFeaturePack | Gap::LtscStoreCodecs | Gap::OsAacLater => None,
@@ -414,7 +415,7 @@ fn a_clip_late_twice_is_unknown_until_a_later_probe() {
 fn failed_encoder_left_out() {
     let good = FakeEncoderBackend::new("videotoolbox", true, &[H264]).arc();
     let fails = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
-        .behaving(EncodeBehaviour::FailOpen)
+        .behaving(EncodeBehaviour::UnsupportedOpen)
         .arc();
     let hangs = (FakeEncoderBackend::new("mf-ms", true, &[H264]))
         .behaving(EncodeBehaviour::HangAfter(3))
@@ -428,7 +429,12 @@ fn failed_encoder_left_out() {
     assert_eq!(
         out,
         [
-            ("mf-hw", H264, ExclusionReason::OpenFailed, "ENCODE_FAILED"),
+            (
+                "mf-hw",
+                H264,
+                ExclusionReason::OpenFailed,
+                "CODEC_UNAVAILABLE"
+            ),
             ("mf-ms", H264, ExclusionReason::Hung, "ENCODER_HUNG"),
         ]
     );
@@ -459,7 +465,7 @@ fn failed_encoder_left_out() {
 
     // Alone, the failing ones leave the row without an encoder.
     let fails = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
-        .behaving(EncodeBehaviour::FailOpen)
+        .behaving(EncodeBehaviour::UnsupportedOpen)
         .arc();
     let r = probe_of(vec![fails]);
     assert!(r.encoders.is_empty());
@@ -472,6 +478,122 @@ fn failed_encoder_left_out() {
         (h264.guidance.iter()).all(|g| g.fix != guidance::row(Gap::EncoderHungClip).fix),
         "{h264:?}"
     );
+}
+
+/// The fake VideoToolbox H.264 encoder whose first `n` opens fail as under contention (#1018
+/// c16810: `quality` refused, -12900), with three sessions.
+fn busy_vt(n: u32) -> Arc<FakeEncoderBackend> {
+    (FakeEncoderBackend::new("videotoolbox", true, &[H264, Hevc]))
+        .failing_open_first(n)
+        .session_limit(3)
+        .arc()
+}
+
+#[test]
+fn an_encoder_that_did_not_open_once_passes_on_its_retry() {
+    // #1018 (orch decision 2026-12-01, c16833): an open failure that is not a definite one may
+    // be the machine's load. The clip is tried once more and passes: listed, `hw`, final.
+    let vt = busy_vt(1);
+    let r = probe_of(vec![vt.clone()]);
+    assert!(r.excluded.is_empty() && !r.provisional, "{r:?}");
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert_eq!(r.encoders[0].session_limit, Some(3), "{:?}", r.encoders);
+    assert_eq!(vt.fail_open_first.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_encoder_that_did_not_open_twice_is_unknown_until_a_later_probe() {
+    // Its retry fails too: left out as `openFailed`, its rows `unknown` (never `none`) with the
+    // busy guidance, and the report provisional, so the next probe asks again and finds it.
+    let vt = busy_vt(2);
+    let r = probe_of(vec![vt.clone()]);
+    assert!(r.provisional && r.encoders.is_empty(), "{r:?}");
+    let out: Vec<_> = (r.excluded.iter())
+        .map(|x| (x.backend.as_str(), x.codec, x.reason, x.code.as_str()))
+        .collect();
+    assert_eq!(
+        out,
+        [(
+            "videotoolbox",
+            H264,
+            ExclusionReason::OpenFailed,
+            "ENCODE_FAILED"
+        ),]
+    );
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 2, "one retry");
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::Unknown, "{h264:?}");
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    assert_eq!(fixes, [guidance::row(Gap::EncoderBusyOpen).fix], "{h264:?}");
+    // The policy makes no HEVC proxies on it: never tested, its rows `none` (review N1: only
+    // the rows the busy backend serves are `unknown`).
+    for row in rows(&r, Hevc) {
+        assert_eq!(row.encode, CapLevel::None, "{row:?}");
+    }
+    let r = probe_of(vec![vt]);
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert!(!r.provisional && r.excluded.is_empty(), "{r:?}");
+}
+
+#[test]
+fn a_transient_open_failure_finds_the_budget_spent() {
+    // The budget went to another backend's hung retry: no retry, but the rows still say
+    // `unknown` and the report is provisional.
+    let hangs = (FakeEncoderBackend::new("mf-ms", true, &[H264]))
+        .hanging_first(2)
+        .arc();
+    let vt = busy_vt(1);
+    let ms = Duration::from_millis;
+    let d = Deadlines {
+        clip: Some(ms(100)),
+        intra: None,
+        decode: ms(100),
+        retry: ms(300),
+        budget: ms(300),
+    };
+    let r = probe::probe_within(&encoders_only(vec![hangs, vt.clone()]), d);
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 1, "no retry");
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::Unknown);
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderBusyOpen).fix),
+        "{h264:?}"
+    );
+    assert!(
+        !fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix),
+        "{h264:?}"
+    );
+    assert!(r.provisional && r.encoders.is_empty(), "{r:?}");
+}
+
+#[test]
+fn a_definite_open_failure_is_final_without_a_retry() {
+    // `CODEC_UNAVAILABLE` (`kVTCouldNotFindVideoEncoderErr`): the encoder is not here. Final
+    // `none`, no retry, not provisional; the guidance is the failed clip's.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .behaving(EncodeBehaviour::UnsupportedOpen)
+        .arc();
+    let r = probe_of(vec![vt.clone()]);
+    assert!(!r.provisional && r.encoders.is_empty(), "{r:?}");
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::None, "{h264:?}");
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix),
+        "{h264:?}"
+    );
+    assert!(
+        !fixes.contains(&guidance::row(Gap::EncoderBusyOpen).fix),
+        "{h264:?}"
+    );
+    let out: Vec<_> = r
+        .excluded
+        .iter()
+        .map(|x| (x.reason, x.code.as_str()))
+        .collect();
+    assert_eq!(out, [(ExclusionReason::OpenFailed, "CODEC_UNAVAILABLE")]);
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 1, "no retry");
 }
 
 #[test]

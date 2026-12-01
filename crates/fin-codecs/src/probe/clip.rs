@@ -7,7 +7,8 @@
 //! [`ProbeResult`] of the one backend under test, so the policy and the hang deadline apply as
 //! they do to a proxy job, and no other encoder stands in for it. A clip or fixture that misses
 //! its deadline is tried once more within [`Deadlines::retry`] while the probe's
-//! [`RetryBudget`] lasts (#1018: a missed deadline is not evidence of no capability).
+//! [`RetryBudget`] lasts (#1018: a missed deadline is not evidence of no capability), and so is
+//! a clip whose session did not open for a transient reason ([`Failure::transient`]).
 
 use std::cell::Cell;
 use std::io::Cursor;
@@ -191,6 +192,10 @@ pub struct Failure {
     /// so one of the backend's sessions, which [`count_sessions`] counts as taken while it
     /// does).
     pub wedged: Option<Abandoned>,
+    /// It did not open, and not for a reason that says it cannot here
+    /// ([`super::open_failure::definite`]): perhaps the machine's load, so retried once, then
+    /// its rows `unknown` and the report provisional (#1018).
+    pub transient: bool,
 }
 
 impl Failure {
@@ -207,6 +212,7 @@ impl Failure {
             reason,
             code: e.code.clone(),
             wedged: None,
+            transient: reason == ExclusionReason::OpenFailed && !super::open_failure::definite(e),
         }
     }
 
@@ -216,6 +222,7 @@ impl Failure {
             reason: ExclusionReason::Failed,
             code: "ENCODE_FAILED".into(),
             wedged: None,
+            transient: false,
         }
     }
 
