@@ -32558,7 +32558,6 @@
       "description": "One panel.",
       "properties": {
         "commands": {
-          "default": [],
           "description": "The plugin's own commands it may run (`command.run`).",
           "items": {
             "type": "string"
@@ -32592,7 +32591,6 @@
           "type": "string"
         },
         "uses": {
-          "default": [],
           "description": "The bridge methods it calls ([`BRIDGE_METHODS`]); the server refuses any other.",
           "items": {
             "type": "string"

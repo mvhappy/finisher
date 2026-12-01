@@ -11,7 +11,8 @@
 //! `surface` is the surface's id, or for one without an id its pointer under `contributes.ui`
 //! (`surfaces/cards/0`, `menus/1`, `keybindings/0`, `keymaps/0/bindings/2`); `path` is the JSON
 //! pointer of the command's name. A command that is not the plugin's own is refused where it is
-//! named (`commandUnknown`, `foreignCommand`), not here.
+//! named (`commandUnknown`, `foreignCommand`), not here; menus, keybindings and keymaps may
+//! qualify the plugin's own command (`plugin:<id>/<name>`), every other edge names it bare.
 
 use serde_json::json;
 

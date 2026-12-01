@@ -110,6 +110,17 @@ fn the_typed_shapes_parse() {
     );
     let c = &ui.surfaces.as_ref().unwrap().cards.as_ref().unwrap()[0];
     assert_eq!(c.command, "find");
+    // A round trip keeps the panel as written: absent lists stay absent.
+    let v = with(
+        "/panels/0",
+        json!({ "id": "board", "title": "panel.board", "entry": "ui/panel.html", "zones": ["right"] }),
+    );
+    let v = set(v, "/contributes/ui/editors", json!([]));
+    let m = ok(&v).unwrap_or_else(|e| panic!("{e:#?}"));
+    assert_eq!(
+        serde_json::to_value(&m).unwrap()["contributes"]["ui"]["panels"],
+        v["contributes"]["ui"]["panels"]
+    );
     // The bridge's closed method table (fc §5.9) holds no reserved method.
     assert!(BRIDGE_METHODS.contains(&"doc.edit"));
     assert!(RESERVED_BRIDGE_METHODS.contains(&"clipboard.writeText"));
@@ -297,6 +308,12 @@ fn panel_entry_in_package_and_uses_closed() {
         "commandUnknown",
     );
     assert_eq!(e.details["command"], json!("nope"));
+    let e = at(
+        &with("/panels/0/commands/1", json!("apply")),
+        "/panels/0/commands/1",
+        "panelCommands",
+    );
+    assert_eq!(e.details["command"], json!("apply"));
     at(
         &with("/panels/0/uses", json!(["doc.get", "doc.edit"])),
         "/panels/0/commands",

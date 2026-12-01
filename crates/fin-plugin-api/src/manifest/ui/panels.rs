@@ -64,10 +64,10 @@ pub struct Panel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_size: Option<DensitySize>,
     /// The bridge methods it calls ([`BRIDGE_METHODS`]); the server refuses any other.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
     /// The plugin's own commands it may run (`command.run`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
     /// Whether the instance outlives its hidden view (default `false`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

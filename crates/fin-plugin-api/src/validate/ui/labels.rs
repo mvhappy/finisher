@@ -25,10 +25,14 @@ pub struct LabelWarning {
     pub details: Value,
 }
 
-/// The first control of `text`'s `contributes.ui` without a `label`, as `UI_LABEL_MISSING`, in
-/// this order: panes' and cards' trees (depth first), tools, handles, rail items. `None` when
-/// every control has one (or the JSON does not reach that far).
-pub(in crate::validate) fn pre_read(text: &str) -> Option<Invalid> {
+/// Every control of `text`'s `contributes.ui` without a `label`, as `UI_LABEL_MISSING`, in this
+/// order: panes' and cards' trees (depth first), tools, handles, rail items. `None` when every
+/// control has one (or the JSON does not reach that far).
+///
+/// A registry archive is parsed by `fin-registry`'s package reader before `validate` runs, so
+/// there the same manifest is refused as a schema error; `fin-plugin validate` (run before
+/// publishing) and every other path answer with this code.
+pub(in crate::validate) fn pre_read(text: &str) -> Option<Vec<Invalid>> {
     let v: Value = serde_json::from_str(text).ok()?;
     let ui = v.pointer(UI)?;
     let mut hits = Vec::new();
@@ -55,12 +59,19 @@ pub(in crate::validate) fn pre_read(text: &str) -> Option<Invalid> {
             }
         }
     }
-    let (surface, path) = hits.into_iter().next()?;
-    Some(Invalid::new(
-        "UI_LABEL_MISSING",
-        format!("{path} has no label: every control needs a label message key (fc §5.16)"),
-        json!({ "surface": surface, "path": path }),
-    ))
+    (!hits.is_empty()).then(|| {
+        hits.into_iter()
+            .map(|(surface, path)| {
+                Invalid::new(
+                    "UI_LABEL_MISSING",
+                    format!(
+                        "{path} has no label: every control needs a label message key (fc §5.16)"
+                    ),
+                    json!({ "surface": surface, "path": path }),
+                )
+            })
+            .collect()
+    })
 }
 
 fn id_or(x: &Value, fallback: &str) -> String {

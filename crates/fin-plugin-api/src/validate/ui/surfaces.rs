@@ -13,8 +13,8 @@
 //!
 //! Surface ids are unique across the plugin's surfaces, read in this order: `statusItems`,
 //! `badges`, `toasts`, `panes`, `inspectors`, `railItems`, `handles`, `tools`, the overlays'
-//! `timeline`, `preview` and `clip` (plan 8K Task 3), `panels` and `editors` (Task 6), each list by index; a repeated id is
-//! `duplicateSurface` at its second occurrence in that order.
+//! `timeline`, `preview` and `clip` (plan 8K Task 3), `panels` and `editors` (Task 6), each
+//! list by index; a repeated id is `duplicateSurface` at its second occurrence in that order.
 
 use std::collections::BTreeMap;
 

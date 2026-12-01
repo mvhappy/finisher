@@ -88,6 +88,21 @@ fn tool_handle_rail_without_label_refused() {
     missing("/tools/0", "paint");
     missing("/handles/0", "pos");
     missing("/railItems/0", "main-rail");
+    // Every miss is reported at once.
+    let mut v = remove(manifest(ui()), &format!("{UI}/tools/0/label"));
+    v = remove(v, &format!("{UI}/railItems/0/label"));
+    let errs = run(&v, KEYS).unwrap_err();
+    let got: Vec<(&str, &str)> = errs
+        .iter()
+        .map(|e| (e.code.as_str(), e.details["surface"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("UI_LABEL_MISSING", "paint"),
+            ("UI_LABEL_MISSING", "main-rail")
+        ]
+    );
 }
 
 #[test]

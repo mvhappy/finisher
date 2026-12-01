@@ -1,4 +1,5 @@
-//! Validation of `ui.menus`, `ui.keybindings` and `ui.keymaps` (first-class spec §3.8, §5.5, §5.15; plan 8K Task 5).
+//! Validation of `ui.menus`, `ui.keybindings` and `ui.keymaps` (first-class spec §3.8, §5.5,
+//! §5.15; plan 8K Task 5).
 //!
 //! Reasons, all `PLUGIN_MANIFEST_INVALID` at the offending pointer:
 //! - `menuWhere`: `where` outside `MENU_LOCATIONS` / `toolbar:<zone>`;

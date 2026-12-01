@@ -6,8 +6,10 @@
 //!   the preview, fc §5.8), `zonesEmpty`, `duplicateZone {zone}`, `densitySize`, `sizeRange`,
 //!   `panelMethod {method}` (a `uses` entry outside the bridge's table, or listed twice),
 //!   `reserved {name}` (`clipboard.writeText`), `panelDoc {method}` (a `doc.*` method on a panel
-//!   no editor is shown in), `panelCommands` (`commands` without `command.run` in `uses`),
-//!   `panelBackend` (`backend.call` in a plugin that is not code), `commandUnknown {command}`;
+//!   no editor is shown in), `panelCommands` (`commands` without `command.run` in `uses`, or a
+//!   command listed twice),
+//!   `panelBackend` (`backend.call` in a plugin that is not code), `commandUnknown {command}`
+//!   (`commands` and a card's `for` name the plugin's own commands bare, as fc §5.8 says);
 //! - editors: `editorTarget {target}` (not `slot:`, `item:<kind>` or `artifact:<kind>`),
 //!   `reserved {name: asset}`, `slotPath`, `slotUndeclared {slot}`, `foreignSlot {slot}`,
 //!   `artifactUnknown`, `surfaceUnknown {surface}` (not one of the plugin's panes or panels),
@@ -77,9 +79,16 @@ pub(super) fn check(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invali
                 "a panel runs its commands through command.run, which `uses` must list",
             ));
         }
+        let mut named = BTreeSet::new();
         for (j, c) in p.commands.iter().enumerate() {
+            let ptr = format!("{at}/commands/{j}");
             if !m.contributes.commands.iter().any(|x| x.name == *c) {
-                out.push(unknown(&format!("{at}/commands/{j}"), c));
+                out.push(unknown(&ptr, c));
+            } else if !named.insert(c.as_str()) {
+                out.push(
+                    Invalid::manifest(&ptr, "panelCommands", format!("{c} is listed twice"))
+                        .with("command", c.as_str()),
+                );
             }
         }
     }
