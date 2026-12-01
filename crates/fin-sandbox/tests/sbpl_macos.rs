@@ -68,7 +68,6 @@ fn policies() -> Vec<(&'static str, SandboxPolicy)> {
         caches: vec![p("/u/data/fonts")],
         devices: vec![],
         // A media worker's Metal caches (owner option (b), #189).
-        gpu_caches: fin_sandbox::macos::gpu_cache::metal_caches_in(&p("/u/cache/C")),
         server_data: p("/u/data"),
         scope: WorkerScope::Cold {
             job_dir: p("/u/data/jobs/j1"),

@@ -64,8 +64,6 @@ impl Server {
             tmp: job.path("tmp"),
             caches: vec![],
             devices: vec![],
-            // As the job host's spawner gives a media worker (owner option (b), #189).
-            gpu_caches: fin_sandbox::macos::gpu_cache::metal_caches(),
             server_data: self.root.clone(),
             scope: WorkerScope::Cold {
                 job_dir: job.dir.path().to_path_buf(),
@@ -585,4 +583,146 @@ fn videotoolbox_decodes_and_encodes_under_the_worker_profile() {
     assert_eq!(confined.decoder, "videotoolbox");
     assert_eq!((confined.frames, confined.size), (open.frames, open.size));
     assert!(confined.fell_back.is_empty(), "{confined:?}");
+}
+
+/// `getconf DARWIN_USER_CACHE_DIR`'s `com.apple.metal`: the user's own Metal shader cache.
+fn users_metal_cache() -> Option<PathBuf> {
+    let out = std::process::Command::new("/usr/bin/getconf")
+        .arg("DARWIN_USER_CACHE_DIR")
+        .output()
+        .ok()?;
+    let dir = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+    std::fs::canonicalize(dir.join("com.apple.metal")).ok()
+}
+
+/// The first regular file below `dir`, depth first.
+fn a_file_in(dir: &Path) -> Option<PathBuf> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        let t = e.file_type().ok()?;
+        if t.is_file() {
+            return Some(p);
+        }
+        if t.is_dir()
+            && let Some(f) = a_file_in(&p)
+        {
+            return Some(f);
+        }
+    }
+    None
+}
+
+/// A confined two-frame look of `fx` in a new job, with `extra` in its environment and
+/// `caches` granted read-only: its wall time.
+fn confined_look(
+    server: &Server,
+    fx: &Fixture,
+    caches: Vec<PathBuf>,
+    extra: &[(&'static str, String)],
+) -> std::time::Duration {
+    let plain = fx.job(None);
+    let job = server.job();
+    for f in [
+        "in/snapshot.json",
+        "in/manifest.json",
+        fin_media::jobs::INPUTS_FILE,
+        fin_media::jobs::BINDING_FILE,
+    ] {
+        std::fs::copy(plain.path(f), job.path(f)).unwrap();
+    }
+    let sources = vec![
+        std::fs::canonicalize(&fx.av1).unwrap(),
+        std::fs::canonicalize(&fx.h264).unwrap(),
+    ];
+    let mut input = server.input(&job, sources);
+    input.caches = caches;
+    let mut env = worker_env();
+    env.extend_from_slice(extra);
+    let t0 = std::time::Instant::now();
+    let mut p = sandboxed("media", &input, &env);
+    let times = [media_support::r("0"), media_support::r("1")];
+    let start = job.start(
+        "media.look",
+        serde_json::to_value(fx.params(&times)).unwrap(),
+        &["in/snapshot.json", "in/manifest.json", "out/"],
+    );
+    p.send(&HostMsg::Start(start));
+    let run = p.drive(no_calls);
+    let took = t0.elapsed();
+    let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(res.frames.len(), 2);
+    took
+}
+
+/// 7C Task 21 (#876): Finisher's own Metal shader archive. The warm-up records it confined,
+/// into its `out/` (no input read); a confined look given it read-only builds its pipelines
+/// without compiling them (well under the same look without it, which compiles every one: the
+/// profile reaches none of the user's Metal caches); the worker cannot write it; and the user's
+/// own `com.apple.metal` cache is refused to it.
+#[test]
+fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache() {
+    let test = "a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache";
+    if !seatbelt(test) || !gpu_or_skip(test) {
+        return;
+    }
+    let server = Server::new();
+    // The warm-up, as `finisherd` runs it (confined, `FIN_METAL_ARCHIVE_OUT` in its `out/`).
+    let warm = server.job();
+    let recorded = warm.path("out/cache/metal.archive");
+    let mut p = sandboxed(
+        "media",
+        &server.input(&warm, vec![]),
+        &[
+            worker_env(),
+            vec![("FIN_METAL_ARCHIVE_OUT", recorded.display().to_string())],
+        ]
+        .concat(),
+    );
+    p.send(&HostMsg::Start(warm.start("media.shaderCache", json!({}), &["out/"])));
+    let run = p.drive(no_calls);
+    assert!(run.result()["pipelines"].as_u64() > Some(0), "{:?}", run.result());
+    // Published under `gpu-shader-cache/` as `finisherd` does, but left writable by its mode
+    // (`finisherd` makes it 0444), so a refused write below is the profile's.
+    let generation = server.root.join("gpu-shader-cache/g-test");
+    std::fs::create_dir_all(&generation).unwrap();
+    let archive = generation.join("metal.archive");
+    std::fs::copy(&recorded, &archive).unwrap();
+    let bytes = std::fs::read(&archive).unwrap();
+
+    let fx = Fixture::new();
+    let with = || {
+        confined_look(
+            &server,
+            &fx,
+            vec![archive.clone()],
+            &[("FIN_METAL_ARCHIVE", archive.display().to_string())],
+        )
+    };
+    let without = confined_look(&server, &fx, vec![], &[]);
+    let hit = [with(), with(), with()].into_iter().min().unwrap();
+    eprintln!("confined cold look: {hit:?} with the archive, {without:?} without");
+    assert!(
+        hit * 2 < without,
+        "with the archive {hit:?}, without {without:?}"
+    );
+    assert_eq!(std::fs::read(&archive).unwrap(), bytes, "never written");
+
+    // Granted read-only: a write is refused.
+    let job = server.job();
+    let mut input = server.input(&job, vec![]);
+    input.caches = vec![archive.clone()];
+    let mut p = sandboxed("test", &input, &[]);
+    let mut start: Start = job.start("test.files", json!({}), &[]);
+    start.files = vec![grant("a", &archive, FileMode::Write)];
+    p.send(&HostMsg::Start(start));
+    assert_denied(&p.drive(no_calls), "a write to the archive");
+
+    // The user's own Metal cache: refused (read only; nothing of it is written).
+    if let Some(file) = users_metal_cache().as_deref().and_then(a_file_in) {
+        let run = run_files(&server, &server.job(), vec![grant("x", &file, FileMode::Read)]);
+        assert_denied(&run, "the user's com.apple.metal");
+        let control = run_files_unsandboxed(&server.job(), vec![grant("x", &file, FileMode::Read)]);
+        assert!(control.result()["files"][0]["bytes"].is_u64(), "{file:?}");
+    }
 }

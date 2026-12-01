@@ -46,6 +46,8 @@ pub mod letterbox;
 mod luid;
 pub mod lut_cube;
 pub mod matte_track;
+#[cfg(not(target_os = "wasi"))]
+pub mod metal_archive;
 pub mod memory;
 #[cfg(not(target_os = "wasi"))]
 mod mipgen;

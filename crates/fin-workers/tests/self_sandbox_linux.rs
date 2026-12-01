@@ -70,7 +70,6 @@ impl Server {
             tmp: job.path("tmp"),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: self.root.clone(),
             scope: WorkerScope::Cold {
                 job_dir: job.dir.path().to_path_buf(),

@@ -16,7 +16,3 @@ com.apple.trustd.agent
 # profile, and an export's AAC encoder fails to open (`CODEC_UNAVAILABLE {backend:
 # audiotoolbox}`, the e2e render scenario's social template).
 com.apple.audio.AudioComponentRegistrar
-# Metal finds its shader caches through confstr's _CS_DARWIN_USER_CACHE_DIR, which dirhelper
-# answers (owner option (b), 2026-11-29, #189): without it every confined media worker compiles
-# its pipelines from scratch. The caches themselves are `WorkerInput.gpu_caches`.
-com.apple.bsd.dirhelper
