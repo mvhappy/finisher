@@ -12,10 +12,11 @@
 //! `~/.codex` among them; a CLI process's own home roots are lifted for it alone) and, for
 //! Claude Code, the project's `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
 
+use super::deny::{self, Deny, DenySource};
 use super::{component, exactly, finish, not_over, not_under, path, paths, sensitive_home};
 use crate::error::PolicyError;
 use crate::inputs::{AgentInput, FinEndpoint};
@@ -112,8 +113,8 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     )?;
     // Each deny path keeps the entry it comes from: one folder reached from two entries (`~/.codex`
     // a link to `~/.ssh`) is only as liftable as its strictest entry.
-    let denies = cli_home(i, deny_entries(os, i))?;
-    let deny = paths_of(&denies);
+    let denies = cli_home(i, deny_entries(os, i)?)?;
+    let deny = deny::paths_of(&denies);
     // Only the session's own files (and a CLI process's home) are holes in the denied paths.
     not_under("projectDir", [&i.project_dir], &deny)?;
     // A CLI installed inside its own home while that home stays denied (Codex's standalone
@@ -126,16 +127,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     let own_home: Vec<PathBuf> = if os == Os::Windows {
         vec![]
     } else {
-        let own = own_entries(i);
-        deny.iter()
-            .filter(|d| {
-                denies
-                    .iter()
-                    .filter(|(p, _)| p == *d)
-                    .all(|(_, from)| own.contains(from))
-            })
-            .cloned()
-            .collect()
+        deny::cli_home_only(&denies)
     };
     let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) =
         i.toolchains.iter().partition(|t| {
@@ -245,96 +237,42 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
 /// the sensitive home paths of `os` and, for Claude Code, the project's `CLAUDE.md`,
 /// `CLAUDE.local.md` and `.claude/`. Finisher's file-tool guard refuses exactly this list while a
 /// session is unconfined (napi `sandboxAgentDenyRead`, owner decision 2026-11-15): one source.
-pub fn agent_deny_read(os: Os, i: &AgentInput) -> Vec<PathBuf> {
-    paths_of(&deny_entries(os, i))
+pub fn agent_deny_read(os: Os, i: &AgentInput) -> Result<Vec<PathBuf>, PolicyError> {
+    Ok(deny::paths_of(&deny_entries(os, i)?))
 }
 
-/// The deny paths of [`agent_deny_read`], each with the entry it comes from (the entry itself,
-/// or the entry's resolved target).
-fn deny_entries(os: Os, i: &AgentInput) -> Vec<(PathBuf, PathBuf)> {
-    let mut deny = vec![i.server_data.clone()];
-    deny.extend(sensitive_home(os, &i.home));
+/// The deny entries of [`agent_deny_read`], each with its kind, as written and resolved: a
+/// denied path that is a link (`~/.codex` to dotfiles elsewhere) is denied as its target too
+/// (grants arrive resolved, and Landlock's enumeration and the containment checks compare paths
+/// as written), and one whose end cannot be known refuses ([`deny::resolve`]).
+fn deny_entries(os: Os, i: &AgentInput) -> Result<Vec<Deny>, PolicyError> {
+    let own: Vec<PathBuf> = cli_homes(i.harness)
+        .iter()
+        .map(|f| under(&i.home, f))
+        .collect();
+    let mut deny = vec![(i.server_data.clone(), DenySource::ServerData)];
+    deny.extend(sensitive_home(os, &i.home).into_iter().map(|p| {
+        let kind = if own.contains(&p) {
+            DenySource::CliHome
+        } else {
+            DenySource::Sensitive
+        };
+        (p, kind)
+    }));
     // The secret files the user's environment names (`SOPS_AGE_KEY_FILE`, #189).
-    deny.extend(i.secret_files.iter().cloned());
+    deny.extend(
+        i.secret_files
+            .iter()
+            .map(|p| (p.clone(), DenySource::SecretFile)),
+    );
     if i.harness == Harness::ClaudeCode {
         deny.extend(
             CLAUDE_PROJECT_FILES
                 .iter()
-                .map(|f| under(&i.project_dir, f)),
+                .map(|f| (under(&i.project_dir, f), DenySource::ClaudeProject)),
         );
     }
-    // A denied path that is a link (`~/.codex` to dotfiles elsewhere) is denied as its target
-    // too: grants arrive resolved, and Landlock's enumeration and the containment checks compare
-    // paths as written.
-    deny.iter()
-        .flat_map(|d| both_forms(d).into_iter().map(|f| (f, d.clone())))
-        .collect()
-}
-
-/// The paths of `entries`, each once, in order.
-fn paths_of(entries: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    for (p, _) in entries {
-        if !out.contains(p) {
-            out.push(p.clone());
-        }
-    }
-    out
-}
-
-/// `p` and, when it resolves to another path (a link on the way), that path too.
-fn both_forms(p: &Path) -> Vec<PathBuf> {
-    let real = resolved(p);
-    if real == p {
-        vec![real]
-    } else {
-        vec![p.to_path_buf(), real]
-    }
-}
-
-/// `p` resolved, else as it is. A dangling link (a chain whose last target does not exist yet)
-/// resolves to that target, under its existing parent resolved: denied before it exists, it
-/// cannot be created inside a grant (Landlock grants an expanded folder's entries, never the
-/// folder) and Seatbelt's `subpath` denies it once it does.
-fn resolved(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p)
-        .ok()
-        .or_else(|| dangling_target(p))
-        .unwrap_or_else(|| p.to_path_buf())
-}
-
-/// The missing path a link chain at `p` ends in (at most 40 links, as the kernel follows), with
-/// its existing ancestor resolved; `None` when there is no link or the result is not normalised.
-fn dangling_target(p: &Path) -> Option<PathBuf> {
-    let mut q = p.to_path_buf();
-    for _ in 0..40 {
-        match std::fs::read_link(&q) {
-            Ok(t) => q = q.parent()?.join(t),
-            Err(_) => break,
-        }
-    }
-    if q == p {
-        return None;
-    }
-    let mut rest = Vec::new();
-    let mut a = q.as_path();
-    let base = loop {
-        if let Ok(real) = std::fs::canonicalize(a) {
-            break real;
-        }
-        rest.push(a.file_name()?);
-        a = a.parent()?;
-    };
-    let out = rest.iter().rev().fold(base, |acc, c| acc.join(c));
-    crate::policy::is_normalised(&out).then_some(out)
-}
-
-/// The deny entries of the harness's own CLI home roots under the home (as written).
-fn own_entries(i: &AgentInput) -> Vec<PathBuf> {
-    cli_homes(i.harness)
-        .iter()
-        .map(|f| under(&i.home, f))
-        .collect()
+    deny::expand(deny)
 }
 
 /// The harness's own CLI reads (`data/<os>/toolchain-<harness>.txt`, plan 7D Task 14), as the
@@ -357,37 +295,36 @@ fn harness_reads(os: Os, h: Harness) -> Vec<PathBuf> {
 /// a library root or a denied path it does not lift, and may not be or hold the home, server
 /// data, the project folder or a denied path it keeps: `deny_read` takes out only the listed
 /// paths, so `~` or `~/.config` would hand the process everything beside them.
-fn cli_home(
-    i: &AgentInput,
-    deny: Vec<(PathBuf, PathBuf)>,
-) -> Result<Vec<(PathBuf, PathBuf)>, PolicyError> {
+fn cli_home(i: &AgentInput, deny: Vec<Deny>) -> Result<Vec<Deny>, PolicyError> {
     if i.cli_home.is_empty() {
         return Ok(deny);
     }
     // A secret file is never lifted: inside the CLI's home it stays denied, carved out of it.
     // A denied path is lifted in both forms (a linked `~/.codex` and its target) or neither, and
     // a root is compared in both forms too.
-    let roots: Vec<PathBuf> = i.cli_home.iter().flat_map(|r| both_forms(r)).collect();
-    let (lifted, kept): (Vec<_>, Vec<_>) = deny.into_iter().partition(|(d, _)| {
-        let real = resolved(d);
-        !i.secret_files.contains(d)
-            && !i.secret_files.contains(&real)
+    let mut roots: Vec<PathBuf> = i.cli_home.clone();
+    for r in &i.cli_home {
+        roots.push(deny::resolve(r).map_err(|e| PolicyError::input("cliHome", e.to_string()))?);
+    }
+    let (lifted, kept): (Vec<Deny>, Vec<Deny>) = deny.into_iter().partition(|d| {
+        d.source != DenySource::SecretFile
+            && !i.secret_files.contains(&d.path)
+            && !i.secret_files.contains(&d.real)
             && roots
                 .iter()
-                .any(|r| d.starts_with(r) || real.starts_with(r))
+                .any(|r| d.path.starts_with(r) || d.real.starts_with(r))
     });
     // Only a CLI's own home is lifted, and only as a root itself: a root above a denied path,
     // or one reaching another entry's path (`~/.ssh`, or `~/.codex` linked to it), is refused.
-    let own = own_entries(i);
-    if let Some((d, _)) = lifted.iter().find(|(d, from)| {
-        !(roots.contains(d) || roots.contains(&resolved(d))) || !own.contains(from)
+    if let Some(d) = lifted.iter().find(|d| {
+        !(roots.contains(&d.path) || roots.contains(&d.real)) || d.source != DenySource::CliHome
     }) {
         return Err(PolicyError::input(
             "cliHome",
-            format!("a root holds the denied path {}", d.display()),
+            format!("a root holds the denied path {}", d.path.display()),
         ));
     }
-    let kept_paths = paths_of(&kept);
+    let kept_paths = deny::paths_of(&kept);
     let mut inside: Vec<PathBuf> = kept_paths.clone();
     inside.push(i.project_dir.clone());
     inside.extend(i.library_roots.iter().cloned());
@@ -498,7 +435,7 @@ mod tests {
                     v.dedup();
                     v
                 };
-                let list = agent_deny_read(os, &i);
+                let list = agent_deny_read(os, &i).unwrap();
                 assert_eq!(
                     sorted(agent_on(os, &i).unwrap().deny_read),
                     sorted(list.clone()),

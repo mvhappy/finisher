@@ -232,7 +232,7 @@ fn a_codex_home_linked_to_another_denied_path_lifts_nothing_of_it() {
     std::fs::write(&bin, "").unwrap();
     for os in [Os::Macos, Os::Linux] {
         let mut i = input(&root);
-        assert!(agent_deny_read(os, &i).contains(&ssh), "{os:?}");
+        assert!(agent_deny_read(os, &i).unwrap().contains(&ssh), "{os:?}");
         // A session on that home, named either way: refused, `~/.ssh` is not the CLI's.
         for named in [ssh.clone(), home.join(".codex")] {
             i.cli_home = vec![named.clone()];
@@ -269,8 +269,64 @@ fn a_dangling_codex_home_is_denied_at_its_missing_target() {
     std::os::unix::fs::symlink("p/later/codex", root.join("hop")).unwrap();
     for os in [Os::Macos, Os::Linux] {
         let i = input(&root);
-        let deny = agent_deny_read(os, &i);
+        let deny = agent_deny_read(os, &i).unwrap();
         assert!(deny.contains(&home.join(".codex")), "{os:?}: {deny:?}");
         assert!(deny.contains(&target), "{os:?}: {deny:?}");
+    }
+}
+
+#[test]
+fn a_secret_file_naming_the_codex_home_is_never_crossed() {
+    // A deny entry of another kind (`secretFiles`) at the CLI home's own path: the path is not
+    // the harness's alone, so neither the program's hole nor the home's lift crosses it.
+    let root = PathBuf::from("/r");
+    let home = root.join("home");
+    let bin = standalone(&home);
+    for os in [Os::Macos, Os::Linux] {
+        let mut i = input(&root);
+        i.secret_files = vec![home.join(".codex")];
+        i.toolchains = vec![bin.clone()];
+        i.program = Some(bin.clone());
+        let e = refusal(agent_on(os, &i));
+        assert!(
+            e.contains("toolchains") && e.contains("is inside the denied path"),
+            "{os:?}: {e}"
+        );
+        i.toolchains = vec![];
+        i.program = None;
+        i.cli_home = vec![home.join(".codex")];
+        let e = refusal(agent_on(os, &i));
+        assert!(e.contains("cliHome"), "{os:?}: {e}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_deny_link_that_cannot_be_resolved_refuses_the_policy() {
+    // A dangling chain through a missing folder and `..`, or longer than the link limit: where
+    // it ends is not known, so the session is refused rather than denied only as written.
+    let t = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(t.path()).unwrap();
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::os::unix::fs::symlink("gone/../elsewhere", home.join(".codex")).unwrap();
+    std::fs::create_dir_all(root.join("chain")).unwrap();
+    for n in 0..=40 {
+        std::os::unix::fs::symlink(format!("l{}", n + 1), root.join(format!("chain/l{n}")))
+            .unwrap();
+    }
+    std::os::unix::fs::symlink(root.join("chain/l0"), home.join(".ssh")).unwrap();
+    for os in [Os::Macos, Os::Linux] {
+        let e = refusal(agent_on(os, &input(&root)));
+        assert!(e.contains("cannot be resolved"), "{os:?}: {e}");
+        assert!(e.contains(".codex") || e.contains(".ssh"), "{os:?}: {e}");
+    }
+    std::fs::remove_file(home.join(".codex")).unwrap();
+    for os in [Os::Macos, Os::Linux] {
+        let e = refusal(agent_on(os, &input(&root)));
+        assert!(
+            e.contains("cannot be resolved") && e.contains("links"),
+            "{os:?}: {e}"
+        );
     }
 }

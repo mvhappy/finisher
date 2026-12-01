@@ -990,8 +990,11 @@ fn codex_etc_codex_reach_per_os() {
     use fin_sandbox::Os;
     use fin_sandbox::data::toolchain_base;
     use fin_sandbox::profile::for_os;
+    // The home off any host link: on a Mac `/home` links to `/System/Volumes/Data/home`, so a
+    // deny there is denied under `/System` too, which the base toolchain grants (refused).
     let with_base = |os: Os| AgentInput {
         toolchains: toolchain_base(os).into_iter().map(PathBuf::from).collect(),
+        home: abs("Users/u"),
         ..session(Harness::Codex, AgentMode::Draft)
     };
     let linux = for_os::agent(Os::Linux, &with_base(Os::Linux)).unwrap();
