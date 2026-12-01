@@ -2,7 +2,7 @@
 // §4.6, `codex/host.ts`): detection refuses a Codex whose host is missing, not a file, beside a
 // link instead of its target, untrusted or from another release, with the repair; nothing of the
 // Codex runs then. Everything runs `fake-codex` (no real CLI, no sign-in).
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { type CodexDetectDeps, codexProviderInfo, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
 import { checkCodeModeHost, checkCodeModeHostVersion, childCodexHome, codeModeHostName, codexLaunchGuard, codexRepair, type HostFs, hostDeniedRefusal, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
 import { under } from "../src/agent/codex/host-resolve.ts";
+import { chooseCliHome } from "../src/agent/cli-home-core.ts";
 import { probeCodex } from "../src/agent/codex/probe.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { providerLine } from "../src/agent/console.ts";
@@ -371,8 +372,24 @@ describe("the host is resolved with the Codex home of the process about to start
     for (const env of [{ CODEX_HOME: "", HOME: "/h" }, { HOME: "/h" }, {}]) expect(childCodexHome(env, "linux", fs)).toMatchObject({ problem: expect.stringContaining("without CODEX_HOME") });
     expect(childCodexHome({ USERPROFILE: "C:\\U" }, "win32", fs)).toMatchObject({ problem: expect.stringContaining("without CODEX_HOME") });
     // As Codex reads one: no `~` expansion (relative), an existing folder.
-    expect(childCodexHome({ CODEX_HOME: "~/.codex" }, "linux", fs)).toMatchObject({ problem: expect.stringContaining("not an absolute path") });
-    expect(childCodexHome({ CODEX_HOME: "/missing" }, "linux", fs)).toMatchObject({ problem: expect.stringContaining("not a folder") });
+    expect(childCodexHome({ CODEX_HOME: "~/.codex" }, "linux", fs)).toMatchObject({ problem: expect.stringContaining("not a fully qualified path") });
+    // A realpath that fails is refused, never read as the raw path (Codex 0.167 errors there too).
+    expect(childCodexHome({ CODEX_HOME: "/missing" }, "linux", fs)).toMatchObject({ problem: expect.stringContaining("cannot be resolved") });
+    const unresolvable: HostFs = { ...fs, isDir: () => true, realpath: () => undefined };
+    expect(childCodexHome({ CODEX_HOME: "/c" }, "linux", unresolvable)).toMatchObject({ problem: expect.stringContaining("cannot be resolved") });
+  });
+
+  test("windows: CODEX_HOME must be fully qualified (a drive and a separator, or UNC), and resolve (#831, fourth review)", () => {
+    const fs = fakeFs({}, ["C:\\x", "\\\\srv\\share\\h", "\\codex-home", "C:codex"]);
+    expect(childCodexHome({ CODEX_HOME: "C:\\x" }, "win32", fs)).toEqual({ home: "C:\\x" });
+    expect(childCodexHome({ CODEX_HOME: "\\\\srv\\share\\h" }, "win32", fs)).toEqual({ home: "\\\\srv\\share\\h" });
+    // `\codex-home` is the current drive's root (win32.isAbsolute takes it), `C:codex` the drive's current folder.
+    for (const p of ["\\codex-home", "C:codex"]) expect(childCodexHome({ CODEX_HOME: p }, "win32", fs), p).toMatchObject({ problem: expect.stringContaining("not a fully qualified path") });
+    expect(childCodexHome({ CODEX_HOME: "C:\\x" }, "win32", { ...fs, realpath: () => undefined })).toMatchObject({ problem: expect.stringContaining("cannot be resolved") });
+    // Where Finisher chooses the home it passes: the same rule.
+    expect(() => chooseCliHome("codex", "win32", { CODEX_HOME: "\\codex-home" })).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "relativeHome" }) }));
+    expect(chooseCliHome("codex", "win32", { CODEX_HOME: "C:\\x" })).toMatchObject({ value: "C:\\x" });
+    expect(chooseCliHome("codex", "win32", { CODEX_HOME: "\\\\srv\\share\\h" })).toMatchObject({ value: "\\\\srv\\share\\h" });
   });
 
   test("windows: USERPROFILE does not decide (Codex reads the Profile known folder; Finisher sets CODEX_HOME)", () => {
@@ -523,7 +540,7 @@ describe("every Codex process Finisher starts carries CODEX_HOME (#831, third re
     try {
       const deps: SessionSandboxDeps = { ...sandboxDeps(), serverData: data, projectDirOf: () => project, parent: { PATH: "/usr/bin:/bin", HOME: home, LANG: "C.UTF-8" } };
       const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(session, "codex", deps)));
-      const run = async (o: { cliHome?: true }) => {
+      const run = async (o: { cliHome?: true; codexHome?: "chosen" }) => {
         const c = await Effect.runPromise(box.spawn(["/bin/sh", "-c", 'printf %s "${CODEX_HOME-unset}"'], { cwd: box.workspace, stdio: "pipe", ...o }));
         c.stdin.end();
         let text = "";
@@ -531,14 +548,41 @@ describe("every Codex process Finisher starts carries CODEX_HOME (#831, third re
         await c.exited;
         return text;
       };
-      expect(await run({ cliHome: true })).toBe(join(home, ".codex"));
+      // Detection's CLI process (the account read: no turn) keeps Codex's own resolution.
+      expect(await run({ cliHome: true })).toBe("unset");
+      expect(await run({ cliHome: true, codexHome: "chosen" })).toBe(join(home, ".codex"));
       // The session's own processes (the agent's commands) never get it.
       expect(await run({})).toBe("unset");
       // A session's spawn asking for a host sandbox's own Codex home is refused.
-      const bad = await Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", ownCodexHome: true }));
-      expect(JSON.stringify(bad)).toContain("ownCodexHome");
+      const bad = await Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", codexHome: "throwaway" }));
+      expect(JSON.stringify(bad)).toContain('"reason":"codexHome"');
+      // The chosen home only for the CLI process.
+      const notCli = await Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", codexHome: "chosen" }));
+      expect(JSON.stringify(notCli)).toContain('"reason":"codexHome"');
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
+  });
+});
+
+describe("detection's Codex processes start no turn, so no host (#831, fourth review)", () => {
+  test.skipIf(NO_FAKE)("--version, the schema and the account read: no thread or turn, the code-mode host disabled", async () => {
+    const fake = installFake("detect-turnless");
+    await Effect.runPromise(detectCodex(deps(fake.bin)));
+    const runs = JSON.parse(readFileSync(fake.observed, "utf8")) as { argv: string[]; flags?: { disable?: string[] }; received?: { method: string }[] }[];
+    const servers = runs.filter((r) => r.argv.includes("app-server") && !r.argv.includes("generate-json-schema"));
+    expect(servers.length).toBeGreaterThan(0);
+    for (const r of runs) for (const m of r.received ?? []) expect(["initialize", "initialized", "account/read"], m.method).toContain(m.method);
+    for (const r of servers) expect(r.flags?.disable ?? []).toContain("code_mode_host");
+  });
+
+  test("detection never takes the turn-capable spawn: no launch guard, no explicit Codex home", () => {
+    // The guarded spawn (`codexLaunchGuard`, `codexHome`) is the probe's and the session's alone.
+    for (const f of ["detect.ts", "drift.ts"]) {
+      const src = readFileSync(join(import.meta.dirname, "../src/agent/codex", f), "utf8");
+      expect(src, f).not.toMatch(/codexLaunchGuard|codexHome:\s*"/);
+      expect(src, f).not.toMatch(/"thread\/start"|"turn\/start"/);
+    }
+    for (const f of ["probe.ts", "adapter.ts"]) expect(readFileSync(join(import.meta.dirname, "../src/agent/codex", f), "utf8"), f).toMatch(/codexHome: "(throwaway|chosen)"/);
   });
 });

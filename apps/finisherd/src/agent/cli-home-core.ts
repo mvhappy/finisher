@@ -3,7 +3,7 @@
 // modules and tests load without fin-node.
 import { realpath as fsRealpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { pathForPlatform as pathOf } from "./platform-path.ts";
+import { fullyQualified, pathForPlatform as pathOf } from "./platform-path.ts";
 import type { Harness } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import { anthropicGrantDirs, type CliHome, credentialScanDirs, knownHomes, ownSecrets, protectedFiles, STORE_VARS, type Unconfinable } from "./cli-home-rule.ts";
@@ -95,7 +95,8 @@ export function chooseCliHome(
   if (/[\r\n]/.test(value)) {
     throw finError("PROVIDER_UNAVAILABLE", `${label} has a line break in it, which no home folder's path has`, { harness, reason: "homeHasNewline", name: label }, SOURCE_FIX[source](name, `agents.${harness}.home`));
   }
-  if (!pathOf(platform).isAbsolute(value)) {
+  // Fully qualified (#831): a Windows `\x` is the current drive's, not one home.
+  if (!fullyQualified(value, platform)) {
     const key = `agents.${harness}.home`;
     throw finError(
       "PROVIDER_UNAVAILABLE",
@@ -153,7 +154,7 @@ export async function resolveCliHome(
   const name = CLI_HOME_ENV[harness]!;
   const set = parent[name] !== undefined && parent[name] !== "" ? parent[name] : undefined;
   // A relative home would be the CLI's own cwd's, the workspace the agent writes (review 7D-4).
-  if (set !== undefined && !pathOf(platform).isAbsolute(set)) {
+  if (set !== undefined && !fullyQualified(set, platform)) {
     throw finError("PROVIDER_UNAVAILABLE", `${name} is a relative path, which the CLI would take inside the session's workspace`, { harness, reason: "relativeHome", name }, `Set ${name} to an absolute path in finisherd's environment, then restart finisherd.`);
   }
   const dir = set ?? join(home, harness === "codex" ? ".codex" : harness === "claudeCode" ? ".claude" : ".fake");

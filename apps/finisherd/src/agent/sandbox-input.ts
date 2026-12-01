@@ -53,10 +53,13 @@ export interface SpawnOptions {
    */
   readonly beforeExec?: (env: Readonly<Record<string, string | undefined>>) => void;
   /**
-   * A Codex process of a host sandbox (the probe, #831): `CODEX_HOME` is the throwaway home's
-   * `.codex`, made, so Codex never falls back to a home of its own choosing.
+   * A Codex process that can run a model turn, and so start the code-mode host (#831): its
+   * `CODEX_HOME` is set explicitly, never left to Codex's own resolution. `throwaway`: a host
+   * sandbox's (the probe's) throwaway home's `.codex`, made. `chosen`: the session's CLI process,
+   * the chosen home (the default `~/.codex` included) when it is a fully qualified existing folder.
+   * Detection's processes (`--version`, the schema, the account read) start no turn and set none.
    */
-  readonly ownCodexHome?: true;
+  readonly codexHome?: "throwaway" | "chosen";
 }
 
 export interface SessionSandbox {

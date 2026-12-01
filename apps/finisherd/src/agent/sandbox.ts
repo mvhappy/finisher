@@ -71,7 +71,7 @@
 // project, no credential; the CLI's home for detection only (its spawn is the CLI's), never for
 // the probe. Non-spawning parts live in `sandbox-input.ts`.
 import { randomBytes } from "node:crypto";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
@@ -88,6 +88,7 @@ import { forgetMarker, MAX_MARKERS, recordMarker, sweepDone } from "./scope-mark
 import { currentSandboxStatus, profileWarning, type SandboxWarning } from "../sandbox/status.ts";
 import { type CliHome, cliEnv, cliHomeRule, ownHome, resolveCliHome, type Unconfinable } from "./cli-home.ts";
 import { cliHomeParent } from "./cli-home-choice.ts";
+import { fullyQualified } from "./platform-path.ts";
 import { denyRootsOf, unconfinedGuard } from "./cli-unconfined.ts";
 import { acquireCliTmp, removeCliTmp } from "./cli-tmp.ts";
 import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.ts";
@@ -450,16 +451,18 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform);
               // The CLI process: `finisherd`'s own home names over the session's (`cliEnv`).
               const cliOwn = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
-              // #831: a Codex process always gets its `CODEX_HOME` from Finisher, never Codex's own
-              // fallback (the account database, Windows' Profile folder): the CLI process the chosen
-              // home, the default one included, once it is a folder (Codex refuses a missing one).
-              const chosen = cliOwn !== undefined && b.harness === "codex" && cliOwn.CODEX_HOME === undefined && home !== undefined ? home.dir : undefined;
-              const isFolder = chosen !== undefined && (await stat(chosen).then((st) => st.isDirectory(), () => false));
-              const cli = cliOwn === undefined || !isFolder ? cliOwn : { ...cliOwn, CODEX_HOME: chosen! };
+              // #831: a Codex process that can run a turn gets its `CODEX_HOME` from Finisher, never
+              // Codex's own fallback (the account database, Windows' Profile folder): the session's
+              // CLI process the chosen home, the default one included, once it is a fully qualified
+              // folder that resolves (Codex refuses a missing one; the guard refuses it unset).
+              if (opts.codexHome === "chosen" && (b.harness !== "codex" || cliOwn === undefined)) throw finError("USAGE", "only a Codex CLI process runs on its chosen Codex home", { sessionId: b.id, reason: "codexHome" });
+              const chosen = opts.codexHome === "chosen" && cliOwn !== undefined && cliOwn.CODEX_HOME === undefined && home !== undefined ? home.dir : undefined;
+              const usable = chosen !== undefined && fullyQualified(chosen, platform) && (await realpath(chosen).then((r) => stat(r)).then((st) => st.isDirectory(), () => false));
+              const cli = cliOwn === undefined || !usable ? cliOwn : { ...cliOwn, CODEX_HOME: chosen! };
               // A host sandbox's Codex (the probe): its throwaway home's `.codex`.
               let codexHome: string | undefined;
-              if (opts.ownCodexHome === true) {
-                if (b.host !== true || b.harness !== "codex" || cli !== undefined) throw finError("USAGE", "only a Codex process of a host sandbox runs on its own Codex home", { sessionId: b.id, reason: "ownCodexHome" });
+              if (opts.codexHome === "throwaway") {
+                if (b.host !== true || b.harness !== "codex" || cli !== undefined) throw finError("USAGE", "only a Codex process of a host sandbox runs on its own Codex home", { sessionId: b.id, reason: "codexHome" });
                 codexHome = (platform === "win32" ? win32 : posix).join((env as Readonly<Record<string, string | undefined>>).HOME ?? "", ".codex");
                 await mkdir(codexHome, { recursive: true, mode: 0o700 });
               }

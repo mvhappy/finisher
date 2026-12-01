@@ -35,6 +35,7 @@
 import { posix, win32 } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
+import { fullyQualified } from "../platform-path.ts";
 import { checkProbed, type CliIdentity, cliIdentity, defaultCheck, defaultIsFile, sameIdentity } from "../cli/locate.ts";
 import { type HostFs, NODE_HOST_FS, resolveCodeModeHost } from "./host-resolve.ts";
 import { CODEX_SPEC } from "./locate.ts";
@@ -151,17 +152,21 @@ export const codeModeHostRefusal = (e: FinError): boolean => e.code === "PROVIDE
 /**
  * The `CODEX_HOME` of a Codex process with environment `env`, as Codex reads it when set
  * (`find_codex_home`: not empty, an existing folder, canonicalized; no `~` expansion). Finisher
- * sets it on every Codex process it starts (the sandbox: the session's chosen home, the probe's
+ * sets it on every Codex process it starts that can run a turn (the sandbox: the session's chosen home, the probe's
  * throwaway `.codex`), so Codex's own fallbacks (the account database, Windows' Profile known
  * folder) are never used and never guessed here: unset, empty, relative or not a folder is
  * `{problem}`.
  */
 export function childCodexHome(env: Readonly<Record<string, string | undefined>>, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): { readonly home: string } | { readonly problem: string } {
   const set = env.CODEX_HOME;
-  if (set === undefined || set === "") return { problem: "Finisher started it without CODEX_HOME (a Finisher bug: it sets one on every Codex process)" };
-  if (!(platform === "win32" ? win32 : posix).isAbsolute(set)) return { problem: `its CODEX_HOME ${set} is not an absolute path (a Finisher bug)` };
-  if (!fs.isDir(set)) return { problem: `its CODEX_HOME ${set} is not a folder (sign Codex in on it first, or set agents.codex.home to one)` };
-  return { home: fs.realpath(set) ?? set };
+  if (set === undefined || set === "") return { problem: "Finisher started it without CODEX_HOME (a Finisher bug: it sets one on every Codex process that can run a turn)" };
+  // Fully qualified: a Windows `\\x` is the current drive's, which the child may not share.
+  if (!fullyQualified(set, platform)) return { problem: `its CODEX_HOME ${set} is not a fully qualified path (a Finisher bug)` };
+  // Codex canonicalizes it and fails when that fails: so does the guard, never the raw path.
+  const real = fs.realpath(set);
+  if (real === undefined) return { problem: `its CODEX_HOME ${set} cannot be resolved (sign Codex in on it first, or set agents.codex.home to an existing folder)` };
+  if (!fs.isDir(real)) return { problem: `its CODEX_HOME ${set} is not a folder` };
+  return { home: real };
 }
 
 /**
@@ -182,7 +187,7 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
   if (child !== undefined) {
     const own = childCodexHome(child, platform, fs);
     if ("problem" in own) {
-      throw finError("PROVIDER_UNAVAILABLE", `Finisher does not start this Codex process: ${own.problem}, so which code-mode host it starts is not known`, { harness: HARNESS, reason: "codeModeHostHome" }, "try again; if it persists, report it: Finisher sets CODEX_HOME on every Codex process");
+      throw finError("PROVIDER_UNAVAILABLE", `Finisher does not start this Codex process: ${own.problem}, so which code-mode host it starts is not known`, { harness: HARNESS, reason: "codeModeHostHome" }, "try again; if it persists, report it: Finisher sets CODEX_HOME on every Codex process that can run a turn");
     }
     const home = own.home;
     const there = resolveCodeModeHost(host.codex, platform, home, fs).path;

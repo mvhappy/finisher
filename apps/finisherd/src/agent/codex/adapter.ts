@@ -275,7 +275,7 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
       // The session's host is granted (Codex starts it from inside); one its profile denies is refused as such (#831).
       const guard = codexLaunchGuard(d, os, { starts: true });
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(e, d.host)));
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, codexHome: "chosen", beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(e, d.host)));
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [
