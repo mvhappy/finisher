@@ -140,11 +140,13 @@ export async function run() {
   };
 
   try {
-    // Tasks: the checkout's five, each brief marked; a second copy whose BROKEN oracle misses its last line.
+    // Tasks: the checkout's five structure tasks, each brief marked; a second copy whose BROKEN
+    // oracle misses its last line. Only those five: the speech and caption tasks need fixtures and
+    // analyzers this scenario does not set up.
     const root = makeRoot(tmp, "r");
     const tasksA = join(tmp, "tasks-ok");
     const tasksB = join(tmp, "tasks-broken");
-    for (const dir of [tasksA, tasksB]) cpSync(join(root, "evals", "tasks"), dir, { recursive: true });
+    for (const dir of [tasksA, tasksB]) for (const id of TASKS) cpSync(join(root, "evals", "tasks", id), join(dir, id), { recursive: true });
     for (const dir of [tasksA, tasksB]) {
       for (const id of readdirSync(dir)) {
         const file = join(dir, id, "task.json");

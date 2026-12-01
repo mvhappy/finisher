@@ -13,6 +13,8 @@ import { resolveCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeVerdict, cliResolve } from "../src/agent/cli-paths.ts";
 
 let root: string, home: string, ws: string, cred: string, rule: CliHomeRule;
+/** rg on PATH: its own confirmation steps run only then (the GitHub runners have none, #228). */
+const RG = spawnSync("rg", ["--version"], { encoding: "utf8" }).status === 0;
 const dummy = '{"accessToken":"DUMMY-REVIEW-TOKEN"}';
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "fin-7d-codexo-")));
@@ -37,8 +39,11 @@ describe.runIf(process.platform === "linux")("independent fake-home probes", () 
     // A search of a folder holding the alias, too.
     expect(verdict("Grep", { path: ".", pattern: "accessToken", output_mode: "content" })).not.toBe(false);
     expect(verdict("Grep", { pattern: "accessToken" })).not.toBe(false);
-    const grep = spawnSync("rg", ["--hidden", "--json", "accessToken", alias], { encoding: "utf8" });
-    expect(grep.status).toBe(0); expect(grep.stdout).toContain("DUMMY-REVIEW-TOKEN");
+    // rg's own confirmation, where rg is installed (the guard assertions above run either way).
+    if (RG) {
+      const grep = spawnSync("rg", ["--hidden", "--json", "accessToken", alias], { encoding: "utf8" });
+      expect(grep.status).toBe(0); expect(grep.stdout).toContain("DUMMY-REVIEW-TOKEN");
+    }
   });
   test("guard boundary only: swap a directory after approval, before a plain open", () => {
     const safe = join(ws, "documents"); mkdirSync(safe);
@@ -83,7 +88,7 @@ describe.runIf(process.platform === "linux")("independent fake-home probes", () 
     }
     for (const url of [`file://${cred}`, `file://localhost${cred}`, `FILE://${cred}`]) expect(verdict("WebFetch", { url })).not.toBe(false);
   });
-  test("extglob syntax is literal to ripgrep, not a shell expansion", () => {
+  test.skipIf(!RG)("extglob syntax is literal to ripgrep, not a shell expansion", () => {
     const pattern = "@(.claude|.codex)/*";
     const r = spawnSync("rg", ["--files", "--hidden", "--glob", pattern, home], { encoding: "utf8" });
     expect(r.status).toBe(1); expect(r.stdout).toBe("");
