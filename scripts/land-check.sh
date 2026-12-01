@@ -45,9 +45,17 @@
 # As CI: CI=true; on the gates step alone, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message,
 # error-ledger, registry and SDK-surface gates) and FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
 # merged commit is the integration branch's next head).
+# Client gates (when the plan has the "client gates" step: scripts/land-client-gates.mjs): the
+# client-path and skew specs in all three shells, then check-client-gates.mjs --report, as
+# preview.yml's client-gates job. Their tools (Playwright's headless shell, Electron, the open-codecs
+# ffmpeg) are fetched by the setup step "client-gates tools" into LAND_CACHE_DIR and checked; a
+# machine without lavapipe or a library the shells load fails there at once, exit 2. The step runs
+# in the tests group, its cargo work in <target>/client-gates with LAND_CLIENT_GATES_JOBS (default
+# 4) jobs; its skew builds are kept in LAND_CACHE_DIR/skew, keyed by the pins (land-skew-cache.mjs).
 # Needs Node and pnpm, the Rust toolchain, cmake and nasm, cargo-deny and, for the GPU tests,
-# lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job). Network on a first run: the
-# submodules, the npm packages, the fonts, the wasm-bindgen CLI, the pinned Codex.
+# lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job), and for the client gates the
+# shells' system libraries (preview.yml's apt line). Network on a first run: the submodules, the npm
+# packages, the fonts, the wasm-bindgen CLI, the pinned Codex, the client gates' tools.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -320,6 +328,9 @@ if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   # Each submodule at its pin with a clean tree, repaired where it is not (scripts/land-submodules.sh).
   step "submodules" "bash scripts/land-submodules.sh$submodule_repair"
   step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
+  # Before any step, as the tools above: a machine that lacks one fails here (exit 2), not mid-run.
+  # shellcheck disable=SC2016 # $cache expands in the step's eval
+  if grep -q $'^client gates\t' <<< "$plan"; then step "client-gates tools" 'node scripts/land-client-gates.mjs tools --cache "$cache"'; fi
 fi
 # A list of failed binaries an earlier landing left (or a `run` that died before writing its own)
 # is never rerun.
