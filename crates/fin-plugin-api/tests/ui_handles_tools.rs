@@ -683,3 +683,89 @@ fn review_round_one_rules() {
         Some(format!("{UI}/handles/3/binds/x").as_str())
     );
 }
+
+#[test]
+fn tool_keybinding_chords_validated() {
+    // Valid free chords (single key and modified) are accepted.
+    for valid in ["c", "mod+shift+k", "shift+alt+t"] {
+        run(&with("/tools/0/keybinding", json!(valid)), KEYS)
+            .unwrap_or_else(|e| panic!("expected {valid:?} to validate: {e:#?}"));
+    }
+
+    // Invalid chords are refused with reason `chord` at `/contributes/ui/tools/0/keybinding`.
+    for bad in ["Not A Chord!!", "", "ctrl+c", "mod+esc", "mod+foo", "a+b"] {
+        let e = refused(
+            &with("/tools/0/keybinding", json!(bad)),
+            KEYS,
+            &format!("{UI}/tools/0/keybinding"),
+            "chord",
+        );
+        assert_eq!(e.details["chord"], json!(bad), "{e:?}");
+    }
+
+    // Reserved chords (including `escape`, `mod+q`, and non-canonical modifier spellings) are refused.
+    for (raw, canon) in [
+        ("escape", "escape"),
+        ("mod+q", "mod+q"),
+        ("shift+mod+p", "mod+shift+p"),
+        ("mod+escape", "mod+escape"),
+    ] {
+        let e = refused(
+            &with("/tools/0/keybinding", json!(raw)),
+            KEYS,
+            &format!("{UI}/tools/0/keybinding"),
+            "reservedChord",
+        );
+        assert_eq!(e.details["chord"], json!(canon), "{e:?}");
+    }
+
+    // A tool chord equal to a `ui.keybindings` chord (same canonical chord, no `when` on tools) is refused.
+    let mut ui_with_kb = ui();
+    ui_with_kb["keybindings"] = json!([
+        { "chord": "shift+mod+k", "command": "crop" }
+    ]);
+    let v = set(
+        pack(commands(), ui_with_kb),
+        "/contributes/ui/tools/0/keybinding",
+        json!("mod+shift+k"),
+    );
+    let e = refused(
+        &v,
+        KEYS,
+        &format!("{UI}/tools/0/keybinding"),
+        "duplicateKeybinding",
+    );
+    assert_eq!(e.details["chord"], json!("mod+shift+k"), "{e:?}");
+
+    // Same chord across a tool (even one with its own `when`) and an unconditioned `ui.keybindings` entry is refused.
+    let mut ui_with_kb2 = ui();
+    ui_with_kb2["keybindings"] = json!([
+        { "chord": "v", "command": "spot" }
+    ]);
+    let v = set(
+        pack(commands(), ui_with_kb2),
+        "/contributes/ui/tools/4/keybinding",
+        json!("v"),
+    );
+    let e = refused(
+        &v,
+        KEYS,
+        &format!("{UI}/tools/4/keybinding"),
+        "duplicateKeybinding",
+    );
+    assert_eq!(e.details["chord"], json!("v"), "{e:?}");
+
+    // Two tools sharing the same canonical chord are also refused.
+    let v = set(
+        with("/tools/0/keybinding", json!("shift+mod+k")),
+        "/contributes/ui/tools/1/keybinding",
+        json!("mod+shift+k"),
+    );
+    let e = refused(
+        &v,
+        KEYS,
+        &format!("{UI}/tools/1/keybinding"),
+        "duplicateKeybinding",
+    );
+    assert_eq!(e.details["chord"], json!("mod+shift+k"), "{e:?}");
+}

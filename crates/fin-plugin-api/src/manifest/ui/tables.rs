@@ -19,8 +19,8 @@ use super::vocab::{ELEMENTS, FIELD_KINDS, LIVE_ELEMENTS, RESERVED_ELEMENTS};
 use crate::icons::HOST_ICONS;
 use crate::manifest::COMMAND_CATEGORIES;
 
-/// The export's major version: bumped only on breaking shape changes (additive fields keep the
-/// same version); a mirror expecting another version fails to generate.
+/// The export's version: bumped from 1 to 2 for the additive 8K Task 3 + Task 5 fields; a mirror
+/// expecting another version fails to generate.
 pub const UI_TABLES_VERSION: u32 = 2;
 
 /// The expression form's table.

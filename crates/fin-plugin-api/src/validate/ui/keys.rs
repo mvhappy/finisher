@@ -18,8 +18,8 @@
 //! - `bindingTarget`: keybinding does not name exactly one of `command` and `action`;
 //! - `chord`: chord fails platform-neutral grammar or names a key outside `CHORD_KEYS`;
 //! - `reservedChord`: chord (canonicalised) is in `RESERVED_CHORDS`;
-//! - `duplicateKeybinding`: same canonical chord and `when` bound twice in `ui.keybindings` or in
-//!   one keymap;
+//! - `duplicateKeybinding`: same canonical chord and `when` bound twice across `ui.keybindings`
+//!   and `ui.tools[].keybinding` (no `when` on tools), or within one keymap;
 //! - `keymapName`, `duplicateKeymap`, `keymapExtends`, `keymapExtendsCycle`;
 //! - `schema`: non-boolean `revealable` on an untyped `ui.panels[]` entry.
 
@@ -33,18 +33,21 @@ use crate::content_ref::{ContentRef, is_content_name};
 use crate::customise::names::{AliasKind, check_ref};
 use crate::manifest::ui::chords::{Chord, is_reserved, is_trust_action};
 use crate::manifest::ui::context::{PathClass, classify, dotted, is_context_id_path};
+use crate::manifest::ui::expr::Expr;
 use crate::manifest::ui::keys::{Keybinding, Keymap, MenuEntry, is_menu_where};
 use crate::manifest::ui::vocab::Bind;
 use crate::manifest::{CommandContribution, Manifest, PluginId};
 
 const UI: &str = "/contributes/ui";
 
-pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
-    let Some(ui) = &m.contributes.ui else { return };
+pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) -> BTreeSet<(String, Option<String>)> {
+    let mut seen_chords = BTreeSet::new();
+    let Some(ui) = &m.contributes.ui else {
+        return seen_chords;
+    };
     for (i, entry) in ui.menus.iter().flatten().enumerate() {
         menu(m, entry, &format!("{UI}/menus/{i}"), out);
     }
-    let mut seen_chords = BTreeSet::new();
     for (i, kb) in ui.keybindings.iter().flatten().enumerate() {
         binding(
             m,
@@ -74,6 +77,7 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
             ));
         }
     }
+    seen_chords
 }
 
 fn own_command<'a>(m: &'a Manifest, name: &str) -> Option<&'a CommandContribution> {
@@ -337,39 +341,36 @@ fn menu_arg_bind(b: &Bind, arg_schema: &Value, cmd_name: &str, at: &str, out: &m
     }
 }
 
-fn binding(
-    m: &Manifest,
-    kb: &Keybinding,
+/// Validates a chord string for grammar (`chord`), reserved chords (`reservedChord`), and
+/// within-scope duplicate canonical chords (`duplicateKeybinding`).
+pub(super) fn check_chord(
+    raw: &str,
     at: &str,
-    allow_foreign: bool,
+    when: Option<&Expr>,
     seen_chords: &mut BTreeSet<(String, Option<String>)>,
     out: &mut Vec<Invalid>,
 ) {
-    match Chord::parse(&kb.chord) {
-        Err(e) => out.push(
-            Invalid::manifest(&format!("{at}/chord"), "chord", e.to_string())
-                .with("chord", kb.chord.as_str()),
-        ),
+    match Chord::parse(raw) {
+        Err(e) => {
+            out.push(Invalid::manifest(at, "chord", e.to_string()).with("chord", raw));
+        }
         Ok(parsed) => {
             let canon = parsed.canonical();
             if is_reserved(&parsed) {
                 out.push(
                     Invalid::manifest(
-                        &format!("{at}/chord"),
+                        at,
                         "reservedChord",
                         format!("{canon} is a reserved chord; plugins and keymaps cannot bind it"),
                     )
                     .with("chord", canon.as_str()),
                 );
             }
-            let when_key = kb
-                .when
-                .as_ref()
-                .map(|w| serde_json::to_string(w).expect("expr serialises"));
+            let when_key = when.map(|w| serde_json::to_string(w).expect("expr serialises"));
             if !seen_chords.insert((canon.clone(), when_key)) {
                 out.push(
                     Invalid::manifest(
-                        &format!("{at}/chord"),
+                        at,
                         "duplicateKeybinding",
                         format!("chord {canon} is bound twice with the same condition"),
                     )
@@ -378,6 +379,23 @@ fn binding(
             }
         }
     }
+}
+
+fn binding(
+    m: &Manifest,
+    kb: &Keybinding,
+    at: &str,
+    allow_foreign: bool,
+    seen_chords: &mut BTreeSet<(String, Option<String>)>,
+    out: &mut Vec<Invalid>,
+) {
+    check_chord(
+        &kb.chord,
+        &format!("{at}/chord"),
+        kb.when.as_ref(),
+        seen_chords,
+        out,
+    );
     match (&kb.command, &kb.action) {
         (Some(cmd), None) => {
             check_command(m, cmd, &format!("{at}/command"), allow_foreign, out);
