@@ -12,8 +12,10 @@
 //! [`expr`]; plan 8K Task 2); the other entries are untyped JSON until the 8K task that defines
 //! each surface's shape replaces them with its type.
 
+pub mod chords;
 pub mod context;
 pub mod expr;
+pub mod keys;
 pub mod state;
 pub mod surfaces;
 pub mod tables;
@@ -26,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
+pub use keys::{Keybinding, Keymap, MenuEntry};
 pub use surfaces::{
     Badge, BadgeTarget, Inspector, InspectorEntry, Pane, RailBrowser, RailItem, RailTarget,
     StatusItem, Toast, ToastLevel,
@@ -59,7 +62,7 @@ pub const UI_OVERLAY_KEYS: &[&str] = &["timeline", "preview", "clip"];
 pub const NULL_MEMBER: &str = "null is not a UI contribution (leave the key out)";
 
 /// A member that, when present, is a value: `Some` of it; `null` is [`NULL_MEMBER`].
-fn not_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn not_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     Option::<T>::deserialize(d)?
@@ -111,24 +114,24 @@ pub struct UiContributions {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub menus: Option<Vec<Value>>,
+    #[schemars(with = "Vec<MenuEntry>")]
+    pub menus: Option<Vec<MenuEntry>>,
     /// Kind `ui.keybindings`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub keybindings: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Keybinding>")]
+    pub keybindings: Option<Vec<Keybinding>>,
     /// Kind `ui.keymaps`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub keymaps: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Keymap>")]
+    pub keymaps: Option<Vec<Keymap>>,
     /// Kind `ui.themes`.
     #[serde(
         default,

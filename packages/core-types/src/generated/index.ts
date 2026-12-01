@@ -1813,6 +1813,20 @@ export type Transfer = ("srgb" | "linear" | "unknown") | "bt709" | "pq" | "hlg";
  */
 export type CommandAliasState = "live" | "retired";
 /**
+ * Where a command is listed (fc §5.15): listing only, never authority.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAudience".
+ */
+export type CommandAudience = "agent" | "ui";
+/**
+ * What selection context a client may bind into a command's arguments by name (fc §3.8).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandInput".
+ */
+export type CommandInput = "none" | "selection";
+/**
  * What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host
  * under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
  * fin-core decides (spec §2.5).
@@ -8316,6 +8330,25 @@ export interface CommandContribution {
   aliases?: CommandAlias[];
   args: SchemaSubset;
   /**
+   * Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never
+   * authority. Host feature `field:commands[].audience`.
+   */
+  audience?: CommandAudience[];
+  /**
+   * Palette and menu category from [`COMMAND_CATEGORIES`] (fc §3.8). Host feature
+   * `field:commands[].category`.
+   */
+  category?: string;
+  /**
+   * Icon name from [`crate::icons::HOST_ICONS`] (fc §3.8). Host feature `field:commands[].icon`.
+   */
+  icon?: string;
+  /**
+   * Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8).
+   * Defaults to `none`. Host feature `field:commands[].input`.
+   */
+  input?: CommandInput;
+  /**
    * `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
    */
   name: string;
@@ -11934,6 +11967,53 @@ export interface KeyInput {
   renderVersion: number;
 }
 /**
+ * One keybinding in `contributes.ui.keybindings` or inside a [`Keymap`] (fc §5.5): carries no
+ * label, title, or icon (`deny_unknown_fields`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Keybinding".
+ */
+export interface Keybinding {
+  /**
+   * Shell action id (never a trust action).
+   */
+  action?: string;
+  /**
+   * Platform-neutral chord (`mod+shift+k`, `space`).
+   */
+  chord: string;
+  /**
+   * Target command (bare own command or `plugin:<id>/<name>`). Exactly one of `command` and
+   * `action`.
+   */
+  command?: string;
+  when?: UiExpr;
+}
+/**
+ * A named, complete or partial keymap selectable through `ui.keymap` (fc §5.5).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Keymap".
+ */
+export interface Keymap {
+  /**
+   * The keymap's bindings (may rebind taken chords, never reserved ones).
+   */
+  bindings: Keybinding[];
+  /**
+   * Optional base keymap reference (`default` or `@publisher/pack:name`) for partial keymaps.
+   */
+  extends?: string;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique among the pack's keymaps.
+   */
+  name: string;
+  /**
+   * A message key in the `en` catalogue for the keymap's display name.
+   */
+  title: string;
+}
+/**
  * One directory the catalog knows (Decision 27) as the walker holds it. A line of a scan
  * job's `in/dirs.ndjson` is `{dir, mtimeNs, listed}` (written by the indexer; `listed`
  * becomes `listed_gen` of the scan's generation) with these fields optional
@@ -13138,6 +13218,43 @@ export interface ProxyLibraryFile {
   root?: string;
 }
 /**
+ * One entry in `contributes.ui.menus` (fc §5.5): places one of the pack's own commands or a
+ * shell action, with no label, title, or icon override.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MenuEntry".
+ */
+export interface MenuEntry {
+  /**
+   * A shell action id (`timeline.clip.split`, `transport.play`), never a trust action.
+   */
+  action?: string;
+  /**
+   * Host-context bindings for command arguments, ids only (valid only with `command`).
+   */
+  args?: {
+    [k: string]: Bind;
+  };
+  /**
+   * One of the plugin's own commands (bare name or `plugin:<own-id>/<name>`). Exactly one of
+   * `command` and `action`.
+   */
+  command?: string;
+  /**
+   * Optional visual group name (`[a-z0-9][a-z0-9-]{0,63}`).
+   */
+  group?: string;
+  /**
+   * Optional sort order within the group.
+   */
+  order?: number;
+  when?: UiExpr;
+  /**
+   * Where the entry appears: `palette`, `context:<target>`, or `toolbar:<zone>`.
+   */
+  where: string;
+}
+/**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
  * the target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds
  * they copy; `skipped`: the candidates that conflict and were left on the source (with
@@ -13363,6 +13480,11 @@ export interface Pane {
   dependsOn?: string[];
   icon?: string;
   id: string;
+  /**
+   * Whether an agent or command may ask clients to show this pane via `ui.reveal` (fc §5.15).
+   * Absent defaults to `false`. Host feature `field:ui.surfaces[].revealable`.
+   */
+  revealable?: boolean;
   state?: SchemaSubset;
   title: string;
   tree: Element[];
@@ -16624,11 +16746,11 @@ export interface UiContributions {
   /**
    * Kind `ui.keybindings`.
    */
-  keybindings?: unknown[];
+  keybindings?: Keybinding[];
   /**
    * Kind `ui.keymaps`.
    */
-  keymaps?: unknown[];
+  keymaps?: Keymap[];
   /**
    * Kind `ui.layouts`.
    */
@@ -16636,7 +16758,7 @@ export interface UiContributions {
   /**
    * Kind `ui.menus`.
    */
-  menus?: unknown[];
+  menus?: MenuEntry[];
   /**
    * Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind
    * `ui.overlays.clip`).
@@ -16706,19 +16828,29 @@ export interface UiExprTable {
   ops: ExprOp[];
 }
 /**
- * The closed tables of declarative surfaces.
+ * The closed tables of declarative surfaces, menus, chords, and icons.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "UiTables".
  */
 export interface UiTables {
+  chordKeys: string[];
+  chordModifiers: string[];
+  commandCategories: string[];
+  contextIdPaths: string[];
   contextPaths: string[];
   elements: string[];
   expr: UiExprTable;
   fieldKinds: string[];
+  icons: string[];
   liveElements: string[];
   liveSources: string[];
+  menuLocations: string[];
+  panelEscapeChord: string;
+  reservedChords: string[];
   reservedElements: string[];
+  toolbarZones: string[];
+  trustActions: string[];
   version: number;
 }
 /**

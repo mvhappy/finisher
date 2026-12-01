@@ -14,11 +14,21 @@ const TABLE = {
   version: 1,
   expr: { ops: ["path", "eq", "not"], maxNodes: 32, maxDepth: 8 },
   contextPaths: ["playhead"],
+  contextIdPaths: ["selection.ids"],
   liveSources: ["transport.time"],
   elements: ["text", "meter"],
   reservedElements: ["view"],
   liveElements: ["text", "meter"],
   fieldKinds: ["bool"],
+  commandCategories: ["edit"],
+  icons: ["sparkles"],
+  menuLocations: ["palette"],
+  toolbarZones: ["main"],
+  chordModifiers: ["mod", "shift", "alt"],
+  chordKeys: ["k", "escape"],
+  reservedChords: ["mod+escape"],
+  panelEscapeChord: "mod+escape",
+  trustActions: ["trust.approve"],
 };
 
 const root = (schema) =>

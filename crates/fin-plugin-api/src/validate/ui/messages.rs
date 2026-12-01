@@ -120,5 +120,8 @@ pub(in crate::validate) fn keys(m: &Manifest) -> Keys {
     for (i, x) in ui.rail_items.iter().flatten().enumerate() {
         key(&mut out, format!("{UI}/railItems/{i}/label"), &x.label);
     }
+    for (i, x) in ui.keymaps.iter().flatten().enumerate() {
+        key(&mut out, format!("{UI}/keymaps/{i}/title"), &x.title);
+    }
     out
 }

@@ -19,9 +19,10 @@ use semver::{Version, VersionReq};
 use super::{Invalid, PackageFiles};
 use crate::contribution::ContributionKind;
 use crate::features::{
-    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, DERIVED_FIELDS, Feature,
-    FeatureId, HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
-    host_features,
+    ANALYZER_ARTIFACT_SCHEMA, ANALYZER_QUALIFIED_KIND, COMMAND_ALIASES, COMMAND_AUDIENCE,
+    COMMAND_CATEGORY, COMMAND_ICON, COMMAND_INPUT, DERIVED_FIELDS, Feature, FeatureId,
+    HOOK_ON_TIMEOUT, LEGACY_MINORS, MODEL_LANGUAGES, PREVIEW, TEMPLATE_ENCODER,
+    UI_SURFACE_REVEALABLE, host_features,
 };
 use crate::manifest::{AnalyzerInputs, Manifest};
 
@@ -66,6 +67,25 @@ fn uses_field(m: &Manifest, files: &dyn PackageFiles, f: Feature) -> bool {
         m.models.iter().any(|x| x.languages.is_some())
     } else if f == PREVIEW {
         m.preview.is_some()
+    } else if f == COMMAND_AUDIENCE {
+        m.contributes.commands.iter().any(|c| c.audience.is_some())
+    } else if f == COMMAND_CATEGORY {
+        m.contributes.commands.iter().any(|c| c.category.is_some())
+    } else if f == COMMAND_ICON {
+        m.contributes.commands.iter().any(|c| c.icon.is_some())
+    } else if f == COMMAND_INPUT {
+        m.contributes.commands.iter().any(|c| c.input.is_some())
+    } else if f == UI_SURFACE_REVEALABLE {
+        m.contributes.ui.as_ref().is_some_and(|ui| {
+            ui.surfaces
+                .as_ref()
+                .and_then(|s| s.panes.as_ref())
+                .is_some_and(|panes| panes.iter().any(|p| p.revealable.is_some()))
+                || ui
+                    .panels
+                    .as_ref()
+                    .is_some_and(|panels| panels.iter().any(|p| p.get("revealable").is_some()))
+        })
     } else {
         unreachable!("no use test for feature {f:?}")
     }

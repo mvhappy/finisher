@@ -49,6 +49,7 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use content::{UiOnlySoleWarning, ui_only_sole_warnings};
 pub use files::is_package_path;
 
 /// The largest manifest accepted (8A Decision 1).

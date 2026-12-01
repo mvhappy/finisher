@@ -64,6 +64,57 @@ pub struct CommandAlias {
     pub state: CommandAliasState,
 }
 
+/// The host's closed command categories (fc §3.8; seeded, preview): palettes and menus group
+/// commands by these names.
+pub const COMMAND_CATEGORIES: &[&str] = &[
+    "analysis",
+    "audio",
+    "captions",
+    "color",
+    "edit",
+    "effects",
+    "export",
+    "import",
+    "media",
+    "navigation",
+    "project",
+    "text",
+    "timeline",
+    "view",
+    "workspace",
+];
+
+/// Whether `category` is in [`COMMAND_CATEGORIES`].
+pub fn is_command_category(category: &str) -> bool {
+    COMMAND_CATEGORIES.contains(&category)
+}
+
+/// Where a command is listed (fc §5.15): listing only, never authority.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandAudience {
+    Agent,
+    Ui,
+}
+
+/// What selection context a client may bind into a command's arguments by name (fc §3.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandInput {
+    None,
+    Selection,
+}
+
+fn not_null_field<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(d)?
+        .map(Some)
+        .ok_or_else(|| D::Error::custom("null is not allowed here (leave the field out)"))
+}
+
 /// A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
 /// arguments checked against its `args` schema, and may return a transaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -85,6 +136,64 @@ pub struct CommandContribution {
     /// Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<CommandAlias>,
+    /// Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never
+    /// authority. Host feature `field:commands[].audience`.
+    #[serde(
+        default,
+        deserialize_with = "not_null_field",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<CommandAudience>")]
+    pub audience: Option<Vec<CommandAudience>>,
+    /// Palette and menu category from [`COMMAND_CATEGORIES`] (fc §3.8). Host feature
+    /// `field:commands[].category`.
+    #[serde(
+        default,
+        deserialize_with = "not_null_field",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String")]
+    pub category: Option<String>,
+    /// Icon name from [`crate::icons::HOST_ICONS`] (fc §3.8). Host feature `field:commands[].icon`.
+    #[serde(
+        default,
+        deserialize_with = "not_null_field",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String")]
+    pub icon: Option<String>,
+    /// Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8).
+    /// Defaults to `none`. Host feature `field:commands[].input`.
+    #[serde(
+        default,
+        deserialize_with = "not_null_field",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "CommandInput")]
+    pub input: Option<CommandInput>,
+}
+
+impl CommandContribution {
+    /// The effective audience: `[Agent, Ui]` when `audience` is absent.
+    pub fn effective_audience(&self) -> &[CommandAudience] {
+        const BOTH: &[CommandAudience] = &[CommandAudience::Agent, CommandAudience::Ui];
+        self.audience.as_deref().unwrap_or(BOTH)
+    }
+
+    /// Whether `self` is listed for `audience`.
+    pub fn has_audience(&self, audience: CommandAudience) -> bool {
+        self.effective_audience().contains(&audience)
+    }
+
+    /// Whether `self` is listed for `ui` only (not `agent`).
+    pub fn is_ui_only(&self) -> bool {
+        self.has_audience(CommandAudience::Ui) && !self.has_audience(CommandAudience::Agent)
+    }
+
+    /// The effective selection input mode (`None` when `input` is absent).
+    pub fn effective_input(&self) -> CommandInput {
+        self.input.unwrap_or(CommandInput::None)
+    }
 }
 
 /// A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its

@@ -11,6 +11,7 @@
 //! rail items) are checked in `surfaces` and `tree`, wherever listed; their message keys are
 //! `messages::keys`, which `validate::messages` checks against the `en` catalogue.
 
+mod keys;
 pub(super) mod messages;
 mod surfaces;
 mod tree;
@@ -23,6 +24,7 @@ use crate::manifest::{Manifest, ui};
 
 pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     surfaces::check(m, out);
+    keys::check(m, out);
     preview(m, ctx, out);
 }
 

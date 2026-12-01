@@ -261,7 +261,7 @@ fn the_gate_catches_an_unlisted_field_or_value_and_accepts_one_with_an_id() {
     let mut entries = manifest_entries();
     // A new field of a first-release kind, a new top-level field, and a new runtime type.
     for e in [
-        "contributes.commands[].icon",
+        "contributes.commands[].badge",
         "screenshots",
         "screenshots[].file",
         "runtime.type=python",
@@ -273,7 +273,7 @@ fn the_gate_catches_an_unlisted_field_or_value_and_accepts_one_with_an_id() {
     assert_eq!(
         unlisted(&entries, &frozen, &roots),
         [
-            "contributes.commands[].icon",
+            "contributes.commands[].badge",
             "runtime.type=python",
             "screenshots",
             "screenshots[].file"
@@ -282,7 +282,7 @@ fn the_gate_catches_an_unlisted_field_or_value_and_accepts_one_with_an_id() {
     // Each with its derived `field:` id, it passes.
     let mut fields = DERIVED_FIELDS.to_vec();
     fields.extend([
-        Feature::Field("commands[].icon"),
+        Feature::Field("commands[].badge"),
         Feature::Field("screenshots"),
         Feature::Field("runtime.type.python"),
     ]);

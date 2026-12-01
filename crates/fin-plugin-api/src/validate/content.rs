@@ -7,11 +7,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{ContentChecks, Invalid, MAX_FORMAT_TEMPLATE_BYTES, PackageFiles, ValidateCtx};
 use crate::contribution::{ContributionKind, consumable};
-use crate::manifest::{CommandAliasState, MAX_COMMAND_ALIASES, Manifest};
+use crate::icons::is_host_icon;
+use crate::manifest::{CommandAliasState, MAX_COMMAND_ALIASES, Manifest, is_command_category};
 use crate::permission::Permission;
 use crate::protocol::{MAX_COMMAND_TIMEOUT_S, MAX_HOOK_TIMEOUT_S};
 
@@ -199,10 +200,47 @@ fn hooks(m: &Manifest, out: &mut Vec<Invalid>) {
     }
 }
 
-/// Each command: a name, a timeout of 1 to 60 s, an argument schema in the subset, and its
-/// aliases (#550, [`aliases`]).
+/// A plan/validation warning for a `ui`-only command when no analyzer or slot exposes its data
+/// to agents (fc §5.15, plan 8K Decision 5).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiOnlySoleWarning {
+    /// `uiOnlySole`.
+    pub code: &'static str,
+    /// `{command}`.
+    pub details: Value,
+}
+
+/// One `uiOnlySole {command}` warning per `ui`-only command when the manifest declares neither
+/// analyzers (artifacts) nor slots (fc §5.15, plan 8K Decision 5).
+pub fn ui_only_sole_warnings(m: &Manifest) -> Vec<UiOnlySoleWarning> {
+    let exposes_data = !m.contributes.analyzers.is_empty()
+        || m.contributes.kinds().contains(&ContributionKind::Slots)
+        || m.contributes
+            .unsupported()
+            .iter()
+            .any(|k| k == ContributionKind::Slots.key());
+    if exposes_data {
+        return Vec::new();
+    }
+    m.contributes
+        .commands
+        .iter()
+        .filter(|c| c.is_ui_only())
+        .map(|c| UiOnlySoleWarning {
+            code: "uiOnlySole",
+            details: json!({ "command": c.name }),
+        })
+        .collect()
+}
+
+/// Each command: a name, a timeout of 1 to 60 s, an argument schema in the subset, placement/audience
+/// fields (fc §3.8, §5.15; plan 8K Task 5), and its aliases (#550, [`aliases`]).
 fn commands(m: &Manifest, out: &mut Vec<Invalid>) {
     let mut names = BTreeSet::new();
+    let has_net = m
+        .permissions
+        .iter()
+        .any(|p| matches!(p, Permission::Net { .. }));
     aliases(m, out);
     for (i, c) in m.contributes.commands.iter().enumerate() {
         let base = format!("/contributes/commands/{i}");
@@ -244,6 +282,52 @@ fn commands(m: &Manifest, out: &mut Vec<Invalid>) {
                 )
                 .with("at", e.at)
                 .with("problem", e.problem),
+            );
+        }
+        if let Some(aud) = &c.audience {
+            let unique = aud.iter().collect::<BTreeSet<_>>().len() == aud.len();
+            if aud.is_empty() || !unique {
+                out.push(Invalid::manifest(
+                    &format!("{base}/audience"),
+                    "commandAudience",
+                    "audience lists one or both of agent and ui, each at most once",
+                ));
+            } else if c.is_ui_only() && (c.writes || has_net) {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{base}/audience"),
+                        "uiOnlyCommand",
+                        format!(
+                            "command {} cannot be ui-only: requires writes: false and no net permission",
+                            c.name
+                        ),
+                    )
+                    .with("command", c.name.as_str()),
+                );
+            }
+        }
+        if let Some(cat) = &c.category
+            && !is_command_category(cat)
+        {
+            out.push(
+                Invalid::manifest(
+                    &format!("{base}/category"),
+                    "commandCategory",
+                    format!("{cat:?} is not a command category in the host's table"),
+                )
+                .with("category", cat.as_str()),
+            );
+        }
+        if let Some(icon) = &c.icon
+            && !is_host_icon(icon)
+        {
+            out.push(
+                Invalid::manifest(
+                    &format!("{base}/icon"),
+                    "iconUnknown",
+                    format!("{icon:?} is not an icon in the host's icon table"),
+                )
+                .with("icon", icon.as_str()),
             );
         }
     }
