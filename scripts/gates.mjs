@@ -21,6 +21,8 @@ export const steps = [
   ["node", ["scripts/check-ci-tests.mjs"]],
   // Every fuzz target has its nightly step, lockfile fetch and crash printout (6B-2 Task 8).
   ro("scripts/check-fuzz-targets.mjs"),
+  // A crate with one shared test binary (autotests = false) leaves no tests/*.rs out of it (#1047).
+  ro("scripts/check-test-binaries.mjs"),
   ro("scripts/check-js-licenses.mjs"),
   ro("scripts/check-font-catalog.mjs"),
   ro("scripts/check-eval-floats.mjs"),
