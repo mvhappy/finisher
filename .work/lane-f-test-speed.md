@@ -10,7 +10,7 @@ Status:
 - Done: #858 measurement script (Claude + Codex), #853 gates parallel (lane b), #854 (landed).
 
 Next step:
-- Queued: f-987-crash-loop (bf6790ac0, pos 3; #987 stays open), f-harness-waits (5c1e23173, pos 6). After landing: wt-done both.
+- Queued: f-harness-waits (5c1e23173, pos 6). After landing: wt-done both.
 - Option A on every machine (dotfiles e70680a); orch to have each machine run chezmoi update.
 - #857 real-work before/after: pc-worker data too thin after 28 Nov (offline); Haiku children run
   measure --split 2026-11-28T11:52:23Z on worker1/worker2/t3code; asked b for its rerun too.
