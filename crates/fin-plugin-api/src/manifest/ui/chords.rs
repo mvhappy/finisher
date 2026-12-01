@@ -7,9 +7,16 @@
 //! modifier order is [`CHORD_MODIFIERS`]'s order so non-canonical spellings (`shift+mod+p`) cannot
 //! bypass [`RESERVED_CHORDS`].
 //!
-//! [`RESERVED_CHORDS`] (panel focus escape, OS chords, security-relevant shell chords) cannot be
-//! bound by plugins or keymaps — only `user` and `local` layers may rebind them. [`TRUST_ACTIONS`]
-//! (actions of trust dialogs) are bindable by no layer at all. Both tables are seeded and `preview`
+//! [`RESERVED_CHORDS`] is one flat union list of canonical chords with no per-OS entries (a
+//! manifest must validate identically on every machine; a chord taken by the shell or an OS on
+//! any supported platform is reserved on all of them). It holds [`PANEL_ESCAPE_CHORD`] (plain
+//! `escape`, returning focus from a panel and returning a tool to the selection tool; a panel
+//! never receives Escape), the shell's controls, and OS chords (`mod+escape` stays reserved as
+//! the Windows Start menu). App-menu conventions (`mod+h`, `mod+m`, `mod+r`, `f12`) are not
+//! reserved so selected keymaps can rebind them. No plugin binding or keymap — bundled ones
+//! included — may bind a reserved chord (the shell binds them in its own key table); only `user`
+//! and `local` layers may rebind them. The `trust` namespace ([`is_trust_action`], seeded in
+//! [`TRUST_ACTIONS`]) is bindable by no layer at all. Both tables are seeded and `preview`
 //! (fc §3.14, owner Q6).
 
 use std::fmt;
@@ -100,30 +107,40 @@ pub const CHORD_KEYS: &[&str] = &[
     "slash",
 ];
 
-/// The shell's escape chord that returns focus from a focused panel to the host (fc §5.16).
-pub const PANEL_ESCAPE_CHORD: &str = "mod+escape";
+/// The shell's escape chord: plain `escape`, which returns focus from a focused panel to the host
+/// and returns a tool to the selection tool (fc §5.5, §5.16). A panel never receives Escape.
+pub const PANEL_ESCAPE_CHORD: &str = "escape";
 
-/// Chords reserved by the host, OS, or security-relevant shell controls (fc §5.5, §5.16; seeded,
-/// preview). Plugins and keymaps cannot bind these; only the `user` and `local` layers may.
-/// Every entry is in canonical form.
+/// Chords reserved by the host shell or any supported OS (fc §5.5, §5.16; seeded, preview): one
+/// flat platform-neutral union table with no per-OS entries so manifests validate identically
+/// everywhere. No plugin binding or keymap (bundled ones included) may bind these; only `user`
+/// and `local` layers may. Every entry is in canonical modifier order (`mod`, `shift`, `alt`).
 pub const RESERVED_CHORDS: &[&str] = &[
-    // Panel focus escape (fc §5.16).
+    // Panel focus / tool escape (fc §5.5, §5.16).
     PANEL_ESCAPE_CHORD,
-    // OS / window / app chords.
+    // Shell controls (palette, settings, quit, close window, devtools).
+    "mod+shift+p",
+    "mod+comma",
     "mod+q",
     "mod+w",
-    "mod+h",
-    "mod+m",
-    "mod+comma",
-    "mod+tab",
-    "alt+f4",
-    // Security-relevant shell controls (palette, reload, devtools).
-    "mod+shift+p",
     "mod+shift+i",
     "mod+alt+i",
-    "mod+r",
-    "mod+shift+r",
-    "f12",
+    // OS chords across supported platforms (window/app switching, system menus, screenshots).
+    "mod+tab",
+    "mod+shift+tab",
+    "alt+tab",
+    "shift+alt+tab",
+    "alt+f4",
+    "alt+space",
+    "mod+space",
+    "mod+escape",
+    "mod+shift+escape",
+    "alt+escape",
+    "mod+alt+escape",
+    "mod+alt+delete",
+    "mod+shift+3",
+    "mod+shift+4",
+    "mod+shift+5",
 ];
 
 /// Seeded shell actions of trust dialogs (fc §5.5, §5.1 U5; seeded, preview): bindable by no

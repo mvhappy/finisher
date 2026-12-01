@@ -383,6 +383,38 @@ fn chord_grammar_rejects_key_names_outside_table() {
 
 #[test]
 fn keybinding_on_reserved_chord_refused_for_plugins() {
+    assert_eq!(PANEL_ESCAPE_CHORD, "escape");
+    assert_eq!(RESERVED_CHORDS.len(), 22);
+    for expected in [
+        "escape",
+        "mod+shift+p",
+        "mod+comma",
+        "mod+q",
+        "mod+w",
+        "mod+shift+i",
+        "mod+alt+i",
+        "mod+tab",
+        "mod+shift+tab",
+        "alt+tab",
+        "shift+alt+tab",
+        "alt+f4",
+        "alt+space",
+        "mod+space",
+        "mod+escape",
+        "mod+shift+escape",
+        "alt+escape",
+        "mod+alt+escape",
+        "mod+alt+delete",
+        "mod+shift+3",
+        "mod+shift+4",
+        "mod+shift+5",
+    ] {
+        assert!(
+            RESERVED_CHORDS.contains(&expected),
+            "missing reserved chord {expected}"
+        );
+    }
+
     for reserved in RESERVED_CHORDS {
         let c = Chord::parse(reserved).unwrap();
         assert!(is_reserved(&c), "{reserved}");
@@ -399,18 +431,49 @@ fn keybinding_on_reserved_chord_refused_for_plugins() {
         assert_eq!(errs[0].path(), Some("/contributes/ui/keybindings/0/chord"));
     }
 
+    // Reserved chords stay refused for bundled plugins too (the shell binds them in its own key table).
+    let mut bundled_ctx = ctx(SourceClass::Bundled);
+    bundled_ctx.features.insert(Feature::Kind(ContributionKind::UiKeybindings).id());
+    for reserved in ["escape", "mod+escape"] {
+        let v = code_with_ui(
+            json!({ "keybindings": [{ "chord": reserved, "command": "tidy" }] }),
+            &["ui.keybindings"],
+            &[],
+        );
+        assert_eq!(
+            reasons(check_with(&v, &files(), &bundled_ctx)),
+            ["reservedChord"],
+            "bundled {reserved}"
+        );
+    }
+
+    // App-menu conventions removed from the reserved table validate in a keybinding.
+    for freed in ["mod+h", "mod+m", "mod+r", "mod+shift+r", "f12"] {
+        let c = Chord::parse(freed).unwrap();
+        assert!(!is_reserved(&c), "{freed} should not be reserved");
+        let v = code_with_ui(
+            json!({ "keybindings": [{ "chord": freed, "command": "tidy" }] }),
+            &["ui.keybindings"],
+            &[],
+        );
+        assert!(check_with(&v, &files(), &ui_ctx()).is_ok(), "{freed}");
+    }
+
     // Non-canonical modifier order cannot bypass the reserved table.
-    let v = code_with_ui(
-        json!({
-            "keybindings": [{ "chord": "shift+mod+p", "command": "tidy" }]
-        }),
-        &["ui.keybindings"],
-        &[],
-    );
-    assert_eq!(
-        reasons(check_with(&v, &files(), &ui_ctx())),
-        ["reservedChord"]
-    );
+    for non_canon in ["shift+mod+p", "alt+shift+tab", "alt+mod+delete"] {
+        let v = code_with_ui(
+            json!({
+                "keybindings": [{ "chord": non_canon, "command": "tidy" }]
+            }),
+            &["ui.keybindings"],
+            &[],
+        );
+        assert_eq!(
+            reasons(check_with(&v, &files(), &ui_ctx())),
+            ["reservedChord"],
+            "{non_canon}"
+        );
+    }
 
     // A free/non-reserved chord passes.
     let v = code_with_ui(
@@ -421,6 +484,19 @@ fn keybinding_on_reserved_chord_refused_for_plugins() {
         &[],
     );
     assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
+
+    // Foreign `plugin:` command is refused in `ui.keybindings` (keymap-only, fc §5.5).
+    let v = code_with_ui(
+        json!({
+            "keybindings": [{ "chord": "mod+shift+k", "command": "plugin:@other/pack/tidy" }]
+        }),
+        &["ui.keybindings"],
+        &[],
+    );
+    let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("foreignCommand"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/keybindings/0/command"));
 }
 
 #[test]
@@ -499,7 +575,7 @@ fn keymap_may_rebind_taken_not_reserved() {
     assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
 
     // Reserved chords are still refused inside a keymap.
-    for reserved in [PANEL_ESCAPE_CHORD, "mod+q", "mod+shift+p", "f12"] {
+    for reserved in [PANEL_ESCAPE_CHORD, "mod+escape", "mod+q", "mod+shift+p", "alt+f4"] {
         let v = content_with_ui(
             json!({
                 "keymaps": [{
