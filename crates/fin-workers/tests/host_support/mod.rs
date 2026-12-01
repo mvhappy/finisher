@@ -51,10 +51,11 @@ impl TestClock {
     }
 
     pub fn now(&self) -> Instant {
-        self.origin + self.elapsed()
+        self.origin + self.offset()
     }
 
-    pub fn elapsed(&self) -> Duration {
+    /// The time the test has moved the clock by.
+    pub fn offset(&self) -> Duration {
         Duration::from_nanos(self.nanos.load(std::sync::atomic::Ordering::SeqCst))
     }
 

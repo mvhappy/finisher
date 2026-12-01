@@ -348,7 +348,7 @@ fn progress_keeps_a_job_from_stalling() {
     h.host.watch(p, Some(w));
     h.result(p);
     assert_eq!(h.exit(p).reason, ExitReason::Exited);
-    assert_eq!(clock.elapsed(), step * 20, "every progress moved the clock");
+    assert_eq!(clock.offset(), step * 20, "every progress moved the clock");
 }
 
 #[test]
