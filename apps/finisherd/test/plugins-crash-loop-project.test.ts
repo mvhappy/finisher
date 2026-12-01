@@ -21,6 +21,7 @@ import { CrashLoops } from "../src/plugins/crash-loops.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import { type HookAt, hookBlockedError } from "../src/hooks/engine.ts";
 import type { JobEngine } from "../src/jobs/engine.ts";
+import { RETIRE_GRACE_MS } from "../src/jobs/warm-worker.ts";
 import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import { scopesOfJob } from "../src/jobs/job-scope.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
@@ -120,7 +121,7 @@ async function rig(): Promise<Rig> {
     },
     async loop(o, done) {
       for (let i = 0; i < 3; i++) expect((await r.submit({ op: "crash" }, { priority: "normal", ...o })).error?.code).toBe("PLUGIN_CRASHED");
-      await until(done);
+      await until(done, 2_000);
     },
   };
   return r;
@@ -132,8 +133,13 @@ const pidOf = async (r: Rig, o: RunOpts): Promise<number> => {
   expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
   return (v.result as { pid: number }).pid;
 };
-/** Waits until `pid` is gone: no such process, or one killed and not yet reaped (`processGone`). */
-const gone = (pid: number): Promise<true> => until(() => processGone(pid) || undefined).then(() => true as const);
+/**
+ * Waits until `pid` is gone: no such process, or one killed and not yet reaped (`processGone`). The
+ * stop gives a warm process `RETIRE_GRACE_MS` to exit and then kills it, and the probe lives until
+ * that kill (measured: gone 2.0 s after the loop's mark on a quiet host), so the strict bound is the
+ * grace plus 2 s, never the grace alone.
+ */
+const gone = (pid: number): Promise<true> => until(() => processGone(pid) || undefined, RETIRE_GRACE_MS + 2_000).then(() => true as const);
 
 describe("the key", () => {
   const crashed = (o: Partial<JobView>): JobView => ({ id: "j", family: "plugin", via: { plugin: `${ID}@1.0.0` }, error: { code: "PLUGIN_CRASHED", message: "m", details: {} }, ...o }) as unknown as JobView;
@@ -321,7 +327,7 @@ describe("runtime", () => {
     await pidOf(r, { library: L1 });
     expect(r.host.scopedKeys().length).toBeGreaterThan(0);
     await run(r.s.h["plugin.disable"]({ id: ID }, as(CONSOLE)));
-    await until(() => r.host.scopedKeys().length === 0);
+    await until(() => r.host.scopedKeys().length === 0, 2_000);
     expect(r.host.scopedKeys()).toEqual([]);
   });
 
