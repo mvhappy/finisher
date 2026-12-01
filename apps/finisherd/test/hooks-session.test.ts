@@ -302,6 +302,7 @@ describe("command order and live slots (Task 6 review)", () => {
     await until(() => store.nodes(b.id).some((n) => n.kind === "userMessage" && payload(n).trigger === "hook"), "the hook steer recorded with b's queued run");
     await run(h.runtime.interrupt(a.id, PEOPLE));
     await until(() => h.adapter.log.turns.length === 2 && status(b.id) === "idle", "b's run ends");
+    // wall-clock: a negative check; a late join into a person's steer would land in this window.
     await new Promise((r) => setTimeout(r, 100));
     const personSteers = store.nodes(b.id).filter((n) => n.kind === "userMessage" && payload(n).trigger === "steer");
     expect(personSteers).toEqual([]);
