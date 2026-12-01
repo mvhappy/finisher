@@ -441,8 +441,7 @@ pub fn av1_clip_crf(
         purpose: EncodePurpose::TestFixture,
         ..fixture_config(&spec, VideoCodec::Av1)
     };
-    // A software-only fixture has no `ENCODER_HUNG` clock (#1016): a low CRF on heavy content
-    // may take SVT-AV1 long per call.
+    // A fixture's encoder waits as long as a call takes (`FIXTURE_HANG_DEADLINE`, #982).
     let mut enc =
         fin_codecs::open_encoder(&cfg, &fin_codecs::ProbeResult::software_only()).unwrap();
     let packets = encode_all(&mut enc, frames, |i| {
