@@ -46,6 +46,11 @@ export default defineConfig({
       // Test servers find no CLI of the machine's (#874, `apps/finisherd/src/agent/cli/hermetic.ts`):
       // only `agents.<cli>.path` (a test's fake), never a real `claude` or `codex` on its PATH.
       FIN_TEST_HERMETIC_CLIS: "1",
+      // The media workers a test starts multiply their encoder and decoder hang deadlines
+      // (`ENCODER_HUNG`, `DECODER_HUNG`) by this, as the Rust media tests' do (#982, its
+      // `TEST_HANG_SCALE`): a proxy's 4 s per encoder call is missed on a loaded host (#1033). Only
+      // test-hooks builds pass it on (`apps/finisherd/src/jobs/test-hang-scale.ts`) or read it.
+      FIN_TEST_HANG_SCALE: "150",
     },
   },
 });
