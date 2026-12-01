@@ -29066,9 +29066,15 @@
     },
     "TestCheckpointParams": {
       "additionalProperties": false,
-      "description": "`test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at\n`crashAt`.",
+      "description": "`test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at\n`crashAt`; holds at `holdAt`.",
       "properties": {
         "crashAt": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holdAt": {
+          "description": "A run that resumes no checkpoint holds before this step until it is cancelled or\npaused (a pause that always finds the job running, however slow the machine).",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

@@ -30,7 +30,10 @@ pub(crate) fn avoid_of(job: &StartJob) -> Result<BackendAvoid, JobError> {
 /// not decode, on any machine. `<backend>:<codec>:failOpen` makes one whose `open` fails
 /// instead, so the next candidate decodes (6E Task 16 review: the job reports that one);
 /// `<backend>:<codec>:hang` one whose `send` never returns (6B-2 Decision 9: as `d3d11va`, a
-/// session's hang, its fallback and the worker's retirement).
+/// session's hang, its fallback and the worker's retirement), `:hangOnce` one whose first
+/// session hangs and whose later opens fail. A hanging `send` writes
+/// `fin_codecs::testing::fake::HANG_NOTICE` to stderr, the test's signal that the decode is
+/// reached.
 pub(crate) fn machine() -> ProbeResult {
     machine_on(None)
 }
@@ -49,10 +52,11 @@ fn with_fake(p: ProbeResult) -> ProbeResult {
     };
     let (name, rest) = spec
         .split_once(':')
-        .expect("FIN_TEST_FAKE_DECODER=<backend>:<codec>[:failOpen|:hang]");
+        .expect("FIN_TEST_FAKE_DECODER=<backend>:<codec>[:failOpen|:hang|:hangOnce]");
     let (codec, behaviour) = match rest.split_once(':') {
         Some((codec, "failOpen")) => (codec, DecodeBehaviour::FailOpen),
         Some((codec, "hang")) => (codec, DecodeBehaviour::Hang),
+        Some((codec, "hangOnce")) => (codec, DecodeBehaviour::HangOnce),
         Some((_, other)) => panic!("FIN_TEST_FAKE_DECODER: {other} is no behaviour"),
         None => (rest, DecodeBehaviour::Corrupt),
     };
@@ -61,7 +65,9 @@ fn with_fake(p: ProbeResult) -> ProbeResult {
         .name;
     let codec: fin_media::VideoCodec = serde_json::from_value(codec.into())
         .unwrap_or_else(|e| panic!("FIN_TEST_FAKE_DECODER: {codec}: {e}"));
-    let fake = FakeDecoderBackend::new(name, true, &[codec]).behaving(behaviour);
+    let fake = FakeDecoderBackend::new(name, true, &[codec])
+        .behaving(behaviour)
+        .announcing_hangs();
     let mut decoders: Vec<std::sync::Arc<dyn fin_codecs::DecoderBackend>> = vec![fake.arc()];
     decoders.extend(p.decoders().iter().cloned());
     ProbeResult::new(decoders, p.encoders().to_vec())

@@ -15981,13 +15981,18 @@ export interface TestCallParams {
 }
 /**
  * `test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at
- * `crashAt`.
+ * `crashAt`; holds at `holdAt`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestCheckpointParams".
  */
 export interface TestCheckpointParams {
   crashAt?: number;
+  /**
+   * A run that resumes no checkpoint holds before this step until it is cancelled or
+   * paused (a pause that always finds the job running, however slow the machine).
+   */
+  holdAt?: number;
   stepMs?: number;
   steps: number;
 }
