@@ -121,3 +121,13 @@ test("a_multi_file_test_no_binary_compiles_fails", () => {
   const ok = fixtureRoot({ ...files, "crates/x/Cargo.toml": toml("all") + '\n[[test]]\nname = "multi"\npath = "tests/multi/main.rs"\n' });
   assert.equal(gate(ok).code, 0, gate(ok).out);
 });
+
+test("a_file_that_runs_its_own_binary_stays_out_of_the_shared_one", () => {
+  const child = 'fn t() { std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "t"]); }\n';
+  const shared = fixtureRoot({ "crates/x/Cargo.toml": toml("all"), "crates/x/tests/all.rs": all("a"), "crates/x/tests/a.rs": child });
+  const r = gate(shared);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /tests\/a\.rs runs its own binary again \(current_exe\)/);
+  const alone = fixtureRoot({ "crates/x/Cargo.toml": toml("all", "a"), "crates/x/tests/all.rs": all(), "crates/x/tests/a.rs": child });
+  assert.equal(gate(alone).code, 0, gate(alone).out);
+});

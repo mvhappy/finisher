@@ -3,9 +3,10 @@
 // `#[path = "<file>.rs"] mod <name>;` line per test file, so cargo compiles the shared code once
 // instead of once per binary. Without autodiscovery, a `tests/*.rs` that no target names would
 // never compile and its tests would never run, unseen. For each such crate:
-// - every `tests/*.rs` and `tests/<dir>/main.rs` is a `[[test]]` path or the file of a `#[path]` mod line of one, and not
-//   both (it would run twice);
-// - every `#[path]` mod line names a file that exists, at most once;
+// - every `tests/*.rs` and `tests/<dir>/main.rs` is a `[[test]]` path or the file of a `#[path]`
+//   mod line of one, and not both (it would run twice);
+// - every `#[path]` mod line names a file that exists, at most once, that does not run its own
+//   binary again (`current_exe`: its test filters would name tests without their module prefix);
 // - a binary that holds `#[path]` mod lines holds only those, plain `mod <name>;` lines (a support
 //   module the files reach as `crate::<name>`), attributes, comments and blank lines.
 // Findings: `TEST_BINARIES crates/<name>: ...`.
@@ -98,6 +99,8 @@ export function findings(root) {
         const rel = `tests/${f}`;
         if (f.includes("/") || !f.endsWith(".rs")) at(`${path}: #[path = "${f}"] must name a .rs file beside it`);
         else if (!existsSync(join(dir, f))) at(`${path}: #[path = "${f}"] names no file`);
+        else if (/\bcurrent_exe\s*\(/.test(readFileSync(join(dir, f), "utf8")))
+          at(`${path}: tests/${f} runs its own binary again (current_exe): in a shared binary its test names gain a module prefix, so a filter such as --exact <name> matches nothing; give it a [[test]] of its own`);
         if (seen.has(f)) at(`${path}: ${f} is listed twice`);
         else add(rel);
         seen.add(f);
