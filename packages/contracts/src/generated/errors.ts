@@ -2076,6 +2076,7 @@ export interface CodecUnavailable {
   guidance?: unknown;
   height?: number | null;
   hresult?: number | null;
+  index?: number | null;
   items?: SkipOfFrame[] | null;
   job?: string | null;
   /**
@@ -2104,6 +2105,10 @@ export interface CodecUnavailable {
   refusals?: ReportError[] | null;
   shift?: number[] | null;
   status?: number | null;
+  /**
+   * The browser preview names the proxy `tier` and the frame `index` too.
+   */
+  tier?: string | null;
   warnings?: ReportError[] | null;
   where?: string | null;
   width?: number | null;
@@ -2531,13 +2536,19 @@ export interface CodecAdapter {
  * `missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the
  * `buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's
  * (`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,
- * `direction`, `during`, `channels` and `rate`. Some sites send no details. An export's
- * refusal, and an export's audio mix (`asset`), add the module's frame keys.
+ * `direction`, `during`, `channels` and `rate`. D3D11VA's guards add the texture array's
+ * (`count`, `max`, `arrayWidth`, `arrayHeight`) and its decoder configs' (`config`, `configs`),
+ * the staging texture's (`staging`, `extent`, `lumaRows`, `chromaRows`, `row`) and a VP9
+ * frame's `headers`; the browser preview its `tier`, `index` and `where: client`. Some sites
+ * send no details. An export's refusal, and an export's audio mix (`asset`), add the module's
+ * frame keys.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "DecodeFailed".
  */
 export interface DecodeFailed {
+  arrayHeight?: number | null;
+  arrayWidth?: number | null;
   asked?: number | null;
   asset?: string | null;
   at?: string | null;
@@ -2547,12 +2558,19 @@ export interface DecodeFailed {
   bytes?: number | null;
   call?: string | null;
   channels?: number | null;
+  chromaRows?: number | null;
   codec?: string | null;
+  config?: number | null;
+  configs?: number | null;
   count?: number | null;
   detail?: string | null;
   direction?: string | null;
   during?: string | null;
   error?: number | null;
+  /**
+   * A mapped staging texture's bytes (`extent`: what its layout needs; `bytes`: what it holds), and its rows: `lumaRows` and `chromaRows` held, each `row` bytes long (the first luma row's).
+   */
+  extent?: number | null;
   fix?: string | null;
   /**
    * A fourcc.
@@ -2560,11 +2578,21 @@ export interface DecodeFailed {
   format?: string | null;
   frame?: number | null;
   got?: number | null;
+  /**
+   * A VP9 frame's headers' declared bytes, past the frame's own `bytes`.
+   */
+  headers?: number | null;
   height?: number | null;
   hr?: string | null;
   hresult?: number | null;
+  index?: number | null;
   items?: SkipOfFrame[] | null;
   job?: string | null;
+  lumaRows?: number | null;
+  /**
+   * D3D11VA's texture-array guards: the most slices a texture array has (`max`), the coded size the array holds (`arrayWidth`, `arrayHeight`; `width` and `height` are the picture's), and a decoder config's index (`config`) past the `configs` the device listed.
+   */
+  max?: number | null;
   maxPixels?: number | null;
   message?: string | null;
   name?: string | null;
@@ -2573,11 +2601,21 @@ export interface DecodeFailed {
   pixels?: number | null;
   rate?: number | null;
   reason?: string | null;
+  row?: number | null;
   rows?: number | null;
   size?: number | null;
   slot?: number | null;
+  /**
+   * The staging texture's state (`Empty`, `Copying(n)`, `Copied(n)`), when a read of a surface found no completed copy of it.
+   */
+  staging?: string | null;
   status?: number | null;
   surface?: number | null;
+  /**
+   * The browser preview's (`where: client`): the proxy's `tier` and the frame's `index`.
+   */
+  tier?: string | null;
+  where?: string | null;
   width?: number | null;
 }
 /**
@@ -9682,6 +9720,7 @@ export const CodecUnavailableSchema = Schema.Struct({
   guidance: Schema.optionalKey(Schema.Unknown),
   height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   hresult: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   lines: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
@@ -9701,6 +9740,7 @@ export const CodecUnavailableSchema = Schema.Struct({
   refusals: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   shift: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))))),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  tier: Schema.optionalKey(Schema.NullOr(Schema.String)),
   warnings: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ReportErrorSchema)))),
   where: Schema.optionalKey(Schema.NullOr(Schema.String)),
   width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -9892,6 +9932,8 @@ export const DbTooNewSchema = Schema.Struct({
 });
 export const dbTooNewMatches: Same<typeof DbTooNewSchema.Type, DbTooNew> = true;
 export const DecodeFailedSchema = Schema.Struct({
+  arrayHeight: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  arrayWidth: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   asked: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9901,21 +9943,29 @@ export const DecodeFailedSchema = Schema.Struct({
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   call: Schema.optionalKey(Schema.NullOr(Schema.String)),
   channels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  chromaRows: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   codec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  config: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  configs: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   detail: Schema.optionalKey(Schema.NullOr(Schema.String)),
   direction: Schema.optionalKey(Schema.NullOr(Schema.String)),
   during: Schema.optionalKey(Schema.NullOr(Schema.String)),
   error: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  extent: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   format: Schema.optionalKey(Schema.NullOr(Schema.String)),
   frame: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   got: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  headers: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   height: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   hr: Schema.optionalKey(Schema.NullOr(Schema.String)),
   hresult: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
+  index: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   items: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(SkipOfFrameSchema)))),
   job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  lumaRows: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  max: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   maxPixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   message: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -9924,11 +9974,15 @@ export const DecodeFailedSchema = Schema.Struct({
   pixels: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   rate: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  row: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   rows: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   size: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   slot: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  staging: Schema.optionalKey(Schema.NullOr(Schema.String)),
   status: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt()))),
   surface: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
+  tier: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  where: Schema.optionalKey(Schema.NullOr(Schema.String)),
   width: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const decodeFailedMatches: Same<typeof DecodeFailedSchema.Type, DecodeFailed> = true;
