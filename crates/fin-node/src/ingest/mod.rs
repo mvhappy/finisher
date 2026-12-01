@@ -190,19 +190,27 @@ fn identity(id: RootIdentity) -> impl FnOnce() -> std::result::Result<FolderId, 
 /// Places the session's whole, verified upload write-once beneath the project's `sources/`.
 #[napi(catch_unwind)]
 pub fn ingest_finish(request: IngestFinishRequest) -> AsyncTask<IngestFinishTask> {
-    let expect = identity(request.root_identity);
+    let IngestFinishRequest {
+        dir,
+        session_id,
+        expected,
+        project_root,
+        root_identity,
+        name,
+        temp_name,
+    } = request;
+    let expect = identity(root_identity);
     finish_task(move || {
-        let r = &request;
         let placed = finish::finish(
             &SESSIONS,
             &finish::Finish {
-                dir: r.dir.as_ref(),
-                session: &r.session_id,
-                expected: &r.expected,
-                project_root: r.project_root.as_ref(),
+                dir: dir.as_ref(),
+                session: &session_id,
+                expected: &expected,
+                project_root: project_root.as_ref(),
                 expect: expect()?,
-                name: &r.name,
-                temp: &r.temp_name,
+                name: &name,
+                temp: &temp_name,
             },
         )?;
         Ok(IngestPlaced {
