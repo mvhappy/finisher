@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { listedCrates } from "./check-clippy-config.mjs";
+import { useCache } from "./gate-cache.mjs";
 import { jobsFrom, runSteps } from "./gate-runner.mjs";
 
 /** A light read-only check, run beside the others (gate-runner.mjs): it writes nothing in the tree
@@ -45,7 +46,7 @@ export const steps = [
   ["node", ["scripts/check-handbook.mjs"]],
   // Registry indexes and mirrors (#230): `scripts/registries/*.mjs` regenerated into a temp copy.
   ro("scripts/check-registries.mjs"),
-  ["node", ["scripts/check-typecheck.mjs"], { alone: true }],
+  ["node", ["scripts/check-typecheck.mjs"], { alone: true, inputs: "not-rust" }],
   // The contracts' runtime envelope schemas against the generated Rust types.
   // Serial: vitest writes its results cache under node_modules/.vite.
   ["node", ["scripts/check-envelopes.mjs"]],
@@ -57,7 +58,7 @@ export const steps = [
   // Error codes are append-only (arch D51, #323): against the merge base, no code changes class
   // or goes, and none becomes untyped, unless scripts/error-ledger-breaks.json lists it.
   ro("scripts/check-error-ledger.mjs"),
-  ["node", ["scripts/check-rust-fmt.mjs"]],
+  ["node", ["scripts/check-rust-fmt.mjs"], { inputs: "rust-fmt" }],
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
   ro("scripts/check-worker-spawn.mjs"),
@@ -170,7 +171,10 @@ async function main() {
     return;
   }
   const jobs = jobsFrom();
-  const run = [...selectSteps(steps, { fast })];
+  // Steps green at this exact state are not run again (gate-cache.mjs); never in CI or the land check.
+  const cache = useCache([...selectSteps(steps, { fast })], { fast });
+  const run = cache.run;
+  if (cache.note) skipped.push(cache.note);
   const plan = fast ? {} : denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
   if (plan.step) run.push(plan.step);
   if (plan.skip) skipped.push(plan.skip);
@@ -180,14 +184,16 @@ async function main() {
   }
   await runSteps(run, {
     jobs,
-    print: ([cmd, args], { status, output }) => {
+    print: (step, { status, output }) => {
+      const [cmd, args] = step;
       process.stdout.write(output);
       if (status !== 0) {
         console.log(`gates: ${cmd} ${args.join(" ")} failed`);
         failed++;
-      }
+      } else cache.passed(step);
     },
   });
+  cache.finish();
   if (fast) skipped.push(`${steps.length - run.length + 1} steps: ${FAST_SKIP}`);
   console.log(summary(failed, run.length + (plan.fail ? 1 : 0), skipped));
   process.exitCode = failed ? 1 : 0;

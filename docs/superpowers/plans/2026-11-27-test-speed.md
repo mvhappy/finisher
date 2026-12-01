@@ -217,3 +217,12 @@ and media files only where their tests are independent.
 Skip a gate step whose inputs are unchanged since the last green run on the same tree state
 (a content hash of the files it reads, kept outside the checkout). Never skip in CI or in the land
 check. Measure warm gates after a one-file TypeScript change and after a one-file Rust change.
+
+- As built (#1050): `scripts/gate-cache.mjs`, called from `gates.mjs` after the step selection. A
+  step's key is the step, platform, Node, the steering environment, the on-disk content of the
+  files it reads and (unless it declares `inputs`) the range's commits; a green run leaves its key in
+  `~/.cache/finisher/gates` (`FIN_GATES_CACHE_DIR`). `inputs` sets: `not-rust` (typecheck), `rust-fmt`
+  (the format check). Off in CI and the land check (`CI`, `LAND_HEAD`), for `--fast`/`--scope`, with
+  `FIN_GATES_CACHE=0`, on a conflicted tree or a submodule with its own changes; cargo deny never.
+  Measured: unchanged 41-52 s -> 0-1 s; one Rust file 52 s -> 35-39 s; one TypeScript file
+  41 s -> 36 s (docs/engineering/test-speed.md, 2026-12-02).
