@@ -21490,7 +21490,7 @@
     },
     "PluginFilter": {
       "additionalProperties": false,
-      "description": "The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is\n`@publisher/*` or a plugin id; exactly one of the two is set.",
+      "description": "The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is\n`@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema\nerror, never read as absent).",
       "properties": {
         "except": {
           "items": {

@@ -13646,7 +13646,8 @@ export interface PluginFile {
 }
 /**
  * The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is
- * `@publisher/*` or a plugin id; exactly one of the two is set.
+ * `@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema
+ * error, never read as absent).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PluginFilter".
