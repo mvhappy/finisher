@@ -256,9 +256,9 @@ describe("a server-scoped event (no project)", () => {
   });
 });
 
-// #980 review: a lapse rests on the installed manifest at the handler's turn, never on the
-// engine's snapshot or the server's cached read.
-describe("the lapse is checked against the installed manifest now", () => {
+// #980 review: a lapse rests on the manifest loaded for the install current at the handler's
+// turn, never on the engine's snapshot.
+describe("the lapse is checked against the current install's manifest", () => {
   test("update_mid_chain_advisory_to_guard_blocks: an update landing while an earlier hook runs makes the advisory handler a guard", async () => {
     const w = world([guard("UserPrompt"), advice("UserPrompt")]);
     // While `guard` runs: the update lands (no `onTimeout: allow` on `advice` now) and the plugin crash-loops in the project.

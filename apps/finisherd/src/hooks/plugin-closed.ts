@@ -25,9 +25,10 @@
 // never switches a guard off, but a handler its author marked advisory does not stop every
 // command while the plugin is down. `unreadable` and `storeMissing` keep blocking every handler:
 // with no manifest to read, nothing says which one is advisory. The manifest that says so is the
-// installed one at the handler's turn (#980 review, `plugins/host/hooks.ts` `closedNow`): read
-// again and matching the tree hash recorded at install, not the engine's listing or a cached
-// read, so an update that makes an advisory handler a guard mid-event blocks.
+// one loaded for the install current at the handler's turn (#980 review, `plugins/host/hooks.ts`
+// `closedNow`): keyed by id, version, folder and recorded tree hash, and only if the row is still
+// that install, so an update that makes an advisory handler a guard mid-event blocks. It is as
+// trusted as the code it runs (store Decision 16); any error deciding blocks `unreadable`.
 //
 // A **failure** that blocks (owner, 2026-11-15; `failsClosed` in `engine.ts`): a plugin handler's
 // on every `blockingBefore` event (an agent could otherwise crash a plugin's `PreCommand` guard
