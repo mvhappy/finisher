@@ -144,7 +144,7 @@ fn draw(json: &[u8], what: Draw, limit: u64) -> Result<u32, CoreError> {
         })
         .collect();
     b.reserve(budget::slot_doc_cost(&images), "slot document")?;
-    each_alone(&mut template, &values, &prepared.slots)?;
+    each_alone(|doc| template.set_slots(doc), &values, &prepared.slots)?;
     if let Some(doc) = lottie::slots_json(&values, &prepared.slots)? {
         template.set_slots(&doc)?;
     }
@@ -157,9 +157,10 @@ fn draw(json: &[u8], what: Draw, limit: u64) -> Result<u32, CoreError> {
 /// when it is taken beside the others (thorvg drops a value it cannot apply from a document
 /// that applies another). Nothing is drawn; the slots are left set to the last one, which the
 /// caller's document of them all replaces. Each document is no larger than that one, reserved
-/// already.
+/// already. `set` is the template's `set_slots`: one call per value, each with a document of
+/// that value alone, so the check's cost grows linearly with the bound slots (#239, #1019).
 fn each_alone(
-    template: &mut Template,
+    mut set: impl FnMut(&str) -> Result<(), CoreError>,
     values: &BTreeMap<String, lottie::SlotValue>,
     known: &[String],
 ) -> Result<(), CoreError> {
@@ -168,7 +169,7 @@ fn each_alone(
         let Some(doc) = lottie::slots_json(&one, known)? else {
             continue;
         };
-        template.set_slots(&doc).map_err(|mut e| {
+        set(&doc).map_err(|mut e| {
             e.message = format!("slot {id}: {}", e.message);
             e.details["slot"] = json!(id);
             e
@@ -262,4 +263,70 @@ pub fn run_sized(job: &StartJob, ctx: &mut JobCtx<'_>, warm: bool) -> Result<Val
         peak_rss_bytes: svg_check::peak_rss_bytes(),
     };
     serde_json::to_value(result).map_err(|e| JobError::new("INTERNAL", e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values(n: usize) -> (BTreeMap<String, lottie::SlotValue>, Vec<String>) {
+        let values: BTreeMap<_, _> = (0..n)
+            .map(|i| {
+                (
+                    format!("s{i}"),
+                    lottie::SlotValue::Colour([1.0, 0.0, 0.0, 1.0]),
+                )
+            })
+            .collect();
+        let known = values.keys().cloned().collect();
+        (values, known)
+    }
+
+    /// The check's cost in thorvg's slot parser (#1019, measured rather than timed): 2,000 bound
+    /// slots are 2,000 documents of one slot each, none growing with the others.
+    #[test]
+    fn each_bound_slot_is_one_document_of_itself() {
+        let (values, known) = values(2_000);
+        let mut docs: Vec<String> = Vec::new();
+        each_alone(
+            |doc| {
+                docs.push(doc.to_owned());
+                Ok(())
+            },
+            &values,
+            &known,
+        )
+        .unwrap();
+        assert_eq!(docs.len(), values.len());
+        for (doc, (id, v)) in docs.iter().zip(&values) {
+            // The document a template of that one slot would get: the same size for every slot,
+            // however many the template binds.
+            let alone = BTreeMap::from([(id.clone(), v.clone())]);
+            let want = lottie::slots_json(&alone, std::slice::from_ref(id)).unwrap();
+            assert_eq!(Some(doc), want.as_ref());
+        }
+    }
+
+    /// A slot thorvg refuses alone is named, and the slots after it are not tried.
+    #[test]
+    fn a_refused_slot_is_named() {
+        let (values, known) = values(20);
+        let mut calls = 0;
+        let e = each_alone(
+            |doc| {
+                calls += 1;
+                if doc.contains("\"s12\"") {
+                    return Err(CoreError::new("TEMPLATE_INVALID", "refused"));
+                }
+                Ok(())
+            },
+            &values,
+            &known,
+        )
+        .unwrap_err();
+        assert_eq!(e.details["slot"], "s12");
+        assert!(e.message.starts_with("slot s12: "), "{}", e.message);
+        let at = values.keys().position(|k| k == "s12").unwrap();
+        assert_eq!(calls, at + 1);
+    }
 }

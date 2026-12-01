@@ -257,7 +257,7 @@ describe("the orphan matte sweep at project open (#363)", () => {
    * test that needs calls during the sweep issues them once `started()` has answered.
    */
   const HOLD_MS = 1500;
-  async function heldSweep(options: RegistryOptions = {}) {
+  async function heldSweep(options: RegistryOptions = {}, gate = false) {
     let armed: string | undefined;
     let swept: Promise<unknown> | undefined;
     let sweptAt = Number.POSITIVE_INFINITY;
@@ -274,7 +274,9 @@ describe("the orphan matte sweep at project open (#363)", () => {
       ...options,
       onOpened: (id) => {
         if (id !== armed) return;
-        r.engineOf(id)!.delayNextLongCallForTest(HOLD_MS);
+        // `gate`: held until the test releases it (#986), not for HOLD_MS.
+        if (gate) r.engineOf(id)!.holdNextLongCallForTest();
+        else r.engineOf(id)!.delayNextLongCallForTest(HOLD_MS);
         swept = makeMatteSweep({ projects: timed, log, minAgeS: AGE_S }).atOpen(id);
       },
     });
@@ -313,26 +315,37 @@ describe("the orphan matte sweep at project open (#363)", () => {
   });
 
   test("more calls than the thread pool during a held sweep all succeed, and another project's calls do not stall", async () => {
-    const h = await heldSweep();
+    // The sweep holds the engine until released (#986: a fixed hold let a loaded run finish the
+    // sweep before the other project's call, so the order below came from the clock).
+    const h = await heldSweep({}, true);
     const { projectId, dir } = await project(h.r);
     const other = (await run(h.r.create(join(tmp, "q"), "Other", "30"))).projectId;
     await run(h.r.close(projectId));
     h.arm(projectId);
-    await run(h.r.open(dir));
-    const start = await h.started();
+    // The open may itself land in the sweep under load (#782) and then wait for it, so it is
+    // awaited after the release below: awaited here, it would wait on a sweep only the test ends.
+    const opened = run(h.r.open(dir));
+    await h.started();
+    const engine = h.r.engineOf(projectId)!;
+    while (!engine.longCallHeldForTest()) await new Promise((res) => setImmediate(res));
     // libuv's pool has at most 16 threads (`budgets.json`): a call parked on the engine would hold one.
     const calls = Array.from({ length: 48 }, (_, i) => timedSettle<unknown>(i % 2 === 0 ? h.r.snapshot(projectId, "main") : h.r.status(projectId)));
     await new Promise((res) => setTimeout(res, 200));
-    const before = performance.now();
+    // Another project's call answers while the sweep still holds this one's engine: it does not
+    // stall behind the parked calls (if it did, it would never answer, and the test times out).
     const elsewhere = await timedSettle(h.r.snapshot(other, "main"));
     expect(elsewhere.out).toMatchObject({ _tag: "Success" });
-    expect(elsewhere.at - before).toBeLessThan(HOLD_MS / 3);
-    expect(elsewhere.at).toBeLessThan(h.sweptAt());
+    expect(engine.longCallHeldForTest()).toBe(true);
+    expect(h.sweptAt()).toBe(Number.POSITIVE_INFINITY);
+    const released = performance.now();
+    engine.releaseLongCallForTest();
+    await opened;
     const done = await Promise.all(calls);
     for (const { out } of done) expect(out).toMatchObject({ _tag: "Success" });
     // The reads waited for the sweep (`status` answers from its cache meanwhile).
-    for (const { at } of done.filter((_, i) => i % 2 === 0)) expect(at - start).toBeGreaterThanOrEqual(HOLD_MS - 100);
+    for (const { at } of done.filter((_, i) => i % 2 === 0)) expect(at).toBeGreaterThanOrEqual(released);
     expect(await h.swept()).toBeDefined();
+    expect(h.sweptAt()).toBeGreaterThanOrEqual(released);
   });
 
   test("roots changed during a held sweep reach the engine once it has settled", async () => {

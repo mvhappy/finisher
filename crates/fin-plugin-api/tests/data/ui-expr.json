@@ -1,0 +1,113 @@
+{
+  "about": "The expression form's golden table (plan 8K Task 2, Decision 3): fin-plugin-api's `expr::eval` and `expr::Expr::check`, and their TypeScript twin in @finisher/contracts (`ui-expr.ts`), must give exactly these answers. `context` is the host context both read by path; `eval` lists expressions and their values; `check` lists expressions and the first problem of their form (`null` when valid) at its pointer inside the expression.",
+  "context": {
+    "selection.kinds": ["item"],
+    "selection.count": 2,
+    "selection.ids": ["v1", "v2"],
+    "playhead": 12.5,
+    "project.id": "p1",
+    "branch.id": "main",
+    "jobs.media.render.progress": 0.5,
+    "artifact.scenes.present": true,
+    "settings.mode": "fast",
+    "settings.zero": 0,
+    "settings.empty": "",
+    "settings.list": [],
+    "settings.object": { "a": 1, "b": [true, null] },
+    "slot.@acme/look:grade/levels": [1, 2.5]
+  },
+  "eval": [
+    { "expr": true, "value": true },
+    { "expr": false, "value": false },
+    { "expr": null, "value": null },
+    { "expr": "x", "value": "x" },
+    { "expr": 3, "value": 3 },
+    { "expr": { "path": "selection.count" }, "value": 2 },
+    { "expr": { "path": "selection.kinds" }, "value": ["item"] },
+    { "expr": { "path": "artifact.@acme/vision:faces.present" }, "value": null },
+    { "expr": { "path": "slot.@acme/look:grade/levels" }, "value": [1, 2.5] },
+    { "expr": { "eq": [{ "path": "selection.count" }, 2] }, "value": true },
+    { "expr": { "eq": [{ "path": "selection.count" }, 2.0] }, "value": true },
+    { "expr": { "eq": [{ "path": "playhead" }, 12.5] }, "value": true },
+    { "expr": { "eq": [{ "path": "selection.kinds" }, { "path": "selection.kinds" }] }, "value": true },
+    { "expr": { "eq": [{ "path": "settings.object" }, { "path": "settings.object" }] }, "value": true },
+    { "expr": { "eq": [{ "path": "selection.ids" }, { "path": "selection.kinds" }] }, "value": false },
+    { "expr": { "eq": [{ "path": "settings.absent" }, null] }, "value": true },
+    { "expr": { "eq": [1, "1"] }, "value": false },
+    { "expr": { "eq": [true, 1] }, "value": false },
+    { "expr": { "eq": [0, false] }, "value": false },
+    { "expr": { "eq": ["", null] }, "value": false },
+    { "expr": { "ne": [{ "path": "project.id" }, "p2"] }, "value": true },
+    { "expr": { "ne": [{ "path": "branch.id" }, "main"] }, "value": false },
+    { "expr": { "lt": [{ "path": "playhead" }, 20] }, "value": true },
+    { "expr": { "le": [2, 2] }, "value": true },
+    { "expr": { "gt": [1, 2] }, "value": false },
+    { "expr": { "ge": [{ "path": "playhead" }, 12.5] }, "value": true },
+    { "expr": { "gt": [{ "path": "jobs.media.render.progress" }, 0.25] }, "value": true },
+    { "expr": { "lt": [-1.5, -1] }, "value": true },
+    { "expr": { "lt": ["a", "b"] }, "value": false },
+    { "expr": { "ge": ["b", "a"] }, "value": false },
+    { "expr": { "lt": [{ "path": "settings.absent" }, 1] }, "value": false },
+    { "expr": { "le": [null, null] }, "value": false },
+    { "expr": { "and": [true, { "path": "selection.count" }] }, "value": true },
+    { "expr": { "and": [true, { "path": "settings.zero" }] }, "value": false },
+    { "expr": { "and": [{ "path": "settings.mode" }] }, "value": true },
+    { "expr": { "or": [false, "", { "path": "selection.ids" }] }, "value": true },
+    { "expr": { "or": [null, 0, { "path": "settings.empty" }, { "path": "settings.list" }] }, "value": false },
+    { "expr": { "or": [{ "path": "settings.object" }] }, "value": true },
+    { "expr": { "not": { "path": "artifact.scenes.present" } }, "value": false },
+    { "expr": { "not": "" }, "value": true },
+    { "expr": { "not": { "path": "selection.kinds" } }, "value": false },
+    { "expr": { "not": { "path": "settings.list" } }, "value": true },
+    { "expr": { "not": { "path": "settings.absent" } }, "value": true },
+    { "expr": { "not": 0.0 }, "value": true },
+    { "expr": { "not": -0.5 }, "value": false },
+    {
+      "expr": {
+        "and": [
+          { "eq": [{ "path": "branch.id" }, "main"] },
+          { "not": { "eq": [{ "path": "settings.mode" }, "slow"] } },
+          { "or": [{ "gt": [{ "path": "selection.count" }, 1] }, false] }
+        ]
+      },
+      "value": true
+    }
+  ],
+  "check": [
+    { "expr": true, "problem": null, "at": "" },
+    { "expr": { "eq": [{ "path": "selection.count" }, 1] }, "problem": null, "at": "" },
+    { "expr": { "not": { "not": { "not": { "not": { "not": { "not": { "not": true } } } } } } }, "problem": null, "at": "" },
+    {
+      "expr": { "not": { "not": { "not": { "not": { "not": { "not": { "not": { "not": true } } } } } } } },
+      "problem": "depth",
+      "at": "/not/not/not/not/not/not/not/not"
+    },
+    {
+      "expr": { "and": [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true] },
+      "problem": null,
+      "at": ""
+    },
+    {
+      "expr": { "and": [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true] },
+      "problem": "nodes",
+      "at": "/and/31"
+    },
+    { "expr": { "call": ["f"] }, "problem": "operator", "at": "" },
+    { "expr": { "add": [1, 2] }, "problem": "operator", "at": "" },
+    { "expr": { "+": [1, 2] }, "problem": "operator", "at": "" },
+    { "expr": { "and": [true, { "mul": [2, 3] }] }, "problem": "operator", "at": "/and/1" },
+    { "expr": { "eq": [{ "path": "playhead" }, { "sub": [2, 1] }] }, "problem": "operator", "at": "/eq/1" },
+    { "expr": { "path": "playhead", "eq": [1, 1] }, "problem": "shape", "at": "" },
+    { "expr": {}, "problem": "shape", "at": "" },
+    { "expr": [1, 2], "problem": "shape", "at": "" },
+    { "expr": { "eq": [1] }, "problem": "shape", "at": "/eq" },
+    { "expr": { "eq": [1, 2, 3] }, "problem": "shape", "at": "/eq" },
+    { "expr": { "eq": 1 }, "problem": "shape", "at": "/eq" },
+    { "expr": { "and": [] }, "problem": "shape", "at": "/and" },
+    { "expr": { "or": { "path": "playhead" } }, "problem": "shape", "at": "/or" },
+    { "expr": { "not": [true] }, "problem": "shape", "at": "/not" },
+    { "expr": { "path": 3 }, "problem": "shape", "at": "/path" },
+    { "expr": { "eq": [[1], [1]] }, "problem": "shape", "at": "/eq/0" },
+    { "expr": { "and": [true, { "or": [false, {}] }] }, "problem": "shape", "at": "/and/1/or/1" }
+  ]
+}

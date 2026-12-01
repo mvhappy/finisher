@@ -82,8 +82,14 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   ok(await local.call("branch.create", { projectId, txId: "01bbbbbbbbbbbbbbbbbbbbbbbb", author: "test", from: "main", name: "work" }));
   const branch = ok<{ branches: Array<{ id: string; name: string }> }>(await local.call("branch.list", { projectId })).branches.find((b) => b.name === "work")!.id;
   const seen: unknown[] = [];
+  // The real commit's publication is awaited as it arrives, not polled for (#1024).
+  let published!: () => void;
+  const firstSeen = new Promise<void>((r) => (published = r));
   // The branch's head is its own `branch` record, rev 1 (forked at 0): subscribe after it.
-  local.stream("ops.subscribe", { projectId, branch, fromRev: 1, generation: await generationOf(local, projectId, branch) }, (v) => void seen.push(v));
+  local.stream("ops.subscribe", { projectId, branch, fromRev: 1, generation: await generationOf(local, projectId, branch) }, (v) => {
+    seen.push(v);
+    published();
+  });
 
   const reader = await agentWith(["server.read", "project.read"], projectId);
   const onMain = tx("01dryrun000000000000000000", 0, [addAsset("$a", "a.mov")]);
@@ -108,7 +114,8 @@ test("a_reader_plans_a_commit: tagged bindings, nothing kept or published, the r
   const real = ok<{ rev: number; bindings: Record<string, string> }>(await writer.call("tx.commit", { projectId, tx: t, generation }));
   expect(real.rev).toBe(2);
   expect(real.bindings).toEqual(planned.bindings);
-  await expect.poll(() => seen.length).toBe(1);
+  await firstSeen;
+  expect(seen.length).toBe(1);
   expect(seen[0]).toMatchObject({ rev: 2, tx: { txId: t.txId }, bindings: planned.bindings });
   expect(ok<{ rev: number }>(await local.call("snapshot.get", { projectId, branch })).rev).toBe(2);
 

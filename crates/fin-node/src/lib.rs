@@ -64,6 +64,7 @@ mod generations;
 mod hash;
 mod history;
 mod identity;
+mod ingest;
 mod jobhost;
 mod journal;
 mod kinds;
@@ -117,6 +118,12 @@ pub use create_beneath::{
 };
 pub use engine::Engine;
 pub use fonts::napi::FontManager;
+#[cfg(feature = "test-hooks")]
+pub use ingest::ingest_push_gate_for_test;
+pub use ingest::{
+    IngestChunk, IngestChunkTask, IngestOffsetTask, IngestUnitTask, ingest_discard, ingest_open,
+    ingest_resume, ingest_write,
+};
 pub use jobhost::{
     JobHost, JobKindVersion, job_kind_versions, resolve_memory_rule, validate_job_params,
 };

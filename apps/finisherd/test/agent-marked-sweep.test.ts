@@ -142,11 +142,13 @@ describe("the marked sweep", () => {
   test("a slow read keeps the hits before it and reports the scan incomplete", async () => {
     const m = marker();
     const killed: number[] = [];
-    // A killed process is gone from the table.
-    const deps = { list: () => [60, 61, 62], read: (pid: number) => (pid === 61 ? (busy(80), "") : pid === 60 && !killed.includes(60) ? `${SCOPE_ENV}=${m}` : ""), start: () => "s" };
-    expect(await scanMarked(m, "linux", { ...deps, deadline: Date.now() + 40 })).toEqual({ hits: [{ pid: 60, start: "s" }], complete: false, next: 62 });
+    // A killed process is gone from the table. The read of 61 takes 80 ms of the sweep's clock (#1026).
+    let clock = 0;
+    const now = () => clock;
+    const deps = { list: () => [60, 61, 62], read: (pid: number) => (pid === 61 ? ((clock += 80), "") : pid === 60 && !killed.includes(60) ? `${SCOPE_ENV}=${m}` : ""), start: () => "s", now };
+    expect(await scanMarked(m, "linux", { ...deps, deadline: 40 })).toEqual({ hits: [{ pid: 60, start: "s" }], complete: false, next: 62 });
     // Within a budget that has room, the marked pid is killed.
-    await sweepMarked(m, { ...LIN, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs: 1_000 });
+    await sweepMarked(m, { ...LIN, now, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs: 1_000 });
     expect(killed).toEqual([60]);
   });
 
@@ -155,15 +157,18 @@ describe("the marked sweep", () => {
     const killed: number[] = [];
     const budgetMs = 200;
     // The read of 81 outlasts the scan's share (120 ms) but not the budget: 80 still gets its signal.
-    const deps = { list: () => [80, 81, 82], read: (pid: number) => (pid === 81 ? (busy(SCAN_SHARE * budgetMs + 10), "") : pid === 80 && !killed.includes(80) ? `${SCOPE_ENV}=${m}` : ""), start: () => "s" };
-    await sweepMarked(m, { ...LIN, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs });
+    let clock = 0;
+    const now = () => clock;
+    const deps = { list: () => [80, 81, 82], read: (pid: number) => (pid === 81 ? ((clock += SCAN_SHARE * budgetMs + 10), "") : pid === 80 && !killed.includes(80) ? `${SCOPE_ENV}=${m}` : ""), start: () => "s", now };
+    await sweepMarked(m, { ...LIN, now, scan: (mm, deadline) => scanMarked(mm, "linux", { ...deps, deadline }), recheck: () => true, spared: SAFE, kill: (p) => void killed.push(p), budgetMs });
     expect(killed).toEqual([80]);
   });
 
   test("a scan that ends after its deadline is incomplete; the scan yields between reads", async () => {
     const m = marker();
-    // The last read ends past the deadline: no "complete" from a late scan.
-    expect(await scanMarked(m, "linux", { list: () => [90], read: () => (busy(40), ""), start: () => "s", deadline: Date.now() + 20 })).toEqual({ hits: [], complete: false });
+    // The last read ends past the deadline (on the scan's clock, #1026): no "complete" from a late scan.
+    let clock = 0;
+    expect(await scanMarked(m, "linux", { list: () => [90], read: () => ((clock += 40), ""), start: () => "s", deadline: 20, now: () => clock })).toEqual({ hits: [], complete: false });
     // A timer due during a long scan fires before the scan ends: the scan yields to the event loop.
     let fired = false;
     setTimeout(() => (fired = true), 0);
@@ -224,16 +229,21 @@ describe("the marked sweep", () => {
   test("a retry resumes where the last scan was cut off: a slow prefix does not hide a marked pid", async () => {
     const m = marker();
     const killed: number[] = [];
-    // Ten slow pids (40 ms each) before the marked one: the first scan's share (360 ms of 600)
-    // ends inside them; the retry starts at the cut, finds 110 at once, and still has time to kill.
+    // Ten slow pids (40 ms each, on the sweep's own clock: #1026, never the host's) before the
+    // marked one: the first scan's share (360 ms of 600) ends at 109; the retry starts at the cut,
+    // finds 110 at once, and still has time to kill.
+    let clock = 0;
+    const now = () => clock;
     const deps = {
       list: () => [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110],
-      read: (pid: number) => (pid === 110 ? (killed.includes(110) ? "" : `${SCOPE_ENV}=${m}`) : (busy(40), "")),
+      read: (pid: number) => (pid === 110 ? (killed.includes(110) ? "" : `${SCOPE_ENV}=${m}`) : ((clock += 40), "")),
       start: () => "s",
+      now,
     };
     const froms: Array<number | undefined> = [];
     const got = await sweepMarked(m, {
       ...LIN,
+      now,
       scan: (mm, deadline, from) => (froms.push(from), scanMarked(mm, "linux", { ...deps, deadline, ...(from === undefined ? {} : { from }) })),
       recheck: () => true,
       spared: SAFE,
@@ -242,8 +252,7 @@ describe("the marked sweep", () => {
     });
     expect(killed).toEqual([110]);
     expect(got.killed).toEqual([110]);
-    expect(froms[0]).toBeUndefined();
-    expect(froms[1]).toBeGreaterThan(100);
+    expect(froms.slice(0, 2)).toEqual([undefined, 109]);
     // The resumed order wraps around.
     const order: number[] = [];
     await scanMarked(m, "linux", { list: () => [1, 2, 3, 4], read: (pid) => (order.push(pid), ""), start: () => "s", from: 3 });

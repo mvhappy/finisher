@@ -220,7 +220,10 @@ fn a_silent_server_is_a_typed_timeout_and_a_missing_one_is_unavailable() {
 }
 
 /// The write of a fire-and-forget event is capped: against a server that never reads, a
-/// frame the socket buffer cannot take gives up after the budget (`fin` then exits).
+/// frame the socket buffer cannot take gives up after the budget (`fin` then exits). The
+/// server holds the connection open until the call has returned, so only the budget can end
+/// it: without one the write blocks until the hang guard drops the connection, and the call
+/// ends with a broken pipe instead of `SERVER_TIMEOUT` (#1031: no wall-clock bound to miss).
 #[cfg(unix)]
 #[test]
 fn a_full_socket_buffer_costs_at_most_the_budget() {
@@ -230,24 +233,21 @@ fn a_full_socket_buffer_costs_at_most_the_budget() {
     let path = dir.path().join("never-reads.sock");
     let name = path.as_path().to_fs_name::<GenericFilePath>().unwrap();
     let listener = ListenerOptions::new().name(name).create_sync().unwrap();
+    let (call_returned_tx, call_returned) = std::sync::mpsc::channel::<()>();
     let held = std::thread::spawn(move || {
         let conn = listener.accept().unwrap();
-        std::thread::sleep(Duration::from_secs(3));
+        // A hang guard, not a budget: the call returns long before it on any host.
+        let _ = call_returned.recv_timeout(Duration::from_secs(60));
         drop(conn);
     });
     let mut client = Client::open(&Endpoint::Socket(path), Duration::from_secs(5), None).unwrap();
     // Far past any socket buffer (a few hundred KiB).
     let big = json!({ "filler": "a".repeat(4 << 20) });
-    let started = std::time::Instant::now();
     let err = client
         .send_only("diagnostics.record", &big, Duration::from_millis(50))
         .unwrap_err();
-    assert_eq!(err.code, "SERVER_TIMEOUT");
-    assert!(
-        started.elapsed() < Duration::from_millis(1000),
-        "{:?}",
-        started.elapsed()
-    );
+    let _ = call_returned_tx.send(()); // The guard may already have dropped it.
+    assert_eq!(err.code, "SERVER_TIMEOUT", "{err:?}");
     drop(client);
     held.join().unwrap();
 }

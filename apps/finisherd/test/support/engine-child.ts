@@ -14,6 +14,7 @@ import { ControlStoreTag, openControlStore } from "../../src/control/db.ts";
 import { JobEventSinkTag, memorySink } from "../../src/jobs/events.ts";
 import { buildJobEngine } from "../../src/jobs/layer.ts";
 import { JobStore } from "../../src/jobs/store.ts";
+import { deadline } from "./hang-guard.ts";
 
 const [dataArg, ...specs] = process.argv.slice(2);
 if (dataArg === undefined) throw new Error("usage: engine-child.ts <serverData> [<kind>=<params JSON>]…");
@@ -34,7 +35,7 @@ const engine = await Effect.runPromise(
 say({ type: "ready", pid: process.pid, caps: engine.workers().caps });
 
 async function until<A>(f: () => A | undefined, ms = 20_000): Promise<A> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = f();
     if (v !== undefined) return v;
