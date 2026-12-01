@@ -10,6 +10,8 @@ defineFileCommands({
     if (Buffer.from(text).toString("utf8") !== VTT) throw new Error("the input is not the staged file");
     return { direction: "import", tx: { ops: [] } };
   },
+  // A tx that names a floor: the SDK passes it on only to a host that reads one.
+  "import-floor": () => ({ direction: "import", tx: { ops: [], minSchemaVersion: 1 } }),
   "export-edl": (call: FileCall, host: Host) => ({
     direction: "export",
     files: [call.writeOutput(host, "cut.edl", "text/x-edl", "TITLE: cut\n"), call.writeOutput(host, "Cut-2.EDL", "text/x-edl", "TITLE: two\n")],
@@ -20,5 +22,15 @@ defineFileCommands({
     call.writeOutput(host, "../x.edl", "text/x-edl", "x");
     return { direction: "export", files: [] };
   },
+  "snapshot-rev": async (call: FileCall, host: Host) => {
+    await host.snapshot();
+    return { direction: "export", files: [call.writeOutput(host, "cut.edl", "text/x-edl", "x")] };
+  },
+  // Answers a result the handler builds by hand, to reach the SDK's checks of its shape.
+  "many-files": (call: FileCall, host: Host) => ({ direction: "export", files: Array.from({ length: 17 }, (_, i) => call.writeOutput(host, `f${i}.edl`, "text/x-edl", "x")) }),
+  duplicate: (call: FileCall, host: Host) => ({ direction: "export", files: [call.writeOutput(host, "cut.edl", "text/x-edl", "x"), { name: "CUT.edl", mediaType: "text/x-edl", bytes: 1 }] }),
+  "too-large": () => ({ direction: "export", files: [{ name: "a.edl", mediaType: "text/x-edl", bytes: 2 ** 29 + 1 }, { name: "b.edl", mediaType: "text/x-edl", bytes: 2 ** 29 }] }),
+  "negative-bytes": () => ({ direction: "export", files: [{ name: "a.edl", mediaType: "text/x-edl", bytes: -1 }] }),
+  "long-receipt": () => ({ direction: "publish", receipt: { message: "x".repeat(4097) } }),
   "empty-export": () => ({ direction: "export", files: [] }),
 });

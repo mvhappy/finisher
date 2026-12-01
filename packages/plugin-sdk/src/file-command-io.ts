@@ -1,6 +1,6 @@
 // The file command job's parts the runtime shares (plan 8L Task 3; Decisions 3, 6 and 7),
 // `fin_plugin_sdk::file_command`'s twin: the `plugin.file` v1 run decoded as a `FileCall`, the
-// input read from `in/<name>` (checked against the run's declared size and BLAKE3), an output
+// input read from `in/<name>` (checked against the run's declared size), an output
 // written whole to `out/` with its declared size, and the check of a handler's answer before it
 // is sent (`FileResult::check`). `file-command.ts` is the entry (`defineFileCommands`); this
 // module imports no runtime so both can use it.
@@ -8,15 +8,22 @@
 // Errors (the Rust SDK's): a command the code lacks is `PLUGIN_PROTOCOL {reason:
 // unknownFileCommand, command}`; a run that is not a file run, or one without the input its
 // direction reads, `{reason: params}`; an input that is not the file the run declares `{reason:
-// size | hash, file}`; an output that is not a plain name `PLUGIN_OUTPUT_INVALID {reason: name,
+// size, file}`; an output that is not a plain name `PLUGIN_OUTPUT_INVALID {reason: name,
 // file}`, one over `MAX_EXPORT_BYTES` `{reason: size, file, bytes, max}`; an answer of another
 // direction than the run's, an export without a file, a receipt over 4 KiB `PLUGIN_OUTPUT_INVALID
 // {reason: schema, rule}`, and an export file that is not plain, repeated or one too many or too
 // large `FILE_OUTPUT_INVALID {file, reason}`. The media-type table is the host's: an export's
 // extension against its type is checked by the host, not here.
+//
+// `readInput` and `writeOutput` hold the whole file in memory: for a large file, stream through
+// `Host.open("in" | "out", …)`; a publish sends its input with `net.fetch`'s `body: {in}`
+// (Decision 7), never read into memory.
+//
+// A cold job grants directories, not files: `in/` (read) and `out/` (write) as the handles `in`
+// and `out`, so the process may open any name beneath them, not only the run's input and declared
+// outputs.
 import type { FileInput, FileOutput, FileResult, FileRun, FileTx } from "@finisher/core-types";
 import { DEVICE_NAMES, readWhole, writeWhole } from "./analyzer-io.ts";
-import { blake3Hex } from "./blake3.ts";
 import { codes, PluginError, protocolError } from "./errors.ts";
 import type { Host } from "./host.ts";
 
@@ -83,16 +90,16 @@ export class FileCall {
   }
 
   /**
-   * The whole of the input, `in/<name>`: at most the run's declared size, exactly that size and
-   * its declared BLAKE3 (the host copied it so before the process started); else `PLUGIN_PROTOCOL
-   * {reason: size | hash, file}`.
+   * The whole of the input, `in/<name>`: at most the run's declared size, exactly that size (the
+   * host copied it so before the process started); else `PLUGIN_PROTOCOL {reason: size, file}`.
+   * The declared BLAKE3 is the host's: `in/` is the host's and mapped read-only, so it is not
+   * re-verified here.
    */
   readInput(host: Host): Uint8Array {
     const input = this.input();
     if (typeof input.name !== "string" || !fileNameOk(input.name)) throw protocolError("the input's name is not a plain name", { reason: "params" });
     const bytes = readWhole(host, "in", input.name, input.bytes);
     if (bytes.length !== input.bytes) throw inputError("size", input.name);
-    if (blake3Hex(bytes) !== input.blake3) throw inputError("hash", input.name);
     return bytes;
   }
 
@@ -164,7 +171,8 @@ function checkExport(files: ReadonlyArray<FileOutput>): void {
     const folded = f.name.toLowerCase();
     if (seen.has(folded)) throw fileInvalid(f.name, "duplicate");
     seen.add(folded);
-    total += Number.isSafeInteger(f.bytes) ? f.bytes : Number.POSITIVE_INFINITY;
+    // A size that is not a non-negative integer cannot be counted: refused as too large.
+    total += Number.isSafeInteger(f.bytes) && f.bytes >= 0 ? f.bytes : Number.POSITIVE_INFINITY;
     if (total > MAX_EXPORT_BYTES) throw fileInvalid(f.name, "tooLarge");
   });
 }

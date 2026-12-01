@@ -8,6 +8,8 @@ mod support;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
 
+use fin_core::Rational;
+use fin_core::model::new_project;
 use fin_jobs::worker::Channel;
 use fin_jobs::{JobError, KindVersion, PluginStart, WorkerMsg};
 use fin_plugin_api::protocol::handles::{Handle, root_env_name};
@@ -38,6 +40,14 @@ impl Plugin for Files {
                     },
                 })
             }
+            // A tx that names a floor: the SDK passes it on only to a host that reads one.
+            "import-floor" => Ok(FileResult::Import {
+                tx: FileTx {
+                    ops: vec![],
+                    schema_version: None,
+                    min_schema_version: Some(1),
+                },
+            }),
             "export-edl" => {
                 let a = call.write_output(host, "cut.edl", "text/x-edl", b"TITLE: cut\n")?;
                 let b = call.write_output(host, "Cut-2.EDL", "text/x-edl", b"TITLE: two\n")?;
@@ -62,6 +72,12 @@ impl Plugin for Files {
             "bad-extension" => Ok(FileResult::Export {
                 files: vec![call.write_output(host, "cut.png", "text/x-edl", b"x")?],
             }),
+            "snapshot-rev" => {
+                host.snapshot()?;
+                Ok(FileResult::Export {
+                    files: vec![call.write_output(host, "cut.edl", "text/x-edl", b"x")?],
+                })
+            }
             "empty-export" => Ok(FileResult::Export { files: vec![] }),
             _ => Err(call.unknown()),
         }
@@ -74,7 +90,7 @@ struct CommandsOnly;
 impl Plugin for CommandsOnly {}
 
 struct Dirs {
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     input: PathBuf,
     output: PathBuf,
 }
@@ -85,8 +101,9 @@ fn dirs() -> Dirs {
     let output = root.path().join("out");
     std::fs::create_dir(&input).unwrap();
     std::fs::create_dir(&output).unwrap();
+    std::fs::create_dir(root.path().join("tmp")).unwrap();
     Dirs {
-        _root: root,
+        root,
         input,
         output,
     }
@@ -101,7 +118,7 @@ fn start<P: Plugin + Send + 'static>(d: &Dirs) -> (FakeHost, JoinHandle<i32>) {
         ),
         (
             root_env_name(&Handle::Tmp),
-            d.input.clone().into_os_string(),
+            d.root.path().join("tmp").into_os_string(),
         ),
     ]);
     let (in_r, in_w) = std::io::pipe().unwrap();
@@ -118,7 +135,7 @@ fn start<P: Plugin + Send + 'static>(d: &Dirs) -> (FakeHost, JoinHandle<i32>) {
 }
 
 /// A cold `plugin.file` v1 start of `run`: `in/` read and `out/` write.
-fn file_start(run: Value) -> PluginStart {
+fn file_start(run: Value, features: Value) -> PluginStart {
     serde_json::from_value(json!({
         "job": {
             "id": "j1", "kind": "plugin.file", "kindVersion": 1, "params": run,
@@ -133,7 +150,7 @@ fn file_start(run: Value) -> PluginStart {
                 },
                 "locale": "en",
                 "limits": { "timeoutS": 600, "messageBytes": 1_048_576, "pageBytes": 768_000 },
-                "features": []
+                "features": features
             }
         },
         "limits": serde_json::to_value(fin_jobs::Limits::default()).unwrap(),
@@ -171,6 +188,19 @@ fn run_of(command: &str, direction: &str) -> Value {
 
 /// One cold file job: its end.
 fn run_one(d: &Dirs, run: Value) -> WorkerMsg {
+    run_with(d, run, json!([]), |c| {
+        panic!("no host call expected, got {c:?}")
+    })
+    .0
+}
+
+/// [`run_one`] with the host's `features`, host calls answered by `answer`; the end and the calls.
+fn run_with(
+    d: &Dirs,
+    run: Value,
+    features: Value,
+    answer: impl FnMut(&Call) -> Result<Value, JobError>,
+) -> (WorkerMsg, Vec<Call>) {
     let (mut host, thread) = start::<Files>(d);
     let h = host.hello();
     assert_eq!(
@@ -180,11 +210,10 @@ fn run_one(d: &Dirs, run: Value) -> WorkerMsg {
             KindVersion::new("plugin.file", 1)
         ]
     );
-    host.send_start(&file_start(run));
-    let (end, calls) = host.serve(|c| panic!("no host call expected, got {c:?}"));
-    assert!(calls.is_empty());
+    host.send_start(&file_start(run, features));
+    let (end, calls) = host.serve(answer);
     assert_eq!(thread.join().unwrap(), 0, "a cold file job exits 0");
-    end
+    (end, calls)
 }
 
 fn value(m: WorkerMsg) -> Value {
@@ -254,12 +283,12 @@ fn input_is_checked_against_its_run() {
     assert_eq!(e.code, "PLUGIN_PROTOCOL");
     assert_eq!(e.details["reason"], "size");
 
-    // Same size, other bytes: the host's BLAKE3 is not the file's.
+    // A file short of its declared size is refused too (the read's own cap only stops a larger one).
     let d = dirs();
-    std::fs::write(d.input.join("talk.vtt"), VTT.replace("hello", "HELLO")).unwrap();
+    std::fs::write(d.input.join("talk.vtt"), &VTT[..VTT.len() - 1]).unwrap();
     let e = error(run_one(&d, run_of("import-vtt", "import")));
     assert_eq!(e.code, "PLUGIN_PROTOCOL");
-    assert_eq!(e.details["reason"], "hash");
+    assert_eq!(e.details["reason"], "size");
 
     // A run of the wrong direction carries no input to read.
     let d = dirs();
@@ -284,7 +313,13 @@ fn results_and_outputs_are_checked_before_the_answer() {
     let e = error(run_one(&d, run_of("bad-name", "export")));
     assert_eq!(e.code, "PLUGIN_OUTPUT_INVALID");
     assert_eq!(e.details["reason"], "name");
-    assert!(!d.output.join("x.edl").exists());
+    // `../x.edl` would land in the job's root, beside `in/` and `out/`: nothing was written.
+    assert!(!d.root.path().join("x.edl").exists());
+    assert_eq!(
+        std::fs::read_dir(&d.output).unwrap().count(),
+        0,
+        "out/ is empty"
+    );
 
     let e = error(run_one(&d, run_of("bad-extension", "export")));
     assert_eq!(e.code, "FILE_OUTPUT_INVALID");
@@ -308,10 +343,71 @@ fn a_plugin_without_file_commands_refuses_the_kind() {
     let (mut host, thread) = start::<CommandsOnly>(&d);
     let h = host.hello();
     assert_eq!(h.kinds, [KindVersion::new("plugin.command", 1)]);
-    host.send_start(&file_start(run_of("export-edl", "export")));
+    host.send_start(&file_start(run_of("export-edl", "export"), json!([])));
     let (end, _) = host.serve(|c| panic!("no host call expected, got {c:?}"));
     let e = error(end);
     assert_eq!(e.code, "PLUGIN_PROTOCOL");
     assert_eq!(e.details["reason"], "kind");
     thread.join().unwrap();
+}
+
+#[test]
+fn an_imports_tx_floor_goes_only_to_a_host_that_reads_it() {
+    let tx_of = |command: &str, features: Value| {
+        let d = dirs();
+        std::fs::write(d.input.join("talk.vtt"), VTT).unwrap();
+        let (end, _) = run_with(&d, run_of(command, "import"), features, |c| {
+            panic!("no host call expected, got {c:?}")
+        });
+        let FileResult::Import { tx } = serde_json::from_value(value(end)).unwrap() else {
+            panic!("an import result")
+        };
+        tx
+    };
+    let schema = fin_core::model::SCHEMA_VERSION;
+    let reads_floor = json!(["wire:tx.minSchemaVersion"]);
+    let with = tx_of("import-vtt", reads_floor.clone());
+    assert_eq!(with.schema_version, Some(schema));
+    assert_eq!(
+        with.min_schema_version,
+        fin_core::upgrade::floor_for(schema)
+    );
+    let without = tx_of("import-vtt", json!([]));
+    assert_eq!(without.schema_version, Some(schema));
+    assert_eq!(without.min_schema_version, None);
+
+    // A floor the handler names is kept for a host that reads it and dropped for one that
+    // does not (the floor of this build's schema is none yet, so the default above cannot tell).
+    assert_eq!(tx_of("import-floor", reads_floor).min_schema_version, Some(1));
+    assert_eq!(tx_of("import-floor", json!([])).min_schema_version, None);
+}
+
+#[test]
+fn snapshot_pages_are_pinned_to_the_runs_rev() {
+    let project = serde_json::to_vec(
+        &new_project("p1".into(), "Talk".into(), Rational::from_int(25)).unwrap(),
+    )
+    .unwrap();
+    let pages = |rev: u64| {
+        let project = project.clone();
+        move |c: &Call| {
+            assert_eq!(c.method, "project.snapshot");
+            Ok(snapshot_page(&project, 100_000, asked_page(c), rev))
+        }
+    };
+    let d = dirs();
+    let (end, calls) = run_with(&d, run_of("snapshot-rev", "export"), json!([]), pages(3));
+    assert_eq!(value(end)["direction"], "export");
+    assert_eq!(calls.len(), 1);
+
+    // The run's snapshot is rev 3: a page of another rev is refused.
+    let d = dirs();
+    let (end, _) = run_with(&d, run_of("snapshot-rev", "export"), json!([]), pages(4));
+    let e = error(end);
+    assert_eq!(e.code, "PLUGIN_PROTOCOL");
+    assert_eq!(e.details["reason"], "snapshotRev");
+    assert_eq!(
+        (e.details["expected"].clone(), e.details["got"].clone()),
+        (json!(3), json!(4))
+    );
 }

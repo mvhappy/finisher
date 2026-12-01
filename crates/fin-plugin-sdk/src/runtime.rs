@@ -141,7 +141,9 @@ impl<P: Plugin> PluginFamily<P> {
         let (call, context) = decode::<P>(job).map_err(error_to_job)?;
         let rev = match &call {
             Call::Command(c) => Some(c.rev),
-            Call::Hook(_) | Call::Analyze(_) | Call::File(_) => None,
+            // A file run reads the snapshot held at submit: its pages are of that rev.
+            Call::File(f) => f.run.snapshot.as_ref().map(|s| s.rev),
+            Call::Hook(_) | Call::Analyze(_) => None,
         };
         let host = Host::new(
             ctx.reporter(),
@@ -178,20 +180,17 @@ impl<P: Plugin> PluginFamily<P> {
 /// unchanged.
 fn stamp_file(out: FileResult, host_reads_floor: bool) -> FileResult {
     match out {
-        FileResult::Import { tx } => match stamp(tx.into_command_out(), host_reads_floor) {
-            CommandOut::Tx {
-                ops,
-                schema_version,
-                min_schema_version,
-            } => FileResult::Import {
-                tx: fin_plugin_api::protocol::FileTx {
-                    ops,
-                    schema_version,
-                    min_schema_version,
-                },
-            },
-            CommandOut::Data { .. } => unreachable!("a transaction stays one"),
-        },
+        FileResult::Import { mut tx } => {
+            let schema = tx.schema_version.unwrap_or(fin_core::model::SCHEMA_VERSION);
+            let ours = schema == fin_core::model::SCHEMA_VERSION;
+            tx.min_schema_version = match (host_reads_floor, tx.min_schema_version) {
+                (false, _) => None,
+                (true, None) if ours => fin_core::upgrade::floor_for(schema),
+                (true, set) => set,
+            };
+            tx.schema_version = Some(schema);
+            FileResult::Import { tx }
+        }
         out => out,
     }
 }

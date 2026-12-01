@@ -250,8 +250,8 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
   }
 
   /** The job's host. */
-  const hostOf = (j: Running, ctx: PluginContext, run: CommandRun | undefined, start: PluginStart): Host =>
-    new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files), (p) => report(j, p));
+  const hostOf = (j: Running, ctx: PluginContext, run: CommandRun | undefined, start: PluginStart, rev?: number): Host =>
+    new Host(ctx, run, j.abort.signal, (m, p) => call(j, m, p), new JobFiles(roots, ctx.handles, start.files), (p) => report(j, p), rev);
 
   /** Ends `j` with `outcome` (a cancelled job always as `JOB_CANCELLED`); `ready` or exit next. */
   function finish(j: Running, outcome: { readonly error: JobError } | { readonly value: CommandOut | HookReply | AnalyzeResult | FileResult }, exit = !warm): void {
@@ -317,7 +317,8 @@ export function runPlugin(def: PluginDefinition, io: EnvelopeIo, argv: ReadonlyA
     const ctx = contextOf(extra);
     const handler = Object.hasOwn(fileCommands, c.command) ? fileCommands[c.command] : undefined;
     if (handler === undefined) throw unknownFileCommand(c.command);
-    const host = hostOf(j, ctx, undefined, start);
+    // The snapshot held at submit: its pages are of that rev.
+    const host = hostOf(j, ctx, undefined, start, c.run.snapshot?.rev);
     return void finish(j, { value: toFileOut(await handler(c, host), c.run, (tx) => stampTx(tx, host)) });
   }
 

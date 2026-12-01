@@ -4,7 +4,7 @@
 //! (read) and `out/` (write) as the handles `in` and `out`.
 //!
 //! A handler reads its input from `in/<name>` ([`FileCall::read_input`]: the host staged it
-//! before the process started, so the file is the run's declared size and BLAKE3) and writes its
+//! before the process started, so the file is the run's declared size) and writes its
 //! declared outputs to `out/` ([`FileCall::write_output`]: whole, synced, its size the declared
 //! one). It answers the [`FileResult`] of its run's direction; the SDK checks that answer with
 //! [`FileResult::check`] before it sends it, so a result of another direction, an export that
@@ -16,8 +16,16 @@
 //! **Errors.** A command the code lacks (its manifest names one) is [`FileCall::unknown`]:
 //! `PLUGIN_PROTOCOL {reason: unknownFileCommand, command}`. A run without the input its direction
 //! reads is `PLUGIN_PROTOCOL {reason: params}`; an input that is not the file the run declares
-//! `{reason: size | hash, file}`; an output that is not a plain name is `PLUGIN_OUTPUT_INVALID
+//! `{reason: size, file}`; an output that is not a plain name is `PLUGIN_OUTPUT_INVALID
 //! {reason: name, file}`, one over [`MAX_EXPORT_BYTES`] `{reason: size, file, bytes, max}`.
+//!
+//! **Whole buffers.** `read_input` and `write_output` hold the whole file in memory. For a large
+//! file, stream through [`Host::open`] (`"in"` / `"out"`) instead; a publish sends its input with
+//! `net.fetch`'s `body: {in: "<name>"}` (Decision 7), never read into memory.
+//!
+//! **Grants.** A cold job grants directories, not files: `in/` (read) and `out/` (write) as the
+//! handles `in` and `out`, so the process may open any name beneath them, not only the run's input
+//! and declared outputs.
 
 use fin_plugin_api::protocol::errors::codes::{PLUGIN_OUTPUT_INVALID, PLUGIN_PROTOCOL};
 use fin_plugin_api::protocol::{
@@ -72,9 +80,10 @@ impl FileCall {
     }
 
     /// The whole of the input, `in/<name>`: at most the run's declared size, exactly that size
-    /// and the declared BLAKE3 (the host copied it so before the process started). Another file
-    /// is `PLUGIN_PROTOCOL {reason: size | hash, file}`; the read's own refusals are
-    /// [`Host::read_whole`]'s.
+    /// (the host copied it so before the process started). Another size is `PLUGIN_PROTOCOL
+    /// {reason: size, file}`; the read's own refusals are [`Host::read_whole`]'s. The BLAKE3 the
+    /// run declares is the host's: `in/` is the host's and mapped read-only, so it is not
+    /// re-verified here.
     pub fn read_input(&self, host: &Host) -> Result<Vec<u8>, PluginError> {
         let input = self.input()?;
         if !file_name_ok(&input.name) {
@@ -83,9 +92,6 @@ impl FileCall {
         let bytes = host.read_whole("in", &input.name, input.bytes)?;
         if bytes.len() as u64 != input.bytes {
             return Err(input_error("size", &input.name));
-        }
-        if blake3::hash(&bytes).to_hex().as_str() != input.blake3 {
-            return Err(input_error("hash", &input.name));
         }
         Ok(bytes)
     }

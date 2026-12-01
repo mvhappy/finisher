@@ -2,11 +2,11 @@
 // names `plugin.file` v1, a handler reads `in/<name>`, writes its declared outputs to `out/`
 // and answers the `FileResult` of its run's direction, checked before the answer. The cases are
 // `crates/fin-plugin-sdk/tests/file_command.rs`'s: both SDKs, one behaviour.
-import { mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { blake3Hex, rootEnvName } from "../src/index.ts";
+import { blake3Hex, MODEL_FLOOR, MODEL_SCHEMA, rootEnvName } from "../src/index.ts";
 import { bundle } from "../tools/bundle.mjs";
 import { FakeHost } from "./fake-host.ts";
 
@@ -32,13 +32,14 @@ afterEach(() => {
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 let n = 0;
-type Dirs = { readonly input: string; readonly output: string };
+type Dirs = { readonly root: string; readonly input: string; readonly output: string; readonly tmp: string };
 
 function jobDirs(): Dirs {
   const root = join(tmp, `job-${++n}`);
-  const d = { input: join(root, "in"), output: join(root, "out") };
+  const d = { root, input: join(root, "in"), output: join(root, "out"), tmp: join(root, "tmp") };
   mkdirSync(d.input, { recursive: true });
   mkdirSync(d.output, { recursive: true });
+  mkdirSync(d.tmp, { recursive: true });
   return d;
 }
 
@@ -53,12 +54,12 @@ function runOf(command: string, direction: "import" | "export" | "publish"): Rec
 }
 
 function start(d: Dirs, main = plugin): FakeHost {
-  const h = new FakeHost([main], { [rootEnvName("in")!]: d.input, [rootEnvName("out")!]: d.output, [rootEnvName("tmp")!]: d.input });
+  const h = new FakeHost([main], { [rootEnvName("in")!]: d.input, [rootEnvName("out")!]: d.output, [rootEnvName("tmp")!]: d.tmp });
   hosts.push(h);
   return h;
 }
 
-function fileJob(h: FakeHost, run: Record<string, unknown>): void {
+function fileJob(h: FakeHost, run: Record<string, unknown>, features: string[] = []): void {
   const extra = {
     hostApi: "1.6.0",
     plugin: { id: "@test/files", version: "0.1.0" },
@@ -66,7 +67,7 @@ function fileJob(h: FakeHost, run: Record<string, unknown>): void {
     handles: { in: { kind: "dir", access: "read" }, out: { kind: "dir", access: "readWrite" }, tmp: { kind: "dir", access: "readWrite" } },
     locale: "en",
     limits: { timeoutS: 600, messageBytes: 1 << 20, pageBytes: 768_000 },
-    features: [],
+    features,
   };
   h.start({ id: "j1", kind: "plugin.file", kindVersion: 1, attempt: 1, params: run, extra } as never, 5000, [
     { name: "in/", handle: "in", path: "", mode: "read" },
@@ -74,13 +75,14 @@ function fileJob(h: FakeHost, run: Record<string, unknown>): void {
   ]);
 }
 
-async function runOne(d: Dirs, run: Record<string, unknown>) {
+async function runOne(d: Dirs, run: Record<string, unknown>, features: string[] = [], setup?: (h: FakeHost) => void) {
   const h = start(d);
-  fileJob(h, run);
+  setup?.(h);
+  fileJob(h, run, features);
   const end = (await h.outcome("j1")) as unknown as { t: string; value?: unknown; error?: { code: string; message: string; details?: Record<string, unknown> } };
   expect(await h.exited).toBe(0);
   expect(h.problems).toEqual([]);
-  expect(h.got.filter((m) => m.t === "call")).toEqual([]);
+  if (setup === undefined) expect(h.got.filter((m) => m.t === "call")).toEqual([]);
   return end;
 }
 
@@ -134,10 +136,11 @@ describe("a file command plugin", () => {
     let end = await runOne(d, runOf("import-vtt", "import"));
     expect([end.error?.code, end.error?.details?.reason]).toEqual(["PLUGIN_PROTOCOL", "size"]);
 
-    const e = jobDirs();
-    writeFileSync(join(e.input, "talk.vtt"), VTT.replace("hello", "HELLO"));
-    end = await runOne(e, runOf("import-vtt", "import"));
-    expect([end.error?.code, end.error?.details?.reason]).toEqual(["PLUGIN_PROTOCOL", "hash"]);
+    // A file short of its declared size is refused too (the read's own cap only stops a larger one).
+    const short = jobDirs();
+    writeFileSync(join(short.input, "talk.vtt"), VTT.slice(0, -1));
+    end = await runOne(short, runOf("import-vtt", "import"));
+    expect([end.error?.code, end.error?.details?.reason]).toEqual(["PLUGIN_PROTOCOL", "size"]);
 
     const run = runOf("import-vtt", "import");
     delete run.input;
@@ -153,7 +156,50 @@ describe("a file command plugin", () => {
     expect([end.error?.code, end.error?.details?.rule]).toEqual(["PLUGIN_OUTPUT_INVALID", "files"]);
     end = await runOne(d, runOf("bad-name", "export"));
     expect([end.error?.code, end.error?.details?.reason]).toEqual(["PLUGIN_OUTPUT_INVALID", "name"]);
-    expect(existsSync(join(d.output, "x.edl"))).toBe(false);
+    // `../x.edl` would land in the job's root, beside `in/` and `out/`: nothing was written.
+    expect(existsSync(join(d.root, "x.edl"))).toBe(false);
+    expect(readdirSync(d.output)).toEqual([]);
     // An extension that is not the type's is the host's check (it holds the media-type table).
+  });
+
+  test("an export's files and a receipt are checked: duplicates, count, total size, a negative size, the receipt's text", async () => {
+    const d = jobDirs();
+    let end = await runOne(d, runOf("duplicate", "export"));
+    expect([end.error?.code, end.error?.details]).toEqual(["FILE_OUTPUT_INVALID", { file: "CUT.edl", reason: "duplicate" }]);
+    end = await runOne(d, runOf("many-files", "export"));
+    expect([end.error?.code, end.error?.details]).toEqual(["FILE_OUTPUT_INVALID", { file: "f16.edl", reason: "tooMany" }]);
+    end = await runOne(d, runOf("too-large", "export"));
+    expect([end.error?.code, end.error?.details]).toEqual(["FILE_OUTPUT_INVALID", { file: "b.edl", reason: "tooLarge" }]);
+    end = await runOne(d, runOf("negative-bytes", "export"));
+    expect([end.error?.code, end.error?.details]).toEqual(["FILE_OUTPUT_INVALID", { file: "a.edl", reason: "tooLarge" }]);
+    end = await runOne(d, runOf("long-receipt", "publish"));
+    expect([end.error?.code, end.error?.details]).toEqual(["PLUGIN_OUTPUT_INVALID", { reason: "schema", rule: "receipt" }]);
+  });
+
+  test("an import's tx floor goes only to a host that reads it", async () => {
+    const txOf = async (features: string[], command = "import-vtt") => {
+      const d = jobDirs();
+      writeFileSync(join(d.input, "talk.vtt"), VTT);
+      return ((await runOne(d, runOf(command, "import"), features)).value as { tx: { schemaVersion?: number; minSchemaVersion?: number } }).tx;
+    };
+    const withFloor = await txOf(["wire:tx.minSchemaVersion"]);
+    expect([withFloor.schemaVersion, withFloor.minSchemaVersion]).toEqual([MODEL_SCHEMA, MODEL_FLOOR]);
+    const without = await txOf([]);
+    expect(without.schemaVersion).toBe(MODEL_SCHEMA);
+    expect("minSchemaVersion" in without).toBe(false);
+    // A floor the handler names is kept for a host that reads it and dropped for one that does not
+    // (this build's own floor is none yet, so the default above cannot tell).
+    expect((await txOf(["wire:tx.minSchemaVersion"], "import-floor")).minSchemaVersion).toBe(1);
+    expect("minSchemaVersion" in (await txOf([], "import-floor"))).toBe(false);
+  });
+
+  test("snapshot pages are pinned to the run's rev", async () => {
+    const pages = (rev: number) => (h: FakeHost) => {
+      h.calls["project.snapshot"] = (p: { page?: number }) => ({ bytesB64: Buffer.from("{}").toString("base64"), page: p.page ?? 0, pages: 1, rev });
+    };
+    const ok = await runOne(jobDirs(), runOf("snapshot-rev", "export"), [], pages(3));
+    expect(ok.t).toBe("result");
+    const bad = await runOne(jobDirs(), runOf("snapshot-rev", "export"), [], pages(4));
+    expect([bad.error?.code, bad.error?.details]).toMatchObject(["PLUGIN_PROTOCOL", { reason: "snapshotRev", expected: 3, got: 4 }]);
   });
 });

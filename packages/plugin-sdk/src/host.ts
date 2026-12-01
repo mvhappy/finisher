@@ -77,11 +77,13 @@ export class Host {
   readonly #call: CallFn;
   readonly #files: JobFiles;
   readonly #report: ((p: ProgressReport) => void) | undefined;
+  readonly #rev: number | undefined;
 
   /** @internal Built by the runtime for each job. */
-  constructor(context: PluginContext, run: CommandRun | undefined, signal: AbortSignal, call: CallFn, files?: JobFiles, report?: (p: ProgressReport) => void) {
+  constructor(context: PluginContext, run: CommandRun | undefined, signal: AbortSignal, call: CallFn, files?: JobFiles, report?: (p: ProgressReport) => void, rev?: number) {
     this.context = context;
     this.run = run;
+    this.#rev = run?.rev ?? rev;
     this.signal = signal;
     this.#call = call;
     this.#files = files ?? new JobFiles(new Map(), context.handles, []);
@@ -148,7 +150,7 @@ export class Host {
     const first = (await this.#call("project.snapshot", {})) as ProjectSnapshotPage;
     const pages = first.pages;
     if (!Number.isInteger(pages) || pages < 1) throw protocolError("a snapshot has no pages", { reason: "snapshotPages", page: 0, expected: 1, got: pages });
-    const rev = this.run?.rev ?? first.rev;
+    const rev = this.#rev ?? first.rev;
     const parts: Buffer[] = [];
     for (let page = 0; page < pages; page++) {
       const p = page === 0 ? first : ((await this.#call("project.snapshot", { page })) as ProjectSnapshotPage);
