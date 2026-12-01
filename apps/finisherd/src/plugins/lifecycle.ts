@@ -25,7 +25,7 @@ import { Effect, Semaphore } from "effect";
 import { ulid } from "../control/ulid.ts";
 import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
 import { agentsBase, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
-import { bundledNotices, pendingUpdates } from "./pending-updates.ts";
+import { bundledAcks, pendingUpdates } from "./pending-updates.ts";
 import { refreshUpdates } from "./refresh-updates.ts";
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
@@ -114,7 +114,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
   const { native, tables, clock } = deps;
   const names = commandNamesOf(tables.store);
   const pending = pendingUpdates(tables);
-  const notices = bundledNotices(tables);
+  const acks = bundledAcks(tables);
   const lock = Semaphore.makeUnsafe(1);
   const locked = <A, E>(self: Effect.Effect<A, E>) => lock.withPermits(1)(deps.changed === undefined ? self : Effect.ensuring(self, deps.changed));
   /** A code plugin's processes stop (none run for content packs). */
@@ -218,6 +218,11 @@ export function makeLifecycle(deps: LifecycleDeps) {
         const full = p.id === row.pluginId || !whatItIs.hasStoreFolder(p) ? undefined : tables.installedFull(p.id);
         return full === undefined ? [] : [full.dir];
       });
+      // The root again, right before anything is placed (review, codex): registry add and remove
+      // take this lock too (`exclusive`), so it is the root the approval checked.
+      if (row.registryId !== undefined && tables.rootOf(row.registryId) !== row.rootSha256) {
+        return yield* Effect.fail(finError("PLAN_MISMATCH", `registry ${row.registryId} is not the registry the plan was made from`, { reason: "registry" }, "Make a new plan."));
+      }
       const placed = yield* attemptJson<InstalledPlugin>(() => native.commit(row.id, row.digest, JSON.stringify({ copyleft: accept.copyleft, thirdPartyCode: accept.thirdPartyCode }), JSON.stringify({ installedDirs: dirs }))).pipe(
         Effect.tapError((e) => Effect.sync(() => (e.code === "PLAN_EXPIRED" || (e.code === "PLAN_MISMATCH" && (e.details as { reason?: unknown } | undefined)?.reason !== "digest") ? tables.deletePlan(row.id) : undefined))),
       );
@@ -381,7 +386,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
       yield* attempt(() => native.removePlugin(id, row.version, purgeData)).pipe(Effect.catchIf((e) => e.code === "PLUGIN_NOT_INSTALLED", () => Effect.void));
       // Its command names stay, none live (#550, owner question (e)): a reinstall cannot shed a deny.
       // Its per-project crash loops go with it (8J Task 1); an update keeps them.
-      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id), pending.clear(id), notices.clear(id))), catch: toFinError });
+      yield* Effect.try({ try: () => tables.store.tx(() => (tables.deletePlugin(id), tables.crashLoops.dropPlugin(id), names.uninstalled(id), pending.clear(id), acks.clear(id))), catch: toFinError });
       return row;
     });
 
@@ -490,6 +495,12 @@ export function makeLifecycle(deps: LifecycleDeps) {
     revokeBundled,
     restoreBundled,
     install: (req: PluginInstallRequest, by: Asker) => locked(commit(req, by)),
+    /**
+     * Runs `self` under the lock of approvals and commits, without their content resync: registry
+     * add, remove and forget, so no registry changes between an approval's root check and the
+     * placement it checked for (review, codex).
+     */
+    exclusive: <A, E>(self: Effect.Effect<A, E>): Effect.Effect<A, E> => lock.withPermits(1)(self),
     remove: (id: string, purgeData: boolean) => locked(remove(id, purgeData)),
     /** `project`: ends that project's crash loop alone (8J Task 1; `projectEnableRefusal`). */
     enable: (id: string, project?: ProjectEnable) => locked(changeState(id, true, project)),

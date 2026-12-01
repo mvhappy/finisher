@@ -320,6 +320,31 @@ describe("bundled and developer plugins", () => {
     expect([await notice(s, CONSOLE), column(PROBE)]).toEqual([undefined, 1]);
   });
 
+  test("bundled_notice_survives_a_rebuild_and_a_crash_after_the_install", async () => {
+    // Review (codex): the notice is the widening of the installed grants over the ones a person
+    // last acknowledged (`plugins.bundledAck.<id>`), derived when read: no later step can lose it.
+    const root = bundledRoot();
+    const s = f.service({ bundledRoot: root });
+    standIn(s, [codeTree(root, "probe-net", "1.0.0", [NET])]);
+    await run(s.plugins.syncBundled());
+    const wider = net(...NET.origins, ORIGIN_B);
+    const asksMore = { from: "1.0.0", added: [], widened: [{ granted: NET, asked: wider }], riskUp: expect.any(Boolean) };
+    // The crash: the replacement's install commits, and nothing after it runs.
+    const v11 = codeTree(root, "probe-net", "1.1.0", [wider]);
+    await run(s.life.installBundled(root, v11));
+    const restarted = f.service({ bundledRoot: root });
+    standIn(restarted, [v11]);
+    await run(restarted.plugins.syncBundled());
+    expect([restarted.tables.installedOne(PROBE)?.version, column(PROBE)]).toEqual(["1.1.0", 0]);
+    expect(await notice(restarted, AGENT)).toEqual(asksMore);
+    // A rebuild of 1.1.0 that keeps the wider grants asks for nothing new: the unread notice stays.
+    writeFileSync(join(root, "probe-net", "dist", "plugin.mjs"), "export const rebuilt = true;\n");
+    standIn(restarted, [{ id: PROBE, version: "1.1.0", treeHash: hooks.treeHash(join(root, "probe-net")) }]);
+    await run(restarted.plugins.syncBundled());
+    expect(await notice(restarted, CONSOLE)).toEqual(asksMore);
+    expect(await notice(restarted, CONSOLE)).toBeUndefined();
+  });
+
   test("dev_net_plugin_asked", async () => {
     const s = f.service();
     const manifest = (id: string, permissions: object[]) =>

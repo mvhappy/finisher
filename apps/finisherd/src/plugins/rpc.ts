@@ -197,8 +197,9 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
         // `executables` (8C Decision 18) is in-process until the contract carries it.
         Effect.map(plugins.installed(), (list) => {
           const { executables: _executables, ...bundled } = plugins.bundled();
-          // A bundled notice is seen once a person's listing has shown it (#877); an agent's does not count.
-          if (by.present) plugins.bundledSeen(bundled.plugins.filter((p) => p.asksMore !== undefined).map((p) => p.id));
+          // A person's listing acknowledges the bundled plugins' grants it showed (#877): their
+          // notices end. An agent's listing does not count.
+          if (by.present) plugins.bundledSeen(bundled.plugins.filter((p) => p.ok).map((p) => p.id));
           return { plugins: list, bundled, ...(plugins.problems().length === 0 ? {} : { problems: plugins.problems() }) };
         }),
       );

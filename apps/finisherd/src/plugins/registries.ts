@@ -69,7 +69,7 @@ export interface PluginsShape {
   readonly content: Content;
   /** The bundled plugins' integrity, as the last start found it (Task 10). */
   readonly bundled: () => BundledStatus;
-  /** A person's listing showed these bundled plugins' notices (#877): seen, so not shown again. */
+  /** A person's listing showed these bundled plugins (#877): their grants are acknowledged, their notices end. */
   readonly bundledSeen: (ids: ReadonlyArray<string>) => void;
   /** Installs, updates and checks the plugins that come with the app (Task 10); runs at start. */
   readonly syncBundled: () => Effect.Effect<BundledStatus, FinError>;
@@ -201,8 +201,9 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     lifecycle,
     registries,
     status,
+    // Under the lifecycle's lock: a registry never changes during an approval (review, codex).
     add: (req, by) =>
-      Effect.gen(function* () {
+      lifecycle.exclusive(Effect.gen(function* () {
         const added = yield* attemptJson<RegistryStatus>(() => native.registryAdd(JSON.stringify(req.cfg), JSON.stringify(req.root)));
         // The folder is trusted now; the row follows. If it cannot be written the registry is
         // taken back, so neither half is left behind.
@@ -211,13 +212,13 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
           catch: toFinError,
         }).pipe(Effect.tapError(() => Effect.ignore(attempt(() => native.registryRemove(added.id)))));
         return entryOf(added, row(added.id));
-      }),
+      })),
     remove: (id) =>
-      Effect.gen(function* () {
+      lifecycle.exclusive(Effect.gen(function* () {
         yield* attempt(() => native.registryRemove(id));
         tables.removeRegistry(id);
-      }),
-    forget: (rootSha256) => attempt(() => native.registryForget(rootSha256)),
+      })),
+    forget: (rootSha256) => lifecycle.exclusive(attempt(() => native.registryForget(rootSha256))),
     refresh: (id, by) =>
       Effect.gen(function* () {
         const ids = id !== undefined ? [id] : (yield* list()).registries.map((r) => r.id);

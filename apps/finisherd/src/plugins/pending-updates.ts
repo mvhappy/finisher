@@ -10,7 +10,7 @@
 // alone: it is shown only while the installed row is the one it was found against (its version and
 // grants), the registry still has the root it was found under, and the index still lists the
 // version, not yanked, with the same target. An install or a removal of the plugin deletes it.
-import type { BundledAsksMore, PendingFound, PendingUpdate } from "@finisher/contracts";
+import type { PendingFound, PendingUpdate } from "@finisher/contracts";
 import type { InstallPlan, PermissionDiff, PluginInfo, VersionInfo } from "@finisher/core-types";
 import { baseOf } from "./plans.ts";
 import type { PluginTables } from "./tables.ts";
@@ -101,48 +101,53 @@ export type PendingUpdates = ReturnType<typeof pendingUpdates>;
 /** The wire's `pendingUpdate` of a row: the record without the plugin and the version it replaces. */
 export const pendingOfRow = ({ id: _id, from: _from, ...rest }: PendingFound): PendingUpdate => rest;
 
-const NOTICE = "plugins.bundledNotice.";
+const ACK = "plugins.bundledAck.";
 
-/** A bundled notice as stored: the wire's and the version it is of. */
-interface StoredNotice extends BundledAsksMore {
+/** The grants of a bundled plugin a person last acknowledged, and its version then. */
+export interface BundledAck {
   readonly version: string;
+  /** Canonical JSON of each permission, as `plugin_grants` holds them. */
+  readonly grants: ReadonlyArray<string>;
 }
 
 /**
- * The notices of bundled replacements that ask for more (owner decision 2026-11-30, option (a),
- * Gitea #877): the app update installed the version, and the person is told what it asks for
- * until they have seen it. A `meta` row each (`plugins.bundledNotice.<id>`, JSON; no migration),
- * so a restart before anyone looked keeps it. Shown while the installed row is still the version
- * it is of; seen, and gone, once a person's `plugin.list` has shown it (an agent's listing does
- * not count). A removal of the plugin deletes it.
+ * What a person last acknowledged of each bundled plugin (owner decision 2026-11-30, option (a),
+ * Gitea #877): an app update installs a bundled version that asks for more, and the person's
+ * notice is the widening of the installed grants over these, derived whenever it is read
+ * (`appUpdateAsksMore`), so no step between an install and a listing can lose it. A `meta` row
+ * each (`plugins.bundledAck.<id>`, JSON; no migration). Set to the installed grants when absent
+ * (a first install, or one from before this record) and by a person's `plugin.list`; deleted only
+ * by the plugin's removal.
  */
-export function bundledNotices(tables: PluginTables) {
+export function bundledAcks(tables: PluginTables) {
   const db = tables.store.db;
-  const get = (id: string): StoredNotice | undefined => {
-    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(NOTICE + id) as { value: string } | undefined;
+  const get = (id: string): BundledAck | undefined => {
+    const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(ACK + id) as { value: string } | undefined;
     if (row === undefined) return undefined;
     try {
-      return JSON.parse(row.value) as StoredNotice;
+      return JSON.parse(row.value) as BundledAck;
     } catch {
       return undefined;
     }
   };
-  const clear = (id: string): void => {
-    db.prepare("DELETE FROM meta WHERE key = ?").run(NOTICE + id);
+  /** Acknowledges `id`'s installed version and grants; nothing when it is not installed. */
+  const acknowledge = (id: string): void => {
+    const row = tables.installedOne(id);
+    if (row === undefined) return;
+    const ack: BundledAck = { version: row.version, grants: tables.grants(id) };
+    db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(ACK + id, JSON.stringify(ack));
   };
   return {
-    record(id: string, version: string, notice: BundledAsksMore): void {
-      const stored: StoredNotice = { version, ...notice };
-      db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(NOTICE + id, JSON.stringify(stored));
+    get,
+    acknowledge,
+    /** Acknowledges what is installed when nothing was yet: no notice for what nobody was told before. */
+    ensure(id: string): void {
+      if (get(id) === undefined) acknowledge(id);
     },
-    clear,
-    /** `id`'s notice while the installed version is the one it is of. */
-    current(id: string): BundledAsksMore | undefined {
-      const s = get(id);
-      if (s === undefined || tables.installedOne(id)?.version !== s.version) return undefined;
-      return { from: s.from, added: s.added, widened: s.widened, riskUp: s.riskUp };
+    clear(id: string): void {
+      db.prepare("DELETE FROM meta WHERE key = ?").run(ACK + id);
     },
   };
 }
 
-export type BundledNotices = ReturnType<typeof bundledNotices>;
+export type BundledAcks = ReturnType<typeof bundledAcks>;

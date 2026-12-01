@@ -57,6 +57,58 @@ describe("M1: a registry id is not a trust root", () => {
     expect(plan.warnings?.map((w) => w.code) ?? []).not.toContain("registryChanged");
   });
 
+  // Review (codex): registry add and remove ran outside the lifecycle's lock, so a registry could
+  // go or change between an approval's root check and its commit: the package was placed, the
+  // advisory lookup then failed, and its folder was left without a row. They take the lock now.
+  const consistent = (s: Setup, id: string) => {
+    const row = s.tables.installedFull(id);
+    expect(f.storeDirs(id).map((d) => join("store", ...id.split("/"), d))).toEqual(row === undefined ? [] : [row.dir]);
+    return row;
+  };
+
+  test("registry_removal_while_an_approval_waits_leaves_no_orphan", async () => {
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    const staged = s.native.stagedPlan.bind(s.native);
+    let removal: Promise<unknown> | undefined;
+    s.native.stagedPlan = (planId: string) => {
+      removal ??= run(s.plugins.remove("team"));
+      return staged(planId);
+    };
+    const exit = await Effect.runPromiseExit(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    await removal;
+    // The approval held the lock: it finished against the root it checked, then the registry went.
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(consistent(s, "@acme/pack")).toMatchObject({ version: "1.0.0", rootSha256: s.reg.rootSha256 });
+    expect(s.tables.registry("team")).toBeUndefined();
+  });
+
+  test("registry_removed_before_an_approval_places_nothing", async () => {
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    await run(s.plugins.remove("team"));
+    const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["PLAN_MISMATCH", "registry"]);
+    expect(consistent(s, "@acme/pack")).toBeUndefined();
+  });
+
+  test("registry_replacement_while_an_approval_waits_uses_the_checked_root", async () => {
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    // The new root disables the old root's version: its advisory must not reach this approval.
+    const other = f.registry({ packages: ["@acme/pack@2.0.0"], advisories: [advisory("@acme/pack", "1.0.0")] });
+    const staged = s.native.stagedPlan.bind(s.native);
+    let swap: Promise<unknown> | undefined;
+    s.native.stagedPlan = (planId: string) => {
+      swap ??= swapRegistry(s, other);
+      return staged(planId);
+    };
+    const exit = await Effect.runPromiseExit(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    await swap;
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(consistent(s, "@acme/pack")).toMatchObject({ version: "1.0.0", rootSha256: s.reg.rootSha256, state: "active", enabled: true });
+  });
+
   test("another_registry_named_by_the_person_warns", async () => {
     const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
     const second = f.registry({ packages: ["@acme/pack@1.1.0"] });

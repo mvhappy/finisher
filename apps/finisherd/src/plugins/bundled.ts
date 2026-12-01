@@ -6,7 +6,7 @@
 //     place by the same lock, plan and rows as an approval. A version that asks for more is
 //     installed too, the app update counting as the person's acceptance (owner decision
 //     2026-11-30, option (a), Gitea #877; `appUpdateAsksMore`): the person gets a
-//     one-time notice with the permission diff, and "agents may call this plugin unasked" resets
+//     notice with the permission diff until they have listed it, and "agents may call this plugin unasked" resets
 //     to ask (8J Decision 4);
 //   - it matches what is installed: nothing changes (a revoked one is restored);
 //   - it does not match (a changed, added, missing or unreadable file): never installed; an
@@ -31,8 +31,8 @@ import type { PermissionDiff } from "@finisher/core-types";
 import type { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
-import { attemptJson, toFinError } from "../errors.ts";
-import { asksMoreOfDiff, bundledNotices, diffAsksMore } from "./pending-updates.ts";
+import { attemptJson } from "../errors.ts";
+import { asksMoreOfDiff, bundledAcks, diffAsksMore } from "./pending-updates.ts";
 import type { Installed, Lifecycle } from "./lifecycle.ts";
 import { installedBy, verifiedBy } from "./provenance.ts";
 import { actorOf } from "./tables.ts";
@@ -99,7 +99,7 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   /** The compiled-in native packages (those with a platform-free hash). */
   const nativeIds = new Set((JSON.parse(native.bundledList()) as Array<{ id: string; restHash?: string }>).filter((e) => e.restHash !== undefined).map((e) => e.id));
   let status: BundledStatus = { integrity: bundledIntegrity(), executables, plugins: [] };
-  const notices = bundledNotices(tables);
+  const acks = bundledAcks(tables);
   const by = installedBy.app;
   const record = (kind: "plugin.install" | "plugin.update" | "plugin.grant" | "plugin.revoke" | "plugin.enable" | "plugin.agents", details: Record<string, unknown>, code?: string) =>
     audit.append({ kind, principal: { kind: by.kind, id: by.id }, outcome: "ok", ...(code === undefined ? {} : { code }), details: code === undefined ? details : { ...details, code } });
@@ -120,26 +120,32 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   };
 
   /**
-   * A bundled replacement that asks for more (owner decision 2026-11-30, option (a), Gitea #877):
-   * the app update is the acceptance, so it was installed, and this is the person's notice, kept
-   * until they have seen it (`bundledNotices`; the audit row keeps its count). An update's plan
-   * has the diff; a rebuild of the installed version is planned as an install, so its new
-   * permissions are diffed against the grants it replaced (`granted`). A first install asks for
-   * nothing beyond anything. This is the one place that decides it.
+   * A bundled plugin that asks for more than a person last acknowledged (owner decision
+   * 2026-11-30, option (a), Gitea #877): an app update installed it, the app update being the
+   * acceptance, and this is the person's notice: the widening of the installed grants over the
+   * acknowledged ones (`bundledAcks`), derived from those two records whenever it is read, so a
+   * rebuild, a restart or a crash after the install neither loses nor invents it. The audit row
+   * keeps the count. This is the one place that decides it.
    */
-  const appUpdateAsksMore = (done: Installed, replaced: { readonly version: string; readonly granted: ReadonlyArray<string> } | undefined): BundledAsksMore | undefined => {
-    if (replaced === undefined) return undefined;
-    const d: PermissionDiff =
-      done.action === "install"
-        ? (JSON.parse(native.permissionDiff(`[${replaced.granted.join(",")}]`, JSON.stringify(done.plan.permissions.map((p) => p.permission)))) as PermissionDiff)
-        : done.plan.diff;
-    return diffAsksMore(d) ? { from: done.plan.from ?? replaced.version, ...asksMoreOfDiff(d) } : undefined;
+  const appUpdateAsksMore = (id: string): BundledAsksMore | undefined => {
+    const ack = acks.get(id);
+    if (ack === undefined || tables.installedOne(id) === undefined) return undefined;
+    let d: PermissionDiff;
+    try {
+      d = JSON.parse(native.permissionDiff(`[${ack.grants.join(",")}]`, `[${tables.grants(id).join(",")}]`)) as PermissionDiff;
+    } catch {
+      // Grants this build cannot read: no diff to show.
+      return undefined;
+    }
+    return diffAsksMore(d) ? { from: ack.version, ...asksMoreOfDiff(d) } : undefined;
   };
 
   const one = (v: Verified, folders: ReadonlySet<string>): Effect.Effect<BundledItem, FinError> =>
     Effect.gen(function* () {
       const item: BundledItem = { id: v.id, version: v.version, ok: v.ok, ...(v.code === undefined ? {} : { code: v.code }) };
       const row = tables.installedFull(v.id);
+      // What a person was last told of it; an install from before the record is acknowledged as it is.
+      if (row !== undefined) acks.ensure(v.id);
       if (!v.ok) {
         if (yield* lifecycle.revokeBundled(v.id)) record("plugin.revoke", { pluginId: v.id, version: row?.version ?? v.version }, "PLUGIN_BUNDLED_MISMATCH");
         return item;
@@ -153,17 +159,13 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
         if ((yield* lifecycle.restoreBundled(v.id)) === "enabled") record("plugin.enable", { pluginId: v.id });
         return item;
       }
-      // What it replaces, read before the replacement deletes or rewrites the row.
-      const replaced = row === undefined ? undefined : { version: row.version, granted: tables.grants(v.id) };
       const done = yield* lifecycle.installBundled(root, v);
       if (done === undefined) return item;
       audited(done);
-      const notice = yield* Effect.try({ try: () => appUpdateAsksMore(done, replaced), catch: toFinError });
-      if (notice === undefined) {
-        notices.clear(v.id);
-        return item;
-      }
-      notices.record(v.id, v.version, notice);
+      // A first install: what it holds is what the person has.
+      if (row === undefined) acks.ensure(v.id);
+      const notice = appUpdateAsksMore(v.id);
+      if (notice === undefined) return item;
       const reset = done.agents?.reset === true ? "; agents ask again before calling it" : "";
       yield* Effect.logWarning(`finisherd: the app update replaced bundled plugin ${v.id} ${notice.from} with ${v.version}, which asks for more permissions (finisherd plugin ls shows them)${reset}`);
       return item;
@@ -191,11 +193,11 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
       return status;
     });
 
-  /** The status with each plugin's notice that a person has not seen yet (`bundledNotices`). */
+  /** The status with each plugin's notice, derived now (`appUpdateAsksMore`). */
   const current = (): BundledStatus => ({
     ...status,
     plugins: status.plugins.map((p) => {
-      const notice = p.ok ? notices.current(p.id) : undefined;
+      const notice = p.ok ? appUpdateAsksMore(p.id) : undefined;
       return notice === undefined ? p : { ...p, asksMore: notice };
     }),
   });
@@ -203,9 +205,9 @@ export function makeBundled({ native, tables, lifecycle, audit, root }: BundledD
   return {
     sync,
     status: current,
-    /** A person's listing showed `ids`' notices: they are seen, and gone. */
+    /** A person's listing showed these bundled plugins: what they hold now is acknowledged. */
     seen: (ids: ReadonlyArray<string>): void => {
-      for (const id of ids) notices.clear(id);
+      for (const id of ids) acks.acknowledge(id);
     },
     actor: actorOf(by),
   };
