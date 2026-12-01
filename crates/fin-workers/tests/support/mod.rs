@@ -131,7 +131,16 @@ pub fn spawn(family: &str) -> Proc {
 
 /// `fin-workers <args…>` with a cleared environment plus `env`.
 pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
-    spawn_inner(args, env, Stdio::null())
+    let stderr = match std::env::var_os("FIN_TEST_WORKER_STDERR_DIR") {
+        Some(d) => {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::path::Path::new(&d).join(format!("{}-{n}.log", std::process::id()));
+            Stdio::from(std::fs::File::create(p).unwrap())
+        }
+        None => Stdio::null(),
+    };
+    spawn_inner(args, env, stderr)
 }
 
 /// The worker's stderr, line by line: what a test hook in the worker reports.

@@ -20,6 +20,8 @@ mod batch;
 pub mod helper;
 mod kinds;
 pub mod matte_producer;
+#[cfg(target_os = "macos")]
+mod segv_trace;
 pub mod template_hooks;
 #[cfg(windows)]
 mod windows;
@@ -303,6 +305,8 @@ pub(crate) fn spawn_grandchild(detach: Detach, sleep_ms: u64) -> std::io::Result
 static START_CGROUP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 pub fn capture_start() {
+    #[cfg(target_os = "macos")]
+    segv_trace::install();
     START_CGROUP.get_or_init(|| std::fs::read_to_string("/proc/self/cgroup").ok());
 }
 
