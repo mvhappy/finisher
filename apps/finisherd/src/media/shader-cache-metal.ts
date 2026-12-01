@@ -35,7 +35,7 @@ export type MetalRecorder = (file: string, answer: unknown) => Promise<unknown>;
  * `fin-workers media --metal-archive <file>`, unconfined, at background priority, with the
  * child allow-list's environment and the adapter a media worker would get (`FIN_GPU`, and
  * `FIN_GPU_ADAPTER` or the answer's pin); killed after [`METAL_RECORD_TIMEOUT_MS`] or when
- * `finisherd` exits.
+ * `finisherd` exits (a `SIGKILL`ed server cannot; the next start sweeps what it recorded).
  */
 export const recordMetalArchive: MetalRecorder = (file, answer) =>
   new Promise((resolve, reject) => {
@@ -60,7 +60,8 @@ export const recordMetalArchive: MetalRecorder = (file, answer) =>
     child.stderr.on("data", (b: Buffer) => (err = (err + b.toString("utf8")).slice(-OUTPUT_CAP)));
     const kill = () => child.kill("SIGKILL");
     const timer = setTimeout(kill, METAL_RECORD_TIMEOUT_MS);
-    // Never outlives the server: killed when `finisherd` exits (its staging directory is swept at the next start).
+    // Killed when `finisherd` exits normally; one that outlives a killed server finds its staging
+    // directory swept at the next start, so its archive is never published.
     process.once("exit", kill);
     const done = () => {
       clearTimeout(timer);

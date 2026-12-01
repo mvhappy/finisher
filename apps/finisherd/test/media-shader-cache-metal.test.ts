@@ -153,9 +153,11 @@ describe("the Metal archive", () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => (release = r));
     const slow = recorder();
+    const newer = { ...answer, shaderDigest: "ffeeddccbbaa9988" };
     const slowRec: MetalRecorder = async (file, a) => {
       await gate;
-      return slow(file, a);
+      await slow(file, a);
+      return newer;
     };
     // Another shader build answers: the old archive is handed out until the check says so.
     const { cache } = bound({ serverData: sd }, slowRec, { ...report(), worker: { ...BUILD, shaderDigest: "ffeeddccbbaa9988", sandbox: "seatbelt" } });
@@ -164,6 +166,16 @@ describe("the Metal archive", () => {
     release();
     expect(await cache.checked()).toBe("recorded");
     expect(cache.spawn("/srv/jobs/j3/tmp").reads).toHaveLength(1);
+  });
+
+  test("a_recording_for_another_key_is_not_published_and_the_grant_stays_off", async () => {
+    const sd = serverData();
+    expect(await check(bound({ serverData: sd }, recorder()).cache)).toBe("recorded");
+    // The check asks for a new shader build; the recorder answers with the old one.
+    const { cache, logs } = bound({ serverData: sd }, recorder(), { ...report(), worker: { ...BUILD, shaderDigest: "ffeeddccbbaa9988", sandbox: "seatbelt" } });
+    expect(await check(cache)).toBe("recordFailed");
+    expect(logs.join("\n")).toMatch(/not the one the check asked for/);
+    expect(cache.spawn("/srv/jobs/j2/tmp")).toEqual({ env: {}, reads: [] });
   });
 
   test("an_unknown_os_build_hands_out_nothing", async () => {

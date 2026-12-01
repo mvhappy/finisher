@@ -116,7 +116,7 @@ export interface ShaderCacheOptions {
   readonly warm: boolean;
   readonly platform?: NodeJS.Platform;
   /** macOS: the OS build the key holds (default: this machine's, `macosBuild`; given as `undefined`, unknown). */
-  readonly osBuild?: string;
+  readonly osBuild?: string | undefined;
   /** macOS: what records the Metal archive (default `recordMetalArchive`; tests inject one). */
   readonly recordMetal?: MetalRecorder;
   /** A refused warm output (a link, a foreign file). */
@@ -351,10 +351,11 @@ export class ShaderCache {
             return "noAdapter" as const;
           }
           // `#key` is set only for a whole `current.json` (a damaged generation has none).
-          if (sameKey(this.#key, keyOf(gpu, { workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest }, this.#osBuild))) return "current" as const;
+          const want = keyOf(gpu, { workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest }, this.#osBuild);
+          if (sameKey(this.#key, want)) return "current" as const;
           if (this.#metal) {
             this.#stale = true;
-            return yield* Effect.promise(() => this.#recordAndPublish(answer.success));
+            return yield* Effect.promise(() => this.#recordAndPublish(answer.success, want));
           }
           yield* Effect.ignore(engine.submit(OWNER, { kind: MEDIA_SHADER_CACHE, params: {}, priority: "background" }));
           return "submitted" as const;
@@ -367,11 +368,19 @@ export class ShaderCache {
   }
 
   /** macOS: records the archive into a new directory of the cache and publishes it (`shader-cache-metal.ts`); a failure keeps the current generation. */
-  async #recordAndPublish(answer: unknown): Promise<"recorded" | "recordFailed"> {
+  async #recordAndPublish(answer: unknown, want: ShaderCacheKey | undefined): Promise<"recorded" | "recordFailed"> {
     let dir: string | undefined;
     try {
       dir = await mkdtemp(join(await this.#ensureRoot(), ".rec-"));
       const result = await this.#recordMetal(join(dir, METAL_ARCHIVE), answer);
+      // Published only for the key the check asked for (the recorder could have drawn on another
+      // adapter or build); otherwise the out-of-date archive stays withheld.
+      const r = result as Partial<ShaderCacheResult> | null | undefined;
+      const got = r?.adapter === undefined ? undefined : keyOf(r.adapter, r, this.#osBuild);
+      if (!sameKey(got, want)) {
+        this.#log("the Metal shader archive was not published: the recording's adapter or build is not the one the check asked for");
+        return "recordFailed";
+      }
       const published = await this.#publishMetal(dir, result);
       return published.kept === true ? "recordFailed" : "recorded";
     } catch (e) {
@@ -457,7 +466,8 @@ export class ShaderCache {
         if (!this.#metal || v.metal !== METAL_ARCHIVE || dbs.length > 0 || typeof v.sha256 !== "string") return;
         const gen = join(root, v.generation);
         const file = join(gen, METAL_ARCHIVE);
-        if (!lstatSync(gen).isDirectory() || !lstatSync(file).isFile()) return;
+        const st = lstatSync(file);
+        if (!lstatSync(gen).isDirectory() || !st.isFile() || st.size > METAL_ARCHIVE_CAP) return;
         if (createHash("sha256").update(readFileSync(file)).digest("hex") !== v.sha256) return;
         this.#current = { generation: v.generation, dbs, metal: METAL_ARCHIVE, sha256: v.sha256 };
       } else if (dbs.length > 0) {
