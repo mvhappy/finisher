@@ -117,12 +117,15 @@ describe("a refresh never installs an update that asks for more", () => {
 });
 
 describe("what a refresh compares against", () => {
-  test("a_resigned_installed_version_does_not_hide_a_widening", async () => {
-    // Review (codex): the index signs the installed version's permissions again, now as the
-    // update's; comparing the two index entries would call the update "the same permissions".
-    const s = await f.setup({ packages: [code(ID, "1.0.0", [{ perm: "project:read" }])] });
+  test("an_index_entry_that_is_not_the_installed_package_does_not_hide_a_widening", async () => {
+    // Review (codex): the shortcut compared the index's entries for the installed version and
+    // the update. When the installed package is not the one the index lists for its version
+    // (another target, granted less), the update is planned against what was granted.
+    const s = await f.setup({ packages: [code(ID, "1.0.0", [{ perm: "project:read" }, NET])] });
     await approve(s, ID);
-    f.publish(s.reg, { packages: [code(ID, "1.0.0", [{ perm: "project:read" }, NET]), code(ID, "1.1.0", [{ perm: "project:read" }, NET])] });
+    f.control.db.prepare("UPDATE plugins SET targetSha256 = ? WHERE id = ?").run("c".repeat(64), ID);
+    f.control.db.prepare("DELETE FROM plugin_grants WHERE pluginId = ? AND permission <> ?").run(ID, '{"perm":"project:read"}');
+    f.publish(s.reg, { packages: [code(ID, "1.1.0", [{ perm: "project:read" }, NET])] });
     const r = await run(s.h["registry.refresh"]({}, as(CONSOLE)));
     expect(r.applied.pending.map((p) => [p.id, p.version, p.added])).toEqual([[ID, "1.1.0", [NET]]]);
     expect(s.tables.installedOne(ID)?.version).toBe("1.0.0");
@@ -177,7 +180,7 @@ describe("only a person accepts it", () => {
 describe("the console", () => {
   test("pending_update_lines", () => {
     const row = { id: ID, version: "1.0.0", pendingUpdate: { version: "1.1.0", registryId: "team", added: [NET], widened: [{ granted: secrets(["k"]), asked: secrets(["k"], "raw") }], riskUp: true, foundAt: 0 } };
-    expect(asksMoreText(row.pendingUpdate)).toBe("adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up");
+    expect(asksMoreText(row.pendingUpdate as never)).toBe("adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up");
     expect(pendingLines(row as never)).toEqual([
       `  !! ${ID} 1.1.0 is available and asks for more: adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up — run \`finisherd plugin update ${ID}@1.1.0\` to review`,
     ]);

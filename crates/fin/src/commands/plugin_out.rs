@@ -568,7 +568,7 @@ pub use loops::CrashLoopProblem;
 
 #[path = "plugin_out_updates.rs"]
 mod updates;
-pub use updates::{BundledAsksMore, PendingFound, PendingUpdate, RefreshApplied, Revoked, Updated};
+pub use updates::{BundledAsksMore, PendingUpdate, RefreshApplied};
 
 #[cfg(test)]
 #[path = "plugin_out_tests.rs"]
