@@ -88,6 +88,8 @@ export interface FileKindDeps {
   readonly tables: Pick<PluginTables, "installedFull">;
   /** Each direction's commit, placement or receipt (Tasks 5, 6, 10); a missing one refuses. */
   readonly directions?: Partial<Record<FileDirection, FileDirectionHandler>>;
+  /** The bound of its `onSucceeded` (the engine's default when unset; tests set a short one). */
+  readonly hookTimeoutS?: number;
 }
 
 const paramsInvalid = (field: string, why: string): FinError => finError("JOB_PARAMS_INVALID", `params.${field}: ${why}`, { field }, "file commands are started by the host; report it if it repeats");
@@ -158,6 +160,7 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     // Decision 3: the command's own limit is the job's (its process is told it and stopped at it).
     timeoutOf: (p, job) => commandOf(d, job, p.command)?.timeoutS ?? FILE_DEFAULT_TIMEOUT_S,
     maxAttempts: 1,
+    ...(d.hookTimeoutS === undefined ? {} : { hookTimeoutS: d.hookTimeoutS }),
     defaultPriority: "normal",
     resources: ["cpu"],
     // No batch, not resumable (#937): a batch item outstanding would make the job resumable, and

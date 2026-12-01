@@ -80,6 +80,8 @@ interface RigOptions {
   readonly engine?: (e: ColdRig["engine"]) => Pick<ColdRig["engine"], "submit" | "wait" | "cancel">;
   /** The invoker's `tx.commit` as the run gets it. */
   readonly commit?: (c: CommitAsInvoker) => CommitAsInvoker;
+  /** The bound of the kind's `onSucceeded` (the engine's default when unset). */
+  readonly hookTimeoutS?: number;
 }
 
 async function rig(o: RigOptions = {}): Promise<Rig> {
@@ -89,7 +91,7 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
   const cold = await coldRig({
     manifest: { contributes: { fileCommands: [IMPORT] } },
     register: (r, host, serverData) => {
-      kind = fileKind({ serverData, host, tables: { installedFull: (id) => tables?.installedFull(id) }, directions: { import: (ctx: FileOutputCtx) => files!.directions.import(ctx) } }) as unknown as KindSpec;
+      kind = fileKind({ serverData, host, tables: { installedFull: (id) => tables?.installedFull(id) }, directions: { import: (ctx: FileOutputCtx) => files!.directions.import(ctx) }, ...(o.hookTimeoutS === undefined ? {} : { hookTimeoutS: o.hookTimeoutS }) }) as unknown as KindSpec;
       r.registerKind(kind);
     },
   });
@@ -186,6 +188,13 @@ const value = <A>(e: Exit.Exit<A, FinError>): A => {
 };
 const errorOf = (e: Exit.Exit<unknown, FinError>): FinError | undefined => (Exit.isSuccess(e) ? undefined : (Exit.findErrorOption(e) as { value?: FinError }).value);
 const answer = (ops: unknown[]) => ({ answer: { direction: "import", tx: { ops } } });
+
+/** A promise the test opens. */
+const latch = () => {
+  let open!: () => void;
+  const p = new Promise<void>((r) => (open = r));
+  return { p, open };
+};
 
 /** Forks `r.run(probe)` held on gate `gate`, and resolves once its snapshot is held. */
 async function heldRun(r: Rig, probe: Record<string, unknown>, o: { dryRun?: boolean } = {}): Promise<Fiber.Fiber<Exit.Exit<PluginCommandRunResult, FinError>>> {
@@ -368,6 +377,14 @@ describe("plugin.file import", () => {
         const e = errorOf(await r.rerun(job, result));
         expect(e, author).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: job.id, rev: foreign.rev } });
       }
+      // The import's author and provenance, on another branch than the one it ran on (#938 round 2, C).
+      const other = ((await Effect.runPromise(r.projects.history(r.projectId, "branchCreate", { projectId: r.projectId, txId: "b-other-938", author: "local:local", name: "other", from: "main" }))) as { branchInfo: { id: string } }).branchInfo.id;
+      value(await r.run({ answer: result }, { dryRun: true }));
+      const job = r.jobs().at(-1)!;
+      const otherHead = (await Effect.runPromise(r.projects.snapshot(r.projectId, other))).rev;
+      const elsewhere = await r.commit({ ...tx(job.id, otherHead, [insert(7, 1, r.ids["$a"])]), author: "local:local", branch: other, via: { plugin: PLUGIN, command: "srt" } });
+      expect(elsewhere.tx).toMatchObject({ branch: other, via: { plugin: PLUGIN, command: "srt" } });
+      expect(errorOf(await r.rerun(job, result))).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: job.id } });
     },
     LONG,
   );
@@ -405,31 +422,26 @@ describe("plugin.file import", () => {
     LONG,
   );
 
-  // Review of #938, finding 3: the caller's timer fires while the commit is in flight; the cancel
-  // is too late (the job is in its hooks), so the run answers the commit, never PLUGIN_TIMEOUT.
+  // Review of #938, finding 3: the caller's timer fires while the commit is in flight, so the run
+  // answers the commit, never PLUGIN_TIMEOUT.
   test(
     "import_answers_its_commit_after_the_caller_timeout",
     async () => {
-      const latch = () => {
-        let open!: () => void;
-        const p = new Promise<void>((r) => (open = r));
-        return { p, open };
-      };
-      const [inCommit, release, cancelled] = [latch(), latch(), latch()];
+      const [inCommit, release, deadline] = [latch(), latch(), latch()];
       let waits = 0;
       const r = await rig({
         // The first wait "times out" once the commit is in flight (the caller's timer).
         engine: (e) => ({
           submit: (o, s) => e.submit(o, s),
-          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
-          cancel: (id) => Effect.sync(() => cancelled.open()).pipe(Effect.andThen(e.cancel(id))),
+          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.sync(() => deadline.open())), Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
+          cancel: (id) => e.cancel(id),
         }),
-        // The commit is held until the test lets it go, after the cancel.
+        // The commit is held until the test lets it go, after the caller's deadline passed.
         commit: (c) => (p, t, g, opts) => Effect.promise(async () => (inCommit.open(), await release.p)).pipe(Effect.andThen(c(p, t, g, opts))),
       });
       const base = await r.head();
       const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
-      await cancelled.p;
+      await deadline.p;
       release.open();
       const done = value(await Effect.runPromise(Fiber.join(fiber)));
       expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: r.jobs()[0]!.id });
@@ -464,6 +476,83 @@ describe("plugin.file import", () => {
       expect(Exit.isFailure(await r.run({}))).toBe(true);
       expect(r.cold.host.calls.heldSnapshots()).toBe(0);
       expect(r.jobs()).toHaveLength(0);
+    },
+    LONG,
+  );
+
+  // Review of #938 round 2, A: the store write is uninterruptible; held past both the caller's
+  // deadline and the hook's bound, it still lands, so the answer is that commit, never a
+  // timeout that invites a second run (a new job id, a new txId, the import applied twice).
+  test(
+    "import_answers_its_commit_held_past_both_deadlines",
+    async () => {
+      const [inCommit, release] = [latch(), latch()];
+      let waits = 0;
+      const r = await rig({
+        hookTimeoutS: 1,
+        // The caller's deadline: its first wait "times out" once the write is in flight.
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
+          cancel: (id) => e.cancel(id),
+        }),
+        commit: (c) => (p, t, g, opts) => Effect.promise(async () => (inCommit.open(), await release.p)).pipe(Effect.andThen(c(p, t, g, opts))),
+      });
+      const base = await r.head();
+      const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
+      await inCommit.p;
+      // The hook's own bound ends the job (`JOB_TIMEOUT`) while the write is still held.
+      await expect.poll(() => r.jobs()[0]?.state, { timeout: LONG / 2, interval: 20 }).toBe("failed");
+      release.open();
+      const job = r.jobs()[0]!;
+      const done = value(await Effect.runPromise(Fiber.join(fiber)));
+      expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: job.id });
+      // Exactly one commit, under the job's id, the import's own.
+      expect(await r.head()).toBe(base + 1);
+      expect(((await Effect.runPromise(r.projects.txGet(r.projectId, job.id))) as CommittedTx).tx).toMatchObject({ txId: job.id, via: { plugin: PLUGIN, command: "srt" } });
+      expect(r.commits).toHaveLength(1);
+    },
+    LONG,
+  );
+
+  // Round 2, A: a deadline before any write started is a plain timeout, and no write starts after it.
+  test(
+    "import_timeout_before_any_write_never_commits",
+    async () => {
+      let waits = 0;
+      const r = await rig({
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          wait: (ids, opts) => (waits++ === 0 ? Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})) : e.wait(ids, opts)),
+          cancel: (id) => e.cancel(id),
+        }),
+      });
+      const base = await r.head();
+      const e = errorOf(await r.run({ gate: "gate-early-938", ...answer([insert(5, 5, r.ids["$a"])]) }));
+      expect(e?.code).toBe("PLUGIN_TIMEOUT");
+      r.open("gate-early-938");
+      await expect.poll(() => r.jobs()[0]?.state, { timeout: LONG / 2, interval: 20 }).not.toBe("running");
+      expect(await r.head()).toBe(base);
+      expect(r.commits).toHaveLength(0);
+    },
+    LONG,
+  );
+
+  // Review of #938 round 2, B: a dry run whose plan the store answers with a record already under
+  // the job's id (`deduped`) is someone else's commit, never the import's plan.
+  test(
+    "import_dry_run_refuses_a_record_under_its_txid",
+    async () => {
+      const r = await rig();
+      const base = await r.head();
+      const fiber = await heldRun(r, { gate: "gate-dry-idem-938", ...answer([insert(5, 5, r.ids["$a"])]) }, { dryRun: true });
+      await expect.poll(() => r.jobs().length, { timeout: LONG / 2, interval: 20 }).toBe(1);
+      const job = r.jobs()[0]!;
+      await r.commit({ ...tx(job.id, base, [insert(9, 1, r.ids["$a"])]), author: "local:local" });
+      r.open("gate-dry-idem-938");
+      const e = errorOf(await Effect.runPromise(Fiber.join(fiber)));
+      expect(e, JSON.stringify(e)).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: job.id } });
+      expect(await r.head()).toBe(base + 1);
     },
     LONG,
   );
