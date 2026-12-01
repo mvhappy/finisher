@@ -37,7 +37,7 @@ import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { fullyQualified } from "../platform-path.ts";
 import { checkProbed, type CliIdentity, cliIdentity, defaultCheck, defaultIsFile, sameIdentity } from "../cli/locate.ts";
-import { type HostFs, NODE_HOST_FS, resolveCodeModeHost } from "./host-resolve.ts";
+import { type HostFs, NODE_HOST_FS, resolveCodeModeHost, under } from "./host-resolve.ts";
 import { CODEX_SPEC } from "./locate.ts";
 
 export { codeModeHostName, codexLayout, type HostFs, resolveCodeModeHost } from "./host-resolve.ts";
@@ -231,17 +231,21 @@ export function codexLaunchGuard(d: { readonly real?: string; readonly identity?
 }
 
 /**
- * A session spawn the agent profile refused because the host's grant lies in a path it denies
- * (`SANDBOX_UNAVAILABLE`, `need: "toolchains: <host> is inside the denied path <root>"`), as the
- * refusal it is: `PROVIDER_UNAVAILABLE {reason: codeModeHostDenied, at}`; any other error as it is.
+ * A session spawn the agent profile refused because a grant that holds the host lies in a path it
+ * denies (`SANDBOX_UNAVAILABLE`, `need: "<field>: <path> is inside the denied path <root>"`), as
+ * the refusal it is: `PROVIDER_UNAVAILABLE {reason: codeModeHostDenied, at}`. The refused path is
+ * the host's own file or a folder holding it (an npm layout's platform-triple folder, the host's
+ * own folder), compared component by component; any other error, or another path's, as it is.
  */
-export function hostDeniedRefusal(e: FinError, host: CodexHost | undefined): FinError {
+export function hostDeniedRefusal(e: FinError, host: CodexHost | undefined, platform: NodeJS.Platform = process.platform): FinError {
   const need = String((e.details as { need?: unknown } | null)?.need ?? "");
-  if (e.code !== "SANDBOX_UNAVAILABLE" || host === undefined || !need.includes(`${host.real} is inside the denied path`)) return e;
-  const root = /is inside the denied path (.*)$/.exec(need)?.[1] ?? "";
+  const m = /^[A-Za-z ]+: (.+) is inside the denied path (.+)$/.exec(need);
+  if (e.code !== "SANDBOX_UNAVAILABLE" || host === undefined || m === null) return e;
+  const [, refused, root] = m as unknown as [string, string, string];
+  if (!under(host.real, refused, platform)) return e;
   return finError(
     "PROVIDER_UNAVAILABLE",
-    `Codex's code-mode host ${host.path} lies in ${host.real}, inside ${root}, which a Codex session's sandbox never reads`,
+    `Codex's code-mode host ${host.path} lies in ${refused}, inside ${root}, which a Codex session's sandbox never reads`,
     { harness: HARNESS, reason: "codeModeHostDenied", at: host.path },
     `install Codex outside ${root} (${codexRepair(host.codex)}), or keep its code-mode host beside it rather than linked into ${root}; then try again`,
   );

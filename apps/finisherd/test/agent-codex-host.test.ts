@@ -2,7 +2,7 @@
 // §4.6, `codex/host.ts`): detection refuses a Codex whose host is missing, not a file, beside a
 // link instead of its target, untrusted or from another release, with the repair; nothing of the
 // Codex runs then. Everything runs `fake-codex` (no real CLI, no sign-in).
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
@@ -15,6 +15,7 @@ import { under } from "../src/agent/codex/host-resolve.ts";
 import { chooseCliHome } from "../src/agent/cli-home-core.ts";
 import { fullyQualified } from "../src/agent/platform-path.ts";
 import { probeCodex } from "../src/agent/codex/probe.ts";
+import { finError } from "../src/errors.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { providerLine } from "../src/agent/console.ts";
 import { openHostSandbox, openSessionSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
@@ -717,5 +718,55 @@ describe("a verbatim volume root is fully qualified (#831, sixth review)", () =>
   });
   test("refused: no root separator, another GUID shape, a device path", () => {
     for (const p of [`\\\\?\\Volume{${G}}`, `\\\\?\\Volume{${G.slice(0, -1)}}\\x`, `\\\\?\\Volume{${G.replace("0f4c", "zz4c")}}\\x`, `\\\\?\\Volume{${G.replaceAll("-", "")}}\\x`, `\\\\?\\Volume${G}\\x`, `\\\\.\\Volume{${G}}\\x`, `\\\\?\\Volume{}\\x`]) expect(fullyQualified(p, "win32"), p).toBe(false);
+  });
+});
+
+describe("a denied grant that holds the host: its file or a folder above it (#831, lane c's review)", () => {
+  const refusal = (path: string, root: string, field = "toolchains") => finError("SANDBOX_UNAVAILABLE", "the agent sandbox cannot be built", { profile: "agent", os: "linux", need: `${field}: ${path} is inside the denied path ${root}` } as never);
+  const host = { path: "/u/.local/bin/codex-code-mode-host", real: "/u/.npm/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host", trusted: true, codex: "/u/.npm/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex" } as const;
+  test("the host's own file, its folder or the npm platform-triple folder: codeModeHostDenied, naming the refused path", () => {
+    for (const refused of [host.real, "/u/.npm/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin", "/u/.npm/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl"]) {
+      const e = hostDeniedRefusal(refusal(refused, "/u/.npm"), host, "linux");
+      expect(e, refused).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "codeModeHostDenied", at: host.path } });
+      expect(e.message, refused).toContain(`lies in ${refused}, inside /u/.npm`);
+    }
+    // Windows: an ancestor compared component by component.
+    const win = { ...host, path: "C:\\p\\codex-code-mode-host.exe", real: "C:\\p\\vendor\\t\\bin\\codex-code-mode-host.exe", codex: "C:\\p\\vendor\\t\\bin\\codex.exe" };
+    expect(hostDeniedRefusal(refusal("C:\\p\\vendor\\t", "C:\\p"), win, "win32")).toMatchObject({ details: { reason: "codeModeHostDenied" } });
+  });
+  test("another path (a sibling with a shared prefix, another file, below the host) or another refusal: as it is", () => {
+    for (const refused of ["/u/.npm/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin-other", "/u/.npm/lib/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex", `${host.real}/x`, "/opt/node"]) {
+      const e = refusal(refused, "/u/.npm");
+      expect(hostDeniedRefusal(e, host, "linux"), refused).toBe(e);
+    }
+    const other = finError("SANDBOX_UNAVAILABLE", "no Seatbelt", { profile: "agent", need: "Seatbelt" } as never);
+    expect(hostDeniedRefusal(other, host, "linux")).toBe(other);
+    const internal = finError("INTERNAL", "boom", {} as never);
+    expect(hostDeniedRefusal(internal, host, "linux")).toBe(internal);
+    expect(hostDeniedRefusal(refusal(host.real, "/u/.npm"), undefined, "linux").code).toBe("SANDBOX_UNAVAILABLE");
+  });
+});
+
+describe("hard links and the host's one-file grant (#831, lane c's review)", () => {
+  test.skipIf(NO_FAKE || WIN)("a package store's hard-linked host (mise, pnpm: nlink 2) is accepted; a link added or a swap through one is caught by the identity", () => {
+    const fake = installFake("hard");
+    const real = realpathSync(fake.bin);
+    const host = join(fake.dir, HOST);
+    // As mise's and pnpm's stores lay it out: the host has a second name in the store.
+    mkdirSync(join(tmp, "store"));
+    linkSync(host, join(tmp, "store", "host-blob"));
+    expect(statSync(host).nlink).toBe(2);
+    const checked = checkCodeModeHost(real, { platform: process.platform });
+    expect(checked).toMatchObject({ path: host, real: host, trusted: true });
+    expect(recheckCodeModeHost(checked, process.platform)).toBe(host);
+    // A further name added after detection changes the inode's ctime: refused (a launch re-detects).
+    linkSync(host, join(tmp, "store", "another-name"));
+    expect(() => recheckCodeModeHost(checked, process.platform)).toThrow(expect.objectContaining({ message: expect.stringContaining("another file now") }));
+    // A swap for another file's hard link: another inode, refused.
+    const fresh = checkCodeModeHost(real, { platform: process.platform });
+    writeFileSync(join(tmp, "store", "other"), "x", { mode: 0o755 });
+    linkSync(join(tmp, "store", "other"), join(fake.dir, "swap"));
+    renameSync(join(fake.dir, "swap"), host);
+    expect(() => recheckCodeModeHost(fresh, process.platform)).toThrow(expect.objectContaining({ message: expect.stringContaining("another file now") }));
   });
 });
