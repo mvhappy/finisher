@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { openSessionSandbox } from "../src/agent/sandbox.ts";
 import { rotateKeys } from "../src/auth/keys.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
+import { readAll } from "./support/child-output.ts";
 
 const WIN = process.platform === "win32";
 const NOT_READY = (): SandboxStatus => ({ ...sandboxStatus(), agent: { kind: "disabled", reason: "profileNotReady" } });
@@ -42,9 +43,7 @@ async function inSession(serverData: string, argvs: readonly (readonly string[])
           const out: Array<{ code: number | null; out: string }> = [];
           for (const argv of argvs) {
             const c = await Effect.runPromise(box.spawn([...argv], { cwd: box.workspace, stdio: "pipe" }));
-            let t = "";
-            c.stdout?.on("data", (b: Buffer) => (t += b.toString()));
-            const { code } = await c.exited;
+            const [t, { code }] = await Promise.all([readAll(c.stdout), c.exited]);
             out.push({ code, out: t });
           }
           return out;

@@ -3461,12 +3461,14 @@ export interface RewoundSetAside {
  * (`late`: a trusted project's hooks were not read in time); a blocking hook that failed closed
  * names its `failure` (and `timeoutS`); a plugin's handler names the `plugin`, its `handler`, or
  * the plugin's `pluginState` when the plugin cannot run, and `projectId` when that is one
- * project's crash loop.
+ * project's crash loop; `disabledBy` when a host-made disable holds the guard (`advisory`: a
+ * signed advisory revoked it, 8I Task 9).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "HookBlocked".
  */
 export interface HookBlocked {
+  disabledBy?: string | null;
   event: string;
   failure?: string | null;
   handler?: string | null;
@@ -10385,6 +10387,7 @@ export const HistoryRewoundSchema = Schema.Struct({
 });
 export const historyRewoundMatches: Same<typeof HistoryRewoundSchema.Type, HistoryRewound> = true;
 export const HookBlockedSchema = Schema.Struct({
+  disabledBy: Schema.optionalKey(Schema.NullOr(Schema.String)),
   event: Schema.String,
   failure: Schema.optionalKey(Schema.NullOr(Schema.String)),
   handler: Schema.optionalKey(Schema.NullOr(Schema.String)),

@@ -1,13 +1,15 @@
 //! One process: its state, its stdout and stderr readers and its waiter (Decisions 4, 11a,
 //! 19, 19a). The readers hand events to the sink and may block there; a [`Gauge`] records when
 //! a reader is waiting on its pipe, so liveness counts only that time. The waiter observes the
-//! exit, lets the readers drain (EOF, or `exit_drain_ms` of an empty pipe since the exit), then
+//! exit, lets the readers drain (EOF, or `exit_drain_ms` of an empty pipe since the exit: the
+//! reader waiting on it and the pipe holding no unread byte, so a reader the OS has not yet
+//! scheduled with the last line in its pipe is waited for), then
 //! sends `Exit` through the same lock as the messages, so a `result` written just before
 //! `exit(0)` always comes first.
 
 use std::io::{self, BufReader, PipeReader, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use fin_jobs::codec::{self, Line, MAX_LINE};
@@ -26,6 +28,8 @@ pub(crate) struct Gauge {
     /// Microseconds since `base` + 1 while waiting; 0 while busy.
     since: AtomicU64,
     eof: AtomicBool,
+    /// A second handle on the pipe, to see whether it holds bytes the reader has not read.
+    probe: OnceLock<PipeReader>,
 }
 
 impl Gauge {
@@ -34,6 +38,7 @@ impl Gauge {
             base,
             since: AtomicU64::new(0),
             eof: AtomicBool::new(false),
+            probe: OnceLock::new(),
         })
     }
 
@@ -53,12 +58,21 @@ impl Gauge {
         self.eof.store(true, Ordering::Release);
     }
 
-    /// Drained since `exit`: EOF, or waiting on an empty pipe for `drain` since `exit`.
+    /// Keeps `probe` (a clone of the reader's pipe) to check the pipe for unread bytes. Without
+    /// one (the clone failed) the drain trusts the reader's waiting mark alone.
+    pub(crate) fn set_probe(&self, probe: PipeReader) {
+        let _ = self.probe.set(probe);
+    }
+
+    /// Drained since `exit`: EOF, or waiting on an empty pipe for `drain` since `exit`. A
+    /// reader marked waiting may be one the OS woke with data but has not run yet (a loaded
+    /// host): while the pipe still holds bytes it is not drained.
     fn drained(&self, exit: Instant, drain: Duration, now: Instant) -> bool {
         self.eof()
-            || self
+            || (self
                 .waiting_since()
                 .is_some_and(|s| now.saturating_duration_since(s.max(exit)) >= drain)
+                && !self.probe.get().is_some_and(crate::os::pipe_has_unread))
     }
 }
 
@@ -66,12 +80,18 @@ impl Gauge {
 struct Gauged {
     pipe: PipeReader,
     gauge: Arc<Gauge>,
+    #[cfg(feature = "test-hooks")]
+    stall: Option<Duration>,
 }
 
 impl Read for Gauged {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let us = self.gauge.base.elapsed().as_micros() as u64 + 1;
         self.gauge.since.store(us, Ordering::Release);
+        #[cfg(feature = "test-hooks")]
+        if let Some(d) = self.stall {
+            std::thread::sleep(d);
+        }
         let r = self.pipe.read(buf);
         self.gauge.since.store(0, Ordering::Release);
         r
@@ -234,7 +254,15 @@ impl Proc {
 /// The stdout reader thread: frames, checks and forwards every line.
 pub(crate) fn read_stdout(p: Arc<Proc>, inner: Weak<Inner>, pipe: PipeReader, expect: Expect) {
     let gauge = p.out.clone();
-    let mut r = BufReader::with_capacity(64 << 10, Gauged { pipe, gauge });
+    let mut r = BufReader::with_capacity(
+        64 << 10,
+        Gauged {
+            pipe,
+            gauge,
+            #[cfg(feature = "test-hooks")]
+            stall: inner.upgrade().and_then(|i| i.opts.reader_stall_for_test),
+        },
+    );
     let mut framing = Framing::new(expect);
     let mut buf = Vec::new();
     loop {
@@ -312,7 +340,12 @@ pub(crate) fn read_stdout(p: Arc<Proc>, inner: Weak<Inner>, pipe: PipeReader, ex
 /// line is dropped).
 pub(crate) fn read_stderr(p: Arc<Proc>, pipe: PipeReader) {
     let gauge = p.err.clone();
-    let mut r = Gauged { pipe, gauge };
+    let mut r = Gauged {
+        pipe,
+        gauge,
+        #[cfg(feature = "test-hooks")]
+        stall: None,
+    };
     let mut chunk = vec![0u8; 8 << 10];
     let mut line = Vec::new();
     loop {

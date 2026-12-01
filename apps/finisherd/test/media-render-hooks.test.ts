@@ -114,7 +114,7 @@ describe("PreRender over the wire", () => {
     // The payload of Decision 19.
     const [req] = requests("gate");
     expect(req!.event).toBe("PreRender");
-    expect(req!.payload).toMatchObject({ projectId: b.projectId, timeline: "tl1", branch: expect.any(String), rev: 1, range: { from: "0", to: "1/2" }, template: "av1-web", purpose: "export", destination: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" }, dryRun: false });
+    expect(req!.payload).toMatchObject({ projectId: b.projectId, timeline: "tl1", branch: expect.any(String), rev: 1, range: { from: "0", to: "1/2" }, template: "@finisher/formats:av1-web", purpose: "export", destination: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" }, dryRun: false });
     // A dry run fires no hook.
     const dry = ok<{ preflight: { refusals: unknown[] } }>(await b.local.call("media.render", { projectId: b.projectId, template: "av1-web", dryRun: true }));
     expect(dry.preflight.refusals).toEqual([]);
@@ -180,7 +180,8 @@ describe("PostRender", () => {
       jobId: one.job,
       projectId: b.projectId,
       timeline: "tl1",
-      template: "av1-web",
+      // P0 Decided here 4: the bare name reached the bundled pack; the hook names its qualified id.
+      template: "@finisher/formats:av1-web",
       purpose: "export",
       destination: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" },
       bytes: expect.any(Number),
