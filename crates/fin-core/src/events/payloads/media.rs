@@ -63,13 +63,15 @@ pub enum Sandbox {
     Worker,
 }
 
-/// How a codec direction is served: hardware, software, or not at all.
+/// How a codec direction is served: hardware, software, not at all, or not known yet (the
+/// probe ran out of time, #1018: asked again).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SupportClass {
     Hw,
     Sw,
     None,
+    Unknown,
 }
 
 /// A GPU adapter's type (`wgpu::DeviceType`).

@@ -1340,12 +1340,13 @@ export type BackendClass = ("os" | "gpu" | "software" | "plugin") | "other";
  */
 export type CodecDirection = "decode" | "encode";
 /**
- * How a codec direction is served: hardware, software, or not at all.
+ * How a codec direction is served: hardware, software, not at all, or not known yet (the
+ * probe ran out of time, #1018: asked again).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SupportClass".
  */
-export type SupportClass = "hw" | "sw" | "none";
+export type SupportClass = "hw" | "sw" | "none" | "unknown";
 /**
  * The sub-project 6 batch that closes a `laterBatch` gap.
  *
@@ -1445,12 +1446,13 @@ export type AudioProfile = "heAac";
  */
 export type Direction = "decode" | "encode";
 /**
- * How a codec direction is served (v2): in hardware, in software, or not at all.
+ * How a codec direction is served (v2): in hardware, in software, not at all, or not known
+ * yet.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CapLevel".
  */
-export type CapLevel = "hw" | "sw" | "none";
+export type CapLevel = ("hw" | "sw" | "none") | "unknown";
 /**
  * The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is
  * libvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`
@@ -15637,13 +15639,18 @@ export interface TestCallParams {
 }
 /**
  * `test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at
- * `crashAt`.
+ * `crashAt`; holds at `holdAt`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestCheckpointParams".
  */
 export interface TestCheckpointParams {
   crashAt?: number;
+  /**
+   * A run that resumes no checkpoint holds before this step until it is cancelled or
+   * paused (a pause that always finds the job running, however slow the machine).
+   */
+  holdAt?: number;
   stepMs?: number;
   steps: number;
 }
