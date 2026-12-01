@@ -465,20 +465,23 @@ mod sys {
     pub(super) fn lookup(dir: &File, name: &OsStr) -> io::Result<Found> {
         use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
         use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
-        let file = match crate::open::entry_in(dir, name, FILE_GENERIC_READ, FILE_NON_DIRECTORY_FILE)
-        {
-            Ok(f) => f,
-            Err(e) => {
-                return match e.raw_os_error() {
-                    Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32 => {
-                        Ok(Found::Absent)
-                    }
-                    // A folder at the name, or one this process may not read.
-                    Some(c) if c == ERROR_ACCESS_DENIED as i32 => Ok(Found::Other),
-                    _ => Err(e),
-                };
-            }
-        };
+        let file =
+            match crate::open::entry_in(dir, name, FILE_GENERIC_READ, FILE_NON_DIRECTORY_FILE) {
+                Ok(f) => f,
+                Err(e) => {
+                    return match e.raw_os_error() {
+                        Some(c)
+                            if c == ERROR_FILE_NOT_FOUND as i32
+                                || c == ERROR_PATH_NOT_FOUND as i32 =>
+                        {
+                            Ok(Found::Absent)
+                        }
+                        // A folder at the name, or one this process may not read.
+                        Some(c) if c == ERROR_ACCESS_DENIED as i32 => Ok(Found::Other),
+                        _ => Err(e),
+                    };
+                }
+            };
         let attrs = std::os::windows::fs::MetadataExt::file_attributes(&file.metadata()?);
         if attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
             return Ok(Found::Other);

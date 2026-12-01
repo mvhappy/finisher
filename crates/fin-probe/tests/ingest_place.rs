@@ -224,9 +224,16 @@ fn swapped_sources_symlink_cannot_redirect() {
     });
     let bytes = media(5000, 7);
     let placed = f.place(&bytes, "a.mp4");
-    assert_eq!(fs::read_dir(&victim).unwrap().count(), 0, "the victim is untouched");
+    assert_eq!(
+        fs::read_dir(&victim).unwrap().count(),
+        0,
+        "the victim is untouched"
+    );
     if let Ok(p) = placed {
-        assert_eq!(fs::read(f.root.join("sources.old").join(p.name)).unwrap(), bytes);
+        assert_eq!(
+            fs::read(f.root.join("sources.old").join(p.name)).unwrap(),
+            bytes
+        );
     }
 }
 
@@ -261,7 +268,9 @@ fn root_identity_moved_refused() {
         stage: f.stage.clone(),
         expect: other,
     };
-    let e = g.place_staged(&path, "a.mp4", &blake3::hash(&bytes)).unwrap_err();
+    let e = g
+        .place_staged(&path, "a.mp4", &blake3::hash(&bytes))
+        .unwrap_err();
     assert_eq!(e.code, "INGEST_PLACE_REFUSED");
     assert_eq!(reason(&e), "rootMoved");
     assert!(path.exists());
@@ -294,8 +303,14 @@ fn cyrillic_and_emoji_names_place() {
 
 #[test]
 fn nfc_and_nfd_names_sanitise_alike() {
-    assert_eq!(sanitise_stem("caf\u{e9}.mp4"), sanitise_stem("cafe\u{301}.mp4"));
-    assert_eq!(sanitise_stem("caf\u{e9}.mp4").unwrap(), ("caf_".into(), "mp4".into()));
+    assert_eq!(
+        sanitise_stem("caf\u{e9}.mp4"),
+        sanitise_stem("cafe\u{301}.mp4")
+    );
+    assert_eq!(
+        sanitise_stem("caf\u{e9}.mp4").unwrap(),
+        ("caf_".into(), "mp4".into())
+    );
 }
 
 #[test]
@@ -306,7 +321,10 @@ fn prefix_collision_same_bytes_reuses() {
     fs::create_dir(f.sources()).unwrap();
     fs::write(f.sources().join(&name), &bytes).unwrap();
     let placed = f.place(&bytes, "clip.mp4").unwrap();
-    assert_eq!((placed.name.as_str(), placed.created), (name.as_str(), false));
+    assert_eq!(
+        (placed.name.as_str(), placed.created),
+        (name.as_str(), false)
+    );
     assert_eq!(f.listed(), vec![name]);
 }
 
@@ -319,7 +337,10 @@ fn prefix_collision_other_bytes_takes_full_hash_name() {
     fs::create_dir(f.sources()).unwrap();
     fs::write(f.sources().join(&short), b"other bytes").unwrap();
     let placed = f.place(&bytes, "clip.mp4").unwrap();
-    assert_eq!((placed.name.as_str(), placed.created), (full.as_str(), true));
+    assert_eq!(
+        (placed.name.as_str(), placed.created),
+        (full.as_str(), true)
+    );
     assert_eq!(fs::read(f.sources().join(&full)).unwrap(), bytes);
     assert_eq!(fs::read(f.sources().join(&short)).unwrap(), b"other bytes");
 }
@@ -362,7 +383,10 @@ fn case_only_name_difference() {
     let same = same.unwrap();
     assert_eq!((same.name.as_str(), same.created), (upper.as_str(), false));
     let full = full.unwrap();
-    assert_eq!(full.name, format!("clip-{}.mp4", blake3::hash(&other).to_hex()));
+    assert_eq!(
+        full.name,
+        format!("clip-{}.mp4", blake3::hash(&other).to_hex())
+    );
     assert!(full.created);
 }
 
@@ -380,7 +404,10 @@ fn fallback_checked_rename_when_noreplace_and_links_refused() {
     hooks::refuse_links(0, libc::EPERM);
     assert!(first.unwrap().created);
     assert!(!second.unwrap().created);
-    assert!(used >= 2, "the move and the place took the checked rename ({used})");
+    assert!(
+        used >= 2,
+        "the move and the place took the checked rename ({used})"
+    );
     assert_eq!(f.listed().len(), 1);
 }
 
@@ -408,10 +435,20 @@ fn same_volume_moves_no_copy() {
     let path = f.stage.join("data");
     fs::write(&path, &bytes).unwrap();
     let ino = fs::metadata(&path).unwrap().ino();
-    let placed = f.place_staged(&path, "a.mp4", &blake3::hash(&bytes)).unwrap();
+    let placed = f
+        .place_staged(&path, "a.mp4", &blake3::hash(&bytes))
+        .unwrap();
     assert!(placed.moved);
-    assert_eq!(fs::metadata(f.sources().join(&placed.name)).unwrap().ino(), ino);
-    assert_eq!(fs::metadata(f.sources().join(&placed.name)).unwrap().nlink(), 1);
+    assert_eq!(
+        fs::metadata(f.sources().join(&placed.name)).unwrap().ino(),
+        ino
+    );
+    assert_eq!(
+        fs::metadata(f.sources().join(&placed.name))
+            .unwrap()
+            .nlink(),
+        1
+    );
 }
 
 #[test]
@@ -423,7 +460,11 @@ fn cross_volume_copy() {
     assert!(!placed.moved);
     assert!(placed.created);
     assert_eq!(fs::read(f.sources().join(&placed.name)).unwrap(), bytes);
-    assert_eq!(fs::read(f.stage.join("data")).unwrap(), bytes, "the copy leaves the staging");
+    assert_eq!(
+        fs::read(f.stage.join("data")).unwrap(),
+        bytes,
+        "the copy leaves the staging"
+    );
     assert_eq!(f.listed(), vec![placed.name]);
 }
 
@@ -446,7 +487,9 @@ fn cross_volume_copy_tmpfs() {
     let bytes = media(100_000, 21);
     let path = stage.path().join("data");
     fs::write(&path, &bytes).unwrap();
-    let placed = f.place_staged(&path, "a.mp4", &blake3::hash(&bytes)).unwrap();
+    let placed = f
+        .place_staged(&path, "a.mp4", &blake3::hash(&bytes))
+        .unwrap();
     assert!(!placed.moved);
     assert_eq!(fs::read(f.sources().join(&placed.name)).unwrap(), bytes);
 }
@@ -491,8 +534,12 @@ fn sweep_does_not_follow_a_linked_sources() {
     fs::create_dir(&victim).unwrap();
     let t = temp_name();
     fs::write(victim.join(&t), b"x").unwrap();
-    let file = OpenOptions::new().write(true).open(victim.join(&t)).unwrap();
-    file.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    let file = OpenOptions::new()
+        .write(true)
+        .open(victim.join(&t))
+        .unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+        .unwrap();
     std::os::unix::fs::symlink(&victim, f.sources()).unwrap();
     let e = sweep_temps(&f.root, f.expect, &[]).unwrap_err();
     assert_eq!(reason(&e), "symlink");
@@ -554,7 +601,12 @@ fn temp_name_is_fin_tmp_and_gone_after() {
     assert!(ingest_place::is_temp_name(&seen[0]), "{seen:?}");
     assert_eq!(f.listed(), vec![placed.name]);
     // Only a `.~fin-<ulid>.tmp` name is taken.
-    for bad in ["x.tmp", ".~fin-abc.tmp", ".~fin-0000000000000000000000000I.tmp", "../x"] {
+    for bad in [
+        "x.tmp",
+        ".~fin-abc.tmp",
+        ".~fin-0000000000000000000000000I.tmp",
+        "../x",
+    ] {
         assert!(!ingest_place::is_temp_name(bad), "{bad}");
     }
 }
@@ -588,9 +640,18 @@ fn bad_temp_name_refused() {
 fn windows_reserved_names_sanitised() {
     let h = blake3::hash(b"x");
     let h16 = &h.to_hex()[..16];
-    assert_eq!(placed_name("CON.mp4", &h, false).unwrap(), format!("CON_-{h16}.mp4"));
-    assert_eq!(placed_name("con.x.mp4", &h, false).unwrap(), format!("con_.x-{h16}.mp4"));
-    let mut reserved = vec!["PRN", "AUX", "NUL"].into_iter().map(String::from).collect::<Vec<_>>();
+    assert_eq!(
+        placed_name("CON.mp4", &h, false).unwrap(),
+        format!("CON_-{h16}.mp4")
+    );
+    assert_eq!(
+        placed_name("con.x.mp4", &h, false).unwrap(),
+        format!("con_.x-{h16}.mp4")
+    );
+    let mut reserved = vec!["PRN", "AUX", "NUL"]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
     for i in 1..=9 {
         reserved.push(format!("COM{i}"));
         reserved.push(format!("LPT{i}"));
@@ -604,20 +665,41 @@ fn windows_reserved_names_sanitised() {
         }
     }
     // Not reserved: a longer word, a number out of range.
-    assert_eq!(placed_name("CONSOLE.mp4", &h, false).unwrap(), format!("CONSOLE-{h16}.mp4"));
-    assert_eq!(placed_name("COM0.mp4", &h, false).unwrap(), format!("COM0-{h16}.mp4"));
+    assert_eq!(
+        placed_name("CONSOLE.mp4", &h, false).unwrap(),
+        format!("CONSOLE-{h16}.mp4")
+    );
+    assert_eq!(
+        placed_name("COM0.mp4", &h, false).unwrap(),
+        format!("COM0-{h16}.mp4")
+    );
     // The full-hash form.
-    assert_eq!(placed_name("a.mp4", &h, true).unwrap(), format!("a-{}.mp4", h.to_hex()));
+    assert_eq!(
+        placed_name("a.mp4", &h, true).unwrap(),
+        format!("a-{}.mp4", h.to_hex())
+    );
 }
 
 #[test]
 fn trailing_dots_and_spaces_sanitised() {
     let h = blake3::hash(b"x");
     let h16 = &h.to_hex()[..16];
-    assert_eq!(placed_name("clip. .mp4", &h, false).unwrap(), format!("clip._-{h16}.mp4"));
-    assert_eq!(placed_name("clip...", &h, false).unwrap(), format!("clip-{h16}"));
-    assert_eq!(placed_name("my clip.mp4", &h, false).unwrap(), format!("my_clip-{h16}.mp4"));
-    assert_eq!(placed_name("noext", &h, false).unwrap(), format!("noext-{h16}"));
+    assert_eq!(
+        placed_name("clip. .mp4", &h, false).unwrap(),
+        format!("clip._-{h16}.mp4")
+    );
+    assert_eq!(
+        placed_name("clip...", &h, false).unwrap(),
+        format!("clip-{h16}")
+    );
+    assert_eq!(
+        placed_name("my clip.mp4", &h, false).unwrap(),
+        format!("my_clip-{h16}.mp4")
+    );
+    assert_eq!(
+        placed_name("noext", &h, false).unwrap(),
+        format!("noext-{h16}")
+    );
     // A stem cut to 120 bytes.
     let long = format!("{}.mp4", "a".repeat(300));
     assert_eq!(
@@ -630,9 +712,18 @@ fn trailing_dots_and_spaces_sanitised() {
 fn leading_dot_sanitised() {
     let h = blake3::hash(b"x");
     let h16 = &h.to_hex()[..16];
-    assert_eq!(placed_name(".hidden.mp4", &h, false).unwrap(), format!("_hidden-{h16}.mp4"));
-    assert_eq!(placed_name(".mp4", &h, false).unwrap(), format!("_mp4-{h16}"));
-    assert_eq!(placed_name("...mp4", &h, false).unwrap(), format!("_-{h16}.mp4"));
+    assert_eq!(
+        placed_name(".hidden.mp4", &h, false).unwrap(),
+        format!("_hidden-{h16}.mp4")
+    );
+    assert_eq!(
+        placed_name(".mp4", &h, false).unwrap(),
+        format!("_mp4-{h16}")
+    );
+    assert_eq!(
+        placed_name("...mp4", &h, false).unwrap(),
+        format!("_-{h16}.mp4")
+    );
 }
 
 #[test]

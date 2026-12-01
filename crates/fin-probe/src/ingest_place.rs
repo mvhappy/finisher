@@ -141,7 +141,9 @@ pub fn is_temp_name(name: &str) -> bool {
 fn plain_component(name: &str) -> bool {
     !matches!(name, "" | "." | "..")
         && name.len() <= 255
-        && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control())
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control())
 }
 
 const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
@@ -423,10 +425,7 @@ pub fn sweep_temps(
             let name = id.path.strip_prefix("sources/").unwrap_or_default();
             is_temp_name(name)
                 && !keep.iter().any(|k| k == name)
-                && id
-                    .mtime_ns
-                    .parse::<i128>()
-                    .is_ok_and(|m| m < stale_before)
+                && id.mtime_ns.parse::<i128>().is_ok_and(|m| m < stale_before)
         })
         .collect();
     let removed = tree::remove_beneath(project_root, Some(expect), &stale).map_err(as_place)?;

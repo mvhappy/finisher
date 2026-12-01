@@ -156,7 +156,10 @@ fn finish_places_and_ends_the_session() {
     assert_eq!(placed.content_hash, hash_of(&bytes));
     assert_eq!(fs::read(f.root.join("sources").join(&name)).unwrap(), bytes);
     assert_eq!(f.listed(), vec![name]);
-    assert!(!f.stage.join("s1").exists(), "the staging folder is removed");
+    assert!(
+        !f.stage.join("s1").exists(),
+        "the staging folder is removed"
+    );
     assert_eq!(f.s.digest("s1").unwrap_err().code, "INGEST_NOT_FOUND");
 }
 
@@ -170,7 +173,11 @@ fn hash_mismatch_refused_staging_kept_for_discard() {
     assert_eq!(e.code, "INGEST_HASH_MISMATCH");
     assert_eq!(e.details["expected"], other);
     assert_eq!(e.details["actual"], hash_of(&bytes));
-    assert_eq!(fs::read(f.data("s1")).unwrap(), bytes, "the staging is kept");
+    assert_eq!(
+        fs::read(f.data("s1")).unwrap(),
+        bytes,
+        "the staging is kept"
+    );
     assert!(f.listed().is_empty());
     f.s.discard(&f.stage, "s1").unwrap();
     assert!(!f.stage.join("s1").exists());
@@ -187,7 +194,11 @@ fn incomplete_upload_refused() {
     let e = f.finish("s1", &hash_of(&bytes), TEMP).unwrap_err();
     assert_eq!(e.code, "INGEST_OFFSET");
     assert_eq!(e.details["expected"], 5000);
-    assert_eq!(f.s.digest("s1").unwrap().offset, 5000, "still open, untouched");
+    assert_eq!(
+        f.s.digest("s1").unwrap().offset,
+        5000,
+        "still open, untouched"
+    );
 }
 
 #[test]
@@ -257,8 +268,14 @@ fn cross_volume_copy() {
     f.upload("s1", &bytes);
     let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
     assert!(!placed.moved && placed.created);
-    assert_eq!(fs::read(f.root.join("sources").join(&placed.name)).unwrap(), bytes);
-    assert!(!f.stage.join("s1").exists(), "the staging is removed after the copy");
+    assert_eq!(
+        fs::read(f.root.join("sources").join(&placed.name)).unwrap(),
+        bytes
+    );
+    assert!(
+        !f.stage.join("s1").exists(),
+        "the staging is removed after the copy"
+    );
     assert_eq!(f.listed(), vec![placed.name]);
 }
 
@@ -289,9 +306,15 @@ fn fp2_matches_probe() {
 fn placed_name_refuses_a_bad_name_or_hash() {
     let bytes = media(100);
     let name = finish::placed_name("відео.mp4", &hash_of(&bytes)).unwrap();
-    assert_eq!(name, format!("_____-{}.mp4", &blake3::hash(&bytes).to_hex()[..16]));
+    assert_eq!(
+        name,
+        format!("_____-{}.mp4", &blake3::hash(&bytes).to_hex()[..16])
+    );
     let e = finish::placed_name("", &hash_of(&bytes)).unwrap_err();
-    assert_eq!((e.code.as_str(), &e.details["reason"]), ("INGEST_PLACE_REFUSED", &"name".into()));
+    assert_eq!(
+        (e.code.as_str(), &e.details["reason"]),
+        ("INGEST_PLACE_REFUSED", &"name".into())
+    );
     let e = finish::placed_name("a.mp4", "blake3:XYZ").unwrap_err();
     assert_eq!(e.code, "INVALID_REQUEST");
 }

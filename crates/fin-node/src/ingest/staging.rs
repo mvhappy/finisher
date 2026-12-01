@@ -52,11 +52,11 @@ mod finish;
 mod state;
 
 pub use self::chunk::Chunk;
-#[allow(unused_imports)] // `ingestFinish` (`ingest/finish.rs`) and its native tests
-pub use self::finish::{End, Finishing};
 #[allow(unused_imports)] // the napi wrapper's refusal of a piece it does not copy
 pub use self::chunk::piece_too_large;
 use self::err::*;
+#[allow(unused_imports)] // `ingestFinish` (`ingest/finish.rs`) and its native tests
+pub use self::finish::{End, Finishing};
 use self::state::*;
 
 #[cfg(unix)]

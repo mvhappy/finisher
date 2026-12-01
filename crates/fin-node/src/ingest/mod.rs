@@ -19,10 +19,10 @@ use napi_derive::napi;
 use serde_json::json;
 
 use self::cleanup::Cleanup;
-use crate::create_beneath::{RootIdentity, folder_id};
-use fin_probe::create::FolderId;
 use self::staging::{Chunk, MAX_PIECE, Sessions, piece_too_large};
 use super::{guarded, reject};
+use crate::create_beneath::{RootIdentity, folder_id};
+use fin_probe::create::FolderId;
 
 static SESSIONS: LazyLock<Sessions> = LazyLock::new(Sessions::default);
 /// Unended chunks the JS side dropped, cut back on one worker, never on the JS thread.
