@@ -55,15 +55,18 @@ fn warm_up(record: Option<&Path>) -> Result<ShaderCacheResult, JobError> {
     Ok(result)
 }
 
-/// `media --metal-archive <file>`: `<file>` an absolute path that does not exist yet, in an
+/// `media --metal-archive <file>` (macOS): `<file>` an absolute path that does not exist yet, in an
 /// existing directory. Exit 0 with the answer as one JSON line on stdout, 1 with the error on
 /// stderr, 2 for a bad command line.
+#[cfg(target_os = "macos")]
 pub fn record_main(args: &[String]) -> i32 {
     let [file] = args else {
         eprintln!("fin-workers: media --metal-archive takes one file");
         return 2;
     };
     let path = Path::new(file);
+    #[allow(clippy::disallowed_methods)]
+    // `clippy-allow.json`: finisherd's file, not a library path.
     if !path.is_absolute() || path.symlink_metadata().is_ok() {
         eprintln!("fin-workers: --metal-archive needs an absolute path that does not exist");
         return 2;

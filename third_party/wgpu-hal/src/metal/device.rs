@@ -1815,7 +1815,9 @@ impl crate::Device for super::Device {
                                     .ok()
                             })
                             .flatten();
-                        a.pipeline(hit.is_some());
+                        if lookup {
+                            a.pipeline(hit.is_some());
+                        }
                         match hit {
                             Some(raw) => Ok(raw),
                             None => device.newRenderPipelineStateWithDescriptor_error(&d),
@@ -1948,7 +1950,7 @@ impl crate::Device for super::Device {
                         .ok()
                 })
                 .flatten();
-            if let Some(a) = &archive {
+            if let (Some(a), true) = (&archive, lookup) {
                 a.pipeline(hit.is_some());
             }
             let raw = match hit {

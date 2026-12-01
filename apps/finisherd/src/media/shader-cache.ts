@@ -42,10 +42,10 @@
 // - **Grants.** Each database file is a `read` grant (the spawner maps `gpu-shader-cache/` as a
 //   cache: read-only, `fin_sandbox::spawner::grants::CACHE_DIRS`), nothing else of the
 //   directory; the Landlock profile refuses a granted path with a link on it.
-import { constants, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { constants, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { FinError, JobOwner } from "@finisher/contracts";
 import type { GpuAdapter, ShaderCacheResult, WorkerInfo } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -115,7 +115,7 @@ export interface ShaderCacheOptions {
   /** Check (and warm when the key changed) at the first media spawn. */
   readonly warm: boolean;
   readonly platform?: NodeJS.Platform;
-  /** macOS: the OS build the key holds (default: this machine's, `macosBuild`). */
+  /** macOS: the OS build the key holds (default: this machine's, `macosBuild`; given as `undefined`, unknown). */
   readonly osBuild?: string;
   /** macOS: what records the Metal archive (default `recordMetalArchive`; tests inject one). */
   readonly recordMetal?: MetalRecorder;
@@ -128,6 +128,8 @@ export interface ShaderCacheCurrent {
   readonly generation: string;
   readonly dbs: ReadonlyArray<string>;
   readonly metal?: typeof METAL_ARCHIVE;
+  /** The Metal archive's SHA-256 (hex), checked when a new server reads the generation. */
+  readonly sha256?: string;
 }
 
 const sameKey = (a: ShaderCacheKey | undefined, b: ShaderCacheKey | undefined): boolean => a !== undefined && b !== undefined && keyText(a) === keyText(b);
@@ -169,6 +171,8 @@ export class ShaderCache {
   #probe: ((owner: JobOwner) => Effect.Effect<ShaderCacheProbe, FinError>) | undefined;
   #check: Promise<ShaderCacheCheck> | undefined;
   #comma = false;
+  /** macOS: this run's check found the published archive's key out of date, so it is not handed out. */
+  #stale = false;
 
   constructor(o: ShaderCacheOptions) {
     this.#serverData = o.serverData;
@@ -176,7 +180,7 @@ export class ShaderCache {
     const platform = o.platform ?? process.platform;
     this.#metal = platform === "darwin";
     this.#on = (platform === "linux" || this.#metal) && o.enabled !== false;
-    this.#osBuild = this.#metal ? (o.osBuild ?? macosBuild()) : undefined;
+    this.#osBuild = this.#metal ? ("osBuild" in o ? o.osBuild : macosBuild()) : undefined;
     this.#recordMetal = o.recordMetal ?? recordMetalArchive;
     this.#log = o.log ?? (() => {});
     if (this.#on) this.#load();
@@ -222,14 +226,17 @@ export class ShaderCache {
   }
 
   /**
-   * macOS: the archive's path and a read grant on it, only when the published key was warmed on
-   * this OS build (another build's archive is not handed out; the check warms a new one).
+   * macOS: the archive's path and a read grant on it, only when the published key was recorded
+   * on this OS build (known) and this run's check has not found its key out of date. Until the
+   * check answers, an archive of this OS build is handed out: one from another shader set or
+   * adapter only misses (its functions are named by a digest of their source, and Metal checks
+   * each binary against the device), so it costs a compile, never a wrong pipeline.
    */
   #spawnMetal(): SpawnExtras {
     this.#kick();
     const c = this.#current;
     const root = this.#root;
-    if (c?.metal === undefined || root === undefined || this.#key?.osBuild !== this.#osBuild) return NO_EXTRAS;
+    if (c?.metal === undefined || root === undefined || this.#stale || this.#osBuild === undefined || this.#key?.osBuild !== this.#osBuild) return NO_EXTRAS;
     const path = join(root, c.generation, c.metal);
     return { env: { [METAL_ARCHIVE_ENV]: path }, reads: [path] };
   }
@@ -249,7 +256,12 @@ export class ShaderCache {
    * or a cap passed.
    */
   async publish(jobDir: string, result: unknown): Promise<{ readonly dbs: number; readonly metal?: true; readonly kept?: true }> {
-    if (this.#metal) return this.#publishMetal(join(jobDir, "out", OUT_CACHE), result);
+    // macOS: a job runs confined, and its output never becomes the archive every worker loads;
+    // only the trusted recorder's does (`#recordAndPublish`).
+    if (this.#metal) {
+      this.#log("a media.shaderCache job's output is not published on macOS; the Metal archive comes from finisherd's own recording");
+      return { dbs: 0, kept: true };
+    }
     const found = await this.#found(join(jobDir, "out", OUT_CACHE));
     const r = result as Partial<ShaderCacheResult> | null | undefined;
     if (found.length === 0 && r?.mesa !== false) {
@@ -292,8 +304,9 @@ export class ShaderCache {
     const staging = join(root, `.${generation}`);
     await mkdir(staging);
     await copyReadOnly(found, join(staging, METAL_ARCHIVE), METAL_ARCHIVE_CAP);
+    const sha256 = await sha256Of(join(staging, METAL_ARCHIVE));
     await rename(staging, join(root, generation));
-    await this.#switch(root, { generation, dbs: [], metal: METAL_ARCHIVE }, key);
+    await this.#switch(root, { generation, dbs: [], metal: METAL_ARCHIVE, sha256 }, key);
     return { dbs: 0, metal: true };
   }
 
@@ -304,6 +317,7 @@ export class ShaderCache {
     await rename(tmp, join(root, CURRENT));
     this.#current = current.dbs.length === 0 && current.metal === undefined ? undefined : current;
     this.#key = key;
+    this.#stale = false;
     for (const e of await readdir(root)) {
       if (e !== CURRENT && e !== current.generation) await rm(join(root, e), { recursive: true, force: true });
     }
@@ -338,7 +352,10 @@ export class ShaderCache {
           }
           // `#key` is set only for a whole `current.json` (a damaged generation has none).
           if (sameKey(this.#key, keyOf(gpu, { workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest }, this.#osBuild))) return "current" as const;
-          if (this.#metal) return yield* Effect.promise(() => this.#recordAndPublish(answer.success));
+          if (this.#metal) {
+            this.#stale = true;
+            return yield* Effect.promise(() => this.#recordAndPublish(answer.success));
+          }
           yield* Effect.ignore(engine.submit(OWNER, { kind: MEDIA_SHADER_CACHE, params: {}, priority: "background" }));
           return "submitted" as const;
         }),
@@ -429,14 +446,20 @@ export class ShaderCache {
       if (!lstatSync(want).isDirectory()) return;
       const root = realpathSync(want);
       this.#root = root;
-      const v = JSON.parse(readFileSync(join(root, CURRENT), "utf8").slice(0, 64 << 10)) as { version?: unknown; generation?: unknown; dbs?: unknown; metal?: unknown; key?: unknown };
+      if (this.#metal) sweepRecordings(root);
+      const v = JSON.parse(readFileSync(join(root, CURRENT), "utf8").slice(0, 64 << 10)) as { version?: unknown; generation?: unknown; dbs?: unknown; metal?: unknown; sha256?: unknown; key?: unknown };
       if (v.version !== 1 || typeof v.generation !== "string" || !GENERATION.test(v.generation) || !Array.isArray(v.dbs)) return;
       const dbs = v.dbs.filter((d): d is string => typeof d === "string" && DB_NAME.test(d));
       if (dbs.length !== v.dbs.length || dbs.length > MAX_DBS) return;
       if (v.metal !== undefined) {
-        if (!this.#metal || v.metal !== METAL_ARCHIVE || dbs.length > 0) return;
-        if (!lstatSync(join(root, v.generation, METAL_ARCHIVE)).isFile()) return;
-        this.#current = { generation: v.generation, dbs, metal: METAL_ARCHIVE };
+        // Whole or nothing: the generation a real directory, the archive a regular file whose
+        // bytes are the ones published (a truncated or replaced archive is recorded again).
+        if (!this.#metal || v.metal !== METAL_ARCHIVE || dbs.length > 0 || typeof v.sha256 !== "string") return;
+        const gen = join(root, v.generation);
+        const file = join(gen, METAL_ARCHIVE);
+        if (!lstatSync(gen).isDirectory() || !lstatSync(file).isFile()) return;
+        if (createHash("sha256").update(readFileSync(file)).digest("hex") !== v.sha256) return;
+        this.#current = { generation: v.generation, dbs, metal: METAL_ARCHIVE, sha256: v.sha256 };
       } else if (dbs.length > 0) {
         const gen = join(root, v.generation);
         if (!lstatSync(gen).isDirectory()) return;
@@ -464,6 +487,16 @@ async function copyReadOnly(from: string, to: string, cap = DB_CAP): Promise<voi
   } finally {
     await h.close();
   }
+}
+
+/** The SHA-256 of a file, hex. */
+async function sha256Of(path: string): Promise<string> {
+  return createHash("sha256").update(await readFile(path)).digest("hex");
+}
+
+/** Removes the recordings a server that stopped mid-recording left (`.rec-*`). */
+function sweepRecordings(root: string): void {
+  for (const e of readdirSync(root)) if (e.startsWith(".rec-")) rmSync(join(root, e), { recursive: true, force: true });
 }
 
 async function isFossilize(path: string): Promise<boolean> {

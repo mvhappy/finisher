@@ -39,6 +39,8 @@ fn record(path: &Path) -> Option<usize> {
     let n = c.warm(&gpu).unwrap();
     let s = gpu.metal_archive_stats().unwrap();
     assert_eq!(s.pipelines_recorded, n, "{s:?}");
+    assert_eq!(s.pipelines_compiled, n, "each compiled once: {s:?}");
+    assert_eq!(s.pipelines_found, 0, "{s:?}");
     assert_eq!(s.functions_found, 0, "{s:?}");
     gpu.save_metal_archive(path).unwrap();
     Some(n)

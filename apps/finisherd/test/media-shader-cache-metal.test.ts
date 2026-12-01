@@ -5,12 +5,13 @@
 // read-only; a media worker gets its path and a read grant on it alone, only for the OS build it
 // was recorded on. Rows: record and publish, the key current, another OS build, refused output,
 // a failing recorder, a new server reading the last generation.
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JobOwner, JobView } from "@finisher/contracts";
 import { Effect } from "effect";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { until } from "./support/jobs.ts";
 import { toFinError } from "../src/errors.ts";
 import { SHADER_CACHE_DIR, ShaderCache, type ShaderCacheOptions } from "../src/media/shader-cache.ts";
 import { macosBuild, METAL_ARCHIVE, type MetalRecorder } from "../src/media/shader-cache-metal.ts";
@@ -132,6 +133,81 @@ describe("the Metal archive", () => {
     const notWarming = bound({ serverData: sd, warm: false }, rec);
     expect(await check(notWarming.cache)).toBeUndefined();
     expect(rec.calls).toEqual([]);
+  });
+
+  test("a_jobs_output_is_never_published_on_macos", async () => {
+    const sd = serverData();
+    const { cache, logs } = bound({ serverData: sd }, recorder());
+    const job = join(sd, "jobs", "j1");
+    mkdirSync(join(job, "out", "cache"), { recursive: true });
+    writeFileSync(join(job, "out", "cache", METAL_ARCHIVE), ARCHIVE);
+    expect(await cache.publish(job, answer)).toEqual({ dbs: 0, kept: true });
+    expect(cache.current()).toBeUndefined();
+    expect(existsSync(join(sd, SHADER_CACHE_DIR))).toBe(false);
+    expect(logs.join("\n")).toMatch(/not published on macOS/);
+  });
+
+  test("an_out_of_date_key_stops_the_grant_until_a_new_recording_publishes", async () => {
+    const sd = serverData();
+    expect(await check(bound({ serverData: sd }, recorder()).cache)).toBe("recorded");
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const slow = recorder();
+    const slowRec: MetalRecorder = async (file, a) => {
+      await gate;
+      return slow(file, a);
+    };
+    // Another shader build answers: the old archive is handed out until the check says so.
+    const { cache } = bound({ serverData: sd }, slowRec, { ...report(), worker: { ...BUILD, shaderDigest: "ffeeddccbbaa9988", sandbox: "seatbelt" } });
+    expect(cache.spawn("/srv/jobs/j1/tmp").reads).toHaveLength(1);
+    await until(() => slow.calls.length === 0 && cache.spawn("/srv/jobs/j2/tmp").reads.length === 0);
+    release();
+    expect(await cache.checked()).toBe("recorded");
+    expect(cache.spawn("/srv/jobs/j3/tmp").reads).toHaveLength(1);
+  });
+
+  test("an_unknown_os_build_hands_out_nothing", async () => {
+    const sd = serverData();
+    const { cache } = bound({ serverData: sd, osBuild: undefined }, recorder());
+    expect(await check(cache)).toBe("recorded");
+    expect(cache.current()?.metal).toBe(METAL_ARCHIVE);
+    expect(cache.spawn("/srv/jobs/j2/tmp")).toEqual({ env: {}, reads: [] });
+  });
+
+  test("a_truncated_archive_or_a_linked_generation_is_not_loaded_and_is_recorded_again", async () => {
+    for (const damage of ["truncated", "linked"] as const) {
+      const sd = serverData();
+      const first = bound({ serverData: sd }, recorder());
+      expect(await check(first.cache)).toBe("recorded");
+      const root = join(sd, SHADER_CACHE_DIR);
+      const gen = first.cache.current()?.generation ?? "";
+      if (damage === "truncated") {
+        const file = join(root, gen, METAL_ARCHIVE);
+        chmodSync(file, 0o644);
+        writeFileSync(file, ARCHIVE.subarray(0, 6));
+      } else {
+        const elsewhere = realpathSync(mkdtempSync(join(work, "gen-")));
+        writeFileSync(join(elsewhere, METAL_ARCHIVE), ARCHIVE);
+        rmSync(join(root, gen), { recursive: true, force: true });
+        symlinkSync(elsewhere, join(root, gen));
+      }
+      const rec = recorder();
+      const after = bound({ serverData: sd }, rec);
+      expect(after.cache.current(), damage).toBeUndefined();
+      expect(after.cache.spawn("/srv/jobs/j1/tmp"), damage).toEqual({ env: {}, reads: [] });
+      expect(await after.cache.checked(), damage).toBe("recorded");
+      expect(rec.calls, damage).toHaveLength(1);
+    }
+  });
+
+  test("a_recording_a_stopped_server_left_is_swept_at_the_next_start", async () => {
+    const sd = serverData();
+    expect(await check(bound({ serverData: sd }, recorder()).cache)).toBe("recorded");
+    const root = join(sd, SHADER_CACHE_DIR);
+    mkdirSync(join(root, ".rec-left"));
+    writeFileSync(join(root, ".rec-left", METAL_ARCHIVE), ARCHIVE);
+    bound({ serverData: sd, warm: false }, recorder());
+    expect(readdirSync(root).filter((e) => e.startsWith(".rec-"))).toEqual([]);
   });
 
   test("a_damaged_generation_is_not_loaded", async () => {

@@ -34,7 +34,8 @@ export type MetalRecorder = (file: string, answer: unknown) => Promise<unknown>;
 /**
  * `fin-workers media --metal-archive <file>`, unconfined, at background priority, with the
  * child allow-list's environment and the adapter a media worker would get (`FIN_GPU`, and
- * `FIN_GPU_ADAPTER` or the answer's pin); killed after [`METAL_RECORD_TIMEOUT_MS`].
+ * `FIN_GPU_ADAPTER` or the answer's pin); killed after [`METAL_RECORD_TIMEOUT_MS`] or when
+ * `finisherd` exits.
  */
 export const recordMetalArchive: MetalRecorder = (file, answer) =>
   new Promise((resolve, reject) => {
@@ -57,13 +58,20 @@ export const recordMetalArchive: MetalRecorder = (file, answer) =>
     let err = "";
     child.stdout.on("data", (b: Buffer) => (out = (out + b.toString("utf8")).slice(0, OUTPUT_CAP)));
     child.stderr.on("data", (b: Buffer) => (err = (err + b.toString("utf8")).slice(-OUTPUT_CAP)));
-    const timer = setTimeout(() => child.kill("SIGKILL"), METAL_RECORD_TIMEOUT_MS);
-    child.on("error", (e) => {
+    const kill = () => child.kill("SIGKILL");
+    const timer = setTimeout(kill, METAL_RECORD_TIMEOUT_MS);
+    // Never outlives the server: killed when `finisherd` exits (its staging directory is swept at the next start).
+    process.once("exit", kill);
+    const done = () => {
       clearTimeout(timer);
+      process.off("exit", kill);
+    };
+    child.on("error", (e) => {
+      done();
       reject(e);
     });
     child.on("close", (code, signal) => {
-      clearTimeout(timer);
+      done();
       if (code !== 0) return reject(new Error(`fin-workers --metal-archive ended ${code ?? signal}: ${err.trim().slice(-500)}`));
       try {
         resolve(JSON.parse(out) as unknown);
