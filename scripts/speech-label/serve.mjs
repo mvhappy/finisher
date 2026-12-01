@@ -53,7 +53,8 @@ export function loadToken(file) {
   const st = lstatSync(file);
   if (!st.isFile()) throw new Error(`token file ${file} is not a regular file`);
   if (typeof process.getuid === "function" && st.uid !== process.getuid()) throw new Error(`token file ${file} is not owned by this user`);
-  if (st.mode & 0o077) throw new Error(`token file ${file} is readable by others (mode ${(st.mode & 0o777).toString(8)}); make it 0600`);
+  // Windows has no mode bits (a file reads 0666): its profile's DACL keeps the token the user's.
+  if (process.platform !== "win32" && st.mode & 0o077) throw new Error(`token file ${file} is readable by others (mode ${(st.mode & 0o777).toString(8)}); make it 0600`);
   const token = readFileSync(file, "utf8").trim();
   if (!TOKEN.test(token)) throw new Error(`token file ${file} does not hold a token (64 hex digits); it is not a token file`);
   return token;

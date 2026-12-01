@@ -196,6 +196,14 @@ fn options(
         scrub: server_scrub(server_data, Some(hostname)),
         ..base
     };
+    // On Windows the journal's folder gets the agent CLI tree's deny as soon as the journal
+    // makes it, not only at the next start (#228; `protect_server_data` skips one not made yet).
+    #[cfg(windows)]
+    {
+        opts.prepare_dir = Some(std::sync::Arc::new(|dir: &Path| {
+            fin_sandbox::windows::secret::protect_journal_folder(dir)
+        }));
+    }
     if let Some(t) = test {
         let t: TestOptions = parse("test options", t)?;
         if cfg!(feature = "test-hooks") {

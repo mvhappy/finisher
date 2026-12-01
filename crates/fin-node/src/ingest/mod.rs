@@ -1,9 +1,13 @@
 //! Remote ingest (plan 2026-11-28-remote-ingest, arch §20): the staging file a device's upload
 //! lands in and its resumable hash ([`staging`], Task 2), as `ingestOpen`, `ingestWrite` (one
-//! [`IngestChunk`] at a time per session), `ingestResume` and `ingestDiscard`. Every call runs on
-//! the libuv pool; the sessions open in this process are one table, keyed by session id.
+//! [`IngestChunk`] at a time per session), `ingestResume` and `ingestDiscard`; its placement
+//! beneath the project's `sources/` ([`finish`], Task 3) as `ingestFinish`, with
+//! `ingestPlacedName` and `ingestSweepTemps`. Every call runs on the libuv pool; the sessions open
+//! in this process are one table, keyed by session id.
 
 mod cleanup;
+#[cfg_attr(test, allow(dead_code))] // see `finish_napi` below
+mod finish;
 mod staging;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,6 +77,13 @@ macro_rules! ingest_task {
 ingest_task!(IngestUnitTask, unit_task, ());
 ingest_task!(IngestOffsetTask, offset_task, f64);
 ingest_task!(IngestChunkTask, chunk_task, IngestChunk);
+
+// The placement's bindings (`ingestFinish`, `ingestPlacedName`, `ingestSweepTemps`). napi-derive
+// registers exports only outside `cfg(test)`, so in the lib's own test build nothing reaches them
+// or the napi-free modules they call (`finish`, `staging`'s finish hold); the native tests include
+// those modules themselves (`tests/ingest_finish.rs`).
+#[cfg_attr(test, allow(dead_code))]
+mod finish_napi;
 
 /// A byte count or offset from JS: an integer from 0 to 2^53.
 fn count(value: f64, field: &str) -> std::result::Result<u64, CoreError> {
