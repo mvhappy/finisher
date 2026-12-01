@@ -10,8 +10,6 @@
 //! - it holds [`HUNG_FRAMES`] frames without producing a packet (counted on its thread);
 //! - after `finish`, nothing comes out for the deadline.
 //!
-//! A test fixture that only software encoders can make has no clock ([`deadline`], #1016).
-//!
 //! Deviation from Decision 20's wording: before `finish`, "no packet for the deadline" is not
 //! timed (a slow caller, a decoder, would trip it); the frame bound and the per-call deadline
 //! stand in for it, and the end of the stream catches the rest.
@@ -45,10 +43,8 @@ use crate::registry::{Allowed, EncoderBackend};
 use crate::traits::VideoEncoder;
 
 pub(crate) mod cancel;
-pub(crate) mod deadline;
 pub(crate) mod scale;
 use cancel::{cancelled, is_set, wait};
-use deadline::session_deadline;
 use scale::scaled_hang_deadline as scaled;
 
 /// What only the session's thread (`serve`) can make (the field is private to this module):
@@ -279,7 +275,7 @@ impl EncoderSession {
         candidates: Allowed,
     ) -> Result<EncoderSession, CoreError> {
         let mut candidates = candidates.into_inner();
-        let deadline = session_deadline(&cfg, &candidates);
+        let deadline = cfg.hang_deadline();
         let mut notes = Vec::new();
         let mut hangs = 0;
         let (entry, (hw, reported), runner) = open_next(
@@ -357,7 +353,12 @@ impl EncoderSession {
         let Runner { tx, rx, .. } = self.runner;
         drop(tx);
         // `serve` drops the encoder before its event sender, so the channel disconnects after.
-        deadline::until_disconnected(&rx, scaled(self.deadline));
+        let until = Instant::now() + scaled(self.deadline);
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if rx.recv_timeout(left).is_err() {
+                return;
+            }
+        }
     }
 
     /// The configuration record for the container (`av1C`, `avcC`), from the encoder now in
