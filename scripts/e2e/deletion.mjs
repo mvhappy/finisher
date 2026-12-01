@@ -157,11 +157,11 @@ export async function run() {
     if (before !== undefined) assertEqual(after.sha256, before.sha256, "the frame with captions-basic on is the one drawn with it off");
     log(`${FORMATS}: ${RETURN_LEGS[FORMATS].text}`);
     assertEqual((await consoleCall(server, "plugin.enable", { id: FORMATS })).installed.enabled, true, "formats enabled");
-    const checked = f(["render", "--check", "--template", "av1-web"]);
+    // A second of the clip clear of the captions (no font cache is needed to measure them).
+    const checked = f(["render", "--check", "--template", "av1-web", "--from", "1.5s", "--to", "2.5s"]);
     assertEqual(checked.kind, "checked", "fin render --check --template av1-web with formats on");
     if (before === undefined) log("SKIP the render: no GPU adapter (the check ran)");
     else {
-      // A second of the clip clear of the captions (no font is needed), through the pack that came back.
       const done = f(["render", "--template", "av1-web", "--from", "1.5s", "--to", "2.5s", "--out", "formats-back.mp4", "--json"]);
       assertEqual([done.kind, done.templateRef.name === `${FORMATS}:av1-web`], ["report", true], "fin render with formats on");
     }
