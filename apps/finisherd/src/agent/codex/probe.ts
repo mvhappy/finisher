@@ -278,11 +278,25 @@ async function within<A>(child: SandboxedChild, ms: number, work: Promise<A>): P
   }
 }
 
+/**
+ * What the probe's Codex process adds to its sandbox's environment: the launch's, and on Windows
+ * only (`os`) `CODEX_HOME` = its throwaway home (#861, judge ruling on #832, spec 7 §8.6.3).
+ * Codex there reads its home through the profile API, not `HOME`/`USERPROFILE`, so the throwaway
+ * `tmp/home` would not be its home: it would run on the user's real `%USERPROFILE%\.codex`, and
+ * `checkInitialize` (the isolation check, unchanged) would refuse it on every run. The launch,
+ * its flags hash and every real session's environment are untouched: a session runs on the user's
+ * own CLI home with no `CODEX_HOME` of its own (plan 7D Task 19).
+ */
+export function probeSpawnEnv(launchEnv: Readonly<Record<string, string>>, codexHome: string, os: NodeJS.Platform): Record<string, string> {
+  return os === "win32" ? { ...launchEnv, CODEX_HOME: codexHome } : { ...launchEnv };
+}
+
 /** One probe instance in `box`: spawn, the exchange, then the group killed. */
 async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: ProbeKey): Promise<CodexProbeResult> {
   const os = deps.os ?? process.platform;
   // The probe's throwaway home (plan 7D Task 19: no `CODEX_HOME` in any sandbox environment):
-  // Codex's default `$HOME/.codex` under the host directory's `tmp/home`.
+  // Codex's default `$HOME/.codex` under the host directory's `tmp/home`; on Windows named
+  // outright (`probeSpawnEnv`, #861).
   const home = box.env.HOME;
   if (home === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no HOME", { name: "HOME" });
   const codexHome = (os === "win32" ? win32 : posix).join(home, ".codex");
@@ -291,7 +305,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
   // The user's Codex install is read, as for a session (`adapter.ts`, `install.ts`).
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), node] }));
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: probeSpawnEnv(launch.env, codexHome, os), extraRead: [...codexInstallRead(binary, os), node] }));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).

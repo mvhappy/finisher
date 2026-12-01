@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EXPERIMENTAL_FILES, TARGETS } from "./codex-pin.mjs";
+import { EXPERIMENTAL_FILES, FEATURES_WIN32, featureRows, TARGETS } from "./codex-pin.mjs";
 import { report, rootArg, walk } from "./walk.mjs";
 
 const ALLOWED = /^(?:bin\/codex|codex-path\/rg)(?:\.exe)?$/;
@@ -53,6 +53,18 @@ export function findings(root) {
     "NOTICE",
   ];
   for (const f of need) if (!existsSync(join(snap, f))) bad(`vendor/codex/${pin.version}/${f} is missing`);
+  // The Windows section (#861): rows in `features.txt`'s form, each one a real difference from it.
+  const over = join(snap, FEATURES_WIN32);
+  if (existsSync(over) && existsSync(join(snap, "features.txt"))) {
+    const base = featureRows(readFileSync(join(snap, "features.txt"), "utf8"));
+    const lines = readFileSync(over, "utf8").replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim());
+    if (lines.length === 0) bad(`vendor/codex/${pin.version}/${FEATURES_WIN32} is empty: remove it`);
+    for (const l of lines) {
+      const cols = l.trim().split(/\s+/);
+      if (cols.length < 3 || !/^[a-z0-9_.]+$/.test(cols[0]) || !/^(true|false)$/.test(cols.at(-1))) bad(`${FEATURES_WIN32}: not a "name stage default" row: ${l.slice(0, 80)}`);
+      else if (base.get(cols[0]) === cols.slice(1).join(" ")) bad(`${FEATURES_WIN32}: ${cols[0]} equals features.txt: remove the row`);
+    }
+  }
   const lic = join(snap, "LICENSE");
   if (existsSync(lic) && !/Apache License/.test(readFileSync(lic, "utf8"))) bad("LICENSE is not the Apache License");
   return out;

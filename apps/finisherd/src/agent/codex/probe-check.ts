@@ -57,7 +57,7 @@ import { Effect } from "effect";
 import { finError } from "../../errors.ts";
 import { type EventGate, eventGate } from "../cli/gate.ts";
 import { within } from "../cli-paths.ts";
-import { type CodexLaunch, codexPinFacts, EXCLUDE_SLASH_TMP, EXCLUDE_TMPDIR, FEATURE_POLICY, featureOffFor, REVIEWER } from "./launch.ts";
+import { type CodexLaunch, codexPinFacts, EXCLUDE_SLASH_TMP, EXCLUDE_TMPDIR, FEATURE_POLICY, featureOffFor, featurePolicy, REVIEWER } from "./launch.ts";
 import { UnknownMember } from "./generated/protocol.ts";
 import type { CodexRpc, ResultOf } from "./rpc.ts";
 import { compareCodexVersions, SEMVER } from "./version.ts";
@@ -235,7 +235,7 @@ const admits = (want: (plan: Planned) => unknown): Rule => (v, plan) => Array.is
 const strings = (v: unknown): boolean => v === null || v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
 /** A switch on of `f` is the session's own when the row is on for this role and mode. */
 const keptOn = (f: string, plan: Planned): boolean => {
-  const policy = Object.hasOwn(FEATURE_POLICY, f) ? FEATURE_POLICY[f] : undefined;
+  const policy = featurePolicy(f);
   return policy !== undefined && policy !== "off" && !featureOffFor(policy, { commands: plan.tools.commands, mode: plan.mode });
 };
 const offOnly: Rule = (v) => v === false;

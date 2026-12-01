@@ -272,6 +272,20 @@ export interface AssertOptions {
   readonly platform?: NodeJS.Platform;
 }
 
+/**
+ * The Codex home a host (probe) sandbox on Windows may name in `CODEX_HOME` (#861, judge ruling
+ * on #832): Codex there reads its home through the Windows profile API, not `HOME`/`USERPROFILE`,
+ * so the probe's throwaway `tmp/home` would not hold it; the probe sets `CODEX_HOME` to this one,
+ * `$HOME\.codex` of the throwaway home. Only there: a session's process, and every other platform's
+ * probe, keep the home variable out (plan 7D Task 19).
+ */
+export const probeCodexHome = (home: string): string => win32.join(home, ".codex");
+
+/** Whether `CODEX_HOME=v` is the throwaway probe's own (`probeCodexHome`) in a host environment `env`. */
+function isProbeCodexHome(k: string, v: string, env: Readonly<Record<string, string | undefined>>, s: Pick<Session, "harness">, host: boolean, platform: NodeJS.Platform): boolean {
+  return host && platform === "win32" && s.harness === "codex" && k === "CODEX_HOME" && env.HOME !== undefined && v === probeCodexHome(env.HOME);
+}
+
 const ALLOW_LIST = new Set(["PATH", "HOME", "LANG", "TMPDIR", "Path", "USERPROFILE", "SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "LOCALAPPDATA"]);
 /** A key whatever an adapter declares: every `*_API_KEY` (§8.5). */
 const isKey = (k: string) => /_API_KEY$/i.test(k);
@@ -313,7 +327,8 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     if (neverInSession(k)) fail("a variable that never passes", k);
     if (isKey(k)) fail("a secret", k);
     if (host && hasFolded(SESSION_ONLY, k)) fail("a session variable in a host sandbox", k);
-    if (homeVar !== undefined && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar)) fail("a CLI home variable outside the CLI process", k);
+    const probeHome = cli === undefined && isProbeCodexHome(k, v, env, s, host, platform);
+    if (homeVar !== undefined && !probeHome && k.toUpperCase() === homeVar.toUpperCase() && (cli?.[homeVar] === undefined || k !== homeVar)) fail("a CLI home variable outside the CLI process", k);
     const value = EXTRA_VALUES[k];
     // `FIN_CALL` for every harness but Claude Code, whose calls no process of Finisher's runs (7D Task 20).
     const callId = k === "FIN_CALL" && s.harness !== "claudeCode";
@@ -325,7 +340,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
     }
     if (extra.has(k) && !keys.has(k)) continue;
     if (secretName(k)) fail("a secret", k);
-    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || optional.has(k) || callId)) fail("a variable outside the session's", k);
+    if (!(ALLOW_LIST.has(k) || k.startsWith("LC_") || keys.has(k) || optional.has(k) || callId || probeHome)) fail("a variable outside the session's", k);
   }
   const need = (k: string): string => {
     const v = env[k];
@@ -393,7 +408,7 @@ export function assertSessionEnv(env: Readonly<Record<string, string | undefined
  * any case. The merged environment is then held to `assertSessionEnv` as a whole, which checks
  * the values (`EXTRA_VALUES`).
  */
-export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Session, "id" | "harness">, platform: NodeJS.Platform = process.platform): void {
+export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Session, "id" | "harness">, platform: NodeJS.Platform = process.platform, host = false): void {
   const fail = (reason: string, name: string): never => {
     throw finError("SANDBOX_ENV", `a process's environment is wrong: ${reason}`, { sessionId: s.id, name, reason });
   };
@@ -404,6 +419,8 @@ export function assertSpawnEnv(add: Readonly<Record<string, string>>, s: Pick<Se
     if (neverInSession(k)) fail("a variable that never passes", k);
     if (isKey(k)) fail("a secret", k);
     if (hasFolded(session, k) || hasFolded(SESSION_ONLY, k) || hasFolded([SCOPE_ENV], k) || hasFolded(Object.keys(TOOLCHAIN_ROOT_ENV), k)) fail("a session variable", k);
-    if (!allowed.includes(k)) fail("a variable outside the harness's", k);
+    // The probe's `CODEX_HOME` on Windows (`probeCodexHome`); its value is held to `assertSessionEnv` on the merge.
+    const probeHome = host && platform === "win32" && s.harness === "codex" && k === "CODEX_HOME";
+    if (!allowed.includes(k) && !probeHome) fail("a variable outside the harness's", k);
   }
 }

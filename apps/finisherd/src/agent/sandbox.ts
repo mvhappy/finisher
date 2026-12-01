@@ -447,7 +447,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               }
               // The process's own names, over the sandbox's and held to its contract, before anything starts.
               const s = { id: b.id, harness: b.harness };
-              if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform);
+              if (opts.env !== undefined) assertSpawnEnv(opts.env, s, platform, b.host);
               // The CLI process: `finisherd`'s own home names over the session's (`cliEnv`).
               const cli = opts.cliHome === true ? cliEnv(b.harness, platform, homeEnv) : undefined;
               let childEnv = env;

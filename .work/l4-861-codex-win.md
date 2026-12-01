@@ -5,10 +5,10 @@
 2. `secret_auth_storage` allowed on Windows: per-OS pinned features (`features.win32.txt` overrides), FEATURE_POLICY_WIN32, pin check/`codex:pin` per OS.
 
 ## Status
-Started: design set (sandbox env contract allows CODEX_HOME only in a host codex sandbox on win32 at the throwaway `HOME\.codex`).
+Implemented both items + spec sentences + tests (scripts/codex-pin.test.mjs passes). Awaiting vitest (apps/finisherd/test/agent-codex-win-home.test.ts + neighbours), gates, review.
 
 ## Next step
-Implement, test, review.
+Run vitest/gates, Opus review, fix findings, push.
 
 ## Blockers/questions
 None.
