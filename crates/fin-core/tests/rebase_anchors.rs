@@ -3,7 +3,7 @@
 //! at the head, its fallbacks (the other neighbour, then shifts), and what it changes on the
 //! history paths (undo, merge), where the keyed oracle does not reach.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::moves::{move_to, with_v2};

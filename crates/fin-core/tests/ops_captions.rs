@@ -4,7 +4,7 @@
 //! asks the end-of-transaction overflow check to measure (`captions::to_check`; Task 20 wires
 //! the measurer).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

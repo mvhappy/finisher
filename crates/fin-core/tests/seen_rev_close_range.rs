@@ -2,8 +2,8 @@
 //! or trims (its footprint), `from` with the range's span (every item in the range) and `to`
 //! with none, so an edit after the range is not read.
 
-mod common;
-mod seen_support;
+use crate::common;
+use crate::seen_support;
 
 use common::*;
 use fin_core::rebase::reasons;

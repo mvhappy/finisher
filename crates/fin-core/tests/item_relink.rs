@@ -3,7 +3,7 @@
 //! and exact inverse, undo and redo, each refusal, a source range past the new asset's end (not checked),
 //! two items on one asset, rebase and merge beside a trim or another relink, and replay.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::stale::{committed, conflict_reason, rebase_over};
