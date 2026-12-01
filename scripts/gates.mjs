@@ -10,8 +10,8 @@ import { jobsFrom, runSteps } from "./gate-runner.mjs";
  * one lane: the cargo steps and every check that runs cargo (`cargo run`, `metadata`, `tree`,
  * `fmt`, also through cargo-graph.mjs), so two never fight over the cargo lock. Typecheck (~4 GB
  * per tsc) runs `alone`, before the rest. */
-function ro(script) {
-  return ["node", [script], { parallel: true }];
+function ro(script, extra = {}) {
+  return ["node", [script], { parallel: true, ...extra }];
 }
 
 export const steps = [
@@ -51,7 +51,8 @@ export const steps = [
   // Serial: vitest writes its results cache under node_modules/.vite.
   ["node", ["scripts/check-envelopes.mjs"]],
   // The fin-node tarball carries the runtime files, not its tests or the test-hooks binaries.
-  ro("scripts/check-pack-files.mjs"),
+  // Never cached (gate-cache.mjs): `pnpm pack` lists the ignored build outputs on disk too.
+  ro("scripts/check-pack-files.mjs", { cache: false }),
   ro("scripts/check-strip-types.mjs"),
   // The Rust SDK's recorded public set only grows by new entries (arch D45, #311).
   ro("scripts/check-sdk-surface.mjs"),

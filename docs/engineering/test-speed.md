@@ -241,14 +241,17 @@ after a rejection, a revert, or a Rust-only change that still ran the 17 s typec
 **Change.** `scripts/gate-cache.mjs` keys each step by a sha256 over the step, the platform, Node,
 the steering environment (`FIN_*`, `RUST*`, `CARGO_*` but the target dir), the content of the
 working tree as it is on disk (`git ls-files -s`, with every path `git status` reports hashed from
-disk; untracked files count, ignored ones do not) and the range's commits. A passed step leaves
+disk; untracked files count, marked as such, ignored ones do not), what pnpm last installed
+(`node_modules/.pnpm/lock.yaml`) and the range's commits. A passed step leaves
 an empty file named by its key in `~/.cache/finisher/gates` (shared by worktrees, pruned after 14
 days); a later run at the same key skips it and names it. A step can declare narrower inputs: the
 typecheck reads no `.rs` or `.md` files, the Rust format check only `.rs`, `.toml`, `Cargo.lock` and
 `scripts/`; a declared step also ignores history. A step is marked green only when its inputs are
 the same after the run as before it. Off in CI and the land check (`CI` set; land-check.sh exports
-`CI=true`), for `--fast` and `--scope`, with `FIN_GATES_CACHE=0`, during a merge conflict, and when
-a submodule has changes of its own; cargo deny (network advisories) is never cached.
+`CI=true`), for `--fast` and `--scope`, with `FIN_GATES_CACHE=0`, during a merge conflict, when
+a submodule has changes of its own and with an untracked directory (a nested repository); cargo
+deny (network advisories) and check-pack-files (`pnpm pack` lists ignored build outputs) are never
+cached.
 **Numbers** (M-series Mac, warm target dir, one sample each, other lanes' work beside it): no
 change 41-52 s -> 0-1 s; after reverting an edit 1 s; one `crates/fin-text` file 52 s -> 35 and
 39 s (typecheck skipped); one `apps/finisherd` file 41 s -> 36 s (the format check skipped).
@@ -256,8 +259,9 @@ Serially the warm steps sum to 55 s, of which typecheck is 17 s and the format c
 cargo step is under 1.1 s warm, so cargo's own fingerprints already make them cheap and the cache
 does not narrow them. **Trade-off.** Every undeclared step keys on the whole tree and the range,
 so a commit (a new HEAD) reruns them even when the tree is unchanged; narrowing one more step means
-reading what it opens, which is where a wrong declaration would hide a failure. `node_modules` is
-keyed by `pnpm-lock.yaml` only, so an install that drifted from the lockfile is not seen.
+reading what it opens, which is where a wrong declaration would hide a failure. Ignored files
+other than the install record are not keyed, and a file edited and put back during a run is not
+seen.
 
 ## Dead ends
 

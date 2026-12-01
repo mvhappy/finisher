@@ -222,7 +222,9 @@ check. Measure warm gates after a one-file TypeScript change and after a one-fil
   step's key is the step, platform, Node, the steering environment, the on-disk content of the
   files it reads and (unless it declares `inputs`) the range's commits; a green run leaves its key in
   `~/.cache/finisher/gates` (`FIN_GATES_CACHE_DIR`). `inputs` sets: `not-rust` (typecheck), `rust-fmt`
-  (the format check). Off in CI and the land check (`CI`, `LAND_HEAD`), for `--fast`/`--scope`, with
-  `FIN_GATES_CACHE=0`, on a conflicted tree or a submodule with its own changes; cargo deny never.
+  (the format check); `cache: false` (check-pack-files). The key also holds untracked files (marked)
+  and `node_modules/.pnpm/lock.yaml`. Off in CI and the land check (`CI`, `LAND_HEAD`), for
+  `--fast`/`--scope`, with `FIN_GATES_CACHE=0`, on a conflicted tree, a submodule with its own
+  changes or an untracked directory; cargo deny never.
   Measured: unchanged 41-52 s -> 0-1 s; one Rust file 52 s -> 35-39 s; one TypeScript file
   41 s -> 36 s (docs/engineering/test-speed.md, 2026-12-02).

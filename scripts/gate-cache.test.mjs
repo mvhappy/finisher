@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cacheDir, cacheOff, envStamp, openCache, parseStatus, snapshot, stepKey, stepName, useCache } from "./gate-cache.mjs";
+import { cacheDir, cacheOff, envStamp, installStamp, openCache, parseStatus, snapshot, stepKey, stepName, useCache } from "./gate-cache.mjs";
 import { steps } from "./gates.mjs";
 
 function git(root, ...args) {
@@ -57,7 +57,7 @@ test("status records: untracked, changed, renamed (both paths), a conflict and a
   const out = ["? new.ts", "1 .M N... 100644 100644 100644 a a src/x y.rs", "2 R. N... 100644 100644 100644 a a R100 to.ts", "from.ts", ""].join("\0");
   assert.deepEqual(parseStatus(out), {
     exact: true,
-    changed: [{ path: "new.ts" }, { path: "src/x y.rs", submodule: false }, { path: "to.ts", submodule: false }, { path: "from.ts" }],
+    changed: [{ path: "new.ts", untracked: true }, { path: "src/x y.rs", submodule: false }, { path: "to.ts", submodule: false }, { path: "from.ts" }],
   });
   assert.deepEqual(parseStatus("1 .M SC.. 160000 160000 160000 a a third_party/x\0").changed, [{ path: "third_party/x", submodule: true }]);
   assert.equal(parseStatus("u UU N... 1 1 1 1 a a a f\0").exact, false);
@@ -105,6 +105,60 @@ test("the format check reads Rust, manifests and scripts, not TypeScript", (t) =
     writeFileSync(join(root, path), body);
     assert.notEqual(key(root, FMT), k, path);
   }
+});
+
+test("an untracked file keys apart from the same file once added: some checks read only tracked files", (t) => {
+  const root = repo(t);
+  writeFileSync(join(root, "src/tsconfig.test.json"), "{}\n");
+  const untracked = key(root, TSC);
+  git(root, "add", "src/tsconfig.test.json");
+  assert.notEqual(key(root, TSC), untracked);
+  assert.match(snapshot(root).files.get("src/tsconfig.test.json"), /^100644 /);
+  git(root, "reset", "-q", "src/tsconfig.test.json");
+  assert.match(snapshot(root).files.get("src/tsconfig.test.json"), /^\?100644 /);
+});
+
+test("paths with spaces are read from disk", (t) => {
+  const root = repo(t);
+  writeFileSync(join(root, "src/a b.ts"), "1\n");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "test: space");
+  const k = key(root, TSC);
+  writeFileSync(join(root, "src/a b.ts"), "2\n");
+  assert.equal(snapshot(root).files.get("src/a b.ts"), `100644 ${git(root, "hash-object", "src/a b.ts")}`);
+  assert.notEqual(key(root, TSC), k);
+});
+
+test("an untracked directory (a nested repository) cannot be read exactly", (t) => {
+  const root = repo(t);
+  mkdirSync(join(root, "nested"));
+  git(join(root, "nested"), "init", "-q");
+  writeFileSync(join(root, "nested/x"), "1");
+  assert.equal(snapshot(root).exact, false);
+});
+
+test("the installed packages are keyed: what pnpm last installed", (t) => {
+  const root = repo(t);
+  assert.equal(installStamp(root), "none");
+  mkdirSync(join(root, "node_modules/.pnpm"), { recursive: true });
+  writeFileSync(join(root, "node_modules/.pnpm/lock.yaml"), "a: 1\n");
+  const a = installStamp(root);
+  writeFileSync(join(root, "node_modules/.pnpm/lock.yaml"), "a: 2\n");
+  assert.notEqual(installStamp(root), a);
+  const s = snapshot(root);
+  const at = (install) => stepKey(CHECK, { files: s.files, env: "", history: "", install });
+  assert.notEqual(at("x"), at("y"));
+});
+
+test("a step marked cache: false always runs and is never marked green", (t) => {
+  const root = repo(t);
+  const dir = mkdtempSync(join(tmpdir(), "gate-cache-dir-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const PACK = ["node", ["scripts/check-pack-files.mjs"], { parallel: true, cache: false }];
+  const first = openCache({ root, env: {}, dir });
+  assert.equal(first.finish(first.plan([PACK, CHECK]).run), 1);
+  assert.deepEqual(openCache({ root, env: {}, dir }).plan([PACK, CHECK]).run.map((r) => r.step), [PACK]);
+  assert.equal(steps.find(([, a]) => a[0] === "scripts/check-pack-files.mjs")[2].cache, false);
 });
 
 test("a rename is a change even when the content is not", (t) => {

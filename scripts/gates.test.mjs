@@ -40,7 +40,7 @@ test("--fast selects exactly the read-only (`ro`) steps, nothing that builds or 
   const fast = selectSteps(steps, { fast: true });
   // The oracle is the list as written: every `ro("…")` line of gates.mjs, in order.
   const source = readFileSync(new URL("./gates.mjs", import.meta.url), "utf8");
-  const written = [...source.matchAll(/^\s*ro\("([^"]+)"\),$/gm)].map((m) => m[1]);
+  const written = [...source.matchAll(/^\s*ro\("([^"]+)"(?:, \{[^}]*\})?\),$/gm)].map((m) => m[1]);
   assert.deepEqual(fast.map(([, a]) => a[0]), written);
   assert.ok(fast.length > 0 && fast.length < steps.length);
   for (const [cmd, args] of fast) {
