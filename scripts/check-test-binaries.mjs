@@ -36,19 +36,38 @@ export function manifest(toml) {
   return { autotests, tests: tests.map((t) => t.path ?? (t.name ? `tests/${t.name}.rs` : null)).filter(Boolean) };
 }
 
-const PATH_MOD = /^\s*#\[path\s*=\s*"([^"]+)"\]\s*(pub\s+)?mod\s+\w+\s*;\s*(\/\/.*)?$/;
-const PLAIN_MOD = /^\s*(#\[[^\]]*\]\s*)*(pub\s+)?mod\s+\w+\s*;\s*(\/\/.*)?$/;
-const ALLOWED = /^\s*(\/\/.*|#!?\[[^\]]*\]\s*)?$/;
+const PATH_ATTR = /^\s*#\[path\s*=\s*"([^"]+)"\]\s*/;
+const MOD = /^\s*(pub\s+)?mod\s+\w+\s*;\s*(\/\/.*)?$/;
+const OTHER_ATTR = /^\s*#!?\[[^\]]*\]\s*$/;
+const COMMENT = /^\s*(\/\/.*)?$/;
 
-/** The `#[path]` mod files of a binary's text (relative to its directory), and its other lines. */
+/**
+ * The `#[path]` mod files of a binary's text (relative to its directory), and its other lines. A
+ * `#[path = "x.rs"]` is followed by its `mod x;` on the same line or (rustfmt's form) the next.
+ */
 export function modLines(text) {
   const files = [];
   const other = [];
+  let pending = null;
   text.split("\n").forEach((line, i) => {
-    const m = line.match(PATH_MOD);
-    if (m) files.push(m[1]);
-    else if (!PLAIN_MOD.test(line) && !ALLOWED.test(line)) other.push(`${i + 1}: ${line.trim()}`);
+    const attr = line.match(PATH_ATTR);
+    if (attr) {
+      if (pending) other.push(`${pending.at}: #[path = "${pending.file}"] with no mod after it`);
+      const rest = line.slice(attr[0].length);
+      if (rest === "") pending = { file: attr[1], at: i + 1 };
+      else if (MOD.test(rest)) files.push(attr[1]);
+      else other.push(`${i + 1}: ${line.trim()}`);
+      return;
+    }
+    if (pending) {
+      if (MOD.test(line)) files.push(pending.file);
+      else other.push(`${pending.at}: #[path = "${pending.file}"] with no mod after it`);
+      pending = null;
+      if (MOD.test(line)) return;
+    }
+    if (!MOD.test(line) && !OTHER_ATTR.test(line) && !COMMENT.test(line)) other.push(`${i + 1}: ${line.trim()}`);
   });
+  if (pending) other.push(`${pending.at}: #[path = "${pending.file}"] with no mod after it`);
   return { files, other };
 }
 
@@ -88,7 +107,7 @@ export function findings(root) {
     const files = entries.filter((e) => e.isFile() && e.name.endsWith(".rs")).map((e) => e.name).sort();
     for (const f of files) {
       const n = covered.get(`tests/${f}`) ?? 0;
-      if (n === 0) at(`tests/${f} is in no test binary (autotests = false): add \`#[path = "${f}"] mod ${f.slice(0, -3)};\` to tests/all.rs, or a [[test]] for it`);
+      if (n === 0) at(`tests/${f} is in no test binary (autotests = false): add \`#[path = "${f}"]\` and \`mod ${f.slice(0, -3)};\` to tests/all.rs, or a [[test]] for it`);
       if (n > 1) at(`tests/${f} is compiled by ${n} test binaries: its tests would run ${n} times`);
     }
     // A multi-file test (`tests/<dir>/main.rs`, a binary of its own under autodiscovery) needs its [[test]].

@@ -88,6 +88,11 @@ test("manifest_and_mod_lines_parse", () => {
     files: ["a.rs", "b.rs"],
     other: ["4: fn f() {}"],
   });
+  // rustfmt's form: the attribute on its own line, its mod on the next.
+  assert.deepEqual(modLines('#[path = "a.rs"]\nmod a;\n#[path = "b.rs"]\n\nmod b;\n#[path = "c.rs"]\n'), {
+    files: ["a.rs"],
+    other: ['3: #[path = "b.rs"] with no mod after it', '6: #[path = "c.rs"] with no mod after it'],
+  });
 });
 
 test("a_path_outside_the_tests_directory_fails", () => {
