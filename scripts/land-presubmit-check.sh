@@ -152,7 +152,8 @@ done
 dir_max=$(( (max_gb * 1048576 - others_k) / 1048576 )); [ "$dir_max" -ge 0 ] || dir_max=0
 others=$(( others_k / 1048576 ))
 # The per-branch dirs of before: once idle for 6 hours (an older script's check may still build in one).
-find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} +
+find "$root" -mindepth 1 -maxdepth 1 -type d -name 'presubmit-*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]' -mmin +360 -exec rm -rf {} + \
+  || echo "land-presubmit-check: warning: removing old per-branch warm dirs failed (another check may be removing them too)" >&2
 # Newer than the warm dir's last build (see above), the submodules' files too; not node_modules.
 # Not in land's kept tree when it built this dir last and completely (see above).
 tree=$(pwd -P); stamp=$target_dir/.land-presubmit-tree
