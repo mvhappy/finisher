@@ -6,5 +6,9 @@
   {
     "path": "tests/export_severity_6d.rs",
     "reason": "Reads this repository's own 6D sources to collect the skip codes they raise (6E Task 19), never a library or project path."
+  },
+  {
+    "path": "tests/export_templates.rs",
+    "reason": "Reads this repository's own bundled @finisher/formats pack files to prove each parses (P0 Task 9), never a library or project path."
   }
 ]
