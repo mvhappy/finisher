@@ -4,6 +4,8 @@
 import { finError } from "../src/errors.ts";
 import { describe, expect, test } from "vitest";
 import { binaryDeniedRefusal, codexInstallRead } from "../src/agent/codex/install.ts";
+import { checkInput } from "../src/agent/sandbox-input.ts";
+import type { AgentInput } from "@finisher/core-types";
 
 const HOME = "/Users/u";
 const STANDALONE = `${HOME}/.codex/packages/standalone/releases/0.167.0-aarch64-apple-darwin/bin/codex`;
@@ -46,6 +48,17 @@ describe("binaryDeniedRefusal", () => {
     expect(e.fix).toContain("agents.codex.path");
   });
 
+  test("an npm layout's triple folder refused in a denied path is binaryDenied too", () => {
+    const triple = `${HOME}/.config/gcloud/node/lib/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin`;
+    const e = binaryDeniedRefusal(denied(triple, `${HOME}/.config/gcloud`), `${triple}/bin/codex`);
+    expect(e.code).toBe("PROVIDER_UNAVAILABLE");
+    expect(e.details).toEqual({ harness: "codex", reason: "binaryDenied", at: `${triple}/bin/codex` });
+    expect(e.message).toContain(`lies in ${triple}, inside ${HOME}/.config/gcloud`);
+    // A folder beside the binary's (a sibling package) is another refusal.
+    const other = denied(`${triple}-other`, `${HOME}/.config/gcloud`);
+    expect(binaryDeniedRefusal(other, `${triple}/bin/codex`)).toBe(other);
+  });
+
   test("any other refusal, or another path's, is passed on as it is", () => {
     const other = denied("/opt/x/node", "/Users/u/.ssh");
     expect(binaryDeniedRefusal(other, STANDALONE)).toBe(other);
@@ -53,5 +66,36 @@ describe("binaryDeniedRefusal", () => {
     expect(binaryDeniedRefusal(unrelated, STANDALONE)).toBe(unrelated);
     const internal = finError("INTERNAL", "boom", {} as never);
     expect(binaryDeniedRefusal(internal, STANDALONE)).toBe(internal);
+  });
+});
+
+// End to end through the agent profile (`checkInput`: the native builder a launched spawn runs
+// before it starts, as `sandbox.ts` does with the spawn's `extraRead`).
+describe.skipIf(process.platform === "win32")("an npm-layout Codex in a denied path", () => {
+  test("its grant is refused by the profile and reported as binaryDenied", () => {
+    const bin = `${HOME}/.config/gcloud/node/lib/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`;
+    const input: AgentInput = {
+      sessionId: "s1",
+      mode: "draft",
+      harness: "codex",
+      projectDir: "/r/p",
+      workspaceDir: "/r/p/workspace/s1",
+      sessionDir: "/r/data/agents/s1",
+      serverData: "/r/data",
+      home: HOME,
+      program: bin,
+      toolchains: codexInstallRead(bin, process.platform, { dev: false, home: HOME }),
+    };
+    let caught: unknown;
+    try {
+      checkInput(input, process.platform);
+    } catch (e) {
+      caught = e;
+    }
+    expect((caught as { code?: string } | undefined)?.code).toBe("SANDBOX_UNAVAILABLE");
+    const e = binaryDeniedRefusal(caught as never, bin);
+    expect(e.code).toBe("PROVIDER_UNAVAILABLE");
+    expect(e.details).toEqual({ harness: "codex", reason: "binaryDenied", at: bin });
+    expect(e.fix).toContain(`install Codex outside ${HOME}/.config/gcloud`);
   });
 });

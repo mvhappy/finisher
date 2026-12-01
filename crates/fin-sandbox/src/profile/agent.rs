@@ -12,7 +12,7 @@
 //! `~/.codex` among them; a CLI process's own home roots are lifted for it alone) and, for
 //! Claude Code, the project's `CLAUDE.md`, `CLAUDE.local.md` and `.claude/`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
 
@@ -94,6 +94,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     paths("secretFiles", &i.secret_files)?;
     paths("cliTmp", &i.cli_tmp)?;
     paths("libraryRoots", &i.library_roots)?;
+    paths("program", &i.program)?;
 
     let workspaces = under(&i.project_dir, "workspace");
     exactly(
@@ -115,21 +116,22 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     // A CLI installed inside its own home while that home stays denied (Codex's standalone
     // installer: `~/.codex/packages/standalone/releases/<release>/bin/codex`, for the probe or a
     // session on another `CODEX_HOME`; #874) is granted as that one regular file (`files`:
-    // Seatbelt's `literal`, Landlock's file rule), never its folder: the rest of the home stays
-    // denied. Not on Windows, whose layer does not hold a file root to one file (owner O10).
+    // Seatbelt's `literal`, Landlock's file rule, each refusing a missing, non-regular or
+    // hard-linked file), never its folder, and only as the program this launch starts (the
+    // launcher holds `argv[0]` to it): `auth.json` named as a toolchain is refused. Not on
+    // Windows, whose layer does not hold a file root to one file (owner O10).
     let own_home: Vec<PathBuf> = if os == Os::Windows {
         vec![]
     } else {
-        cli_homes(i.harness)
-            .iter()
-            .map(|f| under(&i.home, f))
+        own_homes(i)
+            .into_iter()
             .filter(|h| deny.contains(h))
             .collect()
     };
-    let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) = i
-        .toolchains
-        .iter()
-        .partition(|t| own_home.iter().any(|h| t.starts_with(h) && *t != h));
+    let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) =
+        i.toolchains.iter().partition(|t| {
+            i.program.as_ref() == Some(*t) && own_home.iter().any(|h| t.starts_with(h) && *t != h)
+        });
     not_under("toolchains", toolchains, &deny)?;
     let beside: Vec<PathBuf> = deny
         .iter()
@@ -245,7 +247,31 @@ pub fn agent_deny_read(os: Os, i: &AgentInput) -> Vec<PathBuf> {
                 .map(|f| under(&i.project_dir, f)),
         );
     }
-    deny
+    // A denied path that is a link (`~/.codex` to dotfiles elsewhere) is denied as its target
+    // too: grants arrive resolved, and Landlock's enumeration and the containment checks compare
+    // paths as written.
+    deny.iter().flat_map(|d| both_forms(d)).collect()
+}
+
+/// `p` and, when it resolves to another path (a link on the way), that path too.
+fn both_forms(p: &Path) -> Vec<PathBuf> {
+    match std::fs::canonicalize(p) {
+        Ok(real) if real != p => vec![p.to_path_buf(), real],
+        _ => vec![p.to_path_buf()],
+    }
+}
+
+/// `p` resolved, else as it is.
+fn resolved(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// The harness's own CLI home roots under the home, in both forms ([`both_forms`]).
+fn own_homes(i: &AgentInput) -> Vec<PathBuf> {
+    cli_homes(i.harness)
+        .iter()
+        .flat_map(|f| both_forms(&under(&i.home, f)))
+        .collect()
 }
 
 /// The harness's own CLI reads (`data/<os>/toolchain-<harness>.txt`, plan 7D Task 14), as the
@@ -273,19 +299,21 @@ fn cli_home(i: &AgentInput, deny: Vec<PathBuf>) -> Result<Vec<PathBuf>, PolicyEr
         return Ok(deny);
     }
     // A secret file is never lifted: inside the CLI's home it stays denied, carved out of it.
-    let (lifted, kept): (Vec<PathBuf>, Vec<PathBuf>) = deny
-        .into_iter()
-        .partition(|d| !i.secret_files.contains(d) && i.cli_home.iter().any(|r| d.starts_with(r)));
+    // A denied path is lifted in both forms (a linked `~/.codex` and its target) or neither.
+    let (lifted, kept): (Vec<PathBuf>, Vec<PathBuf>) = deny.into_iter().partition(|d| {
+        let real = resolved(d);
+        !i.secret_files.contains(d)
+            && !i.secret_files.contains(&real)
+            && i.cli_home
+                .iter()
+                .any(|r| d.starts_with(r) || real.starts_with(r))
+    });
     // Only a CLI's own home is lifted, and only as a root itself: a root above a denied path,
     // or one naming another denied path (`~/.ssh`), is refused.
-    let own: Vec<PathBuf> = cli_homes(i.harness)
-        .iter()
-        .map(|f| under(&i.home, f))
-        .collect();
-    if let Some(d) = lifted
-        .iter()
-        .find(|d| !i.cli_home.contains(d) || !own.contains(d))
-    {
+    let own = own_homes(i);
+    if let Some(d) = lifted.iter().find(|d| {
+        !(i.cli_home.contains(d) || i.cli_home.contains(&resolved(d))) || !own.contains(d)
+    }) {
         return Err(PolicyError::input(
             "cliHome",
             format!("a root holds the denied path {}", d.display()),
@@ -326,6 +354,7 @@ mod tests {
             cli_home: vec![],
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             toolchains: vec![],
             server_data: data,
             home: root.join("home"),

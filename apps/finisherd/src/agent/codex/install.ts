@@ -44,18 +44,23 @@ export function codexInstallRead(real: string, platform: NodeJS.Platform = proce
 }
 
 /**
- * A spawn the agent profile refused because the Codex binary's grant (`real`, resolved from
- * `path`) lies in a path it denies (`SANDBOX_UNAVAILABLE`, `need: "toolchains: <real> is inside
- * the denied path <root>"`), as the refusal it is: `PROVIDER_UNAVAILABLE {reason: binaryDenied,
- * at}`; any other error as it is. The code-mode host's twin is `codeModeHostDenied` (#831).
+ * A spawn the agent profile refused because the Codex binary's grant lies in a path it denies
+ * (`SANDBOX_UNAVAILABLE`, `need: "toolchains: <grant> is inside the denied path <root>"`), where
+ * the grant is `real` itself (the binary, resolved from `path`) or the npm layout's triple folder
+ * holding it (`codexInstallRead`), as the refusal it is: `PROVIDER_UNAVAILABLE {reason:
+ * binaryDenied, at}`; any other error as it is. The code-mode host's twin is `codeModeHostDenied`
+ * (#831).
  */
 export function binaryDeniedRefusal(e: FinError, real: string, path: string = real): FinError {
   const need = String((e.details as { need?: unknown } | null)?.need ?? "");
-  if (e.code !== "SANDBOX_UNAVAILABLE" || !need.includes(`${real} is inside the denied path`)) return e;
-  const root = /is inside the denied path (.*)$/.exec(need)?.[1] ?? "";
+  const m = /toolchains: (.+?) is inside the denied path (.+)$/.exec(need);
+  if (e.code !== "SANDBOX_UNAVAILABLE" || m === null) return e;
+  const [, grant = "", root = ""] = m;
+  const sep = /^[a-z]:\\/i.test(real) ? "\\" : "/";
+  if (real !== grant && !real.startsWith(grant.endsWith(sep) ? grant : grant + sep)) return e;
   return finError(
     "PROVIDER_UNAVAILABLE",
-    `Codex's binary ${path} lies in ${real}, inside ${root}, which a Codex sandbox never reads`,
+    `Codex's binary ${path} lies in ${grant}, inside ${root}, which a Codex sandbox never reads`,
     { harness: "codex", reason: "binaryDenied", at: path },
     `install Codex outside ${root} (\`npm install -g @openai/codex\` or \`brew install codex\`), or set agents.codex.path in settings.json to a copy outside it; then try again`,
   );

@@ -125,6 +125,7 @@ impl Tree {
             cli_home: home.iter().map(|r| self.p(r)).collect(),
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             toolchains: Tree::toolchains(),
             server_data: self.p("data"),
             home: self.p("home"),
@@ -717,13 +718,17 @@ fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
     let release = "home/.codex/packages/standalone/releases/0.167.0-x86_64-unknown-linux-musl";
     std::fs::create_dir_all(t.p(&format!("{release}/bin"))).unwrap();
     write(&t.p(&format!("{release}/codex-path/rg")), "rg");
+    // A credential beside the binary: the grant is the binary alone.
+    write(&t.p(&format!("{release}/bin/auth.json")), "secret");
     let bin = t.p(&format!("{release}/bin/codex"));
     std::fs::copy(PROBE, &bin).unwrap();
+    let real = std::fs::canonicalize(&bin).unwrap();
     let LaunchRequest::Agent(mut i) = t.agent(Harness::Codex, None) else {
         unreachable!()
     };
-    i.toolchains.push(std::fs::canonicalize(&bin).unwrap());
-    let req = LaunchRequest::Agent(i);
+    i.toolchains.push(real.clone());
+    i.program = Some(real.clone());
+    let req = LaunchRequest::Agent(i.clone());
     let bin = s(&bin);
     for env in [&[NS_OFF][..], &[][..]] {
         let run = |v: &[&str]| launched_as(&req, &bin, &op(v), env);
@@ -734,6 +739,7 @@ fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
         );
         for v in [
             vec!["read", &t.ps("home/.codex/auth.json") as &str],
+            vec!["read", &t.ps(&format!("{release}/bin/auth.json"))],
             vec!["read", &t.ps(&format!("{release}/codex-path/rg"))],
             vec!["list", &t.ps(&format!("{release}/bin"))],
         ] {
@@ -746,5 +752,34 @@ fn a_cli_installed_in_its_denied_home_runs_as_one_file() {
             let got = run(&v);
             assert!(got.denied(&o), "{env:?} {v:?} was not denied: {got:?}");
         }
+    }
+    // The launch must start the program the grant names: another copy is refused.
+    let copy = t.p("p/workspace/s2/codex");
+    std::fs::copy(PROBE, &copy).unwrap();
+    let got = launched_as(&req, &s(&copy), &op(&["read", "/"]), &[NS_OFF]);
+    assert!(
+        matches!(&got, Outcome::Apply(e) if e.contains("not the request's program")),
+        "{got:?}"
+    );
+    // A hard link to a secret, named as the program: Landlock would grant the inode, so the
+    // file grant is refused (one link only).
+    let linked = t.p(&format!("{release}/bin/codex-linked"));
+    std::fs::hard_link(t.p("home/.codex/auth.json"), &linked).unwrap();
+    let mut h = i;
+    let linked_real = std::fs::canonicalize(&linked).unwrap();
+    h.toolchains.retain(|x| x != &real);
+    h.toolchains.push(linked_real.clone());
+    h.program = Some(linked_real);
+    for env in [&[NS_OFF][..], &[][..]] {
+        let got = launched_as(
+            &LaunchRequest::Agent(h.clone()),
+            &s(&linked),
+            &op(&["read", "/"]),
+            env,
+        );
+        assert!(
+            matches!(&got, Outcome::Apply(e) if e.contains("hard links")),
+            "{env:?}: {got:?}"
+        );
     }
 }

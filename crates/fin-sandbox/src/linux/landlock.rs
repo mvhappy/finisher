@@ -347,6 +347,14 @@ fn add_rule(
     if need == Need::File && fmt != libc::S_IFREG {
         return Err(rule_err("is not a regular file".into()));
     }
+    // Landlock grants the inode: a hard link is another name of the same file, which may be a
+    // denied one (`~/.codex/auth.json` linked as the granted binary, #874).
+    if need == Need::File && st.st_nlink != 1 {
+        return Err(rule_err(format!(
+            "has {} hard links (a file the process is granted has one)",
+            st.st_nlink
+        )));
+    }
     let access = match fmt {
         libc::S_IFDIR => access,
         libc::S_IFLNK => return Err(rule_err("is a symbolic link".into())),

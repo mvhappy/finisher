@@ -48,6 +48,7 @@ fn session(harness: Harness, mode: AgentMode) -> AgentInput {
         cli_home: vec![],
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         toolchains: vec![abs("usr/bin"), abs("usr/lib")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -179,6 +180,7 @@ fn agent_claude_denies_claude_md() {
             cli_home: vec![abs(CLAUDE_DIR), abs(CLAUDE_JSON)],
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             ..i
         })
         .unwrap();
@@ -827,6 +829,7 @@ fn host(harness: Harness, cli_home: &[&str]) -> AgentInput {
         cli_home: cli_home.iter().map(|r| abs(r)).collect(),
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         toolchains: vec![abs("usr/bin")],
         server_data: abs("data"),
         home: abs("home/u"),
@@ -843,6 +846,7 @@ fn cli(harness: Harness, mode: AgentMode, roots: &[&str]) -> AgentInput {
         cli_home: roots.iter().map(|r| abs(r)).collect(),
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         ..session(harness, mode)
     }
 }

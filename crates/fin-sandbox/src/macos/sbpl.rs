@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub use super::resolve::{Resolve, SYSTEM_LINKS, Use, check_read_links, resolve_real};
+pub use super::resolve::{Resolve, SYSTEM_LINKS, Use, check_files, check_read_links, resolve_real};
 use crate::error::ApplyError;
 use crate::policy::{DeviceAccess, Net, Profile, SandboxPolicy};
 

@@ -59,6 +59,12 @@ pub struct AgentInput {
     /// and written by the session; nothing else of its parent. Absolute, never in a denied path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_tmp: Option<PathBuf>,
+    /// The program this launch starts, resolved (links followed; Linux and macOS): the launcher
+    /// refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,
+    /// a regular file with one link, may be granted inside its harness's own denied CLI home
+    /// (`toolchains`; Codex's standalone install in `~/.codex`, #874).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<PathBuf>,
     /// The base toolchain list plus the harness's own (files and directories, read-only).
     #[serde(default)]
     pub toolchains: Vec<PathBuf>,

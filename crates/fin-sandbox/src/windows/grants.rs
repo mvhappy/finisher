@@ -300,6 +300,7 @@ mod tests {
             cli_home: vec![],
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             toolchains: vec![r.join("tools")],
             server_data: data,
             home: r.join("home"),

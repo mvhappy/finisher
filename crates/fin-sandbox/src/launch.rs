@@ -133,6 +133,42 @@ impl LaunchRequest {
         }
     }
 
+    /// The program the request names (`AgentInput::program`, resolved), which the launcher execs.
+    pub fn program(&self) -> Option<&std::path::Path> {
+        match self {
+            LaunchRequest::Agent(i) => i.program.as_deref(),
+            LaunchRequest::Hook(_) => None,
+        }
+    }
+
+    /// What the launcher execs, under `argv0`'s name: the request's resolved `program` when it
+    /// names one (`argv0` was checked to resolve to it, [`Self::check_program`]), else `argv0`.
+    pub fn exec_path<'a>(&'a self, argv0: &'a std::ffi::OsStr) -> &'a std::ffi::OsStr {
+        self.program().map_or(argv0, |p| p.as_os_str())
+    }
+
+    /// Refuses an `argv[0]` that does not resolve to the request's `program`: the profile grants
+    /// a file inside a denied CLI home only as that program (#874), so the launch must start it.
+    pub fn check_program(&self, argv0: &std::ffi::OsStr) -> Result<(), String> {
+        let Some(want) = self.program() else {
+            return Ok(());
+        };
+        match std::fs::canonicalize(argv0) {
+            Ok(real) if real == want => Ok(()),
+            Ok(real) => Err(format!(
+                "the program {} resolves to {}, not the request's program {}",
+                argv0.to_string_lossy(),
+                real.display(),
+                want.display()
+            )),
+            Err(e) => Err(format!(
+                "the program {} does not resolve ({e}); the request names {}",
+                argv0.to_string_lossy(),
+                want.display()
+            )),
+        }
+    }
+
     /// The policy, built by the profile's builder and validated.
     pub fn policy(&self) -> Result<SandboxPolicy, crate::PolicyError> {
         match self {
@@ -292,12 +328,17 @@ pub fn refused_env(get: impl Fn(&str) -> bool) -> Option<&'static str> {
     REFUSED_ENV.iter().copied().find(|v| get(v))
 }
 
-/// Parses and checks a request: unreadable JSON, an unknown profile or an input its builder
-/// refuses are all errors (`SANDBOX_UNAVAILABLE`).
-pub fn read_request(bytes: &[u8]) -> Result<(LaunchRequest, SandboxPolicy), String> {
+/// Parses and checks a request: unreadable JSON, an unknown profile, an input its builder
+/// refuses or an `argv0` that is not the request's program ([`LaunchRequest::check_program`],
+/// #874) are all errors (`SANDBOX_UNAVAILABLE`).
+pub fn read_request(
+    bytes: &[u8],
+    argv0: &std::ffi::OsStr,
+) -> Result<(LaunchRequest, SandboxPolicy), String> {
     let req: LaunchRequest =
         serde_json::from_slice(bytes).map_err(|e| format!("unreadable request: {e}"))?;
     let policy = req.policy().map_err(|e| e.to_string())?;
+    req.check_program(argv0)?;
     Ok((req, policy))
 }
 
@@ -394,10 +435,42 @@ mod tests {
         assert_eq!(parse_args(&a).unwrap().argv[1], odd);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_launch_starts_the_requests_program() {
+        let t = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(t.path()).unwrap();
+        let bin = root.join("codex");
+        std::fs::write(&bin, "").unwrap();
+        std::os::unix::fs::symlink(&bin, root.join("link")).unwrap();
+        std::fs::write(root.join("other"), "").unwrap();
+        let req = |program: Option<std::path::PathBuf>| {
+            let mut v = serde_json::json!({"profile": "agent", "input": {
+                "sessionId": "s1", "mode": "draft", "harness": "codex",
+                "projectDir": "/p", "workspaceDir": "/p/workspace/s1",
+                "sessionDir": "/d/agents/s1", "serverData": "/d", "home": "/h"}});
+            if let Some(p) = program {
+                v["input"]["program"] = serde_json::json!(p);
+            }
+            serde_json::from_value::<LaunchRequest>(v).unwrap()
+        };
+        let named = req(Some(bin.clone()));
+        assert_eq!(named.check_program(bin.as_os_str()), Ok(()));
+        assert_eq!(named.check_program(root.join("link").as_os_str()), Ok(()));
+        for bad in [root.join("other"), root.join("missing"), "codex".into()] {
+            let e = named.check_program(bad.as_os_str()).unwrap_err();
+            assert!(e.contains("the request"), "{bad:?}: {e}");
+        }
+        assert_eq!(
+            req(None).check_program(root.join("other").as_os_str()),
+            Ok(())
+        );
+    }
+
     #[test]
     fn a_request_names_agent_or_hook() {
-        assert!(read_request(br#"{"profile":"worker","input":{}}"#).is_err());
-        assert!(read_request(b"not json").is_err());
+        assert!(read_request(br#"{"profile":"worker","input":{}}"#, "sh".as_ref()).is_err());
+        assert!(read_request(b"not json", "sh".as_ref()).is_err());
         assert_eq!(
             refused_env(|v| v == "FIN_SELF_SANDBOX"),
             Some("FIN_SELF_SANDBOX")

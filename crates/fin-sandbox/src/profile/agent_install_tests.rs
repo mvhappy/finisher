@@ -21,6 +21,7 @@ fn input(root: &Path) -> AgentInput {
         cli_home: vec![],
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         toolchains: vec![],
         server_data: data,
         home: root.join("home"),
@@ -45,6 +46,7 @@ fn a_standalone_codex_in_the_denied_codex_home_is_granted_as_one_file() {
         // The probe and detection's `--version`: no CLI home, so `~/.codex` stays denied.
         let mut i = input(&root);
         i.toolchains = vec![bin.clone()];
+        i.program = Some(bin.clone());
         let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?}: {e}"));
         assert_eq!(
             p.files,
@@ -84,6 +86,7 @@ fn only_a_file_inside_the_harnesss_own_home_is_a_hole() {
     let mut claude = input(&root);
     claude.harness = Harness::ClaudeCode;
     claude.toolchains = vec![standalone(&home)];
+    claude.program = Some(standalone(&home));
     let e = agent_on(Os::Macos, &claude).unwrap_err().to_string();
     assert!(
         e.contains("toolchains") && e.contains("is inside the denied path"),
@@ -95,12 +98,14 @@ fn only_a_file_inside_the_harnesss_own_home_is_a_hole() {
         under(&home, ".claude/bin/codex"),
     ] {
         i.toolchains = vec![bad.clone()];
+        i.program = Some(bad.clone());
         let e = agent_on(Os::Macos, &i).unwrap_err().to_string();
         assert!(e.contains("toolchains"), "{bad:?}: {e}");
     }
     let key = under(&home, ".codex/age/keys.txt");
     i.secret_files = vec![key.clone()];
-    i.toolchains = vec![key];
+    i.toolchains = vec![key.clone()];
+    i.program = Some(key);
     let e = agent_on(Os::Linux, &i).unwrap_err().to_string();
     assert!(e.contains("toolchains"), "a secret file: {e}");
 }
@@ -118,9 +123,93 @@ fn windows_grants_no_file_inside_a_denied_home() {
         &home,
         ".codex/packages/standalone/releases/0.167.0-x86_64-pc-windows-msvc/bin/codex.exe",
     )];
+    i.program = i.toolchains.first().cloned();
     if !cfg!(windows) {
         return; // Windows paths are not absolute on POSIX
     }
     let e = agent_on(Os::Windows, &i).unwrap_err().to_string();
     assert!(e.contains("is inside the denied path"), "{e}");
+}
+
+#[test]
+fn only_the_launched_program_is_a_hole() {
+    // The hole is the spawn's own executable (`program`, which the launcher holds `argv[0]` to),
+    // never another entry of the home: `auth.json` supplied as a toolchain is refused.
+    let root = PathBuf::from("/r");
+    let home = root.join("home");
+    let bin = standalone(&home);
+    let auth = under(&home, ".codex/auth.json");
+    let sibling = bin.with_file_name("auth.json");
+    for os in [Os::Macos, Os::Linux] {
+        for (toolchains, program) in [
+            (vec![auth.clone()], Some(bin.clone())),
+            (vec![sibling.clone()], Some(bin.clone())),
+            (vec![bin.clone(), auth.clone()], Some(bin.clone())),
+            (vec![bin.clone()], None),
+            (vec![bin.clone()], Some(root.join("usr/bin/codex"))),
+        ] {
+            let mut i = input(&root);
+            i.toolchains = toolchains.clone();
+            i.program = program.clone();
+            let e = refusal(agent_on(os, &i));
+            assert!(
+                e.contains("toolchains") && e.contains("is inside the denied path"),
+                "{os:?} {toolchains:?} {program:?}: {e}"
+            );
+        }
+    }
+}
+
+/// The refusal's text, or what was granted.
+fn refusal(r: Result<SandboxPolicy, PolicyError>) -> String {
+    match r {
+        Ok(p) => format!(
+            "not refused: files {:?}, reads {:?}",
+            p.files,
+            p.read_roots()
+        ),
+        Err(e) => e.to_string(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_codex_home_is_denied_by_its_target_too() {
+    // `~/.codex` a link to elsewhere (dotfiles on another volume): `finisherd` hands over
+    // resolved paths, so the deny paths are compared, and denied, in both forms.
+    let t = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(t.path()).unwrap();
+    let home = root.join("home");
+    let store = root.join("store/codex");
+    let release = store.join("packages/standalone/releases/0.167.0-aarch64-apple-darwin");
+    std::fs::create_dir_all(release.join("bin")).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::os::unix::fs::symlink(&store, home.join(".codex")).unwrap();
+    let bin = release.join("bin/codex");
+    std::fs::write(&bin, "").unwrap();
+    for os in [Os::Macos, Os::Linux] {
+        let mut i = input(&root);
+        // A folder of the linked home's target: refused as inside `~/.codex`.
+        i.toolchains = vec![store.join("packages")];
+        let e = refusal(agent_on(os, &i));
+        assert!(e.contains("is inside the denied path"), "{os:?}: {e}");
+        // The probe's binary there: the one file, and the target denied beside the link.
+        i.toolchains = vec![bin.clone()];
+        i.program = Some(bin.clone());
+        let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?}: {e}"));
+        assert_eq!(p.files, std::slice::from_ref(&bin), "{os:?}");
+        assert!(p.deny_read.contains(&home.join(".codex")), "{os:?}");
+        assert!(p.deny_read.contains(&store), "{os:?}: {:?}", p.deny_read);
+        // A session on that home, named resolved (`CODEX_HOME` unset): both forms lifted.
+        i.cli_home = vec![store.clone()];
+        let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?} on the home: {e}"));
+        assert!(p.files.is_empty(), "{os:?}");
+        assert!(
+            !p.deny_read
+                .iter()
+                .any(|d| d == &store || d == &home.join(".codex")),
+            "{os:?}: {:?}",
+            p.deny_read
+        );
+    }
 }

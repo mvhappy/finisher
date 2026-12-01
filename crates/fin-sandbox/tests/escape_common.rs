@@ -312,6 +312,7 @@ mod unix {
             cli_home: home.iter().map(|r| t.p(r)).collect(),
             secret_files: vec![],
             cli_tmp: None,
+            program: None,
             toolchains: toolchains(),
             server_data: t.p("data"),
             home: t.p("home"),
