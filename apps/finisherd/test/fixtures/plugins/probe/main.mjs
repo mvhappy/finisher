@@ -133,8 +133,9 @@ async function cold(job, v) {
  * into the key's temp with what `in/` holds, the staged input's length and SHA-256, its
  * context's `limits`, and each of `calls` (`{rev}` of an answer, or `{error: {code, details}}`;
  * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `gate` (a
- * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), by default an empty answer
- * of the run's direction.
+ * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), or the JSON of
+ * the file `answerFrom` beside the probe (read once the gate opened: an answer the test makes
+ * after the submit), by default an empty answer of the run's direction.
  */
 async function file(job, v) {
   const fs = await import("node:fs");
@@ -161,6 +162,7 @@ async function file(job, v) {
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
   if (v.crash) process.exit(3);
   if (v.answer !== undefined) return v.answer;
+  if (v.answerFrom !== undefined) return JSON.parse(fs.readFileSync(new URL(`./${v.answerFrom}`, import.meta.url), "utf8"));
   const d = job.params.direction;
   return d === "import" ? { direction: d, tx: { ops: [] } } : d === "export" ? { direction: d, files: [] } : { direction: d, receipt: {} };
 }
