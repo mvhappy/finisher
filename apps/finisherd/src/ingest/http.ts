@@ -29,14 +29,18 @@
 // hash is 422 and nothing advances. A body that delivers no byte for `INGEST_STALL_MS`, or less
 // than `INGEST_MIN_RATE` over a window after the first (`BodyWatch`), is cut: the socket is
 // destroyed and the partial chunk discarded. The listener's request timeout is off for this
-// (`upgrade.ts`). An acknowledged chunk answers 204 with the new `Ingest-Offset`; the last one
-// moves the session to `placing` (202, `Ingest-State: placing`) and starts the finish
-// (`onPlacing`, Task 7). Every answer is `Cache-Control: no-store`, `X-Content-Type-Options:
-// nosniff`; no token is ever answered or logged.
+// (`upgrade.ts`; every request but a chunk's `PUT` keeps a deadline there). An acknowledged chunk
+// answers 204 with the new `Ingest-Offset`; the last one moves the session to `placing` (202,
+// `Ingest-State: placing`) and starts the finish (`onPlacing`, Task 7). A session that ended
+// while a chunk held its staging (a cancel) has the staging removed once the request is over;
+// a staging file shorter than the committed offset, or progress the row could not record, fails
+// the session. The route is served, but `server.hello` lists `ingest.*` only once Task 7's
+// placement lands (`UNBUILT_RPCS`). Every answer is `Cache-Control: no-store`,
+// `X-Content-Type-Options: nosniff`; no token is ever answered or logged.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { INGEST_MIN_RATE, INGEST_STALL_MS, MAX_INGEST_STREAMS } from "@finisher/contracts";
 import type { IngestChunk } from "@finisher/fin-node";
-import { toFinError } from "../errors.ts";
+import { finError, toFinError } from "../errors.ts";
 import { hostRefused, originRefused } from "../http/front.ts";
 import { hostAllowed, type ListenerPolicy, normalOrigin, originAllowed } from "../http/policy.ts";
 import { PREFLIGHT_MAX_AGE_S } from "../http/cors.ts";
@@ -156,7 +160,7 @@ export class BodyWatch {
 }
 
 export interface IngestHttpDeps {
-  readonly sessions: Pick<IngestApi, "check" | "chunkWritten" | "end" | "reopen">;
+  readonly sessions: Pick<IngestApi, "check" | "chunkWritten" | "discardEnded" | "end" | "reopen">;
   /** fin-node `ingestWrite`. */
   readonly write: (sessionId: string, offset: number, len: number, chunkHash: string) => Promise<IngestChunk>;
   /** Whether the project is open here (its folder in the devices' roots); a closed one pauses its sessions. */
@@ -302,9 +306,12 @@ export function makeIngestHttp(deps: IngestHttpDeps, policy: ListenerPolicy): In
         deps.log?.(`ingest: a chunk failed (${toFinError(e).code})`);
         send(res, 500, cors, { close: true, error: { code: "INTERNAL", message: "the server could not take this chunk" } });
       })
-      .finally(() => {
+      .finally(async () => {
         streams--;
         release();
+        // A session that ended while this request held its chunk (a cancel, a failure) could not
+        // drop its staging then: it does now.
+        await deps.sessions.discardEnded(row.id).catch(() => undefined);
       });
   };
 
@@ -314,7 +321,14 @@ export function makeIngestHttp(deps: IngestHttpDeps, policy: ListenerPolicy): In
       return await deps.write(row.id, offset, len, hash);
     } catch (e) {
       if (toFinError(e).code !== "INGEST_NOT_FOUND") throw e;
-      await deps.sessions.reopen(row);
+      try {
+        await deps.sessions.reopen(row);
+      } catch (r) {
+        // The staged file is shorter than the committed offset: the session cannot go on (a 409
+        // would send the client back to the same offset for ever), it fails.
+        if (toFinError(r).code === "INGEST_OFFSET") throw finError("IO_ERROR", "the staged upload is shorter than its committed offset", { op: "ingestResume" });
+        throw r;
+      }
       return deps.write(row.id, offset, len, hash);
     }
   }
@@ -392,7 +406,13 @@ export function makeIngestHttp(deps: IngestHttpDeps, policy: ListenerPolicy): In
     } finally {
       stop();
     }
-    const state = deps.sessions.chunkWritten(session, c.offset, to);
+    let state: "open" | "placing" | undefined;
+    try {
+      state = deps.sessions.chunkWritten(session, c.offset, to);
+    } catch (e) {
+      // fin-node has the chunk but the row's offset did not move: the two disagree, the session fails.
+      return refuseWrite(res, cors, session, toFinError(e));
+    }
     if (state === undefined) return notFound(res, session, cors, false);
     if (state === "open") return send(res, 204, cors, { headers: { "Ingest-Offset": String(to) } });
     send(res, 202, cors, { headers: { "Ingest-Offset": String(to), "Ingest-State": "placing" } });

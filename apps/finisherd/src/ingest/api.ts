@@ -306,6 +306,17 @@ export class IngestApi {
     return true;
   }
 
+  /**
+   * Removes the staging of a session that ended while a chunk request held it (the chunk route,
+   * once the request is over): `end`'s discard was refused then (`INGEST_BUSY`). Nothing for an
+   * open, placing or done session (a done one's placement took the file). Idempotent.
+   */
+  async discardEnded(session: string): Promise<void> {
+    const state = this.#d.store.get(session)?.state;
+    if (state === undefined || state === "open" || state === "placing" || state === "done") return;
+    await this.#d.staging.discard(this.#d.stagingDir, session).catch((e: unknown) => this.#d.log?.(`ingest: the staging of an ended session was not removed (${toFinError(e).code})`));
+  }
+
   /** The open or placing session a chunk request's token is good for (Task 6); `undefined` for any other. */
   check(token: string, session: string): IngestSessionRow | undefined {
     const grant = this.#d.tokens.resolve(token, session);

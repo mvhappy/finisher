@@ -20,7 +20,6 @@ import { IngestStore } from "../../src/ingest/store.ts";
 import { IngestTokens } from "../../src/ingest/tokens.ts";
 import { wireIngest } from "../../src/ingest/wiring.ts";
 import { CONSOLE, LOCAL } from "../../src/principal.ts";
-import { CAPABILITIES } from "../../src/server-rpc.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -441,10 +440,5 @@ describe("ingest.list and capabilities", () => {
     expect(all.sessions[0]).toEqual({ session: a1.session, projectId: PROJECT, name: "clip.mp4", state: "open", offset: 0, bytes: 10 << 20, contentHash: hash(1), createdAt: now - 1, expiresAt: now - 1 + 48 * HOUR, sessionExpiresAt: now - 1 + 30 * DAY });
     expect((await run(api.list(DEV_A, PROJECT))).sessions.map((s) => s.session)).toEqual([a1.session]);
     expect((await run(api.list(DEV_B))).sessions).toHaveLength(1);
-  });
-
-  test("capabilities_list_ingest_rpcs", () => {
-    // `server.hello` lists them once the chunk route is there (Task 6): a client shows import then.
-    for (const tag of ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]) expect(CAPABILITIES, tag).toContain(tag);
   });
 });

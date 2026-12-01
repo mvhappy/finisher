@@ -286,8 +286,24 @@ export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
           const socket = req.socket as Duplex & { _parent?: Duplex };
           (unauthenticated.get(socket) ?? unauthenticated.get(socket._parent as Duplex))?.served();
         };
+        // Every request but a chunk's `PUT` must arrive whole within the timeout: with the
+        // listener's `requestTimeout` off, a served socket (out of the pool) could otherwise hold
+        // a front request open by trickling its body.
+        const deadline = (req: IncomingMessage) => {
+          const t = setTimeout(() => {
+            if (!req.complete) req.socket.destroy();
+          }, timeout);
+          t.unref();
+          const clear = () => clearTimeout(t);
+          req.once("end", clear);
+          req.once("close", clear);
+        };
         const routeOf = (expectContinue: boolean) => (req: IncomingMessage, res: ServerResponse) => {
-          if (ingest !== undefined && isIngestRequest(req.url)) return ingest(req, res, served(req), expectContinue);
+          if (ingest !== undefined && isIngestRequest(req.url)) {
+            if (req.method?.toUpperCase() !== "PUT") deadline(req);
+            return ingest(req, res, served(req), expectContinue);
+          }
+          deadline(req);
           // Node's own answer to `Expect: 100-continue` for every other route.
           if (expectContinue) res.writeContinue();
           return media !== undefined && isMediaRequest(req.url) ? media(req, res, served(req)) : front(req, res);
@@ -295,7 +311,8 @@ export const makeTicketedWebSocketServer = (options: WebSocketServerOptions) =>
         const route = routeOf(false);
         // `requestTimeout` would cover a request's body too, and a chunk's body may take minutes
         // (ingest cuts its own by pace): off. `headersTimeout` still bounds every request's
-        // headers, and the pool's timer every socket no token has checked out.
+        // headers, `deadline` every other request's body, and the pool's timer every socket no
+        // token has checked out.
         const opts = { headersTimeout: timeout, requestTimeout: 0, connectionsCheckingInterval: 1000, ...(options.keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeout: options.keepAliveTimeoutMs }) };
         const server: Server =
           options.tls === undefined

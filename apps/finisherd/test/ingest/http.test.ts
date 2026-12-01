@@ -7,20 +7,21 @@
 // the volumes are fakes and the body clock is a test clock moved by hand (no wall-clock waits).
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { Agent, type IncomingHttpHeaders, request } from "node:http";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { Agent, type IncomingHttpHeaders, type IncomingMessage, request, type ServerResponse } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { INGEST_DEFAULTS, INGEST_MIN_RATE, INGEST_STALL_MS, MAX_INGEST_STREAMS, type Principal, SCOPES } from "@finisher/contracts";
 import { blake3Hex, generateIdentityKey, ingestDiscard, ingestOpen, ingestPlacedName, ingestResume, ingestWrite, selfSignedCert } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { type ControlStore, openControlStore } from "../../src/control/db.ts";
+import { finErrorRaw } from "../../src/errors.ts";
 import { IngestApi } from "../../src/ingest/api.ts";
-import { BodyWatch, IngestFlights, isIngestRequest, makeIngestHttp, MAX_INGEST_PER_DEVICE } from "../../src/ingest/http.ts";
+import { BodyWatch, IngestFlights, type IngestHttpDeps, isIngestRequest, makeIngestHttp, MAX_INGEST_PER_DEVICE } from "../../src/ingest/http.ts";
 import { IngestStore } from "../../src/ingest/store.ts";
 import { IngestTokens } from "../../src/ingest/tokens.ts";
 import { loopbackPolicy } from "../../src/http/policy.ts";
@@ -79,6 +80,13 @@ interface RigOptions {
   readonly keepAliveTimeoutMs?: number;
   readonly maxStreams?: number;
   readonly stallMs?: number;
+  /** The listener's front (`onRequest`); none: the default plain answer. */
+  readonly onRequest?: (req: IncomingMessage, res: ServerResponse) => void;
+  /** fin-node's chunk writer and staging reopen, or a test's in their place. */
+  readonly write?: typeof ingestWrite;
+  readonly resume?: typeof ingestResume;
+  /** The sessions the route sees, over the rig's `IngestApi`. */
+  readonly sessions?: (api: IngestApi) => IngestHttpDeps["sessions"];
 }
 
 /** The ticks the body watch registered (the route's `every`), run by hand. */
@@ -112,7 +120,7 @@ async function rig(o: RigOptions = {}) {
       throw Object.assign(new Error("gone"), { code: "FILE_NOT_FOUND" });
     },
     placedName: ingestPlacedName,
-    staging: { open: ingestOpen, discard: ingestDiscard, resume: ingestResume },
+    staging: { open: ingestOpen, discard: ingestDiscard, resume: o.resume ?? ingestResume },
     deviceLive: (id) => live.has(id),
     audit: { append: () => undefined },
     log: (m) => void logs.push(m),
@@ -126,8 +134,8 @@ async function rig(o: RigOptions = {}) {
   const policy = loopbackPolicy(() => port, () => [ORIGIN]);
   const handler = makeIngestHttp(
     {
-      sessions: api,
-      write: ingestWrite,
+      sessions: o.sessions?.(api) ?? api,
+      write: o.write ?? ingestWrite,
       projectOpen: (id) => open.has(id),
       flights,
       onPlacing: (s) => void placing.push(s),
@@ -156,6 +164,7 @@ async function rig(o: RigOptions = {}) {
         ingest: handler,
         ...(o.headersTimeoutMs === undefined ? {} : { headersTimeoutMs: o.headersTimeoutMs }),
         ...(o.keepAliveTimeoutMs === undefined ? {} : { keepAliveTimeoutMs: o.keepAliveTimeoutMs }),
+        ...(o.onRequest === undefined ? {} : { onRequest: o.onRequest }),
         ...(tls === undefined ? {} : { tls }),
       }),
       scope,
@@ -427,6 +436,87 @@ describe("the chunk route", () => {
     kept.write(`HEAD /ingest/${s.session} HTTP/1.1\r\nHost: 127.0.0.1:${r.port()}\r\n`);
     await readAll(kept);
     expect(kept.destroyed).toBe(true);
+  });
+
+  test("served_socket_front_body_cut_at_timeout", async () => {
+    // A front that reads a request's whole body before it answers, as the HTTP front's `readBody`.
+    const front = (req: IncomingMessage, res: ServerResponse) => {
+      req.resume();
+      req.on("end", () => res.end("ok"));
+    };
+    const r = await rig({ headersTimeoutMs: 300, onRequest: front });
+    const s = await r.begin(DEV_A, media(2 * MIB));
+    // A served request takes the socket out of the pre-upgrade pool and its timer.
+    const sock = await r.raw();
+    const first = new Promise<string>((resolve) => {
+      let text = "";
+      const onData = (c: Buffer) => {
+        text += c.toString("latin1");
+        if (text.includes("\r\n\r\n")) {
+          sock.off("data", onData);
+          resolve(text);
+        }
+      };
+      sock.on("data", onData);
+    });
+    sock.write(`HEAD /ingest/${s.session} HTTP/1.1\r\nHost: 127.0.0.1:${r.port()}\r\nIngest-Token: ${s.token}\r\n\r\n`);
+    expect(await first).toMatch(/^HTTP\/1\.1 204 /);
+    // Then a front request on it whose body never comes whole: cut at the timeout, not held.
+    sock.write(`POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:${r.port()}\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{`);
+    expect(await readAll(sock)).not.toMatch(/HTTP\/1\.1 200 /);
+    expect(sock.destroyed).toBe(true);
+  });
+
+  test("cancel_during_chunk_leaves_no_staging", async () => {
+    const r = await rig();
+    // A body that ends whole after the cancel, and one cut after it.
+    for (const finish of ["end", "cut"] as const) {
+      const s = await r.begin(DEV_A, media(2 * MIB));
+      const h = r.hold(s, 0, MIB);
+      h.req.write(s.bytes.subarray(0, 64 * 1024));
+      await until(() => (r.watches.get(s.session)?.received ?? 0) >= 64 * 1024);
+      // The chunk holds the staging: the cancel's discard is refused then (`INGEST_BUSY`).
+      expect(await Effect.runPromise(r.api.cancel(DEV_A, s.session))).toEqual({ session: s.session, cancelled: true });
+      expect(existsSync(dirname(r.staged(s)))).toBe(true);
+      if (finish === "end") {
+        h.req.end(s.bytes.subarray(64 * 1024, MIB));
+        expect(await h.result).toEqual({ status: 404 });
+      } else {
+        h.req.destroy();
+        await h.result;
+      }
+      // Once the request is over, the ended session's staging goes.
+      await until(() => !existsSync(dirname(r.staged(s))));
+      expect(r.store.get(s.session)?.state).toBe("cancelled");
+    }
+  });
+
+  test("restart_with_short_staging_fails_session", async () => {
+    // fin-node no longer holds the staging (a restart), and the file there is shorter than the offset.
+    let first = true;
+    const write: typeof ingestWrite = (...a) => {
+      if (!first) return ingestWrite(...a);
+      first = false;
+      return Promise.reject(finErrorRaw("INGEST_NOT_FOUND", "not held", {}));
+    };
+    const resume: typeof ingestResume = () => Promise.reject(finErrorRaw("INGEST_OFFSET", "the staged file is short", {}));
+    const r = await rig({ write, resume });
+    const s = await r.begin(DEV_A, media(2 * MIB));
+    // The writer fails before a byte of the body is read: the answer comes with none sent.
+    const h = r.hold(s, 0, MIB);
+    // Not a 409 the client would loop on: the session fails.
+    expect(await h.result).toEqual({ status: 500 });
+    expect(r.store.get(s.session)?.state).toBe("failed");
+  });
+
+  test("progress_not_recorded_fails_session", async () => {
+    const r = await rig({ sessions: (api) => ({ check: (t, id) => api.check(t, id), end: api.end.bind(api), reopen: (row) => api.reopen(row), discardEnded: (id) => api.discardEnded(id), chunkWritten: () => { throw new Error("disk I/O error"); } }) });
+    const s = await r.begin(DEV_A, media(2 * MIB));
+    const got = await r.put(s, 0, MIB);
+    // fin-node took the chunk but the row did not move: the two disagree, the session fails.
+    expect(got.status).toBe(500);
+    expect(r.store.get(s.session)?.state).toBe("failed");
+    await until(() => !existsSync(dirname(r.staged(s))));
   });
 
   test("expect_continue_bad_put_refused_before_body", async () => {

@@ -2,8 +2,9 @@
 // the staging root `<server-data>/ingest/` (owner-only, never through a link), the session store
 // over control.db, the sessions' tokens (dropped with a revoked device's tickets,
 // `Tickets.onDrop`) and the `ingest.*` sessions, served to the handlers as `IngestTag`; and the
-// chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both.
-// Tasks 7–8 add the finish and the sweeper here.
+// chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both
+// (`server.hello` still hides `ingest.*` until Task 7). Tasks 7–8 add the finish and the sweeper
+// here.
 import { stat } from "node:fs/promises";
 import { libraryCanonicalRoot, ingestDiscard, ingestOpen, ingestPlacedName, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
