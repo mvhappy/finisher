@@ -22,6 +22,7 @@ import { PluginTables } from "../src/plugins/tables.ts";
 import { advisory, as, code, CONSOLE, codeOf, NET, plugins, run } from "./support/plugins-fixture.ts";
 import { rightsFor } from "../src/plugins/host/rights.ts";
 import { guardMs } from "./support/hang-guard.ts";
+import { until } from "./support/jobs.ts";
 import { currentSandboxStatus } from "../src/sandbox/status.ts";
 
 /** Whether this host confines plugins (7C's `plugin` profile in `READY` and enforced, sp8b Task 16). */
@@ -264,12 +265,13 @@ describe("crash loop", () => {
     expect(failed).toMatchObject({ state: "failed", error: { code: "PLUGIN_CRASH_LOOP" } });
     expect((await run(r.engine.get(holder.id))).state).toBe("running");
     // The idle process of another key of the plugin is stopped too. It is asked to shut down and
-    // killed only after the retire grace (`RETIRE_GRACE_MS`), so on a loaded host it may take that
-    // long: the test waits for the pool's `worker.exit` of each of the plugin's workers (#1036),
-    // and the process is gone by then.
+    // killed only after the retire grace (`RETIRE_GRACE_MS`), so on a loaded host that takes as
+    // long as the grace (#1036): the test waits for the pool's `worker.exit` of each of the
+    // plugin's workers, and then for the process, whose group the pool kills as it lets the
+    // worker go (its parent reaps it just after).
     const mine = () => plugin(r).filter((w) => bareKey(w.key).startsWith(`${ID}@`));
     await r.exited(() => mine().length === 0);
-    expect(exists(other)).toBe(false);
+    await until(() => !exists(other));
     await run(r.engine.cancel(holder.id));
   });
 
