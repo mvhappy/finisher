@@ -85,20 +85,30 @@ export function renderCheckDiff(bundled, fork, { from, to }) {
 }
 
 /**
- * Two `fin render --json` reports of a pack's template and its fork's: the same frames, rate,
- * range, size, codecs and digests (what the encoders were handed: SVT-AV1 is not bit-exact run to
- * run, so the file's own bytes, name and job are not compared) and the fork's `templateRef` naming
- * the fork.
+ * Two `fin render --json` reports of a pack's template and its fork's (the wire's names, #771:
+ * `templateRef {name, templateVersion}`, `video.codecProfile`/`encoderName`, `audio.sampleRate`):
+ * the same frames, rate, range, size, codecs and digests (what the encoders were handed: SVT-AV1
+ * is not bit-exact run to run, so the file's own bytes, path and job are not compared) and the
+ * fork's `templateRef.name` naming the fork. A report with no `frames` or no render digest is a
+ * difference too (the comparison would hold vacuously).
  */
 export function renderReportDiff(bundled, fork, { from, to }) {
   const out = [];
-  const ref = fork.templateRef;
-  if (typeof ref !== "string" || !ref.startsWith(`${to}:`)) out.push(`templateRef: the fork's names ${ref}, not ${to}`);
+  const ref = fork.templateRef?.name;
+  if (typeof ref !== "string" || !ref.startsWith(`${to}:`)) out.push(`templateRef.name: the fork's is ${JSON.stringify(ref)}, not ${to}:…`);
+  for (const [who, r] of [["the original's", bundled], ["the fork's", fork]]) {
+    if (r.frames === undefined || r.digests?.render === undefined) out.push(`${who} report has no frames or render digest`);
+  }
   const part = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k]]));
   const pick = (r) => ({
     ...part(r, ["frames", "rate", "duration", "range", "purpose", "dimensions", "templateRef", "digests"]),
-    video: part(r.video, ["codec", "profile", "encoder", "class", "hw", "bitrate"]),
-    audio: part(r.audio, ["codec", "encoder", "rate", "channels", "bitrate"]),
+    video: part(r.video, ["codec", "codecProfile", "encoderName", "class", "hw", "bitrate"]),
+    audio: part(r.audio, ["codec", "encoderName", "sampleRate", "channels", "bitrate"]),
   });
   return [...out, ...differences(pick(bundled), pick(retargeted(fork, { from: to, to: from })))].sort();
+}
+
+/** The `[short name, qualified name]` pairs of a `fin render --list-templates` answer, in order: what a bare name reaches. */
+export function aliasedTemplates(listed) {
+  return (listed?.templates ?? []).filter((t) => t.alias !== undefined).map((t) => [t.alias, t.name]);
 }

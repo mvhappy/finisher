@@ -163,7 +163,7 @@ export async function run() {
     else {
       // A second of the clip clear of the captions (no font is needed), through the pack that came back.
       const done = f(["render", "--template", "av1-web", "--from", "1.5s", "--to", "2.5s", "--out", "formats-back.mp4", "--json"]);
-      assertEqual([done.kind, done.templateRef.startsWith(`${FORMATS}:av1-web`)], ["report", true], "fin render with formats on");
+      assertEqual([done.kind, done.templateRef.name === `${FORMATS}:av1-web`], ["report", true], "fin render with formats on");
     }
     for (const r of plan.rows.filter((r) => r.id !== CAPTIONS && r.id !== FORMATS)) {
       const leg = RETURN_LEGS[r.id];

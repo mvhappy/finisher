@@ -9,8 +9,8 @@
 //! audio codec but AAC-LC and Opus, is `EXPORT_TEMPLATE_UNSUPPORTED {reason: codec}`.
 //!
 //! [`parse`] (and [`parse_bytes`]) is the one entry every template goes through: the
-//! first-party files below (`templates/*.json`, compiled in and parsed once) and, from Task 2b,
-//! a content pack's `formatTemplates` at install (owner answer 6 (b)). It is a pure function;
+//! bundled pack's files (`@finisher/formats`; this crate compiles in none, P0 Task 9) and a
+//! content pack's `formatTemplates` at install (owner answer 6 (b)). It is a pure function;
 //! its errors carry the JSON pointer of the field at fault (`details.path`, also at the head of
 //! the message), or the line and column for a document that is not a template's shape.
 //!
@@ -264,8 +264,8 @@ enum Zones {
     Catalogue,
 }
 
-/// [`parse`] of a compiled-in template (or a first-party one a job copied): its zone names
-/// read the frozen table.
+/// [`parse`] of a template a job copied with no pack set (and of the test fixtures): its zone
+/// names read the frozen table.
 pub(crate) fn parse_compiled(json: &str) -> Result<FormatTemplate, CoreError> {
     parse_in(json, Zones::Frozen)
 }
@@ -533,7 +533,7 @@ fn loudness(l: &LoudnessTarget) -> Result<(), CoreError> {
 mod tests {
     use fin_core::captions::presets::{Catalogue, default_style, presets, with_catalogue};
 
-    /// A compiled-in template names a frozen v1 zone, so a release whose catalogue drops that
+    /// A fixture template names a frozen v1 zone, so a release whose catalogue drops that
     /// zone still loads it; a pack's template is checked against the catalogue.
     #[test]
     fn compiled_templates_read_the_frozen_zones() {

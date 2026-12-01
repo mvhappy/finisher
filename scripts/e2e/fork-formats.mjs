@@ -3,14 +3,14 @@
 // who published a template pack. The fork is addressed by its qualified id; the comparison is of
 // behaviour, never provenance (`fork-cases.mjs`). Over one project:
 //   - `fin render --check --template <pack>:<name>` for each of the pack's four templates gives
-//     the same answer or the same refusal from either pack, and a bare name still reaches the
-//     bundled pack's (a registry pack never takes a bare name);
+//     the same answer or the same refusal from either pack, and `--list-templates` gives the
+//     short names to the bundled pack's four alone (a registry pack never takes a bare name);
 //   - where a GPU and the warmed font cache are there, `fin render --template <pack>:av1-web`
 //     gives reports with the same digests (what the encoders were handed), size and codecs.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, assertEqual, fin, finRaw, log } from "./lib.mjs";
-import { renderCheckDiff, renderReportDiff } from "./fork-cases.mjs";
+import { aliasedTemplates, renderCheckDiff, renderReportDiff } from "./fork-cases.mjs";
 import { installFork } from "./fork-lib.mjs";
 
 export const BUNDLED = "@finisher/formats";
@@ -39,9 +39,11 @@ export async function formatsLeg({ server, sd, work, project, render, skip }) {
     assertEqual(renderCheckDiff(check(BUNDLED, name), check(FORK, name), ids), [], `fin render --check --template ${name}: ${FORK} against ${BUNDLED}`);
   }
   // With the fork installed, a bare name is still the bundled pack's alone (fc §4.4 step 5): the
-  // answer is the bundled pack's, never the fork's.
-  const bare = finRaw(sd, project.dir, ["render", "--check", "--template", "av1-web"]);
-  assertEqual(renderCheckDiff(bare, check(BUNDLED, "av1-web"), { from: FORK, to: BUNDLED }), [], "a bare template name with the fork installed answers as the bundled pack's");
+  // listing's short names are the bundled pack's four, and the fork's rows have none.
+  const listed = fin(sd, project.dir, ["render", "--list-templates"]);
+  const names = packTemplateNames();
+  assertEqual(aliasedTemplates(listed), names.map((n) => [n, `${BUNDLED}:${n}`]), "the short names the listing shows with the fork installed");
+  assertEqual(names.filter((n) => !listed.templates.some((t) => t.name === `${FORK}:${n}`)), [], "the fork's templates are listed under its own id");
   if (!render) {
     log(skip);
     return;

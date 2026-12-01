@@ -171,7 +171,7 @@ describe("the bundled-name step (fc §4.4 step 5)", () => {
 
   test("render_digest_unchanged", async () => {
     // The files moved byte for byte (their SHA-256 before the move), and the template a render
-    // takes through the pack is the one the kernel compiled in: no render changes.
+    // takes through the pack is the file's own: no render changes.
     const before: Record<string, string> = {
       "social-9x16-1080p": "ff6dcaafc1a365b6b21446cac72a960629392ea9ad5c73d603900b8682495395",
       "master-16x9-1080p": "51676bb484e91a5a3a789d42b6b2ec71ea6da95da5f13bd08be79b6f659ef06d",

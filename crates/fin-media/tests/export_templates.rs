@@ -56,7 +56,7 @@ fn baseline() -> Catalogue {
 }
 
 fn first(name: &str) -> &'static FormatTemplate {
-    template::fixture(name).unwrap_or_else(|| panic!("{name} is first-party"))
+    template::fixture(name).unwrap_or_else(|| panic!("{name} is a fixture"))
 }
 
 fn fixed(w: u32, h: u32) -> SizeRule {
@@ -82,7 +82,7 @@ fn loud(integrated: Option<f64>, true_peak: Option<f64>) -> Option<LoudnessTarge
 
 /// Decision 3's table, field by field; every first-party file parses through `parse` itself.
 #[test]
-fn first_party_parse_and_validate() {
+fn pack_templates_parse_and_validate() {
     let names: Vec<&str> = template::pack_fixtures()
         .iter()
         .map(|t| t.name.as_str())
