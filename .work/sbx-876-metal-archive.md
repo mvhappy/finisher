@@ -3,19 +3,18 @@
 Goal: #876 (7C Task 21) Finisher-owned read-only Metal shader archive for confined media workers; drop dirhelper and the user's Metal caches from the macOS worker profile.
 
 ## Status
-- wgpu-hal 30.0.1 patched copy (third_party/wgpu-hal: archive.rs, load_shader naming, pipeline lookup).
-- fin-compositor metal_archive (FIN_METAL_ARCHIVE use; record/save); tests/metal_archive.rs pass.
-- Recording must be unconfined (Metal needs dirhelper + user's com.apple.gpuarchiver): finisherd runs `fin-workers media --metal-archive <file>` itself on macOS, validates, publishes read-only; keyed with the OS build.
-- fin-sandbox: gpu_caches, macos::gpu_cache and dirhelper removed; golden updated; regen done.
+- Implemented, reviewed twice (codex_o); review findings fixed except the owner question below.
+- Spec 7 §25.3/§25.4 and READY comment updated with evidence.
 
 ## Next step
-- Done: fin-sandbox 177/177, fin-workers self_sandbox_macos 10/10 + host_sandbox 6/6, shader-cache TS 27 (+1 skip).
-- sandbox:suite; wider finisherd sandbox/media tests.
-- e2e media scenarios (running), look p50/p95 at low load, #810 scrub budgets.
-- Spec 7 §25.4 + READY comment; review (codex_o); land.
+- Owner answer on device identity -> apply (a) or record (b) in spec 7 §25.4.
+- Quiet-host (load < 2) cold-look timing: waiting job; add numbers to spec + READY.
+- land submit --lane a --task 876; land wait; wt-done; post evidence on #189.
 
 ## Blockers/questions
-- none
+- Owner (lane-msg 17485 on #832): key on Metal registry ID (schema change) or revise requirement (recommended).
 
 ## Last verification
-- metal_archive 2/2; cold look p50/p95 archive 132/273, unconfined 128/173, none 1802/1975 ms (load 16-31); denial log: no Metal cache access
+- fin-sandbox 177/177; sandbox:suite worker 21 denied/0 uncontrolled; fin-workers macOS 18/18; finisherd 77 files 1163 passed; shader-cache TS 33 (+1 skip)
+- e2e look/proxy/preview/listen/layers/reel/sandbox pass (render: #1039, pre-existing)
+- cold look p50/p95 archive 99/117, unconfined 84/94, none 1373/1433 ms (load ~4.4); #810 scrub p95 89.0/90.1/87.4 ms
