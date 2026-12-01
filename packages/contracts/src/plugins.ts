@@ -39,8 +39,8 @@ export type RegistryAddRequest = typeof RegistryAddPayload.Type;
 
 export const RegistryForgetPayload = Schema.Struct({ rootSha256: Sha256Schema, challenge: ChallengeField });
 
-/** A permission as fin-plugin-api writes it (`{perm, ...}`), kept whole. */
-const PermissionJsonSchema = Schema.Record(Schema.String, Schema.Unknown);
+/** A permission, fin-plugin-api's closed set (`{perm, ...}`; the generated `Permission`). */
+const PermissionJsonSchema = G.PermissionSchema;
 /**
  * What a version asks for beyond the installed one (fin-registry's `PermissionDiff` without
  * `removed`): permissions it adds, permissions it widens (the installed

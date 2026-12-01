@@ -95,6 +95,9 @@ const ROOTS = [
   "Weights",
   "CostBasis",
   "ApprovalKind",
+  // #877: the permissions of a pending update's diff and a bundled plugin's notice
+  // (`contracts/plugins.ts`), the closed set fin-plugin-api parses.
+  "Permission",
 ];
 // Stored types (the output conventions' `STORED_DEFS`, #740): passed through, never re-typed.
 const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op"];
