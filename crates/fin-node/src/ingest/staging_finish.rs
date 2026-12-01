@@ -9,7 +9,7 @@ use std::path::Path;
 
 use super::err::*;
 use super::state::*;
-use super::{DATA, Digest, Sessions, Staging, os};
+use super::{DATA, Digest, Error, Sessions, Staging, os};
 
 /// How a finish's hold ends.
 pub enum End {

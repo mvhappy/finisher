@@ -438,12 +438,24 @@ fn cross_volume_copy_tmpfs() {
         eprintln!("cross_volume_copy_tmpfs: no /dev/shm here, skipped");
         return;
     };
+    let stage_dir = stage.path().to_path_buf();
+    if same_device(&stage_dir, &f.root) {
+        eprintln!("SKIP: the temp folder is on the tmpfs too, no second volume here");
+        return;
+    }
     let bytes = media(100_000, 21);
     let path = stage.path().join("data");
     fs::write(&path, &bytes).unwrap();
     let placed = f.place_staged(&path, "a.mp4", &blake3::hash(&bytes)).unwrap();
     assert!(!placed.moved);
     assert_eq!(fs::read(f.sources().join(&placed.name)).unwrap(), bytes);
+}
+
+/// Whether two folders lie on one device.
+#[cfg(unix)]
+fn same_device(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(a).unwrap().dev() == fs::metadata(b).unwrap().dev()
 }
 
 #[test]

@@ -246,6 +246,13 @@ fn cross_volume_copy() {
         return;
     };
     let f = fixture_in(Some(shm));
+    {
+        use std::os::unix::fs::MetadataExt;
+        if fs::metadata(&f.stage).unwrap().dev() == fs::metadata(&f.root).unwrap().dev() {
+            eprintln!("SKIP: the temp folder is on the tmpfs too, no second volume here");
+            return;
+        }
+    }
     let bytes = media(200_000);
     f.upload("s1", &bytes);
     let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();

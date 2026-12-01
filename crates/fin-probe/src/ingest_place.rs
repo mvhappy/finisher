@@ -136,12 +136,12 @@ pub fn is_temp_name(name: &str) -> bool {
 }
 
 /// One name component a client may send: non-empty, at most 255 bytes, not `.` or `..`, no
-/// separator or control character (the location path grammar's rules for one component).
+/// separator or control character. Trailing dots and Windows reserved names pass: the stem
+/// sanitises them (Decision 2).
 fn plain_component(name: &str) -> bool {
     !matches!(name, "" | "." | "..")
-        && !name.contains('/')
-        && fin_core::check_location_path(name).is_ok()
         && name.len() <= 255
+        && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control())
 }
 
 const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
