@@ -20,7 +20,9 @@ import { report, rootArg, walk } from "./walk.mjs";
 export const LOADERS = ["libloading", "dlopen", "dlopen2", "shared_library", "dlib", "libloading-mini"];
 
 const SOURCES = /\.(rs|ts|tsx|mts|cts)$/;
-const SKIP = /^(scripts\/|node_modules\/|archive\/)|\/node_modules\//;
+// The vendored wgpu-hal copy (7C Task 21) is a dependency's source, like the registry's: its loads
+// are reviewed through runtime.json's `crates` entry for wgpu-hal, never by this source scan.
+const SKIP = /^(scripts\/|node_modules\/|archive\/|third_party\/wgpu-hal\/)|\/node_modules\//;
 /** The call pattern, with the names `libloading::Library` is imported as in this file. */
 function calls(text) {
   const names = ["Library"];
