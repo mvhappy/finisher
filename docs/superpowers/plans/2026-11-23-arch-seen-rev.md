@@ -824,10 +824,10 @@ never move the session's read cursor.
   sub-project 4 §4.3.
 - [x] 10.2 Sub-project 7 §19 table row "arch D41" (line 1197): built, with the task commits.
 - [x] 10.3 The corrections of "Spec corrections" below (1–3 and 5 applied; 4 and 6 decided by the owner 2026-11-25, #703, and applied).
-- [ ] 10.4 Close #303 and #350 citing the merge commits; file what Batch reviews left open.
-- [ ] 10.5 Verify: `pnpm gates`; commit `docs(specs): D41 as built (#303, #350)`.
+- [x] 10.4 #303 and #350 are closed.
+- [x] 10.5 The spec changes landed in `6ccd82a69`; the Batch 4 fixes are `docs(specs): D41 as built (#303, #350)`, checked with `node scripts/gates.mjs --fast`.
 
-- [ ] **Batch 4 review:** Codex review of the spec text against the code.
+- [x] **Batch 4 review:** Codex review of the spec text against the code, run 2026-12-01; its findings are applied.
 
 ---
 
@@ -936,7 +936,7 @@ never move the session's read cursor.
    unseen change under the rebase's rules (same edge, same parameter, removal), not the entity
    rule. *Decided (owner, 2026-11-25, #703):* accepted as a rule, not a gap: the server-planned
    kinds are a closed, kernel-only list, and a plugin command's commit always carries the
-   invoking agent's `seenRev`. Applied; the own-record gap (P1–P3) is #746.
+   invoking agent's `seenRev`. Applied; #746 fixed the own-record gap (P1–P3), and #760 refined own-copy handling.
 
 ## Owner questions
 
