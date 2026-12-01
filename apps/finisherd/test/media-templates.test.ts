@@ -3,14 +3,14 @@
 // the bundled-name step reaches), each with whether this machine's encoders can produce it (the
 // static tables without a cached capability answer), and why not.
 import type { FormatTemplate } from "@finisher/core-types";
-import { templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import { noteOf, templates } from "../src/media/templates.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const first = (name: string): FormatTemplate => {
-  const t = templateFind(name);
-  if (t === null) throw new Error(`${name} is first-party`);
+  const t = packTemplate(name);
+  if (t === null) throw new Error(`${name} is in the formats pack`);
   return t;
 };
 

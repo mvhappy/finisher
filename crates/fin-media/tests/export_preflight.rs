@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 /// with no capability answer (the static tables), and a writable default destination.
 fn base() -> Value {
     json!({
-        "template": template::find("av1-web").unwrap(),
+        "template": template::fixture("av1-web").unwrap(),
         "purpose": "export",
         "os": "linux",
         "render": {
@@ -107,7 +107,7 @@ fn preflight_ok_is_empty() {
 fn preflight_collects_all_refusals_in_order() {
     let mut f = base();
     // H.264 on Linux: no allowed encoder (owner decision 9).
-    f["template"] = json!(template::find("master-16x9-1080p").unwrap());
+    f["template"] = json!(template::fixture("master-16x9-1080p").unwrap());
     add_asset(&mut f, "c2", "a2", state("a2", "missing"), None);
     add_asset(&mut f, "c3", "a3", state("a3", "cloudOnly"), None);
     let mut changed = ok("a4");
@@ -154,7 +154,7 @@ fn preflight_collects_all_refusals_in_order() {
 #[test]
 fn preflight_full_order() {
     let mut f = base();
-    f["template"] = json!(template::find("social-9x16-1080p").unwrap());
+    f["template"] = json!(template::fixture("social-9x16-1080p").unwrap());
     f["render"]["range"]["to"] = json!("11");
     f["destination"]["problem"] = json!("exists");
     add_asset(&mut f, "c2", "a2", state("a2", "link"), None);
@@ -404,7 +404,7 @@ fn preflight_v1_answer_is_not_facts() {
 fn preflight_aspect_warning() {
     let mut f = base();
     // AV1 at a fixed 9:16 frame, which every OS produces.
-    let mut t = serde_json::to_value(template::find("av1-web").unwrap()).unwrap();
+    let mut t = serde_json::to_value(template::fixture("av1-web").unwrap()).unwrap();
     t["name"] = json!("av1-vertical");
     t["video"]["size"] = json!({ "fixed": { "width": 1080, "height": 1920 } });
     f["template"] = t;
@@ -461,7 +461,7 @@ fn macos_caps() -> Value {
 #[test]
 fn preflight_level_refusal_names_template_and_level() {
     let mut f = base();
-    let mut t = serde_json::to_value(template::find("master-16x9-1080p").unwrap()).unwrap();
+    let mut t = serde_json::to_value(template::fixture("master-16x9-1080p").unwrap()).unwrap();
     t["name"] = json!("h264-huge");
     t["video"]["size"] = json!({ "fixed": { "width": 8192, "height": 8192 } });
     f["template"] = t;
@@ -492,7 +492,7 @@ fn preflight_level_refusal_names_template_and_level() {
 #[test]
 fn preflight_refuses_a_level_past_videotoolbox() {
     let mut f = base();
-    let mut t = serde_json::to_value(template::find("master-16x9-1080p").unwrap()).unwrap();
+    let mut t = serde_json::to_value(template::fixture("master-16x9-1080p").unwrap()).unwrap();
     t["name"] = json!("h264-8k");
     t["video"]["size"] = json!({ "fixed": { "width": 7680, "height": 4320 } });
     f["template"] = t;
@@ -527,7 +527,7 @@ fn preflight_refuses_a_level_past_videotoolbox() {
 #[test]
 fn preflight_template_problems_merge() {
     let mut f = base();
-    f["template"] = json!(template::find("master-16x9-1080p").unwrap());
+    f["template"] = json!(template::fixture("master-16x9-1080p").unwrap());
     // On Linux: no H.264 encoder; and the size refusal can't arise for a fixed size, so use
     // a timeline-sized H.264 template on a tiny timeline.
     let mut t = f["template"].clone();
@@ -549,7 +549,7 @@ fn preflight_template_problems_merge() {
 #[test]
 fn preflight_policy_never_offers_an_unqualified_gpu_encoder() {
     let mut f = base();
-    f["template"] = json!(template::find("master-16x9-1080p").unwrap());
+    f["template"] = json!(template::fixture("master-16x9-1080p").unwrap());
     f["os"] = json!("windows");
     f["caps"] = json!({
         "codecs": [{ "codec": "av1", "profile": "main", "bitDepth": 8, "decode": "sw", "encode": "sw",
@@ -732,7 +732,7 @@ fn preflight_unmeasured_captions_list_items_and_keys() {
 fn preflight_is_deterministic() {
     let f = base();
     let mut g = f.clone();
-    g["template"] = json!(template::find("social-9x16-1080p").unwrap());
+    g["template"] = json!(template::fixture("social-9x16-1080p").unwrap());
     g["render"]["originals"] = json!([state("a1", "missing")]);
     assert_eq!(check(&f), check(&f));
     assert_eq!(check(&g), check(&g));

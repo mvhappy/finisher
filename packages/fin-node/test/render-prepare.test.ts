@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type RenderFacts, SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { blake3Hex, Engine, type FinNodeError, templateFind } from "../index.js";
+import { blake3Hex, Engine, type FinNodeError } from "../index.js";
+import { packTemplate } from "./pack-templates.ts";
 
 let tmp: string;
 let engine: Engine | undefined;
@@ -92,7 +93,7 @@ async function clipProject(): Promise<{ e: Engine; roots: string; a1: string; as
     timeline: "tl1",
     from: "0",
     to: "5",
-    template: templateFind("av1-web"),
+    template: packTemplate("av1-web"),
     purpose: "export",
     outName: "export.mp4",
   };

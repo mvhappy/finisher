@@ -98,8 +98,6 @@ const EXPECTED: Record<string, string[]> = {
     "serverIdentity",
     "spkiPin",
     "stagedBlake3",
-    "templateFind",
-    "templateList",
     "unixPeerPid",
     "validateJobParams",
     "validateManifest",

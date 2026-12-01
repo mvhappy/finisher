@@ -37,7 +37,7 @@ use fin_core::{
 };
 use fin_jobs::HostMsg;
 use fin_media::export::fit::{Viewport, fit_inside, output_size};
-use fin_media::export::template::find;
+use fin_media::export::template::fixture as template_fixture;
 use fin_media::jobs::render::ExportReport;
 use fin_media::jobs::{
     Bound, InputName, JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts, PlanSample,
@@ -222,7 +222,7 @@ impl Fixture {
             timeline: "tl1".into(),
             from: Rational::zero(),
             to: self.duration,
-            template: find("av1-web").unwrap().clone(),
+            template: template_fixture("av1-web").unwrap().clone(),
             pack: None,
             purpose: RenderPurpose::Export,
             out_name: "export.mp4".into(),

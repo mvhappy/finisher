@@ -7,7 +7,7 @@ import { hostname, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { type FormatTemplate, type OriginalFact, type RangeRefs, SCHEMA_VERSION } from "@finisher/core-types";
-import { blake3Hex, Engine, templateFind } from "@finisher/fin-node";
+import { blake3Hex, Engine } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { toFinError } from "../src/errors.ts";
@@ -16,6 +16,7 @@ import { mediaCapabilities } from "../src/media/caps.ts";
 import { EXPORT_NAME_MAX, EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
 import { exportPreflightOf, layerFacts, resolveTemplate, UNKNOWN_FREE_BYTES } from "../src/media/preflight.ts";
 import { freeBytes } from "../src/media/space.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 let work: string;
 const engines: Engine[] = [];
@@ -39,8 +40,8 @@ function project(): string {
 }
 
 const av1Web = (): FormatTemplate => {
-  const t = templateFind("av1-web");
-  if (t === null) throw new Error("av1-web is first-party");
+  const t = packTemplate("av1-web");
+  if (t === null) throw new Error("av1-web is in the formats pack");
   return t;
 };
 
@@ -535,8 +536,8 @@ describe("the facts gathered (Decision 9)", () => {
     mkdirSync(join(locked, "sub"), { recursive: true });
     chmodSync(locked, 0o000);
     try {
-      const master = templateFind("master-16x9-1080p");
-      if (master === null) throw new Error("master-16x9-1080p is first-party");
+      const master = packTemplate("master-16x9-1080p");
+      if (master === null) throw new Error("master-16x9-1080p is in the formats pack");
       // The real free-space measure, which cannot stat below `locked`.
       const r = await run(exportPreflightOf({ serverData: s.serverData, projects: s.projects }, { projectId: s.pid, branch: "main", timeline: "tl1", template: master, purpose: "export", out: join(locked, "sub", "x.mp4") }));
       expect(r.destination.problem).toBe("notWritable");
@@ -653,7 +654,7 @@ describe("a check that is running (6E Task 31 review)", () => {
       gpu: null,
       worker: { version: "0", renderVersion: 2, sandbox: "none", qualityCheck: 1 },
     } as never;
-    const social = templateFind("social-9x16-1080p") as FormatTemplate;
+    const social = packTemplate("social-9x16-1080p") as FormatTemplate;
     const req = { projectId: s.pid, branch: "main", timeline: "tl1", template: social, purpose: "export" } as const;
     const deps = { serverData: s.serverData, projects: s.projects, caps: () => caps, freeBytes: async () => 1e12 };
     const asked: string[] = [];

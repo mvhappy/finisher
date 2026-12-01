@@ -5,7 +5,7 @@
 import { copyFileSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import type { FormatTemplate } from "@finisher/core-types";
-import { type Engine, probe, templateFind, testHooks } from "@finisher/fin-node";
+import { type Engine, probe, testHooks } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import type { ChainProjects } from "../src/chain/resolve.ts";
@@ -18,6 +18,7 @@ import { agentWritePlaces, cliWritePlaces, refreshPolicy } from "../src/media/re
 import { resolveNearest } from "../src/agent/cli-home-core.ts";
 import { BranchLineage } from "../src/agent/reach.ts";
 import { type S, setup, useRefreshHarness, work } from "./support/refresh-harness.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 useRefreshHarness();
 
@@ -252,7 +253,7 @@ describe("automatic refresh (6E Task 27)", () => {
 
   test("render_preflight_does_not_refresh_inline", async () => {
     const s = await setup();
-    const av1 = templateFind("av1-web") as FormatTemplate;
+    const av1 = packTemplate("av1-web") as FormatTemplate;
     const roots = JSON.stringify(s.roots);
     const projects = {
       onBranch: <A>(_: string, branch: string, f: (e: Engine, b: string, r: string) => Promise<string>) => Effect.tryPromise({ try: async () => JSON.parse(await f(s.engine, branch, roots)) as A, catch: toFinError }),

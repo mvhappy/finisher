@@ -1,4 +1,4 @@
-// The export preflight and the first-party format templates (6E Task 8a) over
+// The export preflight (6E Task 8a; its template calls left with P0 Task 9: the kernel holds none) over
 // crates/fin-node/src/media/render_facts.rs; the commit's checks (6E Task 13) over
 // crates/fin-node/src/media/export_check.rs.
 import { call, native, sync } from "./native.js";
@@ -11,17 +11,6 @@ export function exportPreflight(facts) {
 /** The size class each Lottie template of an export is checked at; see `media-export.d.ts`. */
 export function exportTemplateSides(facts, template) {
   return JSON.parse(sync(() => native.exportTemplateSides(JSON.stringify(facts), JSON.stringify(template))));
-}
-
-/** The first-party format templates; see `media-export.d.ts`. */
-export function templateList() {
-  return JSON.parse(sync(() => native.templateList()));
-}
-
-/** The first-party template `name`, or `null`; see `media-export.d.ts`. */
-export function templateFind(name) {
-  const t = sync(() => native.templateFind(name));
-  return t == null ? null : JSON.parse(t);
 }
 
 /** The host's demux of an export against its report; see `media-export.d.ts`. */

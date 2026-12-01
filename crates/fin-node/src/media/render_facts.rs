@@ -7,9 +7,8 @@
 //!
 //! Beside it, the pure export calls (plan 6E Task 8a): `exportPreflight` (the facts with the
 //! template, capability answer, destination and layer verdicts `finisherd` adds →
-//! `PreflightReport`), and `templateList`/`templateFind` over the first-party templates. A
-//! content pack's template (`@<pub>/<pack>:<name>`) is resolved by `finisherd` through the
-//! registry (`content.templateByRef`, Task 2b), never here.
+//! `PreflightReport`). A template (`@<pub>/<pack>:<name>`) is resolved by `finisherd` through the
+//! registry (`content.templateByRef`, Task 2b), never here: the kernel holds none (P0 Task 9).
 
 use fin_core::{CoreError, Rational};
 use napi::bindgen_prelude::*;
@@ -18,7 +17,7 @@ use serde_json::json;
 
 use fin_media::export::facts::RenderFacts;
 use fin_media::export::preflight::{self, PreflightFacts};
-use fin_media::export::template::{self, FormatTemplate};
+use fin_media::export::template::FormatTemplate;
 use fin_media::export::template_sides::template_sides;
 
 use super::{facts, roots};
@@ -174,20 +173,4 @@ pub fn export_template_sides(facts_json: String, template_json: String) -> Resul
     let facts: RenderFacts = serde_json::from_str(&facts_json).map_err(|e| bad("facts", e))?;
     let t: FormatTemplate = serde_json::from_str(&template_json).map_err(|e| bad("template", e))?;
     encode(&template_sides(&facts, &t))
-}
-
-/// The first-party format templates (`FormatTemplate[]` JSON), in the order `fin render
-/// --list-templates` shows them.
-#[cfg_attr(test, allow(dead_code))] // called from JS only
-#[napi(catch_unwind)]
-pub fn template_list() -> Result<String> {
-    encode(&template::first_party())
-}
-
-/// The first-party template `name` (`FormatTemplate` JSON), or `null`. Bare names only: a
-/// pack template (`@<pub>/<pack>:<name>`) is the registry's, so it is never found here.
-#[cfg_attr(test, allow(dead_code))] // called from JS only
-#[napi(catch_unwind)]
-pub fn template_find(name: String) -> Result<Option<String>> {
-    template::find(&name).map(encode).transpose()
 }

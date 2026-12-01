@@ -11,7 +11,6 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FormatTemplate, PreflightReport } from "@finisher/core-types";
-import { templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import type { ExportPreflight } from "../src/media/preflight.ts";
@@ -20,6 +19,7 @@ import { pickTemplate, templateName } from "../src/media/render.ts";
 import { makeTemplateNames } from "../src/plugins/template-names.ts";
 import { templates } from "../src/media/templates.ts";
 import { CONSOLE, failure, hooks, plugins, run, type Setup } from "./support/plugins-fixture.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const f = plugins();
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -182,7 +182,7 @@ describe("the bundled-name step (fc §4.4 step 5)", () => {
     for (const name of NAMES) {
       const bytes = readFileSync(join(REAL, "formats", "templates", `${name}.json`));
       expect(createHash("sha256").update(bytes).digest("hex"), name).toBe(before[name]);
-      expect((await run(resolve(name))).template, name).toEqual(templateFind(name));
+      expect((await run(resolve(name))).template, name).toEqual(packTemplate(name));
     }
   });
 });

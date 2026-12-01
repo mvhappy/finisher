@@ -70,3 +70,35 @@ export function findingsDiff(bundled, fork, { from, to }) {
   const pick = ({ ok, profile, runtime, findings }) => ({ ok, profile, runtime, findings });
   return [...out, ...differences(pick(bundled), pick(retargeted(fork, { from: to, to: from })))].sort();
 }
+
+/**
+ * Two `fin render --check --template <pack>:<name>` answers (`{status, json}`: an answer or a
+ * refusal) of a pack and its fork: equal once the fork's pack id is read as the original's, and
+ * the fork's answer names no pack but its own.
+ */
+export function renderCheckDiff(bundled, fork, { from, to }) {
+  const out = [];
+  const text = JSON.stringify(fork);
+  if (text.includes(from) || text.includes(from.slice(1))) out.push(`the fork's answer names ${from}`);
+  const view = ({ status, json }) => ({ status, json });
+  return [...out, ...differences(view(bundled), view(retargeted(fork, { from: to, to: from })))].sort();
+}
+
+/**
+ * Two `fin render --json` reports of a pack's template and its fork's: the same frames, rate,
+ * range, size, codecs and digests (what the encoders were handed: SVT-AV1 is not bit-exact run to
+ * run, so the file's own bytes, name and job are not compared) and the fork's `templateRef` naming
+ * the fork.
+ */
+export function renderReportDiff(bundled, fork, { from, to }) {
+  const out = [];
+  const ref = fork.templateRef;
+  if (typeof ref !== "string" || !ref.startsWith(`${to}:`)) out.push(`templateRef: the fork's names ${ref}, not ${to}`);
+  const part = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k]]));
+  const pick = (r) => ({
+    ...part(r, ["frames", "rate", "duration", "range", "purpose", "dimensions", "templateRef", "digests"]),
+    video: part(r.video, ["codec", "profile", "encoder", "class", "hw", "bitrate"]),
+    audio: part(r.audio, ["codec", "encoder", "rate", "channels", "bitrate"]),
+  });
+  return [...out, ...differences(pick(bundled), pick(retargeted(fork, { from: to, to: from })))].sort();
+}

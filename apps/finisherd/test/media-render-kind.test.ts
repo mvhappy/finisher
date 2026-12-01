@@ -10,7 +10,7 @@ import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { type ExportReport, type FormatTemplate, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
-import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
+import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
@@ -29,6 +29,7 @@ import { closeTestEngines, hostOf, OWNER, procOf, run, testClock, testEngine, ty
 import { makeAv1Fixture, testRoots } from "./support/media.ts";
 import type { Roots } from "../src/media/roots.ts";
 import { inputReadsOf } from "../src/jobs/materialiser.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const hooks = testHooks;
@@ -61,8 +62,8 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const av1Web = (): FormatTemplate => {
-  const t = templateFind("av1-web");
-  if (t === null) throw new Error("av1-web is first-party");
+  const t = packTemplate("av1-web");
+  if (t === null) throw new Error("av1-web is in the formats pack");
   return t;
 };
 

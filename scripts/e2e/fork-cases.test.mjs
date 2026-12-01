@@ -2,7 +2,7 @@
 // its fork must agree on, and the provenance differences the scenario asserts instead.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commandResultsDiff, findingsDiff, retargeted, styleRecordsDiff } from "./fork-cases.mjs";
+import { commandResultsDiff, findingsDiff, renderCheckDiff, renderReportDiff, retargeted, styleRecordsDiff } from "./fork-cases.mjs";
 
 const FROM = "@finisher/captions-basic";
 const TO = "@e2e/captions-basic";
@@ -86,4 +86,54 @@ test("findings_equal", () => {
   assert.deepEqual(findingsDiff(report("@example/ts-tools"), report("@e2e/ts-tools", f("@e2e/ts-tools")), ids), ["findings.length: 0 ≠ 1", "ok: true ≠ false"]);
   assert.deepEqual(findingsDiff(report("@example/ts-tools"), { ...report("@e2e/ts-tools"), profile: "hook" }, ids), ['profile: "command" ≠ "hook"']);
   assert.deepEqual(findingsDiff(report("@example/ts-tools"), report("@example/ts-tools"), ids), ["plugin: the fork's report names @example/ts-tools@0.1.0, not @e2e/ts-tools"]);
+});
+
+const FORMATS = { from: "@finisher/formats", to: "@e2e/formats" };
+
+/** What `fin render --check --template <pack>:av1-web` answers (`finRaw`'s `{status, json}`). */
+const checked = (pack, extra = {}) => ({
+  status: 0,
+  json: { kind: "checked", preflight: { refusals: [], warnings: [], template: `${pack}:av1-web` }, lines: [`checked ${pack}:av1-web`], ...extra },
+});
+
+test("render_checks_equal_but_pack_id", () => {
+  // The same answer, each naming its own pack.
+  assert.deepEqual(renderCheckDiff(checked(FORMATS.from), checked(FORMATS.to), FORMATS), []);
+  // A refusal compares as well: the same code and fix, naming each its own pack.
+  const refused = (pack) => ({ status: 3, json: { error: { code: "EXPORT_TEMPLATE_UNSUPPORTED", fix: `pick another of ${pack}'s templates` } } });
+  assert.deepEqual(renderCheckDiff(refused(FORMATS.from), refused(FORMATS.to), FORMATS), []);
+  // A different answer is named by its path.
+  assert.deepEqual(renderCheckDiff(checked(FORMATS.from), checked(FORMATS.to, { lines: [] }), FORMATS), ["json.lines.length: 1 ≠ 0"]);
+  assert.deepEqual(renderCheckDiff(checked(FORMATS.from), { status: 3, json: { error: { code: "X" } } }, FORMATS).length > 0, true);
+  // A fork's answer that still names the bundled pack is a difference.
+  assert.deepEqual(renderCheckDiff(checked(FORMATS.from), checked(FORMATS.from), FORMATS), ["the fork's answer names @finisher/formats"]);
+});
+
+/** A `fin render --json` report with the fields that vary run to run (`bytes`, `file`, `job`). */
+const rendered = (pack, extra = {}) => ({
+  kind: "report",
+  file: `out-${pack}.mp4`,
+  bytes: pack.length * 1000,
+  job: `j_${pack}`,
+  frames: 180,
+  rate: "30",
+  duration: "6",
+  range: { from: "0", to: "6" },
+  purpose: "export",
+  dimensions: { width: 1920, height: 1080 },
+  templateRef: `${pack}:av1-web`,
+  video: { codec: "av1", profile: "main", encoder: "svt-av1", class: "software", hw: false, bitrate: 2_000_000, bytes: pack.length },
+  audio: { codec: "opus", encoder: "libopus", rate: 48000, channels: 2, bitrate: 160000 },
+  digests: { plan: "p1", render: "r1", mix: "m1" },
+  ...extra,
+});
+
+test("render_reports_equal_but_pack_id", () => {
+  // The files differ in size and name (the encoder is not bit-exact run to run, and each render writes its own file):
+  // the digests of what was handed to the encoders, the size, the frames and the template ref agree.
+  assert.deepEqual(renderReportDiff(rendered(FORMATS.from), rendered(FORMATS.to), FORMATS), []);
+  assert.deepEqual(renderReportDiff(rendered(FORMATS.from), rendered(FORMATS.to, { digests: { plan: "p1", render: "r2", mix: "m1" } }), FORMATS), ['digests.render: "r1" ≠ "r2"']);
+  assert.deepEqual(renderReportDiff(rendered(FORMATS.from), rendered(FORMATS.to, { frames: 179 }), FORMATS), ["frames: 180 ≠ 179"]);
+  // The reported template ref names the fork's pack.
+  assert.deepEqual(renderReportDiff(rendered(FORMATS.from), rendered(FORMATS.from), FORMATS), ["templateRef: the fork's names @finisher/formats:av1-web, not @e2e/formats"]);
 });

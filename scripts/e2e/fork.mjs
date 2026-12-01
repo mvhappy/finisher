@@ -15,7 +15,10 @@
 //      bytes), which shows eval reads nothing by publisher;
 //   3. the SDK examples (`fork-examples.mjs`), skipped with `SKIP fork: examples need <platform>`
 //      where they do not list this host;
-//   4. the journal names the bundled plugin and keys the fork, and holds no free text.
+//   4. `@finisher/formats` forked to `@e2e/formats` (`fork-formats.mjs`): `fin render --check` of each
+//      template, and where a GPU and the font cache are there a render of `av1-web`, answer the same from
+//      either pack, and a bare name still reaches the bundled pack's;
+//   5. the journal names the bundled plugin and keys the fork, and holds no free text.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,6 +27,7 @@ import { FIN, FIN_PLUGIN, ROOT, assertEqual, fin, live, log, removeTmp, scenario
 import { filesUnder, leaks } from "./diagnostics-lib.mjs";
 import { styleRecordsDiff } from "./fork-cases.mjs";
 import { examplesLeg } from "./fork-examples.mjs";
+import { FORK as FORMATS_FORK, formatsLeg } from "./fork-formats.mjs";
 import { installFork } from "./fork-lib.mjs";
 import { TEST_NATIVE_DIR, testHooksFinNode } from "./fixture.mjs";
 import { API, PLATFORM, examplesRunHere, startOrigin } from "./plugin-code-lib.mjs";
@@ -144,7 +148,7 @@ export async function run() {
       need(JSON.stringify(pa).includes("caption"), `no caption layer in the plan at ${t}: the comparison would hold vacuously`);
       assertEqual(pa, pb, `the plan at ${t}`);
     }
-    await framesLeg({ sd, a, b, at, cache });
+    const frames = await framesLeg({ sd, a, b, at, cache });
 
     if (examplesNote === undefined) {
       step(3, "the SDK examples and their forks: the same findings, answers and commits");
@@ -155,10 +159,13 @@ export async function run() {
       log(examplesNote);
     }
 
-    step(4, "the journal: the bundled plugin named, the forks keyed, the same facts otherwise, no free text");
+    step(4, "the formats pack and its fork: the same render checks and renders");
+    await formatsLeg({ server, sd, work, project: a, render: frames.ran, skip: frames.skip });
+
+    step(5, "the journal: the bundled plugin named, the forks keyed, the same facts otherwise, no free text");
     const entries = await storedEntries(server);
     journalChecks(entries, { examples: examplesNote === undefined });
-    const needles = [FORK, "e2e/captions-basic", "e2e/ts-tools", "e2e/rust-tools", ...WORDS, tmp, sd, work];
+    const needles = [FORK, FORMATS_FORK, "e2e/captions-basic", "e2e/formats", "e2e/ts-tools", "e2e/rust-tools", ...WORDS, tmp, sd, work];
     need(filesUnder(join(sd, "events")).length > 0, "the journal wrote no file: the grep would pass vacuously");
     const found = leaks(filesUnder(join(sd, "events")), needles);
     need(found.length === 0, `free text in the journal: ${JSON.stringify(found.slice(0, 3))}`);
@@ -214,11 +221,11 @@ async function framesLeg({ sd, a, b, at, cache }) {
   if (!caps.gpu) {
     if (process.env.FIN_REQUIRE_GPU === "1") throw new Error("FIN_REQUIRE_GPU=1 but the media worker opened no GPU adapter");
     log("SKIP fork frames: no GPU adapter (set FIN_GPU, or FIN_REQUIRE_GPU=1 to fail)");
-    return;
+    return { ran: false, skip: "SKIP fork formats render: no GPU adapter (the checks ran)" };
   }
   if (!cache) {
     log("SKIP fork frames: no warmed font cache (FIN_FONT_CACHE)");
-    return;
+    return { ran: false, skip: "SKIP fork formats render: no warmed font cache (the checks ran)" };
   }
   const inter = (st) => st.files.find((x) => x.keys.includes("Inter|700|normal"))?.cache.kind;
   await waitFor("Inter Bold cached", () => inter(a.f(["fonts", "status"])) === "cached" || undefined, 15_000, () => `: ${inter(a.f(["fonts", "status"]))}`, 200);
@@ -227,4 +234,5 @@ async function framesLeg({ sd, a, b, at, cache }) {
   // (The plans themselves were compared above, tags aside; a plan digest holds the tags, which differ by project.)
   for (const [i, s] of la.stills.entries()) assertEqual(sha256(lb.stills[i].path), sha256(s.path), `the frame at ${at[i]}`);
   need(new Set(la.stills.map((s) => sha256(s.path))).size === at.length, "the three styles drew the same picture: the comparison would hold vacuously");
+  return { ran: true };
 }

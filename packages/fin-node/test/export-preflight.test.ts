@@ -1,12 +1,13 @@
 // The export preflight over the real binding (6E plan Task 8a): `renderFacts` fed into
-// `exportPreflight`, and the first-party templates (the native tests in
+// `exportPreflight`, and the format templates a pack ships (the native tests in
 // `crates/fin-media/tests/export_preflight.rs` cover the refusals one by one).
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type PreflightFacts, type RenderFacts, SCHEMA_VERSION } from "@finisher/core-types";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { Engine, exportPreflight, type FinNodeError, templateFind, templateList } from "../index.js";
+import { Engine, exportPreflight, type FinNodeError } from "../index.js";
+import { packTemplate } from "./pack-templates.ts";
 
 let tmp: string;
 let engine: Engine | undefined;
@@ -36,11 +37,10 @@ function thrown(f: () => unknown): FinNodeError {
   throw new Error("expected a throw");
 }
 
-test("first-party templates: listed, found by bare name, never a pack reference", () => {
-  expect(templateList().map((t) => t.name)).toEqual(["social-9x16-1080p", "master-16x9-1080p", "master-16x9-2160p", "av1-web"]);
-  expect(templateFind("av1-web")).toMatchObject({ name: "av1-web", video: { codec: "av1" }, audio: { codec: "opus" } });
-  expect(templateFind("nope")).toBeNull();
-  expect(templateFind("@acme/pack:av1-web")).toBeNull();
+test("the binding serves no template: the kernel compiles in none, a template is a pack's", async () => {
+  const finNode = (await import("../index.js")) as Record<string, unknown>;
+  expect(finNode.templateList).toBeUndefined();
+  expect(finNode.templateFind).toBeUndefined();
 });
 
 test("renderFacts into exportPreflight: every missing original listed, a proxy never stands in", async () => {
@@ -61,8 +61,8 @@ test("renderFacts into exportPreflight: every missing original listed, a proxy n
   const { $a1: a1, $a2: a2 } = JSON.parse(committed).bindings as Record<string, string>;
   const render = JSON.parse(await e.renderFacts(roots, "main", "tl1")) as RenderFacts;
   expect(render.resolution).toEqual({ width: expect.any(Number), height: expect.any(Number) });
-  const template = templateFind("av1-web");
-  if (template === null) throw new Error("av1-web is first-party");
+  const template = packTemplate("av1-web");
+  if (template === null) throw new Error("av1-web is in the formats pack");
   const facts: PreflightFacts = {
     template,
     purpose: "export",
