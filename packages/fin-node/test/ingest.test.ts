@@ -2,12 +2,21 @@
 // pieces, the refusals that cut it back, one call at a time, a resume and a discard, through the
 // wrapper `finisherd` calls. The semantics are tested natively (crates/fin-node/tests/ingest_staging.rs).
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, onTestFinished, test } from "vitest";
 
-import { blake3Hex, ingestDiscard, ingestOpen, ingestResume, ingestWrite } from "../index.js";
+import {
+  blake3Hex,
+  ingestDiscard,
+  ingestFinish,
+  ingestOpen,
+  ingestPlacedName,
+  ingestResume,
+  ingestSweepTemps,
+  ingestWrite,
+} from "../index.js";
 import { ingestPushGateForTest } from "./ingest-hooks.js";
 
 let dir: string;
@@ -100,4 +109,42 @@ test("a push is reserved before its copy and a piece is at most 1 MiB", async ()
   expect(statSync(data()).size).toBe(2 << 20);
   await expect(ingestWrite(id, 0, 1, hashOf(bytes.subarray(0, 1)))).rejects.toMatchObject({ code: "INGEST_OFFSET" });
   await ingestDiscard(dir, id);
+});
+
+test("a finished upload is placed content-named beneath sources/", async () => {
+  const bytes = media(100_000);
+  const stage = dir;
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "fin-ingest-project-")));
+  onTestFinished(() => rmSync(project, { recursive: true, force: true }));
+  const { dev, ino } = statSync(project, { bigint: true });
+  await ingestOpen(stage, id, bytes.length);
+  const w = await ingestWrite(id, 0, bytes.length, hashOf(bytes));
+  await w.push(bytes);
+  await w.end();
+  const request = {
+    dir: stage,
+    sessionId: id,
+    expected: hashOf(bytes),
+    projectRoot: project,
+    rootIdentity: { dev, ino },
+    name: "clip.mp4",
+    tempName: ".~fin-01JDZ8X9Q00000000000000000.tmp",
+  };
+  await expect(ingestFinish({ ...request, expected: hashOf(Buffer.from("x")) })).rejects.toMatchObject({
+    code: "INGEST_HASH_MISMATCH",
+  });
+  const name = ingestPlacedName("clip.mp4", hashOf(bytes));
+  expect(name).toBe(`clip-${blake3Hex(bytes).slice(0, 16)}.mp4`);
+  expect(() => ingestPlacedName("", hashOf(bytes))).toThrow(expect.objectContaining({ code: "INGEST_PLACE_REFUSED" }));
+  const placed = await ingestFinish(request);
+  expect(placed).toMatchObject({ name, created: true, moved: true, bytes: bytes.length, contentHash: hashOf(bytes) });
+  expect(placed.fingerprint).toMatch(/^fp2:[0-9a-f]{64}$/);
+  expect(readFileSync(join(project, "sources", name)).equals(bytes)).toBe(true);
+  expect(existsSync(join(stage, id))).toBe(false);
+  expect(await ingestSweepTemps(project, { dev, ino }, [])).toEqual([]);
+  expect(readdirSync(join(project, "sources"))).toEqual([name]);
+  await expect(ingestSweepTemps(project, { dev, ino: ino + 1n }, [])).rejects.toMatchObject({
+    code: "INGEST_PLACE_REFUSED",
+    details: { reason: "rootMoved" },
+  });
 });

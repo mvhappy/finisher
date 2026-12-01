@@ -25,11 +25,12 @@
 // `<dir>` is trusted: it is the developer's own build folder, named on the command line. Node has
 // no `openat` or `RESOLVE_BENEATH`, so the checks above narrow, but cannot close, the window in
 // which someone who can write inside `<dir>` swaps a path component for a link out of it.
-import { constants, realpathSync, statSync } from "node:fs";
+import { constants, statSync } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join, sep } from "node:path";
 import { hostAllowed, type ListenerPolicy, originAllowed } from "./policy.ts";
+import { realPathNative } from "../real-path.ts";
 
 export const HARNESS_PREFIX = "/harness/";
 
@@ -58,7 +59,7 @@ export function isHarnessRequest(url: string | undefined): boolean {
 export function harnessDirOf(dir: string): string {
   let real: string;
   try {
-    real = realpathSync(dir);
+    real = realPathNative(dir);
   } catch {
     throw new Error(`--preview-harness: ${dir} does not exist`);
   }
