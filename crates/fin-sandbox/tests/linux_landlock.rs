@@ -53,6 +53,7 @@ fn policy(t: &Path) -> SandboxPolicy {
         write: vec![t.join("w"), t.join("w2")],
         read: ReadPolicy::Only(vec![t.join("r")]),
         files: vec![],
+        one_link: vec![],
         protect: vec![t.join("w/prot")],
         deny_read: vec![t.join("r/deny"), t.join("w/denied")],
         unix_sockets: vec![],
@@ -290,6 +291,35 @@ fn a_root_reached_through_a_linked_parent_is_refused() {
     let flags = ["--policy".to_string(), json_file(&t, "p.json", &p)];
     match probe(&flags, &["read".into(), s(&t.join("out/secret"))]) {
         Outcome::Apply(e) => assert!(e.contains("is a symbolic link"), "{e}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A file root may be hard-linked (a package store's binary, a media job's input, #874); a
+/// `oneLink` root (the one file granted inside a denied path) may not.
+#[test]
+fn a_hard_linked_file_root_is_granted_unless_it_must_have_one_link() {
+    let Some(_) =
+        landlock_or_skip("a_hard_linked_file_root_is_granted_unless_it_must_have_one_link")
+    else {
+        return;
+    };
+    let (_d, t) = tempdir();
+    fixture(&t);
+    write(&t.join("store/f"), "s");
+    std::fs::hard_link(t.join("store/f"), t.join("job")).unwrap();
+    let mut p = policy(&t);
+    p.read = ReadPolicy::Only(vec![t.join("r"), t.join("job")]);
+    p.files = vec![t.join("job")];
+    let flags = ["--policy".to_string(), json_file(&t, "p.json", &p)];
+    assert_eq!(
+        probe(&flags, &["read".into(), s(&t.join("job"))]),
+        Outcome::Ran(None)
+    );
+    p.one_link = p.files.clone();
+    let flags = ["--policy".to_string(), json_file(&t, "p1.json", &p)];
+    match probe(&flags, &["read".into(), s(&t.join("job"))]) {
+        Outcome::Apply(e) => assert!(e.contains("has 2 hard links"), "{e}"),
         other => panic!("{other:?}"),
     }
 }

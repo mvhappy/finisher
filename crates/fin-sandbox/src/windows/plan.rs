@@ -202,6 +202,7 @@ mod tests {
             write: vec![],
             read: crate::policy::ReadPolicy::Only(vec![]),
             files: vec![],
+            one_link: vec![],
             protect: vec![],
             deny_read: vec![],
             unix_sockets: vec![],

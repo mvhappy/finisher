@@ -77,10 +77,11 @@ pub fn check_read_links(policy: &SandboxPolicy) -> Result<(), ApplyError> {
 }
 
 /// A file root (`files`) is granted as that one path (`literal`), so it must be what Landlock's
-/// file rule holds it to: an existing regular file with one link. A missing path or a directory
-/// is refused (a directory would be granted nothing, or its entries listed), and so is a hard
-/// link, another name of a file that may be denied (`~/.codex/auth.json` linked as the granted
-/// binary, #874). Seatbelt matches paths, not the inode: a file replaced after this check and
+/// file rule holds it to: an existing regular file. A missing path or a directory is refused (a
+/// directory would be granted nothing, or its entries listed). A `one_link` root (the one file
+/// granted inside a denied path) must also have one link: another name of it may be a denied
+/// file (`~/.codex/auth.json` linked as the granted binary, #874); any other file root may be
+/// hard-linked (package stores, job inputs). Seatbelt matches paths, not the inode: a file replaced after this check and
 /// before the program runs is granted by name (the spec's accepted residual).
 pub fn check_files(policy: &SandboxPolicy) -> Result<(), ApplyError> {
     use std::os::unix::fs::MetadataExt;
@@ -97,7 +98,7 @@ pub fn check_files(policy: &SandboxPolicy) -> Result<(), ApplyError> {
         if !m.file_type().is_file() {
             return Err(refuse("is not a regular file".into()));
         }
-        if m.nlink() != 1 {
+        if policy.one_link.contains(f) && m.nlink() != 1 {
             return Err(refuse(format!(
                 "has {} hard links (a file the process is granted has one)",
                 m.nlink()
@@ -179,12 +180,13 @@ mod tests {
     use super::*;
     use crate::policy::{Limits, Net, Os, Profile, ReadPolicy};
 
-    fn with_file(f: PathBuf) -> SandboxPolicy {
+    fn with_file(f: PathBuf, one_link: bool) -> SandboxPolicy {
         SandboxPolicy {
             profile: Profile::Agent,
             write: vec![],
             read: ReadPolicy::Only(vec![f.clone()]),
-            files: vec![f],
+            files: vec![f.clone()],
+            one_link: if one_link { vec![f] } else { vec![] },
             protect: vec![],
             deny_read: vec![],
             unix_sockets: vec![],
@@ -196,23 +198,27 @@ mod tests {
     }
 
     #[test]
-    fn a_file_root_is_one_existing_regular_file_with_one_link() {
+    fn a_file_root_is_an_existing_regular_file_and_a_one_link_root_has_one_link() {
         let t = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(t.path()).unwrap();
         let bin = root.join("codex");
         std::fs::write(&bin, "").unwrap();
-        assert!(check_files(&with_file(bin.clone())).is_ok());
         let secret = root.join("auth.json");
         std::fs::write(&secret, "").unwrap();
         let linked = root.join("linked");
         std::fs::hard_link(&secret, &linked).unwrap();
         std::fs::create_dir(root.join("dir")).unwrap();
-        for (bad, why) in [
-            (root.join("missing"), "cannot be read"),
-            (root.join("dir"), "is not a regular file"),
-            (linked, "hard links"),
+        // An ordinary file root may be hard-linked (a package store's binary, a job's input).
+        for one_link in [false, true] {
+            assert!(check_files(&with_file(bin.clone(), one_link)).is_ok());
+        }
+        assert!(check_files(&with_file(linked.clone(), false)).is_ok());
+        for (bad, one_link, why) in [
+            (root.join("missing"), false, "cannot be read"),
+            (root.join("dir"), false, "is not a regular file"),
+            (linked, true, "hard links"),
         ] {
-            let e = check_files(&with_file(bad.clone()))
+            let e = check_files(&with_file(bad.clone(), one_link))
                 .unwrap_err()
                 .to_string();
             assert!(e.contains(why), "{bad:?}: {e}");

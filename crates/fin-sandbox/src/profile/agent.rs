@@ -219,6 +219,7 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         profile: Profile::Agent,
         write,
         read: ReadPolicy::Only(read),
+        one_link: files.clone(),
         files,
         protect,
         deny_read: deny,

@@ -134,6 +134,7 @@ pub fn plugin_on(os: Os, i: &PluginInput) -> Result<SandboxPolicy, PolicyError> 
         write,
         read: ReadPolicy::Only(read),
         files: vec![],
+        one_link: vec![],
         protect: vec![store],
         deny_read: deny,
         unix_sockets: vec![],

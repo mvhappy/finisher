@@ -68,6 +68,8 @@ fn a_standalone_codex_in_the_denied_codex_home_is_granted_as_one_file() {
         i.cli_home = vec![root.join("codex-home")];
         let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?} on CODEX_HOME: {e}"));
         assert_eq!(p.files, std::slice::from_ref(&bin), "{os:?}");
+        // Only the denied-home program must have one link (#874); other file roots need not.
+        assert_eq!(p.one_link, p.files, "{os:?}");
         // A session on `~/.codex` itself reads its home anyway: no file hole is needed.
         i.cli_home = vec![home.join(".codex")];
         let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?} on ~/.codex: {e}"));
