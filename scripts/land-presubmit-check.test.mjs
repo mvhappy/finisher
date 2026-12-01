@@ -270,6 +270,32 @@ test("every warm dir in use: the check waits for the first", { skip: SKIP }, () 
   assert.equal(existsSync(join(root, "presubmit-warm-v2-2")), false, "an extra dir is made only when used");
 });
 
+test("land runs both phases without its heavy wrapper: their land-presubmit-wrap lines", () => {
+  assert.match(here("land-presubmit.sh"), /^# land-presubmit-wrap: none$/m, "the fast gates build nothing");
+  assert.match(here("land-presubmit-check.sh"), /^# land-presubmit-wrap: self$/m, "the check takes heavy itself");
+});
+
+test("a range that builds nothing writes heavy's grant line itself; a code range's is heavy's", { skip: SKIP }, () => {
+  const grantLine = /^granted \d+ waited 0\n$/;
+  for (const [what, env, os] of [["docs only", { FAKE_CLASS: "docs" }, LINUX], ["--skip-check", { LAND_PRESUBMIT_SKIP_CHECK: "1" }, LINUX], ["not Linux", {}, unameDir("Darwin")]]) {
+    const s = setup();
+    const grant = join(s.home, "grant");
+    mkdirSync(s.home, { recursive: true });
+    const r = run(s, { ...env, HEAVY_GRANT_FILE: grant }, { os });
+    assert.equal(r.status, 0, `${what}: ${r.stderr}`);
+    assert.match(readFileSync(grant, "utf8"), grantLine, what);
+    assert.equal(heavyCalls(s), "", `${what}: no heavy`);
+  }
+  const s = setup();
+  const grant = join(s.home, "grant");
+  mkdirSync(s.home, { recursive: true });
+  assert.equal(run(s, { HEAVY_GRANT_FILE: grant }).status, 0);
+  assert.equal(existsSync(grant), false, "a code range: the fake heavy writes none, the script none either");
+  assert.match(heavyCalls(s), /^heavy bash scripts\/land-presubmit-check\.sh/);
+  // Unset: nothing written anywhere.
+  assert.equal(run(setup(), { FAKE_CLASS: "docs" }).status, 0);
+});
+
 test("a plan that fails counts as code, as in land-runner", { skip: SKIP }, () => {
   const s = setup();
   assert.equal(run(s, { FAKE_PLAN_FAIL: "1", FAKE_CLASS: "docs" }).status, 0);

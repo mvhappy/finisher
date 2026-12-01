@@ -49,14 +49,22 @@
 # workspace packages to that checkout's copies: they are replaced by a real install (land-check's
 # own pnpm install, hard links from the store). The submodules come from the submitting checkout's
 # clones when it has them in full (--reference). Linux only, as CI's Linux job whose GPU settings it uses.
+# The line below tells land (dotfiles, read and never run) not to wrap this script in heavy: it takes the
+# host's heavy lock itself, only for a code range's land-check, and a range that builds nothing (docs only,
+# --skip-check, not Linux) writes heavy's grant line to HEAVY_GRANT_FILE itself, so land's limit starts
+# then and the check never waits for a slot it does not use. An older land wraps it whole, as before.
+# land-presubmit-wrap: self
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# No slot needed: the grant line heavy would write, so land's limit (counted from a grant) starts now.
+no_slot() { if [ -n "${HEAVY_GRANT_FILE:-}" ]; then printf 'granted %s waited 0\n' "$(date +%s)" >> "$HEAVY_GRANT_FILE"; fi; }
 : "${LAND_BASE:?set LAND_BASE to the target commit (land submit sets it)}"
 head=${LAND_HEAD:-$(git rev-parse HEAD)}
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 record() { if [ -n "${LAND_PRESUBMIT_RESULT:-}" ]; then printf 'Check: %s\n' "$1" >> "$LAND_PRESUBMIT_RESULT"; fi; }
 # An older land runs this script for --skip-check too (a current one records the skip itself).
 if [ "${LAND_PRESUBMIT_SKIP_CHECK:-0}" = 1 ]; then
+  no_slot
   record "skipped by ${LAND_SUBMITTER:-$(id -un)} at $(now)"
   echo "land-presubmit-check: --skip-check: land-check not run"
   exit 0
@@ -65,10 +73,12 @@ fi
 # classifies the branch's own range, does not take it for an unchecked code entry.
 class=$(node scripts/land-plan.mjs --class --base "$LAND_BASE" --head "$head") || class=code
 if [ "$class" = docs ]; then
+  no_slot
   record "not needed: a docs-only range"
   echo "land-presubmit-check: a docs-only range: no land-check"; exit 0
 fi
 if [ "$(uname -s)" != Linux ]; then
+  no_slot
   echo "land-presubmit-check: land-check runs on Linux only (lavapipe, as CI's Linux job): not run here"; exit 0
 fi
 max_gb=${LAND_PRESUBMIT_TARGET_MAX_GB:-40}
