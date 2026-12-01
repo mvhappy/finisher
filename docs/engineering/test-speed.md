@@ -39,9 +39,10 @@ skipping, weakening or making flaky a single test.
 | 11-28 | option A: incremental dev builds, sccache for C only | fin-core edit 62-81 s | 37-45 s | the edit-test loop |
 | 11-28 | typecheck single-threaded under memory pressure | stalls of 10-64 min | not seen again yet | low-memory machines |
 | 11-28 | target-dir hand-off touch | wrong results, silently | correct, 16 s rebuild | every worktree switch |
+| 11-28 | land check's Rust tests on nextest | step p50 11.2 min | 5.7 min | every code entry in the queue |
 
-Not yet measured end to end: the land check's per-step times with these changes. That
-comparison is pending; see Open.
+The land check's own times are in the entries below: its Rust tests halved on nextest, and a
+code check now spends most of its wall time waiting for a build slot (2026-12-01).
 
 ## Baseline (2026-11-27)
 
@@ -96,6 +97,11 @@ M4 laptop, `cargo nextest run -p fin-store` (1566 passed, 4 skipped, every run):
 **Trade-off.** Each test runs in its own process. That is slower for crates with thousands of
 tiny tests, but none of ours lost.
 
+**In the land check** (L4's scripts, merged d66d5343f on 2026-11-28 21:37 CET): the queue
+runner's code checks with a real Rust build, from its step logs. `rust tests` p50 11.2 min (n=5,
+cargo test, that afternoon) -> 5.7 min (n=34, nextest, the next three days). Only indicative: the
+before side is one afternoon, and each check tests the crates its change reaches.
+
 ### 2026-11-28: gates in parallel (#853, 267e6812d, ae0cb3488)
 
 **Problem.** `pnpm gates` ran 59 steps one after another. **Change.** `scripts/gate-runner.mjs`
@@ -143,7 +149,14 @@ VM, `cargo test -p fin --no-run`, alternating, load 7-17): fin-core edit 62-81 s
 doubles (4.9 -> 9.4 GB). The disk reaper drops incremental caches idle for 24 h. Never set
 `CARGO_INCREMENTAL`: sccache then refuses every compile, C included.
 
-### 2026-11-28: typecheck under memory pressure (#854, a705841a5, in the queue)
+**On real lane work** the change does not show. Seven days of transcripts on three machines,
+split at the rollout (p50 min before -> after): `cargo test -p fin` 0.8 -> 1.6 (48 -> 22 runs),
+1.2 -> 0.0 (19 -> 1), 0.5 -> 1.1 (86 -> 8). After the rollout most runs waited behind the
+one-heavy-build-at-a-time wrapper, whose queue wait is inside the wall time, and the work moved
+to loaded flake loops, so the runs are fewer and not comparable. The paired benchmark stands as
+the evidence (`measure-agent-test-time.mjs --split <time>` gives such a split).
+
+### 2026-11-28: typecheck under memory pressure (#854, a705841a5)
 
 **Problem.** `tsc --noEmit -p apps/finisherd` (TypeScript 7.0.2, 2194 files) normally takes 8 s
 wall, 30 s CPU and a 4.2 GB peak. Some runs stalled for 10, 25-37 and once 64 min on about a minute
@@ -154,7 +167,7 @@ of CPU, the worst on the lowest-memory machine. **Change.** When less than
 gate, idle 12-vCPU VM): 17 s default, 23 s single-threaded. **Trade-off.** 6 s more when memory
 is short, against stalls of 10 min or more.
 
-### 2026-11-28: target-dir hand-off touch (446c7a6e7, in the queue)
+### 2026-11-28: target-dir hand-off touch (446c7a6e7)
 
 **Problem.** Another lane found generated types from a different branch in its worktree: a shared
 target dir had served stale crates. Cargo names a path crate's build without the worktree's path
@@ -164,6 +177,49 @@ workspace: the second worktree printed the first one's value. **Change.**
 `scripts/dev/target-handoff.mjs` touches every tracked and untracked (not ignored) file. AGENTS.md
 runs it at each hand-off. **Numbers** (idle 12-vCPU VM, `cargo test -p fin --no-run`): after the
 touch 16 s (no-op 1 s, cold 58 s). Dependencies stay built.
+
+### 2026-11-30: a ratchet on wall-clock waits in tests (f-harness-waits, in the queue)
+
+**Problem.** Most flaky tests of the week failed only beside other tests under load: fixed
+sleeps, real-time deadlines and timing asserts that a loaded machine overruns. **Change.**
+`scripts/check-test-waits.mjs`, in the gates, counts such waits per test file against
+`scripts/test-waits-baseline.json` (435 files, 1599 waits) and fails a file whose count rises.
+A wait that is the test's point is marked `// wall-clock: <why>`. Shared harness waits take the
+test's own timeout as their floor under load. **Numbers.** Not a speed change; it stops new
+flakes, whose reruns and hunts cost lanes hours. **Trade-off.** A file that gains a wait needs a
+condition or event to wait on instead. The baseline moves down with `--update`, and once had to
+move up when two files gained waits in the target branch while this one was in review.
+
+### 2026-12-01: where a 138-minute land check went
+
+**Problem.** A test-and-harness branch's check before queueing (`land submit` runs the full land
+check, so a red branch never reaches the queue) took 137m50s against its 150 min limit.
+**Anatomy** (14-vCPU VM, two heavy-build slots, about a dozen jobs waiting):
+
+| Part | Minutes |
+|---|---|
+| Waiting for a build slot, fast stage | 25.7 |
+| Fast stage (read-only gates) | 0.5 |
+| Waiting for a build slot, full check | 80.5 |
+| Full check: `rust build` | 19.1 |
+| `vitest` (one flaky test, passed on its rerun in 23 s) | 12.2 |
+| `gates` | 8.0 |
+| `fin-node build` + `build:test` | 5.6 + 2.4 |
+| `rust tests` (nextest) | 5.8 |
+| wasm build + checks | 3.5 + 2.0 |
+| plugin conformance, gate tests, rest | 3.1 |
+
+About 163 min from submit to queued, 106 of them (65 %) waiting for a slot. The 19-minute build
+was for a TypeScript-only change: the check builds in a fresh temporary tree, so every file is
+new to cargo and all 40 workspace crates rebuilt, including 7 C codec crates. The queue runner
+keeps one tree and, for small changes, rebuilds 1-3 crates in about 2 min (30 crates, 13-18 min,
+after a fin-core change). **Next cut** (proposed to the land scripts' owner): one persistent tree
+per machine for these checks, moved with `git checkout` so only changed files get new times,
+used one check at a time beside the warm target dir. Expected about 17 min less build per
+non-Rust check, and shorter slot holds, so less waiting for everyone. The wait itself (the full
+check runs once before queueing and again in the queue) is a policy question.
+**Limit.** Since 2026-12-01 the limit starts when the slot is granted, and the wait has its own
+4 h cap, so a busy machine no longer fails a check that never ran.
 
 ## Dead ends
 
@@ -179,8 +235,8 @@ touch 16 s (no-op 1 s, cold 58 s). Dependencies stay built.
   it needs a RAM disk kept mounted by hand, and nextest on disk already beats cargo test on the RAM
   disk.
 - **Release incremental in the land check.** 26m06s on vs 26m09s off for a fin-core range. That
-  run still had sccache as `RUSTC_WRAPPER`, which disables incremental, so it is being re-measured
-  without the wrapper.
+  run still had sccache as `RUSTC_WRAPPER`, which disables incremental; it was not re-measured
+  without it, and stays off.
 - **Parallel typecheck configs.** Each tsc peaks at 4.2 GB, so running them side by side multiplies
   the peak and makes stalls likelier. `GOMEMLIMIT=2GiB` thrashed the collector (692 s). A pitfall:
   `--checkers 2` placed after `-p <config>` makes tsc check nothing and exit 0 in 0.03 s.
@@ -189,10 +245,8 @@ touch 16 s (no-op 1 s, cold 58 s). Dependencies stay built.
 
 ## Open
 
-- The land check: nextest for its Rust tests, per-step times on the new 14-vCPU runner, release
-  incremental without the wrapper.
-- Option A on real lane work: a before/after from transcripts once the fleet has built under it
-  for a while.
+- The land check: a persistent tree for the check before queueing (2026-12-01 entry); the
+  build-slot wait.
 - Rust: mold against rust-lld; splitting the slowest integration-test binaries; feature
   unification (cargo-hakari) between `cargo test -p` and workspace builds.
 - TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
