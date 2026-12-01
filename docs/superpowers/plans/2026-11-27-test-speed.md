@@ -74,6 +74,9 @@ on disk 517-570 s (cargo test) -> 307-318 s; on a 4 GiB RAM disk 350-352 s -> 13
 
 Installed fleet-wide through the dotfiles mise config (owner yes, 2026-11-28; pinned 0.9.152).
 land-check runs Rust tests through nextest when it is installed (L4, merged d66d5343f).
+pc-worker-ubuntu's queue runner, code checks with a real rust build: rust tests p50 11.2 min
+(n=5, 28 Nov, cargo test) -> 5.7 min (n=34, after 28 Nov 21:37 CET, nextest); only indicative,
+since the before side is one afternoon and each check tests the crates its change reaches.
 
 ### Task 2: the fin-node addon after a Rust change
 
