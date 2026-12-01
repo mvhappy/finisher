@@ -46,8 +46,8 @@
 //!   provisional. A definite failure is final: no retry, rows `none`.
 //! - **Provisional reports** ([`Report::provisional`]): a timeout (an encoder's clip or
 //!   intra-only clip hung, a decoder's fixture timed out) or a transient open failure may be
-//!   the machine's load rather than the backend, and so may a session count that opened nothing (the limit then says 1, the
-//!   clip's own session), so such a report is not kept: the worker probes again at the next
+//!   the machine's load rather than the backend, and so may a session count that opened
+//!   nothing (the limit then says 1, the clip's own session), so such a report is not kept: the worker probes again at the next
 //!   `media.capabilities`, whose answer says `provisional`, and `finisherd` asks again a bounded
 //!   number of times (`apps/finisherd/src/media/caps.ts`). [`probe_with`] reports each backend
 //!   tested, so the job's stall timer sees a probe that is still moving.
@@ -441,7 +441,8 @@ fn row(
     gaps.sort_by_key(|g| match g {
         Gap::EncoderFailedClip => 0,
         Gap::EncoderHungClip => 1,
-        _ => 2,
+        Gap::EncoderBusyOpen => 2,
+        _ => 3,
     });
     if codec == VideoCodec::ProRes && decode == CapLevel::None {
         gaps.push(Gap::ProResPlugin);

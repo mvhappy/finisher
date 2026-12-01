@@ -380,13 +380,13 @@ fn the_check_probes_on_the_capability_probes_gpu() {
         );
         got = check(warm);
     }
-    // #1018 (c16833): a kept (final) report never left VideoToolbox out for an open failure
-    // that may be the load (any but `CODEC_UNAVAILABLE`): that one is provisional, not kept.
+    // #1018 (c16833): a kept (final) report never left VideoToolbox out for an open failure,
+    // whatever its code (-12915 reads `CODEC_UNAVAILABLE` and is transient; a Mac has the
+    // encoder): that one is provisional, not kept.
     for x in warm.report.iter().flat_map(|r| &r.excluded) {
-        let transient = x.reason == fin_media::jobs::ExclusionReason::OpenFailed
-            && x.code != "CODEC_UNAVAILABLE";
+        let open_failed = x.reason == fin_media::jobs::ExclusionReason::OpenFailed;
         assert!(
-            !(cfg!(target_os = "macos") && x.backend == "videotoolbox" && transient),
+            !(cfg!(target_os = "macos") && x.backend == "videotoolbox" && open_failed),
             "an open failure under load gave a final report: {x:?}"
         );
     }

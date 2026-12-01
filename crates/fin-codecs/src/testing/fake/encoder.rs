@@ -384,7 +384,9 @@ impl EncoderBackend for FakeEncoderBackend {
                 })),
             );
         }
-        if self.behaviour == EncodeBehaviour::FailOpen || taken {
+        let intra_open_fails =
+            cfg.gop.intra_only && self.intra_behaviour == Some(EncodeBehaviour::FailOpen);
+        if self.behaviour == EncodeBehaviour::FailOpen || intra_open_fails || taken {
             return Err(
                 CoreError::new("ENCODE_FAILED", "the fake encoder did not open")
                     .with_details(json!({ "backend": self.name })),

@@ -88,13 +88,14 @@ const KNOWN_HW_ENCODERS: &[&str] = if cfg!(target_os = "macos") {
 };
 
 /// A known hardware encoder ([`KNOWN_HW_ENCODERS`]) left out because its test clip's session
-/// did not open, for any reason but `CODEC_UNAVAILABLE` (a definite one), may be the machine's
-/// load (#1018, orch decision 2026-12-01, c16833): the answer is provisional and the codec's
-/// rows say `unknown`, never a final `none`.
+/// did not open may be the machine's load, whatever its code (#1018, orch decision 2026-12-01,
+/// c16833): the exclusion only lists the code, not the status, and VideoToolbox's -12915 ("not
+/// available now") reads `CODEC_UNAVAILABLE` too, while a machine that has the encoder never
+/// has a definite open failure. The answer is provisional and the codec's rows say `unknown`,
+/// never a final `none`.
 pub fn known_encoders_opened(a: &serde_json::Value) {
     let opened = (a["excluded"].as_array().into_iter().flatten()).filter(|x| {
         x["reason"] == "openFailed"
-            && x["code"] != "CODEC_UNAVAILABLE"
             && KNOWN_HW_ENCODERS.contains(&x["backend"].as_str().unwrap_or_default())
     });
     for x in opened {

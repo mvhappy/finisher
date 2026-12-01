@@ -672,6 +672,22 @@ fn failed_intra_clip_keeps_the_session_limit() {
     }
 }
 
+#[test]
+fn refused_intra_clip_leaves_the_report_final() {
+    // An intra-only clip whose session does not open (a refused property, a transient status
+    // to the open-failure rule) is the encoder's answer: listed without all-intra, and the
+    // report stays final (#1018 final review O1). Only a deadline miss makes it provisional.
+    let fake = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
+        .honouring_intra()
+        .intra_behaving(EncodeBehaviour::FailOpen)
+        .session_limit(2);
+    let r = probe_of(vec![fake.arc()]);
+    assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    let e = &r.encoders[0];
+    assert_eq!((e.intra_only, e.intra_fps), (false, None), "{e:?}");
+    assert!(!r.provisional);
+}
+
 /// A fake AV1 platform decoder (VideoToolbox's name and class) beside dav1d, and SVT-AV1 to
 /// make the AV1 fixture.
 fn av1_platform(behaviour: DecodeBehaviour) -> ProbeResult {

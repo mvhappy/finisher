@@ -8,9 +8,9 @@
 //! session that could not be created, a property the session refused, a generic or
 //! out-of-resources error) is transient. Under contention VideoToolbox hands out a session that
 //! refuses a property (`kVTPropertyNotSupportedErr` -12900 on `quality`, #1018 c16810), so an
-//! open failure alone is no evidence. A misread definite failure costs little: its rows say
-//! `unknown` (not confirmed, so no job counts on them) and the server probes again a bounded
-//! number of times.
+//! open failure alone is no evidence. A definite failure misread as transient costs little:
+//! its rows say `unknown` (not confirmed, so no job counts on them) and the server probes
+//! again a bounded number of times.
 //!
 //! | Backend | Definite (final `none`) |
 //! |---|---|
