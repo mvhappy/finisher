@@ -73,6 +73,11 @@ pub const SETUP_COMMAND: &str = "pnpm install && pnpm --filter @finisher/fin-nod
 /// How long a start takes before its log is printed (a notice: the wait goes on).
 const SLOW_START: Duration = Duration::from_secs(30);
 
+/// How long a start may take before the test fails: far past any start a loaded host slows
+/// down, so it only catches a server that is stuck (as `fin_codecs::FIXTURE_HANG_DEADLINE`
+/// does for a fixture's encoder, #982), and a land run fails instead of hanging.
+const STUCK_START: Duration = Duration::from_secs(600);
+
 /// Why this machine's Node cannot run finisherd, if it cannot.
 fn node_problem() -> Option<String> {
     let version = match Command::new("node").arg("--version").output() {
@@ -303,10 +308,9 @@ impl Server {
             .expect("spawn finisherd");
         self.child = Some(child);
         // Ready is `finisherd.json` written (both transports listen); the other end is the
-        // server's exit. No clock decides between them (#1016): a start the host slows down
-        // (a cold target, a loaded run) is waited on. The cost: a start that never ends blocks
-        // its test until the runner or the job is stopped; the notice below shows its log then
-        // (written to the process's stderr itself: libtest captures only `eprintln!`).
+        // server's exit (#1016): a start the host slows down (a cold target, a loaded run) is
+        // waited on, with a notice of its log after `SLOW_START` (written to the process's
+        // stderr itself: libtest captures only `eprintln!`), and fails only at `STUCK_START`.
         use std::io::Write as _;
         let started = Instant::now();
         let mut noted = false;
@@ -320,6 +324,11 @@ impl Server {
             if let Some(status) = self.child.as_mut().unwrap().try_wait().unwrap() {
                 panic!("finisherd exited with {status}: {}", self.log());
             }
+            assert!(
+                started.elapsed() < STUCK_START,
+                "finisherd did not start in {STUCK_START:?}: {}",
+                self.log()
+            );
             if !noted && started.elapsed() > SLOW_START {
                 noted = true;
                 let _ = writeln!(
