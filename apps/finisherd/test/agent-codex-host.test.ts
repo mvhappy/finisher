@@ -17,7 +17,7 @@ import { fullyQualified } from "../src/agent/platform-path.ts";
 import { probeCodex } from "../src/agent/codex/probe.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { providerLine } from "../src/agent/console.ts";
-import { openSessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { openHostSandbox, openSessionSandbox, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
 import { resolveFinPath } from "../src/agent/settings.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
@@ -665,5 +665,57 @@ describe("detection's processes: Codex's own home, Remote Control off on the acc
     expect(server?.envNames).toContain("CODEX_HOME");
     // `--version` and the schema run in the host sandbox with none (Codex resolves its default there).
     for (const r of runs.filter((x) => x !== server)) expect(r.envNames ?? [], r.argv.join(" ")).not.toContain("CODEX_HOME");
+  });
+});
+
+describe("an explicit CODEX_HOME through a link is passed canonical too (#831, sixth review)", () => {
+  /** What `$CODEX_HOME` the spawn's child sees, or the spawn's failure. */
+  async function seen(box: SessionSandbox, o: { cliHome: true; codexHome?: "chosen" }): Promise<string> {
+    const exit = await Effect.runPromiseExit(box.spawn(["/bin/sh", "-c", 'printf %s "${CODEX_HOME-unset}"'], { cwd: box.workspace, stdio: "pipe", ...o }));
+    if (Exit.isFailure(exit)) return JSON.stringify(exit.cause);
+    const c = exit.value;
+    c.stdin.end();
+    let text = "";
+    c.stdout.on("data", (b: Buffer) => (text += b.toString()));
+    await c.exited;
+    return text;
+  }
+
+  test.skipIf(WIN)("the session's app server and detection's account read get the link's target; one that does not resolve is refused, named", async () => {
+    const real = join(tmp, "Library", "Application Support", "Codex");
+    mkdirSync(real, { recursive: true, mode: 0o700 });
+    symlinkSync(real, join(tmp, "codex-home-link"));
+    const data = join(tmp, "edata");
+    const project = join(tmp, "EP");
+    for (const d of [data, project, join(tmp, "ehome")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    const parent = (codexHome: string) => ({ PATH: "/usr/bin:/bin", HOME: join(tmp, "ehome"), LANG: "C.UTF-8", CODEX_HOME: codexHome });
+    const session = { id: "01S0000000000000000000000E", projectId: "01P0000000000000000000000E", harness: "codex", mode: "draft" } as unknown as Session;
+    for (const [codexHome, want] of [[join(tmp, "codex-home-link"), real], [join(tmp, "nowhere"), undefined]] as const) {
+      const scope = await Effect.runPromise(Scope.make());
+      try {
+        const deps: SessionSandboxDeps = { ...sandboxDeps(), serverData: data, projectDirOf: () => project, parent: parent(codexHome) };
+        const box = await Effect.runPromise(Scope.provide(scope)(openSessionSandbox(session, "codex", deps)));
+        const detect = await Effect.runPromise(Scope.provide(scope)(openHostSandbox("detect", "codex", deps)));
+        for (const [name, got] of [["session", await seen(box, { cliHome: true, codexHome: "chosen" })], ["account read", await seen(detect, { cliHome: true })]] as const) {
+          if (want !== undefined) expect(got, name).toBe(want);
+          else {
+            expect(got, name).toContain("codeModeHostHome");
+            expect(got, name).toContain(codexHome);
+          }
+        }
+      } finally {
+        await Effect.runPromise(Scope.close(scope, Exit.void));
+      }
+    }
+  });
+});
+
+describe("a verbatim volume root is fully qualified (#831, sixth review)", () => {
+  const G = "0f4c9a3e-12ab-4cde-9f01-23456789abcd";
+  test("accepted: \\\\?\\Volume{GUID}\\ and a path under it", () => {
+    for (const p of [`\\\\?\\Volume{${G}}\\`, `\\\\?\\Volume{${G}}\\Users\\u\\.codex`, `\\\\?\\Volume{${G.toUpperCase()}}\\x`]) expect(fullyQualified(p, "win32"), p).toBe(true);
+  });
+  test("refused: no root separator, another GUID shape, a device path", () => {
+    for (const p of [`\\\\?\\Volume{${G}}`, `\\\\?\\Volume{${G.slice(0, -1)}}\\x`, `\\\\?\\Volume{${G.replace("0f4c", "zz4c")}}\\x`, `\\\\?\\Volume{${G.replaceAll("-", "")}}\\x`, `\\\\?\\Volume${G}\\x`, `\\\\.\\Volume{${G}}\\x`, `\\\\?\\Volume{}\\x`]) expect(fullyQualified(p, "win32"), p).toBe(false);
   });
 });

@@ -456,9 +456,22 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               // CLI process the chosen home, the default one included, once it is a fully qualified
               // folder that resolves (Codex refuses a missing one; the guard refuses it unset).
               if (opts.codexHome === "chosen" && (b.harness !== "codex" || cliOwn === undefined)) throw finError("USAGE", "only a Codex CLI process runs on its chosen Codex home", { sessionId: b.id, reason: "codexHome" });
-              const chosen = opts.codexHome === "chosen" && cliOwn !== undefined && cliOwn.CODEX_HOME === undefined && home !== undefined ? home.dir : undefined;
-              // Passed canonical (the OS realpath), the string Codex and the guard both resolve it to.
+              // Any Codex CLI process's home (the session's, detection's account read) is passed
+              // canonical (the OS realpath): the string Codex and the guard resolve it to, and the
+              // folder the grant names, so Codex never walks a link the sandbox did not grant
+              // (macOS Seatbelt checks the link itself). An explicit one that does not resolve is
+              // refused, naming it; the default only when it is a folder.
+              const explicit = cliOwn !== undefined && b.harness === "codex" ? cliOwn.CODEX_HOME : undefined;
+              const chosen = explicit ?? (opts.codexHome === "chosen" && cliOwn !== undefined && home !== undefined ? home.dir : undefined);
               const chosenReal = chosen === undefined || !fullyQualified(chosen, platform) ? undefined : await realpath(chosen).then((r) => stat(r).then((st) => (st.isDirectory() ? r : undefined)), () => undefined);
+              if (explicit !== undefined && chosenReal === undefined) {
+                throw finError(
+                  "PROVIDER_UNAVAILABLE",
+                  `the Codex home ${explicit} (agents.codex.home, or CODEX_HOME) is not a fully qualified path to a folder Finisher can resolve, so Codex cannot be started on it`,
+                  { harness: "codex", reason: "codeModeHostHome" },
+                  "set agents.codex.home (or CODEX_HOME) to the full path of an existing folder, then try again",
+                );
+              }
               const cli = cliOwn === undefined || chosenReal === undefined ? cliOwn : { ...cliOwn, CODEX_HOME: chosenReal };
               // A host sandbox's Codex (the probe): its throwaway home's `.codex`.
               let codexHome: { written: string; canonical: string } | undefined;
