@@ -158,4 +158,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<MenuEntry>();
     g.subschema_for::<Keybinding>();
     g.subschema_for::<Keymap>();
+    // 8K Task 6: editors, cards and panels (panels typed, still unconsumed).
+    g.subschema_for::<crate::manifest::ui::Editor>();
+    g.subschema_for::<crate::manifest::ui::Card>();
+    g.subschema_for::<crate::manifest::ui::Panel>();
 }

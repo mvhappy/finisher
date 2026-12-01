@@ -441,3 +441,87 @@ fn validate_emits_ui_only_sole_warning() {
     assert_eq!(code, 0, "{doc}");
     assert!(doc.get("warnings").is_none(), "{doc}");
 }
+
+/// A code plugin scaffold in `root/name`.
+fn scaffold_code(root: &Path, name: &str) -> std::path::PathBuf {
+    let dir = root.join(name);
+    let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+        .args(["new", "code"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    dir
+}
+
+#[test]
+fn fin_plugin_validate_prints_parity() {
+    // U7 and the accessibility lint (plan 8K Task 6; fc §5.1, §5.16): a pane's button reaching a
+    // writer hidden from agents, and a tool without a label, are printed with their details.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scaffold_code(tmp.path(), "glue");
+    let mut m = manifest(&dir);
+    let args = json!({ "type": "object", "additionalProperties": false, "properties": {
+        "rect": { "type": "object", "additionalProperties": false, "properties": {
+            "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" }
+        } }
+    } });
+    m["contributes"] = json!({
+        "commands": [{ "name": "paint", "title": "cmd.paint", "writes": true, "audience": ["ui"], "args": args }],
+        "ui": { "surfaces": { "panes": [{ "id": "main", "title": "pane.main", "tree": [
+            { "type": "button", "label": "btn.paint", "command": { "name": "paint" } }
+        ] }] } }
+    });
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    write_json(
+        &dir,
+        "i18n/en.json",
+        &json!({ "cmd.paint": "Paint", "pane.main": "Main", "btn.paint": "Paint" }),
+    );
+    write_json(&dir, "finisher-plugin.json", &m);
+    let (code, doc) = validate(&dir);
+    assert_ne!(code, 0, "{doc}");
+    let problems = doc["details"]["problems"].as_array().unwrap();
+    let parity = problems
+        .iter()
+        .find(|p| p["code"] == "UI_AGENT_PARITY")
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert_eq!(parity["details"]["surface"], "main", "{doc}");
+    assert_eq!(parity["details"]["command"], "paint", "{doc}");
+    assert_eq!(
+        parity["details"]["path"],
+        "/contributes/ui/surfaces/panes/0/tree/0/command/name"
+    );
+    assert!(
+        parity["message"].as_str().unwrap().contains("agent"),
+        "{parity}"
+    );
+    // The summary names every code, so a refusal by U7 is not hidden behind the first problem.
+    let summary = doc["message"].as_str().unwrap();
+    assert!(summary.contains("UI_AGENT_PARITY"), "{summary}");
+
+    // A tool without a label: `UI_LABEL_MISSING {surface}`.
+    m["contributes"]["ui"] = json!({ "tools": [{
+        "id": "paint", "title": "cmd.paint", "icon": "crop", "on": "preview", "gesture": "rect",
+        "space": "canvas", "commit": { "command": "paint" }, "cursor": "crosshair"
+    }] });
+    write_json(&dir, "finisher-plugin.json", &m);
+    let (code, doc) = validate(&dir);
+    assert_ne!(code, 0, "{doc}");
+    let p = &doc["details"]["problems"][0];
+    assert_eq!(p["code"], "UI_LABEL_MISSING", "{doc}");
+    assert_eq!(p["details"]["surface"], "paint", "{doc}");
+    assert_eq!(p["details"]["path"], "/contributes/ui/tools/0", "{doc}");
+}
+
+#[test]
+fn fin_plugin_validate_prints_lint_warnings() {
+    // A valid pack carries the install lints' warnings beside `ok`; with none, `warnings` is
+    // left out (as for `uiOnlySole`).
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scaffold(tmp.path(), "pack");
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 0, "{doc}");
+    assert!(doc.get("warnings").is_none(), "{doc}");
+}

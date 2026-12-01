@@ -84,7 +84,7 @@ fn uses_field(m: &Manifest, files: &dyn PackageFiles, f: Feature) -> bool {
                 || ui
                     .panels
                     .as_ref()
-                    .is_some_and(|panels| panels.iter().any(|p| p.get("revealable").is_some()))
+                    .is_some_and(|panels| panels.iter().any(|p| p.revealable.is_some()))
         })
     } else {
         unreachable!("no use test for feature {f:?}")

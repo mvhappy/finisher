@@ -17380,6 +17380,23 @@ export interface TxSetAside {
   setAside: SetAside;
 }
 /**
+ * One conversation card (`ui.surfaces.cards`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiCard".
+ */
+export interface UiCard {
+  /**
+   * The plugin's own command whose result the card renders, by name.
+   */
+  for: string;
+  state: SchemaSubset;
+  /**
+   * The tree, in the closed vocabulary; `{state}` bindings read the command's result.
+   */
+  tree: Element[];
+}
+/**
  * `contributes.ui`: the UI contributions by surface.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -17389,7 +17406,7 @@ export interface UiContributions {
   /**
    * Kind `ui.editors`.
    */
-  editors?: unknown[];
+  editors?: UiEditor[];
   /**
    * Kind `ui.handles`.
    */
@@ -17422,7 +17439,7 @@ export interface UiContributions {
   /**
    * Kind `ui.panels`.
    */
-  panels?: unknown[];
+  panels?: UiPanel[];
   /**
    * Kind `ui.railItems`.
    */
@@ -17440,6 +17457,34 @@ export interface UiContributions {
    * Kind `ui.tools`.
    */
   tools?: Tool[];
+}
+/**
+ * One editor.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiEditor".
+ */
+export interface UiEditor {
+  /**
+   * `slot:<qualified slot>`, `item:<kind>` or `artifact:<kind>`.
+   */
+  for: string;
+  /**
+   * A surface id, unique among the plugin's surfaces.
+   */
+  id: string;
+  /**
+   * The id of one of the plugin's panes or panels.
+   */
+  surface: string;
+  /**
+   * A message key.
+   */
+  title: string;
+  /**
+   * The dock zones it may occupy, at least one.
+   */
+  zones: DockZone[];
 }
 /**
  * A handle on the preview or the timeline.
@@ -17480,6 +17525,50 @@ export interface UiOverlays {
   timeline?: Overlay[];
 }
 /**
+ * One panel.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiPanel".
+ */
+export interface UiPanel {
+  /**
+   * The plugin's own commands it may run (`command.run`).
+   */
+  commands?: string[];
+  /**
+   * The panel document: a relative path to an `.html` file of the package.
+   */
+  entry: string;
+  /**
+   * A surface id, unique among the plugin's surfaces.
+   */
+  id: string;
+  /**
+   * Whether the instance outlives its hidden view (default `false`).
+   */
+  keepAlive?: boolean;
+  minSize?: DensitySize;
+  preferredSize?: DensitySize;
+  /**
+   * Whether `ui.reveal` may ask clients to show it (fc §5.15; default `false`). Host feature
+   * `field:ui.surfaces[].revealable`.
+   */
+  revealable?: boolean;
+  /**
+   * A message key.
+   */
+  title: string;
+  /**
+   * The bridge methods it calls ([`BRIDGE_METHODS`]); the server refuses any other.
+   */
+  uses?: string[];
+  /**
+   * The dock zones it may occupy, at least one ([`DockZone`] names; anything else, a layer
+   * over the preview among them, is refused).
+   */
+  zones: DockZone[];
+}
+/**
  * `contributes.ui.surfaces`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -17490,7 +17579,7 @@ export interface UiSurfaces {
   /**
    * Kind `ui.surfaces.cards`.
    */
-  cards?: unknown[];
+  cards?: UiCard[];
   panes?: Pane[];
   statusItems?: StatusItem[];
   toasts?: Toast[];

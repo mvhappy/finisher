@@ -32289,13 +32289,41 @@
     "UiAction": {
       "type": "object"
     },
+    "UiCard": {
+      "additionalProperties": false,
+      "description": "One conversation card (`ui.surfaces.cards`).",
+      "properties": {
+        "for": {
+          "description": "The plugin's own command whose result the card renders, by name.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SchemaSubset"
+        },
+        "tree": {
+          "description": "The tree, in the closed vocabulary; `{state}` bindings read the command's result.",
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "for",
+        "tree",
+        "state"
+      ],
+      "type": "object"
+    },
     "UiContributions": {
       "additionalProperties": false,
       "description": "`contributes.ui`: the UI contributions by surface.",
       "properties": {
         "editors": {
           "description": "Kind `ui.editors`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/UiEditor"
+          },
           "type": "array"
         },
         "handles": {
@@ -32350,7 +32378,9 @@
         },
         "panels": {
           "description": "Kind `ui.panels`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/UiPanel"
+          },
           "type": "array"
         },
         "railItems": {
@@ -32383,6 +32413,43 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "UiEditor": {
+      "additionalProperties": false,
+      "description": "One editor.",
+      "properties": {
+        "for": {
+          "description": "`slot:<qualified slot>`, `item:<kind>` or `artifact:<kind>`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "A surface id, unique among the plugin's surfaces.",
+          "type": "string"
+        },
+        "surface": {
+          "description": "The id of one of the plugin's panes or panels.",
+          "type": "string"
+        },
+        "title": {
+          "description": "A message key.",
+          "type": "string"
+        },
+        "zones": {
+          "description": "The dock zones it may occupy, at least one.",
+          "items": {
+            "$ref": "#/$defs/DockZone"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "for",
+        "surface",
+        "zones"
+      ],
       "type": "object"
     },
     "UiExpr": {
@@ -32486,6 +32553,68 @@
       },
       "type": "object"
     },
+    "UiPanel": {
+      "additionalProperties": false,
+      "description": "One panel.",
+      "properties": {
+        "commands": {
+          "default": [],
+          "description": "The plugin's own commands it may run (`command.run`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "entry": {
+          "description": "The panel document: a relative path to an `.html` file of the package.",
+          "type": "string"
+        },
+        "id": {
+          "description": "A surface id, unique among the plugin's surfaces.",
+          "type": "string"
+        },
+        "keepAlive": {
+          "description": "Whether the instance outlives its hidden view (default `false`).",
+          "type": "boolean"
+        },
+        "minSize": {
+          "$ref": "#/$defs/DensitySize"
+        },
+        "preferredSize": {
+          "$ref": "#/$defs/DensitySize"
+        },
+        "revealable": {
+          "description": "Whether `ui.reveal` may ask clients to show it (fc §5.15; default `false`). Host feature\n`field:ui.surfaces[].revealable`.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "A message key.",
+          "type": "string"
+        },
+        "uses": {
+          "default": [],
+          "description": "The bridge methods it calls ([`BRIDGE_METHODS`]); the server refuses any other.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "zones": {
+          "description": "The dock zones it may occupy, at least one ([`DockZone`] names; anything else, a layer\nover the preview among them, is refused).",
+          "items": {
+            "$ref": "#/$defs/DockZone"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "entry",
+        "zones"
+      ],
+      "type": "object"
+    },
     "UiSelection": {
       "additionalProperties": false,
       "description": "fin-node's answer: each half names the contribution it selected, or why it fell back.",
@@ -32571,7 +32700,9 @@
         },
         "cards": {
           "description": "Kind `ui.surfaces.cards`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/UiCard"
+          },
           "type": "array"
         },
         "panes": {

@@ -8,18 +8,23 @@
 //! `kinds` list is in `ContributionKind::ALL`'s order, as the plan's `previewApi`.
 //!
 //! The surfaces typed so far (plan 8K Task 2: status items, badges, toasts, panes, inspectors and
-//! rail items; Task 3: handles, tools and overlays) are checked in `surfaces`, `tree`,
-//! `gestures` and `overlays`, over `bindings`, wherever listed; their message keys are
-//! `messages::keys`, which `validate::messages` checks against the `en` catalogue.
+//! rail items; Task 3: handles, tools and overlays; Task 6: editors, cards and panels) are checked
+//! in `surfaces`, `tree`, `gestures`, `overlays` and `panels`, over `bindings`, wherever listed;
+//! their message keys are `messages::keys`, which `validate::messages` checks against the `en`
+//! catalogue. `parity` is U7's reach graph (`UI_AGENT_PARITY`) and `labels` the accessibility
+//! lint (`UI_LABEL_MISSING`, read before the schema error, and the `overlayUnlabelled` warning).
 
 mod bindings;
 pub mod contrast;
 mod gestures;
-mod layouts;
 mod keymap_graph;
 mod keys;
+pub mod labels;
+mod layouts;
 pub(super) mod messages;
 mod overlays;
+mod panels;
+mod parity;
 mod surfaces;
 mod themes;
 mod tree;
@@ -42,6 +47,8 @@ pub(super) fn check(
     let mut seen_chords = keys::check(m, out);
     gestures::check(m, &mut seen_chords, out);
     overlays::check(m, out);
+    panels::check(m, files, out);
+    parity::check(m, out);
     preview(m, ctx, out);
 }
 

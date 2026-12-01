@@ -15552,6 +15552,13 @@
             "null"
           ]
         },
+        "method": {
+          "description": "8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target\n(`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -15666,6 +15673,12 @@
             "null"
           ]
         },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "value": {
           "type": [
             "string",
@@ -15674,6 +15687,12 @@
         },
         "version": {
           "description": "`versionMismatch`: the version asked for; the host's refusal: the plugin's version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
           "type": [
             "string",
             "null"
@@ -22179,6 +22198,108 @@
       ],
       "type": "object"
     },
+    "UiAgentParity": {
+      "additionalProperties": false,
+      "description": "`UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,\npanel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has\nnone) reaches `command`, which writes and which an agent cannot call; `path` is the JSON\npointer of the command's name. Refused at validation, for every source.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "command"
+      ],
+      "type": "object"
+    },
+    "UiLabelMissing": {
+      "additionalProperties": false,
+      "description": "`UI_LABEL_MISSING` (fc §5.16; 8K Task 6): a button, tool, handle or rail item without a\n`label` message key, at JSON pointer `path`; `surface` is the control's id, or the pane's or\ncard's that holds the button. Refused at validation (the accessibility lint).",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface"
+      ],
+      "type": "object"
+    },
     "UiSpaceUnknown": {
       "additionalProperties": false,
       "description": "`UI_SPACE_UNKNOWN` (fc §5.12; 8K Task 3): a handle, tool or overlay names a coordinate space\noutside the closed table (`canvas item source time itemTime track`), at JSON pointer `path`.",
@@ -27295,6 +27416,22 @@
         "$ref": "#/$defs/TxTooLarge"
       },
       "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "UI_AGENT_PARITY",
+      "details": {
+        "$ref": "#/$defs/UiAgentParity"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_LABEL_MISSING",
+      "details": {
+        "$ref": "#/$defs/UiLabelMissing"
+      },
+      "feature": "plugins"
     },
     {
       "class": "validation",

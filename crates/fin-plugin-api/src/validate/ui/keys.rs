@@ -1,5 +1,4 @@
-//! Validation of `ui.menus`, `ui.keybindings`, `ui.keymaps`, and `ui.panels[].revealable`
-//! (first-class spec §3.8, §5.5, §5.15; plan 8K Task 5).
+//! Validation of `ui.menus`, `ui.keybindings` and `ui.keymaps` (first-class spec §3.8, §5.5, §5.15; plan 8K Task 5).
 //!
 //! Reasons, all `PLUGIN_MANIFEST_INVALID` at the offending pointer:
 //! - `menuWhere`: `where` outside `MENU_LOCATIONS` / `toolbar:<zone>`;
@@ -22,8 +21,7 @@
 //! - `duplicateKeybinding`: same canonical chord and `when` bound twice across `ui.keybindings`
 //!   and `ui.tools[].keybinding` (no `when` on tools), or within one keymap;
 //! - `keymapCount`, `keymapName`, `duplicateKeymap`, `keymapExtends`, `keymapExtendsCycle`,
-//!   `keymapExtendsDepth`;
-//! - `schema`: non-boolean `revealable` on an untyped `ui.panels[]` entry.
+//!   `keymapExtendsDepth`.
 
 use std::collections::BTreeSet;
 
@@ -81,18 +79,6 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) -> BTreeSet<(String, O
             keymap(m, km, &format!("{UI}/keymaps/{i}"), &mut keymap_names, out);
         }
         keymap_graph::check(m, kms, out);
-    }
-    // Until Task 6 types `ui.panels`, validate `revealable` on untyped panel objects.
-    for (i, panel) in ui.panels.iter().flatten().enumerate() {
-        if let Some(rev) = panel.get("revealable")
-            && !rev.is_boolean()
-        {
-            out.push(Invalid::manifest(
-                &format!("{UI}/panels/{i}/revealable"),
-                "schema",
-                "a panel's revealable must be a boolean",
-            ));
-        }
     }
     seen_chords
 }

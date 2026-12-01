@@ -27,16 +27,18 @@ fn consuming(kinds: &[ContributionKind]) -> ValidateCtx<'static> {
 }
 
 fn cmd_files() -> MemFiles {
-    MemFiles::full().with(
-        "i18n/en.json",
-        br#"{
+    MemFiles::full()
+        .with(
+            "i18n/en.json",
+            br#"{
             "style.boldPop": "Bold pop",
             "cmd.tidy": "Tidy",
             "cmd.inspect": "Inspect",
             "pane.looks": "Looks",
             "pane.empty": "Nothing yet"
         }"#,
-    )
+        )
+        .with("ui/picker.html", b"<!doctype html>")
 }
 
 fn base_cmd() -> Value {
@@ -465,7 +467,10 @@ fn new_fields_need_ids() {
     let mut vp = set(
         fixture("content-pack"),
         "/contributes/ui",
-        json!({ "panels": [{ "id": "picker", "revealable": true }] }),
+        json!({ "panels": [{
+            "id": "picker", "title": "pane.looks", "entry": "ui/picker.html", "zones": ["right"],
+            "revealable": true
+        }] }),
     );
     vp = set(vp, "/preview", json!(["ui.panels"]));
     vp = set(

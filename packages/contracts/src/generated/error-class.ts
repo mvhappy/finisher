@@ -486,6 +486,8 @@ export const ERROR_CLASS = {
   TUF_THRESHOLD: "denied",
   TX_SET_ASIDE: "conflict",
   TX_TOO_LARGE: "usage",
+  UI_AGENT_PARITY: "validation",
+  UI_LABEL_MISSING: "validation",
   UI_SPACE_UNKNOWN: "validation",
   UI_TOOL_GESTURE_UNSUPPORTED: "validation",
   UNAUTHENTICATED: "denied",
