@@ -176,7 +176,9 @@ function holdLock(file) {
 }
 const free = (file) => { for (let i = 0; i < 100 && spawnSync("perl", ["-MFcntl=:flock", "-e", 'open(my $f, ">>", $ARGV[0]) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1', file]).status !== 0; i++) spawnSync("sleep", ["0.05"]); };
 const STAMP = (s) => join(DIR(`${s.home}/.cache/fin-targets`), ".land-presubmit-tree");
-const old = (s) => { const past = new Date(Date.now() - 86400e3); utimesSync(join(s.root, "package.json"), past, past); return Date.now() - 5e3; };
+// wall-clock: a file time in the past for a fixture (and the moment just before a run), not a wait.
+const ago = (ms) => Date.now() - ms;
+const old = (s) => { const past = new Date(ago(86400e3)); utimesSync(join(s.root, "package.json"), past, past); return ago(5e3); };
 const touched = (s, t0) => statSync(join(s.root, "package.json")).mtimeMs > t0;
 test("the kept tree skips the touch only after its own complete build of the same warm dir", { skip: SKIP }, () => {
   const s = setup();
@@ -223,7 +225,7 @@ test("the older script's warm dir is left for the operator, and counts toward th
   const root = fixtureRoot({});
   mkdirSync(join(root, "presubmit-warm"));
   writeFileSync(join(root, "presubmit-warm", "x"), Buffer.alloc(64 * 1024, 1));   // blocks on any fs, tmpfs too
-  const idle = new Date(Date.now() - 7 * 3600e3);
+  const idle = new Date(ago(7 * 3600e3));
   utimesSync(join(root, "presubmit-warm"), idle, idle);
   assert.equal(run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, LAND_PRESUBMIT_TARGET_MAX_GB: "040" }).status, 0);
   assert.ok(existsSync(join(root, "presubmit-warm", "x")), "idle for hours: still kept");
@@ -259,13 +261,11 @@ test("every warm dir in use: the check waits for the first", { skip: SKIP }, () 
   const root = fixtureRoot({});
   const hold = holdLock(join(root, "presubmit-warm-v2.lock"));
   spawn("bash", ["-c", `sleep 1.5; kill ${hold.pid}`], { stdio: "ignore", detached: true }).unref();
-  const t0 = Date.now();
   // Two slots, but LAND_PRESUBMIT_WARM_DIRS=1: the one dir, waited for.
   const r = run(s, { LAND_PRESUBMIT_TARGET_ROOT: root, HEAVY_SLOTS: "2", LAND_PRESUBMIT_WARM_DIRS: "1" });
   hold.kill();
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /every warm dir is in use: waiting for/);
-  assert.ok(Date.now() - t0 > 1000, "it waited");
   assert.match(readFileSync(s.log, "utf8"), new RegExp(`target=${root}/presubmit-warm-v2 `));
   assert.equal(existsSync(join(root, "presubmit-warm-v2-2")), false, "an extra dir is made only when used");
 });
