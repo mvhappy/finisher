@@ -280,7 +280,9 @@ pub(super) fn create(root: &File, session: &str) -> Result<File, OpenErr> {
     }
 }
 
-pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
+/// The session folder of `session`, opened as itself relative to the root and validated (a
+/// finish moves `data` out of it relative to this handle).
+pub(super) fn folder(root: &File, session: &str) -> Result<File, OpenErr> {
     let folder = match nt_at(root, session, DIR_ACCESS, FILE_OPEN, DIR_OPTIONS, None) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(OpenErr::Missing),
@@ -290,6 +292,11 @@ pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
         Err(e) => return Err(OpenErr::Io("open", e)),
     };
     validate(&folder, true, Path::new(session))?;
+    Ok(folder)
+}
+
+pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
+    let folder = folder(root, session)?;
     // No FILE_NON_DIRECTORY_FILE: a folder at `data` opens, and `validate` refuses it (unsafe).
     let file = match nt_at(&folder, DATA, DATA_ACCESS, FILE_OPEN, 0, None) {
         Ok(f) => f,

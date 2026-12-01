@@ -14,11 +14,11 @@
 //   disk, and takes the real paths it checks from the snapshot too (`realPath`).
 // - **Late** (a job past its bound, a stuck place, a worker that failed): `HookFiles.late`, which
 //   `config.ts` resolves as the project's `project.late` hooks (fail closed: `engine.ts`).
-import { realpathSync } from "node:fs";
 import { type FileSnapshot, type FileWanted, prefetchFiles, withSnapshot } from "../agent/file-cache.ts";
 import type { FileGot } from "../agent/path-files.ts";
 import { LATE, type RealPath } from "../agent/path-job.ts";
 import type { PathWorker } from "../agent/path-worker.ts";
+import { realPathNative } from "../real-path.ts";
 
 /** A project's hooks file as read in the path worker: the key the engine indexes by, whether it is too recent to keep, whether it was late. */
 export interface HooksHead {
@@ -89,9 +89,9 @@ export function withFiles<T>(files: HookFiles | undefined, f: () => T): T {
   }
 }
 
-/** `p`'s real path: from the snapshot while one is in force (never the disk; one it lacks cannot be resolved), else `realpathSync`. Throws when it cannot be resolved. */
+/** `p`'s real path: from the snapshot while one is in force (never the disk; one it lacks cannot be resolved), else the native real path (the path worker's spelling, #228). Throws when it cannot be resolved. */
 export function realPath(p: string): string {
-  if (reals === undefined) return realpathSync(p);
+  if (reals === undefined) return realPathNative(p);
   const r = reals.get(p);
   if (r !== undefined && "real" in r) return r.real;
   throw Object.assign(new Error(`${p} cannot be resolved`), { code: r !== undefined && "missing" in r ? "ENOENT" : "EUNRESOLVED" });

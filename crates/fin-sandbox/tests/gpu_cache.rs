@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use fin_sandbox::macos::gpu_cache::{METAL_CACHE_DIRS, metal_caches_in};
+use fin_sandbox::macos::gpu_cache::metal_caches_in;
 use fin_sandbox::profile::for_os;
 use fin_sandbox::{Os, WorkerInput, WorkerScope};
 
@@ -27,10 +27,15 @@ fn input(gpu_caches: Vec<PathBuf>) -> WorkerInput {
     }
 }
 
+/// Unix only: the paths are POSIX ones, which a Windows host does not take as absolute (#228).
+#[cfg(unix)]
 #[test]
 fn macos_grants_metals_three_cache_folders_read_write() {
     let caches = metal_caches_in(&p("/u/C"));
-    assert_eq!(caches.len(), METAL_CACHE_DIRS.len());
+    assert_eq!(
+        caches.len(),
+        fin_sandbox::macos::gpu_cache::METAL_CACHE_DIRS.len()
+    );
     let policy = for_os::worker(Os::Macos, &input(caches.clone())).unwrap();
     for c in &caches {
         assert!(policy.write.contains(c), "{c:?}");
