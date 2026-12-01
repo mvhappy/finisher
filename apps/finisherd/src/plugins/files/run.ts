@@ -20,7 +20,7 @@
 // gone) never commits; it answers the commit that txId names (`tx.get`), an empty transaction's
 // no-op, or refuses (`JOB_PARAMS_INVALID {field: snapshot}`: run the import again). A handler with
 // no live run (the caller went away as the job ended) does the same.
-import { type FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
+import { type FinError, isAgentSession, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
 import type { FileCommandContribution, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { branchNotAllowed } from "../../chain/fixes.ts";
@@ -173,7 +173,7 @@ export function makeFileRun(d: FileRunDeps) {
       const held = ctx.job.params.snapshot?.held;
       const run = held === undefined ? undefined : live.get(held);
       const owner = ctx.job.owner;
-      if (ctx.rerun || run === undefined || run.owner.kind !== owner.kind || run.owner.id !== owner.id || run.projectId !== ctx.job.project) return yield* answered(ctx, tx.ops);
+      if (ctx.rerun || run === undefined || !samePrincipal(run.owner, owner) || run.projectId !== ctx.job.project) return yield* answered(ctx, tx.ops);
       const checked = yield* checkOutcome(run.name, run.pin, { kind: "tx", ...tx }, { txId: ctx.job.id, author: run.author, branch: run.branch, baseRev: run.pin.rev, via: run.via });
       if (checked.kind !== "tx") return yield* Effect.fail(finError("INTERNAL", "an import's answer is not a transaction", {}));
       const committed = yield* commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: run.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }) });

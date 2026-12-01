@@ -168,19 +168,10 @@ const value = <A>(e: Exit.Exit<A, FinError>): A => {
 const errorOf = (e: Exit.Exit<unknown, FinError>): FinError | undefined => (Exit.isSuccess(e) ? undefined : (Exit.findErrorOption(e) as { value?: FinError }).value);
 const answer = (ops: unknown[]) => ({ answer: { direction: "import", tx: { ops } } });
 
-/** Polls `ok` until it holds (a state the run reaches, never a time). */
-async function until(ok: () => boolean, what: string): Promise<void> {
-  const end = Date.now() + LONG / 2;
-  while (!ok()) {
-    if (Date.now() > end) throw new Error(`never: ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
-
 /** Forks `r.run(probe)` held on gate `gate`, and resolves once its snapshot is held. */
 async function heldRun(r: Rig, probe: Record<string, unknown>): Promise<Fiber.Fiber<Exit.Exit<PluginCommandRunResult, FinError>>> {
   const fiber = Effect.runFork(Effect.promise(() => r.run(probe)));
-  await until(() => r.cold.host.calls.heldSnapshots() === 1, "the run held its snapshot");
+  await expect.poll(() => r.cold.host.calls.heldSnapshots(), { timeout: LONG / 2, interval: 20 }).toBe(1);
   return fiber;
 }
 
