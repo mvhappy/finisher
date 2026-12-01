@@ -6,6 +6,7 @@
 // from a client. This module is a leaf (plain schemas and constants), read by the server, by
 // `fin` and by a client's reference code.
 import { Schema } from "effect";
+import type { PLATFORMS } from "./devices.ts";
 import { AssetLocationSchema } from "./generated/schemas.ts";
 
 // --- the chunk route -------------------------------------------------------------------------
@@ -254,3 +255,33 @@ export const INGEST_DEFAULTS = {
   maxAgeDays: 30,
   chunkBytes: 16 << 20,
 } as const satisfies Required<IngestSettings>;
+
+// --- the capability rule ---------------------------------------------------------------------
+
+/**
+ * The RPC tag a server lists in `server.hello`'s `capabilities` once it can take uploads (arch
+ * D39, client-contract D-6: capabilities are the RPC tags). The server lists it only when the
+ * chunk route is live, so a listed capability means the bytes have somewhere to go.
+ */
+export const INGEST_CAPABILITY = "ingest.begin";
+
+/**
+ * Whether a client may offer import, add-media and "import from camera roll to server": the rule
+ * sub-project 9's web client and sub-project 12's phone client call before showing any such
+ * command. A desktop shell (`macos | windows | linux`) runs on the server's own machine and
+ * imports by path as today; `ios | android | web | other` have no path the server can read, so
+ * they import only when `capabilities` lists {@link INGEST_CAPABILITY}.
+ */
+export function canImportRemotely(capabilities: ReadonlyArray<string>, platform: (typeof PLATFORMS)[number]): boolean {
+  switch (platform) {
+    case "macos":
+    case "windows":
+    case "linux":
+      return true;
+    case "ios":
+    case "android":
+    case "web":
+    case "other":
+      return capabilities.includes(INGEST_CAPABILITY);
+  }
+}
