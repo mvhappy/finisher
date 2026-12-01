@@ -1,5 +1,5 @@
 {
-  "bytes": 236129,
+  "bytes": 243039,
   "duration": "4",
   "frames": 120,
   "rate": "30",
@@ -12,7 +12,7 @@
     "to": "4"
   },
   "template": {
-    "name": "@finisher/formats:av1-web",
+    "name": "av1-web",
     "version": 1
   },
   "purpose": "export",
@@ -59,8 +59,8 @@
     "frames": 120,
     "samples": 192000,
     "first": {
-      "psnr": 54.266670719792096,
-      "ssim": 0.996466301148191
+      "psnr": 54.25183025367317,
+      "ssim": 0.9964514379190753
     },
     "last": {
       "psnr": 60,
@@ -69,10 +69,10 @@
     "loudnessLu": 0.013413762075423108
   },
   "digests": {
-    "plan": "64cbee34826425123a56465995281de610be6b7368fc5bcbb6a6cdbf49a7b366"
+    "plan": "0174c075dfe1414004daf68348672838ac9bf5b6f95a40693b1c02f708aea6a2"
   },
   "warnings": [],
-  "renderVersion": 5,
-  "audioVersion": 6,
+  "renderVersion": 4,
+  "audioVersion": 2,
   "branch": "main"
 }
