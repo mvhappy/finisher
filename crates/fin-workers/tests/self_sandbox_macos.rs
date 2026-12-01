@@ -434,17 +434,22 @@ fn landlock_disabled_runs_unconfined_and_unavailable_refuses() {
 /// `media.capabilities`' report from a media worker, confined (the macOS `worker` profile) or
 /// not: the backends a job would choose from.
 fn capabilities(server: &Server, job: &Job, confined: bool) -> serde_json::Value {
-    let mut p = if confined {
-        sandboxed("media", &server.input(job, vec![]), &worker_env())
-    } else {
-        let mut p = spawn_with(&["media"], &worker_env());
-        p.hello();
-        p
+    // #1018: a final answer (a provisional one, under load, is asked for again), each ask from
+    // a worker of its own: a confined worker runs the one job its sandbox request names.
+    let ask = || {
+        let mut p = if confined {
+            sandboxed("media", &server.input(job, vec![]), &worker_env())
+        } else {
+            let mut p = spawn_with(&["media"], &worker_env());
+            p.hello();
+            p
+        };
+        let mut start = job.start("media.capabilities", json!({}), &[]);
+        start.diagnostics = true;
+        p.send(&HostMsg::Start(start));
+        p.drive(no_calls)
     };
-    let mut start = job.start("media.capabilities", json!({}), &[]);
-    start.diagnostics = true;
-    p.send(&HostMsg::Start(start));
-    let run = p.drive(no_calls);
+    let run = media_support::final_caps(ask, |r| r.result().clone());
     let mut caps = run.diags("media.capabilities")[0].clone();
     // The fields that name the run, not the machine.
     if let Some(o) = caps.as_object_mut() {
