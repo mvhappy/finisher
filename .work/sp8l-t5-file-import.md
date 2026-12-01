@@ -8,10 +8,10 @@ Import commits as a command's transaction: `commit-tx.ts` extracted from `comman
 - Not wired: `makeFileRun` is registered with `fileKind({directions})` and served by `plugin.file.run` in Task 7 (wiring.ts, rpc.ts).
 
 ## Next step
-`node scripts/gates.mjs`; then hand to review.
+Review of #938; Task 7 wires `makeFileRun` (wiring.ts, plugin.file.run).
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- finisherd tsc: pass. vitest plugin-file-import + plugin-file-kind + plugins-command*: 8 files, 106 tests pass.
+- After merging sp8l-t4-file-kind tip: finisherd tsc pass; vitest plugin-file-import + plugin-file-kind + plugins-command*: 8 files, 106 tests pass; gates.mjs: all 63 pass.
