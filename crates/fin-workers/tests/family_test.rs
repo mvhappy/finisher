@@ -437,6 +437,10 @@ fn traced_exit(
             .unwrap_or_else(|e| panic!("the ready line within 10 s ({e:?}): {err}"));
         err.push_str(&line);
         err.push('\n');
+        assert!(
+            Instant::now() <= ready_by,
+            "the ready line within 10 s: {err}"
+        );
         if ready(&line) {
             break;
         }
@@ -486,7 +490,7 @@ fn a_fault_writes_its_frames_and_still_kills() {
             .unwrap_or_else(|| panic!("no frame {n}: {err}"))
     };
     assert!(frame(0).starts_with(&format!("  #0 {pc:#x} ")), "{err}");
-    // The link register's frame and one read from the frame-pointer chain, all in this binary.
+    // The faulting frame and two read from the frame-pointer chain, all in this binary.
     for n in 0..3 {
         assert!(frame(n).contains("fin-workers +0x"), "frame {n}: {err}");
     }

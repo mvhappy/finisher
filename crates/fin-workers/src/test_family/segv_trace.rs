@@ -6,10 +6,11 @@
 //! address and the faulting thread's frames to stderr, then die by the same signal: the handler
 //! is reset on entry (`SA_RESETHAND`) and raises the signal again, delivered once it returns.
 //!
-//! The frames start at the saved context (the faulting instruction, then the link register on
-//! arm64) and follow the frame-pointer chain, which macOS code keeps, within the thread's stack.
-//! Return addresses lose their pointer-authentication bits first. Each frame is printed as
-//! `<pc> <image path> +<offset>`, for `atos -o <image> -l <pc - offset> <pc>`.
+//! The frames start at the saved context (the faulting instruction; on arm64 the link register is
+//! printed apart, as `lr`, since after a call returns it points back into the faulting function)
+//! and follow the frame-pointer chain, which macOS code keeps, between the saved stack pointer and
+//! the thread's stack top. Return addresses lose their pointer-authentication bits first. Each
+//! frame is printed as `<pc> <image path> +<offset>`, for `atos -o <image> -l <pc - offset> <pc>`.
 //!
 //! The images come from a table filled as dyld adds them ([`on_add_image`], outside any signal):
 //! each slot holds a copy of the image's text range and path, written once and never reused, and
@@ -23,7 +24,10 @@
 //! thread without an alternate stack (a Metal or dispatch thread) whose stack is exhausted, the
 //! kernel cannot deliver the signal and kills the process (possibly with another signal). The
 //! output is plain `write(2)` to stderr: a pipe whose reader stopped draining blocks the handler
-//! (the tests' `FIN_TEST_WORKER_STDERR_DIR` writes regular files).
+//! (the tests' `FIN_TEST_WORKER_STDERR_DIR` writes regular files). A thread on a custom stack
+//! smaller than the size pthread reports, with a frame pointer corrupted into the gap, faults the
+//! walk itself: the handler is already reset, so the process dies by that signal with the frames
+//! printed so far.
 
 use std::cell::UnsafeCell;
 use std::os::raw::{c_char, c_int, c_void};
@@ -137,8 +141,12 @@ extern "C" fn on_add_image(header: *const c_void, _slide: isize) {
         };
         (text_size(header), path)
     };
-    // Keep the tail of a long path (the file name).
-    let path = &path[path.len().saturating_sub(NAME)..];
+    // Keep the tail of a long path (the file name), from a UTF-8 character's start.
+    let mut from = path.len().saturating_sub(NAME);
+    while from < path.len() && path[from] & 0xc0 == 0x80 {
+        from += 1;
+    }
+    let path = &path[from..];
     // SAFETY: slot `i` is not published yet, and only this (dyld-serialised) callback writes it.
     let name = unsafe { &mut *slot.name.get() };
     name[..path.len()].copy_from_slice(path);
@@ -192,14 +200,22 @@ fn put_num(mut v: usize, base: usize) {
     put(&b[i..]);
 }
 
-fn put_frame(n: usize, pc: usize) {
-    put(b"  #");
-    put_num(n, 10);
-    put(b" ");
+/// One frame line: `  #<n> <pc> …`, or `  lr <pc> …` without `n`.
+fn put_frame(n: Option<usize>, pc: usize) {
+    match n {
+        Some(n) => {
+            put(b"  #");
+            put_num(n, 10);
+            put(b" ");
+        }
+        None => put(b"  lr "),
+    }
     put_num(pc, 16);
     let count = COUNT.load(Ordering::Acquire).min(MAX_IMAGES);
+    // The newest slot first: an address dyld reused after an unload belongs to the later image.
     let found = IMAGES[..count]
         .iter()
+        .rev()
         .find(|s| (s.base.load(Ordering::Relaxed)..s.end.load(Ordering::Acquire)).contains(&pc));
     match found {
         Some(slot) => {
@@ -230,14 +246,25 @@ fn strip(addr: usize) -> usize {
     addr
 }
 
-/// The faulting instruction, the link register (arm64) and the frame pointer from the context.
-fn registers(uc: *mut c_void) -> (usize, Option<usize>, usize) {
+/// The faulting instruction, the link register (arm64), the frame pointer and the stack pointer
+/// from the context.
+fn registers(uc: *mut c_void) -> (usize, Option<usize>, usize, usize) {
     // SAFETY: the kernel passes the interrupted thread's context to an `SA_SIGINFO` handler.
     let ss = unsafe { &(*(*uc.cast::<libc::ucontext_t>()).uc_mcontext).__ss };
     #[cfg(target_arch = "aarch64")]
-    return (ss.__pc as usize, Some(ss.__lr as usize), ss.__fp as usize);
+    return (
+        ss.__pc as usize,
+        Some(ss.__lr as usize),
+        ss.__fp as usize,
+        ss.__sp as usize,
+    );
     #[cfg(target_arch = "x86_64")]
-    return (ss.__rip as usize, None, ss.__rbp as usize);
+    return (
+        ss.__rip as usize,
+        None,
+        ss.__rbp as usize,
+        ss.__rsp as usize,
+    );
 }
 
 extern "C" fn on_fatal_signal(sig: c_int, info: *mut libc::siginfo_t, uc: *mut c_void) {
@@ -247,20 +274,19 @@ extern "C" fn on_fatal_signal(sig: c_int, info: *mut libc::siginfo_t, uc: *mut c
     // SAFETY: the kernel passes a valid `siginfo_t` to an `SA_SIGINFO` handler.
     put_num(unsafe { (*info).si_addr } as usize, 16);
     put(b"\n");
-    let (pc, lr, mut fp) = registers(uc);
+    let (pc, lr, mut fp, sp) = registers(uc);
     put(b"pc ");
     put_num(pc, 16);
     put(b"\n");
-    put_frame(0, pc);
-    let mut n = 1;
+    put_frame(Some(0), pc);
     if let Some(lr) = lr {
-        put_frame(n, strip(lr));
-        n += 1;
+        put_frame(None, strip(lr));
     }
-    // The interrupted thread's stack (the handler runs on that thread, maybe on its alternate
-    // stack): `[top - size, top)`. Each frame record is [the caller's frame pointer, the return
-    // address], wholly inside it and higher than the last; anything else ends the walk, so it
-    // never reads outside the stack.
+    let mut n = 1;
+    // The interrupted thread's live stack (the handler runs on that thread, maybe on its
+    // alternate stack): from the saved stack pointer to the top pthread reports. Each frame record
+    // is [the caller's frame pointer, the return address], wholly inside it and higher than the
+    // last; anything else ends the walk.
     // SAFETY: plain reads of this thread's own pthread fields; no lock.
     let (top, size) = unsafe {
         let me = libc::pthread_self();
@@ -269,7 +295,7 @@ extern "C" fn on_fatal_signal(sig: c_int, info: *mut libc::siginfo_t, uc: *mut c
             libc::pthread_get_stacksize_np(me),
         )
     };
-    let low = top.saturating_sub(size);
+    let low = top.saturating_sub(size).max(sp);
     while n < MAX_FRAMES && fp % 8 == 0 && fp >= low && fp.saturating_add(16) <= top {
         // SAFETY: the 16-byte record lies within this thread's mapped stack.
         let (next, ret) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
@@ -277,7 +303,7 @@ extern "C" fn on_fatal_signal(sig: c_int, info: *mut libc::siginfo_t, uc: *mut c
         if ret == 0 {
             break;
         }
-        put_frame(n, ret);
+        put_frame(Some(n), ret);
         n += 1;
         if next <= fp {
             break;
@@ -295,8 +321,10 @@ pub fn install() {
     // SAFETY: registers callbacks that copy into the static table; then a zeroed `sigaction`
     // with a valid handler and flags.
     unsafe {
-        _dyld_register_func_for_add_image(on_add_image);
+        // Removal first: an image unloaded while the add callback lists those already loaded is
+        // then emptied too.
         _dyld_register_func_for_remove_image(on_remove_image);
+        _dyld_register_func_for_add_image(on_add_image);
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = on_fatal_signal as *const () as libc::sighandler_t;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK | libc::SA_RESETHAND;
