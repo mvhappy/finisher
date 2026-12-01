@@ -150,9 +150,11 @@ describe("a plan session's analysis", () => {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     const plan = { id: AGENT.id, mode: "plan" } as unknown as Session;
     r.cold.engine.admit(agentJobPolicy({ get: (id) => (id === AGENT.id ? plan : undefined) }));
-    // As the command rules decided it (8J Task 4 review): the admission refuses an agent's analysis without it.
+    // As the command rules decided it (8J Task 4 review): the admission refuses an agent's analysis
+    // without it, and dispatch refuses one with no basis. The probe can send data out, so the
+    // person's yes on its egress card let it through (an `approval` basis stands at dispatch).
     const row = await Effect.runPromise(chooseAnalyzer("transcript", undefined, P1, `${ID}:transcribe`));
-    const got = await run({ params: reads }, agent, { authorization: analyzerAuthorization(row) });
+    const got = await run({ params: reads }, agent, { authorization: { ...analyzerAuthorization(row), basis: { kind: "approval" } } });
     if (got._tag === "Failure") throw new Error(JSON.stringify(got.failure));
     expect(got.success).toMatchObject({ state: "ready", cached: false });
     const job = await Effect.runPromise(r.cold.engine.get(got.success.job!));
