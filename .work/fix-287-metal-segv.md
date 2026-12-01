@@ -17,5 +17,5 @@ Next step: codex_o review of the tooling, Linux land-check, then
 
 Blockers/questions: none.
 
-Last verification: family_test 18/18 (3 runs) with the review fixes (lock-free frame walk,
-synchronous-fault test with deadlines); clippy -D warnings and fmt clean.
+Last verification: family_test 19/19 (3 runs) after the second review's fixes; clippy
+-D warnings and fmt clean.

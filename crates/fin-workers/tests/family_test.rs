@@ -429,15 +429,18 @@ fn traced_exit(
         }
     });
     let mut err = String::new();
-    let next = |err: &mut String| {
+    let ready_by = Instant::now() + WAIT;
+    loop {
+        let left = ready_by.saturating_duration_since(Instant::now());
         let line = rx
-            .recv_timeout(WAIT)
-            .unwrap_or_else(|e| panic!("stderr within 10 s ({e:?}): {err}"));
+            .recv_timeout(left)
+            .unwrap_or_else(|e| panic!("the ready line within 10 s ({e:?}): {err}"));
         err.push_str(&line);
         err.push('\n');
-        line
-    };
-    while !ready(&next(&mut err)) {}
+        if ready(&line) {
+            break;
+        }
+    }
     act(child.0.id());
     let deadline = Instant::now() + WAIT;
     while let Ok(line) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -477,10 +480,37 @@ fn a_fault_writes_its_frames_and_still_kills() {
         (fault_fn..fault_fn + 64).contains(&pc),
         "pc {pc:#x} is in fault_here ({fault_fn:#x}): {err}"
     );
-    let frame0 = format!("  #0 {pc:#x} (main executable) +");
-    assert!(err.contains(&frame0), "{err}");
-    assert!(err.contains("  #1 0x"), "its caller's frame: {err}");
+    let frame = |n: usize| {
+        err.lines()
+            .find(|l| l.starts_with(&format!("  #{n} 0x")))
+            .unwrap_or_else(|| panic!("no frame {n}: {err}"))
+    };
+    assert!(frame(0).starts_with(&format!("  #0 {pc:#x} ")), "{err}");
+    // The link register's frame and one read from the frame-pointer chain, all in this binary.
+    for n in 0..3 {
+        assert!(frame(n).contains("fin-workers +0x"), "frame {n}: {err}");
+    }
     assert!(err.contains("fin-workers: end of backtrace\n"), "{err}");
+}
+
+/// #287: a fault inside a system library (`strlen` reading `0x287`) names that library as frame
+/// 0 and the caller in this binary after it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_fault_in_a_system_library_names_it() {
+    let (err, status) = traced_exit(&["--test-fault", "libc"], |l| l == "fault in libc", |_| {});
+    assert_eq!(signal_of(status), Some(libc::SIGSEGV), "{err}");
+    // `strlen` reads whole aligned words: the fault is at or below `0x287`, in the null page.
+    assert!(err.contains("fault address 0x28"), "{err}");
+    let frames: Vec<&str> = err.lines().filter(|l| l.starts_with("  #")).collect();
+    assert!(
+        frames.first().is_some_and(|f| f.contains("libsystem_")),
+        "{err}"
+    );
+    assert!(
+        frames[1..].iter().any(|f| f.contains("fin-workers +0x")),
+        "{err}"
+    );
 }
 
 /// #287: a `SIGSEGV` another process sends faults nothing on return; the handler raises it
@@ -498,11 +528,7 @@ fn a_sent_fatal_signal_writes_frames_and_still_kills() {
     );
     assert_eq!(signal_of(status), Some(libc::SIGSEGV), "{err}");
     assert!(err.contains("fin-workers: fatal signal 11\n"), "{err}");
-    // The sleeping thread is in the kernel's `nanosleep`: a system image, named.
-    assert!(
-        err.contains(" /usr/lib/system/"),
-        "a system image's frame: {err}"
-    );
+    assert!(err.contains("  #0 0x"), "{err}");
     assert!(err.contains("fin-workers: end of backtrace\n"), "{err}");
 }
 

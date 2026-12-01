@@ -7,26 +7,31 @@
 //! is reset on entry (`SA_RESETHAND`) and raises the signal again, delivered once it returns.
 //!
 //! The frames start at the saved context (the faulting instruction, then the link register on
-//! arm64) and follow the frame-pointer chain, which macOS code keeps. Each is printed as
-//! `<pc> <image> +<offset>`, for `atos -o <image> -l <pc - offset> <pc>`: the images are recorded as dyld
-//! adds them ([`on_add_image`]), and the handler only reads that table and the images' load
-//! commands. It calls nothing that takes a lock (no `dladdr`, `backtrace_symbols` or dyld query),
-//! so a thread holding the loader lock cannot stall it; it allocates nothing and writes with
-//! `write(2)` alone.
+//! arm64) and follow the frame-pointer chain, which macOS code keeps, within the thread's stack.
+//! Return addresses lose their pointer-authentication bits first. Each frame is printed as
+//! `<pc> <image path> +<offset>`, for `atos -o <image> -l <pc - offset> <pc>`.
+//!
+//! The images come from a table filled as dyld adds them ([`on_add_image`], outside any signal):
+//! each slot holds a copy of the image's text range and path, written once and never reused, and
+//! a removed image's range is emptied ([`on_remove_image`]). The handler reads only that table,
+//! its own stack and the interrupted thread's stack; it calls nothing that takes a lock (no
+//! `dladdr`, `backtrace_symbols` or dyld query) and allocates nothing.
 //!
 //! Limits: a deliberate test crash (`test.crash`, `raise_default`) resets the disposition first
 //! and prints nothing. It replaces std's stack-overflow handler, so an overflow on a std thread
 //! prints frames and dies by `SIGSEGV` or `SIGBUS` instead of std's message and `SIGABRT`. On a
 //! thread without an alternate stack (a Metal or dispatch thread) whose stack is exhausted, the
-//! kernel cannot deliver the signal and kills the process (possibly with another signal). A frame
-//! chain corrupted into unmapped memory faults the walk itself: the handler is already reset, so
-//! the process dies by that signal with the frames printed so far.
+//! kernel cannot deliver the signal and kills the process (possibly with another signal). The
+//! output is plain `write(2)` to stderr: a pipe whose reader stopped draining blocks the handler
+//! (the tests' `FIN_TEST_WORKER_STDERR_DIR` writes regular files).
 
+use std::cell::UnsafeCell;
 use std::os::raw::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 unsafe extern "C" {
     fn _dyld_register_func_for_add_image(cb: extern "C" fn(header: *const c_void, slide: isize));
+    fn _dyld_register_func_for_remove_image(cb: extern "C" fn(header: *const c_void, slide: isize));
 }
 
 /// `mach_header_64` (`<mach-o/loader.h>`).
@@ -59,29 +64,113 @@ struct SegmentCommand64 {
     vmsize: u64,
 }
 
-const MAX_IMAGES: usize = 4096;
-const MAX_FRAMES: usize = 128;
+const MH_MAGIC_64: u32 = 0xfeed_facf;
 const LC_SEGMENT_64: u32 = 0x19;
-const LC_ID_DYLIB: u32 = 0xd;
-const MH_EXECUTE: u32 = 0x2;
+const MAX_IMAGES: usize = 4096;
+const NAME: usize = 240;
+const MAX_FRAMES: usize = 128;
 
-/// The load address (Mach-O header) of every image dyld added, in order; [`COUNT`] are set.
-static IMAGES: [AtomicUsize; MAX_IMAGES] = [const { AtomicUsize::new(0) }; MAX_IMAGES];
+/// One image: its text range (`end` 0 once removed) and a copy of its path.
+struct Image {
+    base: AtomicUsize,
+    end: AtomicUsize,
+    len: AtomicUsize,
+    name: UnsafeCell<[u8; NAME]>,
+}
+
+// SAFETY: `name` is written only by the add callback (dyld serialises them) into a slot no reader
+// can see yet; it is published by `COUNT`'s release store and never written again.
+unsafe impl Sync for Image {}
+
+static IMAGES: [Image; MAX_IMAGES] = [const {
+    Image {
+        base: AtomicUsize::new(0),
+        end: AtomicUsize::new(0),
+        len: AtomicUsize::new(0),
+        name: UnsafeCell::new([0; NAME]),
+    }
+}; MAX_IMAGES];
+/// How many slots are published (append only).
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 
-/// Records an image as dyld adds it (also called at registration for those already loaded).
-extern "C" fn on_add_image(header: *const c_void, _slide: isize) {
-    let i = COUNT.load(Ordering::Relaxed);
-    if i < MAX_IMAGES {
-        IMAGES[i].store(header as usize, Ordering::Relaxed);
-        COUNT.store(i + 1, Ordering::Release);
+/// The `__TEXT` segment's size of the image at `header` (0 if it is not a 64-bit Mach-O image).
+///
+/// # Safety
+/// `header` is a loaded image's header, as dyld passes it.
+unsafe fn text_size(header: *const c_void) -> usize {
+    // SAFETY: the caller's contract; the load commands follow the header in the mapped image.
+    unsafe {
+        let h = &*header.cast::<MachHeader64>();
+        if h.magic != MH_MAGIC_64 {
+            return 0;
+        }
+        let mut cmd = header as usize + std::mem::size_of::<MachHeader64>();
+        for _ in 0..h.ncmds {
+            let lc = &*(cmd as *const LoadCommand);
+            if lc.cmd == LC_SEGMENT_64 {
+                let seg = &*(cmd as *const SegmentCommand64);
+                if seg.segname[..7] == *b"__TEXT\0" {
+                    return seg.vmsize as usize;
+                }
+            }
+            cmd += lc.cmdsize as usize;
+        }
+        0
     }
 }
 
-/// Writes `bytes` to stderr with one `write` (async-signal-safe).
-fn put(bytes: &[u8]) {
-    // SAFETY: writes a live buffer of its own length to fd 2.
-    unsafe { libc::write(2, bytes.as_ptr().cast(), bytes.len()) };
+/// Records an image as dyld adds it (also called at registration for those already loaded):
+/// its range and path are copied while dyld keeps it mapped.
+extern "C" fn on_add_image(header: *const c_void, _slide: isize) {
+    let i = COUNT.load(Ordering::Relaxed);
+    if i >= MAX_IMAGES {
+        return;
+    }
+    let slot = &IMAGES[i];
+    // SAFETY: dyld passes a loaded image's header; `dladdr` runs outside any signal handler.
+    let (size, path) = unsafe {
+        let mut info: libc::Dl_info = std::mem::zeroed();
+        let path = if libc::dladdr(header, &mut info) != 0 && !info.dli_fname.is_null() {
+            std::ffi::CStr::from_ptr(info.dli_fname).to_bytes()
+        } else {
+            b"(unnamed image)"
+        };
+        (text_size(header), path)
+    };
+    // Keep the tail of a long path (the file name).
+    let path = &path[path.len().saturating_sub(NAME)..];
+    // SAFETY: slot `i` is not published yet, and only this (dyld-serialised) callback writes it.
+    let name = unsafe { &mut *slot.name.get() };
+    name[..path.len()].copy_from_slice(path);
+    slot.len.store(path.len(), Ordering::Relaxed);
+    slot.base.store(header as usize, Ordering::Relaxed);
+    slot.end.store(header as usize + size, Ordering::Relaxed);
+    COUNT.store(i + 1, Ordering::Release);
+}
+
+/// Empties a removed image's range, so no later frame is attributed to it.
+extern "C" fn on_remove_image(header: *const c_void, _slide: isize) {
+    let count = COUNT.load(Ordering::Acquire);
+    for slot in &IMAGES[..count] {
+        if slot.base.load(Ordering::Relaxed) == header as usize {
+            slot.end.store(0, Ordering::Release);
+        }
+    }
+}
+
+/// Writes all of `bytes` to stderr, retrying an interrupted or short `write`.
+fn put(mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        // SAFETY: writes a live buffer of its own length to fd 2.
+        let n = unsafe { libc::write(2, bytes.as_ptr().cast(), bytes.len()) };
+        if n > 0 {
+            bytes = &bytes[n as usize..];
+        } else if n < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+            continue;
+        } else {
+            return;
+        }
+    }
 }
 
 /// `v` in decimal (`base` 10) or `0x` hex (`base` 16), without allocating.
@@ -103,75 +192,42 @@ fn put_num(mut v: usize, base: usize) {
     put(&b[i..]);
 }
 
-/// A NUL-terminated string at `p` (at most 1024 bytes of it).
-///
-/// # Safety
-/// `p` points at a NUL-terminated string in mapped memory.
-unsafe fn put_cstr(p: *const c_char) {
-    let mut n = 0;
-    // SAFETY: the caller's contract; stops at the NUL or the cap.
-    while n < 1024 && unsafe { *p.add(n) } != 0 {
-        n += 1;
-    }
-    // SAFETY: the `n` bytes just read.
-    put(unsafe { std::slice::from_raw_parts(p.cast(), n) });
-}
-
-/// Of the image whose `__TEXT` segment holds `pc`: its load address, its install name (null
-/// without an `LC_ID_DYLIB`) and whether it is the main executable.
-fn image_of(pc: usize) -> Option<(usize, *const c_char, bool)> {
-    let count = COUNT.load(Ordering::Acquire).min(MAX_IMAGES);
-    for slot in &IMAGES[..count] {
-        let base = slot.load(Ordering::Relaxed);
-        // SAFETY: `base` is a loaded 64-bit image's header, as dyld passed it; its load commands
-        // follow it and are mapped while it is loaded.
-        unsafe {
-            let header = &*(base as *const MachHeader64);
-            let mut cmd = base + std::mem::size_of::<MachHeader64>();
-            let (mut text, mut name) = (0usize, std::ptr::null::<c_char>());
-            for _ in 0..header.ncmds {
-                let lc = &*(cmd as *const LoadCommand);
-                if lc.cmd == LC_SEGMENT_64 {
-                    let seg = &*(cmd as *const SegmentCommand64);
-                    if seg.segname[..7] == *b"__TEXT\0" {
-                        text = seg.vmsize as usize;
-                    }
-                } else if lc.cmd == LC_ID_DYLIB {
-                    let offset = *((cmd + 8) as *const u32) as usize;
-                    name = (cmd + offset) as *const c_char;
-                }
-                cmd += lc.cmdsize as usize;
-            }
-            if (base..base + text).contains(&pc) {
-                return Some((base, name, header.filetype == MH_EXECUTE));
-            }
-        }
-    }
-    None
-}
-
 fn put_frame(n: usize, pc: usize) {
     put(b"  #");
     put_num(n, 10);
     put(b" ");
     put_num(pc, 16);
-    match image_of(pc) {
-        Some((base, name, exe)) => {
+    let count = COUNT.load(Ordering::Acquire).min(MAX_IMAGES);
+    let found = IMAGES[..count]
+        .iter()
+        .find(|s| (s.base.load(Ordering::Relaxed)..s.end.load(Ordering::Acquire)).contains(&pc));
+    match found {
+        Some(slot) => {
             put(b" ");
-            if exe {
-                put(b"(main executable)");
-            } else if name.is_null() {
-                put(b"(unnamed image)");
-            } else {
-                // SAFETY: an `LC_ID_DYLIB` name in a loaded image.
-                unsafe { put_cstr(name) };
-            }
+            let len = slot.len.load(Ordering::Relaxed);
+            // SAFETY: a published slot's name is never written again.
+            put(unsafe { &(&*slot.name.get())[..len] });
             put(b" +");
-            put_num(pc - base, 16);
+            put_num(pc - slot.base.load(Ordering::Relaxed), 16);
         }
         None => put(b" (no image)"),
     }
     put(b"\n");
+}
+
+/// A return address without its pointer-authentication bits (arm64e system code signs them).
+fn strip(addr: usize) -> usize {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mut v = addr;
+        // SAFETY: `xpaclri` (a hint, a no-op without PAC) strips x30, which is declared clobbered.
+        unsafe {
+            std::arch::asm!("mov x30, {v}", "xpaclri", "mov {v}, x30", v = inout(reg) v, out("x30") _);
+        }
+        v
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    addr
 }
 
 /// The faulting instruction, the link register (arm64) and the frame pointer from the context.
@@ -198,14 +254,26 @@ extern "C" fn on_fatal_signal(sig: c_int, info: *mut libc::siginfo_t, uc: *mut c
     put_frame(0, pc);
     let mut n = 1;
     if let Some(lr) = lr {
-        put_frame(n, lr);
+        put_frame(n, strip(lr));
         n += 1;
     }
-    // Each frame record is [the caller's frame pointer, the return address], higher up the
-    // stack than the last; a null, misaligned or descending one ends the walk.
-    while n < MAX_FRAMES && fp != 0 && fp % 8 == 0 {
-        // SAFETY: a frame record of this thread's stack (see the module's limits).
+    // The interrupted thread's stack (the handler runs on that thread, maybe on its alternate
+    // stack): `[top - size, top)`. Each frame record is [the caller's frame pointer, the return
+    // address], wholly inside it and higher than the last; anything else ends the walk, so it
+    // never reads outside the stack.
+    // SAFETY: plain reads of this thread's own pthread fields; no lock.
+    let (top, size) = unsafe {
+        let me = libc::pthread_self();
+        (
+            libc::pthread_get_stackaddr_np(me) as usize,
+            libc::pthread_get_stacksize_np(me),
+        )
+    };
+    let low = top.saturating_sub(size);
+    while n < MAX_FRAMES && fp % 8 == 0 && fp >= low && fp.saturating_add(16) <= top {
+        // SAFETY: the 16-byte record lies within this thread's mapped stack.
         let (next, ret) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
+        let ret = strip(ret);
         if ret == 0 {
             break;
         }
@@ -224,10 +292,11 @@ extern "C" fn on_fatal_signal(sig: c_int, info: *mut libc::siginfo_t, uc: *mut c
 /// Records the loaded images and installs the handler for `SIGSEGV` and `SIGBUS` (on the
 /// thread's alternate stack when it has one, as std's threads do).
 pub fn install() {
-    // SAFETY: registers a callback that only stores into atomics; then a zeroed `sigaction` with
-    // a valid handler and flags.
+    // SAFETY: registers callbacks that copy into the static table; then a zeroed `sigaction`
+    // with a valid handler and flags.
     unsafe {
         _dyld_register_func_for_add_image(on_add_image);
+        _dyld_register_func_for_remove_image(on_remove_image);
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = on_fatal_signal as *const () as libc::sighandler_t;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK | libc::SA_RESETHAND;
@@ -238,20 +307,32 @@ pub fn install() {
     }
 }
 
-/// `fin-workers --test-fault`: writes `fault fn <address>` to stderr, then writes to the unmapped
-/// address `0x287` from inside [`fault_here`] (a synchronous fault at a known place).
-/// `--test-fault wait` writes `waiting` (the handler is installed by then) and sleeps a minute,
-/// for a signal another process sends.
+/// The hidden entry `fin-workers --test-fault [libc|wait]`. Without an argument it writes
+/// `fault fn <address>` to stderr, then writes to the unmapped address `0x287` from inside
+/// [`fault_here`] (a fault at a known place in this binary); `libc` makes `strlen` read `0x287`
+/// (a fault inside a system library); `wait` writes `waiting` (the handler is installed by then)
+/// and sleeps a minute, for a signal another process sends.
 pub fn test_fault(args: &[String]) -> ! {
-    if args.get(1).is_some_and(|a| a == "wait") {
-        put(b"waiting\n");
-        std::thread::sleep(std::time::Duration::from_secs(60));
-        std::process::exit(0)
+    match args.get(1).map(String::as_str) {
+        Some("wait") => {
+            put(b"waiting\n");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            std::process::exit(0)
+        }
+        Some("libc") => {
+            put(b"fault in libc\n");
+            // SAFETY: deliberately not: `strlen` reads an unmapped page, which faults.
+            std::hint::black_box(unsafe {
+                libc::strlen(std::hint::black_box(0x287 as *const c_char))
+            });
+        }
+        _ => {
+            put(b"fault fn ");
+            put_num(fault_here as *const () as usize, 16);
+            put(b"\n");
+            fault_here(std::hint::black_box(0x287));
+        }
     }
-    put(b"fault fn ");
-    put_num(fault_here as *const () as usize, 16);
-    put(b"\n");
-    fault_here(std::hint::black_box(0x287));
     std::process::abort()
 }
 
