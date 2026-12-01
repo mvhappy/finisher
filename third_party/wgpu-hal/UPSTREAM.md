@@ -24,8 +24,9 @@ media workers need a Metal shader archive of Finisher's own (spec 7 §25.4).
 
 ## The drift guard
 
-`MANIFEST` (Finisher's) holds the BLAKE3 hash of every tarball file the copy keeps outside the
-patched area (`src/metal/`, `Cargo.toml`), line endings normalised to LF, headed by the version.
+`MANIFEST` (Finisher's) holds the BLAKE3 hash of every tarball file the copy keeps outside
+`src/metal/`, line endings normalised to LF, headed by the version; `Cargo.toml`'s hash is of the
+tarball's with exactly the edits above (`scriptedCargoToml`), so any other change to it fails.
 `scripts/check-wgpu-hal-copy.mjs` (in `pnpm gates`) fails when such a file differs, is added or
 is missing, or when the copy's version is not the one `Cargo.lock` locks; with `--verify` (CI)
 it compares `MANIFEST` with the tarball, whose SHA-256 is the one above, and `--write` rewrites

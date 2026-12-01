@@ -171,11 +171,14 @@ describe("the Metal archive", () => {
   test("a_recording_for_another_key_is_not_published_and_the_grant_stays_off", async () => {
     const sd = serverData();
     expect(await check(bound({ serverData: sd }, recorder()).cache)).toBe("recorded");
+    const currentJson = () => readFileSync(join(sd, SHADER_CACHE_DIR, "current.json"), "utf8");
+    const before = currentJson();
     // The check asks for a new shader build; the recorder answers with the old one.
     const { cache, logs } = bound({ serverData: sd }, recorder(), { ...report(), worker: { ...BUILD, shaderDigest: "ffeeddccbbaa9988", sandbox: "seatbelt" } });
     expect(await check(cache)).toBe("recordFailed");
     expect(logs.join("\n")).toMatch(/not the one the check asked for/);
     expect(cache.spawn("/srv/jobs/j2/tmp")).toEqual({ env: {}, reads: [] });
+    expect(currentJson(), "nothing published on disk").toBe(before);
   });
 
   test("an_unknown_os_build_hands_out_nothing", async () => {

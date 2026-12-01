@@ -1,6 +1,6 @@
 // The patched `wgpu-hal` copy (7C Task 21, #876): Finisher's vendored crates.io wgpu-hal 30.0.1
 // with the Metal shader archive patch (`third_party/wgpu-hal/UPSTREAM.md`, `PATCHES.md`). Every
-// file outside the patched area (`src/metal/` and `Cargo.toml`) must be the tarball's, and the
+// file outside the patched area (`src/metal/`) must be the tarball's (`Cargo.toml` with UPSTREAM.md's edits only), and the
 // copy must be the wgpu-hal version Cargo.lock locks (a `wgpu` upgrade re-copies it). No network:
 // the tree is compared with `MANIFEST`, per-file BLAKE3 hashes of the pinned tarball's files
 // (line endings normalised to LF: git stores the copy with LF, and one tarball file,
@@ -27,15 +27,35 @@ const OWN = ["MANIFEST", "UPSTREAM.md", "PATCHES.md"];
 /** The tarball files the copy leaves out (UPSTREAM.md, "Changed from the tarball"). */
 const DROPPED = /^(?:examples\/|Cargo\.toml\.orig$|Cargo\.lock$|\.cargo_vcs_info\.json$|\.cargo-ok$)/;
 
-/** Finisher's patch may change these: the Metal backend and the manifest of features. */
-export const patched = (p) => p === "Cargo.toml" || p.startsWith("src/metal/");
+/** Finisher's patch changes only the Metal backend freely. */
+export const patched = (p) => p.startsWith("src/metal/");
+
+/**
+ * The tarball's `Cargo.toml` with the edits UPSTREAM.md lists, and nothing else: its
+ * `[[example]]` tables dropped, `MTLBinaryArchive` added to `objc2-metal`'s features and `NSArray`
+ * and `NSURL` to `objc2-foundation`'s. MANIFEST hashes this, so any other change to the copy's
+ * `Cargo.toml` (a licence, a dependency) fails. Throws when an anchor is gone (a new upstream).
+ */
+export function scriptedCargoToml(upstream) {
+  let s = upstream.replace(/\n\[\[example\]\]\n(?:[^[\n].*\n)*/g, "\n");
+  const add = (anchor, text) => {
+    if (s.split(anchor).length !== 2) throw new Error(`Cargo.toml: the anchor ${JSON.stringify(anchor)} is not there once`);
+    s = s.replace(anchor, text);
+  };
+  add('    "MTLAllocation",\n', '    "MTLAllocation",\n    "MTLBinaryArchive",\n');
+  add('    "NSError",\n    "NSProcessInfo",\n    "NSRange",\n    "NSString",\n]', '    "NSArray",\n    "NSError",\n    "NSProcessInfo",\n    "NSRange",\n    "NSString",\n    "NSURL",\n]');
+  return s;
+}
 
 const lf = (b) => Buffer.from(b.toString("latin1").replaceAll("\r\n", "\n"), "latin1");
 
 /** `{ version, hashes: Map<path, blake3> }` of a tarball tree, the dropped and patched files left out. */
 export function manifestOf(tree, version) {
   const hashes = new Map();
-  for (const [p, b] of tree) if (!DROPPED.test(p) && !patched(p)) hashes.set(p, blake3(lf(b)));
+  for (const [p, b] of tree) {
+    if (DROPPED.test(p) || patched(p)) continue;
+    hashes.set(p, blake3(lf(p === "Cargo.toml" ? Buffer.from(scriptedCargoToml(lf(b).toString("utf8"))) : b)));
+  }
   return { version, hashes };
 }
 
@@ -64,8 +84,8 @@ export function check({ tree, manifest, copyVersion, locked }) {
   const out = [];
   for (const [p, bytes] of tree) {
     if (OWN.includes(p) || patched(p)) continue;
-    if (!manifest.hashes.has(p)) out.push(`WGPU_HAL_COPY: ${p} is not in the 30.0.1 tarball's MANIFEST (only src/metal/ and Cargo.toml carry Finisher's patch)`);
-    else if (manifest.hashes.get(p) !== blake3(lf(bytes))) out.push(`WGPU_HAL_COPY: ${p} differs from the tarball (only src/metal/ and Cargo.toml carry Finisher's patch)`);
+    if (!manifest.hashes.has(p)) out.push(`WGPU_HAL_COPY: ${p} is not in the 30.0.1 tarball's MANIFEST (only src/metal/ carries Finisher's patch; Cargo.toml only UPSTREAM.md's edits)`);
+    else if (manifest.hashes.get(p) !== blake3(lf(bytes))) out.push(`WGPU_HAL_COPY: ${p} differs from the tarball (only src/metal/ carries Finisher's patch; Cargo.toml only UPSTREAM.md's edits)`);
   }
   for (const p of manifest.hashes.keys()) {
     if (patched(p)) out.push(`WGPU_HAL_COPY: MANIFEST lists ${p}, which is in the patched area`);
