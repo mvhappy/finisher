@@ -48,7 +48,7 @@ import { type PinDeps, defaultPinDeps, devCodexBinary } from "./pin.ts";
 import { checkProbed, type CliIdentity, type CliSearch, cliIdentity, identityKey, invalidateCliSearch, type Located } from "../cli/locate.ts";
 import { codexInstallRead } from "./install.ts";
 import { CODEX_SPEC, codexNotInstalled, codexSearch, locateCodex } from "./locate.ts";
-import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostRefusal } from "./host.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, type CodexHost, codeModeHostRefusal } from "./host.ts";
 import { resolveLoginEnv, resolveLoginPath } from "../../sandbox/login-path.ts";
 import { codexRpc } from "./rpc.ts";
 import { SEMVER } from "./version.ts";
@@ -87,7 +87,7 @@ export interface CodexDetection {
   /** `real`'s identity when probed: a launch refuses another (`checkProbed`). */
   readonly identity?: CliIdentity;
   /** Its code-mode host, checked as it is (`host.ts`, #831): a launch refuses another file. */
-  readonly host?: Located;
+  readonly host?: CodexHost;
   readonly version: string;
   /** The tested version (the drift reference, `pin.ts`). */
   readonly pinned: string;
@@ -308,7 +308,7 @@ export function codexDetectionKept(real: string, identity: CliIdentity | undefin
   return key !== undefined && (versions.has(key) || schemaKnown(key) || [...accounts.keys()].some((k) => k.endsWith(`\0${key}`)));
 }
 
-function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | undefined, pinned: string, home: string): Effect.Effect<Answer, FinError> {
+function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | undefined, pinned: string, home: string, hostVersion: (version: string) => void): Effect.Effect<Answer, FinError> {
   const ms = deps.timeoutMs ?? DETECT_TIMEOUT_MS;
   const deadline: Deadline = { ms, after: deps.after ?? systemTimer };
   const now = deps.now ?? Date.now;
@@ -368,7 +368,7 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
       yield* unchanged;
       const verdict = yield* sync(() => codexSchemaVerdict(referenceSchema(pinned), schema, version, pinned));
       if ("problem" in verdict) return yield* Effect.fail(verdict.problem);
-      yield* sync(() => checkCodeModeHostVersion(real, version, { platform: deps.platform ?? deps.sandbox.platform ?? process.platform }));
+      yield* sync(() => hostVersion(version));
       const added = verdict.added;
       if (answer === undefined) {
         const readAt = Date.now();
@@ -411,14 +411,14 @@ export function detectCodex(deps: CodexDetectDeps): Effect.Effect<CodexDetection
     const settings = (deps.settings ?? (() => codexSettings(deps.sandbox.serverData)))();
     // The file the search checked, and its identity then (review of e1c555581): never resolved afresh.
     const { path, real, identity } = yield* Effect.tryPromise({ try: () => findCodex(deps, settings, pin), catch: (e) => e as FinError });
-    const host = yield* sync(() => checkCodeModeHost(real, { platform: deps.platform ?? deps.sandbox.platform ?? process.platform, ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }), ...(deps.trust === undefined ? {} : { trust: deps.trust }), dev: devCodexBinary(pin) !== undefined }));
     // Unreadable here: nothing is kept, and the probe refuses it (`binaryChanged`).
     const key = identityKey(real, identity);
     const home = yield* Effect.tryPromise({ try: () => cliHomeKey(HARNESS, deps.sandbox.serverData, deps.platform ?? deps.sandbox.platform ?? process.platform, deps.sandbox.parent ?? process.env), catch: (e) => toFinError(e) });
+    const host = yield* sync(() => checkCodeModeHost(real, { platform: deps.platform ?? deps.sandbox.platform ?? process.platform, ...(home === "" ? {} : { codexHome: home }), ...(deps.isFile === undefined ? {} : { isFile: deps.isFile }), ...(deps.trust === undefined ? {} : { trust: deps.trust }), dev: devCodexBinary(pin) !== undefined }));
     const flightKey = key === undefined ? undefined : `${deps.sandbox.serverData}\0${home}\0${key}`;
     let flight = flightKey === undefined ? undefined : flights.get(flightKey);
     if (flight === undefined) {
-      const started = Effect.runPromiseExit(probe(deps, real, identity, pin.version, home));
+      const started = Effect.runPromiseExit(probe(deps, real, identity, pin.version, home, (v) => checkCodeModeHostVersion(host, v)));
       flight = started;
       if (flightKey !== undefined) {
         flights.set(flightKey, started);

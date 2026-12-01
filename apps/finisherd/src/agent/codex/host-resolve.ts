@@ -1,0 +1,150 @@
+// Which code-mode host Codex 0.167 starts (#831; `host.ts` checks it): Codex's own resolver,
+// `codex-rs/install-context/src/lib.rs` at tag `rust-v0.167.0`, step for step, for the binary a
+// launch runs (`real`, canonical: what `current_exe` names, Finisher launching the canonical path).
+//
+// 1. **The package layout** (`CodexPackageLayout::from_exe`), from the binary's folder:
+//    - on Windows only, WinGet's: the folder holds `codex-package.json` with `layoutVersion: 1`
+//      and `entrypoint` naming this very file; the folder is the package and its `bin`;
+//    - a folder named `bin`, `codex-resources` (its sibling `bin`) or macOS's
+//      `CodexCLI.app/Contents/MacOS` (the bundle's sibling `bin`): that `bin` must be a folder and
+//      its parent hold `codex-package.json`, else there is no layout.
+//    The package's `codex-resources` (and `codex-path`) count when they are folders.
+// 2. **The standalone install** (`standalone_install_method`): the package folder (without a
+//    layout, the binary's folder) under `<CODEX_HOME>/packages/standalone/releases`, both
+//    canonical; its `codex-resources` counts when it is a folder. `CODEX_HOME` is the one the
+//    session runs Codex on (`cli-home-choice.ts`).
+// 3. **The host** (`code_mode_host_program`), the first regular file (links followed) of: the
+//    layout's `codex-resources/<host>`, the standalone's `codex-resources/<host>`, then
+//    `<folder>/<host>` where the folder is the layout's `bin`, else the standalone release folder,
+//    else the binary's folder (canonical). None: Codex still names `<binary's folder>/<host>`, and
+//    starting it fails, so Finisher refuses it (`found: false`).
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { posix, win32 } from "node:path";
+
+/** The host's name on `platform`. */
+export const codeModeHostName = (platform: NodeJS.Platform) => (platform === "win32" ? "codex-code-mode-host.exe" : "codex-code-mode-host");
+
+const MANIFEST = "codex-package.json";
+const RESOURCES = "codex-resources";
+
+/** What the resolver reads (tests: a fake file system). */
+export interface HostFs {
+  /** A regular file, links followed (Rust's `Path::is_file`). */
+  readonly isFile: (p: string) => boolean;
+  /** A folder, links followed (`Path::is_dir`). */
+  readonly isDir: (p: string) => boolean;
+  /** The file's text, `undefined` when it cannot be read. */
+  readonly read: (p: string) => string | undefined;
+  /** The canonical path, `undefined` when it cannot be resolved. */
+  readonly realpath: (p: string) => string | undefined;
+}
+
+const stat = (p: string) => {
+  try {
+    return statSync(p);
+  } catch {
+    return undefined;
+  }
+};
+
+export const NODE_HOST_FS: HostFs = {
+  isFile: (p) => stat(p)?.isFile() === true,
+  isDir: (p) => stat(p)?.isDirectory() === true,
+  read: (p) => {
+    try {
+      return readFileSync(p, "utf8");
+    } catch {
+      return undefined;
+    }
+  },
+  realpath: (p) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return undefined;
+    }
+  },
+};
+
+/** A Codex package (`CodexPackageLayout`): its root (holding the manifest), `bin` and resources. */
+export interface CodexLayout {
+  readonly packageDir: string;
+  readonly binDir: string;
+  readonly resourcesDir?: string;
+}
+
+export interface ResolvedHost {
+  /** The path Codex starts (as it names it: not resolved). */
+  readonly path: string;
+  /** A regular file there (else Codex's start fails). */
+  readonly found: boolean;
+  /** The package, when the binary is in one: its manifest names the release. */
+  readonly layout?: CodexLayout;
+}
+
+const pathOf = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
+
+function fromBin(bin: string, platform: NodeJS.Platform, fs: HostFs): CodexLayout | undefined {
+  const p = pathOf(platform);
+  if (!fs.isDir(bin)) return undefined;
+  const pkg = p.dirname(bin);
+  if (!fs.isFile(p.join(pkg, MANIFEST))) return undefined;
+  const res = p.join(pkg, RESOURCES);
+  return { packageDir: pkg, binDir: bin, ...(fs.isDir(res) ? { resourcesDir: res } : {}) };
+}
+
+/** `CodexPackageLayout::from_exe` for the canonical binary `exe` (module docs, 1). */
+export function codexLayout(exe: string, platform: NodeJS.Platform, fs: HostFs = NODE_HOST_FS): CodexLayout | undefined {
+  const p = pathOf(platform);
+  const dir = p.dirname(exe);
+  if (platform === "win32") {
+    const text = fs.read(p.join(dir, MANIFEST));
+    let meta: { layoutVersion?: unknown; entrypoint?: unknown } | undefined;
+    try {
+      meta = text === undefined ? undefined : (JSON.parse(text) as typeof meta);
+    } catch {
+      meta = undefined;
+    }
+    if (meta?.layoutVersion === 1 && meta.entrypoint === p.basename(exe)) {
+      const res = p.join(dir, RESOURCES);
+      return { packageDir: dir, binDir: dir, ...(fs.isDir(res) ? { resourcesDir: res } : {}) };
+    }
+  }
+  const name = p.basename(dir);
+  if (name === "bin") return fromBin(dir, platform, fs);
+  if (name === RESOURCES) return fromBin(p.join(p.dirname(dir), "bin"), platform, fs);
+  if (name === "MacOS") {
+    const contents = p.dirname(dir);
+    const bundle = p.dirname(contents);
+    if (p.basename(contents) !== "Contents" || p.basename(bundle) !== "CodexCLI.app") return undefined;
+    return fromBin(p.join(p.dirname(bundle), "bin"), platform, fs);
+  }
+  return undefined;
+}
+
+/** Whether `child` is `parent` or under it, component by component (Rust's `Path::starts_with`). */
+function under(child: string, parent: string, platform: NodeJS.Platform): boolean {
+  const rel = pathOf(platform).relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !pathOf(platform).isAbsolute(rel));
+}
+
+/**
+ * The host Codex at `exe` (canonical) starts with `codexHome` as its `CODEX_HOME` (module docs).
+ * `codexHome` absent or unresolvable: no standalone install, as in Codex.
+ */
+export function resolveCodeModeHost(exe: string, platform: NodeJS.Platform, codexHome: string | undefined, fs: HostFs = NODE_HOST_FS): ResolvedHost {
+  const p = pathOf(platform);
+  const name = codeModeHostName(platform);
+  const layout = codexLayout(exe, platform, fs);
+  const home = codexHome === undefined || codexHome === "" ? undefined : fs.realpath(codexHome);
+  const releaseDir = layout?.packageDir ?? p.dirname(exe);
+  const standalone = home !== undefined && under(releaseDir, p.join(home, "packages", "standalone", "releases"), platform);
+  const standaloneRes = standalone && fs.isDir(p.join(releaseDir, RESOURCES)) ? p.join(releaseDir, RESOURCES) : undefined;
+  const at = (path: string): ResolvedHost => ({ path, found: true, ...(layout === undefined ? {} : { layout }) });
+  for (const res of [layout?.resourcesDir, standaloneRes]) {
+    if (res !== undefined && fs.isFile(p.join(res, name))) return at(p.join(res, name));
+  }
+  const dir = layout?.binDir ?? (standalone ? releaseDir : (fs.realpath(p.dirname(exe)) ?? undefined));
+  if (dir !== undefined && fs.isFile(p.join(dir, name))) return at(p.join(dir, name));
+  return { path: p.join(p.dirname(exe), name), found: false, ...(layout === undefined ? {} : { layout }) };
+}

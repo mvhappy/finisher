@@ -40,6 +40,7 @@ import { type AgentPlaces, checkAgentRoots, checkConfig, checkInitialize, checkI
 import { placerFor } from "./agent-places.ts";
 import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
 import { type CodexRpc, codexRpc } from "./rpc.ts";
+import type { CodexLaunchGuard } from "./host.ts";
 
 export type { CodexProbe } from "./probe-types.ts";
 export { type CodexInstanceGate, checkInstance, type InstanceFacts, type InstanceItem, instanceGate } from "./probe-check.ts";
@@ -64,6 +65,8 @@ export interface CodexProbeDeps {
   readonly os?: NodeJS.Platform;
   /** How long the whole exchange may take (default 30 s). */
   readonly timeoutMs?: number;
+  /** Detection's last checks before the exec and its checked code-mode host's read grant (`host.ts`, #831). */
+  readonly guard?: CodexLaunchGuard;
 }
 
 export interface ProbeKey {
@@ -291,7 +294,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
   // The user's Codex install is read, as for a session (`adapter.ts`, `install.ts`).
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), node] }));
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), ...(deps.guard?.extraRead ?? []), node], ...(deps.guard === undefined ? {} : { beforeExec: deps.guard.beforeExec }) }));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).
@@ -341,7 +344,7 @@ export function probeCodex(deps: CodexProbeDeps): Effect.Effect<CodexProbeResult
   });
 }
 /** A probe of `binary` in `mode` (`probeCodex` with the server's sandbox). */
-export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string) => Effect.Effect<CodexProbeResult, FinError>;
+export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string, guard?: CodexLaunchGuard) => Effect.Effect<CodexProbeResult, FinError>;
 
 /**
  * `probe` with one run at a time per `(binary, mode)`: callers at once (planning's seed, #834, and
@@ -353,12 +356,12 @@ export type CodexProbeRun = (binary: string, mode: CodexMode, version?: string) 
  */
 export function sharedCodexProbe(probe: CodexProbeRun): CodexProbeRun {
   const flights = new Map<string, Promise<Exit.Exit<CodexProbeResult, FinError>>>();
-  return (binary, mode, version) =>
+  return (binary, mode, version, guard) =>
     Effect.gen(function* () {
       const key = `${binary}\0${mode}\0${version ?? ""}`;
       let flight = flights.get(key);
       if (flight === undefined) {
-        const started = Effect.runPromiseExit(probe(binary, mode, version));
+        const started = Effect.runPromiseExit(probe(binary, mode, version, guard));
         flight = started;
         flights.set(key, started);
         void started.finally(() => {

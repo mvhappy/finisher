@@ -4,13 +4,14 @@
 // Codex runs then. Everything runs `fake-codex` (no real CLI, no sign-in).
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type CodexDetectDeps, codexProviderInfo, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
-import { checkCodeModeHost, checkCodeModeHostVersion, checkHostProbed, codeModeHostName, codeModeHostPath, codexRepair } from "../src/agent/codex/host.ts";
+import { checkCodeModeHost, checkCodeModeHostVersion, codeModeHostName, codexLaunchGuard, codexRepair, type HostFs, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
+import { probeCodex } from "../src/agent/codex/probe.ts";
 import { type PinDeps, pinnedCodexVersion } from "../src/agent/codex/pin.ts";
 import { providerLine } from "../src/agent/console.ts";
 import type { SessionSandboxDeps } from "../src/agent/sandbox.ts";
@@ -181,25 +182,80 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     writeFileSync(join(pkg, "codex-package.json"), "{");
     invalidateCodexDetection();
     expect(await Effect.runPromise(detectCodex(searched(fake.bin)))).toMatchObject({ version: PIN });
-    expect(() => checkCodeModeHostVersion("/a/bin/codex", "1.0.0", { platform: "linux", readPackage: () => undefined })).not.toThrow();
-    // Only a `bin/` folder's parent is the package.
-    expect(() => checkCodeModeHostVersion("/a/codex", "1.0.0", { platform: "linux", readPackage: () => '{"version":"0.1.0"}' })).not.toThrow();
+    const h = { path: "/a/bin/codex-code-mode-host", codex: "/a/bin/codex", manifest: "/a/codex-package.json" };
+    expect(() => checkCodeModeHostVersion(h, "1.0.0", () => undefined)).not.toThrow();
+    // Not in a package: no manifest, presence only.
+    expect(() => checkCodeModeHostVersion({ path: "/a/codex-code-mode-host", codex: "/a/codex" }, "1.0.0", () => '{"version":"0.1.0"}')).not.toThrow();
+    // The semver core decides: build metadata and a prerelease tag are not another release.
+    for (const v of ["1.0.0+vendor", "1.0.0", "1.0.0-rc.1"]) expect(() => checkCodeModeHostVersion(h, "1.0.0", () => JSON.stringify({ version: v })), v).not.toThrow();
+    expect(() => checkCodeModeHostVersion(h, "1.0.0+build.7", () => '{"version":"1.0.1"}')).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostMismatch" }) }));
   });
 
-  test.skipIf(NO_FAKE)("a_launch_refuses_another_host_file_than_detection_checked", async () => {
-    const fake = installFake("swap");
-    const host = located(join(fake.dir, HOST));
-    expect(checkHostProbed(host)).toBe(host.real);
-    appendFileSync(join(fake.dir, HOST), "swapped");
-    expect(() => checkHostProbed(host)).toThrow(expect.objectContaining({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged" } }));
+  test.skipIf(NO_FAKE || WIN)("a_launch_rechecks_the_lookup_path: a repointed link, another file, a new host Codex would prefer", async () => {
+    const fake = installFake("recheck");
+    const real = realpathSync(fake.bin);
+    const host = join(fake.dir, HOST);
+    // The host is a link to a file in the same trusted install.
+    const v1 = join(fake.dir, "host-v1");
+    unlinkSync(host);
+    writeFileSync(v1, "v1", { mode: 0o755 });
+    symlinkSync(v1, host);
+    const checked = checkCodeModeHost(real, { platform: process.platform });
+    expect(checked).toMatchObject({ path: host, real: v1, trusted: true });
+    expect(recheckCodeModeHost(checked, process.platform)).toBe(v1);
+    // Repointed while the old target stays: the target's own identity is unchanged, the lookup path is not.
+    const v2 = join(fake.dir, "host-v2");
+    writeFileSync(v2, "v2", { mode: 0o755 });
+    unlinkSync(host);
+    symlinkSync(v2, host);
+    const e = (() => {
+      try {
+        recheckCodeModeHost(checked, process.platform);
+      } catch (x) {
+        return x as FinError;
+      }
+      return undefined;
+    })();
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { harness: "codex", reason: "binaryChanged", at: host } });
+    expect(e?.message).toContain(`it now leads to ${v2}`);
+    expect(e?.fix).toContain("update or repair your Codex install");
+    // The same file changed in place.
+    unlinkSync(host);
+    symlinkSync(v1, host);
+    appendFileSync(v1, "swapped");
+    expect(() => recheckCodeModeHost(checked, process.platform)).toThrow(expect.objectContaining({ message: expect.stringContaining("another file now") }));
     // Detection that checked none is never a pass.
-    expect(() => checkHostProbed(undefined)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "binaryChanged" }) }));
+    expect(() => recheckCodeModeHost(undefined, process.platform)).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "binaryChanged" }) }));
+  });
+
+  test.skipIf(NO_FAKE || WIN)("a_launch_refuses_when_codex_would_now_start_another_host (a package's codex-resources)", async () => {
+    const pkg = join(tmp, "pkg");
+    const fake = installFake(join("pkg", "bin"));
+    writeFileSync(join(pkg, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN }));
+    const checked = checkCodeModeHost(realpathSync(fake.bin), { platform: process.platform });
+    expect(checked.path).toBe(join(fake.dir, HOST));
+    mkdirSync(join(pkg, "codex-resources"));
+    writeFileSync(join(pkg, "codex-resources", HOST), "", { mode: 0o755 });
+    expect(() => recheckCodeModeHost(checked, process.platform)).toThrow(expect.objectContaining({ message: expect.stringContaining("Codex would now start another file") }));
+  });
+
+  test.skipIf(NO_FAKE || WIN)("the_probe_and_the_session_get_the_guard: the host's grant and the last checks before the exec", async () => {
+    const fake = installFake("guard");
+    const real = realpathSync(fake.bin);
+    const host = checkCodeModeHost(real, { platform: process.platform, dev: true });
+    const guard = codexLaunchGuard({ ...located(fake.bin), host }, process.platform);
+    expect(guard.extraRead).toEqual([join(dirname(real), HOST)]);
+    expect(() => guard.beforeExec()).not.toThrow();
+    // The probe runs it as its spawn's last step: a host changed by then stops the probe before Codex runs.
+    appendFileSync(join(fake.dir, HOST), "swapped");
+    const exit = await Effect.runPromiseExit(probeCodex({ sandbox: sandboxDeps(), binary: real, timeoutMs: 15_000, mode: "auto", guard }));
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain("binaryChanged");
+    expect(existsSync(fake.observed)).toBe(false);
   });
 });
 
-test("the_host_path_and_the_repair_per_install_kind", () => {
-  expect(codeModeHostPath("/o/vendor/t/bin/codex", "linux")).toBe("/o/vendor/t/bin/codex-code-mode-host");
-  expect(codeModeHostPath("C:\\n\\bin\\codex.exe", "win32")).toBe("C:\\n\\bin\\codex-code-mode-host.exe");
+test("the_repair_per_install_kind", () => {
   expect(codexRepair("/h/.local/share/mise/installs/codex/0.167.1/node_modules/.mise/@openai+codex-linux-x64@0.167.1-linux-x64/node_modules/@openai/codex-linux-x64/vendor/x/bin/codex")).toContain("mise install codex@latest");
   expect(codexRepair("/h/.local/share/pnpm/global/5/.pnpm/@openai+codex-linux-x64@0.167.1/node_modules/@openai/codex-linux-x64/vendor/x/bin/codex")).toContain("pnpm add -g @openai/codex@latest");
   expect(codexRepair("/opt/homebrew/Cellar/codex/0.167.1/bin/codex")).toContain("brew upgrade codex");
@@ -210,4 +266,72 @@ test("the_host_path_and_the_repair_per_install_kind", () => {
   const isFile = (p: string) => p === "/f/bin/codex-code-mode-host";
   expect(checkCodeModeHost("/f/bin/codex", { platform: "linux", isFile })).toMatchObject({ path: "/f/bin/codex-code-mode-host" });
   expect(() => checkCodeModeHost("/g/bin/codex", { platform: "linux", isFile })).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostMissing", at: "/g/bin/codex-code-mode-host" }) }));
+});
+
+/** A fake file system: files (with their text) and folders; `realpath` is the identity. */
+function fakeFs(files: Record<string, string>, dirs: readonly string[]): HostFs {
+  return { isFile: (p) => Object.hasOwn(files, p), isDir: (p) => dirs.includes(p), read: (p) => files[p], realpath: (p) => (Object.hasOwn(files, p) || dirs.includes(p) ? p : undefined) };
+}
+
+describe("which host Codex 0.167 starts (its install-context resolver, every layout)", () => {
+  const H = "codex-code-mode-host";
+  const M = '{"layoutVersion":1,"version":"0.167.0"}';
+  test("a package: codex-resources first, then bin; no manifest is no package", () => {
+    const both = fakeFs({ "/p/bin/codex": "", "/p/codex-package.json": M, [`/p/codex-resources/${H}`]: "", [`/p/bin/${H}`]: "" }, ["/p/bin", "/p/codex-resources", "/p"]);
+    expect(resolveCodeModeHost("/p/bin/codex", "linux", undefined, both)).toMatchObject({ path: `/p/codex-resources/${H}`, found: true, layout: { packageDir: "/p", binDir: "/p/bin" } });
+    const bin = fakeFs({ "/p/bin/codex": "", "/p/codex-package.json": M, [`/p/bin/${H}`]: "" }, ["/p/bin", "/p"]);
+    expect(resolveCodeModeHost("/p/bin/codex", "linux", undefined, bin)).toMatchObject({ path: `/p/bin/${H}`, found: true });
+    // No manifest: no layout, so `codex-resources` is not looked at; the binary's folder is.
+    const bare = fakeFs({ "/p/bin/codex": "", [`/p/codex-resources/${H}`]: "" }, ["/p/bin", "/p/codex-resources", "/p"]);
+    expect(resolveCodeModeHost("/p/bin/codex", "linux", undefined, bare)).toEqual({ path: `/p/bin/${H}`, found: false });
+  });
+
+  test("a binary in codex-resources: the package's bin beside it", () => {
+    const fs = fakeFs({ "/p/codex-resources/codex": "", "/p/codex-package.json": M, [`/p/bin/${H}`]: "" }, ["/p/bin", "/p/codex-resources", "/p"]);
+    expect(resolveCodeModeHost("/p/codex-resources/codex", "linux", undefined, fs)).toMatchObject({ path: `/p/bin/${H}`, found: true, layout: { binDir: "/p/bin" } });
+  });
+
+  test("macOS's provisioned CodexCLI.app: the outer package's bin, not beside the binary", () => {
+    const exe = "/o/CodexCLI.app/Contents/MacOS/codex";
+    const fs = fakeFs({ [exe]: "", "/o/codex-package.json": M, [`/o/bin/${H}`]: "", [`/o/CodexCLI.app/Contents/MacOS/${H}`]: "" }, ["/o/bin", "/o"]);
+    expect(resolveCodeModeHost(exe, "darwin", undefined, fs)).toMatchObject({ path: `/o/bin/${H}`, found: true });
+    // Another bundle name is no layout: beside the binary.
+    const other = "/o/Other.app/Contents/MacOS/codex";
+    expect(resolveCodeModeHost(other, "darwin", undefined, fakeFs({ [other]: "", "/o/codex-package.json": M, [`/o/bin/${H}`]: "" }, ["/o/bin", "/o", "/o/Other.app/Contents/MacOS"]))).toEqual({ path: `/o/Other.app/Contents/MacOS/${H}`, found: false });
+  });
+
+  test("WinGet: the package root names this executable as its entrypoint (Windows only)", () => {
+    const exe = "C:\\w\\codex-x86_64-pc-windows-msvc.exe";
+    const win = (entrypoint: string) => fakeFs({ [exe]: "", "C:\\w\\codex-package.json": JSON.stringify({ layoutVersion: 1, entrypoint }), [`C:\\w\\codex-resources\\${H}.exe`]: "", [`C:\\w\\${H}.exe`]: "" }, ["C:\\w", "C:\\w\\codex-resources"]);
+    expect(resolveCodeModeHost(exe, "win32", undefined, win("codex-x86_64-pc-windows-msvc.exe"))).toMatchObject({ path: `C:\\w\\codex-resources\\${H}.exe`, layout: { packageDir: "C:\\w" } });
+    // Another entrypoint: not this package; the binary's folder.
+    const r = resolveCodeModeHost(exe, "win32", undefined, win("codex.exe"));
+    expect(r).toEqual({ path: `C:\\w\\${H}.exe`, found: true });
+    // Elsewhere the root manifest is not read.
+    const posixExe = "/w/codex";
+    expect(resolveCodeModeHost(posixExe, "linux", undefined, fakeFs({ [posixExe]: "", "/w/codex-package.json": JSON.stringify({ layoutVersion: 1, entrypoint: "codex" }), [`/w/codex-resources/${H}`]: "" }, ["/w", "/w/codex-resources"]))).toEqual({ path: `/w/${H}`, found: false });
+  });
+
+  test("a legacy standalone release under CODEX_HOME: its codex-resources first, only for that home", () => {
+    const rel = "/h/.codex/packages/standalone/releases/0.167.0-x86_64-unknown-linux-musl";
+    const fs = fakeFs({ [`${rel}/codex`]: "", [`${rel}/codex-resources/${H}`]: "", [`${rel}/${H}`]: "" }, ["/h/.codex", rel, `${rel}/codex-resources`]);
+    expect(resolveCodeModeHost(`${rel}/codex`, "linux", "/h/.codex", fs)).toEqual({ path: `${rel}/codex-resources/${H}`, found: true });
+    // Another home (or none): not a standalone install, so beside the binary.
+    expect(resolveCodeModeHost(`${rel}/codex`, "linux", "/other", fakeFs({ [`${rel}/codex`]: "", [`${rel}/codex-resources/${H}`]: "", [`${rel}/${H}`]: "" }, ["/other", rel, `${rel}/codex-resources`]))).toEqual({ path: `${rel}/${H}`, found: true });
+    expect(resolveCodeModeHost(`${rel}/codex`, "linux", undefined, fs)).toEqual({ path: `${rel}/${H}`, found: true });
+  });
+
+  test.skipIf(NO_FAKE || WIN)("detection checks the host Codex picks: a package's codex-resources over bin, end to end", async () => {
+    const pkg = join(tmp, "npm", "vendor", "x86_64-unknown-linux-musl");
+    const fake = installFake(join("npm", "vendor", "x86_64-unknown-linux-musl", "bin"));
+    writeFileSync(join(pkg, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN }));
+    mkdirSync(join(pkg, "codex-resources"));
+    const preferred = join(pkg, "codex-resources", HOST);
+    writeFileSync(preferred, "", { mode: 0o755 });
+    expect(await Effect.runPromise(detectCodex(searched(fake.bin)))).toMatchObject({ host: { path: preferred, trusted: true } });
+    // The preferred one untrusted: refused, though a good one sits in bin (Codex would not start that one).
+    chmodSync(preferred, 0o777);
+    invalidateCodexDetection();
+    expect(await failure(detectCodex(searched(fake.bin)))).toMatchObject({ details: { reason: "codeModeHostUntrusted", at: preferred } });
+  });
 });

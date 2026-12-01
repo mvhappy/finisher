@@ -11,7 +11,7 @@ import { expect } from "vitest";
 import type { CallGate, ProviderSession, SessionSpec } from "../../src/agent/adapter.ts";
 import { CodexAdapter, type CodexDeps, type CodexRequests } from "../../src/agent/codex/adapter.ts";
 import type { CodexDetection } from "../../src/agent/codex/detect.ts";
-import { codeModeHostPath } from "../../src/agent/codex/host.ts";
+import { checkCodeModeHost } from "../../src/agent/codex/host.ts";
 import { CodexModelCache } from "../../src/agent/codex/models.ts";
 import { pinnedCodexVersion } from "../../src/agent/codex/pin.ts";
 import { openSessionSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps, type SpawnOptions } from "../../src/agent/sandbox.ts";
@@ -254,7 +254,7 @@ export async function openWatched(ctx: Ctx, script: Record<string, unknown>, opt
         };
       }),
   };
-  const detection: CodexDetection = { ...located(rig.fake.bin), host: located(codeModeHostPath(realpathSync(rig.fake.bin), process.platform)), version: PIN, pinned: PIN, signedIn: true, authMethod: "chatgpt", planType: "plus", ...opts.detection };
+  const detection: CodexDetection = { ...located(rig.fake.bin), host: checkCodeModeHost(realpathSync(rig.fake.bin), { platform: process.platform, dev: true }), version: PIN, pinned: PIN, signedIn: true, authMethod: "chatgpt", planType: "plus", ...opts.detection };
   const adapter = CodexAdapter({
     sandbox: rig.sandboxDeps,
     sessions: { get: (id) => (id === rig.session.id ? rig.session : undefined) },
