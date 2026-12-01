@@ -70,8 +70,12 @@ const ChallengeField = Schema.optional(Schema.String);
 /** `blake3:` and 64 lower-case hex digits: the whole file's hash (arch D40, mobile decisions §2 "Assets"). */
 export const IngestContentHashSchema = Schema.String.check(Schema.isPattern(/^blake3:[0-9a-f]{64}$/));
 
-/** An upload session's id: what goes after `/ingest/` in the chunk route, so URL-safe. */
-export const IngestSessionIdSchema = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
+/**
+ * An upload session's id: what goes after `/ingest/` in the chunk route, so URL-safe, and the
+ * staging folder's name, so lower-case only (one id is one name on a case-insensitive volume;
+ * fin-node's staging refuses any other).
+ */
+export const IngestSessionIdSchema = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
 
 const MAX_NAME_BYTES = 255;
 /**

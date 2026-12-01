@@ -8,7 +8,9 @@
 //! `qualityGuidance` and the GPU's `deviceId` are the report's `profile`, `guidance` and
 //! `device`), plus `guidance`: one line
 //! per gap (`"<codec> <profile> <depth>-bit: <code>[ <batch>]: <fix>"`) and per encoder and
-//! decoder the probe left out (no job opens those: the server hands each job the list). `decode` and `encode` are `hw`, `sw` or `none`;
+//! decoder the probe left out (no job opens those: the server hands each job the list). `decode`
+//! and `encode` are `hw`, `sw`, `none` or `unknown` (only a timeout left the row without a
+//! backend, #1018: the answer is `provisional`, asked again);
 //! `gpu: null` means no adapter (not even a software one) can be opened, so nothing renders. The
 //! server asks a warm worker once and keeps the answer for its run.
 

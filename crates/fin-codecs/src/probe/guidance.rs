@@ -31,6 +31,10 @@ pub enum Gap {
     /// A hardware encoder did not finish the probe's test clip in time and is left out until
     /// the probe runs again (a busy machine can cause it; every OS).
     EncoderHungClip,
+    /// A hardware encoder did not open for the probe's test clip, twice, for a reason that
+    /// may be the machine's load (`open_failure.rs`), and is left out until the probe runs
+    /// again (every OS, #1018).
+    EncoderBusyOpen,
     /// ProRes decode where the OS has none (off macOS).
     ProResPlugin,
     /// HEVC export: Finisher has no built-in HEVC encoder anywhere (owner decision 9).
@@ -59,6 +63,7 @@ pub const GAPS: &[Gap] = &[
     Gap::GpuDriverDecode,
     Gap::EncoderFailedClip,
     Gap::EncoderHungClip,
+    Gap::EncoderBusyOpen,
     Gap::ProResPlugin,
     Gap::HevcExportPlugin,
     Gap::H264ExportPluginLinux,
@@ -149,6 +154,14 @@ pub const fn row(gap: Gap) -> GuidanceRow {
             "the hardware encoder did not finish the capability probe's test clip in time and \
              is not used for now (a busy machine can cause this; the server probes again \
              shortly): if it stays out, update the OS or the GPU driver, then restart finisherd",
+        ),
+        Gap::EncoderBusyOpen => r(
+            C::GpuDriver,
+            None,
+            ENCODE,
+            "the hardware encoder did not open for the capability probe's test clip and is not \
+             used for now (a busy machine can cause this; the server probes again shortly): if \
+             it stays out, update the OS or the GPU driver, then restart finisherd",
         ),
         Gap::ProResPlugin => r(
             C::CodecPlugin,
