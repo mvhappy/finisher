@@ -42,7 +42,7 @@
 // - **Grants.** Each database file is a `read` grant (the spawner maps `gpu-shader-cache/` as a
 //   cache: read-only, `fin_sandbox::spawner::grants::CACHE_DIRS`), nothing else of the
 //   directory; the Landlock profile refuses a granted path with a link on it.
-import { constants, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { constants, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -54,6 +54,7 @@ import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
 import type { MediaKindRegister } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { jobDirs } from "../jobs/files.ts";
+import { realPathNative } from "../real-path.ts";
 import { foundMetalArchive, macosBuild, METAL_ARCHIVE, METAL_ARCHIVE_CAP, METAL_ARCHIVE_ENV, type MetalRecorder, recordMetalArchive } from "./shader-cache-metal.ts";
 
 /** `<serverData>/gpu-shader-cache/`. */
@@ -396,7 +397,7 @@ export class ShaderCache {
     const want = join(this.#serverData, SHADER_CACHE_DIR);
     await mkdir(want, { recursive: true, mode: 0o755 });
     if ((await lstat(want)).isSymbolicLink()) throw fail(`${SHADER_CACHE_DIR}/ is a link`);
-    this.#root = realpathSync(want);
+    this.#root = realPathNative(want);
     return this.#root;
   }
 
@@ -453,7 +454,7 @@ export class ShaderCache {
     try {
       const want = join(this.#serverData, SHADER_CACHE_DIR);
       if (!lstatSync(want).isDirectory()) return;
-      const root = realpathSync(want);
+      const root = realPathNative(want);
       this.#root = root;
       if (this.#metal) sweepRecordings(root);
       const v = JSON.parse(readFileSync(join(root, CURRENT), "utf8").slice(0, 64 << 10)) as { version?: unknown; generation?: unknown; dbs?: unknown; metal?: unknown; sha256?: unknown; key?: unknown };
