@@ -1,8 +1,7 @@
 # sp8l-t3-sdk-file-commands (#936, 8L Task 3)
 
 Goal: SDK entry points for file commands (Rust + TS); apply review fixes.
-Status: review fixes committed, NOT yet verified (moved to a less loaded host).
-Next step: run `heavy` cargo test -p fin-plugin-sdk, clippy, plugin-sdk vitest + tsc; do the mutation proofs
-  (floor not gated, rev not pinned, short input accepted, negative bytes, bad names, receipt/export checks); then commit and push.
+Status: review fixes done and verified; submitted to the land queue.
+Next step: land wait; then 8L Task 4.
 Blockers/questions: none.
-Last verification: first run (before test fixes): TS 9/9 green, clippy clean, Rust snapshot test failed on a bad fixture (fixed since, unrerun).
+Last verification: cargo test/clippy/fmt -p fin-plugin-sdk, plugin-sdk vitest 105/105 + tsc, fin-node builds, gates 62/62; fail-without-fix proofs for floor, rev pin, short input (Rust and TS).
