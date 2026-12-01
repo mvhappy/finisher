@@ -25,10 +25,11 @@ import { toFinError } from "../src/errors.ts";
 import { loopbackPolicy } from "../src/http/policy.ts";
 import { GRAPHIC_ASSET_KINDS, MAX_ASSET_URL_BYTES, makeAssetUrls, type AssetUrls } from "../src/media/asset-url.ts";
 import { CAP_TTL_MS, CapTokens, mediaUrl } from "../src/media/cap-tokens.ts";
-import { OriginalFs } from "../src/media/original-fs.ts";
+import { type DeadlineTimers, OriginalFs } from "../src/media/original-fs.ts";
 import { makeMediaHttp } from "../src/media/http.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeTicketedWebSocketServer } from "../src/upgrade.ts";
+import { deadline as guardDeadline } from "./support/hang-guard.ts";
 import { fastFingerprint } from "./support/media.ts";
 import { symlinkOrSkip, tryFileLink } from "./support/link-or-skip.ts";
 
@@ -177,6 +178,8 @@ interface Rig {
   readonly clock: { now: number };
   readonly urls: AssetUrls;
   readonly stage: string;
+  /** The rig's own limiter for originals. */
+  readonly originals: OriginalFs;
   readonly url: (p: Principal, asset: string, projectId?: string) => Promise<{ url: string; expiresAt: number }>;
   readonly fail: (p: Principal, asset: string, projectId?: string) => Promise<FinError>;
   readonly get: (path: string, headers?: Record<string, string>, method?: string) => Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>;
@@ -201,6 +204,8 @@ interface RigOptions {
   readonly log?: (m: string) => void;
   /** The project folder's name under the test's folder (default `proj`). */
   readonly dirName?: string;
+  /** The limiter's deadline timers (default the wall clock): `manualTimers` runs a deadline out only when the test says. */
+  readonly timers?: DeadlineTimers;
 }
 
 async function rig(options: RigOptions = {}): Promise<Rig> {
@@ -230,6 +235,8 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
   const tokens = new CapTokens({ now: () => clock.now });
   const stage = options.stageDir ?? join(serverData, "media", "asset-urls");
   const logs = options.logs;
+  // Its own limiter, every path its own place (no mount table), so one test's hang is no other's.
+  const originals = new OriginalFs({ budget: options.maxCopies ?? 2, perMount: options.maxCopies ?? 2, mounts: () => [], ...(options.timers === undefined ? {} : { timers: options.timers }) });
   const urls = makeAssetUrls({
     registry,
     tokens,
@@ -239,8 +246,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     ...(options.openOriginal === undefined ? {} : { openOriginal: options.openOriginal }),
     ...(options.statOriginal === undefined ? {} : { statOriginal: options.statOriginal }),
     ...(options.openStage === undefined ? {} : { openStage: options.openStage }),
-    // Its own limiter, every path its own place (no mount table), so one test's hang is no other's.
-    originals: new OriginalFs({ budget: options.maxCopies ?? 2, perMount: options.maxCopies ?? 2, mounts: () => [] }),
+    originals,
     ...(options.log !== undefined ? { log: options.log } : logs === undefined ? {} : { log: (m: string) => logs.push(m) }),
   });
   const deps = { cache: { cache: undefined, status: () => Effect.void } as never, tokens, assets: urls };
@@ -275,7 +281,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
       req.on("error", reject);
       req.end();
     });
-  return { engine, dir, pid, ids, tokens, clock, urls, stage, url, fail, get };
+  return { engine, dir, pid, ids, tokens, clock, urls, stage, originals, url, fail, get };
 }
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -290,15 +296,18 @@ const wrap = (fh: FileHandle, over: Record<string, unknown>): FileHandle =>
     },
   });
 /**
- * `fh` whose reads past the first `after` wait for `gate` (a stalled mount). A test opens its
+ * `fh` whose reads past the first `after` wait for `gate` (a stalled mount; `onHold` says one waits). A test opens its
  * gate before it ends: a read stalled for good on a promise nothing resolves leaves the copy's
  * handles to the GC (#518), which no real stalled read does (its pending call holds them).
  */
-const hang = (fh: FileHandle, after: number, gate: Promise<void>): FileHandle => {
+const hang = (fh: FileHandle, after: number, gate: Promise<void>, onHold?: () => void): FileHandle => {
   let n = 0;
   return wrap(fh, {
     read: async (...args: unknown[]) => {
-      if (n++ >= after) await gate;
+      if (n++ >= after) {
+        onHold?.();
+        await gate;
+      }
       return Reflect.apply(fh.read, fh, args) as Promise<unknown>;
     },
   });
@@ -310,10 +319,35 @@ const gate = (): { wait: Promise<void>; open: () => void } => {
   return { wait, open };
 };
 const ends = (suffix: string) => (p: string) => p.endsWith(suffix);
-/** Waits until `f()` holds (at most 5 s). */
+/** Waits until `f()` holds (5 s, at least the test's timeout under load: `hang-guard.ts`). */
 async function until(f: () => boolean): Promise<void> {
-  for (let i = 0; i < 500 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
+  const end = guardDeadline(5000);
+  while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
   if (!f()) throw new Error("timed out waiting");
+}
+/**
+ * Deadline timers that fire only when the test moves them (`advance`): a copy held past its
+ * deadline is past it however slow the host, and a retry's deadline never runs out under load.
+ */
+function manualTimers(): DeadlineTimers & { advance(ms: number): void } {
+  let t = 0;
+  const due: { at: number; f: () => void }[] = [];
+  return {
+    now: () => t,
+    after: (ms, f) => {
+      const e = { at: t + ms, f };
+      due.push(e);
+      return () => void (due.includes(e) && due.splice(due.indexOf(e), 1));
+    },
+    advance: (ms) => {
+      t += ms;
+      for (const e of due.filter((d) => d.at <= t).sort((a, b) => a.at - b.at)) {
+        if (!due.includes(e)) continue;
+        due.splice(due.indexOf(e), 1);
+        e.f();
+      }
+    },
+  };
 }
 const staged = (r: Rig): string[] => {
   try {
@@ -540,17 +574,23 @@ describe("asset URLs", () => {
 
   test("asset_url_copy_deadline: a copy past its deadline fails with a retryable SERVER_TIMEOUT and leaves nothing", async () => {
     const release = gate();
-    const r = await rig({ copyDeadlineMs: 150, openOriginal: async (path, flags) => (path.endsWith("pic.png") ? hang(await open(path, flags), 1, release.wait) : open(path, flags)) });
-    const e = await r.fail(LOCAL, r.ids.img!);
+    const timers = manualTimers();
+    let held = 0;
+    const r = await rig({ copyDeadlineMs: 150, timers, openOriginal: async (path, flags) => (path.endsWith("pic.png") ? hang(await open(path, flags), 1, release.wait, () => held++) : open(path, flags)) });
+    // The deadline runs out while a read is held (never before the copy reaches it).
+    const timedOut = r.fail(LOCAL, r.ids.img!);
+    await until(() => held === 1);
+    timers.advance(150);
+    const e = await timedOut;
     expect(e.code).toBe("SERVER_TIMEOUT");
     expect(e.details).toEqual({ asset: r.ids.img, waitedMs: 150 });
     expect(e.fix).toMatch(/again/);
     expect(staged(r).filter((n) => n.endsWith(".tmp"))).toEqual([]);
     // Once the file reads again (and the late copy has ended, its bytes dropped), so does the URL.
     release.open();
-    let got: { url: string } | undefined;
-    for (let i = 0; i < 50 && got === undefined; i++) got = await r.url(LOCAL, r.ids.img!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
-    expect((await r.get(got!.url)).body.equals(FILES.img!.data)).toBe(true);
+    await until(() => r.originals.running === 0);
+    const got = await r.url(LOCAL, r.ids.img!);
+    expect((await r.get(got.url)).body.equals(FILES.img!.data)).toBe(true);
     expect(staged(r)).toEqual([sha(FILES.img!.data)]);
   });
 
@@ -607,14 +647,21 @@ describe("asset URLs", () => {
     const opened: string[] = [];
     const statted: string[] = [];
     const stuck = (p: string) => p.endsWith("pic.png") || p.endsWith("look.cube");
+    const timers = manualTimers();
+    let held = 0;
     const r = await rig({
       copyDeadlineMs: 150,
+      timers,
       maxCopies: 2,
-      openOriginal: async (p, f) => (opened.push(p), stuck(p) ? hang(await open(p, f), 0, release.wait) : open(p, f)),
+      openOriginal: async (p, f) => (opened.push(p), stuck(p) ? hang(await open(p, f), 0, release.wait, () => held++) : open(p, f)),
       statOriginal: (p) => (statted.push(p), stat(p, { bigint: true })),
     });
     const count = (xs: string[], suffix: string) => xs.filter(ends(suffix)).length;
-    const first = await r.fail(LOCAL, r.ids.img!);
+    // The deadline runs out while its read is held (never before the copy reaches it).
+    const timedOut = r.fail(LOCAL, r.ids.img!);
+    await until(() => held === 1);
+    timers.advance(150);
+    const first = await timedOut;
     expect(first.code).toBe("SERVER_TIMEOUT");
     expect(first.fix).toMatch(/again/);
     // Retried while the first copy still hangs: answered at once, the file not touched again.
@@ -623,16 +670,16 @@ describe("asset URLs", () => {
     expect(count(statted, "pic.png")).toBe(1);
     // A second hung copy fills the cap: any other copy is refused at once, before its file is touched.
     expect((await r.fail(LOCAL, r.ids.lut!)).code).toBe("SERVER_TIMEOUT");
-    const t0 = Date.now();
     const full = await r.fail(LOCAL, r.ids.svg!);
     expect(full.code).toBe("SERVER_TIMEOUT");
-    expect(Date.now() - t0).toBeLessThan(150);
+    // Refused at once: no wait for a place (no timer ran).
+    expect(full.details).toEqual({ asset: r.ids.svg, waitedMs: 0 });
     expect(count(opened, "logo.svg") + count(statted, "logo.svg")).toBe(0);
     // Once the reads come back, the slots and the paths are free again.
     release.open();
-    let ok: { url: string } | undefined;
-    for (let i = 0; i < 50 && ok === undefined; i++) ok = await r.url(LOCAL, r.ids.svg!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
-    expect(ok?.url).toMatch(new RegExp(`/${sha(SVG)}$`));
+    await until(() => r.originals.running === 0);
+    const ok = await r.url(LOCAL, r.ids.svg!);
+    expect(ok.url).toMatch(new RegExp(`/${sha(SVG)}$`));
     expect((await r.get((await r.url(LOCAL, r.ids.img!)).url)).body.equals(FILES.img!.data)).toBe(true);
   });
 
@@ -700,8 +747,12 @@ describe("asset URLs", () => {
     const statted: string[] = [];
     // The SVG in another folder: a stuck file's folder is stuck (on the root file system, #218).
     const files = { img: FILES.img!, svg: { ...FILES.svg!, path: "vector/logo.svg" } };
-    const r = await rig({ files, copyDeadlineMs: 150, statOriginal: async (p) => (statted.push(p), p.endsWith("pic.png") ? release.wait.then(() => stat(p, { bigint: true })) : stat(p, { bigint: true })) });
-    const first = await r.fail(LOCAL, r.ids.img!);
+    const timers = manualTimers();
+    const r = await rig({ files, copyDeadlineMs: 150, timers, statOriginal: async (p) => (statted.push(p), p.endsWith("pic.png") ? release.wait.then(() => stat(p, { bigint: true })) : stat(p, { bigint: true })) });
+    const timedOut = r.fail(LOCAL, r.ids.img!);
+    await until(() => statted.some(ends("pic.png")));
+    timers.advance(150);
+    const first = await timedOut;
     expect(first.code).toBe("SERVER_TIMEOUT");
     expect(first.details).toEqual({ asset: r.ids.img, waitedMs: 150 });
     // Refused at once while it hangs: no wait, no call.
@@ -711,33 +762,39 @@ describe("asset URLs", () => {
     // Another original is served meanwhile (one slot of two is hung).
     expect((await r.get((await r.url(LOCAL, r.ids.svg!)).url)).body.equals(SVG)).toBe(true);
     release.open();
-    let got: { url: string } | undefined;
-    for (let i = 0; i < 50 && got === undefined; i++) got = await r.url(LOCAL, r.ids.img!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
-    expect((await r.get(got!.url)).body.equals(FILES.img!.data)).toBe(true);
+    await until(() => r.originals.running === 0);
+    const got = await r.url(LOCAL, r.ids.img!);
+    expect((await r.get(got.url)).body.equals(FILES.img!.data)).toBe(true);
   });
 
   test("asset_url_abandoned_copy_stops: a copy past its deadline in its fstat reads nothing once that call returns, and its place frees", async () => {
     const files = { al1: { ...FILES.img!, path: "graphics/alias1.png" } };
     const fstatGate = gate();
+    const timers = manualTimers();
     const reads: string[] = [];
+    let fstats = 0;
     const r = await rig({
       files,
       copyDeadlineMs: 150,
+      timers,
       maxCopies: 1,
       openOriginal: async (p, f) => {
         const fh = await open(p, f);
         return wrap(fh, {
           read: async (...args: unknown[]) => (reads.push(p), Reflect.apply(fh.read, fh, args) as Promise<unknown>),
-          stat: async (...args: unknown[]) => (await fstatGate.wait, Reflect.apply(fh.stat, fh, args) as Promise<unknown>),
+          stat: async (...args: unknown[]) => (fstats++, await fstatGate.wait, Reflect.apply(fh.stat, fh, args) as Promise<unknown>),
         });
       },
     });
     // It hangs in its fstat past the deadline; the one place stays held, so the path is refused at once.
-    expect((await r.fail(LOCAL, r.ids.al1!)).code).toBe("SERVER_TIMEOUT");
+    const timedOut = r.fail(LOCAL, r.ids.al1!);
+    await until(() => fstats === 1);
+    timers.advance(150);
+    expect((await timedOut).code).toBe("SERVER_TIMEOUT");
     expect((await r.fail(LOCAL, r.ids.al1!)).details).toEqual({ asset: r.ids.al1, waitedMs: 0 });
     // Its fstat returns: it stops there (nothing read after it was abandoned), and the place is free.
     fstatGate.open();
-    await new Promise((res) => setTimeout(res, 50));
+    await until(() => r.originals.running === 0);
     expect(reads).toEqual([]);
   });
 
@@ -786,45 +843,59 @@ describe("asset URLs", () => {
 
   test("asset_url_late_original_open: an original opened past the deadline is closed, and a retry works", async () => {
     const late = gate();
+    const timers = manualTimers();
     let opens = 0;
     let closes = 0;
     const r = await rig({
       copyDeadlineMs: 100,
+      timers,
       openOriginal: async (p, f) => {
         if (p.endsWith("pic.png") && opens++ === 0) await late.wait;
         const fh = await open(p, f);
         return wrap(fh, { close: () => (closes++, fh.close()) });
       },
     });
-    expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("SERVER_TIMEOUT");
+    // The deadline runs out while the open is held (never before the copy reaches it).
+    const timedOut = r.fail(LOCAL, r.ids.img!);
+    await until(() => opens === 1);
+    timers.advance(100);
+    expect((await timedOut).code).toBe("SERVER_TIMEOUT");
     late.open();
     await until(() => closes === 1);
-    let got: { url: string } | undefined;
-    for (let i = 0; i < 50 && got === undefined; i++) got = await r.url(LOCAL, r.ids.img!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
-    expect((await r.get(got!.url)).body.equals(FILES.img!.data)).toBe(true);
+    // The late call has returned: its place answers again, and the retry's deadline never runs out.
+    await until(() => r.originals.running === 0);
+    expect(r.originals.stuck()).toEqual([]);
+    const got = await r.url(LOCAL, r.ids.img!);
+    expect((await r.get(got.url)).body.equals(FILES.img!.data)).toBe(true);
     expect(opens).toBe(2);
     expect(closes).toBe(2);
   });
 
   test("asset_url_late_stage_open: a stage opened past the deadline is closed and removed, and a retry works", async () => {
     const late = gate();
+    const timers = manualTimers();
     let opens = 0;
     let closes = 0;
     const r = await rig({
       copyDeadlineMs: 100,
+      timers,
       openStage: async (p) => {
         if (opens++ === 0) await late.wait;
         const fh = await open(p, "wx+", 0o600);
         return wrap(fh, { close: () => (closes++, fh.close()) });
       },
     });
-    expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("SERVER_TIMEOUT");
+    const timedOut = r.fail(LOCAL, r.ids.img!);
+    await until(() => opens === 1);
+    timers.advance(100);
+    expect((await timedOut).code).toBe("SERVER_TIMEOUT");
     late.open();
     await until(() => closes === 1);
+    await until(() => r.originals.running === 0);
+    expect(r.originals.stuck()).toEqual([]);
     await until(() => !staged(r).some((n) => n.endsWith(".tmp")));
-    let got: { url: string } | undefined;
-    for (let i = 0; i < 50 && got === undefined; i++) got = await r.url(LOCAL, r.ids.img!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
-    expect((await r.get(got!.url)).body.equals(FILES.img!.data)).toBe(true);
+    const got = await r.url(LOCAL, r.ids.img!);
+    expect((await r.get(got.url)).body.equals(FILES.img!.data)).toBe(true);
     expect(closes).toBe(2);
     expect(staged(r)).toEqual([sha(FILES.img!.data)]);
   });
@@ -856,11 +927,13 @@ describe("asset URLs", () => {
 
   test("asset_url_late_failure_not_logged: a call failing past the deadline logs only the timeout", async () => {
     const late = gate();
+    const timers = manualTimers();
     const logs: string[] = [];
     let opens = 0;
     const r = await rig({
       logs,
       copyDeadlineMs: 100,
+      timers,
       openOriginal: async (p, f) => {
         if (p.endsWith("pic.png") && opens++ === 0) {
           await late.wait;
@@ -869,12 +942,15 @@ describe("asset URLs", () => {
         return open(p, f);
       },
     });
-    expect((await r.fail(LOCAL, r.ids.img!)).code).toBe("SERVER_TIMEOUT");
+    const timedOut = r.fail(LOCAL, r.ids.img!);
+    await until(() => opens === 1);
+    timers.advance(100);
+    expect((await timedOut).code).toBe("SERVER_TIMEOUT");
     late.open();
     // Served once the late copy has ended (its failure past the deadline was nobody's answer).
-    let got: { url: string } | undefined;
-    for (let i = 0; i < 50 && got === undefined; i++) got = await r.url(LOCAL, r.ids.img!).catch(async () => (await new Promise((res) => setTimeout(res, 20)), undefined));
-    expect(got?.url).toMatch(new RegExp(`/${sha(FILES.img!.data)}$`));
+    await until(() => r.originals.running === 0);
+    const got = await r.url(LOCAL, r.ids.img!);
+    expect(got.url).toMatch(new RegExp(`/${sha(FILES.img!.data)}$`));
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatch(/not read within 100 ms/);
   });
