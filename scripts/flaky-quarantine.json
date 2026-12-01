@@ -5,11 +5,6 @@
     "added": "2026-12-01"
   },
   {
-    "id": "apps/finisherd/test/analysis-kind.test.ts > plugin.analyze v1 crash_counts_toward_crash_loop",
-    "issue": 987,
-    "added": "2026-12-01"
-  },
-  {
     "id": "apps/finisherd/test/analysis-stage.test.ts > the re-check's fixes a prioritized file whose feed was evicted keeps its priority (finding 5)",
     "issue": 1028,
     "added": "2026-12-01"
