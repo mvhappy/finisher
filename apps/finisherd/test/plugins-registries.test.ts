@@ -85,12 +85,12 @@ describe("plugins chain", () => {
       expect(control.db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get(), t).toEqual({ n: 0 });
     }
     const meta = (k: string) => (control.db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string } | undefined)?.value;
-    expect(meta("formatVersion.plugins")).toBe("11");
+    expect(meta("formatVersion.plugins")).toBe("12");
     // 0009 (8J Task 1): a reader before it would run crash-looped projects again; 0010 (8J Task 2):
     // one before it would keep the agents tick through a widening update. 0011 (8C Task 29) only
-    // adds `model_choices`, so the bar stays.
+    // adds `model_choices` and 0012 (8J Task 4 review) `agentsEpoch` with its triggers, so the bar stays.
     expect(meta("minReaderVersion.plugins")).toBe("10");
-    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }]);
+    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }, { n: 12 }]);
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM audit WHERE kind = 'listener.start'").get()).toEqual({ n: 1 });
   });
 
