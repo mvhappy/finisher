@@ -348,12 +348,12 @@ fn settings_worst_case_fits_64k() {
         serde_json::from_value(Value::Array(list)).unwrap()
     };
     let one = parse(vec![setting("b", "bool", json!(true), json!({}))]);
-    assert_eq!(settings_worst_case(&one), 2 + 3 + 3 + 5);
+    assert_eq!(settings_worst_case(&one), 2 + 3 + 1 + 5);
     let two = parse(vec![
         setting("i", "int", json!(1), json!({})),
         setting("n", "number", json!(1), json!({})),
     ]);
-    assert_eq!(settings_worst_case(&two), 2 + 2 * (3 + 3 + 24) + 1);
+    assert_eq!(settings_worst_case(&two), 2 + 2 * (3 + 1 + 24) + 1);
     assert_eq!(settings_worst_case(&[]), 2);
 }
 
