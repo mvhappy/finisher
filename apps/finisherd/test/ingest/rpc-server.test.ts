@@ -65,12 +65,12 @@ describe("ingest.* over a server", () => {
     expect(codeOf(await exitOf(ws, "ingest.status", { session: "01nosuchsession00000000000" }))).toBe("INGEST_NOT_FOUND");
   });
 
-  test("local_is_refused_and_hello_hides_ingest", async () => {
+  test("local_is_refused_and_hello_lists_ingest", async () => {
     const local = await connectProved(server);
     clients.push(local);
     const exit = await local.call("ingest.list", {});
     expect(JSON.stringify(exit)).toContain("SCOPE_DENIED");
     const hello = JSON.stringify(await local.call("server.hello", { protocolVersion: 1 }));
-    for (const tag of ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]) expect(hello, tag).not.toContain(`"${tag}"`);
+    for (const tag of ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]) expect(hello, tag).toContain(`"${tag}"`);
   });
 });

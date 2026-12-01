@@ -59,6 +59,8 @@ export interface IngestApiDeps {
   readonly staging: {
     readonly open: (dir: string, sessionId: string, bytes: number) => Promise<void>;
     readonly discard: (dir: string, sessionId: string) => Promise<void>;
+    /** fin-node `ingestResume`: reopens a session's staging at its committed offset (after a restart). */
+    readonly resume?: (dir: string, sessionId: string, bytes: number, offset: number) => Promise<number>;
   };
   /** Whether the device with this id is paired and not revoked. */
   readonly deviceLive: (id: string) => boolean;
@@ -310,6 +312,31 @@ export class IngestApi {
     if (grant === undefined || !this.#d.deviceLive(grant.device)) return undefined;
     const row = this.#d.store.own(session, grant.device);
     return row?.state === "open" || row?.state === "placing" ? row : undefined;
+  }
+
+  /**
+   * Reopens an open session's staging file in this process at the row's offset (the chunk route,
+   * when fin-node no longer holds it: after a restart). What lies past the offset is cut.
+   */
+  async reopen(row: Pick<IngestSessionRow, "id" | "bytes" | "offset">): Promise<void> {
+    const resume = this.#d.staging.resume;
+    if (resume === undefined) throw ingestNotFound(row.id);
+    await resume(this.#d.stagingDir, row.id, row.bytes, row.offset);
+  }
+
+  /**
+   * A chunk `[from, to)` was written and synced (the chunk route): the row's offset moves, and
+   * when every byte is there the session is `placing`. `undefined` when the row did not move (it
+   * ended meanwhile, or is not at `from`): the chunk is not acknowledged.
+   */
+  chunkWritten(session: string, from: number, to: number): "open" | "placing" | undefined {
+    const d = this.#d;
+    return d.control.tx(() => {
+      if (!d.store.advance(session, from, to)) return undefined;
+      const row = d.store.get(session);
+      if (row === undefined || to < row.bytes) return "open" as const;
+      return d.store.toPlacing(session) ? ("placing" as const) : undefined;
+    });
   }
 
   /** Drops the tokens of revoked principals (`Tickets.onDrop`); their sessions end in the revoke path (Task 8). */

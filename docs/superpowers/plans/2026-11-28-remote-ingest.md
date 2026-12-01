@@ -204,7 +204,7 @@
 
 **Advertising:** Task 6 removes Task 5's `UNBUILT_RPCS` (`ingest/rpc.ts`) and its filter in `server-rpc.ts`, so `server.hello` lists `ingest.*` once the route is there; tests `capabilities_list_ingest_rpcs` (in `test/ingest/rpc.test.ts`) and `rules.test.ts`'s and `rpc-server.test.ts`'s hello checks flipped to listed.
 
-- [ ] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `rtk wc -l apps/finisherd/src/upgrade.ts` (≤ 600) → PASS. **Commit** `feat(ingest): the chunk route`.
+- [x] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `rtk wc -l apps/finisherd/src/upgrade.ts` (≤ 600) → PASS. **Commit** `feat(ingest): the chunk route`. *Built:* `ingest/http.ts` (`makeIngestHttp`, `IngestFlights` shared by both listeners with `cut(session)` for Task 8's revoke path, `BodyWatch`); `upgrade.ts`'s `ingest` handler, `requestTimeout: 0`, a `checkContinue` route; `UNBUILT_RPCS` gone. Every chunk but the last is exactly `chunkBytes` (400 `chunkLength`, Task 11's floor); the minimum rate applies to windows after the first 30 s (from 60 s into a body); a resend of a written range is the 409 with the current offset; a staging file fin-node no longer holds (a restart) is reopened by `ingestResume` on the first chunk; an unsupported first chunk is read to its end and dropped before the 415, so the client gets the answer; the last chunk calls `onPlacing`, which Task 7 wires to the finish (until then a session waits in `placing`).
 
 ### Task 7: Finishing, placement and import by location — tier: opus — B
 

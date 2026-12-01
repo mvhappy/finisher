@@ -1,13 +1,12 @@
 // Remote ingest, Task 1 (plan 2026-11-28-remote-ingest, Decision 5): the chain refuses every
 // `ingest.*` call from a principal that is not a paired device with `SCOPE_DENIED`, whatever
-// scopes it holds (the console holds `project.ingest` too); and `server.hello` does not list
-// the RPCs until Task 6's chunk route lands (a client shows import once `ingest.begin` is listed).
+// scopes it holds (the console holds `project.ingest` too); and `server.hello` lists the RPCs now
+// that Task 6's chunk route is there (a client shows import once `ingest.begin` is listed).
 import { type FinError, type FinRpcTag, type Principal, SCOPES } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { describe, expect, test } from "vitest";
 import { authorize } from "../../src/chain/authorize.ts";
 import type { ChainProjects } from "../../src/chain/resolve.ts";
-import { UNBUILT_RPCS } from "../../src/ingest/rpc.ts";
 import { CONSOLE, LOCAL } from "../../src/principal.ts";
 import { CAPABILITIES, RPC_TAGS } from "../../src/server-rpc.ts";
 
@@ -39,11 +38,10 @@ describe("ingest.* is for paired devices only (Decision 5)", () => {
 });
 
 describe("server.hello capabilities", () => {
-  test("the_unbuilt_ingest_rpcs_are_not_advertised", () => {
-    expect([...UNBUILT_RPCS].sort()).toEqual([...TAGS].sort());
+  test("the_ingest_rpcs_are_advertised", () => {
     for (const tag of TAGS) {
       expect(RPC_TAGS, tag).toContain(tag);
-      expect(CAPABILITIES, tag).not.toContain(tag);
+      expect(CAPABILITIES, tag).toContain(tag);
     }
     expect(CAPABILITIES).toContain("server.hello");
   });
