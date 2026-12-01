@@ -9,7 +9,7 @@
 //   a stage the list kept keeps its enabler, a stage it adds is the setter's (`<kind>:<id>`), and
 //   an empty list (the default stages) records its setter under `""`.
 // - **Who enabled a stage** (`enablerOf`): its recorded enabler; for a default stage of an empty
-//   list, the system for a stage that runs no plugin code or a bundled plugin's, else who set the
+//   list, the system for a stage that runs no plugin code or one of a plugin the app installs, else who set the
 //   list, else the library's creator (a person: `library.add` is human-only).
 // - **Reaching the library now** (`enablerReach`): the system and the server's own people (`local`,
 //   `console`) always; a paired device while it is not revoked; a credential (`agent`, `mcp`,
@@ -44,10 +44,10 @@ export function enablersAfter(prev: { readonly stages: ReadonlyArray<string>; re
 }
 
 /** Who enabled `spec` in `lib` (module docs). */
-export function enablerOf(lib: { readonly stages: ReadonlyArray<string>; readonly stageEnablers?: Enablers; readonly createdBy: string }, spec: { readonly name: string; readonly job?: unknown; readonly bundled?: boolean }): string {
+export function enablerOf(lib: { readonly stages: ReadonlyArray<string>; readonly stageEnablers?: Enablers; readonly createdBy: string }, spec: { readonly name: string; readonly job?: unknown; readonly appInstalled?: boolean }): string {
   const recorded = lib.stageEnablers ?? {};
   if (lib.stages.length > 0) return recorded[spec.name] ?? lib.createdBy;
-  if (spec.job === undefined || spec.bundled === true) return SYSTEM_ENABLER;
+  if (spec.job === undefined || spec.appInstalled === true) return SYSTEM_ENABLER;
   return recorded[DEFAULTS] ?? lib.createdBy;
 }
 

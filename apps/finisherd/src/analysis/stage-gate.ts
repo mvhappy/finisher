@@ -26,6 +26,7 @@ import { finError } from "../errors.ts";
 import type { PluginRecord, PluginRecords } from "../agent/rules-plugin-holds.ts";
 import { type AnalyzerRow, analyzersFor } from "./choose.ts";
 import { stageNameOf } from "./stage-name.ts";
+import { egressDefault } from "../plugins/provenance.ts";
 
 /** What `library.set` may change that a library's stages run on (item i; the stages list itself too). */
 export const STAGE_SCOPE_FIELDS = ["stages", "include", "exclude", "kinds", "paused", "hydrate"] as const;
@@ -44,8 +45,8 @@ export interface StageGateDeps {
 const field = (payload: unknown, key: string): unknown => (payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>)[key] : undefined);
 
 /** Whether agents may activate a stage of `plugin` (finding 4): a bundled plugin's, or one whose record reaches no egress. */
-function agentsMay(records: PluginRecords, plugin: string, bundled: boolean): boolean {
-  if (bundled) return true;
+function agentsMay(records: PluginRecords, plugin: string, preset: boolean): boolean {
+  if (preset) return true;
   let record: PluginRecord | undefined;
   try {
     record = records.of(plugin);
@@ -86,18 +87,18 @@ export function libraryStageGate(d: StageGateDeps): PolicyRule {
 }
 
 /** The library stages a list runs, by name, with their plugin: the named ones, or the defaults an empty list runs. */
-function stagesOf(d: StageGateDeps, stages: readonly unknown[]): { readonly activated: Array<{ readonly name: string; readonly plugin: string; readonly bundled: boolean }>; readonly unknown: string[] } {
+function stagesOf(d: StageGateDeps, stages: readonly unknown[]): { readonly activated: Array<{ readonly name: string; readonly plugin: string; readonly preset: boolean }>; readonly unknown: string[] } {
   const rows = (d.analyzers ?? (() => analyzersFor(undefined)))().filter((r) => r.contribution.stage?.library === true);
   const byName = new Map(rows.map((r) => [stageNameOf(r.plugin.id, r.contribution.id), r] as const));
-  const activated: Array<{ readonly name: string; readonly plugin: string; readonly bundled: boolean }> = [];
+  const activated: Array<{ readonly name: string; readonly plugin: string; readonly preset: boolean }> = [];
   const unknown: string[] = [];
   if (stages.length === 0) {
-    for (const [name, r] of byName) if (r.contribution.stage?.default === true) activated.push({ name, plugin: r.plugin.id, bundled: r.plugin.bundled });
+    for (const [name, r] of byName) if (r.contribution.stage?.default === true) activated.push({ name, plugin: r.plugin.id, preset: egressDefault.preset(r.plugin) });
   } else {
     for (const s of stages) {
       const name = typeof s === "string" ? s : String(s);
       const r = typeof s === "string" ? byName.get(s) : undefined;
-      if (r !== undefined) activated.push({ name, plugin: r.plugin.id, bundled: r.plugin.bundled });
+      if (r !== undefined) activated.push({ name, plugin: r.plugin.id, preset: egressDefault.preset(r.plugin) });
       else if (typeof s !== "string" || d.registered(s)?.plugin !== false) unknown.push(name);
     }
   }
@@ -109,7 +110,7 @@ export function stageRefusal(d: StageGateDeps, principal: Principal, stages: unk
   if (!actsForAgent(principal) || !Array.isArray(stages)) return undefined;
   const { activated, unknown } = stagesOf(d, stages);
   if (unknown.length > 0) return refused("stageUnknown", unknown, [], principal);
-  const egress = activated.filter((a) => !agentsMay(d.records, a.plugin, a.bundled));
+  const egress = activated.filter((a) => !agentsMay(d.records, a.plugin, a.preset));
   if (egress.length === 0) return undefined;
   return refused("stageEgress", egress.map((a) => a.name), [...new Set(egress.map((a) => a.plugin))], principal);
 }
@@ -122,7 +123,7 @@ export function libraryRefusal(d: StageGateDeps, principal: Principal, patch: un
   if (!actsForAgent(principal)) return undefined;
   const touched = STAGE_SCOPE_FIELDS.filter((f) => field(patch, f) !== undefined);
   if (touched.length > 0 && current !== undefined) {
-    const running = stagesOf(d, current.stages).activated.filter((a) => !agentsMay(d.records, a.plugin, a.bundled));
+    const running = stagesOf(d, current.stages).activated.filter((a) => !agentsMay(d.records, a.plugin, a.preset));
     if (running.length > 0) return refused("stageEgress", running.map((a) => a.name), [...new Set(running.map((a) => a.plugin))], principal, true);
   }
   return stageRefusal(d, principal, field(patch, "stages"));

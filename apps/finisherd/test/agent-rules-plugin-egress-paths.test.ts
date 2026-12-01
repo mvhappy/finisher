@@ -217,7 +217,7 @@ describe("path 6: a library stage an agent would turn on (finding 4)", () => {
     expect(enablerOf(lib, { name: "s.b", job: {} })).toBe("agent:01S");
     // The default list: a bundled or built-in default stage is the system's; another is who set the list.
     const defaults = { stages: [], stageEnablers: enablersAfter(lib, [], "device:d1"), createdBy: person };
-    expect(enablerOf(defaults, { name: "analyze:finisher.speech:t", job: {}, bundled: true })).toBe(SYSTEM_ENABLER);
+    expect(enablerOf(defaults, { name: "analyze:finisher.speech:t", job: {}, appInstalled: true })).toBe(SYSTEM_ENABLER);
     expect(enablerOf(defaults, { name: "pcm16m" })).toBe(SYSTEM_ENABLER);
     expect(enablerOf(defaults, { name: "analyze:acme.local:t", job: {} })).toBe("device:d1");
     let credential: Pick<Principal, "scopes"> | undefined = { scopes: ["library.read", "library.scan"] };

@@ -51,6 +51,7 @@ import { SYSTEM_OWNER } from "../library/states.ts";
 import { PCM16M_STAGE } from "../media/pcm.ts";
 import { pcm16mEntryFor } from "../plugins/host/calls-analysis.ts";
 import { type Invoker, libraryOnlyRights, systemInvoker } from "../plugins/host/rights.ts";
+import { installedBy } from "../plugins/provenance.ts";
 import type { AnalysesService } from "./api.ts";
 import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, transcriptSpans } from "./catalog-ext.ts";
 import { dropTranscripts, recoverTranscripts, writeTranscript } from "./catalog-write.ts";
@@ -199,7 +200,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
       name,
       version,
       default: decl.default === true,
-      bundled: row.plugin.bundled,
+      appInstalled: installedBy.appAnalyzer(row.plugin),
       appliesTo: (f: StageFile) => f.kind === "media",
       dependsOn: decl.dependsOn ?? [],
       jobKind: ANALYZE_KIND,

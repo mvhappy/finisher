@@ -78,8 +78,8 @@ export interface StageSpec {
    * library that names stages runs those, default or not.
    */
   readonly default?: boolean;
-  /** A bundled plugin's stage: as a default stage it is the system's (`stage-enablers.ts` `enablerOf`). */
-  readonly bundled?: boolean;
+  /** A stage of a plugin the app installs (`provenance.ts` `installedBy.appAnalyzer`): as a default stage it is the system's (`stage-enablers.ts` `enablerOf`). */
+  readonly appInstalled?: boolean;
   /**
    * Dependencies whose output for `fp` is gone though their rows say `done` (8C Task 18: a
    * `pcm16m` entry the media cache evicted). The pump sets those rows `stale`, so the dependency
