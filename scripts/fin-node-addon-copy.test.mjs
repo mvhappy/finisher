@@ -249,7 +249,8 @@ test("publish on Windows: a loaded, identical addon is kept and stamped; a diffe
   }
 });
 
-test("publish on Windows: an output another run replaces after the compare is not stamped", () => {
+// Windows itself refuses the replace this simulates while `publish` holds the output open (EPERM, #228).
+test("publish on Windows: an output another run replaces after the compare is not stamped", { skip: process.platform === "win32" && "the simulated replace needs POSIX rename" }, () => {
   const { dir, done } = scratch();
   try {
     writeFileSync(join(dir, "src"), "same");
@@ -283,7 +284,8 @@ test("stampIfCurrent writes the stamp only while the output's path names the pub
     writeFileSync(out, "x");
     const st = statSync(out);
     for (const k of ["ino", "size", "mtimeMs", "ctimeMs"]) {
-      const stat = (p) => ({ ...statSync(p), [k]: st[k] + 1 });
+      // Not `+ 1`: Windows' file ids pass 2^53, where adding one leaves the same double (#228).
+      const stat = (p) => ({ ...statSync(p), [k]: st[k] === 1 ? 2 : 1 });
       assert.equal(stampIfCurrent(path, { k }, out, st, { stat }), false, k);
       assert.equal(existsSync(path), false, k);
     }

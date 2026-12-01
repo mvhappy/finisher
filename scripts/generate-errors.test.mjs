@@ -4,9 +4,8 @@
 // package's compiler options with a consumer of its types and schemas.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
@@ -46,7 +45,10 @@ export const used = [ERROR_CLASS[code], SampleDetailsSchema, same, open, bySchem
 `;
 
 test("a typed details row generates valid TypeScript: imports first, no self-import, typechecked", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "fin-generate-errors-"));
+  // Inside the contracts package, so `effect` resolves from its node_modules by the plain upward
+  // walk: from a temp folder, through a node_modules junction, tsc on Windows did not find it
+  // (TS2307, #228). Git-ignored; removed after.
+  const dir = mkdtempSync(join(contracts, ".gen-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "export.json"), `${JSON.stringify(exported, null, 2)}\n`);
   const gen = spawnSync(process.execPath, [generator, "--export", join(dir, "export.json"), "--out", join(dir, "out")], { encoding: "utf8" });
@@ -74,8 +76,7 @@ test("a typed details row generates valid TypeScript: imports first, no self-imp
   assert.equal(readFileSync(join(dir, "preview/src/generated/error-class.ts"), "utf8"), table);
 
   // Under the contracts package's options (an ES module package), resolving `effect` from its
-  // node_modules.
-  symlinkSync(join(contracts, "node_modules"), join(dir, "node_modules"), "junction");
+  // node_modules (an ancestor of `dir`).
   writeFileSync(join(dir, "package.json"), '{"type": "module"}\n');
   writeFileSync(join(dir, "consumer.ts"), consumer);
   const tsconfig = { extends: join(contracts, "tsconfig.json"), compilerOptions: { types: [] }, include: ["consumer.ts", "out/src/generated/errors.ts"] };

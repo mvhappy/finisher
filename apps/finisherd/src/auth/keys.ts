@@ -82,7 +82,17 @@ export interface KeyFs {
   protectSecret?: (path: string) => void;
 }
 
-const REAL_FS: KeyFs = fs;
+// Built field by field, never the `node:fs` module itself (#228): a test's strict `node:fs` mock
+// throws on reading an export it lacks, and `protectSecret` is none of `node:fs`'s.
+const REAL_FS: KeyFs = {
+  openSync: fs.openSync,
+  writeSync: (fd, data) => fs.writeSync(fd, data),
+  fsyncSync: fs.fsyncSync,
+  closeSync: fs.closeSync,
+  renameSync: fs.renameSync,
+  rmSync: fs.rmSync,
+  chmodSync: fs.chmodSync,
+};
 
 /**
  * Writes `key` to `path` (0600) durably: a temp file in the same directory, written and

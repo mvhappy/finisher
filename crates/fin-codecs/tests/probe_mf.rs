@@ -117,6 +117,10 @@ fn report_matches_this_machine() {
     // A vendor MFT that does not open, not for a definite reason (`probe/open_failure.rs`),
     // makes the report provisional (#1018, c16833): accepted with it, nothing else does.
     assert!(!r.provisional || !unopened.is_empty(), "{r:?}");
+    // The rows below are a GPU's: WARP (a GPU-less VM) decodes and encodes in software (#228).
+    if mf::testing::adapters().is_empty() {
+        return skip("no hardware adapter");
+    }
     // H.264 decodes on Microsoft's MFT, on the GPU (DXVA), before anything else.
     let h264 = row(&r, H264, 8);
     assert_eq!(names(h264, Direction::Decode)[0], "mf-ms", "{h264:?}");

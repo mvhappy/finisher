@@ -128,6 +128,11 @@ fn open_decoder_picks_media_foundation_before_software() {
 #[test]
 fn frame_ids_read_back() {
     let _h = hooks();
+    // DXVA needs a hardware adapter: WARP (a GPU-less VM) decodes in system memory (#228).
+    let gpu = !mf::testing::adapters().is_empty();
+    if !gpu {
+        skip("no hardware adapter: frames decode in software");
+    }
     for kind in ALL {
         let Some(file) = sdr(kind, 30) else { continue };
         let mut r = reader(file, &platform());
@@ -142,7 +147,7 @@ fn frame_ids_read_back() {
             );
             assert_eq!(id(f), Some(i as u32), "{kind:?} frame {i}");
             assert_eq!(f.tone_mapped, None);
-            assert!(f.hw, "{kind:?} decodes on the GPU here (DXVA)");
+            assert!(f.hw || !gpu, "{kind:?} decodes on the GPU here (DXVA)");
         }
     }
 }

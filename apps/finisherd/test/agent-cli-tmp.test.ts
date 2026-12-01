@@ -6,7 +6,7 @@
 // a deny-read root refuses; removed with the session; this server's parent swept at the start.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { acquireCliTmp, cliTmpBase, cliTmpDir, cliTmpParent, cliTmpOfTmpdir, ensureCliTmp, removeCliTmp, sweepCliTmp } from "../src/agent/cli-tmp.ts";
@@ -38,7 +38,8 @@ const caught = async (p: Promise<unknown>): Promise<FinError> => {
 describe("where it is", () => {
   test("parent_named_by_server_data: fin-cli-<16 hex of the resolved path>, one per server", () => {
     const p = cliTmpParent(data, { base });
-    expect(p).toMatch(new RegExp(`^${base}/fin-cli-[0-9a-f]{16}$`));
+    expect(dirname(p)).toBe(base);
+    expect(basename(p)).toMatch(/^fin-cli-[0-9a-f]{16}$/);
     expect(cliTmpParent(join(tmp, "other"), { base })).not.toBe(p);
     expect(cliTmpDir(data, SID, { base })).toBe(join(p, SID));
   });

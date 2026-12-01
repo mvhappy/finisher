@@ -53,15 +53,13 @@ pub fn repo_root() -> PathBuf {
         .unwrap()
 }
 
-/// A temp dir with symlinks resolved (macOS `/var` is `/private/var`), so it compares equal to
-/// what the child sees as its working directory.
+/// A temp dir as the file system spells it, so it compares equal to what the child sees as its
+/// working directory and to what finisherd resolves: symlinks resolved (macOS `/var` is
+/// `/private/var`) and, on Windows, each component's long name without the verbatim `\\?\`
+/// prefix (a hosted runner's `TEMP` is the 8.3 `C:\Users\RUNNER~1\…`, #228).
 pub fn real_tempdir() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let real = if cfg!(windows) {
-        dir.path().to_path_buf()
-    } else {
-        dir.path().canonicalize().unwrap()
-    };
+    let real = dunce::canonicalize(dir.path()).unwrap();
     (dir, real)
 }
 

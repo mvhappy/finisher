@@ -419,9 +419,13 @@ mod tests {
         );
     }
 
-    /// Whether `path`'s DACL is protected (inherits nothing), as PowerShell reads it.
+    /// Whether `path`'s DACL is protected (inherits nothing), as PowerShell reads it. Windows
+    /// PowerShell 5.1 is started without the caller's `PSModulePath`: one PowerShell 7 set (a
+    /// hosted runner's shell) can make it load 7's `Microsoft.PowerShell.Security`, which fails
+    /// (#228: `Get-Acl` printed nothing there). Anything but `True`/`False` fails the test.
     fn protected(path: &Path) -> bool {
         let out = std::process::Command::new("powershell")
+            .env_remove("PSModulePath")
             .args(["-NoProfile", "-Command"])
             .arg(format!(
                 "(Get-Acl -LiteralPath '{}').AreAccessRulesProtected",
@@ -429,7 +433,11 @@ mod tests {
             ))
             .output()
             .unwrap();
-        String::from_utf8_lossy(&out.stdout).trim() == "True"
+        match String::from_utf8_lossy(&out.stdout).trim() {
+            "True" => true,
+            "False" => false,
+            s => panic!("Get-Acl: {s:?} {}", String::from_utf8_lossy(&out.stderr)),
+        }
     }
 
     /// A folder that grants Authenticated Users modify and Users read to everything below it,

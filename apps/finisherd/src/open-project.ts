@@ -1,11 +1,11 @@
 // One project the registry has open (`projects.ts`), the libraries it holds in use and where its
 // asset locations lead (arch D40).
-import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Engine } from "@finisher/fin-node";
 import type { BranchLocks } from "./branch-locks.ts";
 import { projectIdIn } from "./chain/resolve.ts";
 import { asLocation, mayHold, projectRoots, type RootDirs, type Roots } from "./media/roots.ts";
+import { realPathNative } from "./real-path.ts";
 
 /** One open project: its engine and its commit locks. */
 export interface OpenProject {
@@ -135,7 +135,7 @@ export function holdLibraries(
 /** `dir` with every link resolved; `undefined` when it does not exist (any more). */
 function realDir(dir: string): string | undefined {
   try {
-    return realpathSync(dir);
+    return realPathNative(dir);
   } catch {
     return undefined;
   }
