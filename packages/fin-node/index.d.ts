@@ -22,6 +22,7 @@ export * from "./media-thumbs.js";
 export * from "./models.js";
 export * from "./pipe.js";
 export * from "./plugin-calls.js";
+export * from "./plugin-files.js";
 export * from "./private-fs.js";
 export * from "./probe.js";
 export * from "./registry.js";

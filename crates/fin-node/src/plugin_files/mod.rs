@@ -1,0 +1,138 @@
+//! A `plugin.file` job's input and answer for finisherd (plan 8L Task 4), off the JS thread
+//! where they touch files:
+//!
+//! - `pluginFileMeasure(root, path, accepts)`: the run's `FileInput` of a source ([`stage`]).
+//! - `pluginFileStage(root, path, inDir, input, accepts)`: the source copied into the job's
+//!   `in/` as the run declares it, before the process starts ([`stage`]).
+//! - `pluginFileResultCheck(result, run, produces)`: the plugin's answer read as fin-plugin-api's
+//!   `FileResult::decode_checked` reads it (a decode failure is `PLUGIN_OUTPUT_INVALID {reason:
+//!   schema, rule: decode}` without serde's text; then `FileResult::check`'s codes), as
+//!   `analyzeResultCheck` reads an analyzer's.
+
+pub mod stage;
+
+use std::path::PathBuf;
+
+use fin_core::CoreError;
+use fin_plugin_api::protocol::{FileInput, FileResult, FileRun, PluginError};
+use napi::bindgen_prelude::AsyncTask;
+use napi::{Env, Result, Task};
+use napi_derive::napi;
+use serde_json::Value;
+
+use super::{encode, guarded, reject};
+
+/// One of the two file calls, run on the libuv pool.
+pub enum PluginFileCall {
+    Measure {
+        root: PathBuf,
+        path: PathBuf,
+        accepts: Vec<String>,
+    },
+    Stage {
+        root: PathBuf,
+        path: PathBuf,
+        in_dir: PathBuf,
+        input: String,
+        accepts: Vec<String>,
+    },
+}
+
+pub struct PluginFileTask(PluginFileCall);
+
+fn internal(e: impl std::fmt::Display) -> CoreError {
+    CoreError::new("INTERNAL", e.to_string())
+}
+
+impl Task for PluginFileTask {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<String> {
+        guarded(
+            || match &self.0 {
+                PluginFileCall::Measure {
+                    root,
+                    path,
+                    accepts,
+                } => encode(&stage::measure_input(root, path, accepts).map_err(reject)?),
+                PluginFileCall::Stage {
+                    root,
+                    path,
+                    in_dir,
+                    input,
+                    accepts,
+                } => {
+                    let input: FileInput =
+                        serde_json::from_str(input).map_err(|e| reject(internal(e)))?;
+                    stage::stage_input(root, path, in_dir, &input, accepts).map_err(reject)?;
+                    Ok("null".into())
+                }
+            },
+            || {},
+        )
+    }
+
+    fn resolve(&mut self, _env: Env, output: String) -> Result<String> {
+        Ok(output)
+    }
+}
+
+/// The run's input of the source `path` beneath the canonical `root` (`stage::measure_input`):
+/// `FileInput` JSON, or rejects `FILE_TYPE_REFUSED {accepts}`, `FILE_INPUT_TOO_LARGE {max}`,
+/// `PATH_NOT_ALLOWED`, `ASSET_UNREADABLE`.
+#[napi(catch_unwind)]
+pub fn plugin_file_measure(
+    root: String,
+    path: String,
+    accepts: Vec<String>,
+) -> AsyncTask<PluginFileTask> {
+    AsyncTask::new(PluginFileTask(PluginFileCall::Measure {
+        root: root.into(),
+        path: path.into(),
+        accepts,
+    }))
+}
+
+/// Copies the source `path` beneath the canonical `root` into `inDir` as `inputJson` (a
+/// `FileInput`) declares it (`stage::stage_input`); rejects as `pluginFileMeasure` does, and
+/// `JOB_INPUT_INVALID {file, reason: changed}` for a source that is not the run's any more.
+#[napi(catch_unwind)]
+pub fn plugin_file_stage(
+    root: String,
+    path: String,
+    in_dir: String,
+    input_json: String,
+    accepts: Vec<String>,
+) -> AsyncTask<PluginFileTask> {
+    AsyncTask::new(PluginFileTask(PluginFileCall::Stage {
+        root: root.into(),
+        path: path.into(),
+        in_dir: in_dir.into(),
+        input: input_json,
+        accepts,
+    }))
+}
+
+fn plugin_error(e: PluginError) -> CoreError {
+    // Its code is fin-plugin-api's (a `String`): set after `new`, which takes catalogue literals.
+    let mut c = CoreError::new("INTERNAL", e.message).with_details(Value::Object(e.details));
+    c.code = e.code;
+    c.fix = e.fix;
+    c
+}
+
+/// A `plugin.file` job's answer (`resultJson`) for its run (`runJson`, the job's params) and
+/// its command's `produces`: the decoded `FileResult` as JSON, or `PLUGIN_OUTPUT_INVALID
+/// {reason: schema, rule}` / `FILE_OUTPUT_INVALID {file, reason}`.
+#[napi(catch_unwind)]
+pub fn plugin_file_result_check(
+    result_json: String,
+    run_json: String,
+    produces: Vec<String>,
+) -> Result<String> {
+    let run: FileRun = serde_json::from_str(&run_json).map_err(|e| reject(internal(e)))?;
+    let r = FileResult::decode_checked(&result_json, &run, &produces)
+        .map_err(|e| reject(plugin_error(e)))?;
+    encode(&r)
+}
