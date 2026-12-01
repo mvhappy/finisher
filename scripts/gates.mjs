@@ -205,6 +205,7 @@ async function main() {
   const jobs = jobsFrom();
   const { fast } = opts;
   const run = [...selectSteps(steps, opts)];
+  const omitted = steps.length - run.length; // the static steps left out, before cargo deny is added
   const diff = opts.scope === "diff";
   const plan = fast || (diff && !opts.deny) ? {} : denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
   if (plan.step) run.push(plan.step);
@@ -225,7 +226,7 @@ async function main() {
   });
   if (fast) skipped.push(`${steps.length - run.length + 1} steps: ${FAST_SKIP}`);
   else if (diff) {
-    const n = steps.length - run.length + (opts.deny ? 0 : 1);
+    const n = omitted + (opts.deny ? 0 : 1);
     if (n > 0) skipped.push(`${n} steps for what the range does not touch (--scope diff${opts.deny ? "" : ", cargo deny: Cargo.lock and deny.toml unchanged"}; the merge queue runs them)`);
   }
   console.log(summary(failed, run.length + (plan.fail ? 1 : 0), skipped));

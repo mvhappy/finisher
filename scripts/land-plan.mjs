@@ -322,7 +322,23 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
  * rejected landing names all its failing tests at once (land-check.sh also runs every step after
  * a failed one).
  */
-export function steps(sel, { crates, packages, changed = [] }, { scope = "full" } = {}) {
+/**
+ * The gate wiring: a change to one of these runs the full scope even in the presubmit check, since
+ * the narrowed gates would not exercise what it changes (a cargo target in gates.mjs, the plan itself).
+ */
+export const GATE_WIRING = [
+  "package.json", "deny.toml",
+  "scripts/gates.mjs", "scripts/gate-runner.mjs", "scripts/check-clippy-config.mjs",
+  "scripts/land-plan.mjs", "scripts/land-refs.mjs", "scripts/land-check.sh", "scripts/land-presubmit.sh",
+  "scripts/land-presubmit-check.sh", "scripts/land-target-root.sh", "scripts/land-rust-tests.mjs", "scripts/land-vitest.mjs",
+];
+/** Whether a changed file feeds the typecheck though no package selects it: a declaration file, or an
+ * .mjs with a sibling .d.mts (`typed`, from load(): the changed .mjs files that have one). */
+const typeInput = (changed, typed = []) => typed.length > 0 || changed.some((f) => /\.d\.[mc]?ts$/.test(f));
+
+export function steps(sel, { crates, packages, changed = [], typed = [] }, { scope: asked = "full" } = {}) {
+  // The presubmit's diff scope, unless the range changes the gate wiring itself.
+  const scope = asked === "diff" && !changed.some((f) => GATE_WIRING.includes(f)) ? "diff" : "full";
   const out = [];
   const add = (name, run, group = "", rerun = "") => out.push({ name, group, run, rerun });
   const picked = new Set(sel.crates);
@@ -337,13 +353,21 @@ export function steps(sel, { crates, packages, changed = [] }, { scope = "full" 
   // Scope diff (land submit's presubmit check: LAND_CHECK_SCOPE): the gates of what the range selects
   // (gates.mjs --scope diff); the merge queue's runner never sets it and runs them all.
   const gateScope = scope === "diff"
-    ? ` --scope diff --crates "${sel.crates.join(",")}"${sel.packages.length > 0 ? " --ts" : ""}${changed.some((f) => f === "Cargo.lock" || f === "deny.toml") ? " --deny" : ""}`
+    ? ` --scope diff --crates "${sel.crates.join(",")}"${sel.packages.length > 0 || typeInput(changed, typed) ? " --ts" : ""}${changed.some((f) => f === "Cargo.lock" || f === "deny.toml") ? " --deny" : ""}`
     : "";
   add("gates", `FIN_GATE_BASE="$LAND_BASE" FIN_GATE_HEAD="$LAND_HEAD" FIN_SKEW_PIN_MAINLINE="$LAND_SKEW_PIN_MAINLINE" pnpm gates${gateScope}`);
   // Lints only when Rust changed: a crate selected through TypeScript has nothing new to lint.
   if (sel.rustChanged && sel.crates.length > 0) {
     // Scope diff: the selected crates (the changed ones and their dependents), not the whole workspace.
-    const base = scope === "diff" ? [`cargo clippy ${sel.crates.map((c) => `-p ${c}`).join(" ")} --all-targets -- -D warnings`] : CLIPPY_LINES;
+    // Both of CI's forms, as the full lines: --all-targets (dev-dependencies on, e.g. fin-core's own
+    // test-work feature), and without it for the selected default members (code cfg'd off by those).
+    const defaultSel = sel.crates.filter((c) => crates.some((k) => k.name === c && k.isDefault));
+    const base = scope === "diff"
+      ? [
+          `cargo clippy ${sel.crates.map((c) => `-p ${c}`).join(" ")} --all-targets -- -D warnings`,
+          ...(defaultSel.length > 0 ? [`cargo clippy ${defaultSel.map((c) => `-p ${c}`).join(" ")} -- -D warnings`] : []),
+        ]
+      : CLIPPY_LINES;
     add("clippy", [...base, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
   }
   // fin's online tests start finisherd on packages/fin-node's production addon (crates/fin/tests/support/mod.rs).
@@ -402,7 +426,9 @@ export function vitestDirs(sel, packages) {
 /** The whole plan for `changed`; `packageDirs` and `vitestDirs` are for land-blame.mjs. */
 export function plan(input, opts = {}) {
   const sel = select(input);
-  return { ...sel, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input, opts) };
+  // Cargo.lock or deny.toml: cargo deny's inputs, so never docs-only (its check runs the gates' cargo deny).
+  const depsChanged = (input.changed ?? []).some((f) => f === "Cargo.lock" || f === "deny.toml");
+  return { ...sel, depsChanged, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input, opts) };
 }
 
 /**
@@ -413,7 +439,7 @@ export function plan(input, opts = {}) {
 export function isDocs(p) {
   const quick = new Set(["golden-schema", "gates"]);
   const none = (x) => Array.isArray(x) && x.length === 0;
-  return none(p.crates) && none(p.packages) && Array.isArray(p.steps) && p.steps.every((s) => quick.has(s.name)) &&
+  return p.depsChanged === false && none(p.crates) && none(p.packages) && Array.isArray(p.steps) && p.steps.every((s) => quick.has(s.name)) &&
     p.wasm === false && p.plugins === false && p.gateTests === false && p.rustChanged === false;
 }
 
@@ -483,7 +509,8 @@ export function load(root, opts = {}) {
   const gm = join(root, ".gitmodules");
   const submodules = existsSync(gm) ? [...readFileSync(gm, "utf8").matchAll(/^\s*path\s*=\s*(\S+)/gm)].map((x) => x[1]) : [];
   const patched = patchedCrates(readFileSync(join(root, "Cargo.toml"), "utf8"));
-  const input = { changed, crates, packages, refs: scanRefs(root, crates, packages), patched, submodules };
+  const typed = changed.filter((f) => f.endsWith(".mjs") && existsSync(join(root, f.replace(/\.mjs$/, ".d.mts"))));
+  const input = { changed, crates, packages, refs: scanRefs(root, crates, packages), patched, submodules, typed };
   return { input, plan: plan(input, { scope: opts.scope }) };
 }
 
