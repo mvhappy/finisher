@@ -218,6 +218,14 @@ per machine for these checks, moved with `git checkout` so only changed files ge
 used one check at a time beside the warm target dir. Expected about 17 min less build per
 non-Rust check, and shorter slot holds, so less waiting for everyone. The wait itself (the full
 check runs once before queueing and again in the queue) is a policy question.
+**Status** (approved; in review): land keeps one checkout per repository (opt-in), and the check
+skips its touch there only when a stamp in the warm dir says this checkout built it last and
+completely (cleared when a check starts, written when land-check ran and passed). **A hazard found
+on the way.** The touch made a fresh checkout safe only while checks ran one at a time. With two
+build slots, two checks could build in the same warm dir at once, and one could take a crate the
+other had built from different code as up to date: cargo records a crate's files relative to its
+package root, and the crate's hash has no checkout path. Each check now holds its warm dir for its
+whole run, with as many dirs as build slots (each a full warm build, tens of GB).
 **Limit.** Since 2026-12-01 the limit starts when the slot is granted, and the wait has its own
 4 h cap, so a busy machine no longer fails a check that never ran.
 
