@@ -110,7 +110,7 @@ async function fileRig(o: { directions?: FileKindDeps["directions"] } = {}): Pro
         plugin: { id: ID, version: VERSION, grants: [...(s.grants ?? GRANTS)] },
         run: r,
         project: PROJECT,
-        ...(s.source === undefined ? {} : { source: s.source }),
+        ...(s.source === undefined ? {} : { location: s.source }),
       });
       return run(rig.engine.submit(owner, s.rights === undefined ? spec : { ...spec, rights: s.rights }));
     },

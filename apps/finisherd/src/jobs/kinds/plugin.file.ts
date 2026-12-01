@@ -32,7 +32,7 @@ import type { FileCommandContribution, FileDirection, FileResult, FileRun, JobRi
 import { pluginFileResultCheck } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
-import { type FileSource, sourceOf, stageFileInput } from "../../plugins/files/input.ts";
+import { type FileSource, locationOf, stageFileInput } from "../../plugins/files/input.ts";
 import type { HostCalls } from "../../plugins/host/calls.ts";
 import { coldPluginKind } from "../../plugins/host/cold.ts";
 import type { PluginHost } from "../../plugins/host/processes.ts";
@@ -103,9 +103,9 @@ function prepareFile(d: FileKindDeps, jobsRoot: string, job: JobView & { params:
       if (!d.host.calls.isHeld(s.held, s.project, s.branch, s.rev)) return yield* Effect.fail(paramsInvalid("snapshot", "is no longer held (run the file command again)"));
     }
     if (p.input !== undefined) {
-      const source = sourceOf(host);
-      if (source === undefined) return yield* Effect.fail(paramsInvalid("input", "has no source the host resolved"));
-      yield* stageFileInput(source, join(jobsRoot, job.id, "in"), p.input, accepts);
+      const location = locationOf(host);
+      if (location === undefined) return yield* Effect.fail(paramsInvalid("input", "has no source the host resolved"));
+      yield* stageFileInput(location, join(jobsRoot, job.id, "in"), p.input, accepts);
     }
     return {};
   });
@@ -154,7 +154,7 @@ export interface FileSubmit {
   readonly plugin: { readonly id: string; readonly version: string; readonly grants: ReadonlyArray<Permission> };
   readonly run: FileRun;
   /** Where the input lies (`resolveFileSource`): an import's and a publish's. */
-  readonly source?: FileSource;
+  readonly location?: FileSource;
   readonly project?: string;
 }
 
@@ -166,7 +166,7 @@ export function fileSubmit(host: Pick<PluginHost, "rightsOf">, s: FileSubmit): S
     params: s.run,
     via: { plugin: `${s.plugin.id}@${s.plugin.version}` },
     rights: host.rightsOf(invoker, fileGrants(s.run.direction, s.plugin.grants), s.sessionRoot),
-    ...(s.source === undefined ? {} : { host: { source: s.source } }),
+    ...(s.location === undefined ? {} : { host: { location: s.location } }),
     ...(s.project === undefined ? {} : { project: s.project }),
   };
 }

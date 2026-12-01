@@ -15,7 +15,7 @@
 // the host's own: it travels in the job's `host` state, never in its params.
 import { realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import { actsForAgent, type FinError, type JobOwner } from "@finisher/contracts";
+import { actsForAgent, type FinError, isAgentSession, type JobOwner } from "@finisher/contracts";
 import type { FileInput } from "@finisher/core-types";
 import { pluginFileMeasure, pluginFileStage } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -47,7 +47,7 @@ export function resolveFileSource(r: SourceRequest): Effect.Effect<FileSource, F
       const t = yield* Effect.promise(() => workspaceTarget(r.projectDir, r.path));
       if (t === undefined) return yield* Effect.fail(notAllowed(r.path, "outsideWorkspace"));
       // `workspace/<session>/…` is that session's alone: an agent's own, never an MCP client's.
-      const own = r.principal.kind === "agent" ? r.principal.id : undefined;
+      const own = isAgentSession(r.principal) ? r.principal.id : undefined;
       if (t.sessionId !== undefined && t.sessionId !== own) return yield* Effect.fail(notAllowed(r.path, "otherSession"));
       // Directly under `workspace/` is no session's and not shared.
       if (t.sessionId === undefined && !t.path.startsWith(join(t.root, "shared") + sep)) return yield* Effect.fail(notAllowed(r.path, "outsideWorkspace"));
@@ -70,8 +70,8 @@ export function stageFileInput(source: FileSource, inDir: string, input: FileInp
   return attempt(() => pluginFileStage(source.root, source.path, inDir, input, [...accepts]));
 }
 
-/** `host` as a job's input source (`SubmitSpec.host` of `fileSubmit`), when it is one. */
-export function sourceOf(host: unknown): FileSource | undefined {
-  const s = (host as { source?: unknown } | null | undefined)?.source as Partial<FileSource> | undefined;
+/** The input's location in a job's `host` state (`SubmitSpec.host` of `fileSubmit`), when it holds one. */
+export function locationOf(host: unknown): FileSource | undefined {
+  const s = (host as { location?: unknown } | null | undefined)?.location as Partial<FileSource> | undefined;
   return typeof s?.root === "string" && typeof s.path === "string" ? { root: s.root, path: s.path } : undefined;
 }
