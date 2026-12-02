@@ -2,7 +2,7 @@
 //! simulated from a branch's own records, and the planners that rebase a unit's stored
 //! inverse (or an undo's) over the records since, mirrors included.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

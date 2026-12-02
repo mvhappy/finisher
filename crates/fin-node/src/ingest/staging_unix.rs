@@ -258,17 +258,23 @@ pub(super) fn create(root: &File, session: &str) -> Result<File, OpenErr> {
     made
 }
 
+/// The session folder of `session`, opened no-follow relative to the root (a finish moves
+/// `data` out of it relative to this handle).
+pub(super) fn folder(root: &File, session: &str) -> Result<File, OpenErr> {
+    match open_at(root, session, DIR, 0) {
+        Ok(f) => checked(f, true),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Err(OpenErr::Missing),
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
+            Err(unsafe_at(root, session, true))
+        }
+        Err(e) => Err(OpenErr::Io("open", e)),
+    }
+}
+
 /// The staging file of `session`: the folder and `data` opened no-follow relative to their
 /// parents, `data` a regular file with one link.
 pub(super) fn reopen(root: &File, session: &str) -> Result<File, OpenErr> {
-    let folder = match open_at(root, session, DIR, 0) {
-        Ok(f) => checked(f, true)?,
-        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Err(OpenErr::Missing),
-        Err(e) if matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) => {
-            return Err(unsafe_at(root, session, true));
-        }
-        Err(e) => return Err(OpenErr::Io("open", e)),
-    };
+    let folder = folder(root, session)?;
     // O_NONBLOCK: a FIFO planted at the name never holds the call.
     let flags = libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK;
     let file = match open_at(&folder, DATA, flags, 0) {

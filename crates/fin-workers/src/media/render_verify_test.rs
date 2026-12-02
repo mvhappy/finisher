@@ -15,7 +15,7 @@ use fin_compositor::Nv12Frame;
 use fin_core::eval::{AudioItem, AudioPlan, GainSegment, PanSegment};
 use fin_core::{CoreError, Interp, Rational};
 use fin_jobs::JobError;
-use fin_media::export::template::{FormatTemplate, find};
+use fin_media::export::template::{FormatTemplate, fixture};
 use fin_media::jobs::render::{RenderPurpose, RenderRange};
 use fin_media::testing::pattern;
 use fin_media::{AudioCodec, ColourTags, Size, VideoCodec};
@@ -236,7 +236,7 @@ impl Written {
 
 /// `template` with its video at `bps` (a fixed rate, whatever the frame).
 fn at_bps(name: &str, bps: u32) -> FormatTemplate {
-    let mut v = serde_json::to_value(find(name).unwrap()).unwrap();
+    let mut v = serde_json::to_value(fixture(name).unwrap()).unwrap();
     v["video"]["rc"] = serde_json::json!({ "vbr": { "bps": bps } });
     v["video"]["size"] = serde_json::json!("timeline");
     fin_media::export::template::parse(&v.to_string()).unwrap()
@@ -289,7 +289,7 @@ fn write(t: FormatTemplate, secs: i64, noise: bool, amp: f64, colour: ColourTags
 
 fn web(secs: i64) -> Written {
     write(
-        find("av1-web").unwrap().clone(),
+        fixture("av1-web").unwrap().clone(),
         secs,
         false,
         0.1,
@@ -397,7 +397,7 @@ fn verify_counts_and_tags() {
 #[test]
 fn verify_aac_counts() {
     let w = write(
-        find("test-av1-aac").unwrap().clone(),
+        fixture("test-av1-aac").unwrap().clone(),
         1,
         false,
         0.1,
@@ -416,7 +416,7 @@ fn verify_aac_counts() {
 #[test]
 fn verify_silence_has_no_loudness() {
     let w = write(
-        find("av1-web").unwrap().clone(),
+        fixture("av1-web").unwrap().clone(),
         1,
         false,
         0.0,
@@ -499,7 +499,7 @@ fn verify_structural_mismatches_fail() {
 #[test]
 fn verify_colr_mismatch_fails() {
     let w = write(
-        find("av1-web").unwrap().clone(),
+        fixture("av1-web").unwrap().clone(),
         1,
         false,
         0.1,
@@ -594,7 +594,7 @@ fn a1_bound_per_encoder() {
 #[test]
 fn verify_loudness_bound_is_the_encoders() {
     let w = write(
-        find("test-av1-aac").unwrap().clone(),
+        fixture("test-av1-aac").unwrap().clone(),
         1,
         false,
         0.1,

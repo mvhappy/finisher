@@ -6,7 +6,7 @@
 //! The values are synthetic (`schemaVersion = SCHEMA_VERSION + 1`, floor `SCHEMA_VERSION`): no
 //! real additive step exists yet.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
