@@ -23,11 +23,14 @@ import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import { registerChain } from "../control/migrations.ts";
 import { libraries0001 } from "../control/migrations/libraries/0001.ts";
+import { libraries0002 } from "../control/migrations/libraries/0002.ts";
 import { isUlid, ulid } from "../control/ulid.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows.ts";
+import { STAGE_NAME } from "./stage-name.ts";
+import { agentProcessEnabler, type Enablers, enablersAfter, enablersAtAdd } from "./stage-enablers.ts";
 
-registerChain("libraries", [libraries0001], { formatVersion: 1, minReaderVersion: 1 });
+registerChain("libraries", [libraries0001, libraries0002], { formatVersion: 2, minReaderVersion: 2 });
 
 export type LibraryStorage = "local" | "network" | "sync";
 
@@ -95,6 +98,8 @@ export interface LibraryRow {
   readonly hydrate: boolean;
   readonly bandwidthMiBs?: number;
   readonly stages: ReadonlyArray<string>;
+  /** Who enabled each stage (`stage-enablers.ts`, libraries 0002). */
+  readonly stageEnablers: Enablers;
   /** The last full-scan generation allocated (Decision 27). */
   readonly gen: number;
   readonly createdBy: string;
@@ -147,7 +152,7 @@ export interface RegistryOptions {
 }
 
 const MAX_NAME = 64;
-export const STAGE_NAME = /^[a-z][a-zA-Z0-9.:-]{0,63}$/;
+export { STAGE_NAME };
 
 function invalid(field: string, why: string): FinError {
   return finError("INVALID_REQUEST", `${field}: ${why}`, { field });
@@ -372,7 +377,7 @@ export class Registry {
       if (this.byName(name) !== undefined) throw finError("LIBRARY_NAME_TAKEN", "a library with this name exists", { name });
       this.#stmt(
         "INSERT INTO libraries (id, name, nameKey, root, rootKey, aliases, volume, storage, storageOverride, state, include, exclude, kinds, " +
-          "scan, hydrate, bandwidthMiBs, stages, gen, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?, ?, ?, '[]', 0, ?, ?)",
+          "scan, hydrate, bandwidthMiBs, stages, stageEnablers, gen, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?, ?, ?, '[]', ?, 0, ?, ?)",
       ).run(
         id,
         name,
@@ -389,6 +394,7 @@ export class Registry {
         JSON.stringify(scan),
         f.hydrate ? 1 : 0,
         f.bandwidth ?? null,
+        JSON.stringify(enablersAtAdd(`${actor.kind}:${actor.id}`)),
         `${actor.kind}:${actor.id}`,
         now,
       );
@@ -409,12 +415,16 @@ export class Registry {
     }
   }
 
-  /** Changes registry-owned fields. Audits `library.set` when a human-only field changed. */
-  set(id: string, patch: LibraryPatch, actor: Actor): Effect.Effect<LibraryRow, FinError> {
-    return Effect.try({ try: () => this.#set(id, patch, actor), catch: toFinError });
+  /**
+   * Changes registry-owned fields. Audits `library.set` when a human-only field changed. A new
+   * `stages` list records who enabled each stage (`stage-enablers.ts`). `check`: run in the
+   * write's transaction with the row there, before it (a throw writes nothing): `admin.ts`'s stage gate.
+   */
+  set(id: string, patch: LibraryPatch, actor: Actor, check?: (current: LibraryRow) => void, present = true): Effect.Effect<LibraryRow, FinError> {
+    return Effect.try({ try: () => this.#set(id, patch, actor, check, present), catch: toFinError });
   }
 
-  #set(id: string, p: LibraryPatch, actor: Actor): LibraryRow {
+  #set(id: string, p: LibraryPatch, actor: Actor, check?: (current: LibraryRow) => void, present = true): LibraryRow {
     const sets: string[] = [];
     const args: Array<string | number | null> = [];
     const put = (column: string, value: string | number | null): void => {
@@ -434,7 +444,12 @@ export class Registry {
     if (p.exclude !== undefined) put("exclude", JSON.stringify(textList("exclude", p.exclude, 256, 512)));
     if (p.kinds !== undefined) put("kinds", JSON.stringify(cleanKinds(p.kinds)));
     if (p.scan !== undefined) put("scan", JSON.stringify(cleanScan(p.scan, row.scan)));
-    if (p.stages !== undefined) put("stages", JSON.stringify(cleanStages(p.stages)));
+    if (p.stages !== undefined) {
+      const stages = cleanStages(p.stages);
+      put("stages", JSON.stringify(stages));
+      const by = `${actor.kind}:${actor.id}`;
+      put("stageEnablers", JSON.stringify(enablersAfter(row, stages, present ? by : agentProcessEnabler(by))));
+    }
     if (p.paused !== undefined) {
       // Pausing keeps an offline reason; resuming returns to what the library was.
       put("state", cleanFlag("paused", p.paused) ? "paused" : row.offlineReason === undefined ? "online" : "offline");
@@ -453,6 +468,7 @@ export class Registry {
     }
     if (sets.length === 0) return row;
     const updated = this.#store.tx(() => {
+      check?.(this.#require(id));
       this.#store.db.prepare(`UPDATE libraries SET ${sets.join(", ")} WHERE id = ?`).run(...args, id);
       return this.#require(id);
     });

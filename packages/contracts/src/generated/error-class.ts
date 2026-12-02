@@ -446,6 +446,7 @@ export const ERROR_CLASS = {
   SRT_INVALID: "validation",
   SRT_OVERLAP_TRIMMED: "internal",
   SRT_SHORT_CUE: "internal",
+  STAGE_HELD: "unavailable",
   STORAGE_OVERRIDE: "internal",
   STYLE_IN_USE: "validation",
   SVG_INVALID: "validation",
