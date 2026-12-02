@@ -89,9 +89,9 @@ describe("plugins chain", () => {
     // 0009 (8J Task 1): a reader before it would run crash-looped projects again; 0010 (8J Task 2):
     // one before it would keep the agents tick through a widening update. 0011 (8C Task 29) only
     // adds `model_choices`, 0012 (8I Task 9) the `disabledBy` column and 0013 (8J Task 4 review)
-    // `agentsEpoch` with its triggers, so the bar stays.
+    // `agentsEpoch` with its triggers, 0014 (8I Task 11a) the per-project switch table, so the bar stays.
     expect(meta("minReaderVersion.plugins")).toBe("10");
-    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }, { n: 12 }, { n: 13 }]);
+    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }, { n: 12 }, { n: 13 }, { n: 14 }]);
     expect(control.db.prepare("SELECT COUNT(*) AS n FROM audit WHERE kind = 'listener.start'").get()).toEqual({ n: 1 });
   });
 

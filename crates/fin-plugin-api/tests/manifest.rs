@@ -181,7 +181,8 @@ fn manifest_schema_round_trips() {
     let keys: Vec<&String> = contributes.as_object().unwrap().keys().collect();
     // The typed kinds: those host API 1.3 consumes (8B Decision 14, 7F Decision 20, 6E Task
     // 2b), `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes, and
-    // `fileCommands`, typed by 8L Task 1 and consumable from `kind:fileCommands` (Task 7).
+    // `fileCommands`, typed by 8L Task 1 and consumable from `kind:fileCommands` (Task 7), and
+    // `ui`, the container of the `ui.*` kinds 8K Task 7 serves.
     assert_eq!(
         keys,
         [
@@ -191,7 +192,8 @@ fn manifest_schema_round_trips() {
             "fileCommands",
             "fontCatalogs",
             "formatTemplates",
-            "hooks"
+            "hooks",
+            "ui"
         ]
     );
 }
