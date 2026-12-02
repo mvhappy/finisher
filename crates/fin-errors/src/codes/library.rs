@@ -1,6 +1,6 @@
 //! The library feature's error codes (#323): seeded from the old exit tables, with the comments
 //! they stood under there; details typed in Task 4e (`library/files.rs`, `library/catalog.rs`).
-//! Thirteen stay `Open` (the reason beside each row).
+//! Ten stay `Open` (the reason beside each row).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -43,9 +43,7 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<NameCollision>(F, Validation),
     // Libraries (5D): a file whose data is not on this machine (a placeholder; `hydrate` is
     // the owner's call) and one that differs from its catalogued row (rescan, then retry).
-    // Stays `Open` (Task 4e): every site sends `{}` (the Effect generator has no form for an
-    // empty closed object).
-    Entry::open(F, "FILE_CLOUD_ONLY", Conflict),
+    Entry::typed::<FileCloudOnly>(F, Conflict),
     Entry::typed::<FileChanged>(F, Conflict),
     // Libraries (5D Decision 51): a library offline or paused, a root that cannot be read, a
     // catalog newer than this build or unusable, and the reasons and warnings a status shows
@@ -96,13 +94,9 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<CatalogTestFault>(F, Internal),
     Entry::typed::<CatalogThreadExited>(F, Internal),
     Entry::typed::<CatalogThreadFailed>(F, Internal),
-    // Stays `Open` (Task 4e): every site sends `{}` (the Effect generator has no form for an
-    // empty closed object).
-    Entry::open(F, "FILE_NOT_LISTED", Internal),
+    Entry::typed::<FileNotListed>(F, Internal),
     Entry::typed::<LibraryBatchInvalid>(F, Internal),
-    // Stays `Open` (Task 4e): every site sends `{}` (the Effect generator has no form for an
-    // empty closed object).
-    Entry::open(F, "LIBRARY_BATCH_REFUSED", Internal),
+    Entry::typed::<LibraryBatchRefused>(F, Internal),
     // #100: the refusal to accept a root that looks unmounted or empty, and a listing that would
     // mark most of a library missing after an accepted volume (the library goes offline): wait,
     // or the owner confirms the root, as `ROOT_EMPTY_SUSPECT` (exit 5). `WATCH_LIMIT` is a

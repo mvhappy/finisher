@@ -246,12 +246,12 @@ fn a_session_reaches_its_own_children_only() {
     );
 }
 
-/// A child whose every run hands two steers back (`notice {steerReturned}`) and keeps working.
+/// A child that holds every steer it is sent and hands the held back at an interrupt (`notice
+/// {steerReturned}` with each steer's node id: only a person's stored steer is resent, 8J Task 6).
+/// Every run says "working" and keeps going, so a test waits for a resumed run by counting them.
 fn returns() -> Value {
-    let notice = json!({ "type": "notice", "name": "steerReturned",
-        "details": { "harness": "fake", "steers": [{ "text": "first" }, { "text": "second" }] } });
-    let turn = json!([{ "emit": [notice, msg("working")] }, { "awaitAnswer": "never" }]);
-    json!({ "name": "returns", "turns": [turn, turn, turn, turn] })
+    let turn = json!([{ "emit": [msg("working")] }, { "awaitAnswer": "never" }]);
+    json!({ "name": "returns", "holdSteers": true, "turns": [turn, turn, turn, turn] })
 }
 
 /// 7B Decision 16 as amended (owner decision 2026-11-13): `fin agent resume` resumes a child the
@@ -283,7 +283,11 @@ fn resume_a_child_the_parent_interrupted_only() {
         }
         host.request(req)["statusReason"].clone()
     };
-    host.request(json!({ "op": "waitNode", "sessionId": c, "kind": "notice" }));
+    host.request(json!({ "op": "waitNode", "sessionId": c, "kind": "assistantMessage" }));
+    // The parent's two steers, held by the child and handed back at the interrupt.
+    for text in ["first", "second"] {
+        ok(host.agent(&p, &wp, &["agent", "send", &c, text]));
+    }
     // Another session's interrupt is refused (its own children only); the parent's is its own.
     assert_error(
         &host.agent(&q, &wq, &["agent", "interrupt", &c]),
@@ -312,7 +316,9 @@ fn resume_a_child_the_parent_interrupted_only() {
     assert_eq!(resumed["session"], c.as_str(), "{resumed}");
     assert!(resumed["run"].is_string(), "{resumed}");
     // Again, with text: each argument one steer, joined by a blank line.
-    host.request(json!({ "op": "waitNode", "sessionId": c, "kind": "notice" }));
+    host.request(
+        json!({ "op": "waitNode", "sessionId": c, "kind": "assistantMessage", "count": 2 }),
+    );
     assert_eq!(interrupt(Some(&p.id)), "parentInterrupt");
     let texted = ok(host.agent(&p, &wp, &["agent", "resume", &c, "one", "two"]));
     assert!(texted["run"].is_string(), "{texted}");
