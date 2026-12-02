@@ -1771,6 +1771,13 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## wgpu-hal (MIT OR Apache-2.0) — `wgpu-hal`, `fin-compositor` (patched copy)
+status: used (7C Task 21, #876). **Patched copy.** Finisher vendors `wgpu-hal` 30.0.1 (crates.io;
+upstream `https://github.com/gfx-rs/wgpu`, commit `40f4a34e`) in `third_party/wgpu-hal/` and
+patches it in with `[patch.crates-io]`, adding a Metal shader archive
+(`third_party/wgpu-hal/UPSTREAM.md` and `PATCHES.md`). Its licence is the wgpu crates' MIT OR
+Apache-2.0 listed below; `LICENSE.MIT` and `LICENSE.APACHE` are kept in the copy.
+
 ## cros-codecs (BSD-3-Clause) — `cros-codecs`, `fin-codecs` (VP9 and AV1 bitstream parsers)
 status: used (sub-project 6B-2, Task 2). **Trimmed copy: VP9 and AV1 parsers only.** Finisher
 vendors `cros-codecs` 0.0.6 (crates.io; upstream `https://github.com/chromeos/cros-codecs`, commit

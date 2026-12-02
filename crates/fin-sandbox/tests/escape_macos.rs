@@ -916,7 +916,6 @@ fn the_worker_shape_cannot_fork_exec_or_reach_the_network() {
         tmp: t.join("data/jobs/j1/tmp"),
         caches: vec![],
         devices: vec![],
-        gpu_caches: vec![],
         server_data: t.join("data"),
         scope: fin_sandbox::WorkerScope::Cold {
             job_dir: t.join("data/jobs/j1"),
@@ -955,7 +954,6 @@ fn the_worker_shape_reads_the_os_build() {
         tmp: t.join("data/jobs/j1/tmp"),
         caches: vec![],
         devices: vec![],
-        gpu_caches: vec![],
         server_data: t.join("data"),
         scope: fin_sandbox::WorkerScope::Cold {
             job_dir: t.join("data/jobs/j1"),

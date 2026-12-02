@@ -39,6 +39,10 @@ Entry fields:
 
 - `aliases` (optional): Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
 - `args` (required)
+- `audience` (optional): Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never authority. Host feature `field:commands[].audience`.
+- `category` (optional): Palette and menu category from the host's closed command categories table (fc §3.8). Host feature `field:commands[].category`.
+- `icon` (optional): Icon name from the host's closed icon table (fc §3.8). Host feature `field:commands[].icon`.
+- `input` (optional): Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8). Defaults to `none`. Host feature `field:commands[].input`.
 - `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
 - `timeoutS` (optional): Seconds, 1 to 60; 10 when absent.
 - `title` (required): A message key in the `en` catalogue.
@@ -165,6 +169,36 @@ To rely on it, add `"requires": ["field:models[].languages"]` to the manifest.
 A manifest's `preview`: the preview contribution kinds it contributes (every `ui.*` kind), each once. The host may change a preview kind in a minor, and the install plan says so (`previewApi`).
 
 To rely on it, add `"requires": ["field:preview"]` to the manifest.
+
+### `field:commands[].audience`
+
+A command's `audience` (`[agent, ui]`, default both): listing only, never authority. `ui`-only commands must be read-only with no `net` permission.
+
+To rely on it, add `"requires": ["field:commands[].audience"]` to the manifest.
+
+### `field:commands[].category`
+
+A command's `category`: palette and menu grouping from the host's closed category table.
+
+To rely on it, add `"requires": ["field:commands[].category"]` to the manifest.
+
+### `field:commands[].icon`
+
+A command's `icon`: a name from the host's closed icon table for palettes and menus.
+
+To rely on it, add `"requires": ["field:commands[].icon"]` to the manifest.
+
+### `field:commands[].input`
+
+A command's `input` (`none` or `selection`): whether clients bind the current selection's ids into its arguments by name.
+
+To rely on it, add `"requires": ["field:commands[].input"]` to the manifest.
+
+### `field:ui.surfaces[].revealable`
+
+A pane's or panel's `revealable` flag: whether commands and agents may ask clients to show the surface via `ui.reveal`.
+
+To rely on it, add `"requires": ["field:ui.surfaces[].revealable"]` to the manifest.
 
 ## Host methods
 

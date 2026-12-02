@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::expr::Expr;
 use super::vocab::{CommandCall, Element, FieldInput, Text};
+use super::zones::{DensitySize, DockZone};
 use crate::schema_subset::SchemaSubset;
 
 /// A status-bar entry: an icon, text and progress, and a command its click runs.
@@ -100,6 +101,34 @@ pub struct Pane {
     pub state: Option<SchemaSubset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depends_on: Option<Vec<String>>,
+    /// Dock zones this pane supports (fc §5.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zones: Option<Vec<DockZone>>,
+    /// Default dock zone for this pane (requires `zones` and must be in `zones`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_zone: Option<DockZone>,
+    /// Minimum size in the host's density units (fc §5.16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<DensitySize>,
+    /// Preferred size in the host's density units (fc §5.16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_size: Option<DensitySize>,
+    /// Whether an agent or command may ask clients to show this pane via `ui.reveal` (fc §5.15).
+    /// Absent defaults to `false`. Host feature `field:ui.surfaces[].revealable`.
+    #[serde(
+        default,
+        deserialize_with = "super::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "bool")]
+    pub revealable: Option<bool>,
+}
+
+impl Pane {
+    /// Whether this pane may be targeted by `ui.reveal` (`false` when `revealable` is absent).
+    pub fn is_revealable(&self) -> bool {
+        self.revealable.unwrap_or(false)
+    }
 }
 
 /// One entry of an inspector section: a param (kernel or the plugin's own effect's) or a slot

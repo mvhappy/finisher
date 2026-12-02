@@ -14,6 +14,16 @@
 # (default sp4c-edit-breadth), LAND_HEAD to HEAD, the changed files to that diff:
 #   LAND_CHECK_PLAN=1 bash scripts/land-check.sh               # print the plan and exit
 #   LAND_BASE=<rev> bash scripts/land-check.sh                 # run it
+# LAND_CHECK_SCOPE=diff (set only by land submit's presubmit check, land-presubmit-check.sh; the merge
+# queue's runner never sets it, so its check is the one full gate) runs the same plan with three
+# things narrowed to the range: in the gates step, cargo deny only when Cargo.lock or deny.toml
+# changed, the typecheck only when a TypeScript package or a declaration file is changed, and the
+# wasm32 builds and clippy lines of gates.mjs only for the selected crates; and the clippy step lints
+# the selected crates (`-p`, with and without --all-targets, the latter for its default members)
+# instead of `--workspace` and all the default members. A range that changes the gate wiring
+# (land-plan.mjs GATE_WIRING: gates.mjs, the land scripts, deny.toml…) runs the full scope anyway,
+# and a Cargo.lock or deny.toml change is never docs-only. Every other step (the node gate checks,
+# the builds, the tests the range selects, doc tests, wasm, plugin conformance) is as the runner runs it.
 # Settings: LAND_CARGO_TARGET_DIR (default <root>/land-check-<hash of this checkout's path>: kept
 # between landings, so builds are incremental, and never shared with another checkout; the root is
 # the host's LAND_PRESUBMIT_TARGET_ROOT, from presubmit.env too, else ~/.cache/fin-targets:
@@ -154,10 +164,9 @@ land_font_cache() {
     local tmp
     tmp=$(mktemp -d "$FIN_LAND_FONT_CACHE.tmp.XXXXXX") || return 1
     cargo run -q --release -p fin-fonts --example warm_cache -- "$tmp" || { rm -rf "$tmp"; return 1; }
-    # mv onto a missing name is atomic; when another check got there first, keep its cache.
-    if mv -T "$tmp" "$FIN_LAND_FONT_CACHE" 2>/dev/null; then :
-    elif [ ! -e "$FIN_LAND_FONT_CACHE" ]; then mv "$tmp" "$FIN_LAND_FONT_CACHE" || return 1 # no `mv -T` (macOS)
-    else rm -rf "$tmp"; fi
+    # rename(2) onto a missing name is atomic and fails onto a filled one, where another check got
+    # there first: keep its cache. node, not `mv`: macOS has no `mv -T`, and a check-then-mv races.
+    node -e 'require("fs").renameSync(process.argv[1], process.argv[2])' "$tmp" "$FIN_LAND_FONT_CACHE" 2>/dev/null || rm -rf "$tmp"
     [ -d "$FIN_LAND_FONT_CACHE" ] || return 1
   fi
   touch "$FIN_LAND_FONT_CACHE.ok"
