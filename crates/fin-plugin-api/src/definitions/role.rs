@@ -6,8 +6,7 @@
 //!  tools: {allow: [tool…]}, budget, spawn?: {roles: [name…], maxChildren?}, critic?: true}
 //! ```
 //!
-//! A `spawn.roles` entry is a local name (the role's own pack) or another pack's qualified id
-//! (8J Task 9, [`role_ref`]); whether it names a role is checked when a child is started.
+//! `spawn.roles` names local roles (slugs) or other packs' by qualified id.
 //!
 //! A role narrows, never widens: `defaultMode` sits at or below `modeCeiling`; `tools.allow`
 //! names tools of [`ROLE_TOOLS`] only; a rule may not take a `default.` id, `allow` a scope no
@@ -19,12 +18,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::check::{
-    Check, MODES, SLUG_PATTERN, array, budget, fail, index, int, is_slug, join, mode_rank, object,
-    one_of, slug, string,
+    Check, MODES, array, budget, fail, index, int, join, mode_rank, object, one_of, slug, string,
 };
 use super::rule::check_rule;
 use super::{AGENT_TEXT_MAX, Parsed, Problem, RoleRule, read, typed};
-use crate::manifest::PluginId;
 
 /// The tool names a role may allow: the built-in agent's, and the Claude Code vocabulary its
 /// adapter builds `--tools` from (a tool a newer CLI adds stays off).
@@ -173,25 +170,17 @@ pub fn parse_role(json: &str) -> Result<Parsed<RoleDefinition>, Problem> {
     })
 }
 
-/// A role another names (`spawn.roles`): a local name, its own pack's, or a qualified id
-/// `@<publisher>/<name>:<local>`, another pack's (plugins-first-class §3.2: references between
-/// packs are by qualified id and checked at use, so the target need not exist here).
-pub fn role_ref(v: &Value, at: &str) -> Check<()> {
-    let s = string(v, at, 1, 200)?;
-    let Some((pack, local)) = s.split_once(':') else {
-        slug(v, at)?;
-        return Ok(());
-    };
-    if PluginId::parse(pack).is_err() || !is_slug(local) || local.len() > 64 {
-        return fail(
-            at,
-            "pattern",
-            format!(
-                "{s:?} is neither a role's local name nor its qualified id (@publisher/name:{SLUG_PATTERN})"
-            ),
-        );
+/// A spawnable role: a local name (a slug, resolved by the reader) or a qualified id
+/// (`@<publisher>/<pack>:<name>`, a role of another pack, checked at use, fc §3.2).
+fn spawn_name(v: &Value, at: &str) -> Check<()> {
+    if v.as_str().is_some_and(|s| s.starts_with('@')) {
+        let s = string(v, at, 1, 200)?;
+        return match crate::content_ref::ContentRef::parse(s) {
+            Ok(_) => Ok(()),
+            Err(e) => fail(at, "pattern", format!("{s:?}: {e}")),
+        };
     }
-    Ok(())
+    slug(v, at).map(|_| ())
 }
 
 fn check_role(v: &Value) -> Check<()> {
@@ -261,7 +250,7 @@ fn check_role(v: &Value) -> Check<()> {
             .iter()
             .enumerate()
         {
-            role_ref(r, &index("spawn.roles", i))?;
+            spawn_name(r, &index("spawn.roles", i))?;
         }
         if let Some(n) = s.get("maxChildren") {
             int(n, "spawn.maxChildren", 1, 8)?;

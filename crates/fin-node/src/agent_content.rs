@@ -10,7 +10,9 @@
 //! `packRole` (8J Task 9) is a pack's role: the file checked as `parseRole` does, and its
 //! qualified id `<pack>:<name>` (plugins-first-class §4.4), or `{field: "pack", reason:
 //! "notPack"}` when `pack` is not a plugin id. finisherd's `PackContent` reads a pack's roles
-//! through it, so a pack role is the same definition install validation accepted.
+//! through it, so a pack role is the same definition install validation accepted. Tested through the
+//! built binding (`packages/fin-node/test/agent-content.test.ts`): this crate's lib tests do not
+//! link napi.
 
 use fin_plugin_api::PluginId;
 use fin_plugin_api::definitions::{
@@ -63,32 +65,4 @@ pub fn pack_role(pack: String, json: String) -> Result<String> {
 #[napi(catch_unwind)]
 pub fn parse_saved_prompt(json: String) -> Result<String> {
     Ok(answer(prompt(&json)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn agent_content_binding_answers_both_ways() {
-        let bad: serde_json::Value =
-            serde_json::from_str(&parse_role("{".into()).unwrap()).unwrap();
-        assert_eq!(bad["ok"], false);
-        assert_eq!(bad["reason"], "notJson");
-        let p =
-            r#"{"name":"a","title":"A","role":"editor","mode":"plan","template":"x","params":[]}"#;
-        let ok: serde_json::Value =
-            serde_json::from_str(&parse_saved_prompt(p.into()).unwrap()).unwrap();
-        assert_eq!(ok["ok"], true);
-        assert_eq!(ok["sha256"], fin_plugin_api::canonical_sha256(p).unwrap());
-    }
-
-    #[test]
-    fn pack_role_answers_its_qualified_id() {
-        let role = |pack: &str, text: &str| -> serde_json::Value {
-            serde_json::from_str(&pack_role(pack.into(), text.into()).unwrap()).unwrap()
-        };
-        assert_eq!(role("finisher", "{}")["reason"], "notPack");
-        assert_eq!(role("@test/pack", "{")["reason"], "notJson");
-    }
 }

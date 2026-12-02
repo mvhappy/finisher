@@ -10,6 +10,8 @@
 //! - [`content`]: contributions: unconsumable kinds refused, consumable ones checked through
 //!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas, format
 //!   templates' size and unique names, and file commands ([`file_commands`]) where consumed;
+//! - [`agent_content`]: the role, saved-prompt and skill files of a pack, each parsed with the
+//!   definitions' own checks, named once per kind (8J Task 8);
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
@@ -24,6 +26,7 @@
 //! and `requires`, read leniently, say this host cannot use it (`PLUGIN_HOST_API`, #742); the
 //! rule families then report every violation they find.
 
+mod agent_content;
 mod analyzers;
 pub mod compat;
 mod content;
