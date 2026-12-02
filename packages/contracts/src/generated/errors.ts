@@ -3137,6 +3137,12 @@ export interface FileTypeRefused {
    * The command's `accepts`, as declared.
    */
   accepts: string[];
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
 }
 /**
  * `FONTS_DAMAGED`: the error that made the cache or catalog unusable, whole.
@@ -3681,7 +3687,13 @@ export interface IngestExpired {
  */
 export interface IngestHashMismatch {
   actual: string;
+  asset?: string | null;
   expected: string;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
 }
 /**
  * `INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).
@@ -3690,6 +3702,12 @@ export interface IngestHashMismatch {
  * via the `definition` "IngestNotFound".
  */
 export interface IngestNotFound {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
   session: string;
 }
 /**
@@ -6328,9 +6346,15 @@ export interface PluginNotEnabledForProject {
  * via the `definition` "PluginNotFound".
  */
 export interface PluginNotFound {
+  asset?: string | null;
   available?: string[] | null;
+  fix?: string | null;
   id?: string | null;
   installed?: string | null;
+  /**
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
   name?: string | null;
   path?: string | null;
   plugin?: string | null;
@@ -6390,8 +6414,14 @@ export interface PluginRevoked {
  * via the `definition` "PluginRuntimeUnavailable".
  */
 export interface PluginRuntimeUnavailable {
+  asset?: string | null;
   exec?: string | null;
+  fix?: string | null;
   id?: string | null;
+  /**
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
   kind?: string | null;
   method?: string | null;
   need?: string | null;
@@ -10396,6 +10426,9 @@ export const FileTooLargeSchema = Schema.Struct({
 export const fileTooLargeMatches: Same<typeof FileTooLargeSchema.Type, FileTooLarge> = true;
 export const FileTypeRefusedSchema = Schema.Struct({
   accepts: Schema.mutable(Schema.Array(Schema.String)),
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileTypeRefusedMatches: Same<typeof FileTypeRefusedSchema.Type, FileTypeRefused> = true;
 export const FontCatalogInvalidSchema = Schema.Struct({
@@ -10690,10 +10723,16 @@ export const IngestExpiredSchema = Schema.Struct({
 export const ingestExpiredMatches: Same<typeof IngestExpiredSchema.Type, IngestExpired> = true;
 export const IngestHashMismatchSchema = Schema.Struct({
   actual: Schema.String,
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const ingestHashMismatchMatches: Same<typeof IngestHashMismatchSchema.Type, IngestHashMismatch> = true;
 export const IngestNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   session: Schema.String,
 });
 export const ingestNotFoundMatches: Same<typeof IngestNotFoundSchema.Type, IngestNotFound> = true;
@@ -12136,9 +12175,12 @@ export const PluginNotEnabledForProjectSchema = Schema.Struct({
 });
 export const pluginNotEnabledForProjectMatches: Same<typeof PluginNotEnabledForProjectSchema.Type, PluginNotEnabledForProject> = true;
 export const PluginNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   available: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   installed: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -12169,8 +12211,11 @@ export const PluginRevokedSchema = Schema.Struct({
 });
 export const pluginRevokedMatches: Same<typeof PluginRevokedSchema.Type, PluginRevoked> = true;
 export const PluginRuntimeUnavailableSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   exec: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   kind: Schema.optionalKey(Schema.NullOr(Schema.String)),
   method: Schema.optionalKey(Schema.NullOr(Schema.String)),
   need: Schema.optionalKey(Schema.NullOr(Schema.String)),
