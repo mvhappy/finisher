@@ -391,3 +391,53 @@ fn theme_font_families_from_installed_plugins_or_declared_catalog() {
         "installed pack in --plugins should satisfy font check: {doc}"
     );
 }
+
+#[test]
+fn validate_emits_ui_only_sole_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("ui-sole");
+    let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+        .args(["new", "code"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+
+    // Sole read-only `ui`-only command -> `fin-plugin validate` succeeds and emits `uiOnlySole`.
+    let mut m = manifest(&dir);
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    m["requires"] = json!(["kind:commands", "field:commands[].audience"]);
+    m["contributes"]["commands"] = json!([{
+        "name": "inspect-ui",
+        "title": "cmd.inspect",
+        "args": { "type": "object", "additionalProperties": false },
+        "writes": false,
+        "audience": ["ui"]
+    }]);
+    write_json(&dir, "finisher-plugin.json", &m);
+    write_json(&dir, "i18n/en.json", &json!({ "cmd.inspect": "Inspect" }));
+
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["ok"], true);
+    let warns = doc["warnings"].as_array().expect("warnings array");
+    assert_eq!(warns.len(), 1, "{doc}");
+    assert_eq!(warns[0]["code"], "uiOnlySole");
+    assert_eq!(warns[0]["details"]["command"], "inspect-ui");
+
+    // Adding an agent-callable read command suppresses the warning.
+    m["contributes"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name": "inspect-data",
+            "title": "cmd.inspect",
+            "args": { "type": "object", "additionalProperties": false },
+            "writes": false
+        }));
+    write_json(&dir, "finisher-plugin.json", &m);
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 0, "{doc}");
+    assert!(doc.get("warnings").is_none(), "{doc}");
+}

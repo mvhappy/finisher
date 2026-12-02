@@ -16,6 +16,8 @@ mod bindings;
 pub mod contrast;
 mod gestures;
 mod layouts;
+mod keymap_graph;
+mod keys;
 pub(super) mod messages;
 mod overlays;
 mod surfaces;
@@ -37,7 +39,8 @@ pub(super) fn check(
     surfaces::check(m, out);
     themes::check(m, files, ctx, out);
     layouts::check(m, out);
-    gestures::check(m, out);
+    let mut seen_chords = keys::check(m, out);
+    gestures::check(m, &mut seen_chords, out);
     overlays::check(m, out);
     preview(m, ctx, out);
 }
