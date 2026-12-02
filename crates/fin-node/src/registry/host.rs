@@ -1,18 +1,22 @@
 //! What plans and validation need from this binary: content checks over `fin-fonts`, whether a
 //! pack's font catalogs merge with the built-in catalog and the installed packs' (as content
-//! sync merges them), and the running host's API, platform and Node version.
+//! sync merges them), the running host's API, platform and Node version, and the theme and
+//! layout the installed packs offer for 8I's `ui.theme` and `ui.layout` values (8K Task 4).
 
 // Reads an installed plugin's manifest from the plugin store; never a library path.
 #![allow(clippy::disallowed_methods)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fin_fonts::FontCatalog;
+use fin_plugin_api::manifest::ui::selection::{UiSelection, UiSelectionRequest, select_ui};
 use fin_plugin_api::{
-    ContentChecks, Manifest, Platform, PluginId, PluginKind, SourceClass, ValidateCtx, host_api,
+    ContentChecks, MANIFEST_FILE, Manifest, Platform, PluginId, PluginKind, SourceClass,
+    ValidateCtx, host_api, validate,
 };
 use fin_registry::Store;
-use fin_registry::plan::{CatalogClash, DirFiles, PlanHost};
+use fin_registry::plan::{CatalogClash, DirFiles, PlanHost, ValidationReport};
+use serde_json::json;
 
 /// Font catalogs are parsed and validated as `fin-fonts` reads them (the built-in catalog's
 /// rules: licences, https and immutable source URLs, source hosts, SHA-256 pins); a caption
@@ -40,6 +44,51 @@ impl ContentChecks for Checks {
             .map(|_| ())
             .map_err(|e| format!("{}: {}", e.code, e.message))
     }
+
+    fn font_families(&self) -> Vec<String> {
+        FontCatalog::builtin().families()
+    }
+}
+
+/// Content checks backed by the server's store so theme font checks also see installed packs'
+/// font catalogs (fc §5.6; plan 8K Task 4).
+pub(crate) struct StoreChecks {
+    families: Vec<String>,
+}
+
+impl StoreChecks {
+    pub(crate) fn from_store(store: &Store) -> Self {
+        Self::from_plugins_dir(store.base())
+    }
+
+    pub(crate) fn from_plugins_dir(plugins_dir: &Path) -> Self {
+        let others = Store::installed_manifests_in(plugins_dir)
+            .into_iter()
+            .filter(|(_, m)| m.kind == PluginKind::Content)
+            .map(|(dir, m)| (m.id.clone(), pack_catalogs(&dir, &m)))
+            .collect();
+        Self {
+            families: installed_catalog(others).families(),
+        }
+    }
+}
+
+impl ContentChecks for StoreChecks {
+    fn font_catalog(&self, bytes: &[u8]) -> Result<(), String> {
+        Checks.font_catalog(bytes)
+    }
+
+    fn caption_style(&self, bytes: &[u8]) -> Result<(), String> {
+        Checks.caption_style(bytes)
+    }
+
+    fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
+        Checks.format_template(bytes)
+    }
+
+    fn font_families(&self) -> Vec<String> {
+        self.families.clone()
+    }
 }
 
 fn parse_catalog(bytes: &[u8]) -> Option<FontCatalog> {
@@ -63,13 +112,79 @@ fn pack_catalogs(dir: &Path, m: &Manifest) -> Vec<FontCatalog> {
 /// whole, as `plugins/content.ts` hands them to the font manager.
 fn installed_catalog(mut packs: Vec<(PluginId, Vec<FontCatalog>)>) -> FontCatalog {
     packs.sort_by_key(|p| p.0.to_string());
-    let mut catalog = FontCatalog::builtin().clone();
-    for (_, catalogs) in packs.iter().filter(|(_, c)| !c.is_empty()) {
-        if let Ok(merged) = catalog.merged(catalogs) {
-            catalog = merged;
+    let ordered: Vec<Vec<FontCatalog>> = packs.into_iter().map(|(_, c)| c).collect();
+    FontCatalog::builtin().merged_packs(&ordered)
+}
+
+/// Finds the `<server-data>/plugins` directory for `validateManifest`: `<server_data>/plugins`
+/// when given, otherwise inferred when `root` sits at `<plugins>/store/@<publisher>/<name>/<ver>`.
+pub(crate) fn plugins_dir_for_validate(root: &Path, server_data: Option<&str>) -> Option<PathBuf> {
+    if let Some(sd) = server_data {
+        return Some(Path::new(sd).join("plugins"));
+    }
+    let name = root.parent()?;
+    let publisher = name.parent()?;
+    if !publisher
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.starts_with('@'))
+    {
+        return None;
+    }
+    let store = publisher.parent()?;
+    if store.file_name().and_then(|s| s.to_str()) != Some("store") {
+        return None;
+    }
+    store.parent().map(Path::to_path_buf)
+}
+
+/// Validates an unpacked plugin directory using installed packs' font catalogs when a store is
+/// available (`server_data` or a store path), matching `plan()`'s [`StoreChecks`] rule.
+pub(crate) fn validate_dir(
+    root: &Path,
+    source: SourceClass,
+    node: Option<semver::Version>,
+    server_data: Option<&str>,
+) -> ValidationReport {
+    let store_checks = plugins_dir_for_validate(root, server_data)
+        .map(|plugins| StoreChecks::from_plugins_dir(&plugins));
+    let checks: &dyn ContentChecks = match &store_checks {
+        Some(sc) => sc,
+        None => &Checks,
+    };
+    validate_dir_with(root, &ctx_with(source, node, checks))
+}
+
+pub(crate) fn validate_dir_with(root: &Path, ctx: &ValidateCtx) -> ValidationReport {
+    match std::fs::read(root.join(MANIFEST_FILE)) {
+        Err(_) => ValidationReport {
+            ok: false,
+            manifest: None,
+            errors: vec![fin_plugin_api::Invalid {
+                code: "PLUGIN_MANIFEST_INVALID".into(),
+                message: format!("{}: no {MANIFEST_FILE}", root.display()),
+                details: json!({ "path": "", "reason": "missing" })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+            }],
+        },
+        Ok(bytes) => {
+            let files = DirFiles(root);
+            match validate(&bytes, &files, ctx) {
+                Ok(m) => ValidationReport {
+                    ok: true,
+                    manifest: Some(m),
+                    errors: Vec::new(),
+                },
+                Err(errors) => ValidationReport {
+                    ok: false,
+                    manifest: None,
+                    errors,
+                },
+            }
         }
     }
-    catalog
 }
 
 /// The first of `mine` that does not merge into `base` after the ones before it.
@@ -129,14 +244,18 @@ pub(crate) fn platform() -> Option<Platform> {
     serde_json::from_value(serde_json::Value::String(s.into())).ok()
 }
 
-pub(crate) fn ctx(source: SourceClass, node: Option<semver::Version>) -> ValidateCtx<'static> {
+pub(crate) fn ctx_with<'a>(
+    source: SourceClass,
+    node: Option<semver::Version>,
+    checks: &'a dyn ContentChecks,
+) -> ValidateCtx<'a> {
     ValidateCtx {
         host_api: host_api(),
         features: fin_plugin_api::host_features(),
         platform: platform(),
         source,
         node,
-        content_checks: &Checks,
+        content_checks: checks,
     }
 }
 
@@ -191,4 +310,20 @@ pub(super) fn package_dir(base: &Path, rel: &str) -> Option<std::path::PathBuf> 
         p.push(part);
     }
     Some(p)
+}
+
+/// The theme and layout a client shows (8K Task 4; first-class spec §4.3, §5.6, §5.7):
+/// `req`'s `ui.theme` and `ui.layout` values, as 8I's value resolver answered them, resolved
+/// against the `ui.themes` and `ui.layouts` of the content packs in `req.packs` (package
+/// directories relative to `base`, as `control.db` records them). A folder that is not a store
+/// folder, or whose manifest does not read, offers nothing: a ref into it falls back and says so.
+pub(crate) fn ui_selection(base: &Path, req: &UiSelectionRequest) -> UiSelection {
+    let packs: Vec<Manifest> = req
+        .packs
+        .iter()
+        .filter_map(|rel| package_dir(base, rel))
+        .filter_map(|dir| read_manifest(&dir))
+        .filter(|m| m.kind == PluginKind::Content)
+        .collect();
+    select_ui(req, &packs.iter().collect::<Vec<_>>())
 }

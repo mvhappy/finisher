@@ -67,6 +67,10 @@ export class Registry {
     return call(this.#native.packTemplate(dir, name));
   }
 
+  uiSelection(requestJson) {
+    return call(this.#native.uiSelection(requestJson));
+  }
+
   static parseContentRef(text) {
     try {
       return native.Registry.parseContentRef(text);
@@ -149,6 +153,6 @@ export class Registry {
   }
 }
 
-export function validateManifest(dir, source) {
-  return call(native.validateManifest(dir, source ?? null));
+export function validateManifest(dir, source, serverData) {
+  return call(native.validateManifest(dir, source ?? null, serverData ?? null));
 }

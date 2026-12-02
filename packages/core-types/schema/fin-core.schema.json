@@ -2705,6 +2705,28 @@
       ],
       "type": "string"
     },
+    "BaseThemesTable": {
+      "description": "Complete base token maps for the built-in dark and light themes (never holding locked tokens).",
+      "properties": {
+        "dark": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TokenValue"
+          },
+          "type": "object"
+        },
+        "light": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TokenValue"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "dark",
+        "light"
+      ],
+      "type": "object"
+    },
     "Basis": {
       "description": "What decided a purpose (Decision 8): the build default, the environment, or the user's\nsettings. Ordered weakest first; a stamp with two bases carries the weaker\n([`Basis::weaker`]).",
       "enum": [
@@ -5021,6 +5043,32 @@
       ],
       "type": "object"
     },
+    "ContrastIssue": {
+      "description": "One failing foreground/background pair on a theme.",
+      "properties": {
+        "against": {
+          "type": "string"
+        },
+        "ratio": {
+          "format": "double",
+          "type": "number"
+        },
+        "required": {
+          "format": "double",
+          "type": "number"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "against",
+        "ratio",
+        "required"
+      ],
+      "type": "object"
+    },
     "Contributes": {
       "additionalProperties": false,
       "description": "Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any\nother key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.",
@@ -5435,6 +5483,25 @@
         }
       ]
     },
+    "DensitySize": {
+      "additionalProperties": false,
+      "description": "Minimum or preferred size of a pane or panel in the host's density units (fc §5.16).",
+      "properties": {
+        "height": {
+          "format": "double",
+          "type": "number"
+        },
+        "width": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
     "DestinationFact": {
       "additionalProperties": false,
       "description": "Where the export would be written and the room there (Decision 17; `finisherd` checks the\nrules and measures the volumes).",
@@ -5704,6 +5771,44 @@
         "height"
       ],
       "type": "object"
+    },
+    "DockAssignment": {
+      "additionalProperties": false,
+      "description": "One dock zone's assignment inside a layout (fc §5.7): names a closed [`DockZone`], ordered\nsurface references, and an optional fractional size in `(0, 1]`. Never carries coordinates.",
+      "properties": {
+        "sizeFraction": {
+          "description": "Optional fraction of the available dock axis, strictly greater than 0 and at most 1; not\nallowed on `floating` or `window:secondary`.",
+          "format": "double",
+          "type": "number"
+        },
+        "surfaces": {
+          "description": "Surface refs (`@<publisher>/<pack>:<surface>` or bare content name for a kernel/own surface).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "zone": {
+          "$ref": "#/$defs/DockZone"
+        }
+      },
+      "required": [
+        "zone",
+        "surfaces"
+      ],
+      "type": "object"
+    },
+    "DockZone": {
+      "description": "The closed set of shell dock zones (fc §5.7, §5.16; preview).\nNever includes a layer over the preview canvas (fc §5.8).",
+      "enum": [
+        "left",
+        "right",
+        "bottom",
+        "top",
+        "floating",
+        "window:secondary"
+      ],
+      "type": "string"
     },
     "DolbyVision": {
       "description": "A Dolby Vision configuration record (`dvcC`/`dvvC`).",
@@ -14739,6 +14844,52 @@
       ],
       "type": "object"
     },
+    "LayoutContribution": {
+      "additionalProperties": false,
+      "description": "One layout contribution under `contributes.ui.layouts` (fc §5.7).",
+      "properties": {
+        "docks": {
+          "description": "Dock zone arrangements (each zone at most once).",
+          "items": {
+            "$ref": "#/$defs/DockAssignment"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Optional message key in the plugin's `en` catalogue.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "docks"
+      ],
+      "type": "object"
+    },
+    "LayoutFallbackReason": {
+      "description": "Why [`resolve_ui_layout`] fell back to [`default_layout`].",
+      "oneOf": [
+        {
+          "const": "unset",
+          "description": "`ui.layout` was unset (`None` or `null`).",
+          "type": "string"
+        },
+        {
+          "const": "invalidRef",
+          "description": "`ui.layout`'s value failed [`check_value`].",
+          "type": "string"
+        },
+        {
+          "const": "unknownRef",
+          "description": "No installed layout matched the requested ref.",
+          "type": "string"
+        }
+      ]
+    },
     "LeaseState": {
       "description": "The lease as one server sees it.",
       "oneOf": [
@@ -16096,6 +16247,32 @@
       ],
       "type": "object"
     },
+    "LockedCategory": {
+      "description": "Why a token is locked and unthemeable (fc §5.6, §5.16, U5).",
+      "enum": [
+        "trustDialog",
+        "attributionChrome",
+        "destructive",
+        "focusRing"
+      ],
+      "type": "string"
+    },
+    "LockedToken": {
+      "description": "One locked token role that plugins cannot override and panels never receive.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/LockedCategory"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "category"
+      ],
+      "type": "object"
+    },
     "Log": {
       "additionalProperties": false,
       "description": "`log`: rate-limited, scrubbed and capped by the host, written to the server log, never\njournaled.",
@@ -16594,6 +16771,39 @@
           "type": "number"
         }
       },
+      "type": "object"
+    },
+    "LowContrastWarning": {
+      "description": "One `lowContrast` warning for a theme whose resolved tokens fail WCAG AA on at least one pair.",
+      "properties": {
+        "code": {
+          "description": "Always `\"lowContrast\"`.",
+          "type": "string"
+        },
+        "pairs": {
+          "description": "Detailed failing pairs with measured and required contrast ratios.",
+          "items": {
+            "$ref": "#/$defs/ContrastIssue"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "description": "Unique failing foreground role names in [`CONTRAST_PAIRS`] order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "theme": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "theme",
+        "roles",
+        "pairs"
+      ],
       "type": "object"
     },
     "LutInfo": {
@@ -20173,6 +20383,14 @@
       "additionalProperties": false,
       "description": "A state-driven side pane: a tree of the vocabulary.",
       "properties": {
+        "defaultZone": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DockZone"
+            }
+          ],
+          "description": "Default dock zone for this pane (requires `zones` and must be in `zones`)."
+        },
         "dependsOn": {
           "items": {
             "type": "string"
@@ -20184,6 +20402,22 @@
         },
         "id": {
           "type": "string"
+        },
+        "minSize": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DensitySize"
+            }
+          ],
+          "description": "Minimum size in the host's density units (fc §5.16)."
+        },
+        "preferredSize": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DensitySize"
+            }
+          ],
+          "description": "Preferred size in the host's density units (fc §5.16)."
         },
         "state": {
           "$ref": "#/$defs/SchemaSubset"
@@ -20199,6 +20433,13 @@
         },
         "when": {
           "$ref": "#/$defs/UiExpr"
+        },
+        "zones": {
+          "description": "Dock zones this pane supports (fc §5.7).",
+          "items": {
+            "$ref": "#/$defs/DockZone"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -21766,7 +22007,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`).",
       "properties": {
         "code": {
           "type": "string"
@@ -26631,6 +26872,84 @@
       ],
       "type": "string"
     },
+    "ResolvedLayout": {
+      "additionalProperties": false,
+      "description": "The resolved active layout for a client or project.",
+      "properties": {
+        "docks": {
+          "description": "Active dock assignments, with absent surfaces removed when `available_surfaces` was given.",
+          "items": {
+            "$ref": "#/$defs/DockAssignment"
+          },
+          "type": "array"
+        },
+        "fallback": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/LayoutFallbackReason"
+            }
+          ],
+          "description": "Present when the default layout was used instead of a named layout."
+        },
+        "requested": {
+          "description": "The `ui.layout` ref requested (retained when falling back so callers can report it).",
+          "type": "string"
+        },
+        "selected": {
+          "description": "Selected layout id, or `None` when falling back to [`default_layout`].",
+          "type": "string"
+        },
+        "skippedSurfaces": {
+          "description": "Surfaces named by the selected layout that were absent from `available_surfaces` and skipped\n(fc §5.7).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "docks",
+        "skippedSurfaces"
+      ],
+      "type": "object"
+    },
+    "ResolvedTheme": {
+      "additionalProperties": false,
+      "description": "The resolved active theme for a client or project.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/ThemeBase"
+        },
+        "fallback": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ThemeFallbackReason"
+            }
+          ],
+          "description": "Present when the built-in base theme was used instead of a named theme."
+        },
+        "requested": {
+          "description": "The `ui.theme` ref requested (retained when falling back so callers can report it).",
+          "type": "string"
+        },
+        "selected": {
+          "description": "Selected theme id, or `None` when falling back to the built-in base theme.",
+          "type": "string"
+        },
+        "tokens": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TokenValue"
+          },
+          "description": "Complete token map (missing tokens filled from `base`; never includes locked tokens).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "base",
+        "tokens"
+      ],
+      "type": "object"
+    },
     "Retry": {
       "description": "How the engine may retry after a worker `error` (Decision 31).",
       "oneOf": [
@@ -30432,6 +30751,69 @@
       ],
       "type": "object"
     },
+    "ThemeBase": {
+      "description": "Base palette a theme inherits omitted tokens from (fc §5.6).",
+      "enum": [
+        "light",
+        "dark"
+      ],
+      "type": "string"
+    },
+    "ThemeContribution": {
+      "additionalProperties": false,
+      "description": "One theme entry under `contributes.ui.themes` (fc §5.6).",
+      "properties": {
+        "base": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ThemeBase"
+            }
+          ],
+          "description": "Base palette (`light` or `dark`); missing tokens fall back to it."
+        },
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Optional message key in the plugin's `en` catalogue.",
+          "type": "string"
+        },
+        "tokens": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TokenValue"
+          },
+          "default": {},
+          "description": "Token overrides over [`super::tokens::TOKEN_ROLES`].",
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "base"
+      ],
+      "type": "object"
+    },
+    "ThemeFallbackReason": {
+      "description": "Why [`resolve_ui_theme`] fell back to the built-in base theme.",
+      "oneOf": [
+        {
+          "const": "unset",
+          "description": "`ui.theme` was unset (`None` or `null`).",
+          "type": "string"
+        },
+        {
+          "const": "invalidRef",
+          "description": "`ui.theme`'s value failed [`check_value`].",
+          "type": "string"
+        },
+        {
+          "const": "unknownRef",
+          "description": "No installed theme matched the requested ref.",
+          "type": "string"
+        }
+      ]
+    },
     "ThumbItem": {
       "additionalProperties": false,
       "description": "What a thumbnail item reports (`item` value): its file in the entry and what it shows.",
@@ -30905,6 +31287,87 @@
         "error"
       ],
       "type": "string"
+    },
+    "TokenCategory": {
+      "description": "High-level group of a themeable token role (fc §5.6).",
+      "enum": [
+        "color",
+        "typography",
+        "radius",
+        "density",
+        "motion"
+      ],
+      "type": "string"
+    },
+    "TokenKind": {
+      "description": "Value grammar a token role accepts.",
+      "oneOf": [
+        {
+          "const": "color",
+          "description": "Hex sRGB (`#rrggbb` or `#rrggbbaa`); never CSS functions or URLs.",
+          "type": "string"
+        },
+        {
+          "const": "fontFamily",
+          "description": "Single font family name from an installed or declared font catalog; never a URL or CSS list.",
+          "type": "string"
+        },
+        {
+          "const": "dimension",
+          "description": "Non-negative density-unit length (`f64`).",
+          "type": "string"
+        },
+        {
+          "const": "ratio",
+          "description": "Unitless scale/ratio (`f64`).",
+          "type": "string"
+        },
+        {
+          "const": "durationMs",
+          "description": "Animation duration in milliseconds (`f64`).",
+          "type": "string"
+        },
+        {
+          "const": "bool",
+          "description": "Boolean flag (`bool`).",
+          "type": "string"
+        }
+      ]
+    },
+    "TokenRole": {
+      "description": "One themeable role in the closed seed table.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/TokenCategory"
+        },
+        "kind": {
+          "$ref": "#/$defs/TokenKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "category",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TokenValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "format": "double",
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "A value assigned to a theme token."
     },
     "ToneMapped": {
       "description": "How an HDR source was brought to SDR (Decision 9).",
@@ -31721,7 +32184,9 @@
         },
         "layouts": {
           "description": "Kind `ui.layouts`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/LayoutContribution"
+          },
           "type": "array"
         },
         "menus": {
@@ -31759,7 +32224,9 @@
         },
         "themes": {
           "description": "Kind `ui.themes`.",
-          "items": true,
+          "items": {
+            "$ref": "#/$defs/ThemeContribution"
+          },
           "type": "array"
         },
         "tools": {
@@ -31873,6 +32340,62 @@
       },
       "type": "object"
     },
+    "UiSelection": {
+      "additionalProperties": false,
+      "description": "fin-node's answer: each half names the contribution it selected, or why it fell back.",
+      "properties": {
+        "layout": {
+          "$ref": "#/$defs/ResolvedLayout"
+        },
+        "theme": {
+          "$ref": "#/$defs/ResolvedTheme"
+        }
+      },
+      "required": [
+        "theme",
+        "layout"
+      ],
+      "type": "object"
+    },
+    "UiSelectionRequest": {
+      "additionalProperties": false,
+      "description": "What finisherd asks fin-node's `Registry.uiSelection`.",
+      "properties": {
+        "base": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ThemeBase"
+            }
+          ],
+          "description": "The client's palette, which the base theme follows."
+        },
+        "layout": {
+          "description": "The winning value of `ui.layout` (`null` or absent: unset)."
+        },
+        "packs": {
+          "default": [],
+          "description": "Store folders (relative to the plugins directory) of the content packs offered here.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "surfaces": {
+          "description": "The surfaces the client can show; a layout's other surfaces are skipped. Absent: all kept.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "theme": {
+          "description": "The winning value of `ui.theme` (`null` or absent: unset)."
+        }
+      },
+      "required": [
+        "base"
+      ],
+      "type": "object"
+    },
     "UiSpaceRow": {
       "description": "A coordinate space and where it is drawn (fc §5.12).",
       "properties": {
@@ -31927,8 +32450,11 @@
       "type": "object"
     },
     "UiTables": {
-      "description": "The closed tables of declarative surfaces.",
+      "description": "The closed tables of declarative surfaces, themes and dock zones.",
       "properties": {
+        "baseThemes": {
+          "$ref": "#/$defs/BaseThemesTable"
+        },
         "clipAs": {
           "items": {
             "type": "string"
@@ -31943,6 +32469,12 @@
         "contextPaths": {
           "items": {
             "type": "string"
+          },
+          "type": "array"
+        },
+        "dockZones": {
+          "items": {
+            "$ref": "#/$defs/DockZone"
           },
           "type": "array"
         },
@@ -31996,6 +32528,12 @@
           },
           "type": "array"
         },
+        "lockedTokens": {
+          "items": {
+            "$ref": "#/$defs/LockedToken"
+          },
+          "type": "array"
+        },
         "markShapes": {
           "items": {
             "type": "string"
@@ -32014,6 +32552,12 @@
           },
           "type": "array"
         },
+        "themeTokens": {
+          "items": {
+            "$ref": "#/$defs/TokenRole"
+          },
+          "type": "array"
+        },
         "version": {
           "format": "uint32",
           "minimum": 0,
@@ -32029,6 +32573,10 @@
         "reservedElements",
         "liveElements",
         "fieldKinds",
+        "themeTokens",
+        "lockedTokens",
+        "dockZones",
+        "baseThemes",
         "spaces",
         "gestures",
         "gestureOptions",
@@ -33265,13 +33813,6 @@
           },
           "type": "array"
         },
-        "gpuCaches": {
-          "description": "macOS only: the user's Metal shader cache folders a media worker reads and writes\n(`com.apple.metal`, `com.apple.metalfe`, `com.apple.gpuarchiver` under\n`$DARWIN_USER_CACHE_DIR`; owner option (b), 2026-11-29, #189), so it does not compile every\npipeline from scratch. Residual: it can write the caches the user's other apps read.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "scope": {
           "$ref": "#/$defs/WorkerScope"
         },
@@ -33899,6 +34440,92 @@
   "x-minReaderSchema": 14,
   "x-schemaVersion": 14,
   "x-ui": {
+    "baseThemes": {
+      "dark": {
+        "accent-hover": "#6ca0f8",
+        "accent-primary": "#4c8bf5",
+        "bg-canvas": "#111318",
+        "bg-elevated": "#222630",
+        "bg-hover": "#2a2f3b",
+        "bg-selected": "#1f3352",
+        "bg-sunken": "#0d0f13",
+        "bg-surface": "#181b22",
+        "border-default": "#687285",
+        "border-strong": "#8c96ab",
+        "border-subtle": "#2d323e",
+        "density-gap": 8.0,
+        "density-padding": 12.0,
+        "density-scale": 1.0,
+        "fg-heading": "#ffffff",
+        "fg-muted": "#8f99ad",
+        "fg-on-accent": "#0b0d12",
+        "fg-primary": "#f0f2f7",
+        "fg-secondary": "#b6becd",
+        "font-line-height": 1.4,
+        "font-mono": "Noto Sans Mono CJK SC",
+        "font-size-lg": 16.0,
+        "font-size-md": 14.0,
+        "font-size-sm": 12.0,
+        "font-size-xl": 20.0,
+        "font-size-xs": 11.0,
+        "font-ui": "Inter",
+        "motion-duration-fast-ms": 120.0,
+        "motion-duration-normal-ms": 200.0,
+        "motion-reduced": false,
+        "radius-lg": 10.0,
+        "radius-md": 6.0,
+        "radius-sm": 4.0,
+        "status-info": "#5aa0f8",
+        "status-success": "#3cc27a",
+        "status-warning": "#e5a93c",
+        "timeline-clip-audio": "#2e8b6e",
+        "timeline-clip-caption": "#8b5fbf",
+        "timeline-clip-video": "#3a6ea5",
+        "timeline-playhead": "#f25f5c"
+      },
+      "light": {
+        "accent-hover": "#174999",
+        "accent-primary": "#1d5bbf",
+        "bg-canvas": "#f7f8fa",
+        "bg-elevated": "#f0f2f6",
+        "bg-hover": "#e3e7ef",
+        "bg-selected": "#dbe8fd",
+        "bg-sunken": "#e7eaf0",
+        "bg-surface": "#ffffff",
+        "border-default": "#7c8596",
+        "border-strong": "#4b5363",
+        "border-subtle": "#d8dde6",
+        "density-gap": 8.0,
+        "density-padding": 12.0,
+        "density-scale": 1.0,
+        "fg-heading": "#0b0d12",
+        "fg-muted": "#596273",
+        "fg-on-accent": "#ffffff",
+        "fg-primary": "#12151c",
+        "fg-secondary": "#3f4756",
+        "font-line-height": 1.4,
+        "font-mono": "Noto Sans Mono CJK SC",
+        "font-size-lg": 16.0,
+        "font-size-md": 14.0,
+        "font-size-sm": 12.0,
+        "font-size-xl": 20.0,
+        "font-size-xs": 11.0,
+        "font-ui": "Inter",
+        "motion-duration-fast-ms": 120.0,
+        "motion-duration-normal-ms": 200.0,
+        "motion-reduced": false,
+        "radius-lg": 10.0,
+        "radius-md": 6.0,
+        "radius-sm": 4.0,
+        "status-info": "#1864ab",
+        "status-success": "#1b7a46",
+        "status-warning": "#995c00",
+        "timeline-clip-audio": "#276749",
+        "timeline-clip-caption": "#6b46c1",
+        "timeline-clip-video": "#2b6cb0",
+        "timeline-playhead": "#c92a2a"
+      }
+    },
     "clipAs": [
       "strip",
       "heat",
@@ -33918,6 +34545,14 @@
       "artifact.<kind>.present",
       "settings.<key>",
       "slot.<qualified><pointer>"
+    ],
+    "dockZones": [
+      "left",
+      "right",
+      "bottom",
+      "top",
+      "floating",
+      "window:secondary"
     ],
     "elements": [
       "section",
@@ -33988,6 +34623,52 @@
       "job.progress",
       "render.progress"
     ],
+    "lockedTokens": [
+      {
+        "category": "trustDialog",
+        "name": "trust-dialog-bg"
+      },
+      {
+        "category": "trustDialog",
+        "name": "trust-dialog-fg"
+      },
+      {
+        "category": "trustDialog",
+        "name": "trust-dialog-border"
+      },
+      {
+        "category": "attributionChrome",
+        "name": "attribution-bg"
+      },
+      {
+        "category": "attributionChrome",
+        "name": "attribution-fg"
+      },
+      {
+        "category": "attributionChrome",
+        "name": "attribution-border"
+      },
+      {
+        "category": "destructive",
+        "name": "destructive-bg"
+      },
+      {
+        "category": "destructive",
+        "name": "destructive-fg"
+      },
+      {
+        "category": "destructive",
+        "name": "destructive-border"
+      },
+      {
+        "category": "focusRing",
+        "name": "focus-ring"
+      },
+      {
+        "category": "focusRing",
+        "name": "focus-ring-offset"
+      }
+    ],
     "markShapes": [
       "marker",
       "range",
@@ -34026,6 +34707,208 @@
       {
         "name": "track",
         "on": "timeline"
+      }
+    ],
+    "themeTokens": [
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "bg-canvas"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "bg-surface"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "bg-elevated"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "bg-sunken"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "bg-hover"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "bg-selected"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "fg-primary"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "fg-secondary"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "fg-muted"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "fg-heading"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "fg-on-accent"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "border-subtle"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "border-default"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "border-strong"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "accent-primary"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "accent-hover"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "status-info"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "status-success"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "status-warning"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "timeline-playhead"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "timeline-clip-video"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "timeline-clip-audio"
+      },
+      {
+        "category": "color",
+        "kind": "color",
+        "name": "timeline-clip-caption"
+      },
+      {
+        "category": "typography",
+        "kind": "fontFamily",
+        "name": "font-ui"
+      },
+      {
+        "category": "typography",
+        "kind": "fontFamily",
+        "name": "font-mono"
+      },
+      {
+        "category": "typography",
+        "kind": "dimension",
+        "name": "font-size-xs"
+      },
+      {
+        "category": "typography",
+        "kind": "dimension",
+        "name": "font-size-sm"
+      },
+      {
+        "category": "typography",
+        "kind": "dimension",
+        "name": "font-size-md"
+      },
+      {
+        "category": "typography",
+        "kind": "dimension",
+        "name": "font-size-lg"
+      },
+      {
+        "category": "typography",
+        "kind": "dimension",
+        "name": "font-size-xl"
+      },
+      {
+        "category": "typography",
+        "kind": "ratio",
+        "name": "font-line-height"
+      },
+      {
+        "category": "radius",
+        "kind": "dimension",
+        "name": "radius-sm"
+      },
+      {
+        "category": "radius",
+        "kind": "dimension",
+        "name": "radius-md"
+      },
+      {
+        "category": "radius",
+        "kind": "dimension",
+        "name": "radius-lg"
+      },
+      {
+        "category": "density",
+        "kind": "ratio",
+        "name": "density-scale"
+      },
+      {
+        "category": "density",
+        "kind": "dimension",
+        "name": "density-gap"
+      },
+      {
+        "category": "density",
+        "kind": "dimension",
+        "name": "density-padding"
+      },
+      {
+        "category": "motion",
+        "kind": "durationMs",
+        "name": "motion-duration-fast-ms"
+      },
+      {
+        "category": "motion",
+        "kind": "durationMs",
+        "name": "motion-duration-normal-ms"
+      },
+      {
+        "category": "motion",
+        "kind": "bool",
+        "name": "motion-reduced"
       }
     ],
     "version": 2

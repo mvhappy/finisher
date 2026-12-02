@@ -409,6 +409,12 @@ impl Store {
 
     /// Every installed package directory with its manifest (for the catalog-id check).
     pub fn installed_manifests(&self) -> Vec<(PathBuf, Manifest)> {
+        Self::installed_manifests_in(&self.base)
+    }
+
+    /// Read-only scan of `<base>/store` for installed package directories and their manifests,
+    /// without creating any directories.
+    pub fn installed_manifests_in(base: &Path) -> Vec<(PathBuf, Manifest)> {
         let mut out = Vec::new();
         let level = |p: &Path| -> Vec<PathBuf> {
             subdirs(p)
@@ -419,7 +425,7 @@ impl Store {
                 })
                 .collect()
         };
-        for publisher in level(&self.store_dir()) {
+        for publisher in level(&base.join("store")) {
             for name in level(&publisher) {
                 for dir in level(&name) {
                     let m = fs::read(dir.join(MANIFEST_FILE))
