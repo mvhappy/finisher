@@ -82,7 +82,7 @@ async function walk(dir: string, rel: string): Promise<Stats[] | undefined> {
  * walks is not seen: that needs write access to the installed store, whose files are read-only and
  * the user's own, the residual fc §5.8 ("No remote code") and pl §24.4 accept.
  */
-async function openPackageFile(dir: string, rel: string): Promise<FileHandle | undefined> {
+async function openPackageFile(dir: string, rel: string): Promise<{ fh: FileHandle; size: number } | undefined> {
   const before = await walk(dir, rel);
   if (before === undefined || !before[0]!.isDirectory() || !before[before.length - 1]!.isFile()) return undefined;
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -93,7 +93,7 @@ async function openPackageFile(dir: string, rel: string): Promise<FileHandle | u
     const after = await walk(dir, rel);
     const same = after !== undefined && after.length === before.length && after.every((a, i) => sameFile(a, before[i]!));
     if (!same || !st.isFile() || !sameFile(st, before[before.length - 1]!)) throw new Error("moved");
-    return fh;
+    return { fh, size: st.size };
   } catch {
     await fh.close();
     return undefined;
@@ -127,10 +127,10 @@ export async function servePanelAsset(packages: PanelPackages, method: string, p
   const type = mediaTypeOf(rel);
   const pkg = packages.byHost(host);
   if (type === undefined || pkg === undefined) return refused(404);
-  const fh = await openPackageFile(pkg.dir, rel);
-  if (fh === undefined) return refused(404);
-  const st = await fh.stat();
-  const headers = { ...PANEL_HEADERS, "Content-Type": type, "Content-Length": String(st.size) };
+  const opened = await openPackageFile(pkg.dir, rel);
+  if (opened === undefined) return refused(404);
+  const { fh, size } = opened;
+  const headers = { ...PANEL_HEADERS, "Content-Type": type, "Content-Length": String(size) };
   if (method === "HEAD") {
     await fh.close();
     return { status: 200, headers };
