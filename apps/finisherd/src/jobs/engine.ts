@@ -9,14 +9,14 @@ import type { FinError, FinErrorData, JobOwner, JobProgress, JobState, JobView, 
 import { Effect, type Fiber, PubSub, Stream } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { Abandonment, cancelJob, failQueuedJob, pauseJobs, promoteJob, resumeJobs } from "./control.ts";
-import { dispatchJob, type WarmLease } from "./attempt-flow.ts";
+import { startRun, type WarmLease } from "./attempt-flow.ts";
 import { removeJobDir, jobDirs } from "./files.ts";
 import { releaseInputs } from "./materialiser.ts";
 import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
 import { submitJob, waitJobs } from "./submit.ts";
-import { retryTerminalWrite, runOnSucceeded } from "./hooks.ts";
+import { retryTerminalWrite, runOnSucceeded, type TerminalRetry } from "./hooks.ts";
 import type { RunControl } from "./run-control.ts";
 import { ALIVE_MS, type RunnerEnv } from "./runner.ts";
 import { QueueIndex, type QueuedJob, schedule } from "./schedule.ts";
@@ -143,7 +143,9 @@ export class Engine implements JobEngine {
     this.held.load();
     await recover(this);
     this.held.prune();
-    this.recountUnfinished();
+    this.unfinished = this.d.store.unfinishedCount();
+    this.owned.clear();
+    for (const { owner, n } of this.d.store.unfinishedByOwner()) if (ownerLimited(owner)) this.owned.set(ownerKey(owner), n);
     // Real time: listeners attach once the engine is returned, whatever clock it runs on.
     if (this.#replay !== undefined && this.#replay.length > 0) setTimeout(() => (this.#replay = undefined), REPLAY_WINDOW_MS).unref();
     else this.#replay = undefined;
@@ -199,21 +201,6 @@ export class Engine implements JobEngine {
     else this.owned.delete(key);
   }
 
-  /** Reconciles the in-memory unfinished counters with the store (start-up and post-commit readback recovery). */
-  recountUnfinished(recovered?: JobView): void {
-    try {
-      this.unfinished = this.d.store.unfinishedCount();
-      this.owned.clear();
-      for (const { owner, n } of this.d.store.unfinishedByOwner()) if (ownerLimited(owner)) this.owned.set(ownerKey(owner), n);
-    } catch (e) {
-      if (recovered !== undefined) {
-        this.unfinished = Math.max(0, this.unfinished - 1);
-        this.countOwned(recovered.owner, -1);
-      }
-      this.d.log("warning", `job engine: failed to recount unfinished jobs from store: ${toFinError(e).message}`);
-    }
-  }
-
   #onProgress(job: string, p: JobProgress): void {
     const held = this.#progress.get(job) ?? { p, last: -Infinity };
     held.p = p;
@@ -252,7 +239,7 @@ export class Engine implements JobEngine {
       ...(warm === undefined ? {} : { warm }),
     };
     this.queue.add(q);
-    if (q.nextRunAt !== undefined) this.wakeAt(q.nextRunAt);
+    if (q.nextRunAt !== undefined) this.#wakeAt(q.nextRunAt);
   }
 
   /** The job's last abandoned process exited: a held job is queued for real. */
@@ -263,7 +250,7 @@ export class Engine implements JobEngine {
     if (row?.state === "queued" && kind !== undefined) this.enqueue(row, kind);
   }
 
-  wakeAt(at: number): void {
+  #wakeAt(at: number): void {
     if (this.#wake !== undefined && this.#wake.at <= at) return;
     this.#wake?.cancel();
     const cancel = this.d.timers.after(at - this.d.now(), () => {
@@ -307,7 +294,21 @@ export class Engine implements JobEngine {
 
   /** Starts queued job `id`, cold or on the warm worker `lease` lends; false (the lease given back) when it cannot run. */
   dispatch(id: string, lease?: WarmLease): boolean {
-    return dispatchJob(this, id, lease);
+    const resources = this.resources.get(id) ?? [];
+    const row = this.d.store.row(id);
+    const runnable = row?.state === "queued";
+    if (!runnable || !this.d.pools.take(resources, lease === undefined ? undefined : this.warmPools.overrun())) {
+      // A warm job whose slots are taken waits in the queue; anything else is a bug.
+      if (runnable && lease !== undefined) this.d.log("debug", `job ${id}: its slots are taken; it waits`);
+      else {
+        this.queue.remove(id);
+        this.d.log("error", `job ${id}: dispatched but not runnable (${row?.state ?? "gone"})`);
+      }
+      lease?.release();
+      return false;
+    }
+    startRun(this, row, resources, lease);
+    return true;
   }
 
   /** Keeps `p` among the runs `close` waits for. */
@@ -339,6 +340,13 @@ export class Engine implements JobEngine {
     if (row !== undefined) await this.runHooks(row, kind, value, false);
   }
 
+  #terminalRetry: TerminalRetry = {
+    stopping: () => this.closing,
+    waiting: () => this.pump(),
+    // `transition` never counted the job finished: its row was unfinished (`phase: hooks`).
+    recovered: (v) => (this.unfinished--, this.countOwned(v.owner, -1)),
+  };
+
   /** `onSucceeded`, then the job's end (also a restart's re-run of a `phase: hooks` row, `rerun`). */
   async runHooks(row: JobRow, kind: KindSpec, value: unknown, rerun: boolean): Promise<void> {
     const out = await runOnSucceeded(this.env, row, kind, value, rerun);
@@ -357,23 +365,15 @@ export class Engine implements JobEngine {
     const stats = this.#stats.get(id) ?? newStats();
     // The stats go with the terminal row: a `job.done` re-sent at the next start carries them (9b review M5).
     const write = (): JobView => this.transition(id, to, { ...patch, phase: "announce", stats: { ...stats } });
-    const view = retry ? await retryTerminalWrite(this.env, id, to, write, (v) => this.recountUnfinished(v)) : write();
-    if (this.crashed) return;
-    if (view === undefined) {
-      this.pump();
-      return;
-    }
+    const view = retry ? await retryTerminalWrite(this.env, id, to, write, this.#terminalRetry) : write();
+    if (this.crashed || view === undefined) return;
     this.#stats.delete(id);
     this.dropProgress(id);
     this.resources.delete(id);
     this.warmPools.forget(id);
     this.held.drop(id);
     this.promoted.delete(id);
-    try {
-      this.announce(view, stats);
-    } catch (e) {
-      this.d.log("error", `job ${id}: post-commit announce failed: ${toFinError(e).message}`);
-    }
+    this.announce(view, stats);
     try {
       await removeJobDir(jobDirs(this.d.root, id).job);
     } catch (e) {

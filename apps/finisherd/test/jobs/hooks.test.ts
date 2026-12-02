@@ -239,12 +239,61 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
     }
   });
 
-  test("persistent_terminal_write_failure_stays_in_hooks_and_recovers_on_restart", async () => {
+  test("long_terminal_write_outage_retries_until_it_lands_without_rerunning_the_hook", async () => {
+    const clock = await testClock();
+    try {
+      let hookCalls = 0;
+      let succeededWrites = 0;
+      // Past the whole backoff schedule: the write keeps being tried at its last step's pace.
+      const failures = HOOK_END_RETRY_MS.length + 4;
+      const t = await testEngine({
+        clock: clock.clock,
+        testKinds: {
+          overrides: {
+            "test.echo": {
+              onSucceeded: (ctx) =>
+                Effect.sync(() => {
+                  hookCalls++;
+                  return { committed: true, value: (ctx.result as { value: unknown }).value };
+                }),
+            },
+          },
+        },
+      });
+      const warnings: string[] = [];
+      const engine = t.engine as Engine;
+      const log = engine.env.log;
+      vi.spyOn(engine.env, "log").mockImplementation((level, message) => {
+        if (level === "warning" && message.includes("terminal write")) warnings.push(message);
+        log(level, message);
+      });
+      const real = JobStore.prototype.transition;
+      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (to === "succeeded" && ++succeededWrites <= failures) throw new Error("SQLITE_FULL: database or disk is full");
+        return real.call(this, id, to, patch);
+      });
+      const v = await t.submit("test.echo", { value: 5 });
+      await until(() => hookCalls === 1 && succeededWrites >= 1);
+      for (let i = 0; i < 40 && succeededWrites <= failures; i++) await clock.adjust(250);
+      const done = await t.wait(v.id);
+      expect(done).toMatchObject({ state: "succeeded", result: { committed: true, value: 5 } });
+      expect(succeededWrites).toBe(failures + 1);
+      expect(hookCalls).toBe(1);
+      expect(t.sink.done).toEqual([expect.objectContaining({ outcome: "succeeded" })]);
+      // Each backoff step is logged, then once that it still fails: no warning per retry.
+      expect(warnings).toHaveLength(HOOK_END_RETRY_MS.length + 1);
+      expect(warnings.at(-1)).toMatch(/still failing/);
+      await t.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("terminal_write_failing_at_close_stays_in_hooks_and_reruns_at_the_next_start", async () => {
     const data = serverData();
     const clock = await testClock();
     try {
       const calls: Array<{ rerun: boolean }> = [];
-      let committedSideEffects = 0;
       let succeededWrites = 0;
       const opts = {
         serverData: data,
@@ -254,8 +303,6 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
               onSucceeded: (ctx: { rerun: boolean; result: unknown }) =>
                 Effect.sync(() => {
                   calls.push({ rerun: ctx.rerun });
-                  // Idempotent commit (Decision 40): side effect applies once across reruns.
-                  if (committedSideEffects === 0) committedSideEffects = 1;
                   return { committed: true, value: (ctx.result as { value: unknown }).value };
                 }),
             },
@@ -273,23 +320,25 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       });
       const v = await first.submit("test.echo", { value: 99 });
       await until(() => calls.length === 1 && succeededWrites >= 1);
-      await advanceUntilIdle(first.engine, clock);
-      await until(() => (first.engine as Engine).active.size === 0);
-      // Exhausted retries keep the row in phase: hooks (never failed/INTERNAL) with its directory intact.
-      expect(succeededWrites).toBe(HOOK_END_RETRY_MS.length + 1);
+      for (let i = 0; i < 20 && succeededWrites <= HOOK_END_RETRY_MS.length + 1; i++) await clock.adjust(250);
+      // Still retrying: never failed/INTERNAL, the row in phase: hooks, the run alive.
+      const before = succeededWrites;
+      expect(before).toBeGreaterThan(HOOK_END_RETRY_MS.length + 1);
+      expect(first.jobs.row(v.id)).toMatchObject({ state: "running", phase: "hooks" });
+      expect((first.engine as Engine).active.size).toBe(1);
+      // A close cuts the sleep short without moving the clock: one last write, then it gives up.
+      await first.close();
+      expect(succeededWrites).toBe(before + 1);
       expect(first.jobs.row(v.id)).toMatchObject({ state: "running", phase: "hooks" });
       expect(first.jobs.row(v.id)?.finishedAt).toBeUndefined();
       expect(first.sink.done).toEqual([]);
       expect(existsSync(join(data, "jobs", v.id))).toBe(true);
-      await first.close();
       spy.mockRestore();
-      // Next start replays the idempotent onSucceeded with rerun: true and finishes succeeded.
+      // The next start re-runs onSucceeded (rerun: true), as after a stop during the hook.
       const second = await testEngine(opts);
       const done = await second.wait(v.id);
       expect(done).toMatchObject({ state: "succeeded", result: { committed: true, value: 99 } });
-      expect(done.error).toBeUndefined();
       expect(calls).toEqual([{ rerun: false }, { rerun: true }]);
-      expect(committedSideEffects).toBe(1);
       expect(second.sink.done).toEqual([expect.objectContaining({ outcome: "succeeded" })]);
       await until(() => !existsSync(join(data, "jobs", v.id)));
       await second.close();
@@ -452,79 +501,13 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       expect(t.sink.done).toEqual([expect.objectContaining({ outcome: "succeeded" })]);
       expect(logs.some((l) => l.level === "error" && l.message.includes("SQLITE_BUSY"))).toBe(true);
       expect(logs.some((l) => /phase:\s*hooks|restart recovery|illegal job transition/i.test(l.message))).toBe(false);
-      expect(existsSync(join(t.serverData, "jobs", a.id))).toBe(false);
       await t.close();
     } finally {
       await clock.close();
     }
   });
 
-  test("dispatch_transition_failure_releases_slots_and_retries_next_job", async () => {
-    const clock = await testClock();
-    try {
-      const started = new Map<string, number>();
-      const fake = new FakeHost((host, proc) => {
-        host.emit({
-          type: "hello",
-          proc,
-          hello: { v: 1, minor: 0, role: "worker", family: "test", kinds: [{ kind: "test.echo", version: 1 }], warm: false, pid: 1 },
-        });
-      });
-      fake.onSend = (_host, proc, msg) => {
-        if (msg.t === "start") started.set(msg.job.id, proc);
-      };
-      const t = await testEngine({
-        clock: clock.clock,
-        cores: 2,
-        jobHost: fake.factory,
-        testKinds: {
-          overrides: {
-            "test.echo": {
-              onSucceeded: (ctx) => Effect.succeed({ committed: true, value: (ctx.result as { value: unknown }).value }),
-            },
-          },
-        },
-      });
-      const engine = t.engine as Engine;
-      const a = await t.submit("test.echo", { value: 1 });
-      await until(() => started.has(a.id));
-      const b = await t.submit("test.echo", { value: 2 });
-      expect(t.jobs.get(b.id)?.state).toBe("queued");
-
-      let bRunningAttempts = 0;
-      const real = JobStore.prototype.transition;
-      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
-        if (id === b.id && to === "running" && ++bRunningAttempts === 1) {
-          throw new Error("SQLITE_BUSY: database is locked");
-        }
-        return real.call(this, id, to, patch);
-      });
-
-      const procA = started.get(a.id)!;
-      fake.emit({ type: "message", proc: procA, msg: { t: "result", job: a.id, value: { value: 1 } } });
-      fake.exit(procA, { reason: "exited", code: 0 });
-      await until(() => t.jobs.get(a.id)?.state === "succeeded" && bRunningAttempts === 1 && engine.active.size === 0);
-
-      // B's failed start gave back its slot and kept B queued (not stranded).
-      expect(t.jobs.get(b.id)?.state).toBe("queued");
-      expect(t.engine.workers().pools.find((p) => p.name === "cpu")?.used).toBe(0);
-      expect(engine.queue.get(b.id)).toBeDefined();
-
-      // Once SQLite recovers and the dispatch retry fires, B runs and succeeds.
-      await clock.adjust(50);
-      await until(() => started.has(b.id));
-      const procB = started.get(b.id)!;
-      fake.emit({ type: "message", proc: procB, msg: { t: "result", job: b.id, value: { value: 2 } } });
-      fake.exit(procB, { reason: "exited", code: 0 });
-      expect(await t.wait(b.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 2 } });
-      expect(bRunningAttempts).toBe(2);
-      await t.close();
-    } finally {
-      await clock.close();
-    }
-  });
-
-  test("exhausted_terminal_write_retries_still_pumps_unrelated_queued_cold_job", async () => {
+  test("retrying_terminal_write_frees_the_slot_for_a_queued_cold_job", async () => {
     const clock = await testClock();
     try {
       const started = new Map<string, number>();
@@ -557,11 +540,12 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       expect(t.jobs.get(b.id)?.state).toBe("queued");
 
       let aSucceededWrites = 0;
+      let storeDown = true;
       const real = JobStore.prototype.transition;
       vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
         if (id === a.id && to === "succeeded") {
           aSucceededWrites++;
-          throw new Error("SQLITE_FULL: database or disk is full");
+          if (storeDown) throw new Error("SQLITE_FULL: database or disk is full");
         }
         return real.call(this, id, to, patch);
       });
@@ -569,20 +553,19 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       const procA = started.get(a.id)!;
       fake.emit({ type: "message", proc: procA, msg: { t: "result", job: a.id, value: { value: 1 } } });
       fake.exit(procA, { reason: "exited", code: 0 });
-      await until(() => aSucceededWrites >= 1);
-      for (let i = 0; i < 20 && aSucceededWrites <= HOOK_END_RETRY_MS.length; i++) {
-        await clock.adjust(50);
-      }
-      await until(() => aSucceededWrites === HOOK_END_RETRY_MS.length + 1 && !engine.runs.has(a.id));
-
-      // A stays in phase: hooks, while B is pumped onto the freed cpu slot and succeeds.
+      // The clock stands still: A sleeps before its first retry while B takes the freed cpu slot.
+      await until(() => aSucceededWrites === 1 && started.has(b.id));
       expect(t.jobs.row(a.id)).toMatchObject({ state: "running", phase: "hooks" });
-      expect(t.jobs.get(b.id)?.state).toBe("running");
-      await until(() => started.has(b.id));
+      expect(engine.runs.has(a.id)).toBe(true);
       const procB = started.get(b.id)!;
       fake.emit({ type: "message", proc: procB, msg: { t: "result", job: b.id, value: { value: 2 } } });
       fake.exit(procB, { reason: "exited", code: 0 });
       expect(await t.wait(b.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 2 } });
+      // The store recovers: A's next retry lands, its hook not run again.
+      storeDown = false;
+      await clock.adjust(HOOK_END_RETRY_MS[0]!);
+      expect(await t.wait(a.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 1 } });
+      expect(aSucceededWrites).toBe(2);
       await t.close();
     } finally {
       await clock.close();

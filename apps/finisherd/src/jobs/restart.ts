@@ -13,7 +13,7 @@ import { finError, toFinError } from "../errors.ts";
 import { data, type Engine } from "./engine.ts";
 import { sweep, sweepLeftovers } from "./files.ts";
 import { releaseInputs } from "./materialiser.ts";
-import { awaitFiber } from "./hooks.ts";
+import { awaitFiber, stopTerminalRetries } from "./hooks.ts";
 import type { KindSpec } from "./kinds.ts";
 import { memoOf } from "./retry.ts";
 import type { JobRow, JobStore } from "./store.ts";
@@ -149,6 +149,7 @@ function stopTimers(e: Engine): void {
   e.stopKindGrace?.();
   e.held.stop();
   e.cancelWake();
+  stopTerminalRetries(e.env);
 }
 
 /**
