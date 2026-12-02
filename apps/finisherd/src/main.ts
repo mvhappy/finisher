@@ -7,10 +7,8 @@ import "./threadpool.ts"; // First: sizes the libuv pool before anything uses it
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer } from "effect";
 import {
-  type CliArgs,
   canonicalServerData,
   ensureServerData,
-  parseArgs,
   cachedOrigins,
   removeServerInfo,
   startFailure,
@@ -75,7 +73,6 @@ import { rootsSignal } from "./plugins/host/roots.ts";
 import { pluginWiring } from "./plugins/host/wiring.ts";
 import { SvgChecksTag } from "./media/svg-check.ts";
 import { TemplateChecksTag } from "./media/template-check.ts";
-import { approveDevPlugin, devRefused } from "./console/dev-plugin.ts";
 import { layerProjectRegistry, ProjectRegistry } from "./projects.ts";
 import { LookedProjects, retireClosedLooks } from "./jobs/kinds/media.look.ts";
 import { MAX_FRAME } from "./protocol.ts";
@@ -90,14 +87,13 @@ import { PairingTag } from "./auth/pairing.ts";
 import { DeviceAccessTag, serverControlOf, startRemote, wireRemoteAccess } from "./net/remote-wiring.ts";
 import { Nonces } from "./auth/nonces.ts";
 import { ServerControlTag } from "./server-admin.ts";
-import { isServeCommand, runConsole } from "./console/main.ts";
 import { aclBroker, sweepAtStart } from "./sandbox/broker.ts";
 import { currentSandboxStatus, networkWarning, reporterFor, sandboxWarnings } from "./sandbox/status.ts";
 import { AgentRuntimeTag, buildAgentRuntime, startAgentReviews } from "./agent/wiring.ts";
 import { serverRoots } from "./agent/portable-roots.ts";
 import type { AgentListener } from "./agent/listener.ts";
 import { serveAgentListener } from "./agent/listener-serve.ts";
-import { start } from "./run-serve.ts";
+import { main } from "./main-cli.ts";
 import type { ServeOptions } from "./serve-options.ts";
 import { realPathNative } from "./real-path.ts";
 export type { ServeOptions };
@@ -571,30 +567,4 @@ export const serve = ({
     }),
   );
 
-function main(argv: ReadonlyArray<string>): void {
-  // Decision 29: no argument, `serve` or only flags serve; any other first word is a console command.
-  if (!isServeCommand(argv)) {
-    void runConsole(argv).then((code) => {
-      process.exitCode = code;
-    });
-    return;
-  }
-  let args: CliArgs;
-  try {
-    args = parseArgs(argv[0] === "serve" ? argv.slice(1) : argv);
-  } catch (e) {
-    process.stderr.write(`finisherd: ${(e as Error).message}\n`);
-    process.exitCode = 2;
-    return;
-  }
-  // Developer mode: the person approves the plugin's permissions here before anything starts.
-  // The given server-data spelling is enough (#870): approval only checks that the plugin folder
-  // lies outside server data (`loadDevPlugin` resolves both) and builds no worker path; serve()
-  // takes the canonical spelling for those.
-  void approveDevPlugin(args.pluginDir, args.serverData).then(
-    (dev) => start(serve({ serverData: args.serverData, ...(args.previewHarness === undefined ? {} : { previewHarness: args.previewHarness }), ...(dev === undefined ? {} : { dev }) })),
-    (e: unknown) => void (process.exitCode = devRefused(e)),
-  );
-}
-
-if (isEntry(import.meta.url, process.argv[1])) main(process.argv.slice(2));
+if (isEntry(import.meta.url, process.argv[1])) main(process.argv.slice(2), serve);

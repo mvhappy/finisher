@@ -14,7 +14,7 @@
 //!   at a time without following a link (`openat(O_DIRECTORY | O_NOFOLLOW)`; Windows
 //!   `NtCreateFile` with the folder as `RootDirectory` and `FILE_OPEN_REPARSE_POINT`), and the
 //!   name is unlinked relative to that handle (`unlinkat`; Windows: the name opened as itself
-//!   with `DELETE` access, then `FILE_DISPOSITION_INFO`) only while it is still a regular file
+//!   with `DELETE` access, then `FILE_DISPOSITION_INFO_EX`) only while it is still a regular file
 //!   with the identity listed. A folder on the way that became a link, or a name that changed,
 //!   is skipped (`Changed`), never followed, so a folder swapped for a link between the listing
 //!   and the deletion deletes nothing outside it. On Windows a file another process holds open
@@ -232,13 +232,14 @@ pub fn remove_folders_beneath(
 /// component (as `remove_beneath` reaches a folder); a link anywhere on the way is `PATH_NOT_ALLOWED
 /// {reason: symlink}` and nothing behind it is touched. Then the name is removed relative to that
 /// folder's handle: Unix `unlinkat`, Windows the name opened as itself with `DELETE`
-/// (`FILE_NON_DIRECTORY_FILE`), then `FILE_DISPOSITION_INFO`. What is removed at the name, never
-/// followed: on Unix a regular file or a symbolic link of any target (the link itself; unlinking
-/// it never touches its target), while a folder, FIFO, socket or device is refused and kept; on
-/// Windows a regular file or a file symbolic link (`IO_REPARSE_TAG_SYMLINK`, the link itself),
-/// while a folder, a folder link or junction (refused by the open) and any other reparse point
-/// (an AF_UNIX socket entry, a mount point, a cloud placeholder) are refused and kept.
-/// `Ok(false)`: nothing of that name (8L Task 4: a file command's staged input in its job's `in/`).
+/// (`FILE_NON_DIRECTORY_FILE`; `FILE_WRITE_ATTRIBUTES` if allowed), then `FILE_DISPOSITION_INFO_EX`
+/// ignoring read-only (else `FILE_DISPOSITION_INFO`). What is removed at the name, never followed:
+/// on Unix a regular file or a symbolic link of any target (the link itself; unlinking it never
+/// touches its target), while a folder, FIFO, socket or device is refused and kept; on Windows a
+/// regular file or a file symbolic link (`IO_REPARSE_TAG_SYMLINK`, the link itself), while a
+/// folder, a folder link or junction (refused by the open) and any other reparse point (an AF_UNIX
+/// socket entry, a mount point, a cloud placeholder) are refused and kept. `Ok(false)`: nothing of
+/// that name (8L Task 4: a file command's staged input in its job's `in/`).
 pub fn remove_name_in(root: &Path, dir: &Path, name: &std::ffi::OsStr) -> Result<bool, CoreError> {
     let mut parts = Path::new(name).components();
     let one = matches!(
@@ -383,11 +384,14 @@ mod sys {
     use std::os::windows::io::AsRawHandle;
 
     use windows_sys::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION,
+        ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
+        ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-        FileDispositionInfo, SetFileInformationByHandle,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_INFO,
+        FILE_DISPOSITION_INFO_EX, FileDispositionInfo, FileDispositionInfoEx,
+        SetFileInformationByHandle,
     };
 
     use super::{Removed, Want};
@@ -435,6 +439,19 @@ mod sys {
                 "not a regular file or a file symbolic link",
             ));
         }
+        mark_deleted(&file, true)?;
+        Ok(true)
+    }
+
+    /// Marks `file` (open with `DELETE` access) for deletion; with `ignore_readonly` a read-only
+    /// one too (`FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE`, which needs the handle's
+    /// `FILE_WRITE_ATTRIBUTES`: the plain disposition is refused with `ACCESS_DENIED` for a
+    /// read-only file, such as a workspace spill file). A system or file system without
+    /// `FileDispositionInfoEx`, or no `ignore_readonly`, gets the plain `FILE_DISPOSITION_INFO`.
+    fn mark_deleted(file: &File, ignore_readonly: bool) -> io::Result<()> {
+        if ignore_readonly && try_ignore_readonly(file)? {
+            return Ok(());
+        }
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };
         // SAFETY: a live handle opened with DELETE access and a struct of the size given.
         let ok = unsafe {
@@ -448,7 +465,34 @@ mod sys {
         if ok == 0 {
             return Err(io::Error::last_os_error());
         }
-        Ok(true)
+        Ok(())
+    }
+
+    /// `FileDispositionInfoEx` ignoring the read-only attribute: `false` where the system or
+    /// file system lacks it (`ERROR_INVALID_PARAMETER`, `_NOT_SUPPORTED`, `_INVALID_FUNCTION`).
+    fn try_ignore_readonly(file: &File) -> io::Result<bool> {
+        let ex = FILE_DISPOSITION_INFO_EX {
+            Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        };
+        // SAFETY: a live handle opened with DELETE access and a struct of the size given.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FileDispositionInfoEx,
+                (&raw const ex).cast(),
+                std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+            )
+        };
+        if ok != 0 {
+            return Ok(true);
+        }
+        let e = io::Error::last_os_error();
+        match e.raw_os_error().map(|c| c as u32) {
+            Some(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION) => {
+                Ok(false)
+            }
+            _ => Err(e),
+        }
     }
 
     /// 100 ns ticks from 1601 to 1970.
@@ -477,8 +521,8 @@ mod sys {
     }
 
     /// The name opened as itself relative to `dir` (`open::open_for_delete`), its identity
-    /// checked on the handle, then marked for deletion (`FILE_DISPOSITION_INFO`): removed when
-    /// the handle closes.
+    /// checked on the handle, then marked for deletion (`mark_deleted`, a read-only file too):
+    /// removed when the handle closes.
     pub(super) fn remove_in(dir: &File, name: &OsStr, want: &Want) -> io::Result<Removed> {
         let file = match crate::open::open_for_delete(dir, name) {
             Ok(f) => f,
@@ -505,18 +549,7 @@ mod sys {
         {
             return Ok(Removed::Changed);
         }
-        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-        // SAFETY: a live handle opened with DELETE access and a struct of the size given.
-        let ok = unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle(),
-                FileDispositionInfo,
-                (&raw const info).cast(),
-                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
-            )
-        };
-        if ok == 0 {
-            let e = io::Error::last_os_error();
+        if let Err(e) = mark_deleted(&file, true) {
             return if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
                 Ok(Removed::Busy)
             } else {
@@ -527,8 +560,8 @@ mod sys {
     }
 
     /// The folder `name` opened as itself relative to `dir` with `DELETE` access (a reparse point
-    /// refused), then marked for deletion: the system refuses one that is not empty
-    /// (`ERROR_DIR_NOT_EMPTY`).
+    /// refused), then marked for deletion (the plain disposition: Win32 ignores a folder's
+    /// read-only attribute): the system refuses one that is not empty (`ERROR_DIR_NOT_EMPTY`).
     pub(super) fn rmdir_in(dir: &File, name: &OsStr) -> io::Result<Removed> {
         use windows_sys::Wdk::Storage::FileSystem::{
             FILE_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
@@ -551,18 +584,7 @@ mod sys {
         if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Ok(Removed::Changed);
         }
-        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-        // SAFETY: a live handle opened with DELETE access and a struct of the size given.
-        let ok = unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle(),
-                FileDispositionInfo,
-                (&raw const info).cast(),
-                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
-            )
-        };
-        if ok == 0 {
-            let e = io::Error::last_os_error();
+        if let Err(e) = mark_deleted(&file, false) {
             return match e.raw_os_error() {
                 Some(c) if c == ERROR_DIR_NOT_EMPTY as i32 => Ok(Removed::Changed),
                 Some(c) if c == ERROR_SHARING_VIOLATION as i32 => Ok(Removed::Busy),
