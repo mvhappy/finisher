@@ -47,11 +47,20 @@ pub struct FileOutputInvalid {
     /// `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
     /// (reason `name`): such a name is never echoed.
     pub file: String,
-    /// Why (Task 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared `produces`
-    /// type has it), `missing` (declared but not in `out/`), `notRegular` (a link or not a
-    /// regular file, `fin-shm` rule 1), `size` (not the declared bytes), `tooMany` (over 16
-    /// files), `tooLarge` (over 1 GiB together), `duplicate` (declared twice).
+    /// Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared
+    /// `produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any
+    /// component, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one
+    /// link), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name
+    /// that is not plain is `#out`), `changed` (its bytes changed while it was placed), `tooMany` (over 16 files), `tooLarge` (over 1 GiB
+    /// together), `duplicate` (declared twice).
     pub reason: String,
+    /// Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for FileOutputInvalid {

@@ -191,3 +191,16 @@ describe("audit", () => {
     expect(audit.failures()).toBe(2);
   });
 });
+
+describe("appendStrict", () => {
+  test("a_failed_insert_is_the_callers_to_roll_back", () => {
+    // Review (codex): `append` never throws, so a write that must be audited could commit without
+    // its row. `appendStrict` throws instead, for use inside the caller's transaction.
+    const failing = { db: { prepare: () => ({ run: () => { throw new Error("database or disk is full"); } }) } } as unknown as ControlStore;
+    const a = new Audit(failing, () => 1);
+    const e: AuditInput = { kind: "plugin.revoke", principal: { kind: "system", id: "advisories" }, outcome: "ok", code: "PLUGIN_REVOKED", details: { pluginId: "@acme/x", version: "1.0.0", code: "PLUGIN_REVOKED" } };
+    expect(() => a.append(e)).not.toThrow();
+    expect(a.failures()).toBeGreaterThanOrEqual(1);
+    expect(() => a.appendStrict(e)).toThrow("database or disk is full");
+  });
+});

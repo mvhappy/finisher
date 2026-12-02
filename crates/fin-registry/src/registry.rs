@@ -285,6 +285,17 @@ impl Registry {
 
     /// Opens the registry `id` added earlier.
     pub fn open(base: &Path, id: &str) -> Result<Registry, RegistryError> {
+        Registry::open_as(base, id, false)
+    }
+
+    /// Opens the registry `id` to refresh it: its trust store's empty generation (an older
+    /// build's recovery) reads as a fresh store, which the refresh repairs
+    /// ([`TrustedRepo::open_for_refresh`]).
+    pub fn open_for_refresh(base: &Path, id: &str) -> Result<Registry, RegistryError> {
+        Registry::open_as(base, id, true)
+    }
+
+    fn open_as(base: &Path, id: &str, for_refresh: bool) -> Result<Registry, RegistryError> {
         let p = config_dir(base, id).join("registry.json");
         let bytes = std::fs::read(&p).map_err(|_| not_found(id))?;
         let file: ConfigFile = serde_json::from_slice(&bytes).map_err(|e| {
@@ -301,7 +312,12 @@ impl Registry {
             root_sha256: file.trust.root_sha256,
         };
         let store = TrustStore::new(&trust_base(base), &cfg.root_sha256)?;
-        Registry::with_repo(cfg, freshness, TrustedRepo::open(store)?)
+        let repo = if for_refresh {
+            TrustedRepo::open_for_refresh(store)?
+        } else {
+            TrustedRepo::open(store)?
+        };
+        Registry::with_repo(cfg, freshness, repo)
     }
 
     /// The ids of the added registries.

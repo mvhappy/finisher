@@ -362,11 +362,11 @@ fn job_rights_round_trip() {
 
 #[test]
 fn contributions_round_trip() {
-    let c = json!({ "name": "trim-silence", "title": "cmd.trimSilence", "args": { "type": "object", "properties": {}, "additionalProperties": false }, "writes": true, "timeoutS": 30 });
+    let c = json!({ "name": "trim-silence", "title": "cmd.trimsilence", "args": { "type": "object", "properties": {}, "additionalProperties": false }, "writes": true, "timeoutS": 30 });
     let t: CommandContribution = round(c.clone());
     assert_eq!(t.timeout_s, Some(30));
     refuses_extra::<CommandContribution>(c);
-    let c = json!({ "name": "fetch-title", "title": "cmd.fetchTitle", "args": { "type": "object", "properties": {}, "additionalProperties": false }, "writes": false });
+    let c = json!({ "name": "fetch-title", "title": "cmd.fetchtitle", "args": { "type": "object", "properties": {}, "additionalProperties": false }, "writes": false });
     round::<CommandContribution>(c);
     let h = json!({ "event": "PostCommand", "handler": "on-post" });
     round::<HookContribution>(h.clone());
@@ -644,7 +644,7 @@ fn modify_permission_still_parses_and_validates() {
 
 fn command(name: &str) -> Value {
     json!({
-        "name": name, "title": "cmd.trimSilence", "writes": true,
+        "name": name, "title": "cmd.trimsilence", "writes": true,
         "args": {
             "type": "object",
             "properties": { "threshold": { "type": "number", "description": "arg.threshold" } },
@@ -655,7 +655,7 @@ fn command(name: &str) -> Value {
 }
 
 fn files() -> MemFiles {
-    let en = json!({ "cmd.trimSilence": "Trim silence", "arg.threshold": "Threshold" });
+    let en = json!({ "cmd.trimsilence": "Trim silence", "arg.threshold": "Threshold" });
     MemFiles::full().with("i18n/en.json", en.to_string().as_bytes())
 }
 
