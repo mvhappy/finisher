@@ -17,7 +17,8 @@
 //! `packAgentContent` (8J Tasks 9 to 11) is an installed plugin's agent-facing content, read from
 //! its folder (an absolute path: a store folder, or a developer plugin's own): each file its
 //! manifest lists under a kind the host consumes, parsed as install validation parses it, with
-//! its hash: `{ok: true, id, roles: [{definition, sha256}]}`. A pack whose folder no longer
+//! its hash: `{ok: true, id, files, roles: [{definition, sha256}]}`, `files` every package path
+//! read (the manifest first), so the caller can tell when the folder changes. A pack whose folder no longer
 //! holds what was validated (a file missing, grown past the cap or no longer parsing) is refused
 //! whole, `{ok: false, file, reason, message, problem?}`, as `Registry.packContent` refuses one.
 
@@ -31,7 +32,7 @@ use fin_plugin_api::definitions::{
 };
 use fin_plugin_api::validate::MAX_AGENT_CONTENT_BYTES;
 use fin_plugin_api::{MANIFEST_FILE, Manifest, PackageFiles, PluginId};
-use fin_registry::plan::DirFiles;
+use fin_registry::package::LinkFreeDirFiles;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde::Serialize;
@@ -102,7 +103,8 @@ fn read_pack(dir: &Path) -> std::result::Result<Value, Value> {
             "the plugin folder is not an absolute path",
         ));
     }
-    let files = DirFiles(dir);
+    // No symbolic link below the folder: a swapped file or folder would serve outside content.
+    let files = LinkFreeDirFiles(dir);
     let bytes = files
         .read(MANIFEST_FILE)
         .ok_or_else(|| refuse(MANIFEST_FILE, "manifest", "is not in the plugin's folder"))?;
@@ -112,12 +114,15 @@ fn read_pack(dir: &Path) -> std::result::Result<Value, Value> {
     let roles = read_kind(&files, c.roles.as_deref(), "role", |t| {
         role(t).map(|p| json!({ "definition": p.definition, "sha256": p.sha256 }))
     })?;
-    Ok(json!({ "ok": true, "id": m.id.to_string(), "roles": roles }))
+    let read: Vec<&str> = std::iter::once(MANIFEST_FILE)
+        .chain(c.roles.iter().flatten().map(String::as_str))
+        .collect();
+    Ok(json!({ "ok": true, "id": m.id.to_string(), "files": read, "roles": roles }))
 }
 
 /// Each file of one kind, in manifest order, through `parse`; the first that fails refuses the pack.
 fn read_kind(
-    files: &DirFiles<'_>,
+    files: &LinkFreeDirFiles<'_>,
     list: Option<&[String]>,
     what: &str,
     parse: impl Fn(&str) -> std::result::Result<Value, Problem>,
