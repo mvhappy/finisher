@@ -1,6 +1,7 @@
 // `media.look` and `media.capabilities` (6A plan Task 13): the handlers over a real project
 // engine and a real job engine with a real `fin-workers media` (lavapipe with
 // `FIN_GPU=software` on Linux, the OS adapter elsewhere; without one the rendering tests skip unless `FIN_REQUIRE_GPU=1`).
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -299,7 +300,9 @@ describe("media.capabilities", () => {
       expect(vp9).not.toHaveProperty("guidance");
       expect(c.encoders).toEqual([expect.objectContaining({ backend: "svt-av1", hw: false })]);
     }
-    if (process.platform === "darwin") {
+    // A macOS VM (a CI runner: kern.hv_vmm_present 1) has no VideoToolbox hardware; only a
+    // real Mac is asked for it, as fin-codecs' apple_av1_gate_hw does (#228).
+    if (process.platform === "darwin" && !macVm()) {
       expect(c.codecs.find((v) => v.codec === "h264")).toMatchObject({ decode: "hw", encode: "hw" });
       const vt = c.encoders.find((e) => e.backend === "videotoolbox" && e.codec === "h264");
       expect(vt).toMatchObject({ hw: true, class: "os" });
@@ -394,3 +397,12 @@ describe("media diagnostics (Task 14)", () => {
     expect(r.stats.media).toBeUndefined();
   });
 });
+
+/** Whether this Mac is a virtual machine (`kern.hv_vmm_present`), whose VideoToolbox has no hardware. */
+function macVm(): boolean {
+  try {
+    return execFileSync("sysctl", ["-n", "kern.hv_vmm_present"], { encoding: "utf8" }).trim() === "1";
+  } catch {
+    return false;
+  }
+}
