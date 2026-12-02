@@ -10,8 +10,9 @@ import { kept } from "./kept.ts";
 export type { PluginUi, PluginUiContributions, UiSkipped, UiSkipReason } from "@finisher/core-types";
 
 /**
- * `plugin.ui.contributions` (`project.read`): `projectId`'s offer. `branch` is accepted for the
- * surfaces that will read one (slots, 8H) and does not change the answer yet.
+ * `plugin.ui.contributions` (`project.read`): `projectId`'s offer. No `branch` yet: nothing in the
+ * answer depends on one, and a branch is checked against the open project while this read serves
+ * a closed one from its index (`projectReach`); the surfaces that read a branch (slots, 8H) add it.
  */
-export const PluginUiContributionsPayload = Schema.Struct({ projectId: Schema.String, branch: Schema.optional(Schema.String) });
+export const PluginUiContributionsPayload = Schema.Struct({ projectId: Schema.String });
 export const PluginUiContributionsSuccess = kept(G.PluginUiContributionsSchema);

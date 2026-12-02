@@ -17,7 +17,7 @@ const PROJECT_REACH: ReadonlyArray<ResolverName> = ["projectReach"];
 export const RULES: RulesFor<typeof RPCS> = {
   // Reading what a project's plugins show is reading the project (fc §5.10); only a person's client
   // reads it: `fin` and agents get no UI surface (U5, D16), which keeps plugin UI text out of models.
-  "plugin.ui.contributions": { branchDefault: "main", scopes: ["project.read"], resolve: PROJECT_REACH, only: "people" },
+  "plugin.ui.contributions": { scopes: ["project.read"], resolve: PROJECT_REACH, only: "people" },
 };
 
 export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];

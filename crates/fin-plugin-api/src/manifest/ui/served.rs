@@ -16,7 +16,7 @@ use super::UiContributions;
 use super::spaces::Gesture;
 use crate::contribution::ContributionKind;
 
-/// `plugin.ui.contributions {projectId, branch?}`'s answer.
+/// `plugin.ui.contributions {projectId}`'s answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginUiContributions {
