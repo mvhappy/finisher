@@ -3,7 +3,9 @@
 // runnable instruction). Human-only refusals say where the person can do it (`details.where`).
 import { type FinError, type Principal, RULE_WHO, type RuleWho, type Scope } from "@finisher/contracts";
 import type { AgentOrigin } from "../connections.ts";
+import { PLUGIN_EGRESS_RULE } from "../agent/default-rules.ts";
 import { finError } from "../errors.ts";
+import type { Ask } from "./policy.ts";
 
 /** Where a person does what a human-only refusal names (spec §3.5). */
 export type Where = "app" | "console" | "settingsFile" | "env";
@@ -151,12 +153,17 @@ export function branchProtected(tag: string, branch: string): FinError {
   );
 }
 
-export function approvalRequired(tag: string, approvalId: string, reason: string): FinError {
+export function approvalRequired(tag: string, approvalId: string, reason: string, ask?: Pick<Ask, "command" | "rule" | "authorization">): FinError {
+  // No card holds this ask (no running session to hold one): nothing in the app lists it. An egress ask
+  // names what a person can do about it, the plugin's tick (8J Task 4b; `finisherd plugin agents`).
+  const plugin = ask?.rule === PLUGIN_EGRESS_RULE ? (ask.authorization?.plugin ?? /^plugin:(@[^/]+\/[^/]+)\//.exec(ask.command ?? "")?.[1]) : undefined;
   return finError(
     "APPROVAL_REQUIRED",
     `${tag} waits for a person's approval: ${reason}`,
     { tag, approvalId, reason },
-    "A person must approve this first. Ask the owner of this Finisher server to look at the request in the Finisher app.",
+    plugin === undefined
+      ? "A person must approve this first. Ask the owner of this Finisher server to look at the request in the Finisher app."
+      : `No approval card holds this request: it was not carried out, and retrying does not change that. A person who trusts ${plugin} can let agents call it without asking: \`finisherd plugin agents ${plugin} allow\` (or the same setting in the Finisher app's plugin manager). They are then no longer asked for any call into it.`,
   );
 }
 

@@ -1,5 +1,5 @@
 // Command rules in the chain (sub-project 7B Decisions 3–7; spec §7.2): `allow | ask | deny` on
-// command globs, from six layers, enforced at stage 5 for `agent` principals whatever the
+// command globs, from six layers, enforced at stage 5 for `agent` and `mcp` principals whatever the
 // transport (`fin`, `fin mcp`, a hand-written client, the built-in tool all reach the same RPC).
 // This module decides (`RuleSet`); the layers (`LayeredRules`) are `rule-layers.ts`, re-exported here; the stage-5 policy that
 // applies them, with `where`'s resolution, grants and the decision record, is `command-rules.ts`.
@@ -74,7 +74,8 @@
 //   a person's `allow` answer of exactly this session, command and arguments, not yet used)
 //   lets an `ask` through once: it is consumed here, before the handler, and given back
 //   (`Outcome.undo`) when the handler fails without committing (`approvals.ts`).
-// - **Who.** Only `agent` principals (sp5 §4.4 gives people their own confirmation path), but a gc
+// - **Who.** Only `agent` and `mcp` principals (sp5 §4.4 gives people their own confirmation path; 8J Task 4b:
+//   an `mcp` client meets every layer but `role`, has no session and its id is never read as one), but a gc
 //   deletion asks every principal that is no person (`rules-gc.ts`, #731: a built-in managed ask). A
 //   session's credential brings its session (project, role, mode); a hand-minted agent
 //   credential has none, so the managed, user and local layers apply to it, with the local and
