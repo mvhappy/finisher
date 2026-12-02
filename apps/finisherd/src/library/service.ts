@@ -102,7 +102,7 @@ export class LibraryService implements Libraries {
   /** Targeted scans: one queued per library (`dirs-queue.ts`). */
   readonly dirsQueue: DirsQueue;
   /** The chain's stage gate (`analysis/stage-gate.ts` `libraryRefusal`), run again at the write (`admin.ts`); set by `handler-ctx.ts`. */
-  stageGate: ((principal: Principal, patch: object, current: { readonly stages: ReadonlyArray<string> }) => FinError | undefined) | undefined;
+  stageGate: ((principal: Principal, patch: object, current: { readonly stages: ReadonlyArray<string> }, present?: boolean) => FinError | undefined) | undefined;
   readonly #d: LibraryServiceDeps;
   readonly #clock: () => number;
   readonly #timers: ServiceTimers;

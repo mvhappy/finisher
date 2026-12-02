@@ -364,10 +364,32 @@ fn the_check_probes_on_the_capability_probes_gpu() {
     let mut family = crate::media::MediaFamily::new(true);
     let warm = &mut family.state;
     assert!(warm.gpu.is_none() && warm.report.is_none());
-    let got = match checks(warm, &EncoderQualityParams::default()) {
+    let check = |warm: &mut Warm| match checks(warm, &EncoderQualityParams::default()) {
         Ok(r) => r,
         Err(e) => panic!("the check failed: {e:?}"),
     };
+    let mut got = check(warm);
+    // #1018: under load the probe can run out of time; its provisional report is not kept, and
+    // the next check probes again (as the server's re-probe does) until one is kept.
+    for _ in 1..5 {
+        if warm.report.is_some() {
+            break;
+        }
+        eprintln!(
+            "notice: a provisional probe (a timeout or an open failure under load); checking again"
+        );
+        got = check(warm);
+    }
+    // #1018 (c16833): a kept (final) report never left VideoToolbox out for an open failure,
+    // whatever its code (-12915 reads `CODEC_UNAVAILABLE` and is transient; a Mac has the
+    // encoder): that one is provisional, not kept.
+    for x in warm.report.iter().flat_map(|r| &r.excluded) {
+        let open_failed = x.reason == fin_media::jobs::ExclusionReason::OpenFailed;
+        assert!(
+            !(cfg!(target_os = "macos") && x.backend == "videotoolbox" && open_failed),
+            "an open failure under load gave a final report: {x:?}"
+        );
+    }
     assert_eq!(got.check_version, QUALITY_CHECK_VERSION);
     let Some(gpu) = warm.gpu.as_ref() else {
         assert!(

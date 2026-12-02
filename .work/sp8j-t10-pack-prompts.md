@@ -4,7 +4,7 @@
 A pack's saved prompt runs by `@pub/pack:name`; a bundled pack's also by short name (bundle tier); a registry or dev pack's never by short name. Content comes through the `PackContent` seam.
 
 ## Status
-- Stacked on T9 (`sp8j-t9-pack-roles`, itself on T8 with T4b). The manifest-backed reader lists prompts too.
+- Stacked on T9 (`sp8j-t9-pack-roles`: T8 2ca2be781, T4b, final T7 2f12e1be2, final #877 9bd2cf958). The manifest-backed reader lists prompts too.
 - A pack prompt runs with its own pack's role (`RoleCatalogue.promptRoleOf`, `SavedPrompts.roleRefOf`).
 - One `Viewer` type (pack-content.ts) for roles and prompts. Bundle-name check runs in `checkPackContent`.
 - Assembly (`checkBundleNames`) refuses duplicate prompt or role names.

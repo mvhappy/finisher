@@ -108,4 +108,25 @@ for (const file of walk(root)) {
     }
   });
 }
+// The media workers' hang-scale hook (#1033): `FIN_TEST_HANG_SCALE` is named only by
+// `apps/finisherd/src/jobs/test-hang-scale.ts`, which must gate on fin-node's `testHooks`; no
+// other source under `apps/*/src` names it (tests and vitest.config.ts set it freely).
+const HANG_SCALE_HOOKS = "apps/finisherd/src/jobs/test-hang-scale.ts";
+for (const file of walk(root)) {
+  if (!/^apps\/[^/]+\/src\/.*\.(?:ts|mts|js|mjs)$/.test(file)) continue;
+  const text = readFileSync(join(root, file), "utf8");
+  if (file === HANG_SCALE_HOOKS) {
+    if (!/\btestHooks\b/.test(text)) {
+      console.log(`TEST_HOOK_UNGUARDED: ${file} does not check testHooks (fin-node's test-hooks build)`);
+      failed = true;
+    }
+    continue;
+  }
+  text.split("\n").forEach((line, i) => {
+    if (/FIN_TEST_HANG_SCALE/.test(line)) {
+      console.log(`TEST_HOOK_UNGUARDED: ${file}:${i + 1} names FIN_TEST_HANG_SCALE; only ${HANG_SCALE_HOOKS} may`);
+      failed = true;
+    }
+  });
+}
 if (failed) process.exitCode = 1;

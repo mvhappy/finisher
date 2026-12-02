@@ -130,6 +130,6 @@ export declare class Registry {
 
 /**
  * Validates the unpacked plugin in `dir` offline (`source`: `registry`, the default,
- * `bundled` or `dev`); resolves to the `ValidationReport` JSON.
+ * `bundled`, `dev` or `local`, a person's own pack); resolves to the `ValidationReport` JSON.
  */
-export declare function validateManifest(dir: string, source?: "registry" | "bundled" | "dev"): Promise<string>;
+export declare function validateManifest(dir: string, source?: "registry" | "bundled" | "dev" | "local"): Promise<string>;

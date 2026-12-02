@@ -5,7 +5,7 @@
 //! 256 params, a name of 1 to 64 bytes without `.` or control characters, finite floats.
 //! Ordinary timeline edits of a generator (a slip, an overwrite carve) are client edits.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::eval::eval_frame;

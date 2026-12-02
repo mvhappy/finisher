@@ -2,7 +2,7 @@
 //! every mode, with `inverse_shifts_mirror` (Decision 23); carving; the roll neighbour; the slip
 //! source range as policy; split copies; `compose::overwrite`; footprints and ids (B6).
 
-mod common;
+use crate::common;
 
 use common::ids_json::ids_cover_every_id_in_json;
 use common::*;

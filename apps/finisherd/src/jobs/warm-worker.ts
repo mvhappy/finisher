@@ -7,6 +7,7 @@ import type { Hello, JobHostExitInfo, JobSpawnRequest } from "@finisher/core-typ
 import type { FinError } from "@finisher/contracts";
 import { toFinError } from "../errors.ts";
 import { childEnv, passEnv } from "../env.ts";
+import { testHangScaleEnv } from "./test-hang-scale.ts";
 import type { ProcEvent } from "./host.ts";
 import { type FamilySpec, NO_EXTRAS, type ProgramSpec } from "./kinds.ts";
 import type { AttemptOutcome } from "./runner.ts";
@@ -138,7 +139,7 @@ export function spawnRequest(w: Worker, set: Readonly<Record<string, string>> = 
     family: w.family.family,
     program: "path" in w.program ? { path: w.program.path } : { bundled: w.program.binary },
     args: [...w.program.args],
-    env: { ...childEnv(), ...set, ...passEnv(w.family.env), ...extras.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp },
+    env: { ...childEnv(), ...set, ...passEnv(w.family.env), ...testHangScaleEnv(w.family.family), ...extras.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp },
     cwd: w.dir,
     // Its own directory, never the jobs root (plan 7C Decision 19): each job it serves is moved
     // into `jobs/` for its attempt and out again after it. Under a sandbox, its one project's

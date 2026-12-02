@@ -9,7 +9,7 @@
 //!   no negative start or `sourceIn`, at least one frame long within their asset (policy modes),
 //!   and every reference resolves to an asset with a stream for the clip's track.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 

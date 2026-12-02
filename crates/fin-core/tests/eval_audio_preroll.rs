@@ -3,7 +3,7 @@
 //! 500 ms before the range on a 512-sample grid from the origin; an item it does not clip has
 //! none.
 
-mod eval_common;
+use crate::eval_common;
 
 use eval_common::*;
 use fin_core::eval::{

@@ -14,7 +14,7 @@
       "to": "4"
     },
     "template": {
-      "name": "av1-web",
+      "name": "@finisher/formats:av1-web",
       "version": 1
     },
     "purpose": "export",
