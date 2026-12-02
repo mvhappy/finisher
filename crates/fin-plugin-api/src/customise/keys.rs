@@ -261,10 +261,12 @@ pub fn check_value(key: &str, value: &Value) -> Result<(), ValueProblem> {
             }
             Ok(())
         }
+        // A provider is named by its qualified contribution id, never a bare name: no kernel
+        // provider exists and bundled ones are qualified (8I Task 8, decided 2026-12-02).
         KeyValueType::Provider => {
             let takes_model = key_capability(key).is_some_and(|c| c.takes_model());
             if !takes_model {
-                return check_ref(AliasKind::Provider, as_str(value)?);
+                return check_alias_target(AliasKind::Provider, as_str(value)?);
             }
             let pair = value.as_object().ok_or(ValueProblem::NotObject)?;
             if pair.len() != 2 {
@@ -273,7 +275,7 @@ pub fn check_value(key: &str, value: &Value) -> Result<(), ValueProblem> {
             let (Some(provider), Some(model)) = (pair.get("provider"), pair.get("model")) else {
                 return Err(ValueProblem::Field);
             };
-            check_ref(AliasKind::Provider, as_str(provider)?)?;
+            check_alias_target(AliasKind::Provider, as_str(provider)?)?;
             check_model_id(as_str(model)?)
         }
     }
