@@ -132,3 +132,57 @@ fn role_vocabularies() {
     }
     assert!(!NEVER_SESSION_SCOPES.contains(&"agent.run"));
 }
+
+/// 8J Task 9 (plugins-first-class §3.2): a spawn entry is a local name or another pack's
+/// qualified id, checked at use; anything else is refused at parse.
+#[test]
+fn spawn_roles_local_or_qualified() {
+    let with = |roles: serde_json::Value| {
+        parse_role(&definitions_corpus::with_patch(
+            Kind::Role,
+            serde_json::json!({ "spawn": { "roles": roles } }),
+        ))
+    };
+    with(serde_json::json!([
+        "helper",
+        "@finisher/agents:fixer",
+        "@someone/pack:a-b"
+    ]))
+    .unwrap();
+    for bad in [
+        "Helper",
+        "@finisher/agents:",
+        "@finisher:fixer",
+        "finisher/agents:fixer",
+        "@a/b:c:d",
+        "@x/agents:fixer",
+    ] {
+        let p = with(serde_json::json!(["helper", bad])).expect_err(bad);
+        assert_eq!(
+            (p.field.as_str(), p.reason.as_str()),
+            ("spawn.roles[1]", "pattern"),
+            "{bad}"
+        );
+    }
+}
+
+/// finisherd's `KNOWN_TOOLS` (`agent/roles.ts`, the tool names its adapters map) is this crate's
+/// `ROLE_TOOLS`, both ways: a tool one side knows and the other refuses would be a role that loads
+/// here and fails there, or the reverse.
+#[test]
+fn role_tools_match_finisherd_known_tools() {
+    let path = format!(
+        "{}/../../apps/finisherd/src/agent/roles.ts",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ts = std::fs::read_to_string(path).unwrap();
+    let start = ts
+        .find("export const KNOWN_TOOLS")
+        .expect("KNOWN_TOOLS in roles.ts");
+    let set = &ts[start..start + ts[start..].find("]);").expect("the set's end")];
+    let mut known: Vec<&str> = set.split('"').skip(1).step_by(2).collect();
+    let mut rust: Vec<&str> = ROLE_TOOLS.to_vec();
+    known.sort();
+    rust.sort();
+    assert_eq!(known, rust);
+}

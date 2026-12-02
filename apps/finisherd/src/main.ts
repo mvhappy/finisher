@@ -515,6 +515,9 @@ export const serve = ({
           Layer.succeed(ReviewsTag, started.reviews),
         ),
       );
+      // The plugins are settled (bundled ones synced in `served`): the agents' pack content is read
+      // and checked now, before any transport serves; two bundled definitions of one name stop the start.
+      yield* Effect.try({ try: () => agentRuntime.checkPackContent(), catch: startFailure });
       yield* Layer.build(
         Layer.mergeAll(serveRpc(local, connections.local), serveRpc(ws, connections.ws), serveRpc(remote.socketServer(), connections.wss)).pipe(
           Layer.provide(Layer.succeedContext(served)),

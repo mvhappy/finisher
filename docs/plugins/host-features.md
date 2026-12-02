@@ -84,6 +84,26 @@ Entry fields:
 - `stage` (optional): A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
 - `version` (required): Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`); part of every recipe, so a new version re-keys every artifact.
 
+### `kind:roles`
+
+A role definition as its file writes it.
+
+To rely on it, add `"requires": ["kind:roles"]` to the manifest.
+
+Entry fields:
+
+- `budget` (required)
+- `critic` (optional): Declares the critic (8J Task 5): only ever `true`.
+- `defaultMode` (required)
+- `modeCeiling` (required)
+- `models` (required)
+- `name` (required): The local name (`<pack>:<name>` is its qualified id).
+- `prompt` (required)
+- `rules` (required)
+- `spawn` (optional)
+- `title` (required)
+- `tools` (required)
+
 ### `kind:prompts`
 
 A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters. A person starts one by its name, or a pack's by its qualified id; an agent never does.

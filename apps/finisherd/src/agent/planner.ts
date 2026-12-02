@@ -1,8 +1,9 @@
 // `agent.session.start`'s step 1 (plan 7A Decision 15.1; sub-project 7 §4.4, §4.7, §6.1, §6.2):
 // what the session will be, before anything is made.
 //
-// - **Role** (`editor` by default; `ROLE_UNKNOWN`) and **mode** (the role's default, at most its
-//   ceiling; `MODE_INVALID`).
+// - **Role** (`editor` by default) and **mode** (the role's default, at most its ceiling;
+//   `MODE_INVALID`). A role is named by its qualified id, or by a short name §4.4's steps 5 and 6
+//   resolve (8J Task 9, `definitions/roles.ts`): a pack's role narrows its mode as a host file's.
 // - **Harness** (`builtin` by default): one registered on this server (`HARNESS_UNKNOWN`; the
 //   `fake` harness exists only in test builds with `FIN_TEST_HOOKS=1`).
 // - **Preset and model** for the built-in agent: `openrouter` by default, the model an
@@ -17,14 +18,14 @@
 // - **Tools**: the role's allow-set rides on the plan (7D builds `--disallowedTools` from it).
 // - **Budget**: the role's, which the starter may lower or fill in.
 // - **A child** (7B Decision 17, `parent` given): its role must be in the parent role's
-//   `spawn.roles` (`ROLE_UNKNOWN` otherwise, also with no role named); its mode at most the
+//   `spawn.roles`, checked now (`ROLE_UNKNOWN` otherwise, also with no role named); its mode at most the
 //   parent's and the role's ceiling (`MODE_INVALID`; the default is the role's, lowered to the
 //   parent's); its harness and preset the parent's unless given. An agent's child runs on the
 //   same harness and provider as its parent (readiness audit AGENT-6, `childReach`, against the
 //   plan's provider: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person present
 //   at the call (`options.personPresent`, #624) may name any. Its budget here is the role's,
 //   lowered by the request; the runtime carves it from the parent's (Task 7, `carve.ts`).
-import type { Harness, Mode, Principal, Session, Weights } from "@finisher/contracts";
+import { actsForAgent, type Harness, type Mode, type Principal, type Session, type Weights } from "@finisher/contracts";
 import { finError, finErrorRaw } from "../errors.ts";
 import type { Catalogue } from "./catalogue/catalogue.ts";
 import { OPENROUTER_ID } from "./catalogue/prices.ts";
@@ -32,12 +33,14 @@ import { accountChanged } from "./cli/account.ts";
 import { type ClaudeAccess, claudeModelOffered } from "./claude/models.ts";
 import { type CodexAccess, codexListDefault, codexModelListed, unsupportedAccount } from "./codex/models.ts";
 import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
-import { budgetFor, MODE_RANK, type Role, roleModel, roleUnknown } from "./roles.ts";
+import { RoleCatalogue, type RoleViewer } from "./definitions/roles.ts";
+import { budgetFor, MODE_RANK, type Role, roleModel } from "./roles.ts";
 import { harnessUnknown, pricingUnknown, type SessionPlan, type SessionPlanner, type StartRequest } from "./runtime-deps.ts";
 import type { LocalEndpoint } from "./settings.ts";
 
 export interface PlannerDeps {
-  readonly roles: ReadonlyMap<string, Role>;
+  /** The role catalogue, or the host's role files alone. */
+  readonly roles: RoleCatalogue | ReadonlyMap<string, Role>;
   readonly catalogue: Pick<Catalogue, "describe">;
   /** The harnesses this server runs. */
   readonly harnesses: () => ReadonlySet<Harness>;
@@ -68,11 +71,13 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 }
 
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
+  const roles = RoleCatalogue.of(deps.roles);
   return {
-    async plan(req: StartRequest, _by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
+    async plan(req: StartRequest, by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
+      // fc §2.3: an agent or MCP caller sees no developer pack's role (`definitions/roles.ts`).
+      const viewer = { agent: actsForAgent(by) };
       const roleName = req.role ?? (parent === undefined ? BUNDLED_DEFAULT_ROLE : "");
-      if (parent !== undefined) childRole(deps.roles, parent, roleName);
-      const role = deps.roles.get(roleName) ?? roleUnknown(roleName, deps.roles);
+      const role = parent === undefined ? roles.resolve(roleName, viewer) : childRole(roles, parent, roleName, viewer);
       const mode = req.mode ?? (parent === undefined ? role.defaultMode : lower(role.defaultMode, parent.mode));
       if (parent !== undefined && MODE_RANK[mode] > MODE_RANK[parent.mode]) {
         throw finError("MODE_INVALID", `a child works in its parent's ${parent.mode} mode at most`, { mode, parentMode: parent.mode, role: role.name }, `spawn it in ${parent.mode} mode or below`);
@@ -133,16 +138,12 @@ function childReach(parent: Session, harness: Harness, provider: string): void {
 
 const lower = (a: Mode, b: Mode): Mode => (MODE_RANK[a] <= MODE_RANK[b] ? a : b);
 
-/** `ROLE_UNKNOWN` unless `parent`'s role may spawn `name` (7B Decision 17). */
-function childRole(roles: ReadonlyMap<string, Role>, parent: Session, name: string): void {
-  const allowed = roles.get(parent.role)?.spawn?.roles ?? [];
-  if (allowed.includes(name) && roles.has(name)) return;
-  throw finError(
-    "ROLE_UNKNOWN",
-    name === "" ? "a child needs a role" : `a ${parent.role} session may not spawn a ${name} child`,
-    { role: name, parentRole: parent.role, roles: [...allowed] },
-    allowed.length === 0 ? `a ${parent.role} session spawns no children` : `spawn one of: ${allowed.join(", ")}`,
-  );
+/** The role `name` of `parent`'s child: `ROLE_UNKNOWN` unless `parent`'s role may spawn it and it is here (7B Decision 17). */
+function childRole(roles: RoleCatalogue, parent: Session, name: string, viewer: RoleViewer): Role {
+  const { role } = roles.ofSession(parent);
+  if (role !== undefined) return roles.child(role, name, viewer);
+  // The parent's own role is not here any more (its pack removed or disabled): it spawns nothing.
+  throw finError("ROLE_UNKNOWN", `a ${parent.role} session's role is not available, so it spawns no children`, { role: name, parentRole: parent.role, roles: [] }, "ask a person to start the child");
 }
 
 /** Claude Code's model: a discovered `value` (`default`, an alias) or a `resolvedModel`; its weights are closed. */

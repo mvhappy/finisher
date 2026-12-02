@@ -8,8 +8,9 @@
 // what needs the rest of the server (a prompt's role, a skill's use), at use.
 import { createHash } from "node:crypto";
 import type { RoleDefinition, SavedPrompt } from "@finisher/core-types";
-import { parseRole, parseSavedPrompt } from "@finisher/fin-node";
-import { shortName } from "../../plugins/provenance.ts";
+import { packAgentContent, parseRole, parseSavedPrompt } from "@finisher/fin-node";
+import { diagnostics, shortName } from "../../plugins/provenance.ts";
+import type { InstalledFull } from "../../plugins/tables.ts";
 
 /**
  * Where a pack comes from, for display. Host code never compares it (fc §2.3, `check-private-door`):
@@ -57,12 +58,90 @@ export interface PackContent {
   skills(): readonly PackDefinition<PackSkill>[];
 }
 
+const idOf = (pack: string, local: string) => `${pack}:${local}`;
+
 /** No pack content: the server before its manifests are read. */
 export const NO_PACK_CONTENT: PackContent = { prompts: () => [], roles: () => [], skills: () => [] };
 
-// T8: the manifest-backed `PackContent` plugs in here (the enabled plugin rows' validated
-// `contributes.roles|prompts|skills`, read as `Registry.packStyle` reads a pack's definition);
-// `wiring.ts` builds it where it now takes `NO_PACK_CONTENT` unless a test hands one over.
+/** The content the server reads from its installed plugins (`manifestPackContent`). */
+export interface LivePackContent extends PackContent {
+  /**
+   * Reads the enabled packs now. The server calls it once its plugins are settled at start (the
+   * bundled ones installed or updated); until then nothing is listed, as before any manifest is read.
+   */
+  refresh(): void;
+}
+
+/** What the manifest-backed content reads. */
+export interface ManifestPackDeps {
+  /** Every installed plugin's row, with its folder. */
+  readonly rows: () => readonly InstalledFull[];
+  /** A cheap key of the rows' state: a changed key reads them again (`control.db`'s rows, any writer). */
+  readonly key: () => string;
+  /** Called when the plugins' rows change through this server (`PluginTables.onChange`). */
+  readonly onChange: (f: () => void) => void;
+  /** A row's folder, absolute (`storeDirOf`); throws for a row with none. */
+  readonly dirOf: (row: InstalledFull) => string;
+  readonly log: (message: string) => void;
+}
+
+/**
+ * The enabled plugins' validated `contributes.roles` (8J Task 9), read from each one's folder by
+ * fin-node's `packAgentContent` as install validation read them, each with the provenance its row
+ * gives (`provenance.ts`). A plugin that is disabled, revoked or crash-looped lists nothing; one
+ * whose folder no longer holds what was validated lists nothing and is logged once. Read again
+ * when the rows change, never per call.
+ */
+export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
+  let ready = false;
+  let stale = true;
+  let seen = "";
+  let roles: PackDefinition<RoleDefinition>[] = [];
+  const logged = new Set<string>();
+  d.onChange(() => {
+    stale = true;
+  });
+  const read = (): void => {
+    roles = [];
+    for (const row of d.rows()) {
+      if (!row.enabled || row.state !== "active") continue;
+      const who = diagnostics.inClear(row) ? row.id : "an installed plugin";
+      let got: ReturnType<typeof packAgentContent>;
+      try {
+        got = packAgentContent(d.dirOf(row));
+      } catch (e) {
+        got = { ok: false, file: "", reason: "dir", message: (e as Error).message };
+      }
+      if (!got.ok) {
+        const once = `${row.id}\n${row.dir}`;
+        if (!logged.has(once)) d.log(`the agent content of ${who} is not used: ${got.file === "" ? "its folder" : got.file}: ${got.reason}: ${got.message}`);
+        logged.add(once);
+        continue;
+      }
+      const named = shortName.flag(row);
+      const source = row.source as PackSource;
+      for (const f of got.roles) roles.push({ id: idOf(row.id, f.definition.name), pack: row.id, local: f.definition.name, source, shortName: named, sha256: f.sha256, definition: f.definition });
+    }
+  };
+  const current = (): void => {
+    if (!ready) return;
+    const key = d.key();
+    if (!stale && key === seen) return;
+    stale = false;
+    seen = key;
+    read();
+  };
+  return {
+    prompts: () => [],
+    roles: () => (current(), roles),
+    skills: () => [],
+    refresh: () => {
+      ready = true;
+      stale = true;
+      current();
+    },
+  };
+}
 
 /** A pack of an in-memory `PackContent`: definitions as their files would hold them. */
 export interface InMemoryPack {
@@ -73,8 +152,6 @@ export interface InMemoryPack {
   readonly roles?: readonly unknown[];
   readonly skills?: readonly PackSkill[];
 }
-
-const idOf = (pack: string, local: string) => `${pack}:${local}`;
 
 /** A definition's text through fin-node's parser, as install validation reads it (a bad one throws: a test's mistake). */
 function parsed<T>(read: (json: string) => { readonly ok: true; readonly definition: T; readonly sha256: string } | { readonly ok: false; readonly field: string; readonly message: string }, raw: unknown, pack: string): { definition: T; sha256: string } {

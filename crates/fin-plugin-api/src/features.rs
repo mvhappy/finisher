@@ -313,6 +313,8 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Kind(ContributionKind::Hooks),
     Feature::Kind(ContributionKind::FormatTemplates),
     Feature::Kind(ContributionKind::Analyzers),
+    // 8J Task 9: a pack's roles, started by qualified id (`agent/definitions/roles.ts`).
+    Feature::Kind(ContributionKind::Roles),
     // 8J Task 10: saved prompts from packs (`agent/definitions/prompts.ts`).
     Feature::Kind(ContributionKind::Prompts),
     HOOK_ON_TIMEOUT,

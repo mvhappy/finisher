@@ -8339,6 +8339,10 @@ export interface Contributes {
    */
   formatTemplates?: string[];
   hooks?: HookContribution[];
+  /**
+   * Role files (package paths), once the host announces `kind:roles` (8J Task 9).
+   */
+  roles?: string[];
 }
 /**
  * One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.

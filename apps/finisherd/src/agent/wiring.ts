@@ -52,7 +52,9 @@ import { type RollbackRegistry, Rollbacks } from "./rollback.ts";
 import { FakeAdapter, type FakeScript } from "./fake.ts";
 import { fakeAllowed, fakeScriptsOf } from "./fake-scripts.ts";
 import { sessionPlanner } from "./planner.ts";
-import { NO_PACK_CONTENT, type PackContent } from "./definitions/pack-content.ts";
+import type { PackContent } from "./definitions/pack-content.ts";
+import { pluginPackContent } from "./definitions/plugin-pack-content.ts";
+import { RoleCatalogue } from "./definitions/roles.ts";
 import { checkBundleNames } from "./definitions/prompts.ts";
 import { loadBundled } from "./saved-prompts.ts";
 import { BUNDLED_ROLES, type Role } from "./roles.ts";
@@ -147,6 +149,14 @@ export interface AgentRuntimeParts {
   readonly roles: ReadonlyMap<string, Role>;
   /** The enabled packs' content (8J Tasks 9 to 11). */
   readonly packContent: PackContent;
+  /** The host's roles and every enabled pack's, by qualified id (8J Task 9). */
+  readonly roleCatalogue: RoleCatalogue;
+  /**
+   * Reads the enabled packs' content and checks it as a build would (two definitions one short
+   * name reaches): `main.ts` calls it once the plugins are settled at start, and a throw stops the
+   * start (plugins-first-class §4.4 step 5).
+   */
+  readonly checkPackContent: () => void;
   /** Durable approvals for agents' asks (7B Task 4) and the key of their `argsHash`. */
   readonly approvals: AgentApprovals;
   readonly approvalKey: Buffer;
@@ -269,8 +279,10 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
   Effect.gen(function* () {
     const { core, serverData, log } = d;
     const roles = d.options?.roles ?? BUNDLED_ROLES;
-    // T8: the manifest-backed `PackContent` (the enabled plugin rows' validated `contributes`) replaces `NO_PACK_CONTENT` here.
-    const packContent = d.options?.packContent ?? NO_PACK_CONTENT;
+    // The enabled plugins' validated `contributes.roles` (8J Task 9), read once the plugins are settled (`checkPackContent`).
+    const live = d.options?.packContent === undefined ? pluginPackContent(d.control, serverData, log) : undefined;
+    const packContent = d.options?.packContent ?? live!;
+    const roleCatalogue = new RoleCatalogue({ host: roles, packs: packContent, recordOf: (id) => core.store.roleRecords.of(id)?.id });
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
@@ -386,7 +398,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const ruleStore = new RuleStore(d.db);
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
     const roots = d.roots === undefined ? {} : { roots: d.roots };
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots, log });
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles: roleCatalogue, dirOf, ...roots, log });
     // A rule naming `where.costOver` is said at start, and once per load after (#185): it fails closed, never silently.
     rules.sayUnknownWhere();
     // The provider permissions before the adapters: the built-in frame reader is decided by them too (#570).
@@ -431,9 +443,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     checkRoleTopics(roles, BUNDLED_TOPICS);
     // The bundle's prompts (the host's files and the bundled packs') share no local name (fc §4.4 step 5): a build error.
     checkBundleNames(loadBundled(roles).keys(), packContent);
-    const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
+    const environment: SessionEnvironment = sessionEnvironment({ roles: roleCatalogue, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
     const planner = sessionPlanner({
-      roles,
+      roles: roleCatalogue,
       catalogue,
       harnesses: () => new Set(adapters.keys()),
       hasKey: (projectId) => gateway.status(projectId).ready,
@@ -510,7 +522,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       journal: attribution.journal(core.journal),
       pricing: codex.pricing(claude.pricing(cataloguePricing(catalogue))),
       // Children's roles and limits, live limits (7B Task 6).
-      roles,
+      roles: roleCatalogue,
       ...(settings.limits === undefined ? {} : { limits: settings.limits }),
       ...(settings.retentionDays === undefined ? {} : { retentionDays: settings.retentionDays }),
       ...(d.options?.timers === undefined ? {} : { timers: d.options.timers }),
@@ -534,7 +546,10 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, roleCatalogue, checkPackContent: () => {
+        live?.refresh();
+        roleCatalogue.check();
+      }, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

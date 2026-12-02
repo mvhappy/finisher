@@ -4868,6 +4868,14 @@
             "$ref": "#/$defs/HookContribution"
           },
           "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "description": "Role files (package paths), once the host announces `kind:roles` (8J Task 9).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
