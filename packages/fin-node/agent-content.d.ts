@@ -39,5 +39,5 @@ export interface PackFile<T> {
  * validated is refused whole, naming the file (`""` for the folder) and why.
  */
 export declare function packAgentContent(dir: string):
-  | { readonly ok: true; readonly id: string; readonly roles: readonly PackFile<RoleDefinition>[] }
+  | { readonly ok: true; readonly id: string; readonly roles: readonly PackFile<RoleDefinition>[]; readonly prompts: readonly PackFile<SavedPrompt>[] }
   | { readonly ok: false; readonly file: string; readonly reason: string; readonly message: string; readonly problem?: Omit<DefinitionRefused, "ok"> };

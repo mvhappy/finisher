@@ -17,7 +17,7 @@
 //! `packAgentContent` (8J Tasks 9 to 11) is an installed plugin's agent-facing content, read from
 //! its folder (an absolute path: a store folder, or a developer plugin's own): each file its
 //! manifest lists under a kind the host consumes, parsed as install validation parses it, with
-//! its hash: `{ok: true, id, roles: [{definition, sha256}]}`. A pack whose folder no longer
+//! its hash: `{ok: true, id, roles: [{definition, sha256}], prompts: [...]}`. A pack whose folder no longer
 //! holds what was validated (a file missing, grown past the cap or no longer parsing) is refused
 //! whole, `{ok: false, file, reason, message, problem?}`, as `Registry.packContent` refuses one.
 
@@ -109,7 +109,10 @@ fn read_pack(dir: &Path) -> std::result::Result<Value, Value> {
     let roles = read_kind(&files, c.roles.as_deref(), "role", |t| {
         role(t).map(|p| json!({ "definition": p.definition, "sha256": p.sha256 }))
     })?;
-    Ok(json!({ "ok": true, "id": m.id.to_string(), "roles": roles }))
+    let prompts = read_kind(&files, c.prompts.as_deref(), "prompt", |t| {
+        prompt(t).map(|p| json!({ "definition": p.definition, "sha256": p.sha256 }))
+    })?;
+    Ok(json!({ "ok": true, "id": m.id.to_string(), "roles": roles, "prompts": prompts }))
 }
 
 /// Each file of one kind, in manifest order, through `parse`; the first that fails refuses the pack.

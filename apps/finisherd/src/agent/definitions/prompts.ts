@@ -19,14 +19,16 @@ import { bundledAgentsPack } from "../../plugins/bundled-packs.ts";
 import { MODE_RANK, type Role } from "../roles.ts";
 import { agentVisible } from "../../plugins/provenance.ts";
 import { duplicateBundleName } from "./bundle-names.ts";
-import type { PackContent } from "./pack-content.ts";
+import type { PackContent, Viewer } from "./pack-content.ts";
+
+export type { Viewer } from "./pack-content.ts";
 
 /**
  * The role a prompt of `pack` (`undefined`: the host's own files and a person's) names by its
- * local `name`. // T9: a pack's own role, by its qualified id, is looked up here once roles come
- * from packs; today only the bundled roles are startable, so only they resolve.
+ * local `name`, as `viewer` may see it: the pack's own role first, else the short name's
+ * (`RoleCatalogue.promptRoleOf`).
  */
-export type PromptRoleOf = (pack: string | undefined, name: string) => Role | undefined;
+export type PromptRoleOf = (pack: string | undefined, name: string, viewer?: Viewer) => Role | undefined;
 
 /** A prompt that cannot be used as it is: where it is from, which field, why and the crate's word. */
 export interface PromptProblem {
@@ -48,8 +50,8 @@ export function roleProblem(p: SavedPrompt, source: string, role: Role | undefin
   return undefined;
 }
 
-/** A qualified id, `@publisher/name:<local>`, as opposed to a short name. */
-export const isQualified = (name: string): boolean => name.startsWith("@") && name.includes(":");
+/** A qualified id, `@publisher/name:<local>`, as opposed to a short name (`names.ts`). */
+export { isQualified } from "./names.ts";
 
 /** One prompt of a pack: how it lists, whether its name may be short, and why it cannot run. */
 export interface PackPromptEntry {
@@ -59,16 +61,11 @@ export interface PackPromptEntry {
   readonly problem?: PromptProblem;
 }
 
-/** Who is asking: an agent (a session, MCP, or a call from an agent's process) or a person. */
-export interface Viewer {
-  readonly agent: boolean;
-}
-
 /** Every enabled pack's prompts `viewer` may see (no developer pack's for an agent, fc §2.3), each checked against its role (`roleOf`). */
-export function packPromptEntries(content: PackContent, roleOf: PromptRoleOf, viewer: Viewer = { agent: false }): PackPromptEntry[] {
-  return content.prompts().filter((d) => !viewer.agent || agentVisible.toAgents(d)).map((d) => {
+export function packPromptEntries(content: PackContent, roleOf: PromptRoleOf, viewer: Viewer = {}): PackPromptEntry[] {
+  return content.prompts().filter((d) => viewer.agent !== true || agentVisible.toAgents(d)).map((d) => {
     const listed: ListedSavedPrompt = { ...d.definition, id: d.id, source: "pack", packSource: d.source };
-    const problem = roleProblem(d.definition, d.id, roleOf(d.pack, d.definition.role));
+    const problem = roleProblem(d.definition, d.id, roleOf(d.pack, d.definition.role, viewer));
     return { listed, short: d.shortName, ...(problem === undefined ? {} : { problem }) };
   });
 }

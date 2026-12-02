@@ -4869,6 +4869,14 @@
           },
           "type": "array"
         },
+        "prompts": {
+          "default": [],
+          "description": "Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "roles": {
           "default": [],
           "description": "Role files (package paths), once the host announces `kind:roles` (8J Task 9).",

@@ -4,19 +4,19 @@
 A pack's saved prompt runs by `@pub/pack:name`; a bundled pack's also by short name (bundle tier); a registry or dev pack's never by short name. Content comes through the `PackContent` seam.
 
 ## Status
-Built and green (stacked on home/p8j-t7-role-schemas): 6 tests in `test/agent-saved-prompts-packs.test.ts`, `kind:prompts` in HOST_FEATURES, regen clean. Not submitted to land.
+- Stacked on T9 (`sp8j-t9-pack-roles`, itself on T8 with T4b). The manifest-backed reader lists prompts too.
+- A pack prompt runs with its own pack's role (`RoleCatalogue.promptRoleOf`, `SavedPrompts.roleRefOf`).
+- One `Viewer` type (pack-content.ts) for roles and prompts. Bundle-name check runs in `checkPackContent`.
+- Assembly (`checkBundleNames`) refuses duplicate prompt or role names.
 
 ## Next step
-Wait for the dependencies below, rebase onto each, then reconcile the seam with Task 11's copy.
+- Re-review; land after T9 (#883) and #877, #878, #881, #882.
 
 ## Blockers/questions
-- Lands after #877 (egress), #881 (Task 7) and #882 (Task 8); rebase onto each.
-- `// T8:` markers: `agent/definitions/pack-content.ts` (manifest-backed `PackContent`, `PackSkill` type), `agent/wiring.ts` (where it replaces `NO_PACK_CONTENT`).
-- `// T9:` marker in `agent/definitions/prompts.ts`: a pack's own role by qualified id.
-- `// T8:` in `handbook.rs`: retype `kind:prompts` from `SavedPrompt` to the manifest's package-path item.
-- Build checks: `scripts/bundle-native-plugins.mjs` (`checkPromptNames`, in `assemble`) and `test/agent-bundled-prompt-names.test.ts` share `bundle-names.ts` and `bundled-files.ts` with the server's start check; `bundled-content.ts` is replaced by T8's reader.
-- Bundle start check (`checkBundleNames`, wiring) covers host files and bundled packs; Task 8's real `PackContent` must keep `shortName` from `provenance.ts`.
-- `scripts/check-rust-fmt.mjs` fails on Task 7's files (not this branch's).
+- None.
 
 ## Last verification
-agent-saved-prompts*.test.ts 22 pass, finisherd typecheck clean, cargo test -p fin-plugin-api pass, pnpm regen clean, gates: only check-rust-fmt (Task 7's files) fails.
+- macOS: agent-packs-startup 3/3 (prompt test fails with no reader wired); agent role, session, rule,
+  saved-prompt, critic, rpc, tools, subagent, guide, bundled suites 379 pass, 1 skipped (maxWorkers 4).
+- bundle-native-plugins.test.mjs 9/9; fin-node agent-content pass; cargo test -p fin-plugin-api pass;
+  typecheck, regen clean, gates 62/62.

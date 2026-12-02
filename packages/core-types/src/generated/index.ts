@@ -8340,6 +8340,10 @@ export interface Contributes {
   formatTemplates?: string[];
   hooks?: HookContribution[];
   /**
+   * Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).
+   */
+  prompts?: string[];
+  /**
    * Role files (package paths), once the host announces `kind:roles` (8J Task 9).
    */
   roles?: string[];

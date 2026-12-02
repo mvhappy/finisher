@@ -177,7 +177,7 @@ fn manifest_schema_round_trips() {
     // The typed kinds: those host API 1.3 consumes (8B Decision 14, 7F Decision 20, 6E Task
     // 2b), `analyzers`, typed by 8C Task 4 and consumable from the minor Task 15a takes, and
     // `fileCommands`, typed by 8L Task 1 and consumable from `kind:fileCommands` (Task 7), and
-    // the agent content each 8J task consumes (`roles`, Task 9).
+    // the agent content each 8J task consumes (`roles`, Task 9; `prompts`, Task 10).
     assert_eq!(
         keys,
         [
@@ -188,6 +188,7 @@ fn manifest_schema_round_trips() {
             "fontCatalogs",
             "formatTemplates",
             "hooks",
+            "prompts",
             "roles"
         ]
     );

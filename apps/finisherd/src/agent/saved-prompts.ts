@@ -37,6 +37,7 @@ import { parseSavedPrompt } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { bundledAgentsPack } from "../plugins/bundled-packs.ts";
 import { NO_PACK_CONTENT, type PackContent } from "./definitions/pack-content.ts";
+import { packOf } from "./definitions/names.ts";
 import { isQualified, packPromptEntries, type PromptProblem, promptRefusal, type PromptRoleOf, roleProblem, type Viewer } from "./definitions/prompts.ts";
 import { readAgentSettings } from "./settings.ts";
 import type { Role } from "./roles.ts";
@@ -193,7 +194,7 @@ export interface SavedPromptsDeps {
   readonly roles: ReadonlyMap<string, Role>;
   /** The enabled packs' content (8J Task 10): none until a manifest-backed one is handed over. */
   readonly packs?: PackContent;
-  /** The role a prompt names (default: the bundled `roles` by name; Task 9 adds pack roles). */
+  /** The role a prompt names (default: the bundled `roles` by name; the server's is `RoleCatalogue.promptRoleOf`). */
   readonly roleOf?: PromptRoleOf;
   /** The folder of a project (open, else indexed). */
   readonly dirOf: (projectId: string) => string | undefined;
@@ -343,6 +344,16 @@ export class SavedPrompts {
    * `SAVED_PROMPT_UNKNOWN` when nothing has it, `NAME_UNQUALIFIED` for a short name only a
    * registry or developer pack defines, and the prompt's own refusal when its role is missing.
    */
+  /**
+   * The role a run of `p` starts with: a pack prompt's by its qualified id (its own pack's role
+   * first, `PromptRoleOf`), so its local name never reaches another pack's or the bundle's; a
+   * host or a person's prompt's, its local name.
+   */
+  roleRefOf(p: ListedSavedPrompt, viewer?: Viewer): string {
+    if (p.source !== "pack") return p.role;
+    return this.#roleOf(packOf(p.id), p.role, viewer)?.id ?? p.role;
+  }
+
   find(projectId: string, name: string, viewer?: Viewer): ListedSavedPrompt {
     const r = this.#resolve(projectId, viewer);
     const hit = isQualified(name) ? r.ids.get(name) : r.names.get(name);

@@ -27,15 +27,10 @@ import { finError } from "../../errors.ts";
 import { agentVisible } from "../../plugins/provenance.ts";
 import type { Role } from "../roles.ts";
 import { isQualified, type Named, packOf, resolveShort, shortIndex } from "./names.ts";
-import { NO_PACK_CONTENT, type PackContent, type PackDefinition } from "./pack-content.ts";
+import { NO_PACK_CONTENT, type PackContent, type PackDefinition, type Viewer } from "./pack-content.ts";
 
 interface Entry extends Named {
   readonly role: Role;
-}
-
-/** Who asks (module docs, Visibility): an agent or MCP caller sees no developer pack's role. */
-export interface RoleViewer {
-  readonly agent?: boolean;
 }
 
 /** The role a session runs: what it recorded (`id`), and that role if it is here now. */
@@ -86,7 +81,7 @@ export class RoleCatalogue {
   }
 
   /** The host's files (short names), then every enabled pack's roles `v` may see. */
-  #entries(v: RoleViewer = {}): Entry[] {
+  #entries(v: Viewer = {}): Entry[] {
     const host = [...this.#d.host.values()].map((role) => ({ id: role.id, local: role.name, shortName: true, role }));
     const seen = this.#packs.roles().filter((p) => v.agent !== true || agentVisible.toAgents(p));
     const packs = seen.map((p) => ({ id: p.id, local: p.local, shortName: p.shortName, role: fromPack(p) }));
@@ -94,14 +89,14 @@ export class RoleCatalogue {
   }
 
   /** The role a starter named: a qualified id, else §4.4 steps 5 and 6 (module docs). */
-  resolve(ref: string, v: RoleViewer = {}): Role {
+  resolve(ref: string, v: Viewer = {}): Role {
     const entries = this.#entries(v);
     if (!isQualified(ref)) return resolveShort("role", ref, shortIndex(entries, clash), entries).role;
     return entries.find((e) => e.id === ref)?.role ?? this.#unknown(ref, entries);
   }
 
   /** The role of qualified id `id`, if its pack is enabled (and `v` may see it). */
-  byId(id: string, v: RoleViewer = {}): Role | undefined {
+  byId(id: string, v: Viewer = {}): Role | undefined {
     return this.#entries(v).find((x) => x.id === id)?.role;
   }
 
@@ -123,7 +118,7 @@ export class RoleCatalogue {
    * disabled or a developer pack's (which cannot be told apart) is not there for it, in the match
    * and in the refusal alike, and only a person is told which pack to install or enable.
    */
-  child(parent: Role, ref: string, v: RoleViewer = {}): Role {
+  child(parent: Role, ref: string, v: Viewer = {}): Role {
     const home = packOf(parent.id);
     const qualify = (e: string) => (isQualified(e) || home === undefined ? e : `${home}:${e}`);
     const declared = parent.spawn?.roles ?? [];
@@ -148,14 +143,14 @@ export class RoleCatalogue {
    * role, else the role its short name reaches; none when nothing is here (the prompt is then
    * unavailable with its problem).
    */
-  promptRoleOf(pack: string | undefined, name: string, v: RoleViewer = {}): Role | undefined {
+  promptRoleOf(pack: string | undefined, name: string, v: Viewer = {}): Role | undefined {
     if (isQualified(name)) return this.byId(name, v);
     const own = pack === undefined ? undefined : this.byId(`${pack}:${name}`, v);
     return own ?? shortIndex(this.#entries(v), clash).get(name)?.role;
   }
 
   /** The qualified ids of every role `v` may see: the catalogue's listing. */
-  ids(v: RoleViewer = {}): readonly string[] {
+  ids(v: Viewer = {}): readonly string[] {
     return this.#entries(v).map((e) => e.id);
   }
 

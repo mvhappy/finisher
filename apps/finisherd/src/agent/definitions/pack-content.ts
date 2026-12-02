@@ -18,6 +18,15 @@ import type { InstalledFull } from "../../plugins/tables.ts";
  */
 export type PackSource = "bundled" | "registry" | "dev";
 
+/**
+ * Who asks for pack content: an agent or MCP caller (a session, or a call from an agent's process)
+ * sees no developer pack's definitions (fc §2.3 "Visible to `agent` and `mcp` principals",
+ * `provenance.ts` `agentVisible`); a person sees every enabled pack's.
+ */
+export interface Viewer {
+  readonly agent?: boolean;
+}
+
 /** One definition of a pack, with its identity. */
 export interface PackDefinition<T> {
   /** The qualified id, `@publisher/name:<local>`. */
@@ -86,7 +95,7 @@ export interface ManifestPackDeps {
 }
 
 /**
- * The enabled plugins' validated `contributes.roles` (8J Task 9), read from each one's folder by
+ * The enabled plugins' validated `contributes.roles` and `prompts` (8J Tasks 9, 10), read from each one's folder by
  * fin-node's `packAgentContent` as install validation read them, each with the provenance its row
  * gives (`provenance.ts`). A plugin that is disabled, revoked or crash-looped lists nothing; one
  * whose folder no longer holds what was validated lists nothing and is logged once. Read again
@@ -97,12 +106,14 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
   let stale = true;
   let seen = "";
   let roles: PackDefinition<RoleDefinition>[] = [];
+  let prompts: PackDefinition<SavedPrompt>[] = [];
   const logged = new Set<string>();
   d.onChange(() => {
     stale = true;
   });
   const read = (): void => {
     roles = [];
+    prompts = [];
     for (const row of d.rows()) {
       if (!row.enabled || row.state !== "active") continue;
       const who = diagnostics.inClear(row) ? row.id : "an installed plugin";
@@ -120,7 +131,9 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
       }
       const named = shortName.flag(row);
       const source = row.source as PackSource;
-      for (const f of got.roles) roles.push({ id: idOf(row.id, f.definition.name), pack: row.id, local: f.definition.name, source, shortName: named, sha256: f.sha256, definition: f.definition });
+      const entry = <T>(f: { readonly definition: T & { readonly name: string }; readonly sha256: string }): PackDefinition<T> => ({ id: idOf(row.id, f.definition.name), pack: row.id, local: f.definition.name, source, shortName: named, sha256: f.sha256, definition: f.definition });
+      roles.push(...got.roles.map(entry));
+      prompts.push(...got.prompts.map(entry));
     }
   };
   const current = (): void => {
@@ -132,7 +145,7 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
     read();
   };
   return {
-    prompts: () => [],
+    prompts: () => (current(), prompts),
     roles: () => (current(), roles),
     skills: () => [],
     refresh: () => {

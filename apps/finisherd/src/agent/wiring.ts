@@ -151,11 +151,7 @@ export interface AgentRuntimeParts {
   readonly packContent: PackContent;
   /** The host's roles and every enabled pack's, by qualified id (8J Task 9). */
   readonly roleCatalogue: RoleCatalogue;
-  /**
-   * Reads the enabled packs' content and checks it as a build would (two definitions one short
-   * name reaches): `main.ts` calls it once the plugins are settled at start, and a throw stops the
-   * start (plugins-first-class §4.4 step 5).
-   */
+  /** Reads the enabled packs' content and checks it as a build would: `main.ts` calls it once the plugins are settled at start, and a throw stops the start. */
   readonly checkPackContent: () => void;
   /** Durable approvals for agents' asks (7B Task 4) and the key of their `argsHash`. */
   readonly approvals: AgentApprovals;
@@ -279,7 +275,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
   Effect.gen(function* () {
     const { core, serverData, log } = d;
     const roles = d.options?.roles ?? BUNDLED_ROLES;
-    // The enabled plugins' validated `contributes.roles` (8J Task 9), read once the plugins are settled (`checkPackContent`).
+    // The enabled plugins' validated `contributes.roles` and `prompts` (8J Tasks 9, 10), read once the plugins are settled (`checkPackContent`).
     const live = d.options?.packContent === undefined ? pluginPackContent(d.control, serverData, log) : undefined;
     const packContent = d.options?.packContent ?? live!;
     const roleCatalogue = new RoleCatalogue({ host: roles, packs: packContent, recordOf: (id) => core.store.roleRecords.of(id)?.id });
@@ -441,8 +437,6 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, search: codexLookup, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, probe: codexProbe, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), catalogue, chargePlanMoney: () => codexSettings(serverData).chargePlanMoney === true, providerTurns: core.store.providerTurns, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
     checkRoleTopics(roles, BUNDLED_TOPICS);
-    // The bundle's prompts (the host's files and the bundled packs') share no local name (fc §4.4 step 5): a build error.
-    checkBundleNames(loadBundled(roles).keys(), packContent);
     const environment: SessionEnvironment = sessionEnvironment({ roles: roleCatalogue, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
     const planner = sessionPlanner({
       roles: roleCatalogue,
@@ -546,10 +540,13 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, roleCatalogue, checkPackContent: () => {
-        live?.refresh();
-        roleCatalogue.check();
-      }, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
+    // Read once the plugins are settled; two roles or prompts a short name reaches are a build error (fc §4.4 step 5).
+    const checkPackContent = (): void => {
+      live?.refresh();
+      roleCatalogue.check();
+      checkBundleNames(loadBundled(roles).keys(), packContent);
+    };
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, roleCatalogue, checkPackContent, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

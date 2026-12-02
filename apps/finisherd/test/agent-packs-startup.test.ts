@@ -1,7 +1,7 @@
 // A pack's agent content reaches a normal server's sessions (8J Tasks 9 to 11; plugins-first-class
 // §3.2, §4.4): no test hands the server its `PackContent`. The pack is installed in the server's
 // own plugin store and `control.db`, disabled, then enabled through `plugin.enable`, and its role
-// is reached by its qualified id as `wiring.ts`'s manifest-backed reader lists it.
+// and saved prompt are reached by their qualified ids as `wiring.ts`'s manifest-backed reader lists them.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -107,6 +107,23 @@ describe("a pack's agent content on a normal server", () => {
     await expect.poll(() => server!.core.store.get(session.id)?.status, { timeout: 8000 }).toBe("running");
     expect(session.role).toBe("scout");
     expect(server!.core.store.roleRecords.of(session.id)).toMatchObject({ id: `${PACK}:scout`, sha256: canonicalSha256(scout) });
+  });
+
+  test("pack_prompt_runs_after_enable: an installed pack's prompt runs by its qualified id, with its own pack's role", async () => {
+    const cut = JSON.stringify({ name: "cut", title: "Cut", role: "scout", mode: "draft", template: "Cut the {{part}}.", params: [{ name: "part", type: "string", default: "intro" }] });
+    writePack({ roles: ["roles/scout.json"], prompts: ["prompts/cut.json"] }, { "roles/scout.json": role("scout"), "prompts/cut.json": cut });
+    installDisabled();
+    const b = await boot();
+    const run = () => b.local.call("agent.savedPrompt.run", { projectId: b.projectId, name: `${PACK}:cut`, harness: "fake", params: { part: "outro" } });
+    expect(failure(await run())).toMatchObject({ code: "SAVED_PROMPT_UNKNOWN", details: { name: `${PACK}:cut` } });
+    ok(await confirmed(await server!.console(), "plugin.enable", { id: PACK }));
+    const listed = ok<{ prompts: Array<{ id: string; source: string; packSource?: string }> }>(await b.local.call("agent.savedPrompt.list", { projectId: b.projectId })).prompts;
+    expect(listed.find((p) => p.id === `${PACK}:cut`)).toMatchObject({ source: "pack", packSource: "registry" });
+    const { sessionInfo: session } = ok<{ sessionInfo: Session }>(await run());
+    await expect.poll(() => server!.core.store.get(session.id)?.status, { timeout: 8000 }).toBe("running");
+    // The prompt's local role is its own pack's (`@test/pack:scout`), never a short name's.
+    expect(session).toMatchObject({ role: "scout", mode: "draft", title: "Cut" });
+    expect(server!.core.store.roleRecords.of(session.id)?.id).toBe(`${PACK}:scout`);
   });
 });
 

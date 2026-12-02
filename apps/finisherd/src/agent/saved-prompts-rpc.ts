@@ -46,16 +46,17 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
         return Effect.flatMap(
           Effect.try({
             try: () => {
-              const prompt = prompts.find(req.projectId, req.name, viewerOf(options));
-              return { prompt, text: expand(prompt, req.params ?? {}) };
+              const viewer = viewerOf(options);
+              const prompt = prompts.find(req.projectId, req.name, viewer);
+              return { prompt, role: prompts.roleRefOf(prompt, viewer), text: expand(prompt, req.params ?? {}) };
             },
             catch: toFinError,
           }),
-          ({ prompt, text }) => {
+          ({ prompt, role, text }) => {
             const started = runtime.start(
               {
                 projectId: req.projectId,
-                role: prompt.role,
+                role,
                 mode: prompt.mode,
                 prompt: text,
                 title: req.title ?? prompt.title,
@@ -79,5 +80,5 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { agentRuntime, registry } = ctx;
-  return savedPromptHandlers({ guard: ctx.guard, runtime: agentRuntime.runtime, principalOf: ctx.principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, packs: agentRuntime.packContent, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) });
+  return savedPromptHandlers({ guard: ctx.guard, runtime: agentRuntime.runtime, principalOf: ctx.principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, packs: agentRuntime.packContent, roleOf: (pack, name, viewer) => agentRuntime.roleCatalogue.promptRoleOf(pack, name, viewer), dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) });
 };

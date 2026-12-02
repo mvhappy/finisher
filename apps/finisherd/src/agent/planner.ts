@@ -33,7 +33,8 @@ import { accountChanged } from "./cli/account.ts";
 import { type ClaudeAccess, claudeModelOffered } from "./claude/models.ts";
 import { type CodexAccess, codexListDefault, codexModelListed, unsupportedAccount } from "./codex/models.ts";
 import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
-import { RoleCatalogue, type RoleViewer } from "./definitions/roles.ts";
+import type { Viewer } from "./definitions/pack-content.ts";
+import { RoleCatalogue } from "./definitions/roles.ts";
 import { budgetFor, MODE_RANK, type Role, roleModel } from "./roles.ts";
 import { harnessUnknown, pricingUnknown, type SessionPlan, type SessionPlanner, type StartRequest } from "./runtime-deps.ts";
 import type { LocalEndpoint } from "./settings.ts";
@@ -139,7 +140,7 @@ function childReach(parent: Session, harness: Harness, provider: string): void {
 const lower = (a: Mode, b: Mode): Mode => (MODE_RANK[a] <= MODE_RANK[b] ? a : b);
 
 /** The role `name` of `parent`'s child: `ROLE_UNKNOWN` unless `parent`'s role may spawn it and it is here (7B Decision 17). */
-function childRole(roles: RoleCatalogue, parent: Session, name: string, viewer: RoleViewer): Role {
+function childRole(roles: RoleCatalogue, parent: Session, name: string, viewer: Viewer): Role {
   const { role } = roles.ofSession(parent);
   if (role !== undefined) return roles.child(role, name, viewer);
   // The parent's own role is not here any more (its pack removed or disabled): it spawns nothing.

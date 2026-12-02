@@ -3,16 +3,16 @@
 // (`bundled-files.ts`). The build check (`test/agent-bundled-prompt-names.test.ts`) and the
 // packaging step (`scripts/bundle-native-plugins.mjs`) run the duplicate-name check over it, so a
 // bundled pack that repeats a local name fails before it ships.
-// T8: the manifest-backed `PackContent` reads the validated `contributes` of the enabled rows and
-// replaces this reader; roles (T9) and skills (T11) join the same walk.
+// The server reads installed packs through the manifest-backed `PackContent` (`pack-content.ts`);
+// this reader is the build's, over the source tree, before anything is installed.
 import { parseSavedPrompt } from "@finisher/fin-node";
-import { bundledPromptFiles } from "./bundled-files.ts";
+import { bundledFiles } from "./bundled-files.ts";
 import { type InMemoryPack, inMemoryPackContent, type PackContent } from "./pack-content.ts";
 
 /** `root`'s bundled packs' prompts; a prompt that cannot be read or does not parse throws, naming its file. */
 export function bundledPackContent(root: string): PackContent {
   const packs = new Map<string, { pack: string; prompts: unknown[] }>();
-  for (const f of bundledPromptFiles(root)) {
+  for (const f of bundledFiles(root, "prompts")) {
     const parsed = parseSavedPrompt(f.text);
     if (!parsed.ok) throw new Error(`bundled pack ${f.folder}: ${f.file}: ${parsed.field === "" ? "" : `${parsed.field}: `}${parsed.message}`);
     const held = packs.get(f.pack) ?? { pack: f.pack, prompts: [] };

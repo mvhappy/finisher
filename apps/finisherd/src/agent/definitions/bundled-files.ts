@@ -1,13 +1,16 @@
-// Where the bundled packs' prompt files are (8J Task 10): each pack folder under a bundled root
-// that holds a `finisher-plugin.json` listing `contributes.prompts`. A symbolic link anywhere in
-// them is refused (`refuseBundledLinks`). Node-only imports and no
-// runtime-only syntax, so `scripts/bundle-native-plugins.mjs` loads this file too (the assembly
-// refuses a duplicate prompt name) and `bundled-content.ts` parses what it finds.
+// Where the bundled packs' agent content files are (8J Tasks 9 to 11): each pack folder under a
+// bundled root that holds a `finisher-plugin.json` listing `contributes.prompts` (or `roles`,
+// `skills`). A symbolic link anywhere in them is refused (`refuseBundledLinks`). Node-only imports
+// and no runtime-only syntax, so `scripts/bundle-native-plugins.mjs` loads this file too (the
+// assembly refuses a duplicate local name).
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 
-/** One prompt file of a bundled pack. */
-export interface BundledPromptFile {
+/** The agent content kinds a bundled pack lists, by their `contributes` key. */
+export type BundledKind = "prompts" | "roles";
+
+/** One agent content file of a bundled pack. */
+export interface BundledFile {
   /** The pack's id from its manifest. */
   readonly pack: string;
   /** The pack's folder name under the root. */
@@ -61,24 +64,24 @@ export function bundledPacks(bundleRoot: string): string[] {
     .sort();
 }
 
-/** Every prompt file the bundled packs under `root` list, in pack then manifest order; a bad manifest or file throws, naming it. */
-export function bundledPromptFiles(bundleRoot: string): BundledPromptFile[] {
+/** Every `kind` file the bundled packs under `root` list, in pack then manifest order; a bad manifest or file throws, naming it. */
+export function bundledFiles(bundleRoot: string, kind: BundledKind): BundledFile[] {
   const root = realpathSync(bundleRoot);
   refuseBundledLinks(root);
-  const out: BundledPromptFile[] = [];
+  const out: BundledFile[] = [];
   for (const folder of bundledPacks(root)) {
     const dir = join(root, folder);
     const manifest = join(dir, MANIFEST);
     const base = realpathSync(dir);
     const at = `bundled pack ${folder}`;
     const realManifest = within(base, manifest, `${at}: ${MANIFEST}`);
-    let m: { id?: unknown; contributes?: { prompts?: unknown } };
+    let m: { id?: unknown; contributes?: Partial<Record<BundledKind, unknown>> };
     try {
       m = JSON.parse(readFileSync(realManifest, "utf8")) as typeof m;
     } catch (e) {
       throw new Error(`${at}: ${MANIFEST} is not valid JSON: ${(e as Error).message}`);
     }
-    const files = m?.contributes?.prompts;
+    const files = m?.contributes?.[kind];
     if (typeof m?.id !== "string" || !Array.isArray(files)) continue;
     for (const f of files) {
       const real = within(base, join(dir, String(f)), `${at}: ${String(f)}`);

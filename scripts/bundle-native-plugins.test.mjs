@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { assemble, checkPromptNames, narrow, platformOf } from "./bundle-native-plugins.mjs";
+import { assemble, checkBundleNames, narrow, platformOf } from "./bundle-native-plugins.mjs";
 
 const P = "linux-x64";
 const nativeManifest = {
@@ -75,8 +75,27 @@ test("the assembly refuses a prompt name that two bundled packs share, or a pack
   assert.deepEqual(assemble({ bundled: join(fine, "bundled"), out: out(fine), platform: P, hostPrompts: join(fine, "host") }), ["one", "two"]);
 });
 
-test("the repository's own bundle and the host's prompts share no name", () => {
-  assert.doesNotThrow(() => checkPromptNames(join(import.meta.dirname, "..", "resources", "plugins", "bundled")));
+// 8J Task 9: and two roles (the host's files under `agent/roles`, a pack's `contributes.roles`).
+const rolePack = (id, names) => ({
+  [`bundled/${id}/finisher-plugin.json`]: JSON.stringify({ id: `@finisher/${id}`, version: "1.0.0", kind: "content", contributes: { roles: names.map((n) => `roles/${n}.json`) } }),
+  ...Object.fromEntries(names.map((n) => [`bundled/${id}/roles/${n}.json`, JSON.stringify({ name: n })])),
+});
+
+test("the assembly refuses a role name that two bundled packs share, or a pack and the host", () => {
+  const out = (root) => join(root, "out");
+  const opts = (root) => ({ bundled: join(root, "bundled"), out: out(root), platform: P, hostPrompts: join(root, "none"), hostRoles: join(root, "roles") });
+  const twice = fixtureRoot({ ...rolePack("one", ["scout"]), ...rolePack("two", ["scout"]), "roles/editor.json": "{}" });
+  assert.throws(() => assemble(opts(twice)), /role scout .*@finisher\/one:scout.*@finisher\/two:scout/s);
+  assert.equal(existsSync(out(twice)), false, "nothing is copied before the check");
+  const onHost = fixtureRoot({ ...rolePack("one", ["editor"]), "roles/editor.json": "{}" });
+  assert.throws(() => assemble(opts(onHost)), /role editor .*host:editor.*@finisher\/one:editor/s);
+  // A role and a prompt may share a name: each kind has its own names.
+  const kinds = fixtureRoot({ ...rolePack("one", ["scout"]), ...promptPack("two", ["scout"]), "roles/editor.json": "{}" });
+  assert.deepEqual(assemble(opts(kinds)), ["one", "two"]);
+});
+
+test("the repository's own bundle and the host's prompts and roles share no name", () => {
+  assert.doesNotThrow(() => checkBundleNames(join(import.meta.dirname, "..", "resources", "plugins", "bundled")));
 });
 
 test("the assembly refuses a symbolic link in a bundled package, before any copy or rewrite", () => {
