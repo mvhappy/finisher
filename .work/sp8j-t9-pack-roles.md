@@ -10,7 +10,8 @@ session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
 - Base fix: Task 7 dropped `UnknownWhereLog` (same as a75c94161); fmt of Task 7 files is lane L2's.
 
 ## Next step
-- Run the verification (below) once the native test build is in.
+- UNVERIFIED: build fin-node test binary, see the 10 tests in test/agent-roles-packs.test.ts pass
+  (and fail with the impl stashed), run role/session-start/rule-layer tests, Rust tests, regen, gates.
 
 ## Blockers/questions
 - Lands after #877, #878, #881 and #882; rebase onto each as it merges.
@@ -18,4 +19,4 @@ session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
 - On merge with Task 10: wire `prompts.ts` `PromptRoleOf` to `RoleCatalogue.promptRoleOf`.
 
 ## Last verification
-- finisherd typecheck clean; tests not yet run (native build queued).
+- finisherd typecheck clean, check-private-door clean. No test run: heavy lock busy for 30 min (unverified).
