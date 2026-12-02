@@ -88,7 +88,7 @@ describe("plugins 0012", () => {
         "@a/on": null,
       });
       expect(() => now.db.prepare("UPDATE plugins SET disabledBy = 'agent'").run()).toThrow(/CHECK/);
-      expect(now.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.plugins'").get()).toMatchObject({ value: "12" });
+      expect(now.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.plugins'").get()).toMatchObject({ value: "14" });
     } finally {
       await now.close();
     }

@@ -128,6 +128,7 @@ export class IngestStore {
   readonly #putPlaced: StatementSync;
   readonly #placed: StatementSync;
   readonly #placedByHash: StatementSync;
+  readonly #placedByFingerprint: StatementSync;
   readonly #dropPlaced: StatementSync;
 
   constructor(db: DatabaseSync, clock: () => number = Date.now) {
@@ -161,6 +162,7 @@ export class IngestStore {
     );
     this.#placed = db.prepare(`SELECT ${PLACED} FROM ingest_placed WHERE projectId = ? AND path = ?`);
     this.#placedByHash = db.prepare(`SELECT ${PLACED} FROM ingest_placed WHERE projectId = ? AND contentHash = ? ORDER BY path`);
+    this.#placedByFingerprint = db.prepare(`SELECT ${PLACED} FROM ingest_placed WHERE projectId = ? AND fingerprint = ? ORDER BY path`);
     this.#dropPlaced = db.prepare("DELETE FROM ingest_placed WHERE projectId = ? AND path = ?");
   }
 
@@ -295,6 +297,11 @@ export class IngestStore {
   /** The files placed in `projectId` with this content hash (a begin of known bytes), by path. */
   placedByHash(projectId: string, contentHash: string): PlacedFile[] {
     return this.#placedByHash.all(projectId, contentHash).map((r) => plain<PlacedFile>(r));
+  }
+
+  /** The files placed in `projectId` with this `fp2` fingerprint (the probe's hash seed, Task 7), by path. */
+  placedByFingerprint(projectId: string, fingerprint: string): PlacedFile[] {
+    return this.#placedByFingerprint.all(projectId, fingerprint).map((r) => plain<PlacedFile>(r));
   }
 
   dropPlaced(projectId: string, path: string): void {

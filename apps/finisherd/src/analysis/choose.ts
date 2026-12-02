@@ -19,9 +19,12 @@
 //   `customise/wiring.ts`: the enablement intersection; none installed, nothing is narrowed). A
 //   named analyzer of a plugin the project does not offer answers `PLUGIN_NOT_ENABLED_FOR_PROJECT
 //   {by}`; an unnamed choice passes it over. `analyzersFor` itself stays the server's list.
-// - **`pluginOfCall(rpc, params)`** names the plugin an `analysis.run`/`analysis.runLibrary`
-//   call would run (8J's M5 `pluginHolds`), by the same choice, synchronously; nothing for any
-//   other call or one that would be refused. It does not narrow per project (the offer is read
+// - **`analyzerOfCall(rpc, params)`** names the analyzer and plugin an `analysis.run` /
+//   `analysis.runLibrary` call would run, by the same choice, synchronously (8J Task 4: `commandsOf`
+//   names the call `plugin:<id>/analyze:<analyzer>` for M5's `default.plugin-egress`): nothing for
+//   any other call or one that asks for no analysis (no `kind`: refused before any is chosen), and
+//   `unresolved` (with the analyzer it names, if any) for one no enabled analyzer would serve.
+//   `pluginOfCall` is its plugin alone. Neither narrows per project (the offer is read
 //   asynchronously): a hold it names for a plugin the project does not offer only asks more.
 import type { FinError } from "@finisher/contracts";
 import type { AnalyzerContribution, ModelRef, Permission } from "@finisher/core-types";
@@ -157,18 +160,32 @@ export function chooseAnalyzer(kind: string, language: string | undefined, proje
   });
 }
 
-/** The plugin an `analysis.run`/`analysis.runLibrary` call would run (8J's `pluginHolds`); nothing otherwise. */
-export function pluginOfCall(rpc: string, params: unknown): string | undefined {
+/** The analyzer a call would run (module docs): its plugin and local id, or the name it asked for that none serves. */
+export type AnalyzerOfCall = { readonly plugin: string; readonly analyzer: string } | { readonly unresolved: string };
+
+/** An analyzer name as a call may spell it (a qualified id or a short one); anything else is shown as `?`. */
+const ANALYZER_NAME = /^[a-z0-9@][a-z0-9@/:._-]{0,199}$/;
+
+/** The analyzer an `analysis.run`/`analysis.runLibrary` call would run (module docs). */
+export function analyzerOfCall(rpc: string, params: unknown): AnalyzerOfCall | undefined {
   if ((rpc !== "analysis.run" && rpc !== "analysis.runLibrary") || params === null || typeof params !== "object") return undefined;
   const p = params as { projectId?: unknown; kind?: unknown; language?: unknown; analyzer?: unknown };
   if (typeof p.kind !== "string") return undefined;
+  const named = typeof p.analyzer === "string" ? p.analyzer : undefined;
+  const unresolved = { unresolved: named !== undefined && ANALYZER_NAME.test(named) ? named : "?" };
   const projectId = rpc === "analysis.run" && typeof p.projectId === "string" ? p.projectId : undefined;
   let language: string | undefined;
   try {
     language = typeof p.language === "string" ? analysisLanguage(p.language) : undefined;
   } catch {
-    return undefined;
+    return unresolved;
   }
-  const got = pickAnalyzer(analyzersFor(projectId), p.kind, language, typeof p.analyzer === "string" ? p.analyzer : undefined);
-  return isFinError(got) ? undefined : got.plugin.id;
+  const got = pickAnalyzer(analyzersFor(projectId), p.kind, language, named);
+  return isFinError(got) ? unresolved : { plugin: got.plugin.id, analyzer: got.contribution.id };
+}
+
+/** The plugin an `analysis.run`/`analysis.runLibrary` call would run; nothing otherwise. */
+export function pluginOfCall(rpc: string, params: unknown): string | undefined {
+  const a = analyzerOfCall(rpc, params);
+  return a !== undefined && "plugin" in a ? a.plugin : undefined;
 }

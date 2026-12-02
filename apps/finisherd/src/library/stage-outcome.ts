@@ -10,12 +10,13 @@
 // would find it and queue it again without end, so it is failed and spends an attempt; a later
 // attempt binds the library afresh and succeeds once its folder is there. A plugin stage's job
 // that ends because its plugin went (`PLUGIN_AUTHORITY_RETIRED`, `PLUGIN_DISABLED`,
-// `PLUGIN_REVOKED`: 8C Decision 21) is not the file's fault either.
+// `PLUGIN_REVOKED`: 8C Decision 21) is not the file's fault either, nor one held at dispatch
+// (`STAGE_HELD`, `stage-hold.ts`): its rows wait until a person turns the stage on.
 import type { JobView } from "@finisher/contracts";
 import { MAX_ATTEMPTS } from "./stages.ts";
 
 /** Codes that blame the library (or a plugin stage's plugin), not the file: no attempt is spent. */
-export const FREE_CODES: ReadonlySet<string> = new Set(["LIBRARY_OFFLINE", "RESOURCE_STUCK", "PLUGIN_AUTHORITY_RETIRED", "PLUGIN_DISABLED", "PLUGIN_REVOKED"]);
+export const FREE_CODES: ReadonlySet<string> = new Set(["LIBRARY_OFFLINE", "RESOURCE_STUCK", "PLUGIN_AUTHORITY_RETIRED", "PLUGIN_DISABLED", "PLUGIN_REVOKED", "STAGE_HELD"]);
 /** Item codes that say the catalog is behind the file: no attempt, and its directory is rescanned. */
 export const RESCAN_CODES: ReadonlySet<string> = new Set(["FILE_CHANGED", "FILE_NOT_FOUND", "FILE_CLOUD_ONLY"]);
 export const POISON = "POISON_ITEM";

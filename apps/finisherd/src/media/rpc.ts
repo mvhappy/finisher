@@ -30,7 +30,9 @@ const refreshOf = (m: { readonly refresh?: () => AutoRefresh | undefined } | und
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
-  const { registry, fonts, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, plugins, agentRuntime, customise } = ctx;
+  const { registry, fonts, engine, agents, mediaCache, capTokens, svgChecks, templateChecks, placing, admin, principalOf, guard, withMeta, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf, ownerOf, projects, plugins, agentRuntime, customise, ingest } = ctx;
+  // Remote ingest (Task 7): a file an upload placed takes the upload's hash.
+  const ingestHash = ingest === undefined ? {} : { ingestHash: (projectId: string, path: string, fingerprint: string) => ingest.placedHash(projectId, path, fingerprint) };
   // MEDIAIO-2 part 2: a probe over the in-process sample limit is a cold `media.probe` job.
   const mediaProbes = mediaProbeWorker({ engine: () => engine });
   // P0 Task 8: bare template names reach `@finisher/formats` by the bundled-name step.
@@ -42,7 +44,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     // Protocol 2, beneath the project's folder for a principal with roots, `as: "matte"`, an
     // SVG checked in `media.svgCheck`'s throwaway worker and its unpinned fonts refused (`handlers-asset.ts`).
     "asset.probe": ({ projectId, path, as, branch, place }, options) =>
-      guard("asset.probe", assetProbe({ registry, projects, place: placing, mediaProbes, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
+      guard("asset.probe", assetProbe({ registry, projects, place: placing, mediaProbes, ...ingestHash, ...(svgChecks === undefined ? {} : { svgChecks }), ...(templateChecks === undefined ? {} : { templateChecks }), ...(vetted === undefined ? {} : { vetted }) }, chainOf(options)?.principal, projectId, path, as, branch, place)),
     "eval.frame": ({ projectId, branch, timeline, at, rev }) =>
       guard("eval.frame", registry.evalFrame(projectId, branch ?? "main", timeline, at, rev)),
     "eval.audio": ({ projectId, branch, timeline, from, to, rev }) =>

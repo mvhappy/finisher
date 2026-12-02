@@ -175,9 +175,20 @@ pub(super) fn check_pane_geometry(pane: &Pane, at: &str, out: &mut Vec<Invalid>)
             .with("zone", def.as_str()),
         );
     }
-    check_size(pane.min_size, &format!("{at}/minSize"), out);
-    check_size(pane.preferred_size, &format!("{at}/preferredSize"), out);
-    if let (Some(min), Some(pref)) = (pane.min_size, pane.preferred_size)
+    check_sizes(pane.min_size, pane.preferred_size, at, out);
+}
+
+/// A pane's or panel's `minSize` and `preferredSize` at `at` (fc §5.16): each in density units,
+/// the preferred one at least the minimum.
+pub(super) fn check_sizes(
+    min_size: Option<DensitySize>,
+    preferred_size: Option<DensitySize>,
+    at: &str,
+    out: &mut Vec<Invalid>,
+) {
+    check_size(min_size, &format!("{at}/minSize"), out);
+    check_size(preferred_size, &format!("{at}/preferredSize"), out);
+    if let (Some(min), Some(pref)) = (min_size, preferred_size)
         && min.is_valid()
         && pref.is_valid()
         && (pref.width < min.width || pref.height < min.height)

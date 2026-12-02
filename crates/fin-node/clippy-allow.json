@@ -76,6 +76,10 @@
     "reason": "Tests build and inspect temporary files by path; none is a library reader."
   },
   {
+    "path": "tests/file_stage.rs",
+    "reason": "Builds and inspects temporary source trees and a job's in/ by path; never a library path."
+  },
+  {
     "path": "tests/media_inputs.rs",
     "reason": "Tests build and inspect temporary trees by path; none is a library reader."
   },

@@ -50,7 +50,7 @@ use poll::Plan;
 use crate::exclude::Excludes;
 use crate::raw::RawRel;
 use crate::source::Source;
-use crate::timing::Timing;
+use crate::timing::{SystemWalkClock, Timing, WalkClock};
 use crate::types::{RootState, ScanBatch, VolumeIdentity};
 use crate::volume::{classify_root, unreachable_code};
 
@@ -102,6 +102,8 @@ pub struct WalkOpts {
     pub threads: usize,
     pub excludes: Excludes,
     pub timing: Timing,
+    /// The clock `timing.entry` is measured on (real time; a test may drive its own).
+    pub clock: Arc<dyn WalkClock>,
     pub batch_entries: usize,
     pub batch_bytes: usize,
     /// The library's stored identity, which the first stat is judged against; `None` for the
@@ -115,6 +117,7 @@ impl WalkOpts {
             threads: THREADS_LOCAL,
             excludes,
             timing: Timing::default(),
+            clock: Arc::new(SystemWalkClock::new()),
             batch_entries: BATCH_ENTRIES,
             batch_bytes: BATCH_BYTES,
             stored: None,

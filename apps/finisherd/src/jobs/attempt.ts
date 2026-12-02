@@ -12,7 +12,7 @@ import { lifetimeSeconds, type WorkerExitEvent } from "./events.ts";
 import { type JobDirs, mappedPath } from "./files.ts";
 import { Helpers } from "./helpers.ts";
 import { ItemGate, type ItemRefusal, outcomeBytes } from "./item-gate.ts";
-import { workerExtra } from "./materialiser.ts";
+import { jobTimeoutS, workerExtra } from "./materialiser.ts";
 import { type ExitVerdict, type JobHostExitInfo, refusedBySandbox } from "./host.ts";
 import { exitPluginId, familyStderr, type FamilySpec, type ItemOutcome, type KindSpec } from "./kinds.ts";
 import type { RunControl, StopReason } from "./run-control.ts";
@@ -143,6 +143,7 @@ export abstract class AttemptBase {
         owner: row.owner,
         ...(row.via === undefined ? {} : { via: row.via }),
         ...(isJobRights(row.rights) ? { rights: row.rights } : {}),
+        ...(row.host === undefined ? {} : { host: row.host }),
         ...(this.workerKey() === undefined ? {} : { workerKey: this.workerKey() as string }),
         jobDir: a.dirs.job,
       }),
@@ -247,7 +248,11 @@ export abstract class AttemptBase {
       diagnostics: this.#diagnostics,
     };
     env.host.send(this.proc, start);
-    env.host.watch(this.proc, { job: row.id, stallMs: (kind.stallS ?? DEFAULT_STALL_S) * 1000, timeoutMs: kind.timeoutS * 1000 });
+    const timeoutMs = jobTimeoutS(kind.timeoutS, this.a.extra) * 1000;
+    const stallMs = (kind.stallS ?? DEFAULT_STALL_S) * 1000;
+    // A stall that cannot fall due before the time limit is not armed: at a tie the host would
+    // report the stall first (it arms it first), and the job's end is its time limit's (#937).
+    env.host.watch(this.proc, { job: row.id, ...(stallMs < timeoutMs ? { stallMs } : {}), timeoutMs });
   }
 
   /** A refused item report is a protocol error (the job's processes are ended), deterministic: the job fails at once (`classify`). */
@@ -368,5 +373,14 @@ export abstract class AttemptBase {
   /** The verdict's exit, as a `worker.exit` of this attempt's worker. */
   protected workerExit(info: JobHostExitInfo, verdict: ExitVerdict, jobsServed: number): void {
     sendWorkerExit(this.a.env, this.a.family, info, verdict.reason, jobsServed, `job ${this.a.row.id}`, exitPluginId(this.a.family, this.a.row.via));
+  }
+}
+
+/** The family's refusal of `row` now (`FamilySpec.usable`), a throw included; undefined: it may run. */
+export function usableNow(family: Pick<FamilySpec, "usable">, row: JobRow): FinError | undefined {
+  try {
+    return family.usable?.(row);
+  } catch (e) {
+    return toFinError(e);
   }
 }

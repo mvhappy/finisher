@@ -16,7 +16,7 @@ import type { PluginCommandList, ProfileContribution } from "@finisher/core-type
 import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { AnalyzerRow } from "../src/analysis/choose.ts";
-import { plugins0013 } from "../src/control/migrations/plugins/0013.ts";
+import { plugins0014 } from "../src/control/migrations/plugins/0014.ts";
 import { enablementOf, type EnablementInput, inputOf } from "../src/customise/enablement.ts";
 import { Enablement, type EnablementDeps } from "../src/customise/offered.ts";
 import { PROJECT_CUSTOMISE_FILE, ProjectFiles } from "../src/customise/project-file.ts";
@@ -157,7 +157,7 @@ describe("the service", () => {
     mkdirSync(dir);
     trust = new Map();
     db = new DatabaseSync(":memory:");
-    plugins0013.up(db);
+    plugins0014.up(db);
   });
   afterEach(() => {
     db.close();
