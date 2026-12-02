@@ -12,6 +12,11 @@ session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
 
 - Codex review blockers fixed: agent-origin start view, link-free reader, fail-closed cache, id mismatch.
 
+- Codex re-check: cache baseline race fixed (fingerprint before and after the read; fail closed).
+- Rejected: root symlink and read-time swap in LinkFreeDirFiles (the root is the host's installed
+  row; a writer inside the pack during a read can already write any content there); the
+  hooks-session.test.ts:306 sleep (integration's, another lane's `wall-clock`, outside this diff).
+
 ## Next step
 - Re-review; land after #877, #878, #881 and #882 (merge each in as it lands).
 

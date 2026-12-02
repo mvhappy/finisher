@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Session } from "@finisher/contracts";
-import { canonicalSha256, serverIdentity } from "@finisher/fin-node";
+import { canonicalSha256, packAgentContent, serverIdentity } from "@finisher/fin-node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { settingsPath } from "../src/config.ts";
 import { openControlStore } from "../src/control/db.ts";
@@ -183,6 +183,56 @@ describe("the manifest-backed reader", () => {
     expect(live.roles().map((r) => r.definition.title)).toEqual(["scout"]);
     writeFileSync(join(dir, "roles", "scout.json"), JSON.stringify({ ...JSON.parse(role("scout")), title: "Scout two" }));
     expect(live.roles().map((r) => r.definition.title)).toEqual(["Scout two"]);
+  });
+
+  test("manifest_reader_baseline_is_never_a_changed_folder: a file deleted or replaced between the read and its fingerprint is never cached with the old definitions", () => {
+    writePack({ roles: ["roles/scout.json"] }, { "roles/scout.json": role("scout") });
+    const dir = join(serverData, "plugins", ...DIR.split("/"));
+    const file = join(dir, "roles", "scout.json");
+    const full = { id: PACK, version: "1.0.0", source: "registry", registryId: "r", kind: "content", enabled: true, state: "active", treeHash: "t", dir: DIR } as unknown as InstalledFull;
+    // The read seam: `after` runs once, right after the `nth` native read returns (a gap before a fingerprint).
+    let after: (() => void) | undefined;
+    let nth = 1;
+    let reads = 0;
+    const read = (at: string) => {
+      const got = packAgentContent(at);
+      if (++reads === nth) {
+        const f = after;
+        after = undefined;
+        f?.();
+      }
+      return got;
+    };
+    const fresh = (n: number) => {
+      [nth, reads] = [n, 0];
+      return manifestPackContent({ rows: () => [full], key: () => "same", onChange: () => {}, dirOf: () => dir, log: () => {}, read });
+    };
+    // Each gap: after the read that finds the files, and after the read whose definitions would be cached.
+    for (const n of [1, 2]) {
+      // Deleted in the gap: that lookup and the next serve nothing.
+      writeFileSync(file, role("scout"));
+      const deleted = fresh(n);
+      after = () => rmSync(file);
+      deleted.refresh();
+      expect(deleted.roles(), `deleted after read ${n}`).toEqual([]);
+      expect(deleted.roles(), `deleted after read ${n}`).toEqual([]);
+      // Replaced in the gap: the next lookup serves the new file, never the old definition.
+      writeFileSync(file, role("scout"));
+      const replaced = fresh(n);
+      after = () => writeFileSync(file, JSON.stringify({ ...JSON.parse(role("scout")), title: "Replaced" }));
+      replaced.refresh();
+      expect(replaced.roles().map((r) => r.definition.title), `replaced after read ${n}`).toEqual(["Replaced"]);
+      // A folder on the path swapped (the pack's `roles` folder recreated, same file name).
+      writeFileSync(file, role("scout"));
+      const swapped = fresh(n);
+      after = () => {
+        rmSync(join(dir, "roles"), { recursive: true });
+        mkdirSync(join(dir, "roles"));
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(role("scout")), title: "Swapped" }));
+      };
+      swapped.refresh();
+      expect(swapped.roles().map((r) => r.definition.title), `swapped after read ${n}`).toEqual(["Swapped"]);
+    }
   });
 
   test("manifest_reader_refuses_another_id: a folder whose manifest names another plugin than its row lists nothing", () => {

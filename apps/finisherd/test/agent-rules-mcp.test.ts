@@ -23,6 +23,7 @@ import { egressAdmission, type PluginAuthorization } from "../src/agent/egress-a
 import { pluginRecordsFor } from "../src/plugins/agent-access.ts";
 import { egressRefusal } from "../src/plugins/host/program.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
+import { approvalRequired } from "../src/chain/fixes.ts";
 import { chainHarness } from "./support/chain-harness.ts";
 
 const P = "01P";
@@ -94,6 +95,15 @@ describe("an mcp principal meets the command rules", () => {
     expect(err?.code).toBe("APPROVAL_REQUIRED");
     expect(err?.fix).toContain("finisherd plugin agents @acme/net allow");
     expect(err?.fix).not.toContain("look at the request in the Finisher app");
+  });
+
+  test("mcp_unresolved_plugin_refusal_explains_no_card: an unknown analyzer's egress ask says no card holds it, naming no tick", () => {
+    const e = approvalRequired("analysis.run", "a1", "r", { rule: "default.plugin-egress", command: "plugin:?/analyze:@nobody/x:transcribe" });
+    expect(e.fix).toContain("No approval card holds this request");
+    expect(e.fix).not.toContain("look at the request in the Finisher app");
+    expect(e.fix).not.toContain("finisherd plugin agents");
+    // Any other rule's session-less ask keeps its own text.
+    expect(approvalRequired("history.checkpoint", "a2", "r", { rule: "r1", command: "checkpoint" }).fix).toContain("Finisher app");
   });
 
   test("mcp_remembered_allow_lifts: a person's remembered allow for the command and project lets the MCP call run; another project stays asked", async () => {

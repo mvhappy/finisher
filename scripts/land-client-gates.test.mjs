@@ -201,8 +201,9 @@ test("a failed client-gates run is never rerun, alone or in the tests group: the
 });
 
 test("a step of a parallel group killed by a signal, its row never written, fails the check and is named", { skip: SKIP }, () => {
-  // Kills the group's job that runs the step (the parent of the step's own subshell), as a signal would.
-  const kill = 'me=$BASHPID; kill -TERM "$(ps -o ppid= -p "$me" | tr -d " ")"; sleep 1';
+  // Kills the group's job that runs the step (the parent of the step's own shell), as a signal would. `exec sh`
+  // takes over the step's process, so sh's $PPID is that job; no $BASHPID, which macOS's bash 3.2 lacks.
+  const kill = "exec sh -c 'kill -TERM $PPID; sleep 1'";
   const r = runShell(shellRepo(0), [["client gates", "tests", kill, "-"], ["vitest", "tests", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "1" });
   assert.notEqual(r.status, 0, r.stdout + r.stderr);
   const summary = r.stdout.slice(r.stdout.indexOf("land-check summary"));

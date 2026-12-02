@@ -191,6 +191,12 @@ fn the_host_announces_the_built_rows() {
             "field:models[].languages",
             // 8K Task 1: a manifest's `preview` list.
             "field:preview",
+            // 8K Task 5: command fields and surface `revealable`.
+            "field:commands[].audience",
+            "field:commands[].category",
+            "field:commands[].icon",
+            "field:commands[].input",
+            "field:ui.surfaces[].revealable",
             "call:project.snapshot",
             "call:project.view",
             "call:net.fetch",
@@ -273,6 +279,11 @@ fn host_features_equal_the_legacy_baseline() {
         "field:commands[].aliases",
         "field:models[].languages",
         "field:preview",
+        "field:commands[].audience",
+        "field:commands[].category",
+        "field:commands[].icon",
+        "field:commands[].input",
+        "field:ui.surfaces[].revealable",
         // 8J Task 9: a pack's roles, reached only through `requires`.
         "kind:roles",
     ]);

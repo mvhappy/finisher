@@ -163,6 +163,22 @@ pub const MODEL_LANGUAGES: Feature = Feature::Field("models[].languages");
 /// older host refuses the key rather than ignore it. Added after the freeze: no legacy row.
 pub const PREVIEW: Feature = Feature::Field("preview");
 
+/// A command's `audience` (`[agent, ui]`, default both; fc §5.15, plan 8K Task 5). Added after
+/// the freeze: no legacy row.
+pub const COMMAND_AUDIENCE: Feature = Feature::Field("commands[].audience");
+/// A command's `category`, from the host's closed category table (fc §3.8, plan 8K Task 5).
+/// Added after the freeze: no legacy row.
+pub const COMMAND_CATEGORY: Feature = Feature::Field("commands[].category");
+/// A command's `icon`, from the host's closed icon table (fc §3.8, plan 8K Task 5). Added after
+/// the freeze: no legacy row.
+pub const COMMAND_ICON: Feature = Feature::Field("commands[].icon");
+/// A command's `input` (`none | selection`; fc §3.8, plan 8K Task 5). Added after the freeze: no
+/// legacy row.
+pub const COMMAND_INPUT: Feature = Feature::Field("commands[].input");
+/// A pane's or panel's `revealable` flag (`ui.reveal` target; fc §5.15, plan 8K Task 5). Added
+/// after the freeze: no legacy row.
+pub const UI_SURFACE_REVEALABLE: Feature = Feature::Field("ui.surfaces[].revealable");
+
 /// The host reads a `tx` command result's `minSchemaVersion` (#720, owner ruling option 1): the
 /// reader floor beside the plugin's `schemaVersion`, which lets a host one additive model step
 /// behind the plugin read its ops strictly and commit them at the host's version. A host built
@@ -182,6 +198,11 @@ pub const DERIVED_FIELDS: &[Feature] = &[
     COMMAND_ALIASES,
     MODEL_LANGUAGES,
     PREVIEW,
+    COMMAND_AUDIENCE,
+    COMMAND_CATEGORY,
+    COMMAND_ICON,
+    COMMAND_INPUT,
+    UI_SURFACE_REVEALABLE,
 ];
 
 /// The handbook's text for the rows whose subject has no schema to read it from (`field:`,
@@ -217,6 +238,26 @@ pub const FEATURE_SUMMARIES: &[(Feature, &str)] = &[
     (
         PREVIEW,
         "A manifest's `preview`: the preview contribution kinds it contributes (every `ui.*` kind), each once. The host may change a preview kind in a minor, and the install plan says so (`previewApi`).",
+    ),
+    (
+        COMMAND_AUDIENCE,
+        "A command's `audience` (`[agent, ui]`, default both): listing only, never authority. `ui`-only commands must be read-only with no `net` permission.",
+    ),
+    (
+        COMMAND_CATEGORY,
+        "A command's `category`: palette and menu grouping from the host's closed category table.",
+    ),
+    (
+        COMMAND_ICON,
+        "A command's `icon`: a name from the host's closed icon table for palettes and menus.",
+    ),
+    (
+        COMMAND_INPUT,
+        "A command's `input` (`none` or `selection`): whether clients bind the current selection's ids into its arguments by name.",
+    ),
+    (
+        UI_SURFACE_REVEALABLE,
+        "A pane's or panel's `revealable` flag: whether commands and agents may ask clients to show the surface via `ui.reveal`.",
     ),
     (
         TX_FLOOR,
@@ -327,6 +368,12 @@ pub const HOST_FEATURES: &[Feature] = &[
     MODEL_LANGUAGES,
     // 8K Task 1: a manifest's `preview` list.
     PREVIEW,
+    // 8K Task 5: command placement/audience fields and surface `revealable`.
+    COMMAND_AUDIENCE,
+    COMMAND_CATEGORY,
+    COMMAND_ICON,
+    COMMAND_INPUT,
+    UI_SURFACE_REVEALABLE,
     Feature::Call(HostMethod::ProjectSnapshot),
     Feature::Call(HostMethod::ProjectView),
     Feature::Call(HostMethod::NetFetch),

@@ -23,6 +23,7 @@ pub mod definitions;
 pub mod effect_kinds;
 pub mod features;
 pub mod handbook;
+pub mod icons;
 pub mod lenient;
 pub mod licence;
 pub mod manifest;
@@ -48,12 +49,13 @@ pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;
 pub use licence::{LicenceClass, classify};
 pub use manifest::{
-    AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
-    CommandContribution, Contributes, FileCommandContribution, FileDirection,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError,
-    LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile,
-    ModelRef, Platform, PluginFilter, PluginId, PluginKind, ProfileContribution, Publisher,
-    Runtime, SettingContribution, SettingScope, SettingType, SuggestionContribution,
+    AnalyzerContribution, COMMAND_CATEGORIES, CaptionStyleContribution, CommandAlias,
+    CommandAliasState, CommandAudience, CommandContribution, CommandInput, Contributes,
+    FileCommandContribution, FileDirection, FontCatalogContribution, FormatTemplateContribution,
+    HookContribution, IdError, LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE,
+    MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginFilter, PluginId,
+    PluginKind, ProfileContribution, Publisher, Runtime, SettingContribution, SettingScope,
+    SettingType, SuggestionContribution, is_command_category,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{
