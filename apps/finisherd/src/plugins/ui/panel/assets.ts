@@ -51,28 +51,39 @@ const refused = (status: 404 | 405): PanelAnswer => ({
 
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
 
+/** Each component of `rel` under `dir`, by `lstat`: `undefined` at a link or a missing one. */
+async function walk(dir: string, rel: string): Promise<Stats[] | undefined> {
+  const out: Stats[] = [];
+  let at = dir;
+  for (const part of ["", ...rel.split("/")]) {
+    at = part === "" ? at : join(at, part);
+    const st = await lstat(at).catch(() => undefined);
+    if (st === undefined || st.isSymbolicLink()) return undefined;
+    out.push(st);
+  }
+  return out;
+}
+
 /**
- * The package file `rel` (`/`-separated) inside `dir`, opened through no link: the folder itself
- * must not be a link, the file is opened without following a final link, and then every
- * component of the path is checked to be no link, the last one being the very file opened (same
- * device and inode), so a tree changed between the checks and the open is refused.
+ * The package file `rel` (`/`-separated) inside `dir`, opened through no link: every component
+ * (the package folder included) is checked to be no link before the open, the last to be a regular
+ * file; the open follows no final link and never blocks (`O_NONBLOCK`: a FIFO swapped in does not
+ * hang it); after it, every component must be the same one (device and inode) and the opened file
+ * the last of them. Node has no `openat`, so a component swapped and swapped back between the two
+ * walks is not seen: that needs write access to the installed store, whose files are read-only and
+ * the user's own, the residual fc §5.8 ("No remote code") and pl §24.4 accept.
  */
 async function openPackageFile(dir: string, rel: string): Promise<FileHandle | undefined> {
-  const top = await lstat(dir).catch(() => undefined);
-  if (top === undefined || !top.isDirectory()) return undefined;
-  const fh = await open(join(dir, ...rel.split("/")), constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
+  const before = await walk(dir, rel);
+  if (before === undefined || !before[0]!.isDirectory() || !before[before.length - 1]!.isFile()) return undefined;
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const fh = await open(join(dir, ...rel.split("/")), flags).catch(() => undefined);
   if (fh === undefined) return undefined;
   try {
-    let at = dir;
-    let last: Stats | undefined;
-    for (const part of rel.split("/")) {
-      at = join(at, part);
-      last = await lstat(at).catch(() => undefined);
-      if (last === undefined || last.isSymbolicLink()) throw new Error("link");
-    }
     const st = await fh.stat();
-    const again = await lstat(dir).catch(() => undefined);
-    if (last === undefined || !st.isFile() || !sameFile(st, last) || again === undefined || !sameFile(again, top)) throw new Error("moved");
+    const after = await walk(dir, rel);
+    const same = after !== undefined && after.length === before.length && after.every((a, i) => sameFile(a, before[i]!));
+    if (!same || !st.isFile() || !sameFile(st, before[before.length - 1]!)) throw new Error("moved");
     return fh;
   } catch {
     await fh.close();

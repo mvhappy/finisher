@@ -1,6 +1,8 @@
 // 8K Task 16: panel asset serving (first-class spec §5.8, Decided here 3): package files on a
 // listener of their own, at `/<hash>.<name>.<publisher>/<path>`, with the exported panel headers.
+import { execFileSync } from "node:child_process";
 import { createServer, request, type Server } from "node:http";
+import { Readable } from "node:stream";
 import type { AddressInfo } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -164,4 +166,39 @@ test("package_folder_reached_through_a_link_refused", async () => {
   symlinkSync(real, linked);
   const { get } = await listen(() => [{ id: "@acme/storyboard", treeHash: HASH_A, dir: linked }]);
   expect((await get(`/${panelHost({ id: "@acme/storyboard", treeHash: HASH_A })}/ui/panel.html`)).status).toBe(404);
+});
+
+test.skipIf(process.platform === "win32")("special_file_refused_without_blocking", async () => {
+  const dir = packageDir(A_FILES);
+  execFileSync("mkfifo", [join(dir, "ui", "pipe.js")]);
+  const { get } = await listen(() => [{ id: "@acme/storyboard", treeHash: HASH_A, dir }]);
+  expect((await get(`/${panelHost({ id: "@acme/storyboard", treeHash: HASH_A })}/ui/pipe.js`)).status).toBe(404);
+});
+
+test("client_gone_destroys_the_file_stream", async () => {
+  // A body that never ends: the client leaves mid-answer, and the stream must not stay open.
+  const bodies: Readable[] = [];
+  let port = 0;
+  const server = createServer(
+    makePanelFront(async () => {
+      const body = new Readable({ read() {} });
+      body.push("x".repeat(64 * 1024));
+      bodies.push(body);
+      return { status: 200, headers: { ...PANEL_HEADERS, "Content-Type": "text/javascript; charset=utf-8" }, body };
+    }, loopbackPolicy(() => port, () => [])),
+  );
+  cleanup.push(() => new Promise<void>((r) => server.close(() => r())));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  port = (server.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => {
+    const req = request({ host: "127.0.0.1", port, path: "/h/ui/app.js", headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+      res.once("data", () => req.destroy());
+    });
+    req.on("error", () => {});
+    req.on("close", () => resolve());
+    req.end();
+  });
+  await new Promise((r) => setTimeout(r, 100));
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]!.destroyed).toBe(true);
 });

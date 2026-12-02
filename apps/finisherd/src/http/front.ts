@@ -247,11 +247,11 @@ export const refusalAudits = (audit: Audit) => ({
 
 /**
  * The panel asset listener's handler (8K Task 16, Decided here 3): panel files on an origin of
- * their own, never the API's (its port goes to the shell with plan 8K Task 17). `Host` must be one `policy` serves (DNS rebinding); a request with an
- * `Origin` is refused, since no page should read this listener (the shell's `fin-panel:` handler
- * fetches from the main process and passes the answer on, headers unchanged). Not every browser
- * load sends an `Origin`, so the `Host` check is what keeps web pages out (a page can reach a
- * loopback port only by its loopback name, and the files are the installed packages' anyway). Only `GET` and `HEAD`.
+ * their own, never the API's (its port goes to the shell with plan 8K Task 17). `Host` must be one
+ * `policy` serves (DNS rebinding); a request with an `Origin` is refused, since no page should
+ * read this listener (the shell's `fin-panel:` handler fetches from the main process and passes
+ * the answer on, headers unchanged). Not every browser load sends an `Origin`, so the `Host` check
+ * is what keeps web pages out. Only `GET` and `HEAD`.
  */
 export function makePanelFront(serve: (method: string, pathname: string) => Promise<PanelAnswer>, policy: ListenerPolicy): (req: IncomingMessage, res: ServerResponse) => void {
   return (req, res) => {
@@ -264,12 +264,22 @@ export function makePanelFront(serve: (method: string, pathname: string) => Prom
     const target = req.url ?? "/";
     const q = target.search(/[?#]/);
     const method = (req.method ?? "GET").toUpperCase();
+    // A client gone before or during the answer: the file's stream is destroyed, so its
+    // descriptor never stays open behind an unpiped, paused stream.
+    let gone = false;
+    let body: PanelAnswer["body"];
+    res.on("close", () => {
+      gone = true;
+      if (body !== undefined && !body.destroyed && !res.writableFinished) body.destroy();
+    });
     serve(method, q < 0 ? target : target.slice(0, q)).then(
       (a) => {
+        body = a.body;
+        if (gone) return void body?.destroy();
         res.writeHead(a.status, { ...a.headers, Connection: "close" });
-        if (a.body === undefined) return void res.end();
-        a.body.on("error", () => res.destroy());
-        a.body.pipe(res);
+        if (body === undefined) return void res.end();
+        body.on("error", () => res.destroy());
+        body.pipe(res);
       },
       () => (res.headersSent ? res.destroy() : deny(500)),
     );
