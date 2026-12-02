@@ -149,6 +149,7 @@ export const CI_STEPS = {
   "Gate tests": "plan: gate tests",
   "End-to-end": "skip: pnpm e2e builds and drives whole servers (minutes per scenario); CI runs it",
   "cros-codecs trim is reproducible": "skip: downloads the pinned crates.io tarball; CI runs it",
+  "wgpu-hal copy's MANIFEST equals the pinned tarball's hashes": "skip: downloads the pinned crates.io tarball; CI runs it",
   "Sandbox IOKit denials": "skip: a macOS runner diagnostic (#228); it tests nothing",
   "Install cargo-deny": "setup: installed on the machine",
   Gates: "plan: gates",

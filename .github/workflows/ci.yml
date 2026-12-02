@@ -268,6 +268,10 @@ jobs:
         # trim script's output. One OS: the result does not depend on it.
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
         run: node scripts/trim-cros-codecs.mjs --verify
+      - name: wgpu-hal copy's MANIFEST equals the pinned tarball's hashes
+        # As above for the patched wgpu-hal copy (7C Task 21): crates.io's tarball, SHA-256 checked.
+        if: ${{ !cancelled() && (runner.os == 'Linux') }}
+        run: node scripts/check-wgpu-hal-copy.mjs --verify
       - name: Sandbox IOKit denials (a macOS diagnostic, the VM's GPU classes a worker profile was refused, #228)
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: |

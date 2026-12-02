@@ -33813,13 +33813,6 @@
           },
           "type": "array"
         },
-        "gpuCaches": {
-          "description": "macOS only: the user's Metal shader cache folders a media worker reads and writes\n(`com.apple.metal`, `com.apple.metalfe`, `com.apple.gpuarchiver` under\n`$DARWIN_USER_CACHE_DIR`; owner option (b), 2026-11-29, #189), so it does not compile every\npipeline from scratch. Residual: it can write the caches the user's other apps read.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "scope": {
           "$ref": "#/$defs/WorkerScope"
         },

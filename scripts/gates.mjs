@@ -97,6 +97,8 @@ export const steps = [
   ro("scripts/check-royalty-free.mjs"),
   // The trimmed cros-codecs copy is the trim script's output plus the listed patches, with no H.264/HEVC/VP8 (6B-2 Task 2).
   ro("scripts/check-cros-codecs-trim.mjs"),
+  // The patched wgpu-hal copy is the locked version's tarball outside src/metal/ and Cargo.toml (7C Task 21).
+  ro("scripts/check-wgpu-hal-copy.mjs"),
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],
   ro("scripts/check-clippy-config.mjs"),
