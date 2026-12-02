@@ -519,6 +519,10 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"
  * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), and answers the paths removed. A
  * temporary with another pid (another host copying into a shared folder, or another process) is
  * never touched. Run once at start, before any export commits; a folder that is gone is skipped.
+ * Recorded destinations are canonical (their folders resolved through links when recorded): a
+ * folder that no longer resolves to itself (a link on the way since, an agent's swap in its own
+ * workspace, #939 review round 3) is skipped, and checked again right before each removal, so the
+ * sweep never follows a link out of where the export went.
  */
 export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
   const removed: string[] = [];
@@ -530,6 +534,8 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
     seen.add(key);
     const temp = new RegExp(`^\\.${escapeRe(basename(path))}\\.fin-shm-${pid}-\\d+\\.tmp$`, "u");
     const dir = dirname(path);
+    const itself = (): Promise<boolean> => ORIGINAL_FS.realpath(dir).then((r) => r === dir, () => false);
+    if (!(await itself())) continue;
     let names: string[];
     try {
       // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
@@ -541,7 +547,7 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
       if (!temp.test(n)) continue;
       const p = join(dir, n);
       try {
-        if (!(await ORIGINAL_FS.lstat(p)).isFile()) continue;
+        if (!(await ORIGINAL_FS.lstat(p)).isFile() || !(await itself())) continue;
         await ORIGINAL_FS.call(p, () => unlink(p));
         removed.push(p);
       } catch {

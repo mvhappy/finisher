@@ -176,3 +176,37 @@ fn remove_confined_unlinks_only_its_own_file_and_never_through_a_link() {
     assert!(remove_confined(&t.root, Some(id(&t.root)), &own, id(&own)).unwrap());
     assert!(!own.exists());
 }
+
+#[test]
+fn identified_copy_refuses_a_temporary_swapped_before_its_rename() {
+    let t = tree();
+    let from = output(&t, "a.vtt", b"WEBVTT\n");
+    let to = t.root.join("a.vtt");
+    // As the copy starts, another file takes the temporary's name: the name then published is
+    // not the copy written, so the commit is refused rather than answer the copy's identity.
+    let dir = t.root.clone();
+    fin_shm::hooks::on_copy_chunk(move |at| {
+        if at != 0 {
+            return;
+        }
+        let tmp = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with(".a.vtt.fin-shm-")
+            })
+            .unwrap();
+        let other = dir.join("other");
+        std::fs::write(&other, b"not the copy").unwrap();
+        std::fs::rename(&other, &tmp).unwrap();
+    });
+    let e =
+        commit_output_identified(&from, &to, CAP, &opts(&t.root, true), true, None).unwrap_err();
+    fin_shm::hooks::on_copy_chunk(|_| {});
+    assert_eq!(reason(&e), "changed");
+    // The source is kept, and nothing claims the published file as the copy.
+    assert_eq!(std::fs::read(&from).unwrap(), b"WEBVTT\n");
+}

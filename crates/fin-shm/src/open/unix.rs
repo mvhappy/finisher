@@ -580,6 +580,13 @@ fn copy_across(
         return Err(f);
     }
     sync_dir(dir);
+    // The name must now hold the copy written: a temporary swapped before its rename is refused.
+    if !stat_nofollow(dfd, name).is_ok_and(|st| facts_of(&st).id == id) {
+        return Err(Fail::new(
+            Reason::Changed,
+            "the copy was swapped before it was moved",
+        ));
+    }
     let pfd = src.anchor.parent.as_raw_fd();
     let ours =
         stat_nofollow(pfd, &src.anchor.name).is_ok_and(|st| facts_of(&st).id == src.facts.id);

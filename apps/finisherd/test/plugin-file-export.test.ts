@@ -11,7 +11,7 @@
 // (`fileCommands` is not consumable until Task 7), under the real plugin host, job engine and
 // project registry. Every wait is on a gate the test opens or a state it polls, never on the clock.
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { defaultScopes, type FinError, type JobView, type Principal } from "@finisher/contracts";
 import type { CommittedTx, FileExported, FileRun, Permission } from "@finisher/core-types";
@@ -21,7 +21,7 @@ import { authorOf } from "../src/chain/policy.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
 import { testHooks } from "@finisher/fin-node";
-import { readExportRecord } from "../src/media/destination.ts";
+import { readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
 import { type ExportHooks, exportTarget, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { LOCAL } from "../src/principal.ts";
@@ -469,6 +469,31 @@ describe("plugin.file export", () => {
       const mine = (await readExportRecord(r.cold.serverData)).filter((e) => e.job.startsWith(`${d.id}:`));
       expect(mine.length).toBe(3);
       for (const x of mine) expect(x).toMatchObject({ settled: true });
+    },
+    LONG,
+  );
+
+  test(
+    "sweep_never_follows_a_link_out_of_agent_space",
+    async () => {
+      const r = await rig();
+      // A stopped server's entry for a move into `workspace/shared/drop/`; before the next start the
+      // agent swaps `drop` for a link to `assets/`, where a file of the temporaries' form lies.
+      const dead = 2 ** 30 + 7;
+      const drop = join(r.dir, "workspace", "shared", "drop");
+      mkdirSync(drop);
+      await recordExport(r.cold.serverData, { job: "01jobsweep0000000000000000:place", path: join(drop, "subs.vtt"), host: hostname(), pid: dead });
+      rmSync(drop, { recursive: true });
+      symlinkSync(join(r.dir, "assets"), drop);
+      const owners = join(r.dir, "assets", `.subs.vtt.fin-shm-${dead}-0.tmp`);
+      writeFileSync(owners, "the owner's");
+      expect(await sweepExportTemporaries(r.cold.serverData, () => false)).toEqual([]);
+      expect(readFileSync(owners, "utf8")).toBe("the owner's");
+      // The same entry over a real folder: its temporary is removed.
+      unlinkSync(drop);
+      mkdirSync(drop);
+      writeFileSync(join(drop, `.subs.vtt.fin-shm-${dead}-0.tmp`), "left");
+      expect(await sweepExportTemporaries(r.cold.serverData, () => false)).toEqual([join(drop, `.subs.vtt.fin-shm-${dead}-0.tmp`)]);
     },
     LONG,
   );

@@ -1,17 +1,33 @@
 // A file export's placement (8L Task 6, Decision 6). The plugin writes its declared files to the
 // job's `out/`; after its process exited the host places them.
 //
-// Threat model (#939 review round 2, the reviewer's ruling):
+// Threat model (#939 review rounds 2-3, the reviewer's ruling):
 // - Trusted: the host, and anyone with write access to the project's own folder (its owner):
 //   they can write `assets/` directly, so a race by them gains nothing and is not defended.
 // - The adversary: a sandboxed agent, which may write only `workspace/<its session>/` and
 //   `workspace/shared/` (agent §5.6), and may create, swap, rename and edit anything there while
 //   an export runs. A plugin has no write access to the project (its process has exited before
 //   the placement).
-// - The goal: no export, a person's or an agent's, places or makes anything outside where its
-//   principal may export, nor in a protected place (`.finisher/`, `assets/`, the server's data,
-//   the project's state files), whatever the agent does; and neither the answer nor the record
-//   ever claims a file this job did not place.
+// - The goal (refined in round 3): (a) no export creates, writes, moves or deletes anything
+//   outside agent-writable space or outside where its principal may export, nor anything in a
+//   protected place (`.finisher/`, `assets/`, the server's data, the project's state files),
+//   whatever an agent does; (b) inside agent-writable space an agent racing renames and swaps can
+//   only affect files it can already write: the answer and the record are accurate as of the
+//   placement on a best-effort basis there, and a race may leave them describing a file the agent
+//   then controls. An agent can rename only between folders it can write, so a held folder handle
+//   never leaves agent-writable space. Never answered: a success with an identity known to be
+//   wrong (a move is a refusal or the file it placed).
+// - Races accepted under (b): a folder on the way (`workspace/shared/drop`) moved into the agent's
+//   own session before the native write (the file lands where the agent can write anyway); the
+//   stage swapped after its handle was checked and before the rename by name (a folder swapped in
+//   is moved and refused `changed`; fin-shm checks what the name holds after a rename, and after a
+//   copy's rename, and refuses `changed` when it is not the file moved or written: publishing the
+//   open handle itself, `linkat` of `/proc/self/fd/N`, is not done); a replay's identity check
+//   (`lstat`) and its hash check reading two different files swapped between them; a terminal
+//   clean-up's identity check and its unlink by name meeting a file the agent swapped in (it can
+//   delete only what the agent put in its own folder). The start-up sweep of commit temporaries
+//   never follows a link out of a recorded folder (`sweepExportTemporaries`), and every name it
+//   removes has the temporaries' form with this server's dead pid.
 //
 // 1. The destination (`exportTarget` at the run, before any job; `where` again at the placement):
 //    a person's `out` (absolute, or relative to the project folder) or
@@ -28,14 +44,15 @@
 // 3. Confinement: every move is fin-shm's confined, no-replace commit walked from the project's
 //    own folder (the owner's: opened without following a link, held to the identity the checks
 //    saw), one component at a time with `O_NOFOLLOW | O_DIRECTORY` (a missing folder made with
-//    `mkdirat`), the move made relative to the folder walked. A link at any component is refused
-//    (`EXPORT_DESTINATION {reason: protected}`), so the folders walked are exactly the
-//    destination's names: those are held to the protected names (the first component is never a
-//    state file's or folder's name, case-folded) and, for an agent, must pass through
-//    `workspace/<its session>/` or `workspace/shared/`. A person's folder outside the project
-//    walks from its nearest existing folder (the owner's space; no agent writes there). A folder
-//    renamed after the walk while its handle is held moves only within agent-writable space: the
-//    file lands there, which the agent could have written anyway.
+//    `mkdirat`; on Windows every folder below the root is opened or made relative to its parent's
+//    handle with `NtCreateFile`, never by path), the move made relative to the folder walked. A
+//    link at any component is refused (`EXPORT_DESTINATION {reason: protected}`), so the folders
+//    walked are exactly the destination's names: those are held to the protected names (the first
+//    component is never a state file's or folder's name, case-folded) and, for an agent, must pass
+//    through `workspace/<its session>/` or `workspace/shared/`. A person's folder outside the
+//    project walks from its nearest existing folder (the owner's space; no agent writes there). A
+//    folder renamed after the walk while its handle is held moves only within agent-writable
+//    space: the file lands there, which the agent could have written anyway.
 // 4. Each file is placed in two moves:
 //    - `stage`: copied from `out/` (the source kept) to `.<job>-<i>.fin-export.fin-shm-<pid>-<k>.tmp`,
 //      a name of this job and process in the destination folder and of the form the start-up sweep
@@ -424,4 +441,3 @@ export function placeExport(d: PlaceDeps, ctx: FileOutputCtx): Effect.Effect<Fil
     return { files: placed };
   });
 }
-
