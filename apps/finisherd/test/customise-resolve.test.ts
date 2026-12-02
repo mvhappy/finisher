@@ -244,15 +244,15 @@ describe("resolveValues", () => {
     expect(b.values).toBe(a.values);
     expect(resolveValues(snapshot(), agent).values).toBe(KERNEL_VALUES(KERNEL_KEYS, false));
     // A capability key set somewhere leaves the fast path.
-    const set = resolveValues(snapshot({ user: doc({ "defaults.provider.transcribe:en": { provider: "@a/asr" } }) }), person);
+    const set = resolveValues(snapshot({ user: doc({ "defaults.provider.transcribe:en": "@acme/asr:fast" }) }), person);
     expect(set.values).not.toBe(a.values);
     expect(set.values["defaults.provider.transcribe:en"]).toMatchObject({ layer: "user" });
   });
 
   test("managed_only_keys_are_listed_and_unknown_ones_ignored", () => {
-    const s = snapshot({ managed: { values: { "defaults.provider.matte": { provider: "@corp/m" }, "no.such": 1 } } });
+    const s = snapshot({ managed: { values: { "defaults.provider.matte": "@corp/matte:m", "no.such": 1 } } });
     const r = resolveValues(s, person);
-    expect(r.values["defaults.provider.matte"]).toEqual({ value: { provider: "@corp/m" }, layer: "managed", locked: true, overrides: [] });
+    expect(r.values["defaults.provider.matte"]).toEqual({ value: "@corp/matte:m", layer: "managed", locked: true, overrides: [] });
     expect(r.ignored).toEqual([{ layer: "managed", key: "no.such", reason: "unknownKey" }]);
   });
 
@@ -432,5 +432,31 @@ describe("values as fin-plugin-api reads them (Task 8 re-review)", () => {
       expect(at({ "@acme/tools:label": lone }).ignored, JSON.stringify(lone)).toContainEqual({ layer: "user", key: "@acme/tools:label", reason: "invalidValue" });
     }
     expect(at({ "@acme/tools:label": "😀ab" }).values["@acme/tools:label"]).toMatchObject({ value: "😀ab", layer: "user" });
+  });
+});
+
+describe("provider defaults are contribution ids (Task 8 decision)", () => {
+  test("provider_value_checked_at_every_layer: a plugin id is no provider; an invalid lock locks at the default", () => {
+    const r = resolveValues(
+      snapshot({
+        server: doc({ "defaults.provider.transcribe:en": "@acme/asr:fast" }),
+        user: doc({ "defaults.provider.transcribe:en": "@acme/asr", "defaults.provider.generate:image": { provider: "@acme/gen:p", model: "" } }),
+        managed: { values: { "defaults.provider.matte": "@corp/matte" } },
+        local: doc({ "defaults.provider.matte": "@acme/matte:fast" }),
+      }),
+      person,
+    );
+    expect(r.values["defaults.provider.transcribe:en"]).toMatchObject({ value: "@acme/asr:fast", layer: "server" });
+    // Set nowhere validly: listed only when asked for, at the kernel.
+    expect(r.values["defaults.provider.generate:image"]).toBeUndefined();
+    expect(resolveValues(snapshot({ user: doc({ "defaults.provider.generate:image": { provider: "@acme/gen:p", model: "" } }) }), { ...person, keys: ["defaults.provider.generate:image"] }).values["defaults.provider.generate:image"]).toMatchObject({ value: null, layer: "kernel" });
+    expect(r.values["defaults.provider.matte"]).toMatchObject({ value: null, layer: "managed", locked: true });
+    expect(r.ignored).toEqual(
+      expect.arrayContaining([
+        { layer: "user", key: "defaults.provider.transcribe:en", reason: "invalidValue" },
+        { layer: "user", key: "defaults.provider.generate:image", reason: "invalidValue" },
+        { layer: "managed", key: "defaults.provider.matte", reason: "invalidValue" },
+      ]),
+    );
   });
 });

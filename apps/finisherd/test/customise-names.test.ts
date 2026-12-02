@@ -177,31 +177,31 @@ describe("resolveName", () => {
 describe("resolveProvider", () => {
   test("provider_default_then_bundled_then_ambiguous", () => {
     const cands = [
-      { id: "@acme/asr", fallback: false },
-      { id: "@finisher/speech", fallback: true },
+      { id: "@acme/asr:fast", fallback: false },
+      { id: "@finisher/speech:speech", fallback: true },
     ];
     const cap = "transcribe:en";
-    expect(resolveProvider(snapshot({ user: { values: { "defaults.provider.transcribe:en": "@acme/asr" } } }), cap, cands)).toEqual({ provider: "@acme/asr", layer: "user" });
-    expect(resolveProvider(snapshot(), cap, cands)).toEqual({ provider: "@finisher/speech", layer: "bundled" });
-    const one = resolveProvider(snapshot(), cap, [{ id: "@acme/asr", fallback: false }]);
+    expect(resolveProvider(snapshot({ user: { values: { "defaults.provider.transcribe:en": "@acme/asr:fast" } } }), cap, cands)).toEqual({ provider: "@acme/asr:fast", layer: "user" });
+    expect(resolveProvider(snapshot(), cap, cands)).toEqual({ provider: "@finisher/speech:speech", layer: "bundled" });
+    const one = resolveProvider(snapshot(), cap, [{ id: "@acme/asr:fast", fallback: false }]);
     expect(isError(one) && one.code).toBe("PROVIDER_AMBIGUOUS");
-    expect(isError(one) && one.details).toEqual({ capability: cap, candidates: ["@acme/asr"] });
+    expect(isError(one) && one.details).toEqual({ capability: cap, candidates: ["@acme/asr:fast"] });
     const twoBundled = resolveProvider(snapshot(), "matte", [
-      { id: "@finisher/b", fallback: true },
-      { id: "@finisher/a", fallback: true },
+      { id: "@finisher/b-pack:b", fallback: true },
+      { id: "@finisher/a-pack:a", fallback: true },
     ]);
-    expect(isError(twoBundled) && twoBundled.details).toEqual({ capability: "matte", candidates: ["@finisher/a", "@finisher/b"] });
+    expect(isError(twoBundled) && twoBundled.details).toEqual({ capability: "matte", candidates: ["@finisher/a-pack:a", "@finisher/b-pack:b"] });
     // Several bundled providers: the kernel key table's named default decides.
-    const table = KERNEL_KEYS.map((k) => (k.param === "capability" ? { ...k, default: "@finisher/b" } : k));
+    const table = KERNEL_KEYS.map((k) => (k.param === "capability" ? { ...k, default: "@finisher/b-pack:b" } : k));
     expect(
       resolveProvider(snapshot({ kernel: table }), "matte", [
-        { id: "@finisher/a", fallback: true },
-        { id: "@finisher/b", fallback: true },
+        { id: "@finisher/a-pack:a", fallback: true },
+        { id: "@finisher/b-pack:b", fallback: true },
       ]),
-    ).toEqual({ provider: "@finisher/b", layer: "kernel" });
+    ).toEqual({ provider: "@finisher/b-pack:b", layer: "kernel" });
     // A locked default wins whatever the person set.
-    const locked = snapshot({ user: { values: { "defaults.provider.matte": "@acme/m" } }, managed: { values: { "defaults.provider.matte": "@corp/m" } } });
-    expect(resolveProvider(locked, "matte", cands)).toEqual({ provider: "@corp/m", layer: "managed" });
+    const locked = snapshot({ user: { values: { "defaults.provider.matte": "@acme/matte:m" } }, managed: { values: { "defaults.provider.matte": "@corp/matte:m" } } });
+    expect(resolveProvider(locked, "matte", cands)).toEqual({ provider: "@corp/matte:m", layer: "managed" });
   });
 });
 

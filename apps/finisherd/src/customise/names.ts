@@ -138,21 +138,25 @@ function projectAliases(s: Snapshot, kind: AliasKind): ReadonlyArray<{ names: Cu
 }
 
 export interface ProviderCandidate {
-  /** The provider plugin's id. */
+  /**
+   * The provider's qualified contribution id, `@publisher/pack:<local>` (fin-plugin-api's key table
+   * types a provider default as that ref; `analysis/choose.ts` `pickAnalyzer` matches the same named
+   * form), never a plugin id.
+   */
   readonly id: string;
   /** fc §2.3 "Fallback when a capability has several providers" (`plugins/provenance.ts` `fallback`): a bundled provider. */
   readonly fallback: boolean;
 }
 
 export interface ProviderChoice {
-  /** `defaults.provider.<capability>`'s value (a plugin id, or `{provider, model}` for generation), or the fallback's id. */
+  /** `defaults.provider.<capability>`'s value (a contribution id, or `{provider: <that id>, model}` for generation), or the fallback's id. */
   readonly provider: unknown;
   readonly layer: CustomiseLayer;
 }
 
 /**
  * The provider for `capability` when a request names none (fc §4.5): `defaults.provider.<capability>`
- * of the strongest layer, else the one bundled candidate (the key table's named default where
+ * of the strongest layer (a value that is no contribution id is ignored there, `values.ts`), else the one bundled candidate (the key table's named default where
  * several cover it), else `PROVIDER_AMBIGUOUS`; a single non-bundled candidate is still ambiguous.
  */
 export function resolveProvider(s: Snapshot, capability: string, cands: ReadonlyArray<ProviderCandidate>): ProviderChoice | FinError {

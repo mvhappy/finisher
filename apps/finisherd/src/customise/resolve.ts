@@ -200,7 +200,7 @@ class Resolution {
         continue;
       }
       known.push(key);
-      const fits = spec.kind === "kernel" ? !checkedKernel(spec.row, "managed") || kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value);
+      const fits = spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value);
       if (!fits) {
         this.badLocks.add(key);
         this.ignored.push({ layer: "managed", key, reason: "invalidValue" });
@@ -253,7 +253,7 @@ class Resolution {
     if (spec === undefined) return refuse("unknownKey");
     if (spec.kind === "kernel") {
       if (layer === "project" && !spec.row.projectSettable) return refuse("notProjectSettable");
-      const problem = checkedKernel(spec.row, layer) ? kernelValueProblem(spec.row, key, value) : undefined;
+      const problem = kernelValueProblem(spec.row, key, value);
       return problem === undefined ? true : refuse(problem);
     }
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
@@ -336,17 +336,6 @@ class Resolution {
   private view(r: Resolved): Resolved {
     return this.human ? r : { value: r.value, layer: r.layer };
   }
-}
-
-/**
- * Whether a kernel value at `layer` is checked against its shape (`values.ts`). Every one is, but a
- * provider default outside the project layer (where it is never settable): `check_value` reads it
- * as a provider ref (`@pub/pack:name`) while `names.ts` `resolveProvider` (Task 6) compares it with
- * provider plugin ids (`@pub/pack`), so checking it here would refuse every value that resolver
- * answers. Which spelling is right is open (the branch's `.work` file).
- */
-function checkedKernel(row: KernelKey, layer: CustomiseLayer): boolean {
-  return row.type.shape !== "provider" || layer === "project";
 }
 
 /** A candidate's place: its layer's, profiles before the layer's explicit value. */
