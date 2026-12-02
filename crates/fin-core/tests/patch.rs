@@ -13,7 +13,7 @@
 
 use crate::common;
 
-use common::gen4c::{World, base4c, g_any, shape};
+use common::gen4c::{G, Shape, World, base4c, g_any, shape};
 use common::*;
 use fin_core::patch::{self, Flat, Patch, PatchKind, PatchRecord, Removed, Upsert};
 use fin_core::{
@@ -149,6 +149,37 @@ fn check(pre: &Project, post: &Project, diff: Option<&Diff>) -> Result<Patch, Te
     Ok(p)
 }
 
+/// One chain: each transaction checked forwards and undone, and the chain's patches applied
+/// in a row rebuild its end.
+fn round_trips(shape: &Shape, txs: &[Vec<G>]) -> Result<(), TestCaseError> {
+    let start = base4c(shape);
+    let mut p = start.clone();
+    let mut flat = patch::flatten(&start);
+    let mut graveyard = Vec::new();
+    for gs in txs {
+        let mut w = World::new(&p, MemIds::after(&p), true);
+        w.graveyard = std::mem::take(&mut graveyard);
+        w.run(gs);
+        graveyard = std::mem::take(&mut w.graveyard);
+        if w.ops.is_empty() {
+            continue;
+        }
+        let t = fin_core::canonicalize(&p, &tx(w.ops.clone())).unwrap();
+        let a = apply_tx_mode(&p, &t, &mut MemIds::after(&p), mode_for(&w.ops)).unwrap();
+        prop_assert_eq!(&a.project, &w.state);
+        let forward = check(&p, &a.project, Some(&a.diff))?;
+        let back = apply_internal(&a.project, &tx(a.inverse.clone()), &mut MemIds::after(&a.project))
+            .unwrap();
+        prop_assert_eq!(&back.project, &p);
+        check(&a.project, &p, Some(&back.diff))?;
+        patch::apply(&mut flat, &forward);
+        p = a.project;
+    }
+    prop_assert_eq!(patch::unflatten(&flat).unwrap(), p);
+    check(&start, &patch::unflatten(&flat).unwrap(), None)?;
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(prop_config(256))]
     /// Chains of one to four transactions of every op, each checked forwards and undone, and
@@ -158,32 +189,26 @@ proptest! {
         shape in shape(),
         txs in prop::collection::vec(prop::collection::vec(g_any(), 1..5), 1..5),
     ) {
-        let start = base4c(&shape);
-        let mut p = start.clone();
-        let mut flat = patch::flatten(&start);
-        let mut graveyard = Vec::new();
-        for gs in &txs {
-            let mut w = World::new(&p, MemIds::after(&p), true);
-            w.graveyard = std::mem::take(&mut graveyard);
-            w.run(gs);
-            graveyard = std::mem::take(&mut w.graveyard);
-            if w.ops.is_empty() {
-                continue;
-            }
-            let t = fin_core::canonicalize(&p, &tx(w.ops.clone())).unwrap();
-            let a = apply_tx_mode(&p, &t, &mut MemIds::after(&p), mode_for(&w.ops)).unwrap();
-            prop_assert_eq!(&a.project, &w.state);
-            let forward = check(&p, &a.project, Some(&a.diff))?;
-            let back = apply_internal(&a.project, &tx(a.inverse.clone()), &mut MemIds::after(&a.project))
-                .unwrap();
-            prop_assert_eq!(&back.project, &p);
-            check(&a.project, &p, Some(&back.diff))?;
-            patch::apply(&mut flat, &forward);
-            p = a.project;
-        }
-        prop_assert_eq!(patch::unflatten(&flat).unwrap(), p);
-        check(&start, &patch::unflatten(&flat).unwrap(), None)?;
+        round_trips(&shape, &txs)?;
     }
+}
+
+/// #1056: a track matte added on a linked item, then a ripple move of its group, round-trips.
+#[test]
+fn mask_then_move_linked_round_trips() {
+    let shape = Shape {
+        lens: vec![vec![12, 12], vec![12, 12], vec![]],
+        linked: true,
+        transitions: true,
+        captions: 0,
+        effects: true,
+        pinned: false,
+    };
+    let txs = vec![
+        vec![G::Mask(0, 0, 0, 14)],
+        vec![G::MoveLinked { k: 0, to: 0, at: Some(0) }],
+    ];
+    round_trips(&shape, &txs).unwrap();
 }
 
 #[test]
