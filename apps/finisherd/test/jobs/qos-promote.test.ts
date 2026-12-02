@@ -2,7 +2,8 @@
 // #84): its worker gets `promote`, raises itself and from then its deadlines (the host's hung
 // limit, the encoder's) are the utility ones. `test.qos` reports its class and the encoder
 // deadline a 2 s base gets. A job the test must act on while it runs is held by `releaseFile`
-// until `release` (#1027): a promote ends `test.qos` at once, and no run time is a window.
+// until `release` (#1027): without a gate a promote ends `test.qos` at once; a gated run stays
+// alive and keeps observing promotion until its gate file is created, so no run time is a window.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -36,17 +37,16 @@ function spawnQos(t: TestEngine, first: (job: string | undefined) => void = () =
 const GATE = "release";
 
 /**
- * A running `test.qos` job held until `release`: it stops waiting for a promote once promoted,
- * released or after `wait` (the bound on a promote that never comes, not a window the test acts
- * in), and ends only once released.
+ * A running `test.qos` job held until `release`: it keeps observing `promote` (emitting progress
+ * 1 once raised) until the regular gate file exists under `tmp/`, so no run time is a window.
  */
-async function started(t: TestEngine, wait: number): Promise<string> {
-  const v = await t.submit("test.qos", { waitMs: wait, releaseFile: GATE });
+async function started(t: TestEngine, waitMs?: number): Promise<string> {
+  const v = await t.submit("test.qos", waitMs === undefined ? { releaseFile: GATE } : { waitMs, releaseFile: GATE });
   await until(() => t.events.some((e) => e.type === "progress" && e.job.id === v.id));
   return v.id;
 }
 
-/** Lets a held job end (the gate is in its `tmp/`, which attempts keep); it also ends a run's wait for a promote. */
+/** Lets a held job end (a regular file in its `tmp/`, which attempts keep). */
 function release(t: TestEngine, id: string): void {
   writeFileSync(join(t.serverData, "jobs", id, "tmp", GATE), "");
 }
@@ -71,8 +71,8 @@ function promotes(t: TestEngine): number[] {
 describe("promotion on join", () => {
   test("a_normal_request_joining_a_running_background_job_promotes_it", async () => {
     const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
-    const id = await started(t, 15_000);
-    const joined = await t.submit("test.qos", { waitMs: 15_000, releaseFile: GATE }, { priority: "normal" });
+    const id = await started(t);
+    const joined = await t.submit("test.qos", { releaseFile: GATE }, { priority: "normal" });
     expect(joined.id).toBe(id);
     await raised(t, id);
     release(t, id);
@@ -84,8 +84,8 @@ describe("promotion on join", () => {
   test("a_background_resubmit_does_not_promote", async () => {
     const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
     const promoted = promotes(t);
-    const id = await started(t, 0);
-    expect((await t.submit("test.qos", { waitMs: 0, releaseFile: GATE })).id).toBe(id);
+    const id = await started(t);
+    expect((await t.submit("test.qos", { releaseFile: GATE })).id).toBe(id);
     release(t, id);
     const v = await t.wait(id);
     expect(v.result).toEqual({ before: LOWERED, class: LOWERED, encoderHangMs: 2000 * SCALE });
@@ -95,7 +95,7 @@ describe("promotion on join", () => {
 
   test("engine_promote_of_a_running_background_job_raises_it", async () => {
     const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
-    const id = await started(t, 15_000);
+    const id = await started(t);
     t.engine.promote(id);
     t.engine.promote(id); // idempotent
     await raised(t, id);
@@ -107,7 +107,7 @@ describe("promotion on join", () => {
   test("a_normal_job_is_never_promoted", async () => {
     const t = await testEngine();
     const promoted = promotes(t);
-    const id = await started(t, 0);
+    const id = await started(t);
     t.engine.promote(id);
     release(t, id);
     const done = await t.wait(id);
@@ -153,7 +153,7 @@ describe("promotion on join", () => {
   test("a_promoted_job_resumes_at_utility", async () => {
     const t = await testEngine({ testKinds: { overrides: { "test.qos": { ...BACKGROUND["test.qos"], resumable: true } } } });
     const qos = spawnQos(t);
-    const id = await started(t, 15_000);
+    const id = await started(t);
     t.engine.promote(id);
     await run(t.engine.pause({ job: id }));
     expect((await run(t.engine.get(id))).state).toBe("paused");
@@ -175,5 +175,41 @@ describe("promotion on join", () => {
     await run(t.engine.resume({ job: v.id }));
     expect((await t.wait(v.id)).result).toEqual(UTILITY_SPAWN);
     expect(qos).toEqual(["utility"]);
+  });
+
+  test("a_late_promotion_after_wait_ms_still_acknowledges_while_held", async () => {
+    const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
+    // `waitMs: 0` expires before `started` returns; the gated worker must still observe a later promote.
+    const id = await started(t, 0);
+    const joined = await t.submit("test.qos", { waitMs: 0, releaseFile: GATE }, { priority: "normal" });
+    expect(joined.id).toBe(id);
+    await raised(t, id);
+    release(t, id);
+    const v = await t.wait(id);
+    expect(v.state).toBe("succeeded");
+    expect(v.result).toEqual({ before: LOWERED, class: "utility", encoderHangMs: 2000 });
+
+    const id2 = await started(t, 0);
+    t.engine.promote(id2);
+    await raised(t, id2);
+    release(t, id2);
+    const v2 = await t.wait(id2);
+    expect(v2.state).toBe("succeeded");
+    expect(v2.result).toEqual({ before: LOWERED, class: "utility", encoderHangMs: 2000 });
+  });
+
+  test("an_invalid_release_file_is_refused", async () => {
+    const t = await testEngine({ cores: 8 });
+    const bads = ["", ".", "..", "/tmp/outside", "../outside", "sub/gate", "sub\\gate"];
+    const results = await Promise.all(
+      bads.map(async (bad) => ({ bad, v: await t.runJob("test.qos", { waitMs: 0, releaseFile: bad }) })),
+    );
+    for (const { bad, v } of results) {
+      expect(v.state, `test.qos releaseFile=${JSON.stringify(bad)}`).toBe("failed");
+      expect(v.error?.code, `test.qos releaseFile=${JSON.stringify(bad)}`).toBe("JOB_PARAMS_INVALID");
+    }
+    const helper = await t.runJob("test.helper", { releaseFile: "../outside" });
+    expect(helper.state).toBe("failed");
+    expect(helper.error?.code).toBe("JOB_PARAMS_INVALID");
   });
 });

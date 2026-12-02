@@ -13,7 +13,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    params, released, sleep_or_cancel, sleep_until_or_cancel, spawn_grandchild, wait_released,
+    params, release_gate, released, sleep_or_cancel, sleep_until_or_cancel, spawn_grandchild,
+    wait_released,
 };
 
 fn out<T: Serialize>(v: T) -> Result<Value, JobError> {
@@ -97,8 +98,9 @@ pub(crate) fn run(job: &StartJob, ctx: &mut JobCtx<'_>, served: u64) -> Result<V
         }
         "test.helper" => {
             let p: HelperParams = params(job)?;
+            let gate = release_gate(ctx, p.release_file.as_deref())?;
             sleep_or_cancel(&ctx.cancel_token(), p.delay_ms.unwrap_or(0))?;
-            wait_released(ctx, p.release_file.as_deref())?;
+            wait_released(ctx, gate.as_deref())?;
             out(HelperResult {
                 helpers: ctx.helpers().iter().map(|h| h.id.clone()).collect(),
             })
@@ -199,20 +201,29 @@ fn echo(job: &StartJob) -> Result<Value, JobError> {
 fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     use fin_jobs::qos::{QosClass, current};
     let p: QosParams = params(job)?;
+    let gate = release_gate(ctx, p.release_file.as_deref())?;
     let before = current();
     ctx.progress(Progress::new(0.0, ProgressUnit::Items));
-    let until = Instant::now() + Duration::from_millis(p.wait_ms.unwrap_or(120_000));
-    let gate = p.release_file.as_deref();
-    // A released gate also ends the wait: a run spawned at utility gets no `promote` (#1027).
-    while current() != QosClass::Utility && Instant::now() < until && !released(ctx, gate) {
-        sleep_or_cancel(&ctx.cancel_token(), 10)?;
+    if let Some(gate) = gate {
+        // Hold until the test creates the regular gate file, observing promotion the whole time
+        // so a late `promote` still reports progress 1 (#1027).
+        let mut raised = false;
+        loop {
+            if !raised && current() == QosClass::Utility {
+                ctx.progress(Progress::new(1.0, ProgressUnit::Items));
+                raised = true;
+            }
+            if released(&gate) {
+                break;
+            }
+            sleep_or_cancel(&ctx.cancel_token(), 10)?;
+        }
+    } else {
+        let until = Instant::now() + Duration::from_millis(p.wait_ms.unwrap_or(120_000));
+        while current() != QosClass::Utility && Instant::now() < until {
+            sleep_or_cancel(&ctx.cancel_token(), 10)?;
+        }
     }
-    if gate.is_some() && current() == QosClass::Utility {
-        // Raised: a test that releases the gate only once the promote landed waits for this (an
-        // ungated run's events are unchanged).
-        ctx.progress(Progress::new(1.0, ProgressUnit::Items));
-    }
-    wait_released(ctx, gate)?;
     let hang = fin_codecs::scaled_hang_deadline(Duration::from_secs(2));
     out(QosResult {
         before: before.name().into(),
