@@ -20155,6 +20155,25 @@
       ],
       "type": "object"
     },
+    "StageHeld": {
+      "additionalProperties": false,
+      "description": "`STAGE_HELD`: the library stage held and why (an open string: `needsPerson` today).",
+      "properties": {
+        "reason": {
+          "description": "Why it is held: `needsPerson` (no person who reaches the library turned it on).",
+          "type": "string"
+        },
+        "stage": {
+          "description": "The stage's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "reason"
+      ],
+      "type": "object"
+    },
     "StyleInUse": {
       "additionalProperties": false,
       "description": "`STYLE_IN_USE` (`style.remove`): the captions that use the style.",
@@ -26612,6 +26631,14 @@
         "$ref": "#/$defs/SrtShortCue"
       },
       "feature": "core"
+    },
+    {
+      "class": "unavailable",
+      "code": "STAGE_HELD",
+      "details": {
+        "$ref": "#/$defs/StageHeld"
+      },
+      "feature": "library"
     },
     {
       "class": "internal",

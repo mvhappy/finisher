@@ -201,6 +201,7 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
       version,
       default: decl.default === true,
       appInstalled: installedBy.appAnalyzer(row.plugin),
+      plugin: row.plugin.id,
       appliesTo: (f: StageFile) => f.kind === "media",
       dependsOn: decl.dependsOn ?? [],
       jobKind: ANALYZE_KIND,
