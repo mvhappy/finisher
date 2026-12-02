@@ -146,6 +146,8 @@ export type IgnoredReason =
   | "pluginKeyFromProfile"
   | "pathValue"
   | "invalidValue"
+  /** `profiles.active` under a layer's `values`: it lives only in its `profiles` key (`managed` locks it under `locks`). */
+  | "misplacedKey"
   | "profileUnknown"
   | "profileChanged";
 

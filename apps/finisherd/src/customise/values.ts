@@ -3,8 +3,9 @@
 // nested past any shape (a 12,000-deep array in a project file) is refused, never walked.
 //
 // - **A kernel key's value** is checked as fin-plugin-api's `check_value` checks it, at every layer
-//   and for a `managed` lock: refs by its grammar (`refs.ts`), ref lists each once, a provider ref,
-//   or exactly `{provider, model}` for generation.
+//   and for a `managed` lock: refs by its grammar (`refs.ts`, ASCII only, so no lone surrogate),
+//   ref lists each once, a provider's qualified contribution id, or exactly `{provider, model}`
+//   for generation with a non-empty model that holds no lone surrogate.
 // - **A plugin's own setting** is checked against its declaration at every layer, as fin-plugin-api
 //   checks its default (`validate/customise.rs` `default_ok`, which has no binding here): `bool`;
 //   `int` a safe integer, `number` a finite one, each within `min`/`max`; `string` at most
@@ -19,7 +20,7 @@
 //   declaration check above.
 
 import type { AliasKind, KernelKey, SettingContribution } from "@finisher/core-types";
-import { refLooksLikePath, refOk } from "./refs.ts";
+import { isQualifiedRef, refLooksLikePath, refOk } from "./refs.ts";
 
 /** Why a value does not apply. */
 export type ValueProblem = "invalidValue" | "pathValue";
@@ -61,6 +62,16 @@ const refProblem = (kind: AliasKind, v: unknown): ValueProblem | undefined => (t
 const PROVIDER_GENERATE = "defaults.provider.generate:";
 
 /**
+ * A provider: its qualified contribution id `@publisher/pack:<local>`, never a bare name (decided
+ * 2026-12-02: no kernel provider exists and bundled ones are qualified). Stricter than
+ * fin-plugin-api's `check_value`, which also takes a bare provider name.
+ */
+const providerProblem = (v: unknown): ValueProblem | undefined => {
+  const p = refProblem("provider", v);
+  return p !== undefined ? p : isQualifiedRef(v as string) ? undefined : "invalidValue";
+};
+
+/**
  * What is wrong with kernel key `key`'s value (`row` its table row), as `check_value` reads it, at
  * any layer: a ref; a list of refs, each once; a provider ref, or exactly `{provider, model}` with
  * a non-empty model for `generate:<modality>` (a model id is the catalogue's spelling, `/` included).
@@ -82,12 +93,12 @@ export function kernelValueProblem(row: KernelKey, key: string, v: unknown): Val
       return undefined;
     }
     case "provider": {
-      if (!key.startsWith(PROVIDER_GENERATE)) return refProblem("provider", v);
+      if (!key.startsWith(PROVIDER_GENERATE)) return providerProblem(v);
       if (v === null || typeof v !== "object" || Array.isArray(v)) return "invalidValue";
       const keys = Object.keys(v);
       const pair = v as { provider?: unknown; model?: unknown };
-      if (keys.length !== 2 || typeof pair.model !== "string" || pair.model === "") return "invalidValue";
-      return refProblem("provider", pair.provider);
+      if (keys.length !== 2 || !textOk(pair.model) || pair.model === "") return "invalidValue";
+      return providerProblem(pair.provider);
     }
     default:
       return "invalidValue";

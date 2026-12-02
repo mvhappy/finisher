@@ -221,7 +221,8 @@ export function listNames(s: Snapshot, kind: AliasKind, audience: Audience): Nam
   for (const d of defs) shorts.add(splitId(d.id)?.local ?? d.id);
   for (const layer of PERSON_ALIAS_LAYERS) for (const n of Object.keys(s[layer]?.names?.[kind] ?? {})) shorts.add(n);
   for (const p of activeDefs(s)) for (const n of Object.keys(p.def.names?.[kind] ?? {})) shorts.add(n);
-  for (const a of projectAliases(s, kind)) for (const n of Object.keys(a.names?.[kind] ?? {})) shorts.add(n);
+  // An ignored project alias (a target that is no ref of the kind) names nothing of its own.
+  for (const a of projectAliases(s, kind)) for (const [n, target] of Object.entries(a.names?.[kind] ?? {})) if (aliasOk(kind, n, target)) shorts.add(n);
   const listing: ShortName[] = [...shorts].sort().map((name) => {
     const r = resolveName(s, kind, name);
     return { name, resolves: "code" in r ? { candidates: (r.details as { candidates?: string[] }).candidates ?? [] } : r };

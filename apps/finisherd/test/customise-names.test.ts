@@ -265,3 +265,14 @@ describe("the bundled tree", () => {
     expect(seen.size).toBeGreaterThan(0);
   });
 });
+
+describe("ignored project aliases (Task 8 re-review)", () => {
+  test("ignored_project_alias_not_listed_as_a_short_name", () => {
+    const s = snapshot({ packs: [basic, brand], project: { trusted: aliases(STYLE, { ghost: "../bad.json", bold: "../bad.json", good: "@acme/brand:loud" }) } });
+    const shorts = (listNames(s, STYLE, "person").shorts ?? []).map((x) => x.name);
+    expect(shorts).not.toContain("ghost");
+    // A name something else defines stays listed, resolved past the ignored alias.
+    expect(listNames(s, STYLE, "person").shorts).toContainEqual({ name: "bold", resolves: { id: "@finisher/captions-basic:bold", step: 5, layer: "bundled" } });
+    expect(shorts).toContain("good");
+  });
+});

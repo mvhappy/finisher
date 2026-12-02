@@ -357,3 +357,19 @@ describe("profiles.active as the resolver admits it (Task 8 re-review)", () => {
     expect(resolveValues(snapshot, { audience: "person" }).values["profiles.active"]).toMatchObject({ value: ["@acme/brand:b"], layer: "server" });
   });
 });
+
+describe("profiles.active has one source (Task 8 third review)", () => {
+  test("the snapshot and the resolver read profiles.active from profiles alone", async () => {
+    store.setLocal("p1", { profiles: { active: ["@acme/brand:a"] }, values: { "profiles.active": ["@acme/brand:b"], "ui.theme": "@acme/brand:dark" } }, "person:me");
+    writeJson(join(sd, "settings.json"), { customise: { values: { "profiles.active": ["@acme/brand:c"] } } });
+    const { s } = sources();
+    const { snapshot } = await s.build("p1");
+    expect(snapshot.activeProfiles.map((a) => a.id)).toEqual(["@acme/brand:a"]);
+    expect(resolveValues(snapshot, { audience: "person" }).values["profiles.active"]).toMatchObject({ value: ["@acme/brand:a"], layer: "local" });
+    // Only under `values`: no profile is on, and the resolver agrees.
+    store.setLocal("p1", { values: { "profiles.active": ["@acme/brand:b"] } }, "person:me");
+    const again = (await s.build("p1")).snapshot;
+    expect(again.activeProfiles).toEqual([]);
+    expect(resolveValues(again, { audience: "person" }).values["profiles.active"]).toMatchObject({ value: [], layer: "kernel" });
+  });
+});

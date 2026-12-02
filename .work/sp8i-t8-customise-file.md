@@ -8,7 +8,7 @@
 
 - Codex review (5 blockers, 1 optional) fixed: audit schema takes `customiseHash`; agent-store pin 23; `customise/values.ts` (declaration check at every layer, project shape and path check, no recursion); `recommend` → review items moved to Task 11a in the plan.
 
-- Codex re-review fixed: `customise/refs.ts` (Rust's id/ref grammar), kernel values checked at every layer and for `managed` locks (invalid lock locks at the default), project alias targets checked, Rust-exact ref lists and providers, lone surrogates refused; Task 11a note covers stale recommendations. Provider defaults are contribution ids (decided), checked at every layer.
+- Codex re-review fixed: `customise/refs.ts` (Rust's id/ref grammar), kernel values checked at every layer and for `managed` locks (invalid lock locks at the default), project alias targets checked, Rust-exact ref lists and providers, lone surrogates refused; Task 11a note covers stale recommendations. Provider defaults are qualified contribution ids (decided; bare names refused), checked at every layer; `profiles.active` only under `profiles` (`misplacedKey` under `values`); model ids refuse lone surrogates; ignored project aliases left out of `listNames`.
 
 ## Next step
 - Linux: run `agent-trust.test.ts` (`trust_binds_expected_customise_hash` now checks the audit row, the console test's project-file part) and the agent tests whose formatVersion pin moved to 23 (`agent-store`, `agent-adopt`, `agent-critic-identity`, `agent-eval-tag`, `agent-remember-lift`).
@@ -18,4 +18,4 @@
 - A pack profile cannot be installed until Task 13 adds `kind:profiles` to `HOST_FEATURES`, so the server-level tests use a profile not installed here; expansion is tested pure (`trust_screen_expands_profile`).
 
 ## Last verification
-- Pure vitest (archive config): 90 pass, 1 skipped, 1 needs fin-node (pre-existing `local_pack_styles_served_by_content_get`). Contracts vitest 263 pass. `tsc --noEmit` clean (finisherd, contracts). Biome clean. Gates: private-door, principal-kind, commit-messages, file-size, test-waits, registries, envelopes, module-escapes, strip-types, cloud-imports, test-secrets.
+- Pure vitest (archive config): 95 pass, 1 skipped, 1 needs fin-node (pre-existing `local_pack_styles_served_by_content_get`). Contracts vitest 263 pass. `tsc --noEmit` clean (finisherd, contracts). Biome clean. Gates: private-door, principal-kind, commit-messages, file-size, test-waits, registries, envelopes, module-escapes, strip-types, cloud-imports, test-secrets.

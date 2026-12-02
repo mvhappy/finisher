@@ -273,6 +273,12 @@ class Resolution {
       this.offer(PROFILES_ACTIVE, { layer, value: doc.profiles.active });
     }
     for (const [key, value] of Object.entries(doc?.values ?? {})) {
+      // `profiles.active` lives only in a layer's `profiles` key (Decided here 4), the one source
+      // the snapshot's `activeProfiles` reads too; under `values` it is ignored `misplacedKey`.
+      if (key === PROFILES_ACTIVE) {
+        this.ignored.push({ layer, key, reason: "misplacedKey" });
+        continue;
+      }
       if (this.admits(key, layer, undefined, value)) this.offer(key, { layer, value });
     }
   }

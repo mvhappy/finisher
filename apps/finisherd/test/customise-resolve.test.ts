@@ -404,7 +404,7 @@ describe("values as fin-plugin-api reads them (Task 8 re-review)", () => {
   });
 
   test("person_layer_values_checked_too: an invalid kernel value at user is ignored", () => {
-    const r = resolveValues(snapshot({ server: doc({ "ui.theme": "@acme/brand:dark" }), user: doc({ "ui.theme": "theme.json", "profiles.active": ["@acme/brand:a", "@acme/brand:a"] }) }), person);
+    const r = resolveValues(snapshot({ server: doc({ "ui.theme": "@acme/brand:dark" }), user: doc({ "ui.theme": "theme.json" }, ["@acme/brand:a", "@acme/brand:a"]) }), person);
     expect(r.values["ui.theme"]).toMatchObject({ value: "@acme/brand:dark", layer: "server" });
     expect(r.ignored).toEqual(
       expect.arrayContaining([
@@ -458,5 +458,52 @@ describe("provider defaults are contribution ids (Task 8 decision)", () => {
         { layer: "managed", key: "defaults.provider.matte", reason: "invalidValue" },
       ]),
     );
+  });
+});
+
+describe("third review (Task 8)", () => {
+  test("bare_provider_name_refused: a provider default is a qualified contribution id, at every layer and for locks", () => {
+    const r = resolveValues(
+      snapshot({
+        server: doc({ "defaults.provider.matte": "@acme/matte:fast" }),
+        user: doc({ "defaults.provider.matte": "fast", "defaults.provider.generate:image": { provider: "fast", model: "m" } }),
+        managed: { values: { "defaults.provider.transcribe:en": "fast" } },
+      }),
+      { ...person, keys: ["defaults.provider.matte", "defaults.provider.generate:image", "defaults.provider.transcribe:en"] },
+    );
+    expect(r.values["defaults.provider.matte"]).toMatchObject({ value: "@acme/matte:fast", layer: "server" });
+    expect(r.values["defaults.provider.generate:image"]).toMatchObject({ value: null, layer: "kernel" });
+    expect(r.values["defaults.provider.transcribe:en"]).toMatchObject({ value: null, layer: "managed", locked: true });
+    expect(r.ignored).toEqual(
+      expect.arrayContaining([
+        { layer: "user", key: "defaults.provider.matte", reason: "invalidValue" },
+        { layer: "user", key: "defaults.provider.generate:image", reason: "invalidValue" },
+        { layer: "managed", key: "defaults.provider.transcribe:en", reason: "invalidValue" },
+      ]),
+    );
+  });
+
+  test("model_lone_surrogate_refused: as Rust refuses it when it decodes", () => {
+    const lock = { provider: "@acme/gen:p", model: "\ud800" };
+    const r = resolveValues(snapshot({ managed: { values: { "defaults.provider.generate:image": lock } }, user: doc({ "defaults.provider.generate:video": lock }) }), {
+      ...person,
+      keys: ["defaults.provider.generate:image", "defaults.provider.generate:video"],
+    });
+    expect(r.values["defaults.provider.generate:image"]).toMatchObject({ value: null, layer: "managed", locked: true });
+    expect(r.values["defaults.provider.generate:video"]).toMatchObject({ value: null, layer: "kernel" });
+    expect(r.ignored).toEqual(
+      expect.arrayContaining([
+        { layer: "managed", key: "defaults.provider.generate:image", reason: "invalidValue" },
+        { layer: "user", key: "defaults.provider.generate:video", reason: "invalidValue" },
+      ]),
+    );
+  });
+
+  test("profiles_active_only_under_profiles: an entry under values is ignored misplacedKey in every layer", () => {
+    const local = { profiles: { active: ["@acme/brand:a"] }, values: { "profiles.active": ["@acme/brand:b"], "ui.theme": "@acme/brand:dark" } };
+    const r = resolveValues(snapshot({ local, user: doc({ "profiles.active": ["@acme/brand:c"] }), server: doc({ "profiles.active": [] }) }), person);
+    expect(r.values["profiles.active"]).toMatchObject({ value: ["@acme/brand:a"], layer: "local" });
+    expect(r.values["ui.theme"]).toMatchObject({ value: "@acme/brand:dark", layer: "local" });
+    for (const layer of ["local", "user", "server"]) expect(r.ignored).toContainEqual({ layer, key: "profiles.active", reason: "misplacedKey" });
   });
 });
