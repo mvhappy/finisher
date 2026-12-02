@@ -18,8 +18,9 @@
 //!   draft handle the plugin lacks), `commandUnknown {command}` (not one of the plugin's own),
 //!   `toolGeometry {command, geometry}` (the command has no argument named after the gesture's
 //!   geometry, the argument holds anything but numbers (in closed objects; an id for `pick`), or
-//!   `commit.args` binds it), `argUnknown`, and a bound argument's own reasons
-//!   ([`super::tree::bind`]).
+//!   `commit.args` binds it), `argUnknown`, a bound argument's own reasons
+//!   ([`super::tree::bind`]), and `keybinding` chord checks (`chord`, `reservedChord`,
+//!   `duplicateKeybinding`, shared with `ui.keybindings` via [`super::keys::check_chord`]).
 
 use std::collections::BTreeSet;
 
@@ -37,7 +38,11 @@ use crate::manifest::ui::tools::{PickTarget, Tool};
 
 const UI: &str = "/contributes/ui";
 
-pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
+pub(super) fn check(
+    m: &Manifest,
+    seen_chords: &mut BTreeSet<(String, Option<String>)>,
+    out: &mut Vec<Invalid>,
+) {
     let Some(ui) = &m.contributes.ui else { return };
     let handles = ui.handles.as_deref().unwrap_or_default();
     for (i, h) in handles.iter().enumerate() {
@@ -45,7 +50,7 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
     }
     let ids: Vec<(&str, On)> = handles.iter().map(|h| (h.id.as_str(), h.on)).collect();
     for (i, t) in ui.tools.iter().flatten().enumerate() {
-        tool(m, t, &ids, &format!("{UI}/tools/{i}"), out);
+        tool(m, t, &ids, &format!("{UI}/tools/{i}"), seen_chords, out);
     }
 }
 
@@ -202,8 +207,18 @@ fn numbers_only(node: &Value) -> bool {
     }
 }
 
-fn tool(m: &Manifest, t: &Tool, handles: &[(&str, On)], at: &str, out: &mut Vec<Invalid>) {
+fn tool(
+    m: &Manifest,
+    t: &Tool,
+    handles: &[(&str, On)],
+    at: &str,
+    seen_chords: &mut BTreeSet<(String, Option<String>)>,
+    out: &mut Vec<Invalid>,
+) {
     when(t.when.as_ref(), &format!("{at}/when"), out);
+    if let Some(kb) = &t.keybinding {
+        super::keys::check_chord(kb, &format!("{at}/keybinding"), None, seen_chords, out);
+    }
     let sp = space(&t.space, t.on, &format!("{at}/space"), out);
     let geometry = t.gesture.geometry(t.on);
     if geometry == Some("range") && sp == Some(Space::Track) {
