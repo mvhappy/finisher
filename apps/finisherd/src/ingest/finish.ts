@@ -91,7 +91,15 @@ export class IngestFinisher {
 
   /** At start: every `placing` row is finished again (a restart cut it off). */
   async restart(): Promise<void> {
-    await Promise.all(this.#d.store.live().flatMap((r) => (r.state === "placing" ? [this.#start(r.id)] : [])));
+    const rows = (() => {
+      try {
+        return this.#d.store.live();
+      } catch (e) {
+        this.#d.log?.(`ingest: the placing uploads were not read (${toFinError(e).code})`);
+        return [];
+      }
+    })();
+    await Promise.all(rows.flatMap((r) => (r.state === "placing" ? [this.#start(r.id)] : [])));
   }
 
   /** A project opened here: the finishes of its sessions that waited go on. */
@@ -158,12 +166,19 @@ export class IngestFinisher {
     return d.native.finish({ dir: d.stagingDir, sessionId: row.id, expected: row.contentHash, projectRoot: dir, rootIdentity, name: row.name, tempName });
   }
 
-  /** `done`, with the placed file and its stat (the probe's hash seed). */
+  /**
+   * `done`, with the placed file and its stat (the probe's hash seed). A file whose stat cannot be
+   * read now is still placed: `done` without the seed (its probe hashes as for any file).
+   */
   async #done(row: IngestSessionRow, dir: string, placed: IngestPlaced): Promise<void> {
     const path = `sources/${placed.name}`;
     const abs = join(dir, "sources", placed.name);
-    const s = await lstat(abs, { bigint: true });
+    const s = await lstat(abs, { bigint: true }).catch(() => undefined);
     const result: IngestResultValue = { location: { root: { kind: "project" }, path }, path: abs, fingerprint: placed.fingerprint, contentHash: placed.contentHash, bytes: placed.bytes, displayName: row.name };
+    if (s === undefined || !s.isFile()) {
+      await this.#d.api.end(row.id, "done", { result });
+      return;
+    }
     const file: PlacedFile = { projectId: row.projectId, path, contentHash: placed.contentHash, fingerprint: placed.fingerprint, bytes: placed.bytes, mtimeNs: String(s.mtimeNs), dev: String(s.dev), ino: String(s.ino), displayName: row.name };
     await this.#d.api.end(row.id, "done", { result, placed: file });
   }
