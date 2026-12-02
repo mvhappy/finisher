@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
+use crate::definitions::SavedPrompt;
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
@@ -52,6 +53,8 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Hooks => schema_of::<HookContribution>(),
         ContributionKind::FormatTemplates => schema_of::<FormatTemplateContribution>(),
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
+        // 8J Task 10: a prompt's item is its definition (Task 8 types the manifest's list of them).
+        ContributionKind::Prompts => schema_of::<SavedPrompt>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
         _ => return None,

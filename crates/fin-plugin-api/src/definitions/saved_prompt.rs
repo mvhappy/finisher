@@ -80,6 +80,8 @@ pub struct PromptBudget {
     pub tool_calls_per_run: Option<u64>,
 }
 
+/// A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.
+/// A person starts one by its name, or a pack's by its qualified id; an agent never does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SavedPrompt {

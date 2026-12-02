@@ -14,7 +14,7 @@ const call = async <A>(c: ConsoleConnection, tag: string, payload: unknown) => v
 /** A prompt as a line: name, source, role/mode, parameters. */
 export function promptLine(p: ListedSavedPrompt): string {
   const params = p.parameters.map((q) => `${q.name}:${q.type === "enum" ? (q.values ?? []).join("|") : q.type}${(q.defaultInt ?? q.defaultText) === undefined ? "" : `=${q.defaultInt ?? q.defaultText}`}`).join(" ");
-  return `${p.name}  ${p.source}  ${p.role}/${p.mode}  ${safe(p.title)}${params === "" ? "" : `  [${safe(params)}]`}`;
+  return `${safe(p.source === "pack" ? p.id : p.name)}  ${p.source}  ${p.role}/${p.mode}  ${safe(p.title)}${params === "" ? "" : `  [${safe(params)}]`}`;
 }
 
 /** `--param k=v` pairs, values as text (the server types them). */

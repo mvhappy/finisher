@@ -15259,6 +15259,9 @@ export interface SandboxStatus {
   worker: SandboxMechanism;
 }
 /**
+ * A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.
+ * A person starts one by its name, or a pack's by its qualified id; an agent never does.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SavedPrompt".
  */

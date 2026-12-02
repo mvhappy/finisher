@@ -52,6 +52,7 @@ import { type RollbackRegistry, Rollbacks } from "./rollback.ts";
 import { FakeAdapter, type FakeScript } from "./fake.ts";
 import { fakeAllowed, fakeScriptsOf } from "./fake-scripts.ts";
 import { sessionPlanner } from "./planner.ts";
+import { NO_PACK_CONTENT, type PackContent } from "./definitions/pack-content.ts";
 import { BUNDLED_ROLES, type Role } from "./roles.ts";
 import { Runtime } from "./runtime.ts";
 import { cataloguePricing, type Pricing, type SessionEnvironment, type ToolExecutor } from "./runtime-deps.ts";
@@ -105,6 +106,8 @@ export interface AgentServeOptions {
    */
   readonly fetch?: typeof fetch;
   readonly roles?: ReadonlyMap<string, Role>;
+  /** Tests (8J Task 10): the enabled packs' roles, prompts and skills, in place of the manifest-backed content. */
+  readonly packContent?: PackContent;
   /** The runtime's hourly sweep and budget check (default on). */
   readonly timers?: boolean;
   /** A test's crash point: runs after a one-time grant was consumed, before the handler (7B Task 5). */
@@ -140,6 +143,8 @@ export interface AgentRuntimeParts {
   /** The hook engine (7F Task 4) and what the chain takes from it; closed on shutdown. */
   readonly hookWiring: HooksWiring;
   readonly roles: ReadonlyMap<string, Role>;
+  /** The enabled packs' content (8J Tasks 9 to 11). */
+  readonly packContent: PackContent;
   /** Durable approvals for agents' asks (7B Task 4) and the key of their `argsHash`. */
   readonly approvals: AgentApprovals;
   readonly approvalKey: Buffer;
@@ -262,6 +267,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
   Effect.gen(function* () {
     const { core, serverData, log } = d;
     const roles = d.options?.roles ?? BUNDLED_ROLES;
+    // T8: the manifest-backed `PackContent` (the enabled plugin rows' validated `contributes`) replaces `NO_PACK_CONTENT` here.
+    const packContent = d.options?.packContent ?? NO_PACK_CONTENT;
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
@@ -523,7 +530,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

@@ -84,6 +84,22 @@ Entry fields:
 - `stage` (optional): A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
 - `version` (required): Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`); part of every recipe, so a new version re-keys every artifact.
 
+### `kind:prompts`
+
+A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters. A person starts one by its name, or a pack's by its qualified id; an agent never does.
+
+To rely on it, add `"requires": ["kind:prompts"]` to the manifest.
+
+Entry fields:
+
+- `budget` (optional)
+- `mode` (required)
+- `name` (required)
+- `params` (required): At most `PROMPT_PARAMS_MAX` (checked, not in the schema: an array bound would type it as tuples).
+- `role` (required): The role's local name.
+- `template` (required)
+- `title` (required)
+
 ## Fields
 
 Keys and values a later step added to a kind's entries.

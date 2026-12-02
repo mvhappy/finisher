@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Seven kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -178,6 +178,8 @@ fn the_host_announces_the_built_rows() {
             "kind:hooks",
             "kind:formatTemplates",
             "kind:analyzers",
+            // 8J Task 10: saved prompts from packs.
+            "kind:prompts",
             "field:hooks[].onTimeout",
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
@@ -261,6 +263,7 @@ fn host_features_equal_the_legacy_baseline() {
     // after the freeze have no legacy row (#313's qualified artifact kinds).
     let host = host_features();
     let post_freeze = ids(&[
+        "kind:prompts",
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
         "field:commands[].aliases",
@@ -331,6 +334,7 @@ fn consumable_answers_from_the_feature_set() {
             K::CaptionStyles,
             K::Commands,
             K::Hooks,
+            K::Prompts,
             K::Analyzers,
             K::FormatTemplates
         ]
@@ -776,6 +780,8 @@ fn the_legacy_table_matches_consumable() {
     // Every kind the legacy baseline adds after 1.0 is in the table at the minor that adds it,
     // and every kind in the table is consumed from that minor and not before.
     let host = fin_plugin_api::HOST_API.1;
+    // Kinds added after the freeze have no legacy row (8J Task 10 adds `prompts`).
+    let post_freeze = [ContributionKind::Prompts];
     for kind in ContributionKind::ALL {
         let first = (0..=host).find(|m| consumable(&legacy_features(*m)).contains(&kind));
         let listed = LEGACY_MINORS.iter().find_map(|(m, f)| match f {
@@ -785,7 +791,7 @@ fn the_legacy_table_matches_consumable() {
         assert_eq!(listed, first, "{kind:?}");
         assert_eq!(
             consumable(&host_features()).contains(&kind),
-            first.is_some()
+            first.is_some() || post_freeze.contains(&kind)
         );
     }
 }

@@ -74,5 +74,5 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { agentRuntime, registry } = ctx;
-  return savedPromptHandlers({ guard: ctx.guard, runtime: agentRuntime.runtime, principalOf: ctx.principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) });
+  return savedPromptHandlers({ guard: ctx.guard, runtime: agentRuntime.runtime, principalOf: ctx.principalOf, hooks: agentRuntime.hooks, prompts: new SavedPrompts({ serverData: agentRuntime.rules.serverData, roles: agentRuntime.roles, packs: agentRuntime.packContent, dirOf: (id) => registry.dirOf(id) ?? registry.indexedDirOf(id), trustOf: (id) => agentRuntime.ruleStore.trustOf(id) }) });
 };
