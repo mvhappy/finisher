@@ -52,6 +52,20 @@ fn role_rule_default_id_refused() {
 }
 
 #[test]
+fn role_skill_may_name_a_pack_topic() {
+    // 8J Task 11 (OD9 lifted): `prompt.skills` names a bundled topic by slug or a pack's by its
+    // qualified id; whether either exists is checked at use, never here.
+    let patch = |skills: serde_json::Value| {
+        definitions_corpus::with_patch(Kind::Role, serde_json::json!({ "prompt": { "text": "t", "skills": skills } }))
+    };
+    parse_role(&patch(serde_json::json!(["timeline-basics", "@acme/cuts:rough-cut"]))).unwrap();
+    for bad in ["@acme/cuts", "@acme:rough-cut", "acme/cuts:rough-cut", "@Acme/cuts:rough-cut", "@acme/cuts:Rough", "@acme/cuts:", "@/cuts:a", "@acme/cuts:a:b"] {
+        let p = parse_role(&patch(serde_json::json!([bad]))).unwrap_err();
+        assert_eq!((p.field.as_str(), p.reason.as_str()), ("prompt.skills[0]", "pattern"), "{bad}");
+    }
+}
+
+#[test]
 fn ts_and_rust_role_hash_equal() {
     // The hash is the canonical form's: a key-reordered, re-spaced copy hashes the same.
     for (file, text) in bundled("roles") {
