@@ -26,7 +26,7 @@ import type { Snapshot, SnapshotPack } from "../src/customise/types.ts";
 const STYLE = "defaults.captions.style";
 const TEMPLATE = "defaults.export.template";
 const QA = "defaults.qa.profile";
-const person = { audience: "person" } as const;
+const person = { audience: "person", projectId: "p1" } as const;
 
 let tmp: string;
 let dir: string;

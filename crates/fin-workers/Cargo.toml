@@ -4,6 +4,9 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# The integration tests are one binary, tests/all.rs (#1047); scripts/check-test-binaries.mjs
+# fails a tests/*.rs that no [[test]] below compiles.
+autotests = false
 publish = false
 description = "The one worker binary: `fin-workers <family>` (5C-1; the `media` family, sub-project 6)."
 
@@ -115,3 +118,38 @@ fin-errors = { path = "../fin-errors" }
 # PNG fixtures for the library probe tests.
 fin-probe = { path = "../fin-probe", features = ["fixtures"] }
 tempfile = "3"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# Their own binaries: they run themselves again (current_exe), install a global allocator
+# (host_unix) or set environment variables (the Windows sandbox tests).
+
+[[test]]
+name = "host_broker_windows"
+path = "tests/host_broker_windows.rs"
+
+[[test]]
+name = "host_cgroup"
+path = "tests/host_cgroup.rs"
+
+[[test]]
+name = "host_death_unix"
+path = "tests/host_death_unix.rs"
+
+[[test]]
+name = "host_death_windows"
+path = "tests/host_death_windows.rs"
+
+[[test]]
+name = "host_sandbox_windows"
+path = "tests/host_sandbox_windows.rs"
+
+[[test]]
+name = "host_unix"
+path = "tests/host_unix.rs"
+
+[[test]]
+name = "media_sandbox_windows"
+path = "tests/media_sandbox_windows.rs"

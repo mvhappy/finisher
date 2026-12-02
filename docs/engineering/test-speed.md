@@ -251,7 +251,57 @@ Own binaries: `align_memory` (its global allocator counts the whole process), `e
 | one binary + 4 | 117 s | about 75 s |
 
 The same 1861 test names before and after (`cargo nextest list`); nextest 1861/1861 and plain
-`cargo test` 5 of 5 green. Next: fin-store (117 binaries), then the other crates with many.
+`cargo test` 5 of 5 green.
+
+fin-store the same way (117 binaries; own binary: `backup_job`, which runs itself again with
+`--exact <name>`, a filter a shared binary's module prefix would make match nothing; the gate
+refuses a `current_exe` test in a shared binary): 180 s wall and 1197 CPU-s before, 72 s and 94
+CPU-s after; the same 1584 names with and without `test-hooks`, nextest 1584/1584, plain
+`cargo test` 5 of 5 green.
+
+fin-workers (58 binaries; its tests run the worker binary, so they rebuild when a crate they link
+changes, measured after `touch crates/fin-core/src/lib.rs`): 167 s wall and 592 CPU-s before,
+104 s and 49 CPU-s after; the same 644 names, nextest 644/644, plain `cargo test` 5 of 5. Own
+binaries: the host tests that run themselves again, install a global allocator or set the
+environment (the gate refuses all three in a shared binary). Next: the other crates with many
+binaries.
+
+### 2026-12-02: feature unification between per-crate and workspace builds (#1048, not adopted)
+
+**Question.** Does the land check rebuild crates that its workspace build already built, because
+`cargo test -p X` resolves features differently, and would cargo-hakari or aligned invocations
+win that back? **Method.** Each release cargo call of a full check, in order, as a unit graph
+(`RUSTC_BOOTSTRAP=1 cargo … --unit-graph -Z unstable-options`, analysis only), each unit keyed as
+cargo keys an artifact (package, target, mode, profile, features, dependencies' keys); then the
+calls built for real with `--timings`, `CI=true`, `CARGO_BUILD_JOBS=3` on the 8-vCPU VM (load
+about 4), cold and after touching fin-core, twice each, at `7b158c958` (before #1047). **Numbers** (seconds, medians; units are
+the ones cargo compiled):
+
+| Step | Cold | Units | fin-core edit | Units |
+|---|---|---|---|---|
+| `rust build` (`cargo test --release --no-run`) | 2447 (2195, 2699) | 1187 | 2019 (2000, 2038) | 874 |
+| `rust fin-node` build | 225 | 70 | 150 | 15 |
+| `rust fin-fetch` build | 21 | 20 | 6 | 5 |
+| `rust fin-registry` build | 110 | 47 | 105 | 6 |
+| `rust fin-codecs` build | 103 | 76 | 97 | 46 |
+| plugin conformance build | 104 | 40 | 82 | 27 |
+
+**Findings.** 41 of the 60 workspace libs are built more than once per check (102 extra builds,
+fin-core 9 times). Most of it is deliberate: CI's separate lines exist to build with test-only
+features (`test-hooks`, `testing`, `test-measurer`) that must never unify into the default members
+(`check-test-hooks`), and dev-dependencies add more. The rest comes from a few third-party
+features (`serde_json/raw_value`, `schemars/semver1`, `syn`'s, `cc/parallel`) that one graph has
+and another lacks; they re-key every workspace crate above them. Perfect third-party unification
+(hakari's best case, simulated, priced with the runs' per-unit times) would share 19 workspace
+units after a fin-core edit (about 135 CPU-s, a minute of wall at most, inside the run-to-run
+spread) and 211 units cold (about 695 CPU-s). The rust build is 91 % workspace CPU cold.
+**Not adopted.** cargo-hakari 0.9.39 (tried, reverted): its workspace-hack put aws-lc-rs, ring,
+rustls and proptest under every crate (fin-core's graph 180 crates) and broke fin-core's wasm32
+build. `resolver = "1"` would unify `test-hooks` into shipped builds. One cargo call for the
+`test-hooks` lines builds more (2381 -> 2418 units) and stops each crate building alone. The test
+addon without `--target` saves about 265 CPU-s cold, nothing warm. **Left open** (L4, owner): on
+Linux `rust fin-codecs` reruns the 353 tests `rust tests` already ran, 97 s of build after a
+fin-core edit plus 47 s of tests, for the crate built in its own resolution.
 
 ## Dead ends
 
@@ -272,6 +322,10 @@ The same 1861 test names before and after (`cargo nextest list`); nextest 1861/1
 - **Parallel typecheck configs.** Each tsc peaks at 4.2 GB, so running them side by side multiplies
   the peak and makes stalls likelier. `GOMEMLIMIT=2GiB` thrashed the collector (692 s). A pitfall:
   `--checkers 2` placed after `-p <config>` makes tsc check nothing and exit 0 in 0.03 s.
+- **cargo-hakari for feature unification** (plan Task 13, #1048). The divergence it removes is
+  third-party only and mostly a cold-build cost: at best about a minute of a warm check's Rust
+  build and test steps. Its workspace-hack put aws-lc-rs, ring and proptest under every crate and
+  broke the wasm32 builds.
 - **Stale shared target dirs** were a hazard of the per-lane target dir, not a dead end. They are
   listed here because the shared dir looked free and was not. The hand-off touch fixes them.
 
@@ -279,8 +333,8 @@ The same 1861 test names before and after (`cargo nextest list`); nextest 1861/1
 
 - The land check: a persistent tree for the check before queueing (2026-12-01 entry); the
   build-slot wait.
-- Rust: mold against rust-lld; one test binary for fin-store and the other crates (#1047); feature
-  unification (cargo-hakari) between `cargo test -p` and workspace builds.
+- Rust: mold against rust-lld; one test binary for fin-store and the other crates (#1047);
+  `rust fin-codecs` rerunning what `rust tests` ran (2026-12-02 entry).
 - TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
   files (plan Task 9), caching the addon by source hash.
 - gates: incremental (skip checks whose inputs did not change).

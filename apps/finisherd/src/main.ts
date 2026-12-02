@@ -69,6 +69,7 @@ import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
+import { IngestTag, wireIngest } from "./ingest/wiring.ts";
 import { framesHeld } from "./media/held-frames.ts";
 import { rootsSignal } from "./plugins/host/roots.ts";
 import { pluginWiring } from "./plugins/host/wiring.ts";
@@ -248,6 +249,7 @@ export const serve = ({
       const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
 
       const audit = Context.get(control, AuditTag);
+      const ingest = yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock, projectOpen: projects.isOpen }); // remote ingest (plan 2026-11-28): sessions and chunk route
       // Windows: the native pipe listener (Task 11); a client of another user is refused
       // before its first byte and audited.
       // Each project's container SID is allowed on the pipe once its agents get a container.
@@ -285,6 +287,7 @@ export const serve = ({
           ...(serverSettings.loopbackPort === undefined ? {} : { port: serverSettings.loopbackPort }),
           onRequest: makeFront(httpRoutes, loopback, nonces, { onRefused: refusals.front }),
           media: media.http(loopback),
+          ingest: ingest.http(loopback),
           onRefused: refusals.upgrade("ws"),
         }),
         (e) => startFailure(e.reason.cause ?? e),
@@ -367,6 +370,7 @@ export const serve = ({
         onUpgradeRefused: refusals.upgrade("wss"),
         remoteOf: remoteOptions?.remoteOf,
         media: media.http,
+        ingest: ingest.http,
       });
       onRemote?.(remote);
       if (checkMoved(environment, controlStore, identity.renewed)) {
@@ -504,6 +508,7 @@ export const serve = ({
           Layer.succeed(ModelsTag, models),
           Layer.succeed(MediaProxyTag, mediaProxy),
           Layer.succeed(CapTokensTag, media.capTokens),
+          Layer.succeed(IngestTag, ingest.api),
           Layer.succeed(KeysTag, keys),
           Layer.succeed(HandshakeTag, handshake),
           Layer.succeed(CredentialsTag, credentials),

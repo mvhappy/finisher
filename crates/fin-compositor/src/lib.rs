@@ -48,6 +48,8 @@ pub mod lut_cube;
 pub mod matte_track;
 pub mod memory;
 #[cfg(not(target_os = "wasi"))]
+pub mod metal_archive;
+#[cfg(not(target_os = "wasi"))]
 mod mipgen;
 pub mod mips;
 pub mod nv12;

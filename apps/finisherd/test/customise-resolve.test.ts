@@ -6,8 +6,9 @@ import { describe, expect, test } from "vitest";
 import { KERNEL_VALUES, resolveValues } from "../src/customise/resolve.ts";
 import type { Overridden, Snapshot, SnapshotPack } from "../src/customise/types.ts";
 
-const person = { audience: "person" } as const;
-const agent = { audience: "agent" } as const;
+/** A person's and an agent's read of project `p1` (the project layer applies only when a project is named). */
+const person = { audience: "person", projectId: "p1" } as const;
+const agent = { audience: "agent", projectId: "p1" } as const;
 
 const TEMPLATE = "defaults.export.template";
 const STYLE = "defaults.captions.style";
@@ -300,7 +301,6 @@ describe("resolveValues", () => {
   });
 });
 
-
 describe("values checked against what they are (Task 8 review)", () => {
   const typed = (key: string, extra: Partial<SettingContribution>, scope: SettingContribution["scope"] = ["user", "project"]): SettingContribution =>
     ({ key, default: extra.default, title: `msg.${key}`, description: `msg.${key}.d`, scope, ...extra }) as SettingContribution;
@@ -505,5 +505,17 @@ describe("third review (Task 8)", () => {
     expect(r.values["profiles.active"]).toMatchObject({ value: ["@acme/brand:a"], layer: "local" });
     expect(r.values["ui.theme"]).toMatchObject({ value: "@acme/brand:dark", layer: "local" });
     for (const layer of ["local", "user", "server"]) expect(r.ignored).toContainEqual({ layer, key: "profiles.active", reason: "misplacedKey" });
+  });
+
+  test("a_server_wide_read_never_sees_the_project_layer", () => {
+    const s = snapshot({
+      user: doc({ [TEMPLATE]: "@aa/bb:user" }),
+      project: { trusted: { values: { [TEMPLATE]: "@aa/bb:project" }, profile: "@acme/brand:p" } },
+      packs: [pack("@acme/brand", [], [profile("p", { [STYLE]: "@aa/bb:named" })])],
+    });
+    const wide = resolveValues(s, { audience: "person" });
+    expect(wide.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:user", layer: "user" });
+    expect(wide.values[STYLE]).toMatchObject({ layer: "kernel" });
+    expect(resolveValues(s, person).values[TEMPLATE]).toMatchObject({ value: "@aa/bb:project", layer: "project" });
   });
 });

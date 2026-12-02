@@ -14,7 +14,7 @@
 //!   is branch `b`'s `CONFLICT_COPY`; a copy of a beat or a probe is listed only; any other
 //!   conflict copy there is the project's.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
