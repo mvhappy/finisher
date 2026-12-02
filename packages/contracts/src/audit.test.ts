@@ -68,6 +68,15 @@ describe("audit details", () => {
     expect(auditDetailsValid("settings.write", { ruleId: id })).toBe(false);
   });
 
+  test("a_trust_row_keeps_every_hash_it_bound: the project file's customiseHash too (8I Task 8)", () => {
+    const id = "01m6yfjx51brn5wdjt6gsrsq7g";
+    const h = `sha256:${"b".repeat(64)}`;
+    const row = { rpc: "agent.project.trust", projectId: id, rulesHash: h, promptsHash: h, hooksHash: "none", customiseHash: h, rememberedHash: "none", adopted: 0 };
+    expect(auditDetailsValid("agent.project.trust", row)).toBe(true);
+    expect(auditDetailsValid("agent.project.trust", { ...row, customiseHash: "none" })).toBe(true);
+    expect(auditDetailsValid("agent.project.trust", { ...row, customiseHash: "abc" })).toBe(false);
+  });
+
   test("hook_block_details_are_closed", () => {
     const id = "01m6yfjx51brn5wdjt6gsrsq7g";
     const row = { event: "PreCommand", hookId: "no-friday-trims", layer: "project", session: id, projectId: id, rpc: "item.trim" };

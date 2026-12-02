@@ -321,6 +321,9 @@ describe("finisher.customise.json (8I Task 8)", () => {
     const now = ok<Listed>(await owner.call("agent.rules.list", { projectId }));
     const trusted = ok<{ customiseHash?: string }>(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: now.rulesHash, expectedCustomiseHash: now.projectCustomise!.customiseHash }));
     expect(trusted.customiseHash).toBe(now.projectCustomise!.customiseHash);
+    // Audited with every hash it bound, never `{}` (the strict schema takes customiseHash).
+    const { entries } = ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", {}));
+    expect(entries.find((x) => x.kind === "agent.project.trust")?.details).toEqual({ rpc: "agent.project.trust", projectId, rulesHash: now.rulesHash, customiseHash: trusted.customiseHash, rememberedHash: "none", adopted: 0 });
     expect(ok<Listed>(await owner.call("agent.rules.list", { projectId })).projectCustomise?.status).toBe("trusted");
     // Trusting the rules alone leaves it as it was; a change stops it applying.
     writeRules(dir, [{ id: "p1", effect: "deny", command: "checkpoint" }]);
