@@ -29,7 +29,10 @@ pub struct Case {
 }
 
 fn table() -> Value {
-    let path = format!("{}/tests/fixtures/definitions-refused.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/tests/fixtures/definitions-refused.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -76,12 +79,20 @@ pub fn cases(kind: Kind) -> Vec<Case> {
 
 /// The bundled `apps/finisherd/src/agent/<dir>/*.json`, by file name.
 pub fn bundled(dir: &str) -> BTreeMap<String, String> {
-    let root = format!("{}/../../apps/finisherd/src/agent/{dir}", env!("CARGO_MANIFEST_DIR"));
+    let root = format!(
+        "{}/../../apps/finisherd/src/agent/{dir}",
+        env!("CARGO_MANIFEST_DIR")
+    );
     std::fs::read_dir(root)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(&p).unwrap()))
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(&p).unwrap(),
+            )
+        })
         .collect()
 }
 
@@ -95,11 +106,20 @@ pub fn reversed_keys(v: &Value) -> String {
             keys.reverse();
             let parts: Vec<String> = keys
                 .iter()
-                .map(|k| format!("{} : {}", Value::String((*k).clone()), reversed_keys(&m[k.as_str()])))
+                .map(|k| {
+                    format!(
+                        "{} : {}",
+                        Value::String((*k).clone()),
+                        reversed_keys(&m[k.as_str()])
+                    )
+                })
                 .collect();
             format!("{{ {} }}", parts.join(" , "))
         }
-        Value::Array(a) => format!("[ {} ]", a.iter().map(reversed_keys).collect::<Vec<_>>().join(" , ")),
+        Value::Array(a) => format!(
+            "[ {} ]",
+            a.iter().map(reversed_keys).collect::<Vec<_>>().join(" , ")
+        ),
         x => x.to_string(),
     }
 }

@@ -16,8 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::check::{
-    Check, MODES, array, budget, fail, index, int, join, mode_rank, object, one_of, slug,
-    string,
+    Check, MODES, array, budget, fail, index, int, join, mode_rank, object, one_of, slug, string,
 };
 use super::rule::check_rule;
 use super::{AGENT_TEXT_MAX, Parsed, Problem, RoleRule, read, typed};
@@ -112,7 +111,10 @@ pub struct RoleSpawn {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoleDefinition {
     /// The local name (`<pack>:<name>` is its qualified id).
-    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"))]
+    #[schemars(
+        length(min = 1, max = 64),
+        regex(pattern = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+    )]
     pub name: String,
     #[schemars(length(min = 1, max = 200))]
     pub title: String,
@@ -170,9 +172,17 @@ fn check_role(v: &Value) -> Check<()> {
     let m = object(v, "", ROLE_KEYS, ROLE_REQUIRED)?;
     slug(&m["name"], "name")?;
     string(&m["title"], "title", 1, 200)?;
-    let p = object(&m["prompt"], "prompt", &["text", "skills"], &["text", "skills"])?;
+    let p = object(
+        &m["prompt"],
+        "prompt",
+        &["text", "skills"],
+        &["text", "skills"],
+    )?;
     string(&p["text"], "prompt.text", 1, AGENT_TEXT_MAX)?;
-    for (i, s) in array(&p["skills"], "prompt.skills", 0, ROLE_LIST_MAX)?.iter().enumerate() {
+    for (i, s) in array(&p["skills"], "prompt.skills", 0, ROLE_LIST_MAX)?
+        .iter()
+        .enumerate()
+    {
         slug(s, &index("prompt.skills", i))?;
     }
     let ceiling = one_of(&m["modeCeiling"], "modeCeiling", MODES)?;
@@ -184,30 +194,47 @@ fn check_role(v: &Value) -> Check<()> {
             format!("{default} is above the role's modeCeiling ({ceiling})"),
         );
     }
-    let models = object(&m["models"], "models", &["builtin", "claudeCode", "codex", "local"], &[])?;
+    let models = object(
+        &m["models"],
+        "models",
+        &["builtin", "claudeCode", "codex", "local"],
+        &[],
+    )?;
     for (k, x) in models {
         string(x, &join("models", k), 1, 200)?;
     }
     let mut seen = Vec::new();
-    for (i, r) in array(&m["rules"], "rules", 0, ROLE_LIST_MAX)?.iter().enumerate() {
+    for (i, r) in array(&m["rules"], "rules", 0, ROLE_LIST_MAX)?
+        .iter()
+        .enumerate()
+    {
         check_rule(r, &index("rules", i), &mut seen)?;
     }
     let tools = object(&m["tools"], "tools", &["allow"], &["allow"])?;
-    for (i, t) in array(&tools["allow"], "tools.allow", 1, ROLE_TOOLS.len())?.iter().enumerate() {
+    for (i, t) in array(&tools["allow"], "tools.allow", 1, ROLE_TOOLS.len())?
+        .iter()
+        .enumerate()
+    {
         let at = index("tools.allow", i);
         let t = string(t, &at, 1, 64)?;
         if !ROLE_TOOLS.contains(&t) {
             return fail(
                 &at,
                 "unknownTool",
-                format!("{t} is not a tool name (allowed: {})", ROLE_TOOLS.join(", ")),
+                format!(
+                    "{t} is not a tool name (allowed: {})",
+                    ROLE_TOOLS.join(", ")
+                ),
             );
         }
     }
     budget(&m["budget"], "budget", 1)?;
     if let Some(s) = m.get("spawn") {
         let s = object(s, "spawn", &["roles", "maxChildren"], &["roles"])?;
-        for (i, r) in array(&s["roles"], "spawn.roles", 0, ROLE_LIST_MAX)?.iter().enumerate() {
+        for (i, r) in array(&s["roles"], "spawn.roles", 0, ROLE_LIST_MAX)?
+            .iter()
+            .enumerate()
+        {
             slug(r, &index("spawn.roles", i))?;
         }
         if let Some(n) = s.get("maxChildren") {
@@ -217,7 +244,11 @@ fn check_role(v: &Value) -> Check<()> {
     if let Some(c) = m.get("critic")
         && c != &Value::Bool(true)
     {
-        return fail("critic", "notOneOf", "is true when present (a role declares the critic)");
+        return fail(
+            "critic",
+            "notOneOf",
+            "is true when present (a role declares the critic)",
+        );
     }
     Ok(())
 }
