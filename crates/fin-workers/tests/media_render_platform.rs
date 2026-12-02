@@ -21,8 +21,6 @@
 use crate::media_support;
 #[cfg(target_os = "macos")]
 use crate::render_support;
-#[cfg(target_os = "macos")]
-use crate::support;
 
 use fin_media::export::choose::{self, CapsView, Os};
 use fin_media::export::template::fixture;
