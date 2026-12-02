@@ -11,6 +11,7 @@ Export outputs placed in the exports folder (Decision 6): `plugins/files/export.
 - Round 5: the unix confined walk opens folders search-only (`O_PATH`/`O_SEARCH`), so a 0o111 ancestor is passed.
 - Round 6: a person's destination is resolved once at the run (`canonicalOf`: owner links followed, a link lying in agent-writable space refused `linkedFolder`), stored as `parts` (inside) or `abs` (outside) and walked as is; `.finisher` refused on every name walked.
 - Round 7-8: any link whose folder is in the workspace (as spelled or resolved) is the agent's, refused; `inside()` takes `..drop` as a name; link targets and stored names split on the platform's separators only; the Windows walk compares names case-insensitively (`CompareStringOrdinal`). Nested `.finisher` inside agent space documented as not a protected place.
+- Round 9: on Windows any requested name, or link target name followed, of the 8.3 short-name form is refused `shortName` before classification (`isShortName`, `shortNameIn`).
 - Windows code compiled and linted only, never run.
 
 ## Next step
@@ -21,4 +22,4 @@ Re-review of #939; then Task 7.
 
 ## Last verification
 - cargo test fin-shm (all) and fin-node file_out (10) + file_stage (12); clippy fin-shm, fin-node, fin-errors -D warnings; Windows clippy fin-shm (all targets); fmt: pass.
-- fin-node build:test; finisherd tsc; vitest plugin-file*, plugins-command*, media-render-*, media-export-check, media-look*, jobs-*, exports*: 25 files, 371 tests pass; gates.mjs: all 65 pass.
+- regen; fin-node build:test; finisherd tsc; vitest plugin-file*, plugins-command*, media-render-*, media-export-check, media-look*, jobs-*, exports*: 25 files, 373 tests pass; gates.mjs: all 65 pass.

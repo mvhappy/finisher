@@ -48,7 +48,9 @@
 //    project's own folder (`parts`), outside it as its canonical path (`abs`); the placement walks
 //    exactly those, so a link appearing on them later is refused. Every name walked is held to
 //    the protected names: never a `.finisher` (any case), nor a state file's or folder's name
-//    first, nor inside the server's data.
+//    first, nor inside the server's data. On Windows no name requested, nor of a link's target
+//    followed, may have the 8.3 short-name form (`EXPORT_DESTINATION {reason: shortName}`, round
+//    9): another spelling of a folder, which neither the walk nor the agent-space check matches.
 // 2. The outputs (`pluginFileOutputs`, after exit): each declared file in `out/` by fin-shm's
 //    rule 1, the declared size and a declared type's extension, nothing else there
 //    (`FILE_OUTPUT_INVALID {file, reason}`); nothing is placed unless all pass. `out/` stays whole
@@ -259,14 +261,18 @@ function pinnedWhere(t: ExportTarget, parts: ReadonlyArray<string>): Effect.Effe
 function where(t: ExportTarget, protect: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
   return Effect.gen(function* () {
     if (t.parts !== undefined) return yield* pinnedWhere(t, t.parts);
-    if (t.agent !== undefined) return yield* agentWhere(t, t.agent, protect);
     if (t.abs !== undefined) return yield* outsideWhere(t, t.abs, protect);
+    const asked = t.out === undefined ? t.fallback : resolve(t.projectDir, t.out.replace(/(?<=.)[/\\]+$/u, ""));
+    // Before anything is classified (#939 review round 9): no name of the request is a short name.
+    const short = shortNameIn(asked.slice(parse(asked).root.length).split(SEPARATORS));
+    if (short !== undefined) return yield* Effect.fail(shortNameRefused(short));
+    if (t.agent !== undefined) return yield* agentWhere(t, t.agent, protect);
     const f = yield* folderOf(t, protect);
     // Resolved once, here (#939 review round 6): one component at a time, a link followed only
     // when it does not lie in agent-writable space; then fixed (`parts` or `abs`) and never resolved
     // again.
-    const asked = t.out === undefined ? t.fallback : resolve(t.projectDir, t.out.replace(/(?<=.)[/\\]+$/u, ""));
     const canonical = yield* Effect.promise(() => canonicalOf(asked, f.root));
+    if ("short" in canonical) return yield* Effect.fail(shortNameRefused(canonical.short));
     if ("linked" in canonical) return yield* Effect.fail(destinationRefused("linkedFolder", reportedFile(canonical.linked, f.root)));
     if (inside(canonical.dir, f.root)) {
       const parts = yield* walkedNames(f.root, canonical.dir, reportedFile(canonical.dir, f.root));
@@ -295,6 +301,21 @@ function outsideWhere(t: ExportTarget, abs: string, protect: ReadonlyArray<strin
   });
 }
 
+/**
+ * Whether `name` has the form of a Windows 8.3 short name (`PROGRA~1`, `EXPORT~2.TXT`; case
+ * ignored): a short name is another spelling of a folder whose full name the native walk compares,
+ * so neither the walk nor the agent-space check could match it (#939 review round 9).
+ */
+export const isShortName = (name: string): boolean => /^[^.~ ]{1,6}~[0-9]+(\.[^.]{0,3})?$/iu.test(name);
+
+/** The first of `names` in the 8.3 short-name form, on Windows only (`platform`): elsewhere `~1` is an ordinary name. */
+export function shortNameIn(names: ReadonlyArray<string>, platform: NodeJS.Platform = process.platform): string | undefined {
+  return platform === "win32" ? names.find(isShortName) : undefined;
+}
+
+const shortNameRefused = (name: string): FinError =>
+  finError("EXPORT_DESTINATION", `the export's folder names a short (8.3) name: ${name}`, { reason: "shortName", dir: name }, "name the folder by its full name, not its short (8.3) name");
+
 /** A path's separators: `/` on POSIX (a backslash is part of a name there), `/` and `\\` on Windows. */
 const SEPARATORS = process.platform === "win32" ? /[/\\]/u : /\//u;
 
@@ -316,7 +337,7 @@ async function workspaceRoots(root: string): Promise<string[]> {
  * form): then `{linked}` (an agent can rewrite it at any time). What does not exist yet is taken as
  * spelled; names keep the requested case (the Windows walk compares them case-insensitively).
  */
-async function canonicalOf(asked: string, root: string): Promise<{ readonly dir: string } | { readonly linked: string }> {
+async function canonicalOf(asked: string, root: string): Promise<{ readonly dir: string } | { readonly linked: string } | { readonly short: string }> {
   const workspaces = await workspaceRoots(root);
   const agents = (folder: string): boolean => workspaces.some((ws) => inside(folder, ws));
   let cur = parse(asked).root;
@@ -338,8 +359,11 @@ async function canonicalOf(asked: string, root: string): Promise<{ readonly dir:
     if (agents(cur) || ++hops > 40) return { linked: next };
     const target = await readlink(next);
     const absolute = isAbsolute(target);
+    const names = target.slice(absolute ? parse(target).root.length : 0).split(SEPARATORS).filter((p) => p !== "");
+    const short = shortNameIn(names);
+    if (short !== undefined) return { short };
     if (absolute) cur = parse(target).root;
-    rest.unshift(...target.slice(absolute ? parse(target).root.length : 0).split(SEPARATORS).filter((p) => p !== ""));
+    rest.unshift(...names);
   }
   return { dir: cur };
 }

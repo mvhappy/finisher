@@ -2851,7 +2851,8 @@ export interface ExportViewport {
  * `reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),
  * or `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`; a file
  * command's export (8L Task 6) a `reason` and the `file`, `changed` when a re-run cannot prove
- * the file placed is still this job's.
+ * the file placed is still this job's, `linkedFolder` for a link in agent-writable space on the
+ * way, `shortName` with the `dir` named by a Windows 8.3 short name.
  * `file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema

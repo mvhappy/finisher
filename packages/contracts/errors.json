@@ -5389,7 +5389,7 @@
     },
     "ExportDestination": {
       "additionalProperties": false,
-      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`; a file\ncommand's export (8L Task 6) a `reason` and the `file`, `changed` when a re-run cannot prove\nthe file placed is still this job's.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
+      "description": "`EXPORT_DESTINATION`: a look's or an export's destination it may not write. The preflight\nnames every problem (`reasons`; `reason` the first: `exists`, `protected`, `notWritable`,\n`name`, `space` with the `space` rows) and the `file`; the commit (`media.render.ts`) one\n`reason` and the `file`; a look's frames folder `dir` with the guard's `reason` (or an errno),\nor `reason: framesWithheld` with the agent's `session` or the unverified peer's `cause`; a file\ncommand's export (8L Task 6) a `reason` and the `file`, `changed` when a re-run cannot prove\nthe file placed is still this job's, `linkedFolder` for a link in agent-writable space on the\nway, `shortName` with the `dir` named by a Windows 8.3 short name.\n`file` and `dir` are locations a plugin caller does not see (`plugins/scrub.ts`).",
       "properties": {
         "asset": {
           "type": [

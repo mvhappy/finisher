@@ -22,7 +22,7 @@ import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
 import { testHooks } from "@finisher/fin-node";
 import { readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
-import { type ExportHooks, type ExportTarget, exportTarget, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
+import { type ExportHooks, type ExportTarget, exportTarget, isShortName, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
@@ -703,6 +703,33 @@ describe("plugin.file export", () => {
       symlinkSync("a\\b", join(r.dir, "deliver"));
       expect(value(await r.run(subs(), "deliver")).files[0]?.placed).toEqual(placedAt("a\\b/subs.vtt"));
       expect(readFileSync(join(r.dir, "a\\b", "subs.vtt"), "utf8")).toBe(VTT);
+    },
+    LONG,
+  );
+
+  test("short_name_form_recognised", () => {
+    // The 8.3 form, case ignored; anything else is a full name.
+    for (const n of ["PROGRA~1", "export~2", "EXPORT~12.TXT", "a~1.b", "AB12CD~9"]) expect(isShortName(n), n).toBe(true);
+    for (const n of ["exports", "PROGRAM~", "~1", "TOOLONGX~1", "a.b~1", "x~1.long", "with space~1", "a~b", "a~1.b.c"]) expect(isShortName(n), n).toBe(false);
+    // Refused on Windows only: elsewhere `~1` is an ordinary name.
+    expect(shortNameIn(["workspace", "EXPORT~1"], "win32")).toBe("EXPORT~1");
+    expect(shortNameIn(["workspace", "EXPORT~1"], "linux")).toBeUndefined();
+    expect(shortNameIn(["workspace", "exports"], "win32")).toBeUndefined();
+  });
+
+  test(
+    "short_name_destination_refused_on_windows",
+    async () => {
+      const r = await rig();
+      const out = join("workspace", "shared", "EXPORT~1");
+      const end = await r.run(subs(), out);
+      if (process.platform === "win32") {
+        expect(errorOf(end)).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "shortName", dir: "EXPORT~1" } });
+        expect(r.jobs()).toEqual([]);
+      } else {
+        // Elsewhere a full name like any other.
+        expect(value(end).files[0]?.placed).toEqual(placedAt("workspace/shared/EXPORT~1/subs.vtt"));
+      }
     },
     LONG,
   );
