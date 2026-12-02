@@ -274,7 +274,11 @@ impl TrustStore {
         // anything else is damaged, never "no targets", which would read as no advisories
         // (review, codex).
         let has = |n: &str| out.contains_key(n);
-        let missing = match (has("timestamp.json"), has("snapshot.json"), has("targets.json")) {
+        let missing = match (
+            has("timestamp.json"),
+            has("snapshot.json"),
+            has("targets.json"),
+        ) {
             (true, false, _) => Some("snapshot.json"),
             (false, true, _) => Some("timestamp.json"),
             (true, true, false) => Some("targets.json"),
