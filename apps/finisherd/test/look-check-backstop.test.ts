@@ -17,7 +17,7 @@ import { type LookCheckQueue, makeLookCheckQueue } from "../src/media/look-check
 import { makeSvgChecks } from "../src/media/svg-check.ts";
 import { makeTemplateChecks } from "../src/media/template-check.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
-import { type FakeJob, fakeCheckEngine, sleep, svgPass, templatePass, until } from "./support/fake-check-engine.ts";
+import { type FakeJob, fakeCheckEngine, heldWaits, sleep, svgPass, templatePass, until } from "./support/fake-check-engine.ts";
 
 let work: string;
 beforeAll(() => {
@@ -40,8 +40,10 @@ interface Kind {
   readonly name: string;
   /** A file of this kind, distinct by `tag`. */
   file(tag: string): string;
-  make(opts: { waitMs: number; looks?: LookCheckQueue; backoffMs?: number }): {
+  make(opts: { waitMs: number; looks?: LookCheckQueue; backoffMs?: number; held?: boolean }): {
     readonly fake: ReturnType<typeof fakeCheckEngine>;
+    /** With `held`: the engine's waits end only with their job or when the test runs one out (the backstop then reads at the first run-out). */
+    readonly held: ReturnType<typeof heldWaits>;
     /** A look's check; resolves when the look stops. */
     ensure(fp: string, path: string): Promise<unknown>;
     /** A direct check of `path`'s bytes (a probe's), staged as a probe stages. */
@@ -61,15 +63,17 @@ const svgKind: Kind = {
     writeFileSync(path, `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect id="${tag}" width="4" height="4"/></svg>`);
     return path;
   },
-  make: ({ waitMs, looks, backoffMs = HELD_BACKOFF_MS }) => {
+  make: ({ waitMs, looks, backoffMs = HELD_BACKOFF_MS, held: holdWaits = false }) => {
     const serverData = mkdtempSync(join(work, "sd-"));
     let staged: (b: string) => string | undefined = () => undefined;
     const fake = fakeCheckEngine((p) => staged(p.blake3) !== undefined);
-    const checks = makeSvgChecks({ serverData, engine: () => fake.engine, waitMs, hungBackoffMs: backoffMs, backstopMs: BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
+    const held = heldWaits(fake);
+    const checks = makeSvgChecks({ serverData, engine: () => (holdWaits ? held.engine : fake.engine), waitMs, hungBackoffMs: backoffMs, backstopMs: holdWaits ? 0 : BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
     staged = checks.staged;
     const stageDir = join(serverData, "tmp", "svg-check");
     return {
       fake,
+      held,
       ensure: (fp, path) => checks.ensure(fp, path),
       direct: async (fp, path) => {
         const stage = checks.stagePath() as string;
@@ -95,15 +99,17 @@ const templateKind: Kind = {
     writeDotLottie(path, lottieTemplate(tag));
     return path;
   },
-  make: ({ waitMs, looks, backoffMs = HELD_BACKOFF_MS }) => {
+  make: ({ waitMs, looks, backoffMs = HELD_BACKOFF_MS, held: holdWaits = false }) => {
     const serverData = mkdtempSync(join(work, "sd-"));
     let staged: (b: string) => string | undefined = () => undefined;
     const fake = fakeCheckEngine((p) => staged(p.blake3) !== undefined);
-    const checks = makeTemplateChecks({ serverData, engine: () => fake.engine, waitMs, backoffMs, backstopMs: BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
+    const held = heldWaits(fake);
+    const checks = makeTemplateChecks({ serverData, engine: () => (holdWaits ? held.engine : fake.engine), waitMs, backoffMs, backstopMs: holdWaits ? 0 : BACKOFF_MS, ...(looks === undefined ? {} : { looks }) });
     staged = checks.staged;
     const stageDir = join(serverData, "tmp", "template-check");
     return {
       fake,
+      held,
       ensure: (fp, path) => checks.ensure(fp, path),
       direct: async (fp, path) => {
         const stage = checks.stagePath() as string;
@@ -144,19 +150,23 @@ describe.each([svgKind, templateKind])("the backstop of a look's $name check (#5
   }, 30_000);
 
   test("a job a probe waits on is never cancelled: the probe gets its verdict", async () => {
-    const s = kind.make({ waitMs: 1_000 });
+    // The waits run out when the test says, not by the clock: the order the test is about (the
+    // probe joins, then the look's first wait runs out) is the test's, never a race between two
+    // timers (#1035). The backstop reads at the look's first run-out wait.
+    const s = kind.make({ waitMs: 1_000, held: true });
     const path = kind.file("joined");
     const fp = await fingerprintOf(path);
     const look = s.ensure(fp, path);
-    await until(() => s.fake.jobs.length > 0);
-    // The probe's check joins the look's job (one dedupe identity), late enough that its own wait
-    // outlasts the look's first one, after which the look asks for the job.
-    await sleep(400);
+    await until(() => s.fake.jobs.length > 0 && s.held.waiting(s.fake.jobs[0] as FakeJob) === 1);
+    const job = s.fake.jobs[0] as FakeJob;
+    // The probe's check joins the look's job (one dedupe identity) while the look's first wait
+    // runs; its own wait outlasts that one, after which the look asks for the job.
     const probed = s.direct(fp, path);
-    await until(() => s.fake.calls.submit > 1);
+    await until(() => s.fake.calls.submit > 1 && s.held.waiting(job) === 2);
     expect(s.fake.jobs).toHaveLength(1);
-    // Past the back-off the look asks for the job, sees the probe and leaves it alone.
-    await until(() => s.fake.calls.get > 0);
+    // The look's first wait runs out: it asks for the job, sees the probe and leaves it alone.
+    s.held.expireFirst(job);
+    await until(() => s.fake.calls.get > 0 && s.held.waiting(job) === 2);
     expect(s.fake.calls.failQueued).toBe(0);
     s.pass(s.fake.jobs[0] as FakeJob);
     expect(await probed).toMatchObject({ blake3: await stagedBlake3(path) });

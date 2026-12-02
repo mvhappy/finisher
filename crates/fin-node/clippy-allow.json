@@ -190,5 +190,21 @@
   {
     "path": "src/asset_place.rs",
     "reason": "Sets the read-only bit on, and removes, the server's own staging file under the project's .finisher/tmp/place/ and the placed copy under assets/ (plan 7G Task 10), never a library path."
+  },
+  {
+    "path": "src/ingest/staging_windows.rs",
+    "reason": "Checks a remote-ingest session's staging folder and file in the server's private data (reparse points, owner-only DACLs); never a library path."
+  },
+  {
+    "path": "tests/ingest_staging.rs",
+    "reason": "Builds and inspects temporary ingest staging trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/ingest_staging_serial.rs",
+    "reason": "Builds and inspects temporary ingest staging trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/ingest_finish.rs",
+    "reason": "Builds and inspects temporary ingest staging and project trees by path; none is a library reader."
   }
 ]

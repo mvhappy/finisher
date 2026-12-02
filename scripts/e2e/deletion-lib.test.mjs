@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { RETURN_LEGS, assertReturnLegs, bundledRows, planDisable, shippedIds } from "./deletion-lib.mjs";
+import { fileURLToPath } from "node:url";
 
 const CAPTIONS = "@finisher/captions-basic";
 const SPEECH = "@finisher/speech";
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 const row = (id, source, extra = {}) => ({ id, source, version: "1.0.0", kind: "content", enabled: true, state: "active", ...extra });
 

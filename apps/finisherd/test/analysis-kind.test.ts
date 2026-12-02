@@ -307,7 +307,7 @@ describe("plugin.analyze v1", () => {
       const rig = await coldRig();
       const ids = [];
       for (const n of [1, 2, 3]) ids.push((await rig.submit(ANALYZE_KIND, rig.run({ crash: true }, { n }), { priority: "normal" })).id);
-      for (const id of ids) expect(errorOf(await rig.wait(id, LONG))?.code).toBe("PLUGIN_CRASHED");
+      for (const id of ids) expect(errorOf(await rig.wait(id, LONG))).toMatchObject({ code: "PLUGIN_CRASHED" });
       expect(rig.tables.installedFull(ID)?.state).toBe("crashLoop");
     },
     LONG * 2,

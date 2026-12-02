@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { test } from "node:test";
 import { assetFor, copyDist, distOf, fetchElectronFfmpeg, libraryPath, loadedFfmpegPath, readRecords, windowsModulePaths, sha256Of, verifySha256 } from "./fetch-electron-ffmpeg.mjs";
 import { NO_LINKS } from "./gate-helpers.mjs";
@@ -69,7 +69,8 @@ test("copyDist keeps relative symbolic links relative (a framework's Versions/Cu
     copyDist(from, to);
     assert.ok(lstatSync(join(to, "Framework/Versions/Current")).isSymbolicLink());
     assert.equal(readlinkSync(join(to, "Framework/Versions/Current")), "A");
-    assert.equal(readlinkSync(join(to, "Framework/lib")), "Versions/Current/lib");
+    // Windows stores a link's target with its own separator (#228).
+    assert.equal(readlinkSync(join(to, "Framework/lib")).replaceAll(sep, "/"), "Versions/Current/lib");
     // Replacing the library in the copy changes what the links reach, and leaves the original alone.
     writeFileSync(join(to, "Framework/Versions/A/lib"), "swapped");
     assert.equal(readFileSync(join(to, "Framework/lib"), "utf8"), "swapped");

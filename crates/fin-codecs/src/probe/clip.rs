@@ -5,8 +5,12 @@
 //!
 //! Every session is opened through `open_encoder` with `EncodePurpose::Proxy` on a
 //! [`ProbeResult`] of the one backend under test, so the policy and the hang deadline apply as
-//! they do to a proxy job, and no other encoder stands in for it.
+//! they do to a proxy job, and no other encoder stands in for it. A clip or fixture that misses
+//! its deadline is tried once more within [`Deadlines::retry`] while the probe's
+//! [`RetryBudget`] lasts (#1018: a missed deadline is not evidence of no capability), and so is
+//! a clip whose session did not open for a transient reason ([`Failure::transient`]).
 
+use std::cell::Cell;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -21,8 +25,9 @@ use serde_json::json;
 
 use crate::config::{DecoderConfig, EncoderConfig, Gop, RateControl};
 use crate::frame::{EncodedPacket, RawFrame};
+use crate::hung::abandoned::Abandoned;
 use crate::hung::{EncoderSession, Fed, Output};
-use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, open_encoder};
+use crate::registry::{DecoderBackend, EncoderBackend, ProbeResult, open_encoder_within};
 
 /// Frames in a test clip.
 pub const CLIP_FRAMES: u32 = 16;
@@ -37,6 +42,76 @@ const KEY_EVERY: u32 = 8;
 /// How long a decoder may take over its one-frame fixture: `ENCODER_HUNG`'s deadline at the
 /// clip's rate (Decision 20, `max(2 s, 120 frames)` at 30 fps), the encoders' own.
 pub const DECODE_DEADLINE: Duration = Duration::from_secs(4);
+/// The deadline of the one retry of a test clip or fixture that missed its own (#1018): three
+/// times [`DECODE_DEADLINE`], the clip's `ENCODER_HUNG` deadline. The probe's alone; a job's
+/// encoder keeps `ENCODER_HUNG`'s.
+pub const RETRY_DEADLINE: Duration = Duration::from_secs(12);
+/// What the retries of one probe may take, all told (#1018 review B1): one [`RETRY_DEADLINE`]
+/// (a retry that hangs spends it all; late ones that pass leave the rest to others). However
+/// many backends miss their deadline, retrying adds at most this to the probe; once it is
+/// spent, a backend that missed is left out as `hung` without a retry (its rows `unknown`, the
+/// report provisional), so `media.capabilities` stays within its job's timers.
+pub const RETRY_BUDGET: Duration = RETRY_DEADLINE;
+
+/// The probe's deadlines (tests shorten them, [`crate::probe::probe_within`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Deadlines {
+    /// A test clip's session (`None`: `ENCODER_HUNG`'s, the encoder config's own).
+    pub clip: Option<Duration>,
+    /// An intra-only clip's session (`None`: `ENCODER_HUNG`'s). It has no retry: one that
+    /// misses it makes the report provisional.
+    pub intra: Option<Duration>,
+    /// A decoder's fixture.
+    pub decode: Duration,
+    /// The retry of a clip or a fixture that missed its deadline.
+    pub retry: Duration,
+    /// What all the retries of one probe may take ([`RetryBudget`]).
+    pub budget: Duration,
+}
+
+impl Default for Deadlines {
+    fn default() -> Self {
+        Deadlines {
+            clip: None,
+            intra: None,
+            decode: DECODE_DEADLINE,
+            retry: RETRY_DEADLINE,
+            budget: RETRY_BUDGET,
+        }
+    }
+}
+
+/// What the retries of one probe may still take ([`Deadlines::budget`]).
+pub struct RetryBudget {
+    left: Cell<Duration>,
+    /// Less left than this, a retry is not tried: a first attempt's deadline
+    /// ([`Deadlines::decode`]), so no retry is less patient than the attempt it repeats.
+    floor: Duration,
+    retry: Duration,
+}
+
+impl RetryBudget {
+    pub fn new(d: &Deadlines) -> RetryBudget {
+        RetryBudget {
+            left: Cell::new(d.budget),
+            floor: d.decode.min(d.retry),
+            retry: d.retry,
+        }
+    }
+
+    /// `attempt` with the retry's deadline (at most what is left), its time taken from the
+    /// budget; `None`, not tried, once the budget is spent.
+    pub fn retry<T>(&self, attempt: impl FnOnce(Duration) -> T) -> Option<T> {
+        let left = self.left.get();
+        if left.is_zero() || left < self.floor {
+            return None;
+        }
+        let started = Instant::now();
+        let r = attempt(self.retry.min(left));
+        self.left.set(left.saturating_sub(started.elapsed()));
+        Some(r)
+    }
+}
 
 /// The test clip: frame `i` is a luma ramp with a bright block moving across it, so every
 /// frame differs from the last (an encoder cannot skip it) and the clip is the same each run.
@@ -109,13 +184,18 @@ pub struct Encoded {
 }
 
 /// Why a clip failed: Decision 19's reason and the error's code.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Failure {
     pub reason: ExclusionReason,
     pub code: String,
-    /// The session hung after it opened: its abandoned thread still holds the encoder (and so
-    /// one of the backend's sessions, which [`count_sessions`] counts as taken).
-    pub wedged: bool,
+    /// The session hung after it opened: its abandoned thread may still hold the encoder (and
+    /// so one of the backend's sessions, which [`count_sessions`] counts as taken while it
+    /// does).
+    pub wedged: Option<Abandoned>,
+    /// It did not open, and not for a reason that says it cannot here
+    /// ([`super::open_failure::definite`]): perhaps the machine's load, so retried once, then
+    /// its rows `unknown` and the report provisional (#1018).
+    pub transient: bool,
 }
 
 impl Failure {
@@ -131,7 +211,8 @@ impl Failure {
         Failure {
             reason,
             code: e.code.clone(),
-            wedged: hung && !opening,
+            wedged: None,
+            transient: reason == ExclusionReason::OpenFailed && !super::open_failure::definite(e),
         }
     }
 
@@ -140,16 +221,17 @@ impl Failure {
         Failure {
             reason: ExclusionReason::Failed,
             code: "ENCODE_FAILED".into(),
-            wedged: false,
+            wedged: None,
+            transient: false,
         }
     }
 
     /// This failure, once `session` is ended: closed, so the encoder is dropped and its session
-    /// counts free again before the next is opened (plan 6B-1 Task 8 review O2), unless it is
-    /// wedged (its thread is abandoned, never waited for).
-    fn ending(self, session: EncoderSession) -> Failure {
-        if self.wedged {
-            drop(session);
+    /// counts free again before the next is opened (plan 6B-1 Task 8 review O2), unless it hung
+    /// (its thread is abandoned, never waited for, and kept in [`Failure::wedged`]).
+    fn ending(mut self, session: EncoderSession) -> Failure {
+        if self.reason == ExclusionReason::Hung {
+            self.wedged = Some(session.abandon());
         } else {
             session.close();
         }
@@ -157,27 +239,32 @@ impl Failure {
     }
 }
 
-/// Opens a session of `backend` alone for a clip in `codec`.
+/// Opens a session of `backend` alone for a clip in `codec` (its hang deadline `deadline`, else
+/// `ENCODER_HUNG`'s).
 pub fn open(
     backend: &Arc<dyn EncoderBackend>,
     codec: VideoCodec,
     size: Size,
     intra: bool,
+    deadline: Option<Duration>,
 ) -> Result<EncoderSession, CoreError> {
     let only = ProbeResult::new(Vec::new(), vec![backend.clone()]);
-    open_encoder(&config(backend, codec, size, intra), &only)
+    open_encoder_within(&config(backend, codec, size, intra), &only, deadline)
 }
 
 /// Encodes `frames` with `backend` alone and checks the result: one packet per frame with its
-/// pts, a keyframe first, a configuration record. A hang, an error or a malformed result fails.
+/// pts, a keyframe first, a configuration record. A hang (past `deadline`, else
+/// `ENCODER_HUNG`'s), an error or a malformed result fails.
 pub fn encode(
     backend: &Arc<dyn EncoderBackend>,
     codec: VideoCodec,
     frames: &[RawFrame],
     intra: bool,
+    deadline: Option<Duration>,
 ) -> Result<Encoded, Failure> {
     let size = frames.first().map_or(CLIP_SIZE, |f| f.size);
-    let mut session = open(backend, codec, size, intra).map_err(|e| Failure::of(&e, true))?;
+    let mut session =
+        open(backend, codec, size, intra, deadline).map_err(|e| Failure::of(&e, true))?;
     let started = Instant::now();
     let packets = match drive(&mut session, frames) {
         Ok(p) => p,
@@ -232,22 +319,27 @@ fn drive(s: &mut EncoderSession, frames: &[RawFrame]) -> Result<Vec<EncodedPacke
     }
 }
 
-/// Opens sessions of `backend` beside the `held` ones and the `wedged` ones (a hung clip's,
-/// still holding its encoder) until one fails or [`MAX_SESSIONS`] are taken: the session limit.
+/// Opens sessions of `backend` beside the `held` ones and the `wedged` ones (a hung clip's)
+/// until one fails or [`MAX_SESSIONS`] are taken: the session limit. A wedged session counts
+/// only while its thread still holds the encoder, as seen just before each open (one that was
+/// only late has finished and freed its session, #1018 review S2).
 pub fn count_sessions(
     backend: &Arc<dyn EncoderBackend>,
     codec: VideoCodec,
     mut held: Vec<EncoderSession>,
-    wedged: u32,
+    wedged: &[Abandoned],
 ) -> u32 {
-    let taken = |held: &Vec<EncoderSession>| held.len() as u32 + wedged;
-    while taken(&held) < MAX_SESSIONS {
-        match open(backend, codec, CLIP_SIZE, false) {
+    loop {
+        let running = wedged.iter().filter(|w| w.running()).count() as u32;
+        let taken = held.len() as u32 + running;
+        if taken >= MAX_SESSIONS {
+            return MAX_SESSIONS;
+        }
+        match open(backend, codec, CLIP_SIZE, false, None) {
             Ok(s) => held.push(s),
-            Err(_) => break,
+            Err(_) => return taken,
         }
     }
-    taken(&held).min(MAX_SESSIONS)
 }
 
 /// `packets` (in decode order, one per frame, no reordering) in an MP4 in memory; `None` when
@@ -284,14 +376,13 @@ pub enum Decoded {
     Frame(bool),
     /// It did not open, erred, or gave no frame.
     Failed,
-    /// Nothing within [`DECODE_DEADLINE`]: the decoding thread is abandoned (as a hung
-    /// encoder's is, `hung.rs`), so a wedged decoder cannot hold up `media.capabilities`.
+    /// Nothing within the deadline: the decoding thread is abandoned (as a hung encoder's is,
+    /// `hung.rs`), so a wedged decoder cannot hold up `media.capabilities`.
     Hung,
 }
 
-/// Decodes the fixture `mp4` with `decoder` alone, on a thread of its own, within
-/// [`DECODE_DEADLINE`].
-pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Decoded {
+/// Decodes the fixture `mp4` with `decoder` alone, on a thread of its own, within `deadline`.
+pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8], deadline: Duration) -> Decoded {
     let (tx, rx) = channel();
     let (d, bytes) = (decoder.clone(), mp4.to_vec());
     let spawned = std::thread::Builder::new()
@@ -302,7 +393,7 @@ pub fn decode(decoder: &Arc<dyn DecoderBackend>, mp4: &[u8]) -> Decoded {
     if spawned.is_err() {
         return Decoded::Failed;
     }
-    match rx.recv_timeout(DECODE_DEADLINE) {
+    match rx.recv_timeout(deadline) {
         Ok(Ok(hw)) => Decoded::Frame(hw),
         Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => Decoded::Failed,
         Err(RecvTimeoutError::Timeout) => Decoded::Hung,

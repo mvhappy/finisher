@@ -307,14 +307,10 @@ export interface ErrorDetails {
   EXPORT_QUALITY_LOW: ExportQualityLow;
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupported;
   FILE_CHANGED: FileChanged;
-  FILE_CLOUD_ONLY: {
-    [k: string]: unknown;
-  };
+  FILE_CLOUD_ONLY: FileCloudOnly;
   FILE_INPUT_TOO_LARGE: FileInputTooLarge;
   FILE_NOT_FOUND: FileNotFound;
-  FILE_NOT_LISTED: {
-    [k: string]: unknown;
-  };
+  FILE_NOT_LISTED: FileNotListed;
   FILE_OUTPUT_INVALID: FileOutputInvalid;
   FILE_TOO_LARGE: FileTooLarge;
   FILE_TYPE_REFUSED: FileTypeRefused;
@@ -423,9 +419,7 @@ export interface ErrorDetails {
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefused;
   LEVEL_RAISED: LevelRaised;
   LIBRARY_BATCH_INVALID: LibraryBatchInvalid;
-  LIBRARY_BATCH_REFUSED: {
-    [k: string]: unknown;
-  };
+  LIBRARY_BATCH_REFUSED: LibraryBatchRefused;
   LIBRARY_ID_TAKEN: LibraryIdTaken;
   LIBRARY_METADATA_ONLY: LibraryMetadataOnly;
   LIBRARY_NAME_TAKEN: LibraryNameTaken;
@@ -765,6 +759,8 @@ export interface ErrorDetails {
   TUF_THRESHOLD: TufThreshold;
   TX_SET_ASIDE: TxSetAside;
   TX_TOO_LARGE: TxTooLarge;
+  UI_SPACE_UNKNOWN: UiSpaceUnknown;
+  UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupported;
   UNAUTHENTICATED: Unauthenticated;
   UNBOUND_PLACEHOLDER: UnboundPlaceholder;
   UNKNOWN_MESSAGE: UnknownMessage;
@@ -2994,6 +2990,23 @@ export interface FileChanged {
   reason?: string | null;
 }
 /**
+ * `FILE_CLOUD_ONLY`: a placeholder whose data is not on this machine. A media job's opener names
+ * the file's `library` (`media/job_sources.rs` `open_library`); `asset.probe`'s own refusal
+ * sends none.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileCloudOnly".
+ */
+export interface FileCloudOnly {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  library?: string | null;
+}
+/**
  * `FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -3022,6 +3035,18 @@ export interface FileNotFound {
   job?: string | null;
   library?: string | null;
   reason?: string | null;
+}
+/**
+ * `FILE_NOT_LISTED`: a library job's item has no line in the batch file. Raised with no details
+ * of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileNotListed".
+ */
+export interface FileNotListed {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
 }
 /**
  * `FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses
@@ -3646,12 +3671,17 @@ export interface IngestPaused {
   projectId: string;
 }
 /**
- * `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.
+ * `INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`. Its
+ * literal stands in fin-probe, which the media worker links, so it declares the keys a job's
+ * relays add (`job`, `asset`, `fix`; fin-errors' `job_codes` test).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
  * via the `definition` "IngestPlaceRefused".
  */
 export interface IngestPlaceRefused {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
   reason: IngestPlaceReason;
 }
 /**
@@ -4393,6 +4423,18 @@ export interface LibraryBatchInvalid {
   line?: number | null;
   reason: string;
   row?: number | null;
+}
+/**
+ * `LIBRARY_BATCH_REFUSED`: a library scan stopped because the host refused a batch. Raised with no
+ * details of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryBatchRefused".
+ */
+export interface LibraryBatchRefused {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
 }
 /**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
@@ -6107,6 +6149,16 @@ export interface PluginManifestInvalid {
    * The licence's class (`fin-plugin-api::LicenceClass`).
    */
   class?: string | null;
+  /**
+   * The UI contributions' keys (plan 8K Tasks 2–3): the command a binding or tool names
+   * (`commandUnknown`, `argUnknown`, `argPointer`, `fieldKind`, `fieldRange`, `toolGeometry`)
+   * and the argument `pointer`; a live `source` (`liveSource`, `liveSourceUnknown`: as
+   * written, any JSON); a host-context path `value` (`contextPath`); a link's allowed
+   * `origins`; a kernel `param` (`kernelParamTitle`, `kernelParamInput`); a `surface` id
+   * (`surfaceUnknown`); a handle's `shape` (`handleParts`, `shapeTarget`); a `slot` path
+   * (`slotUndeclared`, `foreignSlot`); a tool's `geometry` argument (`toolGeometry`).
+   */
+  command?: string | null;
   count?: number | null;
   dir?: string | null;
   entry?: string | null;
@@ -6122,6 +6174,7 @@ export interface PluginManifestInvalid {
    * A package file the rule is about.
    */
   file?: string | null;
+  geometry?: string | null;
   hook?: string | null;
   /**
    * Developer mode's `devPublisherRequired`: the id the manifest gives.
@@ -6157,16 +6210,19 @@ export interface PluginManifestInvalid {
    * (`project:write`, `project:read` or `net`).
    */
   needs?: string | null;
+  origins?: string[] | null;
   /**
    * The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)
    * collides with.
    */
   owner?: string | null;
+  param?: string | null;
   /**
    * A JSON pointer into the manifest (`""`: the manifest itself).
    */
   path?: string | null;
   plugin?: string | null;
+  pointer?: string | null;
   problem?: string | null;
   problems?: ManifestProblem[] | null;
   reason?: string | null;
@@ -6175,6 +6231,11 @@ export interface PluginManifestInvalid {
    */
   rule?: string | null;
   sha256?: string | null;
+  shape?: string | null;
+  slot?: string | null;
+  source?: unknown;
+  surface?: string | null;
+  value?: string | null;
   /**
    * `versionMismatch`: the version asked for; the host's refusal: the plugin's version.
    */
@@ -8548,6 +8609,40 @@ export interface TxTooLarge {
   txId: string;
 }
 /**
+ * `UI_SPACE_UNKNOWN` (fc §5.12; 8K Task 3): a handle, tool or overlay names a coordinate space
+ * outside the closed table (`canvas item source time itemTime track`), at JSON pointer `path`.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiSpaceUnknown".
+ */
+export interface UiSpaceUnknown {
+  dir?: string | null;
+  errors?: ManifestProblem[] | null;
+  path?: string | null;
+  plugin?: string | null;
+  problems?: ManifestProblem[] | null;
+  space: string;
+}
+/**
+ * `UI_TOOL_GESTURE_UNSUPPORTED` (fc §5.12; 8K Task 3): a client that does not draw a tool's
+ * gesture skips the tool and says so in `plugin.ui.contributions` (`fin-plugin-api`
+ * `manifest::ui::tools::unsupported`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "UiToolGestureUnsupported".
+ */
+export interface UiToolGestureUnsupported {
+  /**
+   * The gesture (`point drag rect path range pick`).
+   */
+  gesture: string;
+  plugin?: string | null;
+  /**
+   * The tool's id.
+   */
+  tool: string;
+}
+/**
  * `UNAUTHENTICATED`: why (`reason`: the handshake's `noProof`, `badProof` …; the console's
  * `noCredential`; `fin`'s `noCredential` and `credentialUnusable` with the `endpoint`, or
  * `credentialUnsafe` with the file's `path`, its `problem` and its `mode` (Unix) or the
@@ -10161,6 +10256,13 @@ export const FileChangedSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileChangedMatches: Same<typeof FileChangedSchema.Type, FileChanged> = true;
+export const FileCloudOnlySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileCloudOnlyMatches: Same<typeof FileCloudOnlySchema.Type, FileCloudOnly> = true;
 export const FileInputTooLargeSchema = Schema.Struct({
   max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
@@ -10175,6 +10277,12 @@ export const FileNotFoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileNotFoundMatches: Same<typeof FileNotFoundSchema.Type, FileNotFound> = true;
+export const FileNotListedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileNotListedMatches: Same<typeof FileNotListedSchema.Type, FileNotListed> = true;
 export const FileOutputInvalidSchema = Schema.Struct({
   file: Schema.String,
   reason: Schema.String,
@@ -10503,6 +10611,9 @@ export const ingestPausedMatches: Same<typeof IngestPausedSchema.Type, IngestPau
 export const IngestPlaceReasonSchema = Schema.Literals(["symlink", "notAFolder", "outsideRoot", "rootMoved", "name"]);
 export const ingestPlaceReasonMatches: Same<typeof IngestPlaceReasonSchema.Type, IngestPlaceReason> = true;
 export const IngestPlaceRefusedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: IngestPlaceReasonSchema,
 });
 export const ingestPlaceRefusedMatches: Same<typeof IngestPlaceRefusedSchema.Type, IngestPlaceRefused> = true;
@@ -10954,6 +11065,12 @@ export const LibraryBatchInvalidSchema = Schema.Struct({
   row: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const libraryBatchInvalidMatches: Same<typeof LibraryBatchInvalidSchema.Type, LibraryBatchInvalid> = true;
+export const LibraryBatchRefusedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const libraryBatchRefusedMatches: Same<typeof LibraryBatchRefusedSchema.Type, LibraryBatchRefused> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
@@ -11860,6 +11977,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   class: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  command: Schema.optionalKey(Schema.NullOr(Schema.String)),
   count: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
   dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
   entry: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11869,6 +11987,7 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   features: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   field: Schema.optionalKey(Schema.NullOr(Schema.String)),
   file: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  geometry: Schema.optionalKey(Schema.NullOr(Schema.String)),
   hook: Schema.optionalKey(Schema.NullOr(Schema.String)),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   key: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -11880,14 +11999,22 @@ export const PluginManifestInvalidSchema = Schema.Struct({
   model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   needs: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  origins: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(Schema.String)))),
   owner: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  param: Schema.optionalKey(Schema.NullOr(Schema.String)),
   path: Schema.optionalKey(Schema.NullOr(Schema.String)),
   plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  pointer: Schema.optionalKey(Schema.NullOr(Schema.String)),
   problem: Schema.optionalKey(Schema.NullOr(Schema.String)),
   problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
   rule: Schema.optionalKey(Schema.NullOr(Schema.String)),
   sha256: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  shape: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  slot: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  source: Schema.optionalKey(Schema.Unknown),
+  surface: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  value: Schema.optionalKey(Schema.NullOr(Schema.String)),
   version: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const pluginManifestInvalidMatches: Same<typeof PluginManifestInvalidSchema.Type, PluginManifestInvalid> = true;
@@ -13185,6 +13312,21 @@ export const TxTooLargeSchema = Schema.Struct({
   txId: Schema.String,
 });
 export const txTooLargeMatches: Same<typeof TxTooLargeSchema.Type, TxTooLarge> = true;
+export const UiSpaceUnknownSchema = Schema.Struct({
+  dir: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  problems: Schema.optionalKey(Schema.NullOr(Schema.mutable(Schema.Array(ManifestProblemSchema)))),
+  space: Schema.String,
+});
+export const uiSpaceUnknownMatches: Same<typeof UiSpaceUnknownSchema.Type, UiSpaceUnknown> = true;
+export const UiToolGestureUnsupportedSchema = Schema.Struct({
+  gesture: Schema.String,
+  plugin: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  tool: Schema.String,
+});
+export const uiToolGestureUnsupportedMatches: Same<typeof UiToolGestureUnsupportedSchema.Type, UiToolGestureUnsupported> = true;
 export const UnauthenticatedSchema = Schema.Struct({
   acl: Schema.optionalKey(Schema.Unknown),
   endpoint: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -13499,8 +13641,10 @@ export const ERROR_DETAILS_SCHEMA = {
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
   FILE_CHANGED: FileChangedSchema,
+  FILE_CLOUD_ONLY: FileCloudOnlySchema,
   FILE_INPUT_TOO_LARGE: FileInputTooLargeSchema,
   FILE_NOT_FOUND: FileNotFoundSchema,
+  FILE_NOT_LISTED: FileNotListedSchema,
   FILE_OUTPUT_INVALID: FileOutputInvalidSchema,
   FILE_TOO_LARGE: FileTooLargeSchema,
   FILE_TYPE_REFUSED: FileTypeRefusedSchema,
@@ -13570,6 +13714,7 @@ export const ERROR_DETAILS_SCHEMA = {
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefusedSchema,
   LEVEL_RAISED: LevelRaisedSchema,
   LIBRARY_BATCH_INVALID: LibraryBatchInvalidSchema,
+  LIBRARY_BATCH_REFUSED: LibraryBatchRefusedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LIBRARY_METADATA_ONLY: LibraryMetadataOnlySchema,
   LIBRARY_NAME_TAKEN: LibraryNameTakenSchema,
@@ -13795,6 +13940,8 @@ export const ERROR_DETAILS_SCHEMA = {
   TUF_THRESHOLD: TufThresholdSchema,
   TX_SET_ASIDE: TxSetAsideSchema,
   TX_TOO_LARGE: TxTooLargeSchema,
+  UI_SPACE_UNKNOWN: UiSpaceUnknownSchema,
+  UI_TOOL_GESTURE_UNSUPPORTED: UiToolGestureUnsupportedSchema,
   UNAUTHENTICATED: UnauthenticatedSchema,
   UNBOUND_PLACEHOLDER: UnboundPlaceholderSchema,
   UNKNOWN_MESSAGE: UnknownMessageSchema,

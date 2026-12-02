@@ -3,7 +3,7 @@
 //! style's copied safe area and origin (#316, arch D48): `style.add {safeArea, origin}` and
 //! `style.setSafeArea`, and how they meet `safeZone`.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

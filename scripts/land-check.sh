@@ -45,9 +45,17 @@
 # As CI: CI=true; on the gates step alone, FIN_GATE_BASE/FIN_GATE_HEAD = the range (the commit-message,
 # error-ledger, registry and SDK-surface gates) and FIN_SKEW_PIN_MAINLINE=1 under land-runner (LAND_ENTRIES set: the
 # merged commit is the integration branch's next head).
+# Client gates (when the plan has the "client gates" step: scripts/land-client-gates.mjs): the
+# client-path and skew specs in all three shells, then check-client-gates.mjs --report, as
+# preview.yml's client-gates job. Their tools (Playwright's headless shell, Electron, the open-codecs
+# ffmpeg) are fetched by the setup step "client-gates tools" into LAND_CACHE_DIR and checked; a
+# machine without lavapipe or a library the shells load fails there at once, exit 2. The step runs
+# in the tests group, its cargo work in <target>/client-gates with LAND_CLIENT_GATES_JOBS (default
+# 4) jobs; its skew builds are kept in LAND_CACHE_DIR/skew, keyed by the pins (land-skew-cache.mjs).
 # Needs Node and pnpm, the Rust toolchain, cmake and nasm, cargo-deny and, for the GPU tests,
-# lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job). Network on a first run: the
-# submodules, the npm packages, the fonts, the wasm-bindgen CLI, the pinned Codex.
+# lavapipe (FIN_GPU=software FIN_REQUIRE_GPU=1, as CI's Linux job), and for the client gates the
+# shells' system libraries (preview.yml's apt line). Network on a first run: the submodules, the npm
+# packages, the fonts, the wasm-bindgen CLI, the pinned Codex, the client gates' tools.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -200,7 +208,7 @@ finish() {
   # The closing blocks: the tests that failed (of the steps that failed), then the flaky ones. With
   # the summary above they fit the tail land-runner mails (its last 60 lines): at most 20 failed and
   # 10 flaky, fewer when the summary is long, each list pointing at the log for the rest.
-  local id failed_list="$results/failed-tests" flaky_n=0 budget nfail cap fcap
+  local id failed_list="$results/failed-tests" flaky_n=0 budget nfail cap fcap qlines="" qn=0
   : > "$failed_list"
   for f in "$results"/*.failed; do
     [ -f "$f" ] || continue
@@ -208,13 +216,17 @@ finish() {
     [ "$(cat "$results/$id.rc" 2>/dev/null || echo 1)" = 0 ] || cat "$f" >> "$failed_list"
   done
   [ ! -s "$results/flaky" ] || flaky_n=$(grep -c . "$results/flaky" || true)
+  # Known flakes (scripts/flaky-quarantine.json): named below, and in the merge queue's runner commented on
+  # their issue (scripts/land-quarantine.mjs). It records only: the verdict is the reruns' alone.
+  if [ "$flaky_n" -gt 0 ]; then qlines=$(node scripts/land-quarantine.mjs "$results/flaky") || qlines=""; fi
+  [ -z "$qlines" ] || qn=$(grep -c . <<< "$qlines" || true)
   # Each started step is one summary line: count the files.
   set -- "$results"/*.name
   [ -e "$1" ] || set --
   budget=$(( 60 - $# - 3 ))
   fcap=$(( flaky_n > 10 ? 10 : flaky_n ))
   nfail=$(grep -c . "$failed_list" || true)
-  cap=$(( budget - (flaky_n > 0 ? fcap + 2 : 0) - 2 ))
+  cap=$(( budget - (flaky_n > 0 ? fcap + 2 + qn : 0) - 2 ))
   [ "$cap" -le 20 ] || cap=20
   [ "$cap" -ge 1 ] || cap=1
   if [ "$nfail" -gt 0 ]; then
@@ -226,6 +238,7 @@ finish() {
     echo "land-check: flaky: these failed beside the other tests and passed when rerun alone:"
     head -n "$fcap" "$results/flaky" | sed 's/^/  FLAKY: /'
     if [ "$flaky_n" -gt "$fcap" ]; then echo "  … and $((flaky_n - fcap)) more: see the FLAKY blocks in the log"; fi
+    [ -z "$qlines" ] || printf '%s\n' "$qlines"
   fi
   rm -rf "$results"
   exit "$rc"
@@ -315,6 +328,9 @@ if [ "${LAND_CHECK_SKIP_SETUP:-0}" != 1 ]; then
   # Each submodule at its pin with a clean tree, repaired where it is not (scripts/land-submodules.sh).
   step "submodules" "bash scripts/land-submodules.sh$submodule_repair"
   step "pnpm install" "pnpm install --frozen-lockfile --loglevel error"
+  # Before any step, as the tools above: a machine that lacks one fails here (exit 2), not mid-run.
+  # shellcheck disable=SC2016 # $cache expands in the step's eval
+  if grep -q $'^client gates\t' <<< "$plan"; then step "client-gates tools" 'node scripts/land-client-gates.mjs tools --cache "$cache"'; fi
 fi
 # A list of failed binaries an earlier landing left (or a `run` that died before writing its own)
 # is never rerun.

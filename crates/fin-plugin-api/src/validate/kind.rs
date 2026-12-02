@@ -21,6 +21,11 @@ pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
 
 fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     match provenance::scope_refusal(&m.id, ctx.source) {
+        Some(ScopeRefusal::LocalScope) => out.push(Invalid::manifest(
+            "/id",
+            "reservedPublisher",
+            "publisher @local is reserved for a person's own packs, user and server",
+        )),
         Some(ScopeRefusal::Reserved) => out.push(Invalid::manifest(
             "/id",
             "reservedPublisher",
@@ -29,12 +34,32 @@ fn identity(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
                 m.id.publisher()
             ),
         )),
+        Some(ScopeRefusal::LocalReserved) => out.push(Invalid::manifest(
+            "/id",
+            "localReserved",
+            "publisher @local is reserved for a person's own packs; no bundled plugin may use it",
+        )),
+        Some(ScopeRefusal::LocalPackId) => out.push(Invalid::manifest(
+            "/id",
+            "localPackId",
+            format!(
+                "a local pack is the person's user or server pack in @local, not {}",
+                m.id
+            ),
+        )),
         Some(ScopeRefusal::Dev) => out.push(Invalid::manifest(
             "/id",
             "devPublisher",
             "@dev plugins load only in developer mode (--plugin-dir)",
         )),
         None => {}
+    }
+    if provenance::content_only(ctx.source) && m.kind != PluginKind::Content {
+        out.push(Invalid::manifest(
+            "/kind",
+            "localContentOnly",
+            "a local pack is content only; code needs developer mode (--plugin-dir)",
+        ));
     }
     if !m.version.build.is_empty() {
         out.push(Invalid::manifest(

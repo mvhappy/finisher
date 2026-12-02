@@ -2,7 +2,7 @@
 //! `inverse_shifts_mirror` (Decision 23); per-kind insert rules; content offsets (Decision 13);
 //! track lock; the replay track check over touched tracks (B1); asset kinds; value shapes.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

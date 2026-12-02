@@ -4,7 +4,7 @@
 //! `DEPENDS_ON_SKIPPED`. The explain sink (the review plan) reports one status per entry, and
 //! it never disagrees with the plan.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

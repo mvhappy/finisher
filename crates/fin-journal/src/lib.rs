@@ -66,8 +66,8 @@ pub use export::Export;
 pub use faults::Faults;
 pub use fin_core::events::CollectPolicy;
 pub use options::{
-    CapsKeys, JournalOptions, KeyFn, TRACES_IN_FLIGHT_BYTES, TRACES_MAX_AGE, TRACES_MAX_BYTES,
-    server_scrub,
+    CapsKeys, DirHook, JournalOptions, KeyFn, TRACES_IN_FLIGHT_BYTES, TRACES_MAX_AGE,
+    TRACES_MAX_BYTES, server_scrub,
 };
 pub use projects::{ProjectPolicy, ProjectScope};
 pub use purge::{PurgeReport, PurgeSelector};

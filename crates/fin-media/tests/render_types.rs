@@ -183,7 +183,7 @@ fn params(purpose: RenderPurpose) -> RenderParams {
         timeline: "tl1".into(),
         from: Rational::zero(),
         to: r(10, 1),
-        template: template::find("av1-web").unwrap().clone(),
+        template: template::fixture("av1-web").unwrap().clone(),
         pack: None,
         purpose,
         out_name: "export.mp4".into(),
@@ -204,7 +204,7 @@ fn params_carry_template_copy() {
     // A content-pack template, not in the first-party table: the job replays from
     // `in/params.json` alone.
     let t = template::parse(PACK_TEMPLATE).unwrap();
-    assert!(template::find(&t.name).is_none());
+    assert!(template::fixture(&t.name).is_none());
     let mut p = params(RenderPurpose::Export);
     p.template = t.clone();
     p.pack = Some(TemplatePack {
@@ -758,7 +758,7 @@ fn baseline() -> fin_core::captions::presets::Catalogue {
 fn first_party_job_reads_the_frozen_zones() {
     use fin_core::captions::presets::{Catalogue, default_style, presets, with_catalogue};
     let mut first = params(RenderPurpose::Export);
-    first.template = template::find("social-9x16-1080p").unwrap().clone();
+    first.template = template::fixture("social-9x16-1080p").unwrap().clone();
     assert!(first.template.safe_zone.is_some());
     let mut pack = first.clone();
     pack.pack = Some(TemplatePack {
@@ -791,7 +791,7 @@ fn catalogue_only_zone_is_a_packs_alone() {
         ..catalogue.zones[0]
     });
     let mut first = params(RenderPurpose::Export);
-    first.template = template::find("social-9x16-1080p").unwrap().clone();
+    first.template = template::fixture("social-9x16-1080p").unwrap().clone();
     first.template.safe_zone = Some(NEW.into());
     let mut pack = first.clone();
     pack.pack = Some(TemplatePack {
