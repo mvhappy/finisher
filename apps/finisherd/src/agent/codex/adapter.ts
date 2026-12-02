@@ -274,9 +274,9 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       yield* attempt(() => recheckCodeModeHost(d.host, os));
       // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
       // The session's host is granted (Codex starts it from inside); a grant its profile denies is
-      // refused as the binary's (#874) or the host's (#831).
+      // refused as the binary's (#874) or the host's (#831), one matcher for both (`install.ts`).
       const guard = codexLaunchGuard(d, os, { starts: true });
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, codexHome: "chosen", beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(binaryDeniedRefusal(e, binary), d.host, os)));
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, codexHome: "chosen", beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(binaryDeniedRefusal(e, binary, binary, os), d.host, os)));
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [

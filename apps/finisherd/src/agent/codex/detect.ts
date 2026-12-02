@@ -331,11 +331,11 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
     }
   };
   const unchanged = Effect.try({ try: checkNow, catch: (e) => e as FinError });
-  // `account/read` runs on the user's own Codex home (`cliHome`, plan 7D Task 19); `--version` not.
-  // Its install is read, as for a session (`install.ts`).
-  const extraRead = codexInstallRead(real, deps.platform ?? deps.sandbox.platform ?? process.platform);
+  // `account/read` runs on the user's own Codex home (`cliHome`, 7D Task 19), `--version` not; both read the install (`install.ts`).
+  const os = deps.platform ?? deps.sandbox.platform ?? process.platform;
+  const extraRead = codexInstallRead(real, os);
   const spawn = (box: SessionSandbox, args: readonly string[], cliHome = false) =>
-    box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, beforeExec: checkNow, ...(cliHome ? { cliHome: true as const, env: APP_SERVER_ENV } : {}) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, real)));
+    box.spawn([real, ...args], { cwd: box.workspace, stdio: "pipe", extraRead, beforeExec: checkNow, ...(cliHome ? { cliHome: true as const, env: APP_SERVER_ENV } : {}) }).pipe(Effect.mapError((e) => binaryDeniedRefusal(e, real, real, os)));
   return Effect.scoped(
     Effect.gen(function* () {
       const gen = generation;
@@ -373,10 +373,7 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
       if (answer === undefined) {
         const readAt = Date.now();
         const read = yield* Effect.result(
-          sync(() => {
-            const os = deps.platform ?? deps.sandbox.platform ?? process.platform;
-            return appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned, os), { ...DETECT_FEATURES, os }));
-          }).pipe(
+          sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned, os), { ...DETECT_FEATURES, os }))).pipe(
             Effect.flatMap((argv) => Effect.flatMap(opened, (b) => spawn(b, argv, true))),
             Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, deadline), catch: (e) => e as FinError })),
             Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),

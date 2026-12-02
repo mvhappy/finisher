@@ -37,7 +37,8 @@ import type { FinError } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
 import { fullyQualified } from "../platform-path.ts";
 import { checkProbed, type CliIdentity, cliIdentity, defaultCheck, defaultIsFile, sameIdentity } from "../cli/locate.ts";
-import { type HostFs, NODE_HOST_FS, resolveCodeModeHost, under } from "./host-resolve.ts";
+import { type HostFs, NODE_HOST_FS, resolveCodeModeHost } from "./host-resolve.ts";
+import { deniedGrantHolding } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
 
 export { codeModeHostName, codexLayout, type HostFs, resolveCodeModeHost } from "./host-resolve.ts";
@@ -235,14 +236,13 @@ export function codexLaunchGuard(d: { readonly real?: string; readonly identity?
  * denies (`SANDBOX_UNAVAILABLE`, `need: "<field>: <path> is inside the denied path <root>"`), as
  * the refusal it is: `PROVIDER_UNAVAILABLE {reason: codeModeHostDenied, at}`. The refused path is
  * the host's own file or a folder holding it (an npm layout's platform-triple folder, the host's
- * own folder), compared component by component; any other error, or another path's, as it is.
+ * own folder), matched by `install.ts` `deniedGrantHolding`, the binary's matcher too; any other
+ * error, or another path's, as it is.
  */
 export function hostDeniedRefusal(e: FinError, host: CodexHost | undefined, platform: NodeJS.Platform = process.platform): FinError {
-  const need = String((e.details as { need?: unknown } | null)?.need ?? "");
-  const m = /^[A-Za-z ]+: (.+) is inside the denied path (.+)$/.exec(need);
-  if (e.code !== "SANDBOX_UNAVAILABLE" || host === undefined || m === null) return e;
-  const [, refused, root] = m as unknown as [string, string, string];
-  if (!under(host.real, refused, platform)) return e;
+  const d = host === undefined ? undefined : deniedGrantHolding(e, host.real, platform);
+  if (host === undefined || d === undefined) return e;
+  const { grant: refused, root } = d;
   return finError(
     "PROVIDER_UNAVAILABLE",
     `Codex's code-mode host ${host.path} lies in ${refused}, inside ${root}, which a Codex session's sandbox never reads`,
