@@ -267,8 +267,11 @@ export class SavedPrompts {
     this.#bundled = loadBundled(d.roles);
   }
 
-  /** The prompts `projectId` can run, owner settings over a trusted project's over the bundle. */
-  list(projectId?: string): PromptListing {
+  /**
+   * The prompts `projectId` can run, owner settings over a trusted project's over the bundle; `dir`
+   * reads the project from that folder (one a caller was authorized for), not the index's.
+   */
+  list(projectId?: string, dir?: string): PromptListing {
     const bad: Array<{ source: string; name?: string; reason: string }> = [];
     const ignored: ListedSavedPrompt[] = [];
     const by = new Map<string, ListedSavedPrompt>();
@@ -288,7 +291,7 @@ export class SavedPrompts {
         bad.push({ source: `settings.json agents.savedPrompts[${i}]`, ...(name === undefined ? {} : { name }), reason: firstLine((e as { details?: { reason?: string } }).details?.reason ?? e) });
       }
     });
-    const project = projectId === undefined ? undefined : projectPrompts(this.#d.dirOf(projectId), this.#d.trustOf(projectId));
+    const project = projectId === undefined ? undefined : projectPrompts(dir ?? this.#d.dirOf(projectId), this.#d.trustOf(projectId));
     if (project?.error !== undefined) bad.push({ source: `${PROMPTS_DIR}/`, reason: project.error });
     for (const f of project?.files ?? []) {
       const source = `${PROMPTS_DIR}/${f.file}`;
