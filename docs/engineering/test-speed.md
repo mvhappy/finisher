@@ -273,6 +273,10 @@ what the land check builds): 1249 s wall and 9693 CPU-s on integration before th
 and 6626 CPU-s with fin-core, fin-store and fin-workers merged; no merged binary is on the tail.
 Next, by CPU in that build: fin, fin-node, fin-compositor, fin-wasm, fin-registry.
 
+fin (68 binaries, measured after a fin-core change, as its tests run the fin binary): 246 s and
+453 CPU-s before, 201 s and 170 CPU-s after; the same 967 names; with `FIN_REQUIRE_SERVER=1`,
+nextest 967/967 and plain `cargo test` (every file's servers in one process) 5 of 5.
+
 ## Dead ends
 
 - **sccache across target dirs (Rust).** A crate with a build script gets
