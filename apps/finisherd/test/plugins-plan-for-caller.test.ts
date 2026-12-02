@@ -76,6 +76,14 @@ describe("plugin.plan for a caller who is not a person present", () => {
     expect(shown.agentContent!.diff).toBe(DIFF);
   });
 
+  test("a_too_large_diff_withholds_its_true_size_not_the_summary_size", () => {
+    const p = plan();
+    Object.assign(p.agentContent as object, { diff: "The text diff is 2000000 bytes, more than the 1048576 a plan carries.\n", diffTooLarge: true, diffBytes: 2_000_000 });
+    const shown = planForCaller(p, false).agentContent!;
+    expect(shown.diff).toBeUndefined();
+    expect(shown.diffWithheld).toEqual({ reason: "notPresent", bytes: 2_000_000 });
+  });
+
   test("a_plan_without_agent_content_is_untouched_and_the_input_is_not_mutated", () => {
     const bare = { ...plan(), agentContent: undefined } as unknown as InstallPlan;
     expect(planForCaller(bare, false)).toBe(bare);

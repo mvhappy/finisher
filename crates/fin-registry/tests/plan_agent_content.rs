@@ -361,7 +361,14 @@ fn update_diff_over_a_megabyte_is_a_stub_and_still_needs_approval() {
     let plan = plan_of(&fx, &pack("1.1.0"), &files('b'), &update_from(&fx, old));
     let c = plan.agent_content.clone().unwrap();
     assert!(c.diff_too_large);
+    // The true size of the full diff, not of the summary that stands for it.
+    let total = c.diff_bytes.expect("diffBytes with diffTooLarge");
+    assert!(total > fin_registry::plan::MAX_DIFF_BYTES as u64, "{total}");
     let diff = c.diff.unwrap();
+    assert!(
+        diff.contains(&format!("The text diff is {total} bytes")),
+        "{diff}"
+    );
     assert!(diff.len() < 1024, "{} bytes", diff.len());
     assert!(diff.contains("4 agent-facing file(s) changed"), "{diff}");
     assert!(diff.contains("roles/r1.json: "), "{diff}");
@@ -370,6 +377,7 @@ fn update_diff_over_a_megabyte_is_a_stub_and_still_needs_approval() {
     assert_eq!(plan.digest, plan_digest(&plan));
     let wire = serde_json::to_value(&plan).unwrap();
     assert_eq!(wire["agentContent"]["diffTooLarge"], json!(true));
+    assert_eq!(wire["agentContent"]["diffBytes"], json!(total));
 }
 
 #[test]

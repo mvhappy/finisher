@@ -186,3 +186,35 @@ fn a_diff_too_large_to_carry_says_so() {
         "{lines:#?}"
     );
 }
+
+#[test]
+fn a_withheld_diff_says_how_big_it_was() {
+    // `finisherd` leaves the diff out for a caller who is not a person present and says so.
+    let mut p = plan("update");
+    p["from"] = json!("1.0.0");
+    p["agentContent"]["diffWithheld"] = json!({ "reason": "notPresent", "bytes": 1234 });
+    let lines = plan_lines(&p);
+    assert!(
+        has(
+            &lines,
+            "Changes to agent-facing files are not shown to this caller (1234 bytes): a person present sees them."
+        ),
+        "{lines:#?}"
+    );
+    assert!(!has(&lines, "No agent-facing file changed."), "{lines:#?}");
+}
+
+#[test]
+fn a_tab_prints_as_two_spaces_everywhere_and_the_screens_agree() {
+    // The console's `shown` does the same (`console-plan-agent-content.test.ts`).
+    let mut p = plan("update");
+    p["from"] = json!("1.0.0");
+    p["agentContent"]["roles"][0]["title"] = json!("Ed\titor");
+    p["agentContent"]["diff"] = json!("+a\tb\n");
+    let lines = plan_lines(&p);
+    assert!(
+        has(&lines, "Role @acme/agents:editor — Ed  itor"),
+        "{lines:#?}"
+    );
+    assert!(lines.contains(&"  +a  b".to_string()), "{lines:#?}");
+}

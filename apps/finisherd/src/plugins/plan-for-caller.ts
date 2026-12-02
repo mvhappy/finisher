@@ -33,13 +33,13 @@ export function planForCaller(plan: InstallPlan, present: boolean): InstallPlan 
   const c = plan.agentContent;
   if (present || c == null) return plan;
   const scrub = dataScrubber(hostRoots());
-  const { diff, ...rest } = c;
-  const body = walk(rest, scrub) as Omit<typeof c, "diff">;
+  const { diff, diffBytes, ...rest } = c;
+  const body = walk(rest, scrub) as Omit<typeof c, "diff" | "diffBytes">;
   const shown = {
     ...body,
     roles: body.roles.map((r) => ({ ...r, title: cap(r.title) })),
     skills: body.skills.map((s) => ({ ...s, title: cap(s.title) })),
-    ...(diff == null ? {} : { diffWithheld: { reason: "notPresent" as const, bytes: Buffer.byteLength(diff) } }),
+    ...(diff == null ? {} : { diffWithheld: { reason: "notPresent" as const, bytes: diffBytes ?? Buffer.byteLength(diff) } }),
   };
   return { ...plan, agentContent: shown };
 }

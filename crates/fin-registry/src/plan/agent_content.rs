@@ -37,6 +37,9 @@ pub struct AgentContent {
     /// their sizes instead of their text. The update needs a person's approval all the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub diff_too_large: bool,
+    /// With `diff_too_large`: the true size of the full text diff, which `diff` (a summary) is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_bytes: Option<u64>,
     /// Set by `finisherd`, never here: the plan as a caller who is not a person present is shown
     /// it, with `diff` left out and its size said (fc §6.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,6 +151,7 @@ pub(super) fn build(
         skills: Vec::new(),
         diff: None,
         diff_too_large: false,
+        diff_bytes: None,
         diff_withheld: None,
     };
     for p in roles {
@@ -189,7 +193,10 @@ pub(super) fn build(
         });
     }
     if let Some(old) = installed {
-        (out.diff, out.diff_too_large) = diff(m, files, &old, MAX_DIFF_BYTES);
+        let (text, total) = diff(m, files, &old, MAX_DIFF_BYTES);
+        out.diff = text;
+        out.diff_too_large = total.is_some();
+        out.diff_bytes = total.map(|n| n as u64);
     }
     let listed = !roles.is_empty() || !prompts.is_empty() || !skills.is_empty();
     (listed || out.diff.is_some()).then_some(out)
@@ -202,7 +209,7 @@ fn diff(
     files: &dyn PackageFiles,
     old: &Installed<'_>,
     max: usize,
-) -> (Option<String>, bool) {
+) -> (Option<String>, Option<usize>) {
     let manifest = std::fs::read(old.root.join(MANIFEST_FILE))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
@@ -242,7 +249,7 @@ fn diff_paths(
     new_listed: &[String],
     old_listed: &[String],
     max: usize,
-) -> (Option<String>, bool) {
+) -> (Option<String>, Option<usize>) {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = String::new();
     // Every changed file with its old and new size, for the summary of a diff that is too big.
@@ -270,12 +277,14 @@ fn diff_paths(
         }
     }
     if total > max {
-        return (Some(too_large(total, max, &changed)), true);
+        return (Some(too_large(total, max, &changed)), Some(total));
     }
-    ((!out.is_empty()).then_some(out), false)
+    ((!out.is_empty()).then_some(out), None)
 }
 
 /// What stands for a diff of `total` bytes, more than `max`: the changed files and their sizes.
+/// Bounded whatever the diff: at most the manifest's 256 KiB limit of listed paths, one short line
+/// each.
 fn too_large(total: usize, max: usize, changed: &[(&str, Option<usize>, Option<usize>)]) -> String {
     let size = |n: Option<usize>| n.map_or_else(|| "none".to_string(), |n| format!("{n} bytes"));
     let mut out = format!(

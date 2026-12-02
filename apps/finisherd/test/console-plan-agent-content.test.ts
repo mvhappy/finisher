@@ -104,7 +104,36 @@ describe("the approval screen shows agent-facing content", () => {
     (p.agentContent!.roles[0] as { budget: object }).budget = { tokens: 1000, moneyMicros: 5_000_000 };
     (p.agentContent as { diffTooLarge: boolean }).diffTooLarge = true;
     const text = renderPlan(p).lines.join("\n");
-    expect(text).toContain("budget: tokens 1000, money $5.00");
+    // The keys are in the order `fin plugin plan` prints them: sorted.
+    expect(text).toContain("budget: money $5.00, tokens 1000");
     expect(text).toContain("(too large to show");
+  });
+
+  test("a_withheld_diff_says_how_big_it_was", () => {
+    const p = plan();
+    const c = p.agentContent as { diff?: string; diffWithheld?: object };
+    delete c.diff;
+    c.diffWithheld = { reason: "notPresent", bytes: 1234 };
+    const text = renderPlan(p).lines.join("\n");
+    expect(text).toContain("Changes to agent-facing files are not shown to this caller (1234 bytes): a person present sees them.");
+    expect(text).not.toContain("No agent-facing file changed.");
+  });
+
+  test("a_tab_prints_as_two_spaces_everywhere_like_fin_plugin_plan", () => {
+    const p = plan();
+    (p.agentContent!.roles[0] as { title: string }).title = "Ed\titor";
+    (p.agentContent as { diff: string }).diff = "+a\tb\n";
+    const lines = renderPlan(p).lines;
+    expect(lines.join("\n")).toContain("Role @acme/agents:editor — Ed  itor");
+    expect(lines).toContain("  +a  b");
+  });
+
+  test("budget_and_model_keys_print_sorted_like_fin_plugin_plan", () => {
+    const p = plan();
+    (p.agentContent!.roles[0] as { models: object }).models = { zeta: "z/1", builtin: "a/b" };
+    (p.agentContent!.roles[0] as { budget: object }).budget = { tokens: 1, moneyMicros: 2_000_000, calls: 3 };
+    const text = renderPlan(p).lines.join("\n");
+    expect(text).toContain("models: builtin a/b, zeta z/1");
+    expect(text).toContain("budget: calls 3, money $2.00, tokens 1");
   });
 });

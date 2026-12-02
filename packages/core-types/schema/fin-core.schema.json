@@ -346,6 +346,12 @@
           "description": "An update's or downgrade's unified text diff of every agent-facing file that changed\n(roles, saved prompts and skills, added and removed ones too); absent on a first\ninstall and when none changed.",
           "type": "string"
         },
+        "diffBytes": {
+          "description": "With `diff_too_large`: the true size of the full text diff, which `diff` (a summary) is not.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "diffTooLarge": {
           "description": "The diff is more than [`MAX_DIFF_BYTES`], so `diff` is a summary of the changed files and\ntheir sizes instead of their text. The update needs a person's approval all the same.",
           "type": "boolean"

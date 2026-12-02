@@ -4331,6 +4331,10 @@ export interface AgentContent {
    */
   diff?: string;
   /**
+   * With `diff_too_large`: the true size of the full text diff, which `diff` (a summary) is not.
+   */
+  diffBytes?: number;
+  /**
    * The diff is more than [`MAX_DIFF_BYTES`], so `diff` is a summary of the changed files and
    * their sizes instead of their text. The update needs a person's approval all the same.
    */

@@ -3,14 +3,12 @@
 // critic), saved prompts and skills, an update's text diff of every agent-facing file, and the
 // `blockingHooks` and `addsAgentContext` warnings with the policy a failing handler follows. The
 // wording matches `fin plugin plan` (`crates/fin/src/commands/plugin_plan.rs`). Every text a
-// package wrote goes through `shown`: a control, format (zero-width, tag) or bidi character is
-// printed as `\u{…}`, never passed on, so a title or a line of a diff cannot rewrite the screen
-// or hide text, and a change that only swaps such a character stays visible.
+// package wrote goes through `shown` (`safe`): a control, format (zero-width, tag) or bidi
+// character is printed as `\u{…}`, never passed on, and a tab as two spaces, so a title or a line
+// of a diff cannot rewrite the screen or hide text, and a change that only swaps such a
+// character stays visible.
 import type { InstallPlan } from "@finisher/core-types";
-import { CONTROL_CHARS } from "../plugins/host/log.ts";
-
-/** `value` as one line with every control, format and bidi character shown as `\u{…}`. */
-const shown = (value: unknown): string => String(value).replace(CONTROL_CHARS, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`);
+import { safe as shown } from "./safe.ts";
 
 /** Micro-USD as money: `$5.00`, `$0.0015`. */
 const usd = (micros: number): string => {
@@ -21,8 +19,11 @@ const usd = (micros: number): string => {
 /** The warnings this module words, so the plan's catch-all list leaves them out. */
 export const HOOK_WARNINGS: ReadonlySet<string> = new Set(["blockingHooks", "addsAgentContext"]);
 
+/** `{k: v, …}` as `k v, …` with the keys sorted, the order `fin plugin plan` prints them in. */
 const pairs = (o: object | null | undefined): string => {
-  const e = Object.entries(o ?? {}).filter(([, v]) => v !== undefined && v !== null);
+  const e = Object.entries(o ?? {})
+    .filter(([, v]) => v !== undefined && v !== null)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return e.length === 0 ? "none" : e.map(([k, v]) => (k === "moneyMicros" && typeof v === "number" ? `money ${usd(v)}` : `${shown(k)} ${shown(v)}`)).join(", ");
 };
 
@@ -70,7 +71,7 @@ export function agentContentLines(plan: InstallPlan): string[] {
   if (c.diff != null) {
     out.push(`Changes to agent-facing files since ${shown(plan.from ?? "the installed version")}:`);
     if (c.diffTooLarge === true) out.push("  (too large to show: the changed files and their sizes)");
-    for (const line of c.diff.split("\n")) if (line !== "") out.push(`  ${shown(line.replaceAll("\t", "  "))}`);
+    for (const line of c.diff.split("\n")) if (line !== "") out.push(`  ${shown(line)}`);
   } else if (c.diffWithheld != null) out.push(`Changes to agent-facing files are not shown to this caller (${shown(c.diffWithheld.bytes)} bytes): a person present sees them.`);
   else if (plan.action !== "install") out.push("No agent-facing file changed.");
   return out;
