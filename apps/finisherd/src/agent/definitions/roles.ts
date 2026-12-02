@@ -114,11 +114,14 @@ export class RoleCatalogue {
   /**
    * The child role `ref` a session of `parent` starts (7B Decision 17): one its `spawn.roles`
    * names, resolved now; `ROLE_UNKNOWN` when the list does not name it or its target is not here.
+   * The list is what `v` may see of it (Visibility): an entry naming a role here that `v` may not
+   * see is not there for `v`, in the match and in the refusal alike; a missing target stays.
    */
   child(parent: Role, ref: string, v: RoleViewer = {}): Role {
-    const listed = parent.spawn?.roles ?? [];
     const home = packOf(parent.id);
     const qualify = (e: string) => (isQualified(e) || home === undefined ? e : `${home}:${e}`);
+    const hidden = (e: string) => v.agent === true && this.byId(qualify(e), v) === undefined && this.byId(qualify(e)) !== undefined;
+    const listed = (parent.spawn?.roles ?? []).filter((e) => !hidden(e));
     const match = listed.filter((e) => e === ref || qualify(e) === ref);
     const refuse = (why: string, fix?: string): never => {
       throw finError(

@@ -214,6 +214,31 @@ describe("who sees a developer pack's role", () => {
     expect(catalogue.promptRoleOf("@dev/pack", "scout", { agent: true })).toBeUndefined();
     // Nor is it a candidate an agent is told of.
     expect(() => catalogue.resolve("scout", { agent: true })).toThrow(expect.objectContaining({ code: "NAME_UNQUALIFIED", details: expect.objectContaining({ candidates: [] }) }));
+    // An unknown role's refusal lists the roles its caller may see: no developer pack's to an agent.
+    const unknown = (v: { agent?: boolean }) => {
+      try {
+        catalogue.resolve("@nowhere/pack:x", v);
+      } catch (e) {
+        return JSON.stringify(e);
+      }
+      throw new Error("the role resolved");
+    };
+    expect(unknown({})).toContain("@dev/pack:scout");
+    expect(unknown({ agent: true })).not.toContain("@dev/pack");
+    // A refused spawn lists the parent's children as its caller may see them: a person every one.
+    const leadRole = catalogue.resolve("@test/pack:lead");
+    const refusal = (v: { agent?: boolean }) => {
+      try {
+        catalogue.child(leadRole, "missing", v);
+      } catch (e) {
+        return e as { details: { roles: readonly string[] }; fix: string };
+      }
+      throw new Error("the spawn was not refused");
+    };
+    expect(refusal({}).details.roles).toEqual(["@dev/pack:scout", "helper"]);
+    expect(refusal({}).fix).toContain("@dev/pack:scout");
+    expect(refusal({ agent: true }).details.roles).toEqual(["helper"]);
+    expect(refusal({ agent: true }).fix).not.toContain("@dev/pack");
     const b = await boot(packs);
     // A person starts it.
     const person = await start(b.local, b.projectId, { role: "@dev/pack:scout", mode: "draft" });
@@ -223,6 +248,13 @@ describe("who sees a developer pack's role", () => {
     const spawn = (r: string) => parent.client.call("agent.session.start", { projectId: b.projectId, role: r, prompt: `a ${r}`, harness: "fake" });
     expect(failure(await spawn("@dev/pack:scout"))).toMatchObject({ code: "ROLE_UNKNOWN", details: { role: "@dev/pack:scout" } });
     ok(await spawn("helper"));
+    // A refused spawn names no developer pack's role the agent did not name itself.
+    for (const r of ["missing", "@dev/pack:scout"]) {
+      const e = failure(await spawn(r));
+      expect(e, r).toMatchObject({ code: "ROLE_UNKNOWN", details: { role: r, parentRole: "lead", roles: ["helper"] } });
+      expect(e!.fix, r).not.toContain("@dev/pack:scout");
+    }
+    expect(JSON.stringify(failure(await spawn("missing")))).not.toContain("@dev/pack");
   });
 });
 
