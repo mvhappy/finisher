@@ -6,7 +6,7 @@
 //! the client's rule alone. A merge of a source edit holding a pack `transition.set` changes
 //! nothing on the target; a genuine undo restoring a track with a pack transition applies.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

@@ -3,7 +3,7 @@
 //! of another kind, `NOT_FOUND` for none), locked tracks, `$`-bound mattes, and conflicts by
 //! the item's mask parameters, like the effect ops'.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

@@ -3,7 +3,7 @@
 //! the edit authored fresh at the head, both orders converge, and an undo's word times map
 //! through a start trim.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

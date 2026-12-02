@@ -6,7 +6,7 @@
 //! applies (undo, redo, revert, recovery; `caption.setWords` as an inverse) and replay re-run
 //! committed words and do not re-judge them; a client's `caption.setWords` (plan 8C) is judged.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

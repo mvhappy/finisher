@@ -4,7 +4,7 @@
 
 #![cfg(not(any(feature = "test-skew-additive", feature = "test-skew-breaking")))]
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{

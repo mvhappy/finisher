@@ -3,7 +3,7 @@
 //! `asset_hash_missing` is the `ASSET_HASH_MISSING {assets}` refusal a bundle export or a cloud
 //! upload answers with.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{AssetHash, asset_hash_missing, assets_without_hash};

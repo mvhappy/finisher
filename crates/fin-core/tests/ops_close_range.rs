@@ -2,7 +2,7 @@
 //! carved, then later items move back by its length, recorded as one shift; the inverse opens
 //! the range again and puts back what was in it.
 
-mod common;
+use crate::common;
 
 use common::moves::link;
 use common::*;
