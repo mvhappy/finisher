@@ -80,16 +80,16 @@ describe("a decided job's own analysis inherits its decision", () => {
 
 describe("a hook job of an agent's or MCP client's event decides its submit without a person", () => {
   /** A hook job of `owner` whose handler `h` calls `job.submit` once; the handler's reply (each call's `{value}` or `{error}`). */
-  async function hookSubmit(r: World, owner: JobOwner, grants: ReadonlyArray<Permission> = SUBMIT): Promise<Array<{ value?: unknown; error?: string }>> {
+  async function hookSubmit(r: World, owner: JobOwner, grants: ReadonlyArray<Permission> = SUBMIT): Promise<Array<{ value?: unknown; error?: string; message?: string }>> {
     const dir = probeDir(r.cold.serverData);
     writeFileSync(join(dir, "kinds.json"), JSON.stringify([{ kind: "plugin.analyze", version: 1 }, { kind: "plugin.hook", version: 1 }]));
-    writeFileSync(join(dir, "hooks.json"), JSON.stringify({ handlers: { h: { calls: [{ method: "job.submit", params: { kind: ANALYZE_KIND, params: r.cold.run(writes(), { n: 7 }) } }] } } }));
+    writeFileSync(join(dir, "hooks.json"), JSON.stringify({ handlers: { h: { fullErrors: true, calls: [{ method: "job.submit", params: { kind: ANALYZE_KIND, params: r.cold.run(writes(), { n: 7 }) } }] } } }));
     const job = await Effect.runPromise(
       r.cold.engine.submit(owner, { kind: HOOK_KIND, params: { handler: "h", request: { event: "PostCommand", v: 1, payload: {} } }, via: VIA, rights: r.cold.rightsOf(owner, grants), project: P1, priority: "interactive", maxAttempts: 1 }),
     );
     const done = await r.cold.wait(job.id);
     expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
-    return JSON.parse((done.result as { text: string }).text) as Array<{ value?: unknown; error?: string }>;
+    return JSON.parse((done.result as { text: string }).text) as Array<{ value?: unknown; error?: string; message?: string }>;
   }
 
   test("hook_child_of_plugin_without_egress_runs (mcp): decided with no egress, admitted, run", async () => {
@@ -102,7 +102,10 @@ describe("a hook job of an agent's or MCP client's event decides its submit with
 
   test("hook_child_of_net_plugin_refused_unless_ticked (mcp): refused naming the tick; ticked, it runs", async () => {
     const r = await world([...SUBMIT, NET]);
-    expect(await hookSubmit(r, MCP, [...SUBMIT, NET])).toEqual([{ error: "PLUGIN_PERMISSION_DENIED" }]);
+    // What the plugin's process receives (the call reply carries code, message and details): the message names the tick.
+    const [refused] = await hookSubmit(r, MCP, [...SUBMIT, NET]);
+    expect(refused).toMatchObject({ error: "PLUGIN_PERMISSION_DENIED" });
+    expect(refused?.message).toContain(`finisherd plugin agents ${ID} allow`);
     expect(analyses(r, MCP)).toHaveLength(0);
     r.cold.tables.setAgentsUnasked(ID, true, 2);
     expect(await hookSubmit(r, MCP, [...SUBMIT, NET])).toEqual([{ value: "ok" }]);
