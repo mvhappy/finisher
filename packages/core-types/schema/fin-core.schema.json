@@ -21430,6 +21430,14 @@
       ],
       "type": "object"
     },
+    "PluginHold": {
+      "description": "A permission that lets a plugin send data out (`where.pluginHolds`, 8J Task 4).",
+      "enum": [
+        "net",
+        "secrets"
+      ],
+      "type": "string"
+    },
     "PluginHookProject": {
       "description": "The project an event belongs to, as a plugin handler reads it: its id, never its folder\n(#439). An older host's `dir` is ignored.",
       "properties": {
@@ -23196,6 +23204,51 @@
         "text"
       ],
       "type": "object"
+    },
+    "PromptBudget": {
+      "additionalProperties": false,
+      "description": "A saved prompt's budget: the session's limits (`0` allowed, as `agent.session.start`'s).",
+      "properties": {
+        "modelCallsPerRun": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "moneyMicros": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "toolCallsPerRun": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wallMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PromptDefault": {
+      "anyOf": [
+        {
+          "format": "int64",
+          "type": "integer"
+        },
+        {
+          "maxLength": 2000,
+          "type": "string"
+        }
+      ],
+      "description": "A parameter's default: an integer, or text (an `int`'s digits, an enum's value)."
     },
     "Provenance": {
       "description": "A session's provenance, as the agent-trace store stamps it on every content entry that is\nnot a session or a turn (those carry the same fields flat).",
@@ -25777,6 +25830,215 @@
         }
       ]
     },
+    "RoleBudget": {
+      "additionalProperties": false,
+      "description": "The role's budget: lower than the server's defaults, never higher.",
+      "properties": {
+        "modelCallsPerRun": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "moneyMicros": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "toolCallsPerRun": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "wallMs": {
+          "format": "uint64",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RoleDefinition": {
+      "additionalProperties": false,
+      "description": "A role definition as its file writes it.",
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/RoleBudget"
+        },
+        "critic": {
+          "const": true,
+          "description": "Declares the critic (8J Task 5): only ever `true`.",
+          "type": "boolean"
+        },
+        "defaultMode": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "modeCeiling": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "models": {
+          "$ref": "#/$defs/RoleModels"
+        },
+        "name": {
+          "description": "The local name (`<pack>:<name>` is its qualified id).",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "prompt": {
+          "$ref": "#/$defs/RolePrompt"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/RoleRule"
+          },
+          "type": "array"
+        },
+        "spawn": {
+          "$ref": "#/$defs/RoleSpawn"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "tools": {
+          "$ref": "#/$defs/RoleTools"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "prompt",
+        "modeCeiling",
+        "defaultMode",
+        "models",
+        "rules",
+        "tools",
+        "budget"
+      ],
+      "type": "object"
+    },
+    "RoleModels": {
+      "additionalProperties": false,
+      "description": "The model a session of the role uses when the starter names none, per harness (and preset).",
+      "properties": {
+        "builtin": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "claudeCode": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "codex": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "local": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RolePrompt": {
+      "additionalProperties": false,
+      "properties": {
+        "skills": {
+          "description": "`fin guide` topics.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "skills"
+      ],
+      "type": "object"
+    },
+    "RoleRule": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "description": "A command glob (`render`, `asset.*`, `plugin:@acme/*`, `tool:Bash(curl *)`).",
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_.:@/*() -]+$",
+          "type": "string"
+        },
+        "effect": {
+          "$ref": "#/$defs/RuleEffect"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "where": {
+          "$ref": "#/$defs/RuleWhere"
+        }
+      },
+      "required": [
+        "id",
+        "effect",
+        "command"
+      ],
+      "type": "object"
+    },
+    "RoleSpawn": {
+      "additionalProperties": false,
+      "description": "The roles a session of this one may start as children.",
+      "properties": {
+        "maxChildren": {
+          "format": "uint8",
+          "maximum": 8,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roles"
+      ],
+      "type": "object"
+    },
+    "RoleTools": {
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "description": "Names of [`ROLE_TOOLS`], at least one (checked).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "allow"
+      ],
+      "type": "object"
+    },
     "RootState": {
       "description": "A root's state (Decision 17): `online` carries the identity measured now (its key may\ndiffer from the stored one when the change was confirmed harmless); every other state\nputs the library offline with its catalog intact (Decision 18).",
       "oneOf": [
@@ -25931,6 +26193,57 @@
         "key",
         "histogram"
       ],
+      "type": "object"
+    },
+    "RuleEffect": {
+      "enum": [
+        "allow",
+        "ask",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "RuleWhere": {
+      "additionalProperties": false,
+      "description": "The conditions a rule applies under; all that are present must hold.",
+      "properties": {
+        "branch": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "bytesOver": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "costOver": {
+          "description": "Never in a role (`notSupported`, #185: no per-call cost estimate yet); kept in the type\nbecause the other layers read it.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "minutesOver": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "pluginHolds": {
+          "description": "At least one, each once (checked).",
+          "items": {
+            "$ref": "#/$defs/PluginHold"
+          },
+          "type": "array"
+        },
+        "preset": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "Runtime": {
@@ -26375,6 +26688,100 @@
         "reason"
       ],
       "type": "object"
+    },
+    "SavedPrompt": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/PromptBudget"
+        },
+        "mode": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "params": {
+          "description": "At most [`PROMPT_PARAMS_MAX`] (checked, not in the schema: an array bound would type it\nas tuples).",
+          "items": {
+            "$ref": "#/$defs/SavedPromptParam"
+          },
+          "type": "array"
+        },
+        "role": {
+          "description": "The role's local name.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "type": "string"
+        },
+        "template": {
+          "maxLength": 20000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "role",
+        "mode",
+        "template",
+        "params"
+      ],
+      "type": "object"
+    },
+    "SavedPromptParam": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "$ref": "#/$defs/PromptDefault"
+        },
+        "max": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "min": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SavedPromptParamType"
+        },
+        "values": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "SavedPromptParamType": {
+      "enum": [
+        "int",
+        "string",
+        "enum"
+      ],
+      "type": "string"
     },
     "ScanBatch": {
       "additionalProperties": false,
