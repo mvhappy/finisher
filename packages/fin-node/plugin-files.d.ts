@@ -1,4 +1,5 @@
 import type { FileInput, FileOutput, FileResult, FileRun } from "@finisher/core-types";
+import type { CommitCancel } from "./probe.js";
 
 /**
  * The run's input of the source `path` beneath the canonical `root` (8L Task 4, Decision 4):
@@ -34,6 +35,40 @@ export declare function pluginFileOutputs(outDir: string, files: ReadonlyArray<F
  * `false`. Rejects `IO_ERROR`.
  */
 export declare function pluginFileMatches(path: string, bytes: number, blake3: string): Promise<boolean>;
+
+/** How `pluginFileMove` moves: confined to `root` (identity `rootId`, `"<dev>:<ino>"`), never over a file. */
+export interface PluginFileMoveOptions {
+  /** Copy rather than rename. */
+  copy: boolean;
+  /** A copy leaves the source where it was. */
+  keepSource: boolean;
+  /** Land `0644 & !umask` (Windows: the folder's inherited ACL; a public move there always copies). */
+  publicMode: boolean;
+  root: string;
+  rootId: string;
+  /** The source must be the file of identity `expectId` and `expectSize` bytes (`SHM_REFUSED {reason: changed}`); both or neither. */
+  expectId?: string | null;
+  expectSize?: number | null;
+  /** Test-hooks builds only: the no-replace rename takes the link fallback (a final move that copies). */
+  linkFallback?: boolean | null;
+}
+
+/**
+ * Moves `from` (absolute; no link at any component) to `to` (absolute, below `options.root`) by
+ * fin-shm's confined, no-replace commit (8L Task 6 review): `to`'s folder reached from the root's
+ * handle one component at a time without following a link (missing folders made there), the
+ * move relative to the folder walked. Resolves the identity (`"<dev>:<ino>"`) of the file now at
+ * `to`, from the handle moved or written, never from `to`'s path. Rejects `SHM_REFUSED {reason}`:
+ * `exists`, `escapes`, `changed`, `noSpace`, `cancelled`, …
+ */
+export declare function pluginFileMove(from: string, to: string, cap: number, options: PluginFileMoveOptions, cancel?: CommitCancel | null): Promise<string>;
+
+/**
+ * Removes `path` (absolute, below `root` of identity `rootId`) if it is still the file of
+ * identity `id`: its folder reached from the root's handle without following a link or making
+ * anything, the name unlinked relative to it. Resolves whether it was removed.
+ */
+export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string): Promise<boolean>;
 
 /**
  * A `plugin.file` job's answer as fin-plugin-api's `FileResult::decode_checked` reads it against

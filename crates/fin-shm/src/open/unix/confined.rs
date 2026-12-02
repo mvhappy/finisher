@@ -9,8 +9,8 @@ use std::path::{Component, Path};
 
 use libc::c_int;
 
-use super::{cname, openat, stat_fd, stat_nofollow};
-use crate::checks::{Fail, Reason};
+use super::{cname, facts_of, openat, stat_fd, stat_nofollow};
+use crate::checks::{Fail, Kind, Reason};
 
 fn escapes(message: impl Into<String>) -> Fail {
     Fail::new(Reason::Escapes, message)
@@ -34,6 +34,19 @@ pub(super) fn open_dest_dir<'p>(
             "the destination needs a directory and a name",
         ));
     };
+    let cur = walk(root, root_id, dir, true)?
+        .ok_or_else(|| Fail::io(io::Error::from_raw_os_error(libc::ENOENT)))?;
+    Ok((cur, cname(name)?, name))
+}
+
+/// `dir` (below `root`) reached from `root`'s handle as [`open_dest_dir`] reaches it, making a
+/// missing folder only with `make` (without: `None`).
+fn walk(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    dir: &Path,
+    make: bool,
+) -> Result<Option<OwnedFd>, Fail> {
     let rel = dir.strip_prefix(root).map_err(|_| {
         escapes("the destination is not inside the folder the commit is confined to")
     })?;
@@ -74,21 +87,69 @@ pub(super) fn open_dest_dir<'p>(
                 "the destination's folder has a `.` or `..` segment",
             ));
         };
-        cur = open_or_make_dir(&cur, &cname(seg)?, seg)?;
+        match open_or_make_dir(&cur, &cname(seg)?, seg, make)? {
+            Some(next) => cur = next,
+            None => return Ok(None),
+        }
     }
-    Ok((cur, cname(name)?, name))
+    Ok(Some(cur))
+}
+
+/// `commit::remove_confined`: `path`'s folder walked from `root` (nothing made), then the name
+/// unlinked relative to that folder's handle if it is a file of identity `id`. A swap of the name
+/// between the check and the unlink is a race inside the walked folder only.
+pub(crate) fn remove(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    path: &Path,
+    id: (u64, u64),
+) -> Result<bool, Fail> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(Fail::new(
+            Reason::NotAbsolute,
+            "the file needs a directory and a name",
+        ));
+    };
+    let Some(dfd) = walk(root, root_id, dir, false)? else {
+        return Ok(false);
+    };
+    let name = cname(name)?;
+    match stat_nofollow(dfd.as_raw_fd(), &name) {
+        Ok(st) if facts_of(&st).kind == Kind::File && facts_of(&st).id == id => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(false),
+        Err(e) => return Err(Fail::io(e)),
+    }
+    // SAFETY: a valid descriptor and C string; `unlinkat` never follows a link at `name`.
+    if unsafe { libc::unlinkat(dfd.as_raw_fd(), name.as_ptr(), 0) } < 0 {
+        let e = io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ENOENT) {
+            Ok(false)
+        } else {
+            Err(Fail::io(e))
+        };
+    }
+    Ok(true)
 }
 
 /// The folder `name` of `parent`, never through a link: opened `O_NOFOLLOW | O_DIRECTORY`, made
-/// with `mkdirat` (`0777 & !umask`) when missing.
-fn open_or_make_dir(parent: &OwnedFd, name: &CStr, shown: &OsStr) -> Result<OwnedFd, Fail> {
+/// with `mkdirat` (`0777 & !umask`) when missing and `make` (else `None`).
+fn open_or_make_dir(
+    parent: &OwnedFd,
+    name: &CStr,
+    shown: &OsStr,
+    make: bool,
+) -> Result<Option<OwnedFd>, Fail> {
     const FLAGS: c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let pfd = parent.as_raw_fd();
     for _ in 0..3 {
         let e = match openat(pfd, name, FLAGS, 0) {
-            Ok(fd) => return Ok(fd),
+            Ok(fd) => return Ok(Some(fd)),
             Err(e) => e,
         };
+        if e.raw_os_error() == Some(libc::ENOENT) && !make {
+            return Ok(None);
+        }
         if e.raw_os_error() == Some(libc::ENOENT) {
             // SAFETY: a valid descriptor and C string; `mkdirat` never follows a link at `name`
             // (an existing one, dangling or not, is `EEXIST`, and the open above refuses it).

@@ -54,9 +54,9 @@ pub use layout::{
     decode_header, encode_header,
 };
 pub use open::{
-    CommitCancel, CommitOptions, checked_open, commit_output, commit_output_copy,
-    commit_output_no_replace, commit_output_with, create_new_output, create_output,
-    create_output_dir, read_checked, write_input, write_input_from,
+    CommitCancel, CommitOptions, Expect, checked_open, commit_output, commit_output_copy,
+    commit_output_identified, commit_output_no_replace, commit_output_with, create_new_output,
+    create_output, create_output_dir, read_checked, remove_confined, write_input, write_input_from,
 };
 pub use ring::{RingReader, RingWriter, SlotState};
 pub use sync::sync_file;

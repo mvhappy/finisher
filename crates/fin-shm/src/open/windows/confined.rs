@@ -45,9 +45,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateDirectoryW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo, FileDispositionInfoEx, OPEN_EXISTING,
-    RemoveDirectoryW, SetFileInformationByHandle,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo, FileDispositionInfoEx,
+    OPEN_EXISTING, RemoveDirectoryW, SetFileInformationByHandle,
 };
 
 use super::{
@@ -365,7 +365,7 @@ pub(super) fn commit(
     to: &Path,
     cap: u64,
     plan: &Plan,
-) -> Result<(), Fail> {
+) -> Result<(u64, u64), Fail> {
     let held = hold(root, plan.confine_id, to)?;
     crate::hooks::run_after_confined_walk();
     let dir = held
@@ -385,7 +385,7 @@ pub(super) fn commit(
                 if verdict.is_err() {
                     let _ = delete_now(&src.file);
                 }
-                return verdict;
+                return verdict.map(|()| src.facts.id);
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
             Err(e) => return Err(move_refusal(e, plan)),
@@ -427,8 +427,10 @@ pub(super) fn commit(
             ));
         }
     }
+    let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| crate::sync::sync_file(&out).map_err(Fail::io))
+        .and_then(|()| info(&out).map(|f| id = f.id))
         .and_then(|()| move_into(&out, dir, &name).map_err(|e| move_refusal(e, plan)));
     if let Err(f) = done {
         return Err(with_removal(
@@ -443,6 +445,57 @@ pub(super) fn commit(
     // The source was opened with `DELETE` for this (`Mode::CopyOut`). A failure leaves the job's
     // output beside a committed export, which the caller's rerun removes (Decision 16): not an
     // error of the commit.
-    let _ = delete_now(&src.file);
-    Ok(())
+    if !plan.keep_source {
+        let _ = delete_now(&src.file);
+    }
+    Ok(id)
+}
+
+/// `commit::remove_confined` on Windows (compiled and linted only, as the confined commit): the
+/// file's folder held from `root` as a commit holds it (a missing folder: nothing to remove), the
+/// file opened by its path without following a reparse point and verified by its final path as
+/// the held folder's plus its name, then deleted by its handle if it is a file of identity `id`.
+pub(crate) fn remove(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    path: &Path,
+    id: (u64, u64),
+) -> Result<bool, Fail> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(Fail::new(
+            Reason::NotAbsolute,
+            "the file needs a directory and a name",
+        ));
+    };
+    // `hold` makes missing folders; removing from one that is gone makes nothing.
+    if std::fs::symlink_metadata(dir).is_err() {
+        return Ok(false);
+    }
+    let held = hold(root, root_id, path)?;
+    let name: Vec<u16> = name.encode_wide().collect();
+    let at = join(
+        &split(dir).map(|(v, segs)| segs.iter().fold(v, |acc, s| join(&acc, s)))?,
+        &name,
+    );
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let h = match create_file(
+        &at,
+        DELETE | FILE_READ_ATTRIBUTES,
+        share,
+        OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT,
+    ) {
+        Ok(h) => h,
+        Err(f) if f.reason == Reason::Missing => return Ok(false),
+        Err(f) => return Err(f),
+    };
+    if final_path(&h).ok() != Some(child_of(&held.last_path, &name)) {
+        return Ok(false);
+    }
+    let f = info(&h)?;
+    if f.kind != Kind::File || f.id != id {
+        return Ok(false);
+    }
+    delete_now(&h).map_err(Fail::io)?;
+    Ok(true)
 }

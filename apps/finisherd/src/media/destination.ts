@@ -301,8 +301,9 @@ export interface ExportFolder {
   /** How a refusal names it: project-relative inside the project, its name outside it. */
   readonly file: ExportFile;
   readonly problem?: DestinationProblem;
-  /** The project's real root (what placed files are named relative to). */
+  /** The project's real root (what placed files are named relative to) and its identity as checked. */
   readonly root?: string;
+  readonly rootId?: string;
   /**
    * Where a placement starts (8L Task 6 review): the nearest existing folder of `dir` (itself when
    * it exists) and its identity (`"<dev>:<ino>"`) as these checks saw it. The placement walks from
@@ -346,8 +347,10 @@ export async function exportFolder(
       break;
     }
     if (boundary === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
-    const atRoot = boundary.root === g.real && boundary.rootId === (await identity(g.root));
-    const found: ExportFolder = { dir: g.real, file: reported(g.real, g.root), root: g.root, boundary, atRoot };
+    const rootId = await identity(g.root);
+    if (rootId === undefined) return { dir: asked, file: lexical, problem: "notWritable" };
+    const atRoot = boundary.root === g.real && boundary.rootId === rootId;
+    const found: ExportFolder = { dir: g.real, file: reported(g.real, g.root), root: g.root, rootId, boundary, atRoot };
     return (await writable(g.real)) ? found : { ...found, problem: "notWritable" };
   } catch (e) {
     // A stalled volume (#218): retryable `MEDIA_BUSY`, naming no host path.

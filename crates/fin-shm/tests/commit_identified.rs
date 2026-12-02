@@ -1,0 +1,178 @@
+//! An identified commit and a confined removal (plan 8L Task 6 review, a file command's export):
+//! `commit_output_identified` answers the identity of the file now at the destination from the
+//! handle it moved or wrote (a rename keeps the source's), holds the source to an expected
+//! identity and size (`changed` otherwise), and with `keep_source` a copy leaves the source where
+//! it was; `remove_confined` reaches the file's folder from the root's handle without following a
+//! link or making anything, and unlinks the name only while it is the file of the given identity.
+
+#![cfg(unix)]
+
+use std::io::Write;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use fin_core::CoreError;
+use fin_shm::{CommitOptions, Expect, commit_output_identified, remove_confined};
+
+const CAP: u64 = 1 << 20;
+
+struct Tree {
+    _t: tempfile::TempDir,
+    out: PathBuf,
+    root: PathBuf,
+    outside: PathBuf,
+}
+
+fn tree() -> Tree {
+    let t = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(t.path()).unwrap();
+    for d in ["out", "project", "outside"] {
+        std::fs::create_dir(base.join(d)).unwrap();
+    }
+    Tree {
+        out: base.join("out"),
+        root: base.join("project"),
+        outside: base.join("outside"),
+        _t: t,
+    }
+}
+
+fn output(t: &Tree, name: &str, bytes: &[u8]) -> PathBuf {
+    let p = t.out.join(name);
+    fin_shm::create_output(&p)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
+    p
+}
+
+fn id(p: &Path) -> (u64, u64) {
+    let m = std::fs::symlink_metadata(p).unwrap();
+    (m.dev(), m.ino())
+}
+
+fn reason(e: &CoreError) -> &str {
+    assert_eq!(e.code, "SHM_REFUSED", "{e:?}");
+    e.details["reason"].as_str().unwrap()
+}
+
+fn opts(root: &Path, copy: bool) -> CommitOptions<'_> {
+    CommitOptions {
+        copy,
+        replace: false,
+        public_mode: false,
+        cancel: None,
+        confine: Some(root),
+        confine_id: Some(id(root)),
+    }
+}
+
+#[test]
+fn identified_rename_answers_the_moved_files_identity() {
+    let t = tree();
+    let from = output(&t, "a.vtt", b"WEBVTT\n");
+    let before = id(&from);
+    let to = t.root.join("x").join("a.vtt");
+    let got =
+        commit_output_identified(&from, &to, CAP, &opts(&t.root, false), false, None).unwrap();
+    assert_eq!(got, before);
+    assert_eq!(id(&to), got);
+}
+
+#[test]
+fn identified_copy_keeps_its_source_and_answers_the_copys_identity() {
+    let t = tree();
+    let from = output(&t, "a.vtt", b"WEBVTT\n");
+    let to = t.root.join("a.vtt");
+    let got = commit_output_identified(&from, &to, CAP, &opts(&t.root, true), true, None).unwrap();
+    assert_eq!(id(&to), got);
+    assert_ne!(got, id(&from));
+    assert_eq!(std::fs::read(&from).unwrap(), b"WEBVTT\n");
+    // Without `keep_source` a copy removes it, as an export's commit does.
+    let b = output(&t, "b.vtt", b"WEBVTT\n");
+    commit_output_identified(
+        &b,
+        &t.root.join("b.vtt"),
+        CAP,
+        &opts(&t.root, true),
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(!b.exists());
+}
+
+#[test]
+fn identified_commit_holds_the_source_to_its_expected_identity_and_size() {
+    let t = tree();
+    let from = output(&t, "a.vtt", b"WEBVTT\n");
+    let to = t.root.join("a.vtt");
+    let other = Expect {
+        id: (id(&from).0, id(&from).1 + 1),
+        size: 7,
+    };
+    let e = commit_output_identified(&from, &to, CAP, &opts(&t.root, false), false, Some(other))
+        .unwrap_err();
+    assert_eq!(reason(&e), "changed");
+    let short = Expect {
+        id: id(&from),
+        size: 6,
+    };
+    let e = commit_output_identified(&from, &to, CAP, &opts(&t.root, false), false, Some(short))
+        .unwrap_err();
+    assert_eq!(reason(&e), "changed");
+    assert!(!to.exists());
+    let right = Expect {
+        id: id(&from),
+        size: 7,
+    };
+    assert_eq!(
+        commit_output_identified(&from, &to, CAP, &opts(&t.root, false), false, Some(right))
+            .unwrap(),
+        right.id
+    );
+}
+
+#[test]
+fn remove_confined_unlinks_only_its_own_file_and_never_through_a_link() {
+    let t = tree();
+    std::fs::create_dir(t.root.join("d")).unwrap();
+    let mine = t.root.join("d").join(".stage");
+    std::fs::write(&mine, b"x").unwrap();
+    let mine_id = id(&mine);
+    // Another file of that name: left alone.
+    assert!(
+        !remove_confined(
+            &t.root,
+            Some(id(&t.root)),
+            &mine,
+            (mine_id.0, mine_id.1 + 1)
+        )
+        .unwrap()
+    );
+    assert!(mine.exists());
+    // Through a folder swapped for a link: refused, and the file the link reaches stays.
+    std::fs::rename(t.root.join("d"), t.outside.join("d")).unwrap();
+    std::os::unix::fs::symlink(t.outside.join("d"), t.root.join("d")).unwrap();
+    let e = remove_confined(&t.root, Some(id(&t.root)), &mine, mine_id).unwrap_err();
+    assert_eq!(reason(&e), "escapes");
+    assert!(t.outside.join("d").join(".stage").exists());
+    std::fs::remove_file(t.root.join("d")).unwrap();
+    // A folder that is gone is not made.
+    assert!(
+        !remove_confined(
+            &t.root,
+            Some(id(&t.root)),
+            &t.root.join("gone").join("x"),
+            mine_id
+        )
+        .unwrap()
+    );
+    assert!(!t.root.join("gone").exists());
+    // Its own file: removed.
+    std::fs::create_dir(t.root.join("e")).unwrap();
+    let own = t.root.join("e").join(".stage");
+    std::fs::write(&own, b"x").unwrap();
+    assert!(remove_confined(&t.root, Some(id(&t.root)), &own, id(&own)).unwrap());
+    assert!(!own.exists());
+}

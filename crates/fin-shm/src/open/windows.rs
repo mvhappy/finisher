@@ -467,7 +467,10 @@ fn move_fail(e: io::Error) -> Fail {
     Fail::io(e)
 }
 
-pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
+pub(crate) use confined::remove as remove_confined;
+
+/// The move (`commit::commit`): answers the identity of the file now at `to`, from its handle.
+pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(u64, u64), Fail> {
     if let Some(root) = plan.confine {
         return confined::commit(src, root, to, cap, plan);
     }
@@ -480,7 +483,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
                 if verdict.is_err() {
                     let _ = delete_on_close(&src.file);
                 }
-                return verdict;
+                return verdict.map(|()| src.facts.id);
             }
             Err(e) if e.raw_os_error() == Some(ERROR_NOT_SAME_DEVICE as i32) => {}
             Err(e) => return Err(move_fail(e)),
@@ -499,7 +502,9 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         .create_new(true)
         .open(&tmp)
         .map_err(Fail::io)?;
+    let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan).and_then(|()| {
+        id = info(&out)?.id;
         drop(out);
         if plan.replace {
             std::fs::rename(&tmp, to).map_err(Fail::io)
@@ -511,6 +516,8 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         let _ = std::fs::remove_file(&tmp);
         return Err(f);
     }
-    let _ = delete_on_close(&src.file);
-    Ok(())
+    if !plan.keep_source {
+        let _ = delete_on_close(&src.file);
+    }
+    Ok(id)
 }

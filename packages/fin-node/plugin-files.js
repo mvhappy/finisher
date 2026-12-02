@@ -22,6 +22,16 @@ export async function pluginFileMatches(path, bytes, blake3) {
   return JSON.parse(await call(native.pluginFileMatches(path, bytes, blake3)));
 }
 
+/** A confined, no-replace move answering the moved file's identity; see `plugin-files.d.ts`. */
+export async function pluginFileMove(from, to, cap, options, cancel) {
+  return JSON.parse(await call(sync(() => native.pluginFileMove(from, to, cap, options, cancel ?? null))));
+}
+
+/** `path` removed if it is still the file of identity `id`; see `plugin-files.d.ts`. */
+export async function pluginFileRemove(root, rootId, path, id) {
+  return JSON.parse(await call(sync(() => native.pluginFileRemove(root, rootId, path, id))));
+}
+
 /** A `plugin.file` job's answer decoded and checked against its run; see `plugin-files.d.ts`. */
 export function pluginFileResultCheck(result, run, produces) {
   return JSON.parse(sync(() => native.pluginFileResultCheck(JSON.stringify(result ?? null), JSON.stringify(run), [...produces])));
