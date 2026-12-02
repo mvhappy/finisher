@@ -56,6 +56,17 @@ describe("a command's MCP description", () => {
     expect(commandDescription(i, catalogue({}), mcp, scrub)).toBe("cmd.title\nn: cmd.n");
   });
 
+  test("an argument name that is no token is left out, for every caller", () => {
+    const i = info("cmd.title", { "\u001b[2Jx": { type: "string", description: "cmd.x" }, ok: { type: "string", description: "cmd.ok" }, box: { type: "object", properties: { "a b": { type: "string", description: "cmd.ab" } } } });
+    const en = catalogue({ "cmd.title": "T", "cmd.x": "bad", "cmd.ok": "fine", "cmd.ab": "bad too" });
+    for (const caller of [agent, mcp, person]) {
+      const text = commandDescription(i, en, caller, scrub);
+      expect(text).not.toContain("\u001b");
+      expect(text).not.toContain("a b");
+      expect(text).toBe("T\nok: fine");
+    }
+  });
+
   test("a command with no arguments is its title", () => {
     expect(commandDescription(info("cmd.title", {}), catalogue({ "cmd.title": "Tidy" }), agent, scrub)).toBe("Tidy");
   });

@@ -30,7 +30,7 @@ import { finError } from "../errors.ts";
 import type { PluginNames, PluginSpelling } from "../agent/command-of.ts";
 import type { ControlStore } from "../control/db.ts";
 import { commandName, parseCommandName } from "./host/commands.ts";
-import { CONTROL_CHARS } from "./host/log.ts";
+import { scrubData } from "./host/command-data.ts";
 
 /** What a manifest says of one command's names. */
 export type ManifestCommand = Pick<CommandContribution, "name" | "aliases">;
@@ -256,11 +256,14 @@ const cutBytes = (t: string, max: number): string => {
   return out;
 };
 
-/** Each property of `schema` with a description key, nested ones as `box.deep`; names are tokens (validation). */
+/** `[A-Za-z][A-Za-z0-9_]{0,63}`: what validation requires of an argument name (`command_text.rs` `property_name_ok`). */
+const TOKEN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/** Each property of `schema` with a description key, nested ones as `box.deep`; a name that is no token (a manifest an older host accepted) is left out, with what is under it. */
 function describedArgs(schema: unknown, prefix: string, out: Array<{ name: string; key: string }>, depth = 0): void {
   if (depth > 16 || schema === null || typeof schema !== "object") return;
   const o = schema as { properties?: Record<string, unknown>; items?: unknown };
-  for (const [name, child] of Object.entries(o.properties ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [name, child] of Object.entries(o.properties ?? {}).filter(([n]) => TOKEN.test(n)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const at = prefix === "" ? name : `${prefix}.${name}`;
     const d = (child as { description?: unknown } | null)?.description;
     if (typeof d === "string") out.push({ name: at, key: d });
@@ -287,7 +290,7 @@ export function commandDescription(
   const guard = actsForAgent(caller);
   const say = (key: string, cap: (t: string) => string): string => {
     const t = text(key) ?? key;
-    return guard ? cap(scrub(t.replace(CONTROL_CHARS, " "))) : t;
+    return guard ? cap(scrubData(t, scrub) as string) : t;
   };
   const lines = [say(info.title, (t) => [...t].slice(0, TITLE_MAX_CHARS).join(""))];
   const args: Array<{ name: string; key: string }> = [];

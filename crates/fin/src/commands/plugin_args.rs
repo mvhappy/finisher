@@ -118,6 +118,20 @@ fn find<'a>(props: &[(&'a str, &'a Value)], flag: &str) -> Option<(&'a str, &'a 
         .copied()
 }
 
+/// `text` with each control, format or separator character written out (`\u{1b}`), so a
+/// manifest's enum value cannot send a terminal sequence or reorder what is printed.
+fn shown(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if fin_plugin_api::forbidden_char(c) {
+                c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
 /// What a command's arguments look like on the command line, from its schema
 /// (`--op <command|look> [--count <integer>] [--dry]`).
 pub fn usage_args(schema: &Value) -> String {
@@ -130,7 +144,7 @@ pub fn usage_args(schema: &Value) -> String {
             Some(e) => format!(
                 "<{}>",
                 e.iter()
-                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+                    .map(|v| shown(&v.as_str().map_or_else(|| v.to_string(), str::to_string)))
                     .collect::<Vec<_>>()
                     .join("|")
             ),

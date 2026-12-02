@@ -139,3 +139,26 @@ fn fin_help_prints_token_names_only() {
     assert_eq!(err.code, "USAGE", "{err:?}");
     assert!(!err.message.chars().any(char::is_control), "{err:?}");
 }
+
+/// An enum value is shown as the manifest wrote it unless it holds a control, format or
+/// separator character: that is written out (`\u{1b}`), never sent to the terminal.
+#[test]
+fn fin_help_escapes_enum_values_with_unseen_characters() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "mode": { "type": "string", "enum": ["a\u{1b}[2J", "b\u{202e}c", "z\u{200b}", "ok", "\u{200d}x"] },
+            "odd": { "type": "string", "enum": [{ "k": "v\u{7}" }] },
+        },
+        "additionalProperties": false,
+    });
+    let usage = usage_args(&schema);
+    assert!(
+        !usage.chars().any(fin_plugin_api::forbidden_char),
+        "{usage:?}"
+    );
+    assert!(
+        usage.contains("a\\u{1b}[2J|b\\u{202e}c|z\\u{200b}|ok|\u{200d}x"),
+        "{usage:?}"
+    );
+}

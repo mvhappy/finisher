@@ -50,15 +50,55 @@ pub fn text_key_ok(s: &str) -> bool {
         })
 }
 
-/// A character no command text holds: a control (C0, DEL, C1), a bidi control, a line or
-/// paragraph separator, or a Unicode tag character (hidden ASCII).
+/// Unicode category `Cf` (format characters) by range, as of Unicode 16, less ZWNJ and ZWJ
+/// (U+200C, U+200D: Persian and Indic words and joined emoji need them). The bidi controls,
+/// the zero-width ones, the invisible operators and the tag characters are all in it.
+const FORMAT: &[(u32, u32)] = &[
+    (0x00ad, 0x00ad),
+    (0x0600, 0x0605),
+    (0x061c, 0x061c),
+    (0x06dd, 0x06dd),
+    (0x070f, 0x070f),
+    (0x0890, 0x0891),
+    (0x08e2, 0x08e2),
+    (0x180e, 0x180e),
+    (0x200b, 0x200b),
+    (0x200e, 0x200f),
+    (0x202a, 0x202e),
+    (0x2060, 0x2064),
+    (0x2066, 0x206f),
+    (0xfeff, 0xfeff),
+    (0xfff9, 0xfffb),
+    (0x110bd, 0x110bd),
+    (0x110cd, 0x110cd),
+    (0x13430, 0x1343f),
+    (0x1bca0, 0x1bca3),
+    (0x1d173, 0x1d17a),
+    (0xe0000, 0xe007f),
+];
+
+/// A character no command text holds: a control (`Cc`: C0, DEL, C1), a format character (`Cf`,
+/// [`FORMAT`]: the bidi controls, zero-width characters and Unicode tag characters, which spell
+/// hidden ASCII), or a line or paragraph separator (`Zl`, `Zp`). The host's M2 scrubber turns
+/// the same set into spaces for an agent.
 pub fn forbidden_char(c: char) -> bool {
+    let u = c as u32;
     c.is_control()
-        || matches!(
-            c,
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2028}' | '\u{2029}'
-                | '\u{2066}'..='\u{2069}' | '\u{e0000}'..='\u{e007f}'
-        )
+        || matches!(c, '\u{2028}' | '\u{2029}')
+        || FORMAT.iter().any(|&(lo, hi)| (lo..=hi).contains(&u))
+}
+
+/// Whether every `properties/<name>` segment of the schema pointer `at` names a token: a
+/// description under a refused name is skipped (the name is reported once, as `propertyName`),
+/// so no path carries the name.
+pub(super) fn pointer_clean(at: &str) -> bool {
+    let mut segs = at.split('/');
+    while let Some(seg) = segs.next() {
+        if seg == "properties" && segs.next().is_some_and(|name| !property_name_ok(name)) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(super) fn check(m: &Manifest, files: &dyn PackageFiles, out: &mut Vec<Invalid>) {
@@ -124,6 +164,7 @@ fn texts(
         c.args
             .descriptions()
             .into_iter()
+            .filter(|(at, _)| pointer_clean(at))
             .map(|(at, key)| (format!("{base}/args{at}"), key, false)),
     );
     for (path, key, title) in keys {

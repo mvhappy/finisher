@@ -180,6 +180,65 @@ fn text_with_control_separator_or_tag_characters_refused() {
 }
 
 #[test]
+fn format_characters_are_refused_but_joiners_stay() {
+    let v = plugin(json!([command(object(json!({})))]));
+    // Unicode category Cf (M2's `CONTROL_CHARS`), any block, bar ZWNJ and ZWJ.
+    for bad in [
+        "a\u{fff9}b",
+        "a\u{200b}b",
+        "a\u{feff}b",
+        "a\u{ad}b",
+        "a\u{2060}b",
+        "a\u{206a}b",
+        "a\u{600}b",
+        "a\u{180e}b",
+        "a\u{1d173}b",
+        "a\u{e0001}b",
+    ] {
+        let files = catalogue(json!({ "cmd.tidy": bad }));
+        only(
+            &errors(&v, &files),
+            "/contributes/commands/0/title",
+            "textChars",
+        );
+    }
+    let files = catalogue(json!({ "cmd.tidy": "می\u{200c}خواهم \u{1f468}\u{200d}\u{1f469}" }));
+    assert!(run(&v, &files).is_ok());
+}
+
+#[test]
+fn refused_property_names_never_reach_a_path() {
+    let esc = "\u{1b}[31mx";
+    // A description key of the broad grammar the lower-case rule refuses, a missing one and a
+    // too long text, all under a refused name: one `propertyName` error, no path with the name.
+    for (key, en) in [
+        (
+            "cmd.badKey",
+            json!({ "cmd.tidy": "Tidy", "cmd.badKey": "n" }),
+        ),
+        ("cmd.gone", json!({ "cmd.tidy": "Tidy" })),
+        (
+            "cmd.long",
+            json!({ "cmd.tidy": "Tidy", "cmd.long": "x".repeat(2000) }),
+        ),
+        (
+            "cmd.ctl",
+            json!({ "cmd.tidy": "Tidy", "cmd.ctl": "a\u{1b}b" }),
+        ),
+    ] {
+        let v = plugin(json!([command(object(
+            json!({ esc: { "type": "string", "description": key } })
+        ))]));
+        let errs = errors(&v, &catalogue(en));
+        only(
+            &errs,
+            "/contributes/commands/0/args/properties",
+            "propertyName",
+        );
+    }
+}
+
+#[test]
 fn title_and_description_lengths() {
     let v = plugin(json!([command(object(
         json!({ "count": { "type": "integer", "description": "cmd.tidy.count" } })
