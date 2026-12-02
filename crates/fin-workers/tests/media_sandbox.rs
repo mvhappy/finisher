@@ -948,7 +948,7 @@ fn render_params(fx: &Fixture) -> Value {
         timeline: "tl1".into(),
         from,
         to,
-        template: fin_media::export::template::find("av1-web")
+        template: fin_media::export::template::fixture("av1-web")
             .unwrap()
             .clone(),
         pack: None,

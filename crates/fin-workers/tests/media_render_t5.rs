@@ -1072,7 +1072,7 @@ mod windows_h264 {
             return;
         }
         let fx = two_cuts();
-        let mut social = fin_media::export::template::find("social-9x16-1080p")
+        let mut social = fin_media::export::template::fixture("social-9x16-1080p")
             .unwrap()
             .clone();
         social.video.encoder = EncoderChoice::Software;

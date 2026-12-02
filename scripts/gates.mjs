@@ -68,6 +68,8 @@ export const steps = [
   ["node", ["scripts/check-test-secrets.mjs"]],
   // No new wall-clock waits in tests: a per-file ratchet (owner 2026-11-30, no flaky tests).
   ro("scripts/check-test-waits.mjs"),
+  // The flaky-test quarantine list is well formed and each entry's issue is open and titled `Flaky:` (offline: warns, passes).
+  ro("scripts/check-flaky-quarantine.mjs"),
   ro("scripts/check-agent-spawn.mjs"),
   // The pinned Codex keeps only Apache-2.0 files (never bwrap) and its committed schema is the pin's (7E Task 2).
   ro("scripts/check-codex-pin.mjs"),

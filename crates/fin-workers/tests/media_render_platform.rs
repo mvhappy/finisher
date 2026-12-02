@@ -25,7 +25,7 @@ use crate::render_support;
 use crate::support;
 
 use fin_media::export::choose::{self, CapsView, Os};
-use fin_media::export::template::find;
+use fin_media::export::template::fixture;
 #[cfg(windows)]
 use fin_media::jobs::{MediaCapabilities, WorkerInfo, WorkerSandbox};
 
@@ -55,7 +55,7 @@ fn n_edition_refused_with_feature_pack_fix() {
     // This machine's own answer exports H.264 through Microsoft's MFT and AAC through Media
     // Foundation.
     let caps = answer(&fin_codecs::probe::capabilities());
-    let social = find("social-9x16-1080p").unwrap();
+    let social = fixture("social-9x16-1080p").unwrap();
     let e = choose::encoders(social, &CapsView::V2(&caps), Os::Windows).unwrap();
     assert_eq!(e.video.candidates[0].backend, "mf-ms");
     assert_eq!(e.audio.candidates[0].backend, "mediafoundation");
@@ -106,7 +106,7 @@ fn n_edition_refused_with_feature_pack_fix() {
 fn social_chooses_videotoolbox_and_audiotoolbox() {
     use fin_media::backend::VendorClass;
     let caps = render_support::answer(fin_media::VideoCodec::H264, true);
-    let social = find("social-9x16-1080p").unwrap();
+    let social = fixture("social-9x16-1080p").unwrap();
     let e = match choose::encoders(social, &CapsView::V2(&caps), Os::MacOs) {
         Ok(e) => e,
         Err(e) => {
@@ -186,7 +186,7 @@ fn unqualified_vt_hardware_not_chosen() {
     if vt_hardware_or_skip(&caps).is_none() {
         return;
     }
-    let social = find("social-9x16-1080p").unwrap();
+    let social = fixture("social-9x16-1080p").unwrap();
     let e = choose::encoders(social, &CapsView::V2(&caps), Os::MacOs).unwrap_err();
     assert_eq!(e.code, "EXPORT_TEMPLATE_UNSUPPORTED", "{e:?}");
     let missing = e.details["missing"].as_array().unwrap();
@@ -227,7 +227,7 @@ fn software_template_on_macos() {
     use fin_media::export::template::EncoderChoice;
     use render_support::{job, params, q, render, run};
     let caps = render_support::answer(fin_media::VideoCodec::H264, true);
-    let mut social = find("social-9x16-1080p").unwrap().clone();
+    let mut social = fixture("social-9x16-1080p").unwrap().clone();
     social.video.encoder = EncoderChoice::Software;
     let software_vt = (caps.encoders.iter())
         .any(|e| e.backend == "videotoolbox" && e.codec == fin_media::VideoCodec::H264 && !e.hw);
