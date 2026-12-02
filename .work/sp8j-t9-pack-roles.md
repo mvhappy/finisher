@@ -5,7 +5,7 @@ Roles from packs by qualified id; §4.4 steps 5 and 6 for roles; the `role` laye
 session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
 
 ## Status
-- Stacked on T8 (`p8j-t8-manifest-content`, with T4b) and the final #877 (9bd2cf958); T8's `spawn_name()` takes spawn.roles.
+- Stacked on T8 2ca2be781, T4b 09e293351, final T7 2f12e1be2 and final #877 9bd2cf958; T8's `spawn_name()` takes spawn.roles.
 - Manifest-backed `PackContent` (`manifestPackContent`, `plugin-pack-content.ts`) wired at start;
   fin-node `packAgentContent(dir)` reads a plugin's listed roles; `main.ts` runs `checkPackContent`.
 - `roles` in `ContributesSchema`.
