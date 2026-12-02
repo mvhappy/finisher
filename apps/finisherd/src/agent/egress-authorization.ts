@@ -1,7 +1,7 @@
 // Every path by which an agent can make a non-bundled `net`/`secrets` plugin's code run or keep
 // running, and the one place each is checked (8J Task 4 review, round 4; plugins-first-class
 // §6.3 M5; one test per row in `test/agent-rules-plugin-egress-paths.test.ts`):
-//  1. `plugin.command.run`, its dry run too: stage 5 `commandRules` (`default.plugin-egress` on
+//  1. `plugin.command.run` and `plugin.file.run` (8L), a dry run too: stage 5 `commandRules` (`default.plugin-egress` on
 //     `plugin:<id>/<cmd>`); the handler refuses another plugin than decided (`drift`).
 //  2. `tx.commit` of a plugin command: stage 5; only the host's commit of the run it authorized
 //     skips the egress rule (`authorizesCommit`).
@@ -261,7 +261,7 @@ export function authorizesCommit(a: RunAuthorization | undefined, c: { readonly 
 }
 
 /** The kinds an agent's call runs plugin code by: a hook's job is an event's (module docs). */
-const CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze"]);
+const CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze", "plugin.file"]);
 
 /**
  * The admission's refusal of an `agent` owner's `plugin.command` or `plugin.analyze` job that

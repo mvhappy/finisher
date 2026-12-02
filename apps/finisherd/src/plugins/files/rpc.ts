@@ -17,7 +17,8 @@
 import { actsForAgent, type FinError, isAgentSession, type Principal } from "@finisher/contracts";
 import type { Permission, PluginCommandRunResult, PluginFileList, PluginFileRunRequest, PluginFileRunResult } from "@finisher/core-types";
 import { Effect } from "effect";
-import { chainOf } from "../../chain/chain.ts";
+import { authorizationIn } from "../../agent/egress-authorization.ts";
+import { chainOf, spendGrant } from "../../chain/chain.ts";
 import { authorOf, stampedAuthor } from "../../chain/policy.ts";
 import type { ChainProjects } from "../../chain/resolve.ts";
 import { finError } from "../../errors.ts";
@@ -77,6 +78,10 @@ export function fileHandlers(d: FileHandlerDeps) {
       const plugin = { id, version, grants: entry.grants as Permission[] };
       const base = { projectId: req.projectId, ...(req.branch === undefined || req.branch === null ? {} : { branch: req.branch }), plugin, command: entry.command, args: req.args ?? {} };
       const direction = entry.command.direction;
+      // What the command rules decided for this call (`plugin.command.run`'s way): the plugin is
+      // checked again before any job (`drift`), the call's one-time grant spent at the submit.
+      const authorization = authorizationIn(options);
+      const decided = { ...(authorization === undefined ? {} : { authorization }), spend: () => spendGrant(options) };
       if (direction === "import") {
         if (req.out != null) return yield* Effect.fail(wrongField(req.name, "out", "import"));
         if (req.from == null) return yield* Effect.fail(needsFrom(req.name));
@@ -90,7 +95,7 @@ export function fileHandlers(d: FileHandlerDeps) {
             return h({ projectId, tx, ...(generation === undefined ? {} : { generation }) }, withHostCommit(options, opts)) as Effect.Effect<never, FinError>;
           });
         const source = yield* resolveFileSource({ principal: p, projects: d.projects, projectId: req.projectId, projectDir, path: req.from });
-        const done = yield* s.runner.runImport(p, { ...base, source, ...(req.dryRun === true ? { dryRun: true } : {}), commit });
+        const done = yield* s.runner.runImport(p, { ...base, source, ...(req.dryRun === true ? { dryRun: true } : {}), commit, decided });
         // A conflict is the error `CONFLICT`, as `fin` says it for a command's: nothing was committed.
         if (done.outcome === "conflict") return yield* Effect.fail(conflict(entry.info.name, done));
         return { direction: "import", result: { outcome: done.outcome, ...(done.txId == null ? {} : { txId: done.txId }), ...(done.rev == null ? {} : { rev: done.rev }), ...(done.ops == null ? {} : { ops: done.ops }), ...(done.dryRun == null ? {} : { dryRun: done.dryRun }) } };
@@ -98,7 +103,7 @@ export function fileHandlers(d: FileHandlerDeps) {
       if (req.from != null) return yield* Effect.fail(wrongField(req.name, "from", "export"));
       if (req.dryRun === true) return yield* Effect.fail(wrongField(req.name, "dryRun", "export"));
       if (direction === "export") {
-        const done = yield* s.runner.runExport(p, { ...base, ...(req.out == null ? {} : { out: req.out }) });
+        const done = yield* s.runner.runExport(p, { ...base, ...(req.out == null ? {} : { out: req.out }), decided });
         return { direction: "export", files: done.files };
       }
       return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not publish through file commands yet", { kind: "plugin.file", reason: "publishNotServed" }));

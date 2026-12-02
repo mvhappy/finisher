@@ -133,12 +133,12 @@ export interface ResolveDeps {
 export type EgressRecordsOf = (id: string) => PluginRecord | undefined;
 
 /** The kinds an agent's call runs plugin code by (`egress-authorization.ts`): a hook's job is an event's. */
-const AGENT_CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze"]);
+const AGENT_CALL_KINDS: ReadonlySet<string> = new Set(["plugin.command", "plugin.analyze", "plugin.file"]);
 
-/** The entry point a job runs (`PluginAuthorization.entry`): a command's name, `analyze:<analyzer>`. */
+/** The entry point a job runs (`PluginAuthorization.entry`): a command's or file command's name, `analyze:<analyzer>`. */
 function entryOfJob(job: JobView): string | undefined {
   const p = job.params as { command?: unknown; analyzer?: unknown } | null;
-  if (job.kind === "plugin.command") return typeof p?.command === "string" ? p.command : undefined;
+  if (job.kind === "plugin.command" || job.kind === "plugin.file") return typeof p?.command === "string" ? p.command : undefined;
   return typeof p?.analyzer === "string" ? `analyze:${p.analyzer}` : undefined;
 }
 
