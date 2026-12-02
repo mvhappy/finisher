@@ -3089,7 +3089,7 @@
       "name": "plugin.file",
       "rpcs": [
         {
-          "method": "plugin.file"
+          "method": "plugin.file.run"
         }
       ],
       "toolName": "plugin_file",

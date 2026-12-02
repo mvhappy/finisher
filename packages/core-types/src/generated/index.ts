@@ -14414,7 +14414,7 @@ export interface PluginFileRunRequest {
   branch?: string;
   /**
    * An import: validate the returned transaction against the snapshot the plugin saw and
-   * commit nothing. Refused for an export.
+   * commit nothing. `true` is refused for an export, which has no dry run; `false` is the default.
    */
   dryRun?: boolean;
   /**

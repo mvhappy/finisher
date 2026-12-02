@@ -12,8 +12,10 @@
 ## Next step
 - Full verification on worker1: cargo test -p fin -p fin-plugin-api -p fin-errors, clippy, fmt, regen, tsc, vitest set, `node scripts/gates.mjs`.
 
+- Review round 1 fixed: device `out` confined (chain `outFile` resolver + `project.write`), registry row `plugin.file`→`plugin.file.run` (registry.json edited by hand: regen must be a fixpoint), imports routed by `probe.ts` `routeOf` (catalogued library files), `_RequestMatches` compares shapes, `dryRun:false` doc, agent e2e (grant spent once, remembered allow).
+
 ## Blockers/questions
 - None.
 
 ## Last verification
-- Before the t6 merge: cargo test fin+plugin-api+errors, clippy, fmt, regen, tsc, vitest 178: pass. After: regen, tsc, vitest egress (2 files, 38), plugin-file-* + egress-bound/tick + plugins-commands (7 files, 140): pass. gates.mjs and full suites not run (pc-worker rule).
+- Round 1, light only: tsc; vitest 11 files 188 (plugin-file-*, sources, agent-command-of, egress, chain-asset-paths, device-roots, plugins-commands); contracts vitest 269. Not run: cargo (registry row), regen fixpoint, gates, full vitest.

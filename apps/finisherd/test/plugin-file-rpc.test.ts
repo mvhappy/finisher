@@ -19,9 +19,9 @@ import { fileHandlers } from "../src/plugins/files/rpc.ts";
 import { makeFileRegistry } from "../src/plugins/files/registry.ts";
 import { makeCommandRegistry } from "../src/plugins/host/commands.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
-import { AgentServer, code } from "./support/agent-server.ts";
+import { AgentServer, code, open } from "./support/agent-server.ts";
 import { closeColdRigs, coldRig, probeDir } from "./support/plugin-cold-rig.ts";
-import { addAsset, commit, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { addAsset, commit, confirmed, insert, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe");
 const SRT = "1\n00:00:00,000 --> 00:00:01,000\nhello\n";
@@ -68,7 +68,7 @@ afterEach(async () => {
 });
 
 /** Installs the probe as `@test/probe` in the running server's store and control.db, enabled with read and write grants. */
-async function installProbe(): Promise<void> {
+async function installProbe(net = false): Promise<void> {
   const sd = server.serverData;
   const rel = "store/@test/probe/1.0.0-t";
   placeProbe(join(sd, "plugins", ...rel.split("/")));
@@ -76,15 +76,17 @@ async function installProbe(): Promise<void> {
   try {
     const tables = new PluginTables(control);
     tables.addPlugin({ id: "@test/probe", version: "1.0.0", source: "registry", treeHash: "t", dir: rel, kind: "code", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
-    tables.setGrants("@test/probe", "1.0.0", [JSON.stringify({ perm: "project:read" }), JSON.stringify({ perm: "project:write" })], "console:console", 0);
+    // `net` makes it a plugin that can send data out: an agent's call into it asks (`default.plugin-egress`).
+    const grants = [{ perm: "project:read" }, { perm: "project:write" }, ...(net ? [{ perm: "net", origins: ["https://example.org"] }] : [])];
+    tables.setGrants("@test/probe", "1.0.0", grants.map((g) => JSON.stringify(g)), "console:console", 0);
   } finally {
     await control.close();
   }
 }
 
-async function setUp() {
+async function setUp(net = false) {
   await server.start();
-  await installProbe();
+  await installProbe(net);
   const local = await server.local();
   const projectDir = join(dir, "P");
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
@@ -155,6 +157,65 @@ describe("plugin.file over RPC", () => {
     expect(exported).toMatchObject({ direction: "export", files: [{ name: "cut.edl", mediaType: "text/x-edl", bytes: 5, placed: { external: false, path: "workspace/shared/exports/probe/cut.edl" } }] });
     expect(readFileSync(join(projectDir, "workspace", "shared", "exports", "probe", "cut.edl"), "utf8")).toBe("TITLE");
     expect(readdirSync(join(projectDir, "workspace", "shared", "exports", "probe"))).toEqual(["cut.edl"]);
+    // `dryRun: false` is the default for either direction: an export takes it, `true` it refuses.
+    const again = ok<PluginFileRunResult>(
+      await run(local, projectId, NAME.export, { dryRun: false, args: script({ outputs: [{ name: "cut.edl", text: "TITLE" }], answer: { direction: "export", files: [{ name: "cut.edl", mediaType: "text/x-edl", bytes: 5 }] } }) }),
+    );
+    expect(again).toMatchObject({ direction: "export", files: [{ placed: { path: "workspace/shared/exports/probe/cut-1.edl" } }] });
+    expect(ok<PluginFileRunResult>(await run(local, projectId, NAME.import, { from: "subs.srt", dryRun: false, args: script({ answer: { direction: "import", tx: { ops: [] } } }) }))).toMatchObject({ direction: "import", result: { outcome: "data" } });
+    expect(code(await run(local, projectId, NAME.export, { dryRun: true }))).toBe("INVALID_REQUEST");
+  });
+});
+
+describe("an agent's plugin.file.run through the real chain (egress)", () => {
+  const EDL = { outputs: [{ name: "cut.edl", text: "TITLE" }], answer: { direction: "export", files: [{ name: "cut.edl", mediaType: "text/x-edl", bytes: 5 }] } };
+  const COMMAND = NAME.export;
+  const answerCard = (owner: NdjsonClient, id: string, remember?: string) => confirmed(owner, "agent.approval.answer", { id, decision: "allow", ...(remember === undefined ? {} : { remember }) });
+  const fileJobs = () => server.jobEngine!.list({ limit: 50 }).jobs.filter((j) => j.kind === "plugin.file");
+
+  test("egress_grant_spent_once_and_a_remembered_allow_lifts: a net plugin's file command asks on its own card; the allow runs it once; a remembered allow lifts the ask", async () => {
+    const { local, projectId } = await setUp(true);
+    const owner = await server.console();
+    const opened = await open(server.core, local, projectId);
+    server.core.store.startRun(opened.session.id, { trigger: "prompt" });
+    const a = await server.agent(opened.credentialPath);
+    const callWith = (probe: unknown) => run(a, projectId, COMMAND, { branch: opened.session.rootBranch!, args: script(probe) });
+    // An export whose plugin ran and then failed (an output it did not declare), and one that works.
+    const failing = () => callWith({ outputs: [{ name: "stray.edl", text: "x" }], answer: { direction: "export", files: [] } });
+    const call = () => callWith(EDL);
+    const card = (e: Awaited<ReturnType<typeof call>>) => server.core.store.approval(String((e.ok ? undefined : (e.error.details as { approval?: string }).approval)))!;
+    // No plugin job before the card is answered, and the card is the egress rule's, naming the plugin's command.
+    const first = await failing();
+    expect(code(first)).toBe("APPROVAL_PENDING");
+    expect(fileJobs()).toHaveLength(0);
+    const asked = card(first);
+    expect(asked.subject).toMatchObject({ command: COMMAND, rules: expect.arrayContaining(["default.plugin-egress"]) });
+    // Allowed once, the command runs and fails after the plugin ran: the one-time grant is spent
+    // at the submit (`spendGrant`), not given back with the failure …
+    ok(await answerCard(owner, asked.id));
+    expect(code(await failing())).toBe("PLUGIN_OUTPUT_INVALID");
+    expect(fileJobs()).toHaveLength(1);
+    expect(server.core.store.approval(asked.id)!.consumedAt).toBeDefined();
+    // … so the same call asks again, on a new card, and runs nothing.
+    const again = await failing();
+    expect(code(again)).toBe("APPROVAL_PENDING");
+    expect(card(again).id).not.toBe(asked.id);
+    expect(fileJobs()).toHaveLength(1);
+    // A call that works: allowed once it runs once; the grant is no standing one.
+    const second = await call();
+    expect(code(second)).toBe("APPROVAL_PENDING");
+    ok(await answerCard(owner, card(second).id));
+    ok(await call());
+    expect(fileJobs()).toHaveLength(2);
+    const third = await call();
+    expect(code(third)).toBe("APPROVAL_PENDING");
+    // A remembered allow lifts the ask for the plugin's later calls, with no new card.
+    ok(await answerCard(owner, card(third).id, "session"));
+    const cards = server.core.store.approvals(opened.session.id).length;
+    ok(await call());
+    ok(await call());
+    expect(fileJobs()).toHaveLength(4);
+    expect(server.core.store.approvals(opened.session.id).length).toBe(cards);
   });
 });
 

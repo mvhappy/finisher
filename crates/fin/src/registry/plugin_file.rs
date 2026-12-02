@@ -43,5 +43,5 @@ pub const COMMANDS: &[Command] = &[
 
 pub const ROWS: &[Row] = &[
     row!("plugin.files", rpc!("plugin.file.list"), &[]),
-    row!("plugin.file", rpc!("plugin.file"), &["name"]),
+    row!("plugin.file", rpc!("plugin.file.run"), &["name"]),
 ];

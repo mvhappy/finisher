@@ -22842,7 +22842,7 @@
           "type": "string"
         },
         "dryRun": {
-          "description": "An import: validate the returned transaction against the snapshot the plugin saw and\ncommit nothing. Refused for an export.",
+          "description": "An import: validate the returned transaction against the snapshot the plugin saw and\ncommit nothing. `true` is refused for an export, which has no dry run; `false` is the default.",
           "type": "boolean"
         },
         "from": {

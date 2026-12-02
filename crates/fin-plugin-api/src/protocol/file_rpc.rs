@@ -67,7 +67,7 @@ pub struct PluginFileRunRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<String>,
     /// An import: validate the returned transaction against the snapshot the plugin saw and
-    /// commit nothing. Refused for an export.
+    /// commit nothing. `true` is refused for an export, which has no dry run; `false` is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
 }

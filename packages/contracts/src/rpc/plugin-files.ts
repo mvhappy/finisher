@@ -36,11 +36,11 @@ export const PluginFileRunPayload = Schema.Struct({
 export const PluginFileRunSuccess = kept(G.PluginFileRunResultSchema);
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-type Wire = { -readonly [K in keyof typeof PluginFileRunPayload.Type]: (typeof PluginFileRunPayload.Type)[K] };
-type Generated = { [K in keyof PluginFileRunRequest]-?: Exclude<PluginFileRunRequest[K], null> };
-type WireAll = { [K in keyof Wire]-?: Exclude<Wire[K], undefined> };
-/** Compile-time: the wire schema has the generated request's fields and types. */
-export const _RequestMatches: Same<keyof WireAll, keyof Generated> = true;
+/** A request's members as present values: `?`, `null` and `undefined` dropped, `args` (any JSON; unknown on the wire) left out. */
+type Shape<T> = { [K in keyof T as K extends "args" ? never : K]-?: Exclude<T[K], null | undefined> };
+/** Compile-time: the wire schema has the generated request's fields (`args` apart) with the same types. */
+export const _RequestMatches: Same<Shape<typeof PluginFileRunPayload.Type>, Shape<PluginFileRunRequest>> = true;
+export const _RequestHasArgs: Same<keyof typeof PluginFileRunPayload.Type & "args", keyof PluginFileRunRequest & "args"> = true;
 
 export const RPCS = [
   Rpc.make("plugin.file.list", { payload: PluginFileListPayload, success: PluginFileListSuccess, error: FinError }),
@@ -54,7 +54,10 @@ export const RULES: RulesFor<typeof RPCS> = {
   // A run reads the project and submits a job (Decision 3: a `plugin.file` job, in process); an
   // import commits through `tx.commit` as the live invoker, so it needs `project.write` too. The
   // direction is the file command's, resolved from its name (`commandWrites`, as a command's).
-  "plugin.file.run": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: ["project", "branch", "pluginCommand"], escalate: (_, facts) => (facts.commandWrites === true ? ["project.write"] : []) },
+  // An export's `out` is checked as `media.render`'s is (`outFile`: a paired device only inside its
+  // allowed roots, an agent inside its project), and naming one takes `project.write`, as
+  // `media.look`'s `out` does: it writes files where the caller chooses.
+  "plugin.file.run": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: ["project", "branch", "pluginCommand", "outFile"], escalate: (p, facts) => (facts.commandWrites === true || p.out !== undefined ? ["project.write"] : []) },
 };
 
 export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];
