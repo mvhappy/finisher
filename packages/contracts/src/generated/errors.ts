@@ -704,6 +704,7 @@ export interface ErrorDetails {
   SRT_INVALID: SrtInvalid;
   SRT_OVERLAP_TRIMMED: SrtOverlapTrimmed;
   SRT_SHORT_CUE: SrtShortCue;
+  STAGE_HELD: StageHeld;
   STORAGE_OVERRIDE: {
     [k: string]: unknown;
   };
@@ -8118,6 +8119,22 @@ export interface SrtShortCue {
   line: number;
 }
 /**
+ * `STAGE_HELD`: the library stage held and why (an open string: `needsPerson` today).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "StageHeld".
+ */
+export interface StageHeld {
+  /**
+   * Why it is held: `needsPerson` (no person who reaches the library turned it on).
+   */
+  reason: string;
+  /**
+   * The stage's name.
+   */
+  stage: string;
+}
+/**
  * `STYLE_IN_USE` (`style.remove`): the captions that use the style.
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -13056,6 +13073,11 @@ export const SrtShortCueSchema = Schema.Struct({
   line: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
 export const srtShortCueMatches: Same<typeof SrtShortCueSchema.Type, SrtShortCue> = true;
+export const StageHeldSchema = Schema.Struct({
+  reason: Schema.String,
+  stage: Schema.String,
+});
+export const stageHeldMatches: Same<typeof StageHeldSchema.Type, StageHeld> = true;
 export const StyleInUseSchema = Schema.Struct({
   asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   baseRev: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
@@ -13965,6 +13987,7 @@ export const ERROR_DETAILS_SCHEMA = {
   SRT_INVALID: SrtInvalidSchema,
   SRT_OVERLAP_TRIMMED: SrtOverlapTrimmedSchema,
   SRT_SHORT_CUE: SrtShortCueSchema,
+  STAGE_HELD: StageHeldSchema,
   STYLE_IN_USE: StyleInUseSchema,
   SVG_INVALID: SvgInvalidSchema,
   SVG_UNCHECKED: SvgUncheckedSchema,

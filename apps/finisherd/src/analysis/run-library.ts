@@ -25,6 +25,7 @@ import { libraryOnlyRights } from "../plugins/host/rights.ts";
 import { pcm16mEntryFor } from "../plugins/host/calls-analysis.ts";
 import type { AnalysesService } from "./api.ts";
 import { chooseAnalyzer } from "./choose.ts";
+import { analyzerAuthorization, type CallDecision, drift } from "../agent/egress-authorization.ts";
 import type { Making } from "./making.ts";
 import { resolveAnalyzerParams } from "./params.ts";
 import type { ReachAsk } from "./reach.ts";
@@ -91,7 +92,8 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       }
     });
 
-  const run = (principal: Principal, req: AnalysisRunLibraryRequest): Effect.Effect<AnalysisRunLibraryReply, FinError> =>
+  /** `decided`: the analyzer the command rules decided on (8J Task 4 review), checked against the one chosen here. */
+  const run = (principal: Principal, req: AnalysisRunLibraryRequest, decided: CallDecision = {}): Effect.Effect<AnalysisRunLibraryReply, FinError> =>
     Effect.gen(function* () {
       const lib = yield* deps.libraryOf(principal, req.library);
       const { fingerprint } = req;
@@ -101,6 +103,8 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       const requested = req.language === undefined ? undefined : yield* canonicalLanguage(req.language);
       // The chosen models serving the language (8C Task 29), as `analysis.run` takes them.
       const { row, language } = yield* selectionOf(deps, yield* chooseAnalyzer(req.kind, requested, undefined, req.analyzer), requested);
+      const changed = drift(decided.authorization, analyzerAuthorization(row));
+      if (changed !== undefined) return yield* Effect.fail(changed);
       const params = yield* resolveAnalyzerParams(row, req.params);
       const runtime = runtimeClassOf(row, deps.ort);
       if (!("ort" in runtime)) return yield* Effect.fail(runtime);
@@ -112,7 +116,8 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
         const key = JSON.stringify([lib.id, fingerprint, req.kind, language ?? null, row.id, params]);
         if (!background.has(key)) {
           background.add(key);
-          Effect.runPromise(run(principal, { ...req, wait: true }))
+          // The background run keeps the decision, never its spend: this call has answered.
+          Effect.runPromise(run(principal, { ...req, wait: true }, decided.authorization === undefined ? {} : { authorization: decided.authorization }))
             .catch((e: unknown) => deps.log?.(`finisherd: analysis: a library run did not start (${(e as { code?: string }).code ?? "error"})`))
             .finally(() => background.delete(key));
         }
@@ -131,7 +136,7 @@ export function makeAnalysisRunLibrary(deps: RunLibraryDeps, runs: Pick<Analysis
       const job: JobView = yield* Effect.suspend(() => {
         const n = deps.making.note({ artifact: made.artifact, kind: req.kind, analyzer: row.id, fingerprint });
         return Effect.onExit(
-          Effect.suspend(() => runs.submit(principal, row, analyzeRunOf(row, made, durationMs), undefined, libraryOnlyRights(deps.rightsOf(principal, row.grants), [lib.id]))),
+          Effect.suspend(() => runs.submit(principal, row, analyzeRunOf(row, made, durationMs), undefined, libraryOnlyRights(deps.rightsOf(principal, row.grants), [lib.id]), decided)),
           (exit) => Effect.sync(() => deps.making.settled(n, Exit.isFailure(exit))),
         );
       });

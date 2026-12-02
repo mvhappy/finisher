@@ -107,7 +107,26 @@ pub const CODES: &[Entry] = &[
     Entry::typed::<LibraryRootSuspect>(F, Unavailable),
     Entry::typed::<RootDropSuspect>(F, Unavailable),
     Entry::open(F, "WATCH_LIMIT", Unavailable),
+    // 8J Task 4 review (#877; plugins-first-class §6.3 M5): a library stage whose plugin can send
+    // data out runs only while a person who reaches the library turned it on; else it is held,
+    // a `library.status` warning, and its jobs fail with this at dispatch (no attempt spent): a
+    // person turns the stage on, then it runs.
+    Entry::typed::<StageHeld>(F, Unavailable),
 ];
+
+/// `STAGE_HELD`: the library stage held and why (an open string: `needsPerson` today).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageHeld {
+    /// The stage's name.
+    pub stage: String,
+    /// Why it is held: `needsPerson` (no person who reaches the library turned it on).
+    pub reason: String,
+}
+
+impl Details for StageHeld {
+    const CODE: &'static str = "STAGE_HELD";
+}
 
 /// `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
 #[derive(Serialize, Deserialize, JsonSchema)]
