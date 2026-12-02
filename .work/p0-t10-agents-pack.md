@@ -5,20 +5,18 @@ agent content only through 8J's pack consumers; `editor` unresolved (NAME_UNQUAL
 
 Status:
 - Stacked on home/sp8j-t11-pack-skills; merged home/p8j-t8-manifest-content and home/sp4c-edit-breadth.
-- Files git-mv'd, manifest + messages written; BUNDLED_PLUGINS gains finisher/agents.
-- Source refactor done (not yet typechecked): content-wiring.ts, no default dirs in roles.ts/guide.ts,
-  saved prompts take roleOf, RoleCatalogue host optional + short()/all(), PackContent.heldOff (enable fix),
-  checkRoleTopics moved to definitions/skills.ts, bundled-packs.ts holds only BUNDLED_DEFAULT_ROLE.
+- Implementation, test sweep, as-built note and the Opus review's fixes are committed.
 - Design point (a): refusal at agent.session.start (planner resolves the role before any spawn).
-
-- Test sweep written (support/agents-pack.ts, imports, guide/prompt/role suites), new
-  test/agent-pack-agents.test.ts (8 TS tests), scripts (bundle-native-plugins, private-door-allow,
-  deletion leg), Rust test paths. Nothing run yet.
+- Review findings not fixed, each with its reason:
+  - heldOff is silent when a disabled pack's folder is gone: the generic fix still applies.
+  - guide for an agent whose role is unresolved: the person listing; that is an error path only.
+  - resume after a disable: NAME_UNQUALIFIED is the intended refusal.
 
 Next step:
-- Verify on pc-worker (t3code has no RAM): typecheck, the agent suites, Rust tests, gates; fix.
-- Then: review subagent, plan as-built note, final commit `feat(agent): bundled @finisher/agents ...`.
+- Verify on pc-worker (t3code has no RAM): typecheck, the agent suites, Rust tests, clippy, fmt, gates; fix.
+- Final commit `feat(agent): bundled @finisher/agents replaces the role, prompt and skill files`.
+- Land after c's #883–#885 land: merge home/main, re-verify, land submit.
 
-Blockers/questions: none. Rust failing-first runs not done (t3code OOM).
+Blockers/questions: c's T9–T11 not landed. Rust failing-first runs not done (t3code OOM).
 
-Last verification: none yet.
+Last verification: pc-worker at 2f47e651e: node script tests 57/57 and check-private-door pass; rest queued.
