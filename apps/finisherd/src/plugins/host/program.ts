@@ -124,6 +124,8 @@ export interface ResolveDeps {
   readonly looped?: LoopedOf;
   /** Whether a library stage's enabler reaches its library (`stageHeld`). */
   readonly stageReach?: StageReachOf;
+  /** A further refusal of an installed row (`advisoriesHold`: its trust root unread at start). */
+  readonly held?: HeldOf;
   /** The Node that runs `node` plugins (default `process.execPath`). */
   readonly execPath?: string;
   readonly platform?: string;
@@ -189,8 +191,11 @@ export function stageHeld(job: Pick<JobView, "owner" | "library">, row: Installe
   return reason === undefined ? undefined : stageHeldError(p, reason);
 }
 
-/** The job's installed row, or the error it fails with (not installed, another version, unusable, an agent's undecided egress, a held stage). */
-export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, records?: EgressRecordsOf, stageReach?: StageReachOf): { readonly row: InstalledFull } | { readonly error: FinError } {
+/** A refusal of an installed row's jobs beyond `unusable` (`advisoriesHold`). */
+export type HeldOf = (row: InstalledFull) => FinError | undefined;
+
+/** The job's installed row, or the error it fails with (not installed, another version, unusable, an agent's undecided egress, a held stage, `held`). */
+export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, records?: EgressRecordsOf, stageReach?: StageReachOf, held?: HeldOf): { readonly row: InstalledFull } | { readonly error: FinError } {
   try {
     const { id, version } = splitVia(viaPlugin(job));
     const row = installed(id);
@@ -199,7 +204,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, 
     // an agent's call was decided for (its retry after the update too) says the plugin changed:
     // the call is decided again for the plugin as it is now (8J Task 4 review).
     if (row.version !== version) return { error: versionRefusal(job, id, version, row.version) };
-    const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records)) ?? stageHeld(job, row, records, stageReach);
+    const refused = unusable(row, scopesOfJob(job), looped) ?? (records === undefined ? undefined : egressRefusal(job, id, records)) ?? stageHeld(job, row, records, stageReach) ?? held?.(row);
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {
     return { error: toFinError(e) };
@@ -211,7 +216,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, 
  * caller's `pluginData` directory when `fs pluginData` is granted (a `node` plugin's flags name it).
  */
 export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, data?: { readonly path: string; readonly write: boolean }, cold?: NodeArgv["cold"]): ResolvedRuntime {
-  const found = jobRow(deps.installed, job, deps.looped, deps.records, deps.stageReach);
+  const found = jobRow(deps.installed, job, deps.looped, deps.records, deps.stageReach, deps.held);
   if ("error" in found) throw found.error;
   const { row } = found;
   const id = row.id;

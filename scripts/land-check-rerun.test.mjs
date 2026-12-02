@@ -560,3 +560,75 @@ test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, n
   assert.match(tail, /land-check: FAILED \(exit 143\)/);
   assert.doesNotMatch(out, /land-check: passed/);
 });
+
+// The tests group holds the host: land-runner passes LAND_TESTS_ACTIVE_FILE, `heavy` reads it.
+const markerSteps = (seen) => [
+  ["before", "-", `test ! -e "$LAND_TESTS_ACTIVE_FILE" && echo before-none >> ${seen}`],
+  ["vitest", "tests", `p=$(cat "$LAND_TESTS_ACTIVE_FILE") && kill -0 "$p" && echo "in-group $p" >> ${seen}`, "-"],
+  ["client gates", "tests", `test -s "$LAND_TESTS_ACTIVE_FILE" && echo in-group-2 >> ${seen}`, "-"],
+  ["after", "-", `test ! -e "$LAND_TESTS_ACTIVE_FILE" && echo after-none >> ${seen}`],
+];
+
+test("the tests group's marker holds the check's PID while the group runs, and only then", { skip: SKIP }, () => {
+  const s = setup();
+  const dir = fixtureRoot({});
+  const marker = join(dir, "heavy", "land-tests.active");
+  const seen = join(dir, "seen");
+  const r = check(s, markerSteps(seen), { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const lines = readFileSync(seen, "utf8").trim().split("\n");
+  assert.ok(lines.includes("before-none") && lines.includes("after-none") && lines.includes("in-group-2"), lines.join("|"));
+  assert.match(lines.find((l) => l.startsWith("in-group ")) ?? "", /^in-group [1-9][0-9]*$/);
+  assert.equal(existsSync(marker), false, "removed after the check");
+});
+
+test("the marker is removed after a failing tests group, and never written for another group or without the env", { skip: SKIP }, () => {
+  const s = setup();
+  const dir = fixtureRoot({});
+  const marker = join(dir, "land-tests.active");
+  const failed = check(s, [["vitest", "tests", "exit 1", "-"], ["after", "-", `test ! -e "${marker}"`]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1", LAND_CHECK_NO_RERUN: "1" });
+  assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+  assert.match(summary(failed), /after +ok/);
+  assert.equal(existsSync(marker), false);
+  const other = check(s, [["a", "builds", `test ! -e "${marker}"`, "-"], ["b", "builds", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+  assert.equal(other.status, 0, other.stdout + other.stderr);
+  const off = check(s, [["vitest", "tests", 'test -z "${LAND_TESTS_ACTIVE_FILE:-}"', "-"], ["b", "tests", "true", "-"]]);
+  assert.equal(off.status, 0, off.stdout + off.stderr);
+});
+
+test("a check killed while its tests group runs removes its marker", { skip: SKIP }, () => {
+  const s = setup();
+  const marker = join(fixtureRoot({}), "land-tests.active");
+  // The step signals the check itself (the marker's PID), as a timeout would.
+  const r = check(s, [["vitest", "tests", `kill -TERM "$(cat "$LAND_TESTS_ACTIVE_FILE")"; sleep 5`, "-"], ["b", "tests", "sleep 5", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+  assert.equal(r.status, 143, r.stdout + r.stderr);
+  assert.equal(existsSync(marker), false, "removed on the way out");
+});
+
+test("a presubmit never writes the marker, and a live check's marker is neither taken nor removed", { skip: SKIP }, () => {
+  const s = setup();
+  const marker = join(fixtureRoot({}), "land-tests.active");
+  const pre = check(s, [["vitest", "tests", `test ! -e "${marker}"`, "-"], ["b", "tests", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1", LAND_PRESUBMIT_RESULT: join(fixtureRoot({}), "r") });
+  assert.equal(pre.status, 0, pre.stdout + pre.stderr);
+  const other = spawn("sleep", ["30"]);
+  try {
+    writeFileSync(marker, `${other.pid}\n`);
+    const r = check(s, [["vitest", "tests", `test "$(cat "${marker}")" = ${other.pid}`, "-"], ["b", "tests", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1" });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stderr, /another check \(pid \d+\) holds the tests-group marker/);
+    assert.equal(readFileSync(marker, "utf8").trim(), String(other.pid), "the other check's marker stays");
+  } finally {
+    other.kill();
+  }
+});
+
+test("a serial tests group killed leaves at most a marker whose PID is gone (heavy ignores it)", { skip: SKIP }, () => {
+  const s = setup();
+  const marker = join(fixtureRoot({}), "land-tests.active");
+  const r = check(s, [["vitest", "tests", `kill -TERM "$(cat "$LAND_TESTS_ACTIVE_FILE")"; sleep 1`, "-"], ["b", "tests", "true", "-"]], { LAND_TESTS_ACTIVE_FILE: marker, LAND_ENTRIES: "1", LAND_CHECK_SERIAL: "1" });
+  assert.notEqual(r.status, 0, r.stdout + r.stderr);
+  if (existsSync(marker)) {
+    const pid = Number(readFileSync(marker, "utf8").trim());
+    assert.throws(() => process.kill(pid, 0), "a leftover names a process that is gone");
+  }
+});

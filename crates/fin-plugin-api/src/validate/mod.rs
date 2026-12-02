@@ -31,6 +31,7 @@
 
 mod agent_content;
 mod analyzers;
+mod command_text;
 pub mod compat;
 mod content;
 mod customise;
@@ -56,6 +57,9 @@ use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
 pub use agent_content::MAX_AGENT_CONTENT_BYTES;
+pub use command_text::{
+    MAX_DESCRIPTION_BYTES, MAX_TITLE_CHARS, forbidden_char, property_name_ok, text_key_ok,
+};
 pub use content::{UiOnlySoleWarning, ui_only_sole_warnings};
 pub use customise::{MAX_SETTING_STRING, MAX_SETTINGS, MAX_SETTINGS_BYTES, settings_worst_case};
 pub use files::is_package_path;

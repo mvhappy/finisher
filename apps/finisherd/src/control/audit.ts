@@ -142,35 +142,49 @@ export class Audit {
   /** Records `e`; never throws (failures are logged and counted). `remote` stays unset in 5A. */
   append(e: AuditInput): void {
     try {
-      const at = this.#clock();
-      e = this.#foldAddress(e, at);
-      if (aggregated(e) && this.#aggregate(e, at)) return;
-      let details = e.details ?? {};
-      if (!auditDetailsValid(e.kind, details)) {
-        // A caller bug: the event is still recorded, without the details (never printed).
-        this.#failures++;
-        process.stderr.write(`finisherd: warning: audit details refused for ${e.kind}\n`);
-        details = {};
-      }
-      this.#insert ??= this.#store.db.prepare(
-        "INSERT INTO audit (at, kind, principalKind, principalId, credentialKind, outcome, code, remote, count, details) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, ?)",
-      );
-      const r = this.#insert.run(
-        at,
-        e.kind,
-        e.principal.kind,
-        e.principal.id,
-        e.credentialKind ?? null,
-        e.outcome,
-        e.code ?? null,
-        JSON.stringify(details),
-      );
-      if (aggregated(e)) this.#failRows.set(failKey(e), Number(r.lastInsertRowid));
+      this.#write(e);
     } catch (err) {
       this.#failures++;
       process.stderr.write(`finisherd: warning: audit write failed (${e.kind}): ${String((err as Error)?.message ?? err)}\n`);
     }
+  }
+
+  /**
+   * Records `e`, throwing when the row cannot be written: for a change that must not commit
+   * without its audit row, called inside the caller's `control.db` transaction so both commit or
+   * neither does (a plugin revocation; review, codex). Details that do not fit are dropped as
+   * `append` drops them (the row is kept).
+   */
+  appendStrict(e: AuditInput): void {
+    this.#write(e);
+  }
+
+  #write(e: AuditInput): void {
+    const at = this.#clock();
+    e = this.#foldAddress(e, at);
+    if (aggregated(e) && this.#aggregate(e, at)) return;
+    let details = e.details ?? {};
+    if (!auditDetailsValid(e.kind, details)) {
+      // A caller bug: the event is still recorded, without the details (never printed).
+      this.#failures++;
+      process.stderr.write(`finisherd: warning: audit details refused for ${e.kind}\n`);
+      details = {};
+    }
+    this.#insert ??= this.#store.db.prepare(
+      "INSERT INTO audit (at, kind, principalKind, principalId, credentialKind, outcome, code, remote, count, details) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, ?)",
+    );
+    const r = this.#insert.run(
+      at,
+      e.kind,
+      e.principal.kind,
+      e.principal.id,
+      e.credentialKind ?? null,
+      e.outcome,
+      e.code ?? null,
+      JSON.stringify(details),
+    );
+    if (aggregated(e)) this.#failRows.set(failKey(e), Number(r.lastInsertRowid));
   }
 
   /**

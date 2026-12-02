@@ -49,9 +49,9 @@ pub use command::{CommandOut, CommandRun};
 pub use context::{CallLimits, PluginContext, PluginRefFull, RuntimeInfo};
 pub use errors::PluginError;
 pub use file::{
-    FILE_KIND, FILE_KIND_VERSION, FileInput, FileOutput, FileReceipt, FileResult, FileRun,
-    FileSnapshot, FileTx, MAX_EXPORT_BYTES, MAX_EXPORT_FILES, MAX_FILE_INPUT_BYTES,
-    MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
+    FILE_KIND, FILE_KIND_VERSION, FileExported, FileInput, FileOutput, FilePlaced, FilePlacedAt,
+    FileReceipt, FileResult, FileRun, FileSnapshot, FileTx, MAX_EXPORT_BYTES, MAX_EXPORT_FILES,
+    MAX_FILE_INPUT_BYTES, MAX_FILE_NAME_BYTES, MAX_RECEIPT_TEXT_BYTES, file_name_ok,
 };
 pub use handles::{FileRef, Handle, HandleAccess, HandleInfo, HandleKind};
 pub use hook::{
