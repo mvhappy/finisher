@@ -219,6 +219,14 @@ describe("reading the file", () => {
     expect(() => files().check(P, "none", [])).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "invalidCustomise" }) }));
   });
 
+  test("a value nested 12,000 deep is listed ignored, never a crash of the trust screen", () => {
+    write(`{"values":{"${STYLE}":${"[".repeat(12_000)}"x"${"]".repeat(12_000)}}}`);
+    const listing = files().listing(P, []);
+    expect(listing.status).toBe("untrusted");
+    expect(listing.ignored).toContainEqual({ key: STYLE, reason: "invalidValue" });
+    expect(customiseBlock(listing).expected).toBe(listing.customiseHash);
+  });
+
   test("no file: hash none, nothing to trust or apply", () => {
     expect(files().state(P, [])).toMatchObject({ status: "none", customiseHash: NO_FILE, trusted: null });
     expect(files().check(P, NO_FILE, [])).toBe(NO_FILE);

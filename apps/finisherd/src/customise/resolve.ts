@@ -12,12 +12,15 @@
 // `bundled` or `plugin`) through the layers its `scope` lists (`server`, `user`, `project`;
 // `local` with `project`); no profile sets one (validation refuses it in every pack's profiles).
 //
-// A project-layer value is never a path (§4.3, Task 8): a string in it that reads as one (`/`, `\`,
-// a leading `.` or `~`, a drive letter; a qualified id `@pub/name:x` is not) is listed `pathValue`.
+// Values are checked against what their key takes (`values.ts`): a plugin setting against its
+// declaration at every layer, a project-layer value against its kernel shape and for a path (§4.3:
+// a project-layer value is never a path); one that does not fit is listed `invalidValue` or
+// `pathValue` and the next weaker layer answers.
 
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
 import { findProfile } from "./packs.ts";
+import { kernelProjectProblem, settingProjectProblem, settingValueOk } from "./values.ts";
 import type { CustomiseLayer, Ignored, Overridden, Resolved, ResolveAsk, ResolvedValues, Snapshot } from "./types.ts";
 
 /** The value layers, weakest first (`folder` is in the order and never read). */
@@ -114,18 +117,6 @@ function isCapabilityKey(key: string): boolean {
 }
 
 const EMPTY: ReadonlyArray<Ignored> = Object.freeze([]);
-
-/** Whether a string reads as a filesystem path (fin-plugin-api `looks_like_path`). */
-function pathLike(s: string): boolean {
-  return !s.startsWith("@") && (s.includes("/") || s.includes("\\") || s.startsWith(".") || s.startsWith("~") || /^[A-Za-z]:/.test(s));
-}
-
-/** Whether `v` holds a path anywhere: a project layer's value never may. */
-function holdsPath(v: unknown): boolean {
-  if (typeof v === "string") return pathLike(v);
-  if (Array.isArray(v)) return v.some(holdsPath);
-  return v !== null && typeof v === "object" && Object.values(v).some(holdsPath);
-}
 
 function docEmpty(d: CustomiseDoc | undefined): boolean {
   return d === undefined || (Object.keys(d.values ?? {}).length === 0 && d.profiles === undefined);
@@ -240,29 +231,26 @@ class Resolution {
   private admits(key: string, layer: CustomiseLayer, profile: Applied | undefined, value: unknown): boolean {
     const spec = this.spec(key);
     const at = profile?.id === undefined ? {} : { profile: profile.id };
-    if (spec === undefined) {
-      this.ignored.push({ layer, key, ...at, reason: "unknownKey" });
+    const refuse = (reason: Ignored["reason"]) => {
+      this.ignored.push({ layer, key, ...at, reason });
       return false;
+    };
+    if (spec === undefined) return refuse("unknownKey");
+    if (spec.kind === "kernel") {
+      if (layer !== "project") return true;
+      if (!spec.row.projectSettable) return refuse("notProjectSettable");
+      const problem = kernelProjectProblem(spec.row, value);
+      return problem === undefined ? true : refuse(problem);
     }
-    if (spec.kind === "kernel" && layer === "project" && !spec.row.projectSettable) {
-      this.ignored.push({ layer, key, ...at, reason: "notProjectSettable" });
-      return false;
-    }
-    if (layer === "project" && holdsPath(value)) {
-      this.ignored.push({ layer, key, ...at, reason: "pathValue" });
-      return false;
-    }
-    if (spec.kind === "kernel") return true;
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
     // validation refuses one in every pack's profiles, a person's own too).
-    if (profile !== undefined) {
-      this.ignored.push({ layer, key, ...at, reason: "pluginKeyFromProfile" });
-      return false;
-    }
+    if (profile !== undefined) return refuse("pluginKeyFromProfile");
     const scope = spec.setting.scope;
     const inScope = layer === "local" ? scope.includes("project") : scope.includes(layer as "server" | "user" | "project");
-    if (!inScope) this.ignored.push({ layer, key, ...at, reason: "notInScope" });
-    return inScope;
+    if (!inScope) return refuse("notInScope");
+    if (!settingValueOk(spec.setting, value)) return refuse("invalidValue");
+    const problem = layer === "project" ? settingProjectProblem(spec.setting, value) : undefined;
+    return problem === undefined ? true : refuse(problem);
   }
 
   private docLayer(layer: CustomiseLayer, doc: CustomiseDoc | undefined): void {

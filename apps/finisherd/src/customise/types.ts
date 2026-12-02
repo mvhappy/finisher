@@ -145,6 +145,7 @@ export type IgnoredReason =
   | "notInScope"
   | "pluginKeyFromProfile"
   | "pathValue"
+  | "invalidValue"
   | "profileUnknown"
   | "profileChanged";
 
