@@ -70,12 +70,17 @@ export interface Snapshot {
   readonly activeProfiles: ReadonlyArray<ActiveProfile>;
 }
 
-/** Who asks: a person sees everything; any other caller (agent, MCP, plugin) only agent-visible keys. */
+/**
+ * Who the answer is for: `person` sees everything; `agent` (any caller that is not a person
+ * present, decided by the RPC through `principal-is.ts`) only agent-visible keys and layer names.
+ */
+export type Audience = "person" | "agent";
+
 export interface ResolveAsk {
   readonly projectId?: string;
   /** Only these keys (kernel keys, `defaults.provider.<capability>` keys or `@plugin:key`); all when absent. */
   readonly keys?: ReadonlyArray<string>;
-  readonly principal: { readonly human: boolean };
+  readonly audience: Audience;
 }
 
 /** A value a stronger layer overrode. */

@@ -6,8 +6,8 @@ import { describe, expect, test } from "vitest";
 import { KERNEL_VALUES, resolveValues } from "../src/customise/resolve.ts";
 import type { Overridden, Snapshot, SnapshotPack } from "../src/customise/types.ts";
 
-const person = { principal: { human: true } };
-const agent = { principal: { human: false } };
+const person = { audience: "person" } as const;
+const agent = { audience: "agent" } as const;
 
 const TEMPLATE = "defaults.export.template";
 const STYLE = "defaults.captions.style";

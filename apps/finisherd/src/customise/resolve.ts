@@ -131,7 +131,7 @@ function uncustomised(s: Snapshot): boolean {
 
 /** Resolve every value in reach (or `ask.keys`) with its provenance and what did not apply. */
 export function resolveValues(s: Snapshot, ask: ResolveAsk): ResolvedValues {
-  const human = ask.principal.human;
+  const human = ask.audience === "person";
   if (uncustomised(s)) {
     return { values: ask.keys === undefined ? KERNEL_VALUES(s.kernel, human) : kernelPick(s.kernel, human, ask.keys), ignored: EMPTY };
   }
