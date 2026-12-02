@@ -1050,7 +1050,7 @@ describe("the commit (onSucceeded)", () => {
       mkdirSync(dirname(c.dest), { recursive: true });
       writeFileSync(c.dest, "old");
       const s = stage(f.serverData, f.file);
-      expect(await commit(c.k, ctxOf(s, { ...c.params, confine, overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
+      expect(await commit(c.k, ctxOf(s, { ...c.params, ...(confine === undefined ? {} : { confine }), overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
       expect(readFileSync(c.dest, "utf8")).toBe("old");
       expect(leftovers(dirname(c.dest))).toEqual([]);
       expect(existsSync(s.out)).toBe(true);
@@ -1068,7 +1068,7 @@ describe("the commit (onSucceeded)", () => {
       });
       lateDest = cLate.dest;
       const sLate = stage(f.serverData, f.file);
-      expect(await commit(cLate.k, ctxOf(sLate, { ...cLate.params, confine, overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
+      expect(await commit(cLate.k, ctxOf(sLate, { ...cLate.params, ...(confine === undefined ? {} : { confine }), overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
       expect(readFileSync(lateDest, "utf8")).toBe("late stranger");
       expect(existsSync(sLate.out)).toBe(true);
     }
