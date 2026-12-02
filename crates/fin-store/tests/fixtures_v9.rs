@@ -3,7 +3,7 @@
 //! (beside the older expectations): every asset's `path` a `legacy` location, verbatim, its
 //! fingerprint as stored. `FIN_FIXTURES_V9_BLESS=1` writes the goldens (review them by hand).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::{Path, PathBuf};
 

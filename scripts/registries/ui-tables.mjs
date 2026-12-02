@@ -31,6 +31,10 @@ const EMPTY = {
   reservedElements: [],
   liveElements: [],
   fieldKinds: [],
+  themeTokens: [],
+  lockedTokens: [],
+  dockZones: [],
+  baseThemes: { dark: {}, light: {} },
   spaces: [],
   gestures: [],
   gestureOptions: [],
@@ -62,6 +66,7 @@ export function table(root) {
   if (!t || typeof t !== "object") throw new Error(`${SCHEMA} has no x-ui (fin-store's export_schema writes it)`);
   if (t.version !== VERSION) throw new Error(`${SCHEMA}: x-ui version ${t.version}, this emitter reads version ${VERSION}`);
   const lists = ["contextPaths", "liveSources", "elements", "reservedElements", "liveElements", "fieldKinds"];
+  lists.push("themeTokens", "lockedTokens", "dockZones");
   lists.push("spaces", "gestures", "gestureOptions", "handleShapes", "markShapes", "clipAs");
   for (const f of lists) {
     if (!Array.isArray(t[f])) throw new Error(`${SCHEMA}: x-ui.${f} is not an array`);
@@ -69,6 +74,10 @@ export function table(root) {
   const e = t.expr;
   if (!e || !Array.isArray(e.ops) || !Number.isInteger(e.maxNodes) || !Number.isInteger(e.maxDepth)) {
     throw new Error(`${SCHEMA}: x-ui.expr is not {ops, maxNodes, maxDepth}`);
+  }
+  const bt = t.baseThemes;
+  if (!bt || typeof bt.dark !== "object" || bt.dark === null || typeof bt.light !== "object" || bt.light === null) {
+    throw new Error(`${SCHEMA}: x-ui.baseThemes is not {dark, light}`);
   }
   if (!t.spaces.every((s) => typeof s?.name === "string" && (s.on === "preview" || s.on === "timeline"))) {
     throw new Error(`${SCHEMA}: x-ui.spaces is not [{name, on: preview | timeline}]`);
@@ -86,6 +95,10 @@ export function table(root) {
     reservedElements: t.reservedElements,
     liveElements: t.liveElements,
     fieldKinds: t.fieldKinds,
+    themeTokens: t.themeTokens,
+    lockedTokens: t.lockedTokens,
+    dockZones: t.dockZones,
+    baseThemes: { dark: bt.dark, light: bt.light },
     spaces: t.spaces.map((s) => ({ name: s.name, on: s.on })),
     gestures: t.gestures,
     gestureOptions: t.gestureOptions,

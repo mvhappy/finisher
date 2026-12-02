@@ -13,7 +13,7 @@
 //! project file names `replicaOf` and its `devices/` starts empty, so A's branches are another
 //! device's there.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

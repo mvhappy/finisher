@@ -61,6 +61,10 @@ pub trait Payload: Serialize + DeserializeOwned + JsonSchema + ApproxBytes {
     /// Sets every content field to `None`: the typed twin of [`super::redact::redact`]
     /// without training (`strip_content_matches_redact` checks them equal).
     fn strip_content(&mut self) {}
+
+    /// Maps every [`super::class::StoredName`] outside its table to `other` (the wire form's
+    /// mapping): the tolerant stored read can keep such a name, a write must not.
+    fn scrub_names(&mut self) {}
 }
 
 fn schema_of<T: JsonSchema>() -> Value {
@@ -133,6 +137,12 @@ macro_rules! registry {
             /// so the writer can serialise an [`super::EnvelopeRef`] without a `Value`.
             pub fn strip_content(&mut self) {
                 match self { $(AnyPayload::$variant(x) => Payload::strip_content(&mut **x),)* }
+            }
+
+            /// Maps every stored name outside its table to `other`, so a payload the tolerant
+            /// stored read built can be written (the journal's write boundary calls it).
+            pub fn scrub_names(&mut self) {
+                match self { $(AnyPayload::$variant(x) => Payload::scrub_names(&mut **x),)* }
             }
 
             /// Scrubs every [`super::class::Scrubbed`] field again with `ctx`.
@@ -282,7 +292,13 @@ impl Payload for p::ErrorPanic {
         self.message = None;
     }
 }
-impl Payload for p::AgentSession {}
+impl Payload for p::AgentSession {
+    fn scrub_names(&mut self) {
+        self.harness.scrub();
+        self.weights.scrub();
+        self.trigger.scrub();
+    }
+}
 impl Payload for p::UiAction {}
 impl Payload for p::ReviewVerdict {
     fn rescrub(&mut self, ctx: &ScrubCtx) {
@@ -300,7 +316,19 @@ impl Payload for p::RenderStats {}
 impl Payload for p::PreviewStats {}
 impl Payload for p::RenderSample {}
 
+fn scrub_provenance(p: &mut Option<p::Provenance>) {
+    if let Some(p) = p {
+        p.harness.scrub();
+        p.weights.scrub();
+    }
+}
+
 impl Payload for p::AgentTurn {
+    fn scrub_names(&mut self) {
+        self.harness.scrub();
+        self.weights.scrub();
+    }
+
     fn blobs(&self) -> Vec<&BlobRef> {
         let mut out = body_blobs(&[
             self.messages_delta.as_ref(),
@@ -323,6 +351,11 @@ impl Payload for p::AgentTurn {
 }
 
 impl Payload for p::AgentApproval {
+    fn scrub_names(&mut self) {
+        self.kind.scrub();
+        scrub_provenance(&mut self.provenance);
+    }
+
     fn blobs(&self) -> Vec<&BlobRef> {
         body_blobs(&[self.subject.as_ref()])
     }
@@ -333,6 +366,12 @@ impl Payload for p::AgentApproval {
 }
 
 impl Payload for p::AgentToolCall {
+    fn scrub_names(&mut self) {
+        self.tool.scrub();
+        self.commands.iter_mut().for_each(|c| c.scrub());
+        scrub_provenance(&mut self.provenance);
+    }
+
     fn blobs(&self) -> Vec<&BlobRef> {
         body_blobs(&[self.args.as_ref()])
     }
@@ -343,6 +382,10 @@ impl Payload for p::AgentToolCall {
 }
 
 impl Payload for p::AgentToolResult {
+    fn scrub_names(&mut self) {
+        scrub_provenance(&mut self.provenance);
+    }
+
     fn blobs(&self) -> Vec<&BlobRef> {
         body_blobs(&[self.output.as_ref()])
     }

@@ -54,6 +54,8 @@ FIN_DIAGNOSTICS	crates/fin-journal/src/consent.rs	an environment variable's name
 FIN_FONTS_TEST_BACKOFF_MS	crates/fin-node/src/fonts/mod.rs	an environment variable's name
 FIN_FONTS_TEST_RETRY_MS	crates/fin-node/src/fonts/mod.rs	an environment variable's name
 FIN_GPU_ADAPTER	apps/finisherd/src/media/caps.ts	an environment variable's name
+FIN_METAL_ARCHIVE	apps/finisherd/src/media/shader-cache-metal.ts	an environment variable's name
+FIN_METAL_ARCHIVE	crates/fin-compositor/src/metal_archive.rs	an environment variable's name
 FIN_OFFLINE_SNAPSHOT	crates/fin/src/backend.rs	an environment variable's name
 FIN_PLUGIN_PACKAGE	apps/finisherd/src/plugins/host/family.ts	an environment variable's name
 FIN_PLUGIN_PACKAGE	crates/fin-sandbox/src/spawner/grants/plugin.rs	an environment variable's name

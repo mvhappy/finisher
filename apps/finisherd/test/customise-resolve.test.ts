@@ -6,8 +6,9 @@ import { describe, expect, test } from "vitest";
 import { KERNEL_VALUES, resolveValues } from "../src/customise/resolve.ts";
 import type { Overridden, Snapshot, SnapshotPack } from "../src/customise/types.ts";
 
-const person = { audience: "person" } as const;
-const agent = { audience: "agent" } as const;
+/** A person's and an agent's read of project `p1` (the project layer applies only when a project is named). */
+const person = { audience: "person", projectId: "p1" } as const;
+const agent = { audience: "agent", projectId: "p1" } as const;
 
 const TEMPLATE = "defaults.export.template";
 const STYLE = "defaults.captions.style";
@@ -298,5 +299,16 @@ describe("resolveValues", () => {
     expect(r.values["@acme/tools:loud"]).toMatchObject({ value: false, layer: "plugin" });
     expect(r.ignored).toEqual([{ layer: "user", key: "@acme/tools:loud", profile: "@local/user:mine", reason: "pluginKeyFromProfile" }]);
   });
-});
 
+  test("a_server_wide_read_never_sees_the_project_layer", () => {
+    const s = snapshot({
+      user: doc({ [TEMPLATE]: "@a/b:user" }),
+      project: { trusted: { values: { [TEMPLATE]: "@a/b:project" }, profile: "@acme/brand:p" } },
+      packs: [pack("@acme/brand", [], [profile("p", { [STYLE]: "@a/b:named" })])],
+    });
+    const wide = resolveValues(s, { audience: "person" });
+    expect(wide.values[TEMPLATE]).toMatchObject({ value: "@a/b:user", layer: "user" });
+    expect(wide.values[STYLE]).toMatchObject({ layer: "kernel" });
+    expect(resolveValues(s, person).values[TEMPLATE]).toMatchObject({ value: "@a/b:project", layer: "project" });
+  });
+});

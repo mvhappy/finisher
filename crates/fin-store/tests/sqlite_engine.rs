@@ -2,7 +2,7 @@
 //! or the 3.50.7+ backport (https://sqlite.org/wal.html#walreset). Project databases run in
 //! WAL mode, so a dependency update that brings an older engine back fails here.
 
-mod integration_support;
+use crate::integration_support;
 
 use integration_support::*;
 use rusqlite::Connection;

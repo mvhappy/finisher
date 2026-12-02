@@ -3,7 +3,7 @@
 //! work; writes and takeovers are refused; the store never takes the lease and never
 //! rewrites the project file or anything under `.finisher/`.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -9,7 +9,7 @@
 // Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod support;
+use crate::support;
 
 use fin_jobs::HostMsg;
 use fin_media::jobs::{TEMPLATE_CHECK_INPUT, TEMPLATE_STACK, TemplateCheckResult};
