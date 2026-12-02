@@ -3,7 +3,7 @@
 //! omitted when equal to the version, so an older client tells an additive step from a
 //! breaking one.
 
-mod additive_support;
+use crate::additive_support;
 
 use additive_support::*;
 use fin_core::upgrade::{RECORD_FLOOR_KEY, SNAPSHOT_FLOOR_KEY, floor_for};

@@ -1,7 +1,7 @@
 //! Devices, claims and namespaced counters (spec 4 §4.9.1, stage 1): the first claim, the
 //! namespace rebuilt from the folder, the collision rule, twins, and counters per namespace.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

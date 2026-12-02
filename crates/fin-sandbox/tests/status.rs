@@ -154,7 +154,6 @@ fn the_stub_drives_self_apply() {
         tmp: t.join("srv/jobs/j1/tmp"),
         caches: vec![],
         devices: vec![],
-        gpu_caches: vec![],
         server_data: t.join("srv"),
         scope: WorkerScope::Cold {
             job_dir: t.join("srv/jobs/j1"),

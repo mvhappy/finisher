@@ -6,7 +6,7 @@
 //! recovers on its next merge. A segment holding a mark is format 5, cut from the records before
 //! it, so an older reader stops at it with "update needed".
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::PathBuf;
 

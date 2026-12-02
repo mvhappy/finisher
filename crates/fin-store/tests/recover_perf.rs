@@ -3,7 +3,7 @@
 //! a poll does not parse or scan their bytes, and an unchanged database answers from the last
 //! summary. Generous bounds, debug build; `PERF_Q` changes the size.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::time::{Duration, Instant};
 

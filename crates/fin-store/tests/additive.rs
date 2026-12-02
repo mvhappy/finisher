@@ -9,7 +9,7 @@
 //! additive step (at 10 this code wrote the floor 9 beside its version), and the breaking
 //! 10 → 11 (#724) raised the floor to the version, so at 11 it writes none.
 
-mod additive_support;
+use crate::additive_support;
 
 use std::fs;
 

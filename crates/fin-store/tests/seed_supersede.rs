@@ -2,8 +2,8 @@
 //! seq whose snapshots disagree, compaction never builds on a seed not yet compared or found
 //! to differ, and the lease holder supersedes a differing snapshot without touching it.
 
-mod integration_support;
-mod seed_support;
+use crate::integration_support;
+use crate::seed_support;
 
 use std::fs;
 
