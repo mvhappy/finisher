@@ -67,6 +67,13 @@ export interface SpawnOptions {
    * CLI home (a standalone Codex's `~/.codex`, as one file, like the program; #874).
    */
   readonly helper?: string;
+  /**
+   * The program's package manifest, also in `extraRead` (Codex's `codex-package.json`, #831): its
+   * resolver tests it to find the package, and so the `helper`. Under the launcher, off Windows,
+   * the input's `packageManifest`, granted inside the harness's own denied CLI home on `helper`'s
+   * terms, only where the program's Codex looks for it.
+   */
+  readonly packageManifest?: string;
 }
 
 export interface SessionSandbox {

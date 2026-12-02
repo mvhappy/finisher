@@ -488,6 +488,7 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
               // #831) may be granted inside its harness's own denied home (Codex's standalone install, #874).
               if (launched && platform !== "win32" && isAbsolute(argv[0]!)) input = { ...input, program: await canonical(argv[0]!) };
               if (input.program !== undefined && opts.helper !== undefined) input = { ...input, helper: await canonical(opts.helper) };
+              if (input.program !== undefined && opts.packageManifest !== undefined) input = { ...input, packageManifest: await canonical(opts.packageManifest) };
               if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
                 const extra = await Promise.all(opts.extraRead.map(canonical));
                 input = { ...input, toolchains: [...input.toolchains!, ...extra] };

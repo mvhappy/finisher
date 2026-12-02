@@ -23,8 +23,10 @@
 //   swapped in between is a residual.
 // - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none):
 //   as the spawn's `helper`, so a standalone install's host inside the denied `~/.codex` is granted
-//   as that one file, as its `codex` is (#874's hole); one in any other path the session's profile
-//   denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
+//   as that one file, as its `codex` is (#874's hole), with the `codex`'s package manifest
+//   (`packageManifest`), which Codex's resolver tests to find its package; the profile grants each
+//   only where the launched `codex`'s Codex looks for it. One in any other path the session's
+//   profile denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
 // - **Matching**: the host carries no version (neither a flag nor an embedded string; 0.167.1's
 //   and 0.172.0's were searched), so the release is read from the package's `codex-package.json`
 //   (the layout's, as Codex reads it); a semver core other than `codex --version`'s is
@@ -59,7 +61,7 @@ export interface CodexHost {
   /** What it was resolved for: the canonical `codex` and the `CODEX_HOME`, to resolve it again. */
   readonly codex: string;
   readonly codexHome?: string;
-  /** The package's manifest (`codex-package.json`), when the binary is in a package. */
+  /** The `codex`'s package's manifest (`codex-package.json`), which Codex's resolver tests (granted to a session with the host). */
   readonly manifest?: string;
 }
 
@@ -216,6 +218,13 @@ export interface CodexLaunchGuard {
   readonly extraRead: readonly string[];
   /** The host as the spawn's `helper` (`extraRead`'s, with it): one file of a denied `~/.codex` when a standalone install keeps it there. */
   readonly helper?: string;
+  /**
+   * The `codex`'s package manifest as the spawn's `packageManifest` (`extraRead`'s, with it):
+   * Codex's resolver tests it to find its package, and so the host in `codex-resources`; without
+   * it a confined Codex would see no package (Seatbelt denies the file's metadata, Linux's
+   * namespace hides it) and start another host, or none.
+   */
+  readonly packageManifest?: string;
 }
 
 /**
@@ -231,8 +240,9 @@ export function codexLaunchGuard(d: { readonly real?: string; readonly identity?
       checkProbed(CODEX_SPEC, d.real, d.identity);
       recheckCodeModeHost(d.host, platform, NODE_HOST_FS, env);
     },
-    extraRead: o.starts && d.host !== undefined ? [d.host.real] : [],
+    extraRead: o.starts && d.host !== undefined ? [d.host.real, ...(d.host.manifest === undefined ? [] : [d.host.manifest])] : [],
     ...(o.starts && d.host !== undefined ? { helper: d.host.real } : {}),
+    ...(o.starts && d.host?.manifest !== undefined ? { packageManifest: d.host.manifest } : {}),
   };
 }
 

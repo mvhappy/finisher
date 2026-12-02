@@ -2,7 +2,7 @@
 // §4.6, `codex/host.ts`): detection refuses a Codex whose host is missing, not a file, beside a
 // link instead of its target, untrusted or from another release, with the repair; nothing of the
 // Codex runs then. Everything runs `fake-codex` (no real CLI, no sign-in).
-import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { type CodexDetectDeps, codexProviderInfo, detectCodex, invalidateCodexDetection } from "../src/agent/codex/detect.ts";
 import { checkCodeModeHost, checkCodeModeHostVersion, childCodexHome, codeModeHostName, codexLaunchGuard, codexRepair, type HostFs, hostDeniedRefusal, recheckCodeModeHost, resolveCodeModeHost } from "../src/agent/codex/host.ts";
 import { under } from "../src/agent/codex/host-resolve.ts";
+import { codexInstallRead } from "../src/agent/codex/install.ts";
 import { chooseCliHome } from "../src/agent/cli-home-core.ts";
 import { fullyQualified } from "../src/agent/platform-path.ts";
 import { probeCodex } from "../src/agent/codex/probe.ts";
@@ -515,19 +516,33 @@ describe("a host under a path the agent profile denies, confined (#831, second r
   }, 60_000);
 });
 
+/** The agent profile is enforced under the launcher on this POSIX host (Seatbelt or Landlock). */
+const CONFINED_POSIX = (process.platform === "linux" || process.platform === "darwin") && sandboxStatus().agent.kind === "enforced" && existsSync(resolveSandboxExecPath());
+
 describe("a standalone install's host in the denied ~/.codex, confined (#831, #874's one-file hole)", () => {
-  // Codex's standalone installer keeps its release, host included, in `~/.codex`; a session on
-  // another Codex home is denied `~/.codex`, and the host is granted as the spawn's one `helper`.
-  test.skipIf(NO_FAKE || !CONFINED)("a_session_is_granted_the_standalone_host_alone_as_its_helper", async () => {
-    const fake = installFake("cli");
-    const dir = join(tmp, "home", ".codex", "packages", "standalone", "releases", "0.167.0-x86_64-unknown-linux-musl", "codex-resources");
-    mkdirSync(dir, { recursive: true, mode: 0o755 });
-    writeFileSync(join(dir, HOST), "", { mode: 0o755 });
-    writeFileSync(join(tmp, "home", ".codex", "auth.json"), "{}", { mode: 0o600 });
-    unlinkSync(join(fake.dir, HOST));
-    symlinkSync(join(dir, HOST), join(fake.dir, HOST));
-    const host = checkCodeModeHost(realpathSync(fake.bin), { platform: process.platform, dev: true });
-    expect(host.real).toBe(join(dir, HOST));
+  // Codex's standalone installer keeps its release, host and package manifest included, in
+  // `~/.codex`; a session on another Codex home is denied `~/.codex`, and the host and the
+  // manifest Codex's resolver tests are granted with the launched codex, one file each.
+  function standalone() {
+    const home = join(tmp, "home", ".codex");
+    const rel = join(home, "packages", "standalone", "releases", `${PIN}-aarch64-apple-darwin`);
+    mkdirSync(join(rel, "bin"), { recursive: true, mode: 0o755 });
+    mkdirSync(join(rel, "codex-resources"), { mode: 0o755 });
+    // The release's own codex: `fake-codex`, which runs Codex 0.167's resolver where it runs.
+    const bin = join(rel, "bin", "codex");
+    copyFileSync(FAKE_CODEX, bin);
+    chmodSync(bin, 0o755);
+    writeFileSync(join(rel, "codex-resources", HOST), "", { mode: 0o755 });
+    writeFileSync(join(rel, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN, entrypoint: "bin/codex" }));
+    writeFileSync(join(home, "auth.json"), "{}", { mode: 0o600 });
+    return { home, rel, bin, auth: join(home, "auth.json") };
+  }
+
+  test.skipIf(NO_FAKE || !CONFINED_POSIX)("a_session's_codex_starts_the_checked_host_and_reads_nothing_else_of_~/.codex (Codex review of 2e9457965)", async () => {
+    const { rel, bin, auth } = standalone();
+    mkdirSync(codexHome(), { recursive: true, mode: 0o700 });
+    const host = checkCodeModeHost(bin, { platform: process.platform, codexHome: codexHome(), dev: true });
+    expect(host.real).toBe(join(rel, "codex-resources", HOST));
     const data = join(tmp, "sdata");
     const project = join(tmp, "P");
     for (const d of [data, project]) mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -535,24 +550,33 @@ describe("a standalone install's host in the denied ~/.codex, confined (#831, #8
     const scope = await Effect.runPromise(Scope.make());
     try {
       const box = await Effect.runPromise(
-        Scope.provide(scope)(openSessionSandbox(session, "codex", { serverData: data, projectDirOf: () => project, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent: { ...process.env, HOME: join(tmp, "home"), PATH: "/usr/bin:/bin" }, loginPath: async () => "/usr/bin:/bin", killGraceMs: 2000 })),
+        Scope.provide(scope)(
+          openSessionSandbox(session, "codex", { serverData: data, projectDirOf: () => project, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent: { ...process.env, HOME: join(tmp, "home"), PATH: "/usr/bin:/bin", CODEX_HOME: codexHome() }, loginPath: async () => "/usr/bin:/bin", killGraceMs: 2000 }),
+        ),
       );
       expect(box.mode).toBe("launcher");
-      const guard = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: true });
-      expect(guard.helper).toBe(host.real);
-      // The host, and nothing else of `~/.codex`: `cat` reads it and is refused `auth.json`.
-      const spawn = (argv: string[], helper: string | undefined) => Effect.runPromiseExit(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", extraRead: [...guard.extraRead], ...(helper === undefined ? {} : { helper }) }).pipe(Effect.mapError((e) => hostDeniedRefusal(e, host))));
-      const code = async (argv: string[]) => {
-        const exit = await spawn(argv, guard.helper);
-        if (!Exit.isSuccess(exit)) throw new Error(`refused: ${JSON.stringify(exit)}`);
-        return (await exit.value.exited).code;
-      };
-      expect(await code(["/bin/cat", host.real])).toBe(0);
-      expect(await code(["/bin/cat", join(tmp, "home", ".codex", "auth.json")])).not.toBe(0);
-      // Without the helper the host's grant is refused, as before.
-      const refused = await spawn(["/bin/true"], undefined);
-      expect(Exit.isFailure(refused)).toBe(true);
-      expect(JSON.stringify(refused)).toContain("codeModeHostDenied");
+      const guard = codexLaunchGuard({ ...located(bin), host }, process.platform, { starts: true });
+      // As the adapter spawns the session's codex: its install, the guard's grants, its Codex home, the last checks.
+      const spawn = (argv: string[], install: readonly string[]) =>
+        Effect.runPromiseExit(
+          box
+            .spawn(argv, { cwd: box.workspace, stdio: "pipe", extraRead: [...install, ...guard.extraRead], ...(guard.helper === undefined ? {} : { helper: guard.helper }), ...(guard.packageManifest === undefined ? {} : { packageManifest: guard.packageManifest }), cliHome: true, codexHome: "chosen", beforeExec: guard.beforeExec })
+            .pipe(Effect.mapError((e) => hostDeniedRefusal(e, host))),
+        );
+      const exit = await spawn([bin, "fake-code-mode-host", "--read", auth, "--read", host.real], codexInstallRead(bin, process.platform));
+      if (!Exit.isSuccess(exit)) throw new Error(`refused: ${JSON.stringify(exit)}`);
+      const c = exit.value;
+      c.stdin.end();
+      let text = "";
+      c.stdout.on("data", (b: Buffer) => (text += b.toString()));
+      expect((await c.exited).code).toBe(0);
+      // From inside, Codex's resolver finds the package and starts the host Finisher checked; `auth.json` stays denied.
+      expect(JSON.parse(text)).toEqual({ host: host.real, found: true, read: { [auth]: false, [host.real]: true } });
+      expect(guard.packageManifest).toBe(join(rel, "codex-package.json"));
+      // Another program with that host as its helper: no hole, the host's refusal.
+      const cat = await spawn(["/bin/cat", host.real], []);
+      expect(Exit.isFailure(cat)).toBe(true);
+      expect(JSON.stringify(cat)).toContain("codeModeHostDenied");
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }
@@ -675,7 +699,7 @@ describe("the same canonical CODEX_HOME on both sides (#831, fifth review)", () 
       await c.exited;
       expect(text).toBe(join(home, ".codex"));
       // Remote Control's switch passes with `1` only; any other `CODEX_INTERNAL_*` never.
-      const env = async (add: Record<string, string>) => JSON.stringify(await Effect.runPromiseExit(box.spawn(["/bin/true"], { cwd: box.workspace, stdio: "pipe", env: add })));
+      const env = async (add: Record<string, string>) => JSON.stringify(await Effect.runPromiseExit(box.spawn(["/usr/bin/true"], { cwd: box.workspace, stdio: "pipe", env: add })));
       expect(await env({ CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" })).toContain('"_tag":"Success"');
       expect(await env({ CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "0" })).toContain("SANDBOX_ENV");
       expect(await env({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "x" })).toContain("SANDBOX_ENV");

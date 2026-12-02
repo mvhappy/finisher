@@ -3,7 +3,7 @@
 // in the Codex home (`~/.codex`, a denied path), where only the binary file is granted.
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { finError } from "../src/errors.ts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { binaryDeniedRefusal, codexInstallRead, deniedGrantHolding } from "../src/agent/codex/install.ts";
@@ -153,7 +153,7 @@ describe.skipIf(process.platform === "win32")("a standalone Codex's code-mode ho
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
   /** A session on another Codex home: `~/.codex` stays denied. */
-  const input = (o: { toolchains: string[]; helper?: string | undefined }): AgentInput => ({
+  const input = (o: { toolchains: string[]; helper?: string | undefined; packageManifest?: string | undefined }): AgentInput => ({
     sessionId: "s1",
     mode: "draft",
     harness: "codex",
@@ -166,6 +166,7 @@ describe.skipIf(process.platform === "win32")("a standalone Codex's code-mode ho
     program: bin,
     toolchains: o.toolchains,
     ...(o.helper === undefined ? {} : { helper: o.helper }),
+    ...(o.packageManifest === undefined ? {} : { packageManifest: o.packageManifest }),
   });
   const refusal = (i: AgentInput) => {
     try {
@@ -177,15 +178,19 @@ describe.skipIf(process.platform === "win32")("a standalone Codex's code-mode ho
   };
   const checked = () => checkCodeModeHost(bin, { platform: process.platform, codexHome: join(root, "codex-home") });
 
-  test("it resolves, passes the trust check, and is admitted as the spawn's helper", () => {
+  test("it resolves, passes the trust check, and is admitted as the spawn's helper, with its package manifest", () => {
     expect(resolveCodeModeHost(bin, process.platform, join(root, "codex-home"))).toMatchObject({ path: hostFile, found: true });
     const host = checked();
     expect(host).toMatchObject({ path: hostFile, real: hostFile, trusted: true });
     const guard = codexLaunchGuard({ real: bin, host }, process.platform, { starts: true });
-    expect(guard).toMatchObject({ extraRead: [hostFile], helper: hostFile });
-    // The probe starts no host: no grant, no helper.
-    expect(codexLaunchGuard({ real: bin, host }, process.platform, { starts: false }).helper).toBeUndefined();
-    expect(refusal(input({ toolchains: [...codexInstallRead(bin, process.platform, { dev: false, home }), ...guard.extraRead], helper: guard.helper }))).toBeUndefined();
+    // Codex's resolver tests the package's manifest to find the host in `codex-resources`: granted with it.
+    const manifest = join(dirname(dirname(bin)), "codex-package.json");
+    expect(guard).toEqual({ beforeExec: expect.any(Function), extraRead: [hostFile, manifest], helper: hostFile, packageManifest: manifest });
+    // The probe starts no host: no grant, no helper, no manifest.
+    expect(codexLaunchGuard({ real: bin, host }, process.platform, { starts: false })).toEqual({ beforeExec: expect.any(Function), extraRead: [] });
+    expect(refusal(input({ toolchains: [...codexInstallRead(bin, process.platform, { dev: false, home }), ...guard.extraRead], helper: guard.helper, packageManifest: guard.packageManifest }))).toBeUndefined();
+    // Without `packageManifest` the manifest is no hole in `~/.codex`: refused.
+    expect(String((refusal(input({ toolchains: [bin, ...guard.extraRead], helper: guard.helper }))?.details as { need?: unknown }).need)).toContain("codex-package.json is inside the denied path");
   });
 
   test("another file beside it is still refused: auth.json, as a toolchain or named as the helper", () => {
