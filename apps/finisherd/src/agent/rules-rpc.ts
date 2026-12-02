@@ -107,7 +107,9 @@ export function rulesHandlers(deps: RulesRpcDeps) {
   const { guard, store, rules, ruleStore } = deps;
   const by = deps.principalOf;
   const projectFiles = new ProjectFiles({ dirOf: deps.dirOf, trustOf: (id) => ruleStore.trustOf(id) });
-  const packsInReach = Effect.tryPromise({ try: async () => (deps.packs === undefined ? [] : await deps.packs()), catch: toFinError });
+  // Synchronous without a customise service (no packs to read): the handler stays runnable with `Effect.runSync`.
+  const packs = deps.packs;
+  const packsInReach: Effect.Effect<ReadonlyArray<SnapshotPack>, FinError> = packs === undefined ? Effect.succeed([]) : Effect.tryPromise({ try: () => packs(), catch: toFinError });
   /** A local rule is in reach when its project (or its session's) is. */
   const ruleInReach = (p: Principal, r: LocalRule) => {
     const projectId = r.projectId ?? (r.sessionId === undefined ? undefined : store.get(r.sessionId)?.projectId);

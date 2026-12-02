@@ -310,8 +310,8 @@ describe("finisher.customise.json (8I Task 8)", () => {
     const seen = ok<Listed>(await owner.call("agent.rules.list", { projectId }));
     // Listed to people: the file as written, the profile it names, the hash to bind.
     expect(seen.projectCustomise).toMatchObject({ status: "untrusted", customiseHash: expect.stringMatching(/^sha256:[0-9a-f]{64}$/), fileText: JSON.stringify(FILE), namedProfile: { id: "@acme/brand:client-x" } });
-    // Never to an agent.
-    expect(ok<Listed>(await a.call("agent.rules.list", { projectId })).projectCustomise).toBeUndefined();
+    // An agent session cannot list the rules at all (its scopes; `projectCustomise` is for people only besides).
+    expect(code(await a.call("agent.rules.list", { projectId }))).toBe("SCOPE_DENIED");
     // The file changes between the listing and the typed code: refused, nothing trusted (the rules neither).
     writeCustomise(dir, { ...FILE, values: {} });
     const e = await confirmed(owner, "agent.project.trust", { projectId, expectedHash: seen.rulesHash, expectedCustomiseHash: seen.projectCustomise!.customiseHash });
@@ -370,7 +370,7 @@ describe("the console", () => {
     const q = person();
     const again = await run(["project", "trust", dir], q);
     expect(again.exit).toBe(0);
-    expect(q.shown.some((t) => t.startsWith(`${PROJECT_CUSTOMISE_FILE} (only its project-settable values and aliases apply`) && t.includes('"defaults.captions.style": "@acme/brand:bold"'))).toBe(true);
+    expect(q.shown.some((t) => t.startsWith(`${PROJECT_CUSTOMISE_FILE} (only its project-settable values and aliases apply`) && t.includes('"defaults.captions.style":"@acme/brand:bold"'))).toBe(true);
     expect(q.shown.some((t) => t.includes("It names profile @acme/brand:client-x, which is not installed here"))).toBe(true);
     expect(again.out).toContain(`, ${PROJECT_CUSTOMISE_FILE} sha256:`);
   });
