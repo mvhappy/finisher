@@ -5,7 +5,8 @@
 //!
 //! Each answers JSON text: `{ok: true, definition, sha256}` or `{ok: false, field, reason,
 //! message}`. A refusal is an answer, not a throw: the caller names the file in its own error
-//! (`ROLE_INVALID`, a saved prompt's `INVALID_REQUEST`).
+//! (`ROLE_INVALID`, a saved prompt's `INVALID_REQUEST`). Tested through the built binding
+//! (`packages/fin-node/test/agent-content.test.ts`): this crate's lib tests do not link napi.
 
 use fin_plugin_api::definitions::{
     Parsed, Problem, parse_role as role, parse_saved_prompt as prompt,
@@ -35,23 +36,4 @@ pub fn parse_role(json: String) -> Result<String> {
 #[napi(catch_unwind)]
 pub fn parse_saved_prompt(json: String) -> Result<String> {
     Ok(answer(prompt(&json)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn agent_content_binding_answers_both_ways() {
-        let bad: serde_json::Value =
-            serde_json::from_str(&parse_role("{".into()).unwrap()).unwrap();
-        assert_eq!(bad["ok"], false);
-        assert_eq!(bad["reason"], "notJson");
-        let p =
-            r#"{"name":"a","title":"A","role":"editor","mode":"plan","template":"x","params":[]}"#;
-        let ok: serde_json::Value =
-            serde_json::from_str(&parse_saved_prompt(p.into()).unwrap()).unwrap();
-        assert_eq!(ok["ok"], true);
-        assert_eq!(ok["sha256"], fin_plugin_api::canonical_sha256(p).unwrap());
-    }
 }

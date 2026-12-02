@@ -84,7 +84,7 @@ function coerce(q: SavedPromptParam, value: unknown): string {
 }
 
 /** The first prompt for a run: the template with each slot's typed value; `AGENT_ARGS` naming the field. */
-export function expand(p: SavedPrompt, given: Readonly<Record<string, unknown>>): string {
+export function expand(p: Pick<SavedPrompt, "name" | "template"> & { readonly params: readonly SavedPromptParam[] }, given: Readonly<Record<string, unknown>>): string {
   const args = (field: string, reason: string, extra: Partial<ErrorDetails["AGENT_ARGS"]> = {}) =>
     finError("AGENT_ARGS", `saved prompt ${p.name}: parameter ${field}: ${reason}`, { prompt: p.name, field, reason, ...extra }, `give ${field} as the prompt's parameter list says (finisherd agent prompts)`);
   const known = new Map(p.params.map((q) => [q.name, q]));
