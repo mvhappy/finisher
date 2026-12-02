@@ -313,14 +313,14 @@ const broken = (path, env = {}) => {
 };
 const MACHINE = (t) => new RegExp(`^land-check: ${t} not found on PATH \\(.*\\): the queue machine's environment is broken, not this branch$`, "m");
 
-test("a tool missing from PATH fails at once, exit 2, before any step, blaming the machine, not the branch", { skip: SKIP }, () => {
+test("a tool missing from PATH fails at once, exit 75, before any step, blaming the machine, not the branch", { skip: SKIP }, () => {
   const r = broken(onlyTools(["git"]));
-  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
   for (const t of ["node", "cargo", "rustc", "pnpm", "cargo-deny"]) assert.match(r.stderr, MACHINE(t), t);
   assert.doesNotMatch(r.stdout, /===/, "no step ran");
   // The plan alone needs node and cargo only.
   const p = broken(onlyTools(["git", "node"]), { LAND_CHECK_PLAN: "1" });
-  assert.equal(p.status, 2);
+  assert.equal(p.status, 75);
   assert.match(p.stderr, MACHINE("cargo"));
   assert.doesNotMatch(p.stderr, /pnpm not found/);
 });
@@ -332,13 +332,26 @@ test("cargo-deny is not needed with FIN_SKIP_DENY=1; cargo-nextest only with LAN
   const skip = broken(onlyTools(base), { ...env, FIN_SKIP_DENY: "1" });
   assert.doesNotMatch(skip.stderr, /not found on PATH/, skip.stderr);
   const deny = broken(onlyTools(base), env);
-  assert.equal(deny.status, 2);
+  assert.equal(deny.status, 75);
   assert.match(deny.stderr, MACHINE("cargo-deny"));
   const nx = broken(onlyTools([...base, "cargo-deny"]), { ...env, LAND_RUST_RUNNER: "nextest" });
-  assert.equal(nx.status, 2);
+  assert.equal(nx.status, 75);
   assert.match(nx.stderr, MACHINE("cargo-nextest"));
   const auto = broken(onlyTools([...base, "cargo-deny"]), env);
   assert.doesNotMatch(auto.stderr, /cargo-nextest not found/, "without the demand a missing nextest falls back");
+});
+
+test("too little free disk fails the disk step first with exit 75, naming the machine, not the branch", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["x", "-", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_MIN_FREE_GB: "99999999" });
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(r.stderr, /^land-check: the machine has only \d+ GB free where \. is \(need 99999999\): .*the landing itself is not at fault$/m);
+  assert.match(r.stdout, /disk +FAILED \(exit 75\)/);
+  assert.match(r.stdout, /^land-check: FAILED \(exit 75\)/m);
+  assert.doesNotMatch(r.stdout, /=== land-check: x:/, "no later step ran");
+  // With room, the same check goes on past the disk step.
+  const ok = check(s, [["x", "-", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_MIN_FREE_GB: "0" });
+  assert.match(ok.stdout, /--- land-check: disk ok/, ok.stdout + ok.stderr);
 });
 
 test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", { skip: process.platform === "win32" && "/dev/null and a PATH-only environment (land runs on POSIX queue machines)" }, () => {
