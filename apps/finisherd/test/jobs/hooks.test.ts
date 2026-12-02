@@ -7,6 +7,7 @@ import { FinError } from "@finisher/contracts";
 import { Deferred, Effect } from "effect";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Engine, JobEngine } from "../../src/jobs/engine.ts";
+import { openControlStore } from "../../src/control/db.ts";
 import { HOOK_END_RETRY_MS } from "../../src/jobs/hooks.ts";
 import { JobStore, type JobRow } from "../../src/jobs/store.ts";
 import { FakeHost } from "../support/fake-host.ts";
@@ -329,11 +330,18 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       // A close cuts the sleep short without moving the clock: one last write, then it gives up.
       await first.close();
       expect(succeededWrites).toBe(before + 1);
-      expect(first.jobs.row(v.id)).toMatchObject({ state: "running", phase: "hooks" });
-      expect(first.jobs.row(v.id)?.finishedAt).toBeUndefined();
       expect(first.sink.done).toEqual([]);
       expect(existsSync(join(data, "jobs", v.id))).toBe(true);
       spy.mockRestore();
+      // The closed store is finalized: a fresh one reads the row the close left.
+      const control = openControlStore(data, { serverId: "sid-test", checkpoint: false });
+      try {
+        const left = new JobStore(control).row(v.id);
+        expect(left).toMatchObject({ state: "running", phase: "hooks" });
+        expect(left?.finishedAt).toBeUndefined();
+      } finally {
+        await control.close();
+      }
       // The next start re-runs onSucceeded (rerun: true), as after a stop during the hook.
       const second = await testEngine(opts);
       const done = await second.wait(v.id);
@@ -375,6 +383,29 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       expect(done).toMatchObject({ state: "failed", error: { code: "HOOK_BAD", details: { why: 7 } } });
       expect(hookFailWrites).toBe(2);
       expect(t.sink.done).toEqual([expect.objectContaining({ outcome: "failed", code: "HOOK_BAD" })]);
+      await t.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("a_throw_before_the_hook_still_ends_the_job_failed_internal", async () => {
+    const clock = await testClock();
+    try {
+      let hookCalls = 0;
+      const t = await testEngine({
+        clock: clock.clock,
+        testKinds: { overrides: { "test.echo": { onSucceeded: () => Effect.sync(() => void hookCalls++) } } },
+      });
+      // The hook context's items read throws: the hook never ran, so the runner's INTERNAL failure stands.
+      vi.spyOn(JobStore.prototype, "items").mockImplementationOnce(() => {
+        throw new Error("SQLITE_BUSY: database is locked");
+      });
+      const v = await t.submit("test.echo", { value: 1 });
+      const done = await t.wait(v.id);
+      expect(done).toMatchObject({ state: "failed", error: { code: "INTERNAL" } });
+      expect(hookCalls).toBe(0);
+      expect((t.engine as Engine).unfinished).toBe(0);
       await t.close();
     } finally {
       await clock.close();

@@ -138,6 +138,9 @@ export async function runOnSucceeded(
  */
 export const HOOK_END_RETRY_MS: ReadonlyArray<number> = [50, 100, 250, 500, 1000];
 
+/** Past the backoff, a still-failing write is logged again every this many retries (a minute at its pace). */
+export const HOOK_END_REMIND_EVERY = 60;
+
 /** The sleeps between terminal-write retries, per engine: a close or a crash cuts them short. */
 const retrySleeps = new WeakMap<RunnerEnv, Set<Fiber.Fiber<unknown, unknown>>>();
 
@@ -193,9 +196,10 @@ export async function retryTerminalWrite(env: RunnerEnv, id: string, outcome: Jo
       }
       if (i === 0) r.waiting();
       const delay = HOOK_END_RETRY_MS[Math.min(i, HOOK_END_RETRY_MS.length - 1)]!;
-      // Every step of the backoff is logged, then only that the write still fails.
-      if (i <= HOOK_END_RETRY_MS.length) {
-        const pace = i < HOOK_END_RETRY_MS.length ? `retrying in ${delay} ms` : `still failing, retrying every ${delay} ms until it lands or the engine stops`;
+      // Every step of the backoff is logged, then a reminder about once a minute (`HOOK_END_REMIND_EVERY`).
+      const past = i - HOOK_END_RETRY_MS.length;
+      if (past < 0 || past % HOOK_END_REMIND_EVERY === 0) {
+        const pace = past < 0 ? `retrying in ${delay} ms` : `still failing after ${i + 1} attempts, retrying every ${delay} ms until it lands or the engine stops`;
         env.log("warning", `job ${id}: terminal write (${outcome}) after onSucceeded failed (${pace}): ${msg}`);
       }
       await sleepRetry(env, delay);

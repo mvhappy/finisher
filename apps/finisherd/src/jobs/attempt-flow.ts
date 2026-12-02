@@ -102,12 +102,8 @@ export async function runDispatched(e: Engine, id: string, resources: ReadonlyAr
     if (e.crashed) return;
     e.d.log("error", `job ${id}: the runner failed: ${(err as Error).stack ?? String(err)}`);
     const row = e.d.store.row(id);
-    // Never overwrite a `phase: hooks` row with a generic `INTERNAL` failure (#1055): the worker
-    // succeeded and `onSucceeded` may already have committed its side effect.
-    if (row !== undefined && !finished(row) && row.phase !== "hooks") {
+    if (row !== undefined && !finished(row)) {
       await e.end(id, "failed", { error: data(finError("INTERNAL", `the job's runner failed: ${toFinError(err).message}`)) });
-    } else if (row?.phase === "hooks") {
-      e.pump();
     }
   } finally {
     // A run the policy dispatched again in this turn (an isolation run, an at-once retry) has
