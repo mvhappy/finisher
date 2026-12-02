@@ -332,7 +332,7 @@ fn duplicate_local_name_refused() {
         ),
         (
             "skills",
-            "skills/copy.md",
+            "skills/more/timeline-basics.md",
             "duplicateSkill",
             skill("timeline-basics", "y"),
         ),
@@ -420,4 +420,97 @@ fn files_must_exist_and_be_small() {
     );
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].details["reason"], json!("agentContentSize"));
+}
+
+#[test]
+fn skill_file_is_named_for_its_slug() {
+    // `guide.ts` refuses a topic file not named `<slug>.md`; a pack's would fail at load.
+    let (v, files) = pack();
+    let files = files.with(
+        "skills/timeline-basics.md",
+        skill("other-name", "x").as_bytes(),
+    );
+    let errs = errors(&v, &files, &consuming());
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].details["reason"], json!("skillFileName"));
+}
+
+#[test]
+fn skill_reads_as_guide_ts_does() {
+    use fin_plugin_api::definitions::{parse_skill, skill_tokens};
+    // Every bundled topic parses, with the slug its file name gives.
+    let dir = format!(
+        "{}/../../apps/finisherd/src/agent/skills",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut n = 0;
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "md") {
+            let text = std::fs::read_to_string(&p).unwrap();
+            let s = parse_skill(&text)
+                .unwrap_or_else(|e| panic!("{p:?}: {e:?}"))
+                .definition;
+            assert_eq!(
+                format!("{}.md", s.slug),
+                p.file_name().unwrap().to_string_lossy()
+            );
+            n += 1;
+        }
+    }
+    assert!(n >= 1);
+    // CRLF reads as LF.
+    let lf = skill("a-skill", "x");
+    let crlf = lf.replace('\n', "\r\n");
+    assert_eq!(
+        parse_skill(&crlf).unwrap().definition,
+        parse_skill(&lf).unwrap().definition
+    );
+    // Tokens count UTF-16 units: a non-BMP character is two.
+    assert_eq!(skill_tokens("😀😀"), 1);
+    assert_eq!(skill_tokens("😀😀😀"), 2);
+    // A repeated key, a non-numeric version and a lone CR or U+FEFF in a value are refused.
+    for (text, field, reason) in [
+        (
+            "---\nslug: a\nslug: b\ntitle: T\nsummary: S\nversion: 1\n---\nx",
+            "slug",
+            "duplicate",
+        ),
+        (
+            "---\nslug: a\ntitle: T\nsummary: S\nversion: one\n---\nx",
+            "version",
+            "notInt",
+        ),
+        (
+            "---\nslug: a\ntitle: T\nsummary: S\nversion: 1.0\n---\nx",
+            "version",
+            "notInt",
+        ),
+        (
+            "---\nslug: a\ntitle: T\u{feff}\nsummary: S\nversion: 1\n---\nx",
+            "",
+            "pattern",
+        ),
+        (
+            "---\nslug: a\ntitle: T\rU\nsummary: S\nversion: 1\n---\nx",
+            "",
+            "pattern",
+        ),
+    ] {
+        let p = parse_skill(text).unwrap_err();
+        assert_eq!(
+            (p.field.as_str(), p.reason.as_str()),
+            (field, reason),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn non_utf8_file_refused() {
+    let (v, files) = pack();
+    let files = files.with("skills/timeline-basics.md", &[0xff, 0xfe, 0x41]);
+    let errs = errors(&v, &files, &consuming());
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].details["problems"][0]["reason"], json!("notUtf8"));
 }

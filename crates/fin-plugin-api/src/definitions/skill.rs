@@ -122,10 +122,15 @@ fn split_front(rest: &str) -> Option<(&str, &str)> {
 /// `^([a-z]+): (.+)$`.
 fn key_value(line: &str) -> Option<(&str, &str)> {
     let (k, v) = line.split_once(": ")?;
-    (!k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase()) && !v.is_empty()).then_some((k, v))
+    // JavaScript's `.` refuses a line break (`\r`, U+2028, U+2029) and its `trim` strips U+FEFF,
+    // which Rust's does not: refuse them in a value, so both sides read the same file.
+    let plain = !v.contains(['\r', '\u{2028}', '\u{2029}', '\u{feff}']);
+    (!k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase()) && !v.is_empty() && plain)
+        .then_some((k, v))
 }
 
-/// A positive integer in the digits JavaScript's `Number` reads, within what JSON carries.
+/// A positive integer written in digits (stricter than `guide.ts`'s `Number`, which also reads
+/// `1.0`, `1e2` and `0x1`), within what JSON carries.
 fn version_of(s: &str) -> Check<u64> {
     let Ok(n) = s.parse::<i64>() else {
         return fail("version", "notInt", "must be a positive whole number");
