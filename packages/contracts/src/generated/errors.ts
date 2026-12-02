@@ -3679,7 +3679,13 @@ export interface IngestExpired {
  */
 export interface IngestHashMismatch {
   actual: string;
+  asset?: string | null;
   expected: string;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
 }
 /**
  * `INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).
@@ -3688,6 +3694,12 @@ export interface IngestHashMismatch {
  * via the `definition` "IngestNotFound".
  */
 export interface IngestNotFound {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.
+   */
+  job?: string | null;
   session: string;
 }
 /**
@@ -10647,10 +10659,16 @@ export const IngestExpiredSchema = Schema.Struct({
 export const ingestExpiredMatches: Same<typeof IngestExpiredSchema.Type, IngestExpired> = true;
 export const IngestHashMismatchSchema = Schema.Struct({
   actual: Schema.String,
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   expected: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const ingestHashMismatchMatches: Same<typeof IngestHashMismatchSchema.Type, IngestHashMismatch> = true;
 export const IngestNotFoundSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   session: Schema.String,
 });
 export const ingestNotFoundMatches: Same<typeof IngestNotFoundSchema.Type, IngestNotFound> = true;
