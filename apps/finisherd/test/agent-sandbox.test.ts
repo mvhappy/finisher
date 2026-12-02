@@ -31,6 +31,7 @@ import { procIsOurs } from "../src/sandbox/marked-sweep.ts";
 import { type SandboxStatus, setSandboxStatusSource } from "../src/sandbox/status.ts";
 import { AgentServer } from "./support/agent-server.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 // The `fin` the server's sessions are granted (beside the bundled binaries, else the checkout's).
 const FIN = resolveFinPath({ models: [] } as unknown as Parameters<typeof resolveFinPath>[0]);
@@ -627,7 +628,11 @@ describe("a CLI session's processes (the fake harness's spawn step)", () => {
     expect(alive(free)).toBe(true);
     ok(await direct.local.call("agent.session.end", { sessionId: direct.session!.id }));
     if (process.platform === "linux" && procIsOurs()) await until(() => (alive(free) ? undefined : true));
-    else {
+    else if (process.platform === "darwin") {
+      // Either outcome on macOS (#228): macOS 27 hides a platform binary's environment from the
+      // marker sweep (#527), so the escapee outlives the session; macOS 15 shows it, and the
+      // sweep ends it. Nothing to wait for: neither is asserted.
+    } else {
       await new Promise((res) => setTimeout(res, 200));
       expect(alive(free)).toBe(true);
     }
@@ -877,12 +882,8 @@ describe("the sandbox under the real launcher", () => {
     expect(box.mode).toBe("launcher");
     const read = async (extraRead?: string[]) => {
       const c = await Effect.runPromise(box.spawn(["/bin/cat", join(extra, "f.txt")], { cwd: box.workspace, stdio: "pipe", ...(extraRead === undefined ? {} : { extraRead }) }));
-      c.stdin.end();
-      let out = "";
-      let err = "";
-      c.stdout.on("data", (b) => (out += String(b)));
-      c.stderr.on("data", (b) => (err += String(b)));
-      return { exit: await c.exited, out, err };
+      const { exit, stdout, stderr } = await collectOutput(c, c.exited);
+      return { exit, out: stdout, err: stderr };
     };
     // Not a read root: refused; named in `extraRead`: read.
     const refused = await read();

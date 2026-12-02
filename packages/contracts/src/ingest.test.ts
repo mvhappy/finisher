@@ -10,6 +10,8 @@ import { exitCodeOf, isKnownCode } from "./error-catalogue.ts";
 import {
   CHUNK_MAX,
   CHUNK_MIN,
+  canImportRemotely,
+  INGEST_CAPABILITY,
   INGEST_CHUNK_HASH_HEADER,
   INGEST_DEFAULTS,
   INGEST_ERROR_CODES,
@@ -23,6 +25,7 @@ import {
   IngestBeginSuccess,
   IngestPlaced,
   IngestResult,
+  IngestSessionIdSchema,
   IngestSettingsSchema,
   IngestStateSchema,
   MAX_INGEST_STREAMS,
@@ -157,6 +160,15 @@ describe("begin payload", () => {
   });
 });
 
+describe("session ids", () => {
+  // The server mints them; fin-node's staging takes only this alphabet, so one id is one folder
+  // name on a case-insensitive volume too (review of plan Task 2, item 2).
+  test("session_ids_are_lowercase_canonical", () => {
+    for (const ok of ["s1", "01jabc_def-9", "a".repeat(64)]) expect(decode(IngestSessionIdSchema, ok), ok).toBe(true);
+    for (const bad of ["S1", "sA", "", "a".repeat(65), "a/b", "a.b"]) expect(decode(IngestSessionIdSchema, bad), bad).toBe(false);
+  });
+});
+
 describe("answers", () => {
   const location = { root: { kind: "project" }, path: "sources/clip-0123456789abcdef.mp4" };
   const FP = `fp2:${"cd".repeat(32)}`;
@@ -225,5 +237,36 @@ describe("server.ingest settings", () => {
     for (const bad of [{ chunkBytes: CHUNK_MIN - 1 }, { chunkBytes: CHUNK_MAX + 1 }, { reserveBytes: -1 }, { reservePercent: -1 }, { reservePercent: 101 }, { idleHours: 0 }, { maxAgeDays: 0 }, { idleHours: 1.5 }, { unknown: 1 }]) {
       expect(decode(IngestSettingsSchema, bad), JSON.stringify(bad)).toBe(false);
     }
+  });
+});
+
+describe("the remote import capability rule", () => {
+  const listed = [INGEST_CAPABILITY, "asset.probe"];
+  const unlisted = ["asset.probe", "tx.commit"];
+
+  test("remote_platforms_need_capability", () => {
+    for (const platform of ["ios", "android", "web", "other"] as const) {
+      for (const loopback of [true, false]) {
+        expect(canImportRemotely(listed, platform, loopback), `${platform} listed`).toBe(true);
+        expect(canImportRemotely(unlisted, platform, loopback), `${platform} unlisted`).toBe(false);
+        expect(canImportRemotely([], platform, loopback), `${platform} none`).toBe(false);
+      }
+    }
+  });
+
+  test("desktop_loopback_imports_by_path", () => {
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      expect(canImportRemotely(unlisted, platform, true), `${platform} unlisted`).toBe(true);
+      expect(canImportRemotely([], platform, true), `${platform} none`).toBe(true);
+      expect(canImportRemotely(listed, platform, true), `${platform} listed`).toBe(true);
+      // A desktop shell on another machine is remote: it needs the capability like any client.
+      expect(canImportRemotely(unlisted, platform, false), `${platform} remote unlisted`).toBe(false);
+      expect(canImportRemotely(listed, platform, false), `${platform} remote listed`).toBe(true);
+    }
+  });
+
+  test("capability_name_is_an_rpc_tag", () => {
+    expect(INGEST_CAPABILITY).toBe("ingest.begin");
+    expect([...FinRpcs.requests.keys()]).toContain(INGEST_CAPABILITY);
   });
 });

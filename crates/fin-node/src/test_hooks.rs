@@ -23,6 +23,9 @@ use crate::{guarded, reject};
 pub(crate) struct Hooks {
     tick_panic: AtomicBool,
     long_delay_ms: AtomicU64,
+    /// The next long call held until released (`holdNextLongCallForTest`): 0 off, 1 armed,
+    /// 2 holding, 3 released (#986: a hold that ends on an event, not on the clock).
+    long_hold: std::sync::Arc<(std::sync::Mutex<u8>, std::sync::Condvar)>,
     /// Maintenance ticks run so far.
     ticks: AtomicU64,
     /// A write's folder phase held by `holdNextWritePhaseForTest`: (reached, released).
@@ -40,12 +43,34 @@ impl Hooks {
         self.tick_panic.swap(false, Ordering::SeqCst)
     }
 
-    /// Sleeps inside the next long call, while it has the store (once).
+    /// Sleeps inside the next long call, while it has the store (once); or, when armed, holds
+    /// it there until `releaseLongCallForTest`.
     pub(crate) fn long_call_delay(&self) {
         let ms = self.long_delay_ms.swap(0, Ordering::SeqCst);
         if ms > 0 {
             std::thread::sleep(Duration::from_millis(ms));
         }
+        let (state, cv) = &*self.long_hold;
+        let mut s = lock(state);
+        if *s != 1 {
+            return;
+        }
+        *s = 2;
+        cv.notify_all();
+        // A test that never releases would hang the pool: a minute is far past any test's own
+        // timeout, and only a safety net (the order a test asserts comes from the release).
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while *s == 2 {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            s = cv
+                .wait_timeout(s, left)
+                .map(|(g, _)| g)
+                .unwrap_or_else(|e| e.into_inner().0);
+        }
+        *s = 0;
     }
 }
 
@@ -136,6 +161,31 @@ impl Engine {
             .hooks
             .long_delay_ms
             .store(u64::from(ms), Ordering::SeqCst);
+    }
+
+    /// The next long call holds the store until `releaseLongCallForTest` (#986).
+    #[napi(catch_unwind)]
+    pub fn hold_next_long_call_for_test(&self) {
+        *lock(&self.inner.hooks.long_hold.0) = 1;
+    }
+
+    /// Whether a long call is held now by `holdNextLongCallForTest`.
+    #[napi(catch_unwind)]
+    pub fn long_call_held_for_test(&self) -> bool {
+        *lock(&self.inner.hooks.long_hold.0) == 2
+    }
+
+    /// Lets the held long call go on.
+    #[napi(catch_unwind)]
+    pub fn release_long_call_for_test(&self) {
+        let (state, cv) = &*self.inner.hooks.long_hold;
+        let mut s = lock(state);
+        if *s == 2 {
+            *s = 3;
+        } else {
+            *s = 0;
+        }
+        cv.notify_all();
     }
 
     /// Automatic work starts once the engine has been quiet for `ms` (instead of 30 s).

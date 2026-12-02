@@ -25,9 +25,8 @@
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod render_support;
-mod support;
+use crate::media_support;
+use crate::render_support;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -1073,7 +1072,7 @@ mod windows_h264 {
             return;
         }
         let fx = two_cuts();
-        let mut social = fin_media::export::template::find("social-9x16-1080p")
+        let mut social = fin_media::export::template::fixture("social-9x16-1080p")
             .unwrap()
             .clone();
         social.video.encoder = EncoderChoice::Software;

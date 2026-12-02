@@ -5,7 +5,7 @@
 //! gives, apart from refusals: wherever the record's mode accepts its ops, replay accepts them
 //! and reads the same values.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::rebase::{anchors::anchors, places::places};

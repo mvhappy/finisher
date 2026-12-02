@@ -1,7 +1,7 @@
 //! Moves, slides and link groups in the rebase engine (plan 4C Task 9): footprints from each
 //! op's own diff never skip by track, and a move's `at` maps over its target track.
 
-mod common;
+use crate::common;
 
 use common::moves::*;
 use common::*;

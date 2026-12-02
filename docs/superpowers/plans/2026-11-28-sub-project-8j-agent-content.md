@@ -194,6 +194,7 @@
 - `pluginHolds_strict_decode` (an unknown permission is refused).
 - `layer_order_tie_break_default_last`.
 
+- *Decided (lane P5, 2026-11-30):* an agent never turns on a library stage of a non-bundled plugin holding `net` or `secrets`, ticked or not (a stage is standing automation, not one call); stages a person enabled are unaffected. *Decided (judge, 2026-11-30):* nor does it edit a library running one, and each stage runs only while its enabler reaches the library (spec §6.3 M5).
 - [ ] Tests → FAIL; implement Decision 6 for `agent` principals; → PASS. Mutation-check the per-plugin naming (name `analysis.run` without the plugin and `remembered_analysis_run_allow_does_not_lift_egress_for_other_plugin` must fail). **Commit** `feat(agent): a default rule layer for every agent, with default.plugin-egress`.
 
 ### Task 4b: Command rules bind `mcp` principals (§14.0 design addition 5) — tier: opus — A
@@ -265,6 +266,8 @@
 - `lookup_by_node_kind_not_text`: a person's steer whose text matches a hook block is still the person's.
 
 - [ ] Tests → FAIL; implement: the store read is async, so it goes on the async `returnedSaid` path (`client-context.ts:88`), which runs before the synchronous `returned` (`hook-context.ts:200`): `returnedSaid` marks each steer with its stored node's kind, and `returned` decides on that mark alone. For an id not in `#sent`, read the node from the store. If it is a `userMessage {trigger: hook}`, hold it again re-framed. If it is a person's `userMessage`, it stays. If there is no such node, the read fails, or the steer has no node id, drop it with a log line. → PASS. Mutation-check the lookup (keep the old `steerReturned` fallback and `after_restart_hook_id_not_returned_as_person` must fail). **Commit** `fix(agent): never hand a forgotten hook block back as the person's words`.
+
+*As built (2026-11-29, #880):* one exception to "a failed read drops it": an id still in `#sent` (this process steered it) is held as hook context even when its store read failed (`hook-context.ts` `returned`; test `held_by_sent_even_when_its_read_failed`). A person's steer is resent with its stored node's text and context, never the handed-back entry's (`client-context.ts` `restore`, `child-resume.ts` `personSteers`). A stored block is trusted only when its labels are its node's `hookContext` hooks and event; otherwise, or with a malformed attribute, it is re-framed as one entry labelled from that metadata (`replayedHookSteer`, `storedHookItems`). A batch with a dropped entry keeps its `steerReturned`, empty when none is the person's, so a resume never falls back to an earlier batch; a batch of hook context only still leaves the earlier one. A queued run's hook steer keeps its provenance through admission: one its provider does not take goes back to `HookContexts.rehold`, never into `live.held` (`live-limits.ts` `begin`).
 
 ### Task 7: Role and saved-prompt schemas in Rust — tier: opus — B
 

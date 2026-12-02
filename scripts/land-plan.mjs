@@ -32,6 +32,12 @@
 //   them; then the doc tests, CI's separate lines (SEPARATE_LINES) and the plugin tooling. Clippy
 //   runs CI's lines when a Rust source changed (cached for the crates it did not touch). CI_STEPS places every step
 //   of ci.yml's `ci` job: planned here, setup, or skipped with the reason.
+// - Client gates (preview.yml's client-gates job, arch D49, #317; scripts/land-client-gates.mjs): on
+//   when anything that reaches the server, the client or the wire is selected (CLIENT_GATE_CRATES,
+//   CLIENT_GATE_PACKAGES, closed over their dependencies as above, so a fin-core or contracts change
+//   counts) or a file the run reads changes (CLIENT_GATE_FILES). They select @finisher/preview (its
+//   wasm build) and fin-node's production build, and run in the tests group; their tools are
+//   land-check.sh's setup.
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -63,6 +69,28 @@ export const SERVER_PACKAGE = "finisherd";
 export const SERVER_CRATE = "fin";
 export const WASM_CRATE = "fin-wasm";
 export const WASM_PACKAGE = "@finisher/preview";
+/** Crates on the client path: the server (`fin` serves `fin look`), its addon and workers, the browser wasm, the fixture writer. */
+export const CLIENT_GATE_CRATES = ["fin", "fin-node", "fin-workers", "fin-sandbox", "fin-wasm", "fin-codecs"];
+/** Packages on it: the daemon, the client and the addon's package (contracts and core-types reach them as dependencies). */
+export const CLIENT_GATE_PACKAGES = ["finisherd", "@finisher/preview", "@finisher/fin-node"];
+/**
+ * The client gates' group: the tests group, beside the Rust tests and vitest (owner, #317: not a
+ * serial step). Its cargo work has its own target dir and core share (land-client-gates.mjs), the
+ * skew builds come from a cache keyed by the pins, and it is never rerun.
+ */
+export const CLIENT_GATES_GROUP = "tests";
+/**
+ * Files the client gates read that no package or crate owns: the pins, the workflow they mirror,
+ * the land check's own wiring of them, and every script the run starts with all it imports
+ * (land-plan.test.mjs walks the imports, so the list cannot fall behind them).
+ */
+export const CLIENT_GATE_FILES = new Set([
+  "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml", "THIRD_PARTY_NOTICES.md", "scripts/land-check.sh",
+  ...["land-plan", "land-refs", "land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "check-skew-pin", "fetch-electron-ffmpeg",
+    "land-skew-cache", "build-preview", "check-vendored-notices", "build-wasm", "cache-root", "run-pnpm", "walk"].map((n) => `scripts/${n}.mjs`),
+]);
+/** The scripts the client gates start (land-client-gates.mjs and what it runs). */
+export const CLIENT_GATE_ENTRIES = ["land-client-gates", "check-client-gates", "build-skew-client", "build-skew-next", "fetch-electron-ffmpeg", "build-preview", "build-wasm"].map((n) => `scripts/${n}.mjs`);
 /** The plugin tooling, tested as one cargo call (one feature resolution) and two conformance runs. */
 export const PLUGIN_CRATES = ["fin-plugin-test", "fin-plugin-cli", "example-rust-tools", "fin-plugin-sdk"];
 export const PLUGIN_TS_DIR = "examples/plugins/ts-tools/";
@@ -121,6 +149,8 @@ export const CI_STEPS = {
   "Gate tests": "plan: gate tests",
   "End-to-end": "skip: pnpm e2e builds and drives whole servers (minutes per scenario); CI runs it",
   "cros-codecs trim is reproducible": "skip: downloads the pinned crates.io tarball; CI runs it",
+  "wgpu-hal copy's MANIFEST equals the pinned tarball's hashes": "skip: downloads the pinned crates.io tarball; CI runs it",
+  "Sandbox IOKit denials": "skip: a macOS runner diagnostic (#228); it tests nothing",
   "Install cargo-deny": "setup: installed on the machine",
   Gates: "plan: gates",
 };
@@ -198,7 +228,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
   const namedBy = new Map(); // "crate x" → the first changed file its sources name
   // rustChanged: a Rust source, a Cargo manifest or a clippy config changed (or a global trigger),
   // not only a crate's test data or a file elsewhere its tests read: clippy reads nothing else.
-  const flags = { wasm: false, plugins: false, gateTests: false, rustChanged: false };
+  const flags = { wasm: false, plugins: false, gateTests: false, rustChanged: false, clientGates: false };
   let allRust = false;
   let allTs = false;
   for (const f of changed) {
@@ -211,6 +241,7 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
       why.push(`${f}: every package`);
     }
     if (WASM_FILES.has(f)) flags.wasm = true;
+    if (CLIENT_GATE_FILES.has(f)) flags.clientGates = true;
     if (GATE_TEST_DIRS.some((d) => under(f, d)) || TS_GLOBAL_FILES.has(f)) flags.gateTests = true;
     if (under(f, PLUGIN_TS_DIR)) {
       flags.plugins = true;
@@ -269,6 +300,9 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
     tsClosed = new Set([...tsDeps, ...tsOnly]);
     // The preview tests load the browser build (ignored files survive between landings).
     if (tsClosed.has(WASM_PACKAGE)) flags.wasm = true;
+    // The client gates run the client on its wasm build: they select the client package.
+    if (CLIENT_GATE_CRATES.some((n) => rustClosed.has(n)) || CLIENT_GATE_PACKAGES.some((n) => tsClosed.has(n))) flags.clientGates = true;
+    if (flags.clientGates && pkgDeps.has(WASM_PACKAGE)) ts.add(WASM_PACKAGE);
     const now = rust.size + ts.size + rustClosed.size + tsClosed.size + Number(flags.wasm);
     if (now === size) break;
     size = now;
@@ -290,7 +324,23 @@ export function select({ changed, crates, packages, refs = [], patched = {}, sub
  * rejected landing names all its failing tests at once (land-check.sh also runs every step after
  * a failed one).
  */
-export function steps(sel, { crates, packages }) {
+/**
+ * The gate wiring: a change to one of these runs the full scope even in the presubmit check, since
+ * the narrowed gates would not exercise what it changes (a cargo target in gates.mjs, the plan itself).
+ */
+export const GATE_WIRING = [
+  "package.json", "deny.toml",
+  "scripts/gates.mjs", "scripts/gate-runner.mjs", "scripts/check-clippy-config.mjs",
+  "scripts/land-plan.mjs", "scripts/land-refs.mjs", "scripts/land-check.sh", "scripts/land-presubmit.sh",
+  "scripts/land-presubmit-check.sh", "scripts/land-target-root.sh", "scripts/land-rust-tests.mjs", "scripts/land-vitest.mjs",
+];
+/** Whether a changed file feeds the typecheck though no package selects it: a declaration file, or an
+ * .mjs with a sibling .d.mts (`typed`, from load(): the changed .mjs files that have one). */
+const typeInput = (changed, typed = []) => typed.length > 0 || changed.some((f) => /\.d\.[mc]?ts$/.test(f));
+
+export function steps(sel, { crates, packages, changed = [], typed = [] }, { scope: asked = "full" } = {}) {
+  // The presubmit's diff scope, unless the range changes the gate wiring itself.
+  const scope = asked === "diff" && !changed.some((f) => GATE_WIRING.includes(f)) ? "diff" : "full";
   const out = [];
   const add = (name, run, group = "", rerun = "") => out.push({ name, group, run, rerun });
   const picked = new Set(sel.crates);
@@ -302,13 +352,29 @@ export function steps(sel, { crates, packages }) {
   // builds it, else against none (they skip), never a build an earlier landing left behind.
   if (sel.gateTests && !sel.wasm) add("gate tests", 'FIN_WASM_DIR="$(mktemp -d)" pnpm test:gates');
   // CI's gate env, on this step alone (ci.yml's gates step; land-check.sh sets the variables).
-  add("gates", 'FIN_GATE_BASE="$LAND_BASE" FIN_GATE_HEAD="$LAND_HEAD" FIN_SKEW_PIN_MAINLINE="$LAND_SKEW_PIN_MAINLINE" pnpm gates');
+  // Scope diff (land submit's presubmit check: LAND_CHECK_SCOPE): the gates of what the range selects
+  // (gates.mjs --scope diff); the merge queue's runner never sets it and runs them all.
+  const gateScope = scope === "diff"
+    ? ` --scope diff --crates "${sel.crates.join(",")}"${sel.packages.length > 0 || typeInput(changed, typed) ? " --ts" : ""}${changed.some((f) => f === "Cargo.lock" || f === "deny.toml") ? " --deny" : ""}`
+    : "";
+  add("gates", `FIN_GATE_BASE="$LAND_BASE" FIN_GATE_HEAD="$LAND_HEAD" FIN_SKEW_PIN_MAINLINE="$LAND_SKEW_PIN_MAINLINE" pnpm gates${gateScope}`);
   // Lints only when Rust changed: a crate selected through TypeScript has nothing new to lint.
   if (sel.rustChanged && sel.crates.length > 0) {
-    add("clippy", [...CLIPPY_LINES, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
+    // Scope diff: the selected crates (the changed ones and their dependents), not the whole workspace.
+    // Both of CI's forms, as the full lines: --all-targets (dev-dependencies on, e.g. fin-core's own
+    // test-work feature), and without it for the selected default members (code cfg'd off by those).
+    const defaultSel = sel.crates.filter((c) => crates.some((k) => k.name === c && k.isDefault));
+    const base = scope === "diff"
+      ? [
+          `cargo clippy ${sel.crates.map((c) => `-p ${c}`).join(" ")} --all-targets -- -D warnings`,
+          ...(defaultSel.length > 0 ? [`cargo clippy ${defaultSel.map((c) => `-p ${c}`).join(" ")} -- -D warnings`] : []),
+        ]
+      : CLIPPY_LINES;
+    add("clippy", [...base, ...Object.entries(CLIPPY_HOOK_LINES).filter(([c]) => picked.has(c)).map(([, l]) => l)].join(" && "));
   }
   // fin's online tests start finisherd on packages/fin-node's production addon (crates/fin/tests/support/mod.rs).
-  if (picked.has(SERVER_CRATE)) add("fin-node build", "pnpm --filter @finisher/fin-node build");
+  // The client gates' finisherd loads it too (preview.yml's client-gates job builds both).
+  if (picked.has(SERVER_CRATE) || sel.clientGates) add("fin-node build", "pnpm --filter @finisher/fin-node build");
   // The test-hooks addon: fin's font, plugin and registry tests and every vitest suite load it.
   if (picked.has(SERVER_CRATE) || tsTests) add("fin-node build:test", "pnpm --filter @finisher/fin-node build:test");
   // Warmed for the Rust tests and for vitest's real-font tests (FIN_REQUIRE_FONTS=1 below).
@@ -321,6 +387,9 @@ export function steps(sel, { crates, packages }) {
     add("wasm checks", "node crates/fin-wasm/tests/node/t0.mjs && FIN_REQUIRE_WASM=1 node --test scripts/build-wasm.test.mjs");
     if (sel.gateTests) add("gate tests", "pnpm test:gates");
   }
+  // In the tests group, after the builds it reads (rust build: `fin`; wasm build; fin-node's two);
+  // its own builds run inside it. The tools are land-check.sh's setup ("client-gates tools").
+  if (sel.clientGates) add("client gates", 'land_wasm_bindgen && node scripts/land-client-gates.mjs gates --cache "$cache"', CLIENT_GATES_GROUP);
   // The test binaries take no cargo lock, so vitest (whose setup's builds are no-ops by now) runs beside them.
   // Each test step names its rerun: only what failed, once, serially, after the group (land-check.sh).
   if (defaultPicked.length > 0) {
@@ -356,9 +425,11 @@ export function vitestDirs(sel, packages) {
 }
 
 /** The whole plan for `changed`; `packageDirs` and `vitestDirs` are for land-blame.mjs. */
-export function plan(input) {
+export function plan(input, opts = {}) {
   const sel = select(input);
-  return { ...sel, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input) };
+  // Cargo.lock or deny.toml: cargo deny's inputs, so never docs-only (its check runs the gates' cargo deny).
+  const depsChanged = (input.changed ?? []).some((f) => f === "Cargo.lock" || f === "deny.toml");
+  return { ...sel, depsChanged, packageDirs: packageDirs(sel, input.packages).sort(), vitestDirs: vitestDirs(sel, input.packages), steps: steps(sel, input, opts) };
 }
 
 /**
@@ -369,7 +440,7 @@ export function plan(input) {
 export function isDocs(p) {
   const quick = new Set(["golden-schema", "gates"]);
   const none = (x) => Array.isArray(x) && x.length === 0;
-  return none(p.crates) && none(p.packages) && Array.isArray(p.steps) && p.steps.every((s) => quick.has(s.name)) &&
+  return p.depsChanged === false && none(p.crates) && none(p.packages) && Array.isArray(p.steps) && p.steps.every((s) => quick.has(s.name)) &&
     p.wasm === false && p.plugins === false && p.gateTests === false && p.rustChanged === false;
 }
 
@@ -439,8 +510,9 @@ export function load(root, opts = {}) {
   const gm = join(root, ".gitmodules");
   const submodules = existsSync(gm) ? [...readFileSync(gm, "utf8").matchAll(/^\s*path\s*=\s*(\S+)/gm)].map((x) => x[1]) : [];
   const patched = patchedCrates(readFileSync(join(root, "Cargo.toml"), "utf8"));
-  const input = { changed, crates, packages, refs: scanRefs(root, crates, packages), patched, submodules };
-  return { input, plan: plan(input) };
+  const typed = changed.filter((f) => f.endsWith(".mjs") && existsSync(join(root, f.replace(/\.mjs$/, ".d.mts"))));
+  const input = { changed, crates, packages, refs: scanRefs(root, crates, packages), patched, submodules, typed };
+  return { input, plan: plan(input, { scope: opts.scope }) };
 }
 
 /** A person's view of the plan. */
@@ -451,7 +523,7 @@ export function describe(p, changedCount) {
     ...p.why.map((w) => `  ${w}`),
     `  crates:   ${list(p.crates, p.allCrates)}`,
     `  packages: ${list(p.packages, p.allPackages)}`,
-    `  wasm: ${p.wasm ? "yes" : "no"}, plugin tooling: ${p.plugins ? "yes" : "no"}`,
+    `  wasm: ${p.wasm ? "yes" : "no"}, plugin tooling: ${p.plugins ? "yes" : "no"}, client gates: ${p.clientGates ? "yes" : "no"}`,
     "  steps:",
     ...p.steps.map((s) => `    ${s.name}${s.group ? ` [with the other ${s.group}]` : ""}: ${s.run}${s.rerun ? `\n      (what fails reruns once, serially: ${s.rerun})` : ""}`),
   ].join("\n");
@@ -463,6 +535,8 @@ function main(argv = process.argv) {
     base: arg(argv, "--base") ?? process.env.LAND_BASE,
     head: arg(argv, "--head") ?? process.env.LAND_HEAD ?? "HEAD",
     changedFile: arg(argv, "--changed") ?? process.env.LAND_CHANGED_FILES,
+    // Only land submit's presubmit check sets it (land-presubmit-check.sh); "full" otherwise.
+    scope: arg(argv, "--scope") ?? (process.env.LAND_CHECK_SCOPE === "diff" ? "diff" : "full"),
   });
   if (argv.includes("--json")) console.log(JSON.stringify(p, null, 2));
   else if (argv.includes("--class")) console.log(isDocs(p) ? "docs" : "code");

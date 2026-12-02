@@ -1,6 +1,8 @@
-// `media.templates` (6E plan Task 15, owner answer 6 (b)): `fin render --list-templates`. Every
-// first-party template (`templateList`), then each serving content pack's (`content.templates`,
-// named `@pub/pack:name`), with whether this machine can produce it under the purpose: the export
+// `media.templates` (6E plan Task 15, owner answer 6 (b)): `fin render --list-templates`. Each
+// serving content pack's templates (`content.templates`), named by their qualified id
+// `@pub/pack:name` (P0 Task 8, Decided here 4: the kernel lists none of its own), with `alias` the
+// bare name that reaches it (the bundled-name step, `plugins/template-names.ts`), and whether this
+// machine can produce it under the purpose: the export
 // encoder choice (`exportTemplateSupport`) over the capability answer **already cached**, as the
 // preflight reads it (`media/preflight.ts`: asking would run a `media.capabilities` job), else the
 // static tables. Only the encoders are asked: a template's size and H.264 level depend on a
@@ -8,9 +10,10 @@
 // and HEVC "needs the codec plugin; try av1-web", the refusal's offer) and carries the refusal.
 import type { FinError } from "@finisher/contracts";
 import type { CoreError, FormatTemplate, MediaCapabilities, RenderPurpose } from "@finisher/core-types";
-import { exportTemplateSupport, templateList } from "@finisher/fin-node";
+import { exportTemplateSupport } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { toFinError } from "../errors.ts";
+import type { TemplateNames } from "../plugins/template-names.ts";
 
 const sync = <A>(f: () => A): Effect.Effect<A, FinError> => Effect.try({ try: f, catch: toFinError });
 
@@ -27,17 +30,22 @@ export interface TemplatesDeps {
   readonly caps?: () => MediaCapabilities | undefined;
   /** Every serving pack's templates (`content.templates`); absent: none. */
   readonly packs?: () => Effect.Effect<ReadonlyArray<ListedPackTemplate>>;
+  /** The bundled-name step's aliases; absent: none. */
+  readonly names?: Pick<TemplateNames, "aliases">;
 }
 
 export interface ListedTemplate {
+  /** The qualified id `@pub/pack:name`. */
   readonly name: string;
+  /** The bare name that reaches it (fc §4.4 step 5), when one does. */
+  readonly alias?: string;
   readonly title: string;
   readonly templateVersion: number;
   readonly videoCodec: string;
   readonly audioCodec: string;
   /** `software` when the template forces a software encoder (6E Task 32); absent for `auto`. */
   readonly encoder?: "software";
-  readonly pack?: { readonly id: string; readonly version: string };
+  readonly pack: { readonly id: string; readonly version: string };
   readonly supported: boolean;
   readonly note?: string;
   readonly unsupported?: CoreError;
@@ -50,16 +58,17 @@ export function noteOf(e: CoreError): string {
   return e.fix ?? e.message;
 }
 
-function listed(t: FormatTemplate, purpose: RenderPurpose, caps: MediaCapabilities | undefined, name: string, pack?: { id: string; version: string }): ListedTemplate {
+function listed(t: FormatTemplate, purpose: RenderPurpose, caps: MediaCapabilities | undefined, name: string, pack: { id: string; version: string }, alias: string | undefined): ListedTemplate {
   const refusal = exportTemplateSupport(t, purpose, caps ?? null);
   return {
     name,
+    ...(alias === undefined ? {} : { alias }),
     title: t.title,
     templateVersion: t.version,
     videoCodec: t.video.codec,
     audioCodec: t.audio.codec,
     ...(t.video.encoder === "software" ? { encoder: "software" as const } : {}),
-    ...(pack === undefined ? {} : { pack }),
+    pack,
     supported: refusal === null,
     ...(refusal === null ? {} : { note: noteOf(refusal), unsupported: refusal }),
   };
@@ -70,9 +79,10 @@ export function templates(deps: TemplatesDeps, req: { readonly purpose?: RenderP
   return Effect.gen(function* () {
     const purpose = req.purpose ?? "export";
     const caps = deps.caps?.();
-    const out = yield* sync(() => templateList().map((t) => listed(t, purpose, caps, t.name)));
+    const aliases = deps.names === undefined ? new Map<string, string>() : yield* deps.names.aliases();
+    const out: ListedTemplate[] = [];
     for (const p of deps.packs === undefined ? [] : yield* deps.packs()) {
-      out.push(yield* sync(() => listed(p.template, purpose, caps, p.ref, { id: p.id, version: p.version })));
+      out.push(yield* sync(() => listed(p.template, purpose, caps, p.ref, { id: p.id, version: p.version }, aliases.get(p.ref))));
     }
     return { templates: out };
   });

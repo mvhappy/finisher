@@ -12,15 +12,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type JobView, type Principal, requiredScopes, ruleOf, type Session } from "@finisher/contracts";
 import { type FormatTemplate, type PreflightReport, type RenderParams, SCHEMA_VERSION } from "@finisher/core-types";
-import { Engine, probe, templateFind } from "@finisher/fin-node";
+import { Engine, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { renderMinutes } from "../src/agent/render-minutes.ts";
 import type { HeadRead } from "../src/chain/policy.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
-import { toFinError } from "../src/errors.ts";
+import { finErrorRaw, toFinError } from "../src/errors.ts";
 import { HookConfig } from "../src/hooks/config.ts";
 import { type HookAt, type HookOutcome, makeHookEngine } from "../src/hooks/engine.ts";
 import { sandboxStatus } from "@finisher/fin-node";
@@ -30,6 +31,7 @@ import { exportScopes } from "../src/media/destination.ts";
 import { type PackTemplate, render, type RenderRpcDeps } from "../src/media/render.ts";
 import { closeTestEngines, failure, OWNER, run, testEngine } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const LOCAL = { kind: "local", id: "local", human: true, scopes: [] } as unknown as Principal;
@@ -58,9 +60,11 @@ const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ t
 /** The linked folder the clip outside the project is named below (arch D40). */
 const CLIP_FOLDER = "01jf000000000000000000c1p1";
 
+const FORMATS = "@finisher/formats";
+const FORMAT_NAMES = ["social-9x16-1080p", "master-16x9-1080p", "master-16x9-2160p", "av1-web"];
 const first = (name: string): FormatTemplate => {
-  const t = templateFind(name);
-  if (t === null) throw new Error(`${name} is first-party`);
+  const t = packTemplate(name);
+  if (t === null) throw new Error(`${name} is in the formats pack`);
   return t;
 };
 
@@ -140,7 +144,9 @@ function depsOf(serverData: string, p: Project, engine: RenderRpcDeps["engine"],
               return o.proxied === true;
             }),
         }),
-    ...(o.packs === undefined ? {} : { packs: o.packs }),
+    // P0 Task 8: bare names reach the bundled formats pack, a stand-in over the same files.
+    packs: (ref: string) => (ref.startsWith(`${FORMATS}:`) ? Effect.succeed({ id: FORMATS, version: "1.0.0", template: first(ref.slice(FORMATS.length + 1)) }) : (o.packs ?? ((r: string) => Effect.fail(toFinError(new Error(`no pack ${r}`)))))(ref)),
+    bare: (name: string) => (FORMAT_NAMES.includes(name) ? Effect.succeed(`${FORMATS}:${name}`) : Effect.fail(finErrorRaw("NAME_UNQUALIFIED", `no ${name}`, { kind: "formatTemplate", name, candidates: [] }))),
     ...(o.caps === undefined ? {} : { caps: o.caps }),
   };
   return { deps, fired, delivered, asked };
@@ -198,7 +204,8 @@ describe("the request", () => {
     expect(p.resolution).toEqual({ width: 160, height: 90 });
     // And its rate, which the commit hook's bound counts the range's frames at.
     expect(p.rate).toBe("30");
-    expect(p).not.toHaveProperty("pack");
+    // P0 Task 8: the bare name reached the bundled formats pack, copied in with it.
+    expect(p.pack).toEqual({ id: FORMATS, version: "1.0.0" });
     expect(p).not.toHaveProperty("out");
     // `--out`, `--overwrite` and `--qa` reach the params.
     await run(render(s.deps, caller, { projectId: s.p.id, template: "av1-web", wait: false, out: "cuts/a.mp4", overwrite: true, purpose: "qaRender", from: "0", to: "1/3" }));
@@ -251,11 +258,11 @@ describe("templates (owner answers 6 (b) and 12)", () => {
   test("render_default_template_by_aspect: 16:9 and 9:16 fall back to av1-web where H.264 is not supported, and say so", async () => {
     const wide = await setup();
     const out = (await run(render(wide.deps, caller, { projectId: wide.p.id, wait: false }))) as { job: string; picked: { template: string; wanted: string; reason: string } };
-    expect(out.picked).toMatchObject({ template: "av1-web", wanted: "master-16x9-1080p", reason: "unsupported" });
+    expect(out.picked).toMatchObject({ template: `${FORMATS}:av1-web`, wanted: `${FORMATS}:master-16x9-1080p`, reason: "unsupported" });
     expect(wide.submitted[0]!.params.template.name).toBe("av1-web");
     const tall = await setup({ size: [90, 160] });
     const t = (await run(render(tall.deps, caller, { projectId: tall.p.id, dryRun: true }))) as { preflight: PreflightReport; picked: { template: string; wanted: string } };
-    expect(t.picked).toMatchObject({ template: "av1-web", wanted: "social-9x16-1080p" });
+    expect(t.picked).toMatchObject({ template: `${FORMATS}:av1-web`, wanted: `${FORMATS}:social-9x16-1080p` });
     expect(t.preflight.refusals).toEqual([]);
   });
 
@@ -280,7 +287,7 @@ describe("templates (owner answers 6 (b) and 12)", () => {
     } as unknown as NonNullable<ReturnType<NonNullable<RenderRpcDeps["caps"]>>>;
     const s = await setup({ caps: () => caps });
     const out = (await run(render(s.deps, caller, { projectId: s.p.id, dryRun: true }))) as { preflight: PreflightReport; picked: { template: string; wanted: string; reason: string } };
-    expect(out.picked).toMatchObject({ template: "master-16x9-1080p", wanted: "master-16x9-1080p", reason: "aspect" });
+    expect(out.picked).toMatchObject({ template: `${FORMATS}:master-16x9-1080p`, wanted: `${FORMATS}:master-16x9-1080p`, reason: "aspect" });
     expect(out.preflight.refusals.map((r) => r.code)).not.toContain("EXPORT_TEMPLATE_UNSUPPORTED");
   });
 
@@ -298,8 +305,8 @@ describe("templates (owner answers 6 (b) and 12)", () => {
     expect(s.fired[0]!.payload.template).toBe("@acme/pack:reel");
     expect((await failure(render(s.deps, caller, { projectId: s.p.id, template: "@acme/pack:nope" }))).code).toBe("NOT_FOUND");
     expect((await failure(render(s.deps, caller, { projectId: s.p.id, template: "@acme/off:reel" }))).code).toBe("PLUGIN_DISABLED");
-    // A bare name is a first-party one: a pack never shadows it.
-    expect((await failure(render(s.deps, caller, { projectId: s.p.id, template: "reel" }))).code).toBe("NOT_FOUND");
+    // A bare name reaches only the bundled pack's (P0 Task 8): a registry pack never takes it.
+    expect((await failure(render(s.deps, caller, { projectId: s.p.id, template: "reel" }))).code).toBe("NAME_UNQUALIFIED");
     expect(s.submitted).toHaveLength(1);
   });
 });
@@ -328,7 +335,7 @@ describe("PreRender (Decision 19)", () => {
       branch: "main",
       rev: 1,
       range: { from: "0", to: "1/2" },
-      template: "av1-web",
+      template: `${FORMATS}:av1-web`,
       purpose: "export",
       destination: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" },
       dryRun: false,
@@ -376,7 +383,7 @@ describe("the long-render rule's head (#20)", () => {
   test("render_renders_the_measured_rev: a commit between the policy and the render lengthens nothing rendered", async () => {
     const s = await setup();
     const projects: ChainProjects = { isOpen: () => true, dirOf: () => s.p.dir, resolveBranch: (_p, ref) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
-    const policy = commandRules({ layers: () => ({ rules: BUNDLED_ROLES.get("editor")!.rules, projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
+    const policy = commandRules({ layers: () => ({ rules: [...BUNDLED_ROLES.get("editor")!.rules, ...DEFAULT_RULES], projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
     const req = { projectId: s.p.id, template: "av1-web", wait: false };
     const decide = () => Effect.runPromise(policy({ tag: "media.render", rule: ruleOf("media.render"), principal: AGENT, payload: req, projects, projectIds: [s.p.id] }));
     // The policy measures the whole timeline at rev 1 (half a second): no ask, the read carried.
@@ -543,7 +550,7 @@ describe("a whole render", () => {
     }
     // The stored report under the answers' names (#740 review B1): `templateRef`, as `fin render --json`.
     const out = got.success as { report: Record<string, unknown> };
-    expect(out.report).toMatchObject({ frames: 15, templateRef: { name: "av1-web" }, file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } });
+    expect(out.report).toMatchObject({ frames: 15, templateRef: { name: `${FORMATS}:av1-web` }, file: { external: false, path: "workspace/shared/exports/tl1-av1-web.mp4" } });
     expect("template" in out.report || "size" in out.report).toBe(false);
     expect(s.fired.map((f) => f.event)).toEqual(["PreRender"]);
   }, 300_000);

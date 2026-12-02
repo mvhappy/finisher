@@ -15,7 +15,7 @@
 //   `agent` or `mcp` principal (`commands.ts`), and its Node process reads only its folder
 //   (`program.ts`, `node-runtime.ts`);
 // - it runs unconfined until 7C's `plugin` profile applies, with `PLUGINS_UNCONFINED` shown.
-import { realpathSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { sandboxPluginPackageCheck, validateManifest } from "@finisher/fin-node";
@@ -31,6 +31,7 @@ import { commandNamesOf } from "../command-names.ts";
 import type { PluginTables } from "../tables.ts";
 import { publisherScopes, removable, whatItIs } from "../provenance.ts";
 import { LEGACY_DATA, PLUGIN_DATA } from "./plugin-data.ts";
+import { realPathNative } from "../../real-path.ts";
 
 /** Who approved a developer plugin's grants: the person at the console that started the server. */
 export const DEV_GRANTED_BY = "console:console";
@@ -75,7 +76,7 @@ const NOT_A_FOLDER_FIX = "Name the folder that holds your plugin's finisher-plug
 /** `path` resolved through its links where it exists (server data may not yet). */
 const realOrResolved = (path: string): string => {
   try {
-    return realpathSync(resolve(path));
+    return realPathNative(resolve(path));
   } catch {
     return resolve(path);
   }
@@ -102,7 +103,7 @@ export const legacyDevDataDir = (serverData: string, id: string): string => join
 export async function loadDevPlugin(dir: string, serverData: string, status: SandboxStatus = currentSandboxStatus()): Promise<DevPlugin> {
   let real: string;
   try {
-    real = realpathSync(resolve(dir));
+    real = realPathNative(resolve(dir));
   } catch {
     throw finError("PLUGIN_NOT_FOUND", `${dir} does not exist`, { path: dir, reason: "devDir" }, NOT_A_FOLDER_FIX);
   }
@@ -123,7 +124,7 @@ export async function loadDevPlugin(dir: string, serverData: string, status: San
   if (real.includes("*") || real.includes(",")) {
     throw finError("PLUGIN_RUNTIME_UNAVAILABLE", "the plugin folder's path holds a character Node's permission flags cannot take", { path: real, reason: "pathCharacter" }, "Move the folder to a path without * or ,.");
   }
-  const report = JSON.parse(await validateManifest(real, "dev")) as ValidationReport;
+  const report = JSON.parse(await validateManifest(real, "dev", serverData)) as ValidationReport;
   const errors = report.errors ?? [];
   if (!report.ok || report.manifest == null) {
     // The host-dependent refusals first (platform, host API, Node), as `plugin.enable` does.

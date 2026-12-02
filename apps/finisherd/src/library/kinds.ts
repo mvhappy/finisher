@@ -142,8 +142,11 @@ export function registerLibraryKinds(registry: KindRegistry, deps: LibraryKindsD
     if (s === undefined) attempts.set(job, (s = {}));
     return s;
   };
+  // The library's pools as they are now: a job queued before its volume key moved names the old
+  // key in its params, whose pools a restarted engine never defines (#1054). The params' key
+  // only stands in for a library the registry does not hold.
   const poolsOf = (p: { readonly library: string; readonly volume?: { readonly key: string } | null }): LibraryPools => {
-    const key = p.volume?.key ?? deps.library(p.library)?.volume.key;
+    const key = deps.library(p.library)?.volume.key ?? p.volume?.key;
     if (key === undefined) return NO_POOLS;
     try {
       return libraryPools(key);

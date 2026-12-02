@@ -149,7 +149,7 @@ params! {
         pub fail_on_attempt: Option<u32>,
     }
     /// `test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at
-    /// `crashAt`.
+    /// `crashAt`; holds at `holdAt`.
     CheckpointParams as "TestCheckpointParams" {
         pub steps: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,6 +158,11 @@ params! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "u64")]
         pub step_ms: Option<u64>,
+        /// A run that resumes no checkpoint holds before this step until it is cancelled or
+        /// paused (a pause that always finds the job running, however slow the machine).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "u32")]
+        pub hold_at: Option<u32>,
     }
     /// `test.oom`: allocates and touches `mib` MiB, maps `mapFile` (if given) read-only and
     /// reads every page of it, writes `1` to `readyFile` (if given), then holds.

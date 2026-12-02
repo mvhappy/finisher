@@ -345,7 +345,6 @@ impl Tree {
             tmp: self.p("data/jobs/j1/tmp"),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: self.p("data"),
             scope: WorkerScope::Cold {
                 job_dir: self.p("data/jobs/j1"),

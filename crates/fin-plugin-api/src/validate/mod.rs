@@ -1,5 +1,6 @@
 //! Manifest validation in Rust (spec §4.1), one module per rule family:
-//! - [`kind`]: id, version, publisher, per-kind fields, runtimes, and compatibility with this
+//! - [`kind`]: id (reserved scopes by source: `@local` only from the `local` source, which
+//!   admits exactly the two person packs, content only), version, publisher, per-kind fields, runtimes, and compatibility with this
 //!   host (`PLUGIN_HOST_API` through [`compat::incompatible`], shared with registry search;
 //!   `PLUGIN_PLATFORM`, `PLUGIN_NODE_VERSION`);
 //! - [`host_api`]: `requires` lists every derivable feature used (`featureUndeclared`); without
@@ -13,6 +14,8 @@
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
+//! - [`customise`]: `settings`, `profiles` and `suggestions` once consumed (8I Task 2): the
+//!   settings' types, bounds, scopes and worst-case size, the fragments' kernel keys and aliases;
 //! - `ui`: the UI contributions and the `preview` key (plan 8K);
 //! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
 //!   refused for bundled plugins (installed with no one to accept them); a model off the
@@ -27,6 +30,7 @@
 mod analyzers;
 pub mod compat;
 mod content;
+mod customise;
 mod file_commands;
 mod files;
 pub(crate) mod host_api;
@@ -34,7 +38,7 @@ mod kind;
 mod messages;
 pub mod models;
 mod permissions;
-mod ui;
+pub mod ui;
 
 use std::collections::BTreeSet;
 
@@ -48,6 +52,7 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use customise::{MAX_SETTING_STRING, MAX_SETTINGS, MAX_SETTINGS_BYTES, settings_worst_case};
 pub use files::is_package_path;
 
 /// The largest manifest accepted (8A Decision 1).
@@ -72,6 +77,14 @@ pub trait ContentChecks {
     /// the template parser.
     fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
         json_object(bytes)
+    }
+    /// Font family names available in the host's installed font catalogs (built-in plus
+    /// installed packs), for checking theme font tokens (fc §5.6; plan 8K Task 4).
+    fn font_families(&self) -> Vec<String> {
+        crate::manifest::ui::tokens::BUILTIN_FONT_FAMILIES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
     }
 }
 
@@ -104,6 +117,8 @@ pub enum SourceClass {
     Registry,
     /// `finisherd --plugin-dir` (developer mode, spec §5.5).
     Dev,
+    /// A person's own content packs in server data (fc §2.3, §4.2).
+    Local,
 }
 
 pub struct ValidateCtx<'a> {
@@ -225,8 +240,9 @@ pub fn validate(
     files::check(&manifest, files, &mut out);
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
+    customise::check(&manifest, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
-    ui::check(&manifest, ctx, &mut out);
+    ui::check(&manifest, files, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)
     } else {

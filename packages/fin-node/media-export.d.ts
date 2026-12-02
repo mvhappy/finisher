@@ -1,5 +1,5 @@
-// Types of `media-export.js` (re-exported by `index.d.ts`): the export preflight and the
-// first-party format templates (6E plan Task 8a, Decision 9), and the commit's checks (Task 13).
+// Types of `media-export.js` (re-exported by `index.d.ts`): the export preflight
+// (6E plan Task 8a, Decision 9; a template is a pack's, P0 Task 9), and the commit's checks (Task 13).
 import type { CoreError, ExportReport, FormatTemplate, MediaCapabilities, PreflightFacts, PreflightReport, Rational, RenderFacts, RenderPurpose, TemplateSide } from "@finisher/core-types";
 
 /**
@@ -18,15 +18,6 @@ export declare function exportPreflight(facts: PreflightFacts): PreflightReport;
  * the export's output applied. Pure. Throws `INVALID_REQUEST` for input that does not parse.
  */
 export declare function exportTemplateSides(facts: RenderFacts, template: FormatTemplate): TemplateSide[];
-
-/** The first-party format templates, in the order `fin render --list-templates` shows them. */
-export declare function templateList(): FormatTemplate[];
-
-/**
- * The first-party template `name`, or `null`. A content pack's template (`@<pub>/<pack>:<name>`)
- * is resolved through the registry (`content.templateByRef`), never here.
- */
-export declare function templateFind(name: string): FormatTemplate | null;
 
 /**
  * 6E Decisions 15–16: opens `path` (the job's `out/<outName>`, absolute) under fin-shm's rules

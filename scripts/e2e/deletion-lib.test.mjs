@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { RETURN_LEGS, assertReturnLegs, bundledRows, planDisable, shippedIds } from "./deletion-lib.mjs";
+import { fileURLToPath } from "node:url";
 
 const CAPTIONS = "@finisher/captions-basic";
 const SPEECH = "@finisher/speech";
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 const row = (id, source, extra = {}) => ({ id, source, version: "1.0.0", kind: "content", enabled: true, state: "active", ...extra });
 
@@ -55,7 +56,7 @@ test("return_legs_cover_every_bundled_row", () => {
   const rows = [row(CAPTIONS, "bundled"), row(SPEECH, "bundled")];
   assertReturnLegs(rows, RETURN_LEGS);
   // Decision 6: a bundled row with no return leg fails, naming the plugin.
-  assert.throws(() => assertReturnLegs([...rows, row("@finisher/formats", "bundled")], RETURN_LEGS), /@finisher\/formats has no return leg/);
+  assert.throws(() => assertReturnLegs([...rows, row("@finisher/new-pack", "bundled")], RETURN_LEGS), /@finisher\/new-pack has no return leg/);
   assert.throws(() => assertReturnLegs(rows, { [CAPTIONS]: RETURN_LEGS[CAPTIONS] }), /@finisher\/speech has no return leg/);
   assert.throws(() => assertReturnLegs(rows, { ...RETURN_LEGS, [SPEECH]: {} }), /@finisher\/speech's return leg names no scenario/);
   // Every pack the tree ships has a leg: a new `resources/plugins/bundled/<pack>` fails here

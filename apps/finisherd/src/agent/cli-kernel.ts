@@ -57,6 +57,12 @@ export interface PathEnv {
    * (`path-worker-serve.ts`, #530 re-check). Absent: `f` runs as it is.
    */
   readonly around?: (<T>(p: string, f: () => T) => T) | undefined;
+  /**
+   * The entries one walk of a listed folder (or one search scan) may read before it fails closed
+   * (`cli-inventory.ts` `budgetOf`). Absent: `SCAN_BUDGET`, as production always is; a test sets a
+   * small one to overflow a walk of real files without creating fifty thousand of them (#1010).
+   */
+  readonly scanBudget?: number | undefined;
 }
 
 /** The platform whose path functions resolve against this host's file system. */

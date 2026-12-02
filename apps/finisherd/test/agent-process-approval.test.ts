@@ -19,6 +19,7 @@ import { ulid } from "../src/control/ulid.ts";
 import { confirmedCalls, type ProcessArgs } from "./support/agent-process-calls.ts";
 import { AgentServer, open } from "./support/agent-server.ts";
 import { addAsset, commit, type Exit, ok, tx } from "./support/ndjson-client.ts";
+import { readAll } from "./support/child-output.ts";
 
 const CHILD = fileURLToPath(new URL("./support/agent-process-child.ts", import.meta.url));
 const INSTANCE = "01instance0000000000000000";
@@ -62,11 +63,11 @@ async function standIn(sessionDir: string, args: ProcessArgs): Promise<{ pid: nu
   standin = s;
   await new Promise((r) => s.once("spawn", r));
   recordProcess(sessionDir, INSTANCE, s.pid!);
-  let out = "";
-  s.stdout!.on("data", (b: Buffer) => (out += b.toString()));
   const exited = new Promise<number | null>((r) => s.once("exit", r));
   s.stdin!.write("go\n");
-  expect(await exited).toBe(0);
+  // Its stdout read to its end: the `exit` event can come before the pipe has been read (#1021).
+  const [out, code] = await Promise.all([readAll(s.stdout), exited]);
+  expect(code).toBe(0);
   return { ...(JSON.parse(out.trim()) as { pid: number; exits: Exits }), standin: s.pid! };
 }
 

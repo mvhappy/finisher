@@ -321,7 +321,7 @@ describe("caption styles", () => {
 });
 
 /** A first-party template file (Task 2's `av1-web`), as a pack would ship it under another name. */
-const FIRST_PARTY = fileURLToPath(new URL("../../../crates/fin-media/src/export/templates/av1-web.json", import.meta.url));
+const FIRST_PARTY = fileURLToPath(new URL("../../../resources/plugins/bundled/formats/templates/av1-web.json", import.meta.url));
 const templateDoc = (name: string, patch: (t: Record<string, any>) => void = () => {}) => {
   const t = JSON.parse(readFileSync(FIRST_PARTY, "utf8")) as Record<string, any>;
   t.name = name;
@@ -423,7 +423,7 @@ describe("format templates (6E Task 2b)", () => {
       ["@beta/formats:av1-web", "@beta/formats", "2.0.0", 8],
     ]);
     expect(await run(s.plugins.content.templateByRef("@acme/formats:av1-web"))).toMatchObject({ ref: "@acme/formats:av1-web", template: shadow });
-    // A bare name is a first-party template's: it is not a pack reference at all.
+    // A bare name goes through the bundled-name step (`plugins/template-names.ts`): it is not a pack reference at all.
     for (const [bad, reason] of [
       ["av1-web", "refShape"],
       ["@acme/formats", "refShape"],

@@ -25,6 +25,15 @@ pub(crate) mod watchdog;
 /// The OS's part of a process (nothing on Unix: the pid is enough).
 pub(crate) type OsProc = ();
 
+/// Whether the pipe holds bytes nobody has read yet (`FIONREAD`); `false` if that is unknown.
+pub(crate) fn pipe_has_unread(pipe: &PipeReader) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut n: libc::c_int = 0;
+    // SAFETY: `pipe` is an open descriptor for the call's duration and `n` outlives it.
+    let r = unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut n) };
+    r == 0 && n > 0
+}
+
 /// A started process and the host's ends of its pipes.
 pub(crate) struct Spawned {
     pub pid: u32,

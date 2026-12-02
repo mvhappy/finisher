@@ -11,7 +11,8 @@ const Refusal = kept(CoreErrorSchema) as unknown as Schema.Codec<CoreError>;
 /**
  * - `timeline`: its id (the project's first timeline when absent); `branch`: `main` when absent;
  * - `from`/`to`: exact rationals of seconds (`[0, end)` when absent);
- * - `template`: a first-party name, or a content pack's `@<pub>/<pack>:<name>`; absent: picked by
+ * - `template`: a content pack's `@<pub>/<pack>:<name>`, or a bare name the bundled pack that
+ *   defines it serves (fc §4.4 step 5: `av1-web` is `@finisher/formats:av1-web`); absent: picked by
  *   the timeline's aspect among the templates this machine supports (owner answer 12);
  * - `purpose`: `export` (the default) or `qaRender`;
  * - `out`: the destination, absolute or relative to the project folder, ending in `.mp4`
@@ -41,14 +42,17 @@ export const MediaTemplatesPayload = Schema.Struct({
 });
 
 /**
- * Every format template, first-party ones first, then each serving content pack's (`pack`), and
- * whether this machine can produce it under the purpose (its encoders only: the size and the
- * H.264 level depend on a timeline); `note` says why not, `unsupported` is the refusal.
+ * Every serving content pack's format templates (`pack`), each named by its qualified id
+ * `@pub/pack:name` (P0 Task 8: the kernel lists none of its own), with `alias` the bare name that
+ * reaches it (fc §4.4 step 5) when one does, and whether this machine can produce it under the
+ * purpose (its encoders only: the size and the H.264 level depend on a timeline); `note` says why
+ * not, `unsupported` is the refusal.
  */
 export const MediaTemplatesSuccess = Schema.Struct({
   templates: Schema.Array(
     Schema.Struct({
       name: Schema.String,
+      alias: Schema.optional(Schema.String),
       title: Schema.String,
       templateVersion: Schema.Number,
       videoCodec: Schema.String,

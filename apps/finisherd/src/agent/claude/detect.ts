@@ -545,6 +545,8 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
   return ["# Run in sh, bash or zsh on this server, as the account that runs finisherd.", ...local, ...off, ...where, home, `${chosen === undefined ? "" : `CLAUDE_CONFIG_DIR=${shQuote(chosen)} `}${shQuote(exe)} auth ${verb}`, alt];
 }
 
+type SigninOptions = { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings; search?: ClaudeSearch; path?: string; local?: true; home?: string | null };
+
 /**
  * `finisherd provider signin|signout claudeCode`: the CLI as detection would find it, and the
  * commands for it. Runs nothing and opens nothing; throws `PROVIDER_UNAVAILABLE`.
@@ -552,8 +554,20 @@ export function signinCommands(verb: "login" | "logout", i: { path: string; plat
 export async function signinLines(
   serverData: string,
   verb: "login" | "logout",
-  o: { platform?: NodeJS.Platform; pathEnv?: string; isFile?: (p: string) => boolean; settings?: ClaudeCodeSettings; search?: ClaudeSearch; path?: string; local?: true; home?: string | null } = {},
+  o: SigninOptions = {},
 ): Promise<string[]> {
+  // The login shell's reader unrefs its shell, pipe and timer (a daemon's loop stays alive
+  // anyway); this console command has nothing else alive while it waits, so a held timer keeps
+  // Node from exiting before it prints (#831, as `finReach` in the eval CLI).
+  const alive = setInterval(() => {}, 1 << 30);
+  try {
+    return await signinLinesHeld(serverData, verb, o);
+  } finally {
+    clearInterval(alive);
+  }
+}
+
+async function signinLinesHeld(serverData: string, verb: "login" | "logout", o: SigninOptions): Promise<string[]> {
   const platform = o.platform ?? process.platform;
   const settings = o.settings ?? claudeCodeSettings(serverData);
   // The home as the server chooses it (`null`: the default; tests), read the way it reads it.

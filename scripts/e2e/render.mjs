@@ -279,7 +279,7 @@ export async function run() {
     });
     const file = join(project, report.file.path);
     need(!report.file.external && existsSync(file) && statSync(file).size === report.bytes, `the export at ${file}: ${JSON.stringify(report.file)}`);
-    assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoderName, report.audio.encoderName], [FRAMES, FRAMES, "av1-web", "svt-av1", "libopus"], "the report");
+    assertEqual([report.frames, report.verify.frames, report.templateRef.name, report.video.encoderName, report.audio.encoderName], [FRAMES, FRAMES, "@finisher/formats:av1-web", "svt-av1", "libopus"], "the report");
     need(report.avOffsetSamples <= 0.5, `avOffsetSamples ${report.avOffsetSamples}`);
     log(`report: ${report.bytes} bytes, verify PSNR ${report.verify.first.psnr?.toFixed(2) ?? "∞"}/${report.verify.last.psnr?.toFixed(2) ?? "∞"} dB, loudness Δ ${report.verify.loudnessLu?.toFixed(4)} LU, mix ${report.digests.mixDigest.slice(0, 12)}…, render ${report.digests.render.slice(0, 12)}…`);
     // The report's plan hashes (its samples, `digests.planDigest`, stored `plan`, #771) cover

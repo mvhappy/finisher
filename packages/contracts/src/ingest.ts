@@ -6,6 +6,7 @@
 // from a client. This module is a leaf (plain schemas and constants), read by the server, by
 // `fin` and by a client's reference code.
 import { Schema } from "effect";
+import type { PLATFORMS } from "./devices.ts";
 import { AssetLocationSchema } from "./generated/schemas.ts";
 
 // --- the chunk route -------------------------------------------------------------------------
@@ -70,8 +71,12 @@ const ChallengeField = Schema.optional(Schema.String);
 /** `blake3:` and 64 lower-case hex digits: the whole file's hash (arch D40, mobile decisions §2 "Assets"). */
 export const IngestContentHashSchema = Schema.String.check(Schema.isPattern(/^blake3:[0-9a-f]{64}$/));
 
-/** An upload session's id: what goes after `/ingest/` in the chunk route, so URL-safe. */
-export const IngestSessionIdSchema = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/));
+/**
+ * An upload session's id: what goes after `/ingest/` in the chunk route, so URL-safe, and the
+ * staging folder's name, so lower-case only (one id is one name on a case-insensitive volume;
+ * fin-node's staging refuses any other).
+ */
+export const IngestSessionIdSchema = Schema.String.check(Schema.isPattern(/^[a-z0-9_-]{1,64}$/));
 
 const MAX_NAME_BYTES = 255;
 /**
@@ -250,3 +255,30 @@ export const INGEST_DEFAULTS = {
   maxAgeDays: 30,
   chunkBytes: 16 << 20,
 } as const satisfies Required<IngestSettings>;
+
+// --- the capability rule ---------------------------------------------------------------------
+
+/**
+ * The RPC tag a server lists in `server.hello`'s `capabilities` once it can take uploads (arch
+ * D39, client-contract D-6: capabilities are the RPC tags). The server lists it only when the
+ * chunk route is live, so a listed capability means the bytes have somewhere to go.
+ */
+export const INGEST_CAPABILITY = "ingest.begin";
+
+/**
+ * Whether a client may offer import, add-media and "import from camera roll to server": the rule
+ * sub-project 9's web client and sub-project 12's phone client call before showing any such
+ * command. A desktop shell (`macos | windows | linux`) connected over loopback runs on the server's
+ * own machine and imports by path as today. Every other client (`ios | android | web | other`, or
+ * a desktop shell connected to a server on another machine) has no path the server can read, so it
+ * imports only when `capabilities` lists {@link INGEST_CAPABILITY}.
+ */
+export function canImportRemotely(
+  capabilities: ReadonlyArray<string>,
+  platform: (typeof PLATFORMS)[number],
+  loopback: boolean,
+): boolean {
+  const desktop = platform === "macos" || platform === "windows" || platform === "linux";
+  if (desktop && loopback) return true;
+  return capabilities.includes(INGEST_CAPABILITY);
+}

@@ -16,8 +16,8 @@
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -948,7 +948,7 @@ fn render_params(fx: &Fixture) -> Value {
         timeline: "tl1".into(),
         from,
         to,
-        template: fin_media::export::template::find("av1-web")
+        template: fin_media::export::template::fixture("av1-web")
             .unwrap()
             .clone(),
         pack: None,

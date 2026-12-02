@@ -202,8 +202,12 @@ pub struct CodecAdapter {
 /// `missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the
 /// `buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's
 /// (`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,
-/// `direction`, `during`, `channels` and `rate`. Some sites send no details. An export's
-/// refusal, and an export's audio mix (`asset`), add the module's frame keys.
+/// `direction`, `during`, `channels` and `rate`. D3D11VA's guards add the texture array's
+/// (`count`, `max`, `arrayWidth`, `arrayHeight`) and its decoder configs' (`config`, `configs`),
+/// the staging texture's (`staging`, `extent`, `lumaRows`, `chromaRows`, `row`) and a VP9
+/// frame's `headers`; the browser preview its `tier`, `index` and `where: client`. Some sites
+/// send no details. An export's refusal, and an export's audio mix (`asset`), add the module's
+/// frame keys.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DecodeFailed {
@@ -272,6 +276,39 @@ pub struct DecodeFailed {
     pub channels: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rate: Option<u64>,
+    /// D3D11VA's texture-array guards: the most slices a texture array has (`max`), the coded size the array holds (`arrayWidth`, `arrayHeight`; `width` and `height` are the picture's), and a decoder config's index (`config`) past the `configs` the device listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array_width: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array_height: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configs: Option<u64>,
+    /// The staging texture's state (`Empty`, `Copying(n)`, `Copied(n)`), when a read of a surface found no completed copy of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staging: Option<String>,
+    /// A mapped staging texture's bytes (`extent`: what its layout needs; `bytes`: what it holds), and its rows: `lumaRows` and `chromaRows` held, each `row` bytes long (the first luma row's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extent: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub luma_rows: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chroma_rows: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<u64>,
+    /// A VP9 frame's headers' declared bytes, past the frame's own `bytes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<u64>,
+    /// The browser preview's (`where: client`): the proxy's `tier` and the frame's `index`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#where: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

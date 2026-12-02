@@ -22,7 +22,7 @@
 //   (`LibraryScanResult.identity`) and from an `online` re-probe (a silent key change the
 //   probe confirmed); a new key moves the library's pools.
 import type { LibraryScanResult, RawRel, RootState, Timing, VolumeIdentity } from "@finisher/core-types";
-import { FinError, type JobView, type Priority } from "@finisher/contracts";
+import { FinError, type JobView, type Principal, type Priority } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { JobEngine } from "../jobs/api.ts";
 import type { FileEvent, Libraries, LibraryView, LibraryWarning, LastScan, Located, StageSpec, StageState } from "./api.ts";
@@ -101,6 +101,8 @@ export class LibraryService implements Libraries {
   readonly stages: StagePump;
   /** Targeted scans: one queued per library (`dirs-queue.ts`). */
   readonly dirsQueue: DirsQueue;
+  /** The chain's stage gate (`analysis/stage-gate.ts` `libraryRefusal`), run again at the write (`admin.ts`); set by `handler-ctx.ts`. */
+  stageGate: ((principal: Principal, patch: object, current: { readonly stages: ReadonlyArray<string> }, present?: boolean) => FinError | undefined) | undefined;
   readonly #d: LibraryServiceDeps;
   readonly #clock: () => number;
   readonly #timers: ServiceTimers;
@@ -486,6 +488,7 @@ export class LibraryService implements Libraries {
     if (row.offlineReason !== undefined && WARNING_REASONS.has(row.offlineReason)) warnings.push(libraryWarning(row.offlineReason));
     if (live.watch === "degraded") warnings.push(libraryWarning("WATCH_DEGRADED"));
     if ((live.counts?.collisions ?? 0) > 0) warnings.push(libraryWarning("NAME_COLLISION", { count: live.counts!.collisions }));
+    warnings.push(...this.stages.held(row));
     const { rootKey: _k, volume: _v, storageDetected: _d, storageOverride: _o, gen: _g, createdBy: _c, lastFullAt: _f, ...shown } = row;
     return { ...shown, scan: { poll: shown.scan.poll, fullScan: shown.scan.full }, counts: { ...(live.counts?.files ?? {}) }, warnings, ...(live.lastScan === undefined ? {} : { lastScan: live.lastScan }) };
   }

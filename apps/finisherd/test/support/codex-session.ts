@@ -21,6 +21,7 @@ import { AgentServer } from "./agent-server.ts";
 import { installFakeCodex } from "./fake-codex.ts";
 import { located } from "./located.ts";
 import { addAsset, commit, type NdjsonClient, ok, tx } from "./ndjson-client.ts";
+import { deadline } from "./hang-guard.ts";
 
 export const PIN = pinnedCodexVersion();
 export const MODEL = "gpt-6.1-sol";
@@ -84,7 +85,7 @@ export const texts = (r: { params?: Record<string, unknown> }) => ((r.params?.in
 export const itemNote = (kind: "started" | "completed", item: Record<string, unknown>) => ({ method: `item/${kind}`, params: { item, threadId: "$threadId", turnId: "$turnId", ...(kind === "started" ? { startedAtMs: 1 } : { completedAtMs: 2 }) } });
 
 export async function until<T>(f: () => T | undefined | Promise<T | undefined>, ms = 20_000): Promise<T> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = await f();
     if (v !== undefined) return v;

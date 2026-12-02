@@ -173,7 +173,7 @@ fn ui_overlays_clip_is_its_own_kind() {
     let v = set(
         fixture("content-pack"),
         "/contributes/ui",
-        json!({ "overlays": { "clip": [{ "for": "video" }] } }),
+        json!({ "overlays": { "clip": [{ "id": "pauses", "for": "item:clip", "artifact": "transcript", "marks": "silences", "as": "ticks", "space": "itemTime" }] } }),
     );
     let errs = check(&v).unwrap_err();
     assert_eq!(errs.len(), 1, "{errs:?}");
@@ -219,7 +219,7 @@ fn ui_surfaces_cards_is_its_own_kind() {
 #[test]
 fn every_ui_kind_is_preview() {
     // Owner decision 2026-11-28 (fc §14.0 Q6): every `ui.*` kind is preview; the rest stable.
-    assert_eq!(ContributionKind::ALL.len(), 41);
+    assert_eq!(ContributionKind::ALL.len(), 44);
     for kind in ContributionKind::ALL {
         let want = if kind.key().starts_with("ui.") {
             Stability::Preview

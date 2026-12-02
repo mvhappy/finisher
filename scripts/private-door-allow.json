@@ -67,6 +67,13 @@
     },
     {
       "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "installedBy",
+      "why": "the default library stages of a plugin the app installs are the system's"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
       "rule": "P1",
       "sites": 2,
       "row": "removable",
@@ -120,6 +127,13 @@
       "sites": 1,
       "row": "egressDefault",
       "why": "the unasked tick is never offered for a developer plugin"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "egressDefault",
+      "why": "a bundled plugin's unasked tick is pre-set, so agents may turn on its library stages"
     },
     {
       "path": "apps/finisherd/src/plugins/provenance.ts",
@@ -218,9 +232,16 @@
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
       "rule": "P2",
-      "sites": 3,
+      "sites": 5,
       "row": "publisherScopes",
-      "why": "reserved scopes are a bundled plugin's, @dev developer mode's; the tools validate as a publishable package"
+      "why": "reserved scopes are a bundled plugin's (but @local), @local the local source's two packs and nothing else, @dev developer mode's; the tools validate as a publishable package"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/provenance.rs",
+      "rule": "P4",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "@local is the local source's two packs only, and refused from every other source"
     },
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
@@ -253,21 +274,35 @@
     {
       "path": "crates/fin-plugin-api/src/provenance.rs",
       "rule": "P2",
-      "sites": 6,
+      "sites": 9,
       "row": "whatItIs",
-      "why": "the source names on the wire and their parse"
+      "why": "the source names on the wire and their parse; a local source is content only"
     },
     {
       "path": "crates/fin-plugin-api/src/manifest/id.rs",
       "rule": "P4",
-      "sites": 4,
+      "sites": 6,
       "row": "publisherScopes",
-      "why": "the reserved and @dev scopes' definition, read by PluginId::is_reserved and is_dev"
+      "why": "the reserved, @dev and @local scopes' definition, read by PluginId::is_reserved, is_dev, is_local and is_local_pack"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/id.rs",
+      "rule": "P5",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "the local source's two pack ids, @local/user and @local/server"
+    },
+    {
+      "path": "crates/fin-plugin-api/src/manifest/id.rs",
+      "rule": "taint",
+      "sites": 1,
+      "row": "publisherScopes",
+      "why": "PluginId::is_local_pack reads those two ids"
     },
     {
       "path": "crates/fin-plugin-api/src/manifest/mod.rs",
       "rule": "P4",
-      "sites": 1,
+      "sites": 2,
       "row": "publisherScopes",
       "why": "the scope constants re-exported with the id type"
     },
@@ -344,14 +379,6 @@
       "row": "debt",
       "closes": "P0 Task 11",
       "why": "the host's own fin guide skills, until @finisher/agents carries them"
-    },
-    {
-      "path": "crates/fin-media/src/export/template.rs",
-      "rule": "content",
-      "sites": 4,
-      "row": "debt",
-      "closes": "P0 Task 9",
-      "why": "the four first-party format templates compiled in, until @finisher/formats carries them"
     }
   ]
 }

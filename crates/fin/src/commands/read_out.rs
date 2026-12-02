@@ -134,7 +134,11 @@ pub struct RenderTemplates {
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Template {
+    /// The qualified id `@pub/pack:name`.
     pub name: String,
+    /// The bare name that reaches it (fc §4.4 step 5), when one does.
+    #[serde(default)]
+    pub alias: Option<String>,
     pub title: String,
     pub template_version: u32,
     pub video_codec: String,

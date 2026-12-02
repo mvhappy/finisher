@@ -246,8 +246,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm test
         env:
-          # The fake-claude, fake-codex and fin tests find the `--release` builds of the Rust tests
-          # step above (test/support/debug-bin.ts) and fail rather than skip without them (XCUT-2).
+          # The fake-claude, fake-codex and fin tests, and the media tests' `make_fixture` example, find the
+          # `--release` builds of the Rust tests step above (test/support/debug-bin.ts) and fail rather than skip without them (XCUT-2).
           FIN_REQUIRE_SERVER: "1"
           # The pinned Codex the step above fetched: its real-binary tests fail rather than skip.
           FIN_REQUIRE_CODEX_PIN: "1"
@@ -272,6 +272,15 @@ jobs:
         # trim script's output. One OS: the result does not depend on it.
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
         run: node scripts/trim-cros-codecs.mjs --verify
+      - name: wgpu-hal copy's MANIFEST equals the pinned tarball's hashes
+        # As above for the patched wgpu-hal copy (7C Task 21): crates.io's tarball, SHA-256 checked.
+        if: ${{ !cancelled() && (runner.os == 'Linux') }}
+        run: node scripts/check-wgpu-hal-copy.mjs --verify
+      - name: Sandbox IOKit denials (a macOS diagnostic, the VM's GPU classes a worker profile was refused, #228)
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: |
+          ioreg -lw0 | grep -oE '"?[A-Za-z0-9_]*(Paravirt|UserClient)[A-Za-z0-9_]*' | tr -d '"' | sort | uniq -c | sort -rn | head -40 || true
+          log show --last 6h --style compact --predicate 'sender == "Sandbox" AND eventMessage CONTAINS "iokit"' 2>/dev/null | grep -oE 'deny\([0-9]+\) iokit[-a-z]* [A-Za-z0-9_]+' | sort | uniq -c | sort -rn | head -40 || true
       - name: Install cargo-deny
         if: ${{ !cancelled() && (runner.os != 'Windows') }}
         run: cargo install cargo-deny --locked --version 0.20.2

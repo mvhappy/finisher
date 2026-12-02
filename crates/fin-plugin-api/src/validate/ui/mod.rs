@@ -6,14 +6,44 @@
 //! refused as `PLUGIN_CONTRIBUTION_UNSUPPORTED` already (`content`), so it is not asked for
 //! here; listing it is not `previewUnused`. Each kind is listed once (`duplicatePreview`). Every
 //! `kinds` list is in `ContributionKind::ALL`'s order, as the plan's `previewApi`.
+//!
+//! The surfaces typed so far (plan 8K Task 2: status items, badges, toasts, panes, inspectors and
+//! rail items; Task 3: handles, tools and overlays) are checked in `surfaces`, `tree`,
+//! `gestures` and `overlays`, over `bindings`, wherever listed; their message keys are
+//! `messages::keys`, which `validate::messages` checks against the `en` catalogue.
+
+mod bindings;
+pub mod contrast;
+mod gestures;
+mod layouts;
+pub(super) mod messages;
+mod overlays;
+mod surfaces;
+mod themes;
+mod tree;
 
 use std::collections::BTreeSet;
 
-use super::{Invalid, ValidateCtx};
+use super::{Invalid, PackageFiles, ValidateCtx};
 use crate::contribution::{ContributionKind, Stability, consumable};
 use crate::manifest::{Manifest, ui};
 
-pub(super) fn check(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
+pub(super) fn check(
+    m: &Manifest,
+    files: &dyn PackageFiles,
+    ctx: &ValidateCtx,
+    out: &mut Vec<Invalid>,
+) {
+    surfaces::check(m, out);
+    themes::check(m, files, ctx, out);
+    layouts::check(m, out);
+    gestures::check(m, out);
+    overlays::check(m, out);
+    preview(m, ctx, out);
+}
+
+/// The `preview` key against the preview kinds contributed (module docs).
+fn preview(m: &Manifest, ctx: &ValidateCtx, out: &mut Vec<Invalid>) {
     let eaten = consumable(&ctx.features);
     let contributed: BTreeSet<ContributionKind> = m
         .contributes

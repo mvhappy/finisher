@@ -200,3 +200,40 @@ fn a_symlink_in_the_tree_is_unreadable_not_ok() {
     assert!(!captions(&out).ok);
     assert_eq!(captions(&out).reason, Some("unreadable"));
 }
+
+/// P0 Task 8: `@finisher/formats` is a bundled content pack contributing the four first-party
+/// format templates, valid as a bundled plugin (and refused from a registry: reserved publisher).
+#[test]
+fn formats_manifest_validates_as_bundled() {
+    let dir = resources().join("formats");
+    let bytes = fs::read(dir.join("finisher-plugin.json")).expect("the formats pack ships");
+    let manifest: Manifest = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(manifest.id.to_string(), "@finisher/formats");
+    assert!(manifest.executables().is_empty(), "a content pack");
+    let ctx = ValidateCtx {
+        host_api: host_api(),
+        features: fin_plugin_api::host_features(),
+        platform: None,
+        source: SourceClass::Bundled,
+        node: None,
+        content_checks: &StructuralChecks,
+    };
+    validate(&bytes, &DirFiles(&dir), &ctx).unwrap_or_else(|e| panic!("formats: {e:?}"));
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let files: Vec<&str> = v["contributes"]["formatTemplates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "templates/social-9x16-1080p.json",
+            "templates/master-16x9-1080p.json",
+            "templates/master-16x9-2160p.json",
+            "templates/av1-web.json",
+        ]
+    );
+    assert!(compiled().iter().any(|e| e.id == "@finisher/formats"));
+}

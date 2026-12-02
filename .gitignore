@@ -39,3 +39,5 @@ __pycache__/
 /.cache/onnxruntime/
 /.cache/speech-fixtures/
 /resources/native/onnxruntime/
+# generate-errors.test.mjs's scratch package (#228), removed after each run.
+/packages/contracts/.gen-test-*/

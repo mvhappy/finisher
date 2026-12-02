@@ -4,7 +4,7 @@
 //! against the log (`branch_index`), and compaction packs a branch's segments without
 //! touching its fork link, its parent, or another `branch` record's segments.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeSet;
 use std::fs;

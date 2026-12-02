@@ -5,7 +5,7 @@
 // Tests drive the host and inspect job directories and process state by path; none is a
 // library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
-mod host_support;
+use crate::host_support;
 
 use std::collections::BTreeMap;
 use std::sync::mpsc;
@@ -524,6 +524,32 @@ fn exit_reports_code_and_signal() {
         assert_eq!(exit.reason, ExitReason::Exited, "{how}");
         assert_eq!((exit.code, exit.signal), (code, signal), "{how}");
     }
+}
+
+/// A worker's last line reaches the host before its `Exit`, however long the stdout reader
+/// goes unscheduled after its pipe filled: the exit drain ends only on an empty pipe, never
+/// on a reader that is still marked waiting while the line sits in the pipe.
+#[test]
+fn last_line_before_exit_survives_a_stalled_reader() {
+    let mut h = host_with(|o| {
+        o.timing.exit_drain_ms = 20;
+        // Each stdout read starts 600 ms after the reader marks itself waiting: the worker
+        // writes `begin` and exits inside that stall, 30 drain windows before the read.
+        o.reader_stall_for_test = Some(Duration::from_millis(600));
+    });
+    let g = h.group();
+    let p = h.worker(g);
+    h.hello(p);
+    h.start(
+        p,
+        "test.crash",
+        json!({ "items": ["a"], "poison": ["a"], "how": "exit" }),
+    );
+    assert!(
+        matches!(h.message(p), WorkerMsg::Begin { .. }),
+        "the line written before the exit comes before it"
+    );
+    assert_eq!(h.exit(p).code, Some(3));
 }
 
 #[test]

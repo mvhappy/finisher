@@ -57,7 +57,6 @@ async function engine(): Promise<{ t: TestEngine; submit: (op: Record<string, un
   const t = await testEngine({
     serverData,
     testKinds: false,
-    timing: { hungMs: 1500 },
     register: (r) => {
       registerPluginFamily(r, { serverData, installed: (id) => tables?.installedFull(id), generations: gens });
       r.registerKind(ECHO);

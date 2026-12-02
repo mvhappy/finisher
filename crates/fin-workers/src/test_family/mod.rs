@@ -9,7 +9,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fin_jobs::test_kinds::{CrashHow, Detach};
 use fin_jobs::worker::{Family, JobCtx};
@@ -20,6 +20,8 @@ mod batch;
 pub mod helper;
 mod kinds;
 pub mod matte_producer;
+#[cfg(target_os = "macos")]
+mod segv_trace;
 pub mod template_hooks;
 #[cfg(windows)]
 mod windows;
@@ -134,24 +136,34 @@ pub(crate) fn params<T: serde::de::DeserializeOwned>(job: &StartJob) -> Result<T
         .map_err(|e| JobError::new("JOB_PARAMS_INVALID", format!("{}: {e}", job.kind)))
 }
 
-/// Sleeps `ms` in short steps; `JOB_CANCELLED` as soon as `ctx` is cancelled.
+/// Sleeps until `ms` of wall-clock time have passed, in short steps; `JOB_CANCELLED` as soon as
+/// `ctx` is cancelled. Measured to a deadline, not summed: a step a loaded machine wakes late
+/// (timer coalescing, a throttled CPU quota) does not lengthen the sleep (#1003). `u64::MAX`
+/// sleeps until the cancel.
 pub(crate) fn sleep_or_cancel(
     token: &fin_jobs::worker::CancelToken,
     ms: u64,
 ) -> Result<(), JobError> {
-    let mut left = ms;
-    while left > 0 {
+    sleep_until_or_cancel(token, Instant::now().checked_add(Duration::from_millis(ms)))
+}
+
+/// Sleeps in short steps until `end` (never before it); `None` sleeps until the cancel.
+/// `JOB_CANCELLED` as soon as `token` is cancelled.
+pub(crate) fn sleep_until_or_cancel(
+    token: &fin_jobs::worker::CancelToken,
+    end: Option<Instant>,
+) -> Result<(), JobError> {
+    const STEP: Duration = Duration::from_millis(10);
+    loop {
         if token.is_cancelled() {
             return Err(JobError::cancelled());
         }
-        let step = left.min(10);
-        std::thread::sleep(Duration::from_millis(step));
-        left -= step;
+        let left = end.map_or(STEP, |end| end.saturating_duration_since(Instant::now()));
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(STEP));
     }
-    if token.is_cancelled() {
-        return Err(JobError::cancelled());
-    }
-    Ok(())
 }
 
 /// Dies as `how` asks: a signal on Unix, an exception or `__fastfail` on Windows, `exit(3)`.
@@ -293,6 +305,8 @@ pub(crate) fn spawn_grandchild(detach: Detach, sleep_ms: u64) -> std::io::Result
 static START_CGROUP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 pub fn capture_start() {
+    #[cfg(target_os = "macos")]
+    segv_trace::install();
     START_CGROUP.get_or_init(|| std::fs::read_to_string("/proc/self/cgroup").ok());
 }
 
@@ -301,13 +315,16 @@ pub(crate) fn start_cgroup() -> Option<String> {
 }
 
 /// The hidden entries of the test binary: `--test-spawn-mid <none|setsid> <ms>` and
-/// `--test-sleep <ms>`, and on Windows those of [`windows`]. `None` for anything else.
+/// `--test-sleep <ms>`, on macOS `--test-fault [wait]` (`segv_trace::test_fault`), and on Windows those
+/// of [`windows`]. `None` for anything else.
 pub fn hidden_main(args: &[String]) -> Option<i32> {
     #[cfg(windows)]
     if let Some(code) = windows::hidden_main(args) {
         return Some(code);
     }
     match args.first().map(String::as_str)? {
+        #[cfg(target_os = "macos")]
+        "--test-fault" => segv_trace::test_fault(args),
         "--test-spawn-mid" => {
             #[cfg(unix)]
             if args.get(1).map(String::as_str) == Some("setsid") {

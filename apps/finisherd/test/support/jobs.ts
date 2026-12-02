@@ -11,6 +11,7 @@ import type { EngineHost } from "../../src/jobs/host.ts";
 import { type JobEventSink, JobEventSinkTag, type MemorySink, memorySink } from "../../src/jobs/events.ts";
 import { buildJobEngine, type JobEngineOptions } from "../../src/jobs/layer.ts";
 import { JobStore } from "../../src/jobs/store.ts";
+import { deadline, guardMs } from "./hang-guard.ts";
 
 export const OWNER = { kind: "local", id: "local" } as const;
 export const WAIT_MS = 20_000;
@@ -97,7 +98,7 @@ export async function testEngine(
       return t.wait(v.id);
     },
     async wait(id, ms = WAIT_MS) {
-      const [v] = await run(engine.wait([id], { timeoutMs: ms }));
+      const [v] = await run(engine.wait([id], { timeoutMs: guardMs(ms) }));
       return v as JobView;
     },
     async crash() {
@@ -121,29 +122,47 @@ export async function testEngine(
 }
 
 /**
- * Whether process `pid` is gone: no such process, or (Linux) a zombie. A killed grandchild is
- * reparented and stays a zombie until init reaps it, which a loaded machine delays; `kill(pid, 0)`
- * still succeeds on a zombie.
+ * Whether process `pid` is gone: no such process (`kill` says ESRCH), or (Linux) a zombie or dead
+ * one by its `/proc/<pid>/stat` state. A killed grandchild is reparented and stays a zombie until
+ * init reaps it, which a loaded machine delays; `kill(pid, 0)` still succeeds on a zombie.
+ *
+ * A process counts as gone only on one of those proofs. A stat that vanishes (ENOENT) is confirmed
+ * by `kill` (ESRCH), and any other read error (EACCES, EIO) throws: it says nothing about the
+ * process, so it is never read as "gone".
  */
 export function processGone(pid: number): boolean {
+  return processGoneWith(pid, (path) => readFileSync(path, "utf8"));
+}
+
+/** `processGone` over `readStat` (the stat file's text, or a thrown read error): the seam of its unit test. */
+export function processGoneWith(pid: number, readStat: (path: string) => string, platform: string = process.platform): boolean {
+  if (killSaysNoSuchProcess(pid)) return true;
+  if (platform !== "linux") return false;
+  let stat: string;
+  try {
+    stat = readStat(`/proc/${pid}/stat`);
+  } catch (e) {
+    // The entry went between the two calls: only `kill` can say whether the process did.
+    if ((e as { code?: string }).code === "ENOENT") return killSaysNoSuchProcess(pid);
+    throw e;
+  }
+  const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+  return state === "Z" || state === "X";
+}
+
+/** Whether `kill(pid, 0)` (an existence check) fails with ESRCH; any other outcome says the process exists. */
+function killSaysNoSuchProcess(pid: number): boolean {
   try {
     process.kill(pid, 0);
   } catch (e) {
     return (e as { code?: string }).code === "ESRCH";
   }
-  if (process.platform !== "linux") return false;
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
-    return state === "Z" || state === "X";
-  } catch {
-    return true;
-  }
+  return false;
 }
 
 /** Polls `f` until it is truthy (≤ `ms`). */
 export async function until<A>(f: () => A | undefined | false, ms = WAIT_MS): Promise<A> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = f();
     if (v !== undefined && v !== false) return v;
@@ -188,7 +207,7 @@ export function procOf(t: TestEngine, job: string): Promise<number> {
 
 /** Waits for the job's end, moving `clock` past each backoff (`nextRunAt`) on the way; `delays` records them. */
 export async function waitThroughBackoff(t: TestEngine, clock: TestClockHandle, id: string, delays: number[] = [], ms = WAIT_MS): Promise<JobView> {
-  const end = Date.now() + ms;
+  const end = deadline(ms);
   for (;;) {
     const v = t.jobs.get(id);
     if (v?.finishedAt !== undefined) return t.wait(id);

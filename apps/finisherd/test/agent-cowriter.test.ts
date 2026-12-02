@@ -375,12 +375,22 @@ describe("rollback per author", () => {
     const r = ps.rootBranch!;
     const t: Record<string, string> = {};
     await runWith(local, ps.id, async () => void (t.a1 = await edit(p, projectId, r, 0)));
-    // Run 2 spawns the co-writer, whose brief (its run 1) commits c1 on the shared root.
+    // Run 2 spawns the co-writer, whose brief (its run 1) commits c1 on the shared root once a2
+    // landed: each edit commits at the head it read, so two at once would refuse one (#993).
     let cs = "";
-    firstWork.push(async (sid) => void (t.c1 = await edit(await clientOf(sid), projectId, r, 10)));
+    let a2Landed!: () => void;
+    const a2 = new Promise<void>((resolve) => (a2Landed = resolve));
+    firstWork.push(async (sid) => {
+      await a2;
+      t.c1 = await edit(await clientOf(sid), projectId, r, 10);
+    });
     await runWith(local, ps.id, async () => {
-      cs = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true })).sessionInfo.id;
-      t.a2 = await edit(p, projectId, r, 20);
+      try {
+        cs = ok<{ sessionInfo: Session }>(await p.call("agent.session.start", { projectId, role: "fixer", prompt: "brief", coWriter: true })).sessionInfo.id;
+        t.a2 = await edit(p, projectId, r, 20);
+      } finally {
+        a2Landed();
+      }
     });
     await settled(cs, 1);
     const c = await clientOf(cs);

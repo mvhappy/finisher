@@ -8,17 +8,19 @@
 // can give before rendering (`layerFacts`, the mask list's included, arch D47), and the template
 // and SVG checks run before the job (`preflight-graphics.ts`, Task 19).
 //
-// The template comes resolved: a bare name is a first-party template (`resolveTemplate` over
-// `templateFind`), `@pub/pack:name` a content pack's (`content.templateByRef`, Task 2b). Which
+// The template comes resolved: `@pub/pack:name` is a content pack's (`content.templateByRef`,
+// Task 2b), and a bare name the bundled pack's that defines it (P0 Task 8, fc §4.4 step 5,
+// `plugins/template-names.ts`): the kernel keeps no template of its own (fc §2.5). Which
 // template a request without one takes is the RPC's (`media/render.ts`, owner question 12). The
 // assets whose original is gone are asked of the media cache (`proxies`, Task 14), so their
 // `ORIGINALS_MISSING` rows say where a proxy exists: an export never uses one (owner answer 4).
 import type { FinError } from "@finisher/contracts";
 import type { FormatTemplate, ItemKind, LayerFact, MediaCapabilities, OriginalFact, PreflightFacts, PreflightReport, RangeRefs, RenderFacts, RenderPurpose, TemplatePack } from "@finisher/core-types";
-import { exportPreflight, templateFind } from "@finisher/fin-node";
+import { exportPreflight } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { dirname } from "node:path";
 import { explainChecking } from "./encoder-quality.ts";
+import { type BareTemplates, bareTemplate } from "../plugins/template-names.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import type { ProjectRegistryShape } from "../projects.ts";
 import { type ExportDestination, exportDestination } from "./destination.ts";
@@ -123,7 +125,7 @@ export interface PackTemplate {
 /** A pack template reference's resolver (`content.templateByRef`, Task 2b). */
 export type PackTemplates = (ref: string) => Effect.Effect<PackTemplate, FinError>;
 
-/** A template as a render takes it: the template, and the pack it came from (none: first-party). */
+/** A template as a render takes it: the template, and the pack it came from. */
 export interface ResolvedTemplate {
   readonly template: FormatTemplate;
   readonly pack?: TemplatePack;
@@ -131,20 +133,19 @@ export interface ResolvedTemplate {
 
 /**
  * The template `name` names, with its pack: `@pub/pack:name` through `packs` (8A's codes:
- * `PLUGIN_DISABLED`, `PLUGIN_NOT_INSTALLED`, `NOT_FOUND`), any other name a first-party one (a
- * pack never shadows it), else `NOT_FOUND {template}`.
+ * `PLUGIN_DISABLED`, `PLUGIN_NOT_INSTALLED`, `NOT_FOUND`), a bare name through the bundled-name
+ * step `bare` to the qualified id it means (`NAME_UNQUALIFIED` when none: no step, no fallback).
  */
-export function resolveTemplateRef(name: string, packs?: PackTemplates): Effect.Effect<ResolvedTemplate, FinError> {
+export function resolveTemplateRef(name: string, packs?: PackTemplates, bare?: BareTemplates): Effect.Effect<ResolvedTemplate, FinError> {
   const notFound = (): FinError => finError("NOT_FOUND", `no format template ${name}`, { template: name }, "list the templates with fin render --list-templates");
-  if (name.startsWith("@")) return packs === undefined ? Effect.fail(notFound()) : Effect.map(packs(name), (t) => ({ template: t.template, pack: { id: t.id, version: t.version } }));
-  return Effect.suspend(() => {
-    const t = templateFind(name);
-    return t === null ? Effect.fail(notFound()) : Effect.succeed({ template: t });
-  });
+  const byRef = (ref: string): Effect.Effect<ResolvedTemplate, FinError> =>
+    packs === undefined ? Effect.fail(notFound()) : Effect.map(packs(ref), (t) => ({ template: t.template, pack: { id: t.id, version: t.version } }));
+  if (name.startsWith("@")) return byRef(name);
+  return Effect.flatMap(bare === undefined ? bareTemplate(name, []) : bare(name), byRef);
 }
 
 /** [`resolveTemplateRef`]'s template alone. */
-export const resolveTemplate = (name: string, packs?: PackTemplates): Effect.Effect<FormatTemplate, FinError> => Effect.map(resolveTemplateRef(name, packs), (r) => r.template);
+export const resolveTemplate = (name: string, packs?: PackTemplates, bare?: BareTemplates): Effect.Effect<FormatTemplate, FinError> => Effect.map(resolveTemplateRef(name, packs, bare), (r) => r.template);
 
 /**
  * The free bytes the facts carry when the room is unknown (a destination already refused, or a
