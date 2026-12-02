@@ -10,7 +10,7 @@
 // whether the job's raw `start` line (what the plugin read on stdin) holds each text, in order.
 // Cold jobs (8C Task 15): an `analyze` job (and a `test.echo` whose op is `cold`) is served by
 // `cold()`, driven by `params.params.probe` (an analyze run) or `params.value` (`test.echo`).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, watch } from "node:fs";
 import { createInterface } from "node:readline";
 
 const warm = process.argv.includes("--warm");
@@ -129,14 +129,24 @@ async function cold(job, v) {
 }
 
 /**
- * Waits `ms`, or until the file `release` beside the probe exists (checked every 50 ms); with no
- * `ms`, until that file exists.
+ * Waits `ms` (the run time the caller asked for), or until the test creates the file `release`
+ * beside the probe, whichever comes first; with no `ms`, until that file exists. The file is
+ * watched for, not polled against a deadline (#1028).
  */
 async function held(ms, release) {
   if (release === undefined) return new Promise((r) => setTimeout(r, ms));
   const file = new URL(`./${release}`, import.meta.url);
-  const end = ms ? Date.now() + ms : Infinity;
-  while (Date.now() < end && !existsSync(file)) await new Promise((r) => setTimeout(r, Math.min(50, end - Date.now())));
+  const stop = new AbortController();
+  const released = new Promise((resolve) => {
+    // Watching first, then looking, so a file made in between is not missed.
+    watch(new URL(".", import.meta.url), { signal: stop.signal }, () => existsSync(file) && resolve()).on("error", () => {});
+    if (existsSync(file)) resolve();
+  });
+  let timer;
+  const ran = ms ? new Promise((r) => (timer = setTimeout(r, ms))) : new Promise(() => {});
+  await Promise.race([released, ran]);
+  clearTimeout(timer);
+  stop.abort();
 }
 
 /** Marks a cold answer: `value`, then `[AFTER]()` once it is sent. */
