@@ -17,7 +17,9 @@
 //! `packAgentContent` (8J Tasks 9 to 11) is an installed plugin's agent-facing content, read from
 //! its folder (an absolute path: a store folder, or a developer plugin's own): each file its
 //! manifest lists under a kind the host consumes, parsed as install validation parses it, with
-//! its hash: `{ok: true, id, roles: [{definition, sha256}], prompts: [...], skills: [...]}`.
+//! its hash: `{ok: true, id, files, roles: [{definition, sha256}], prompts: [...], skills: [...]}`,
+//! `files` every package path read (the manifest first), so the caller can tell when the folder
+//! changes.
 //!
 //! `parseSkill` (8J Task 11) is a skill file's text (Markdown with its front matter), answered as
 //! `parseRole` answers, its `sha256` the file's bytes'. A pack whose folder no longer
@@ -34,7 +36,7 @@ use fin_plugin_api::definitions::{
 };
 use fin_plugin_api::validate::MAX_AGENT_CONTENT_BYTES;
 use fin_plugin_api::{MANIFEST_FILE, Manifest, PackageFiles, PluginId};
-use fin_registry::plan::DirFiles;
+use fin_registry::package::LinkFreeDirFiles;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use serde::Serialize;
@@ -111,7 +113,8 @@ fn read_pack(dir: &Path) -> std::result::Result<Value, Value> {
             "the plugin folder is not an absolute path",
         ));
     }
-    let files = DirFiles(dir);
+    // No symbolic link below the folder: a swapped file or folder would serve outside content.
+    let files = LinkFreeDirFiles(dir);
     let bytes = files
         .read(MANIFEST_FILE)
         .ok_or_else(|| refuse(MANIFEST_FILE, "manifest", "is not in the plugin's folder"))?;
@@ -127,14 +130,19 @@ fn read_pack(dir: &Path) -> std::result::Result<Value, Value> {
     let skills = read_kind(&files, c.skills.as_deref(), "skill", |t| {
         skill(t).map(|p| json!({ "definition": p.definition, "sha256": p.sha256 }))
     })?;
+    let read: Vec<&str> = std::iter::once(MANIFEST_FILE)
+        .chain(c.roles.iter().flatten().map(String::as_str))
+        .chain(c.prompts.iter().flatten().map(String::as_str))
+        .chain(c.skills.iter().flatten().map(String::as_str))
+        .collect();
     Ok(
-        json!({ "ok": true, "id": m.id.to_string(), "roles": roles, "prompts": prompts, "skills": skills }),
+        json!({ "ok": true, "id": m.id.to_string(), "files": read, "roles": roles, "prompts": prompts, "skills": skills }),
     )
 }
 
 /// Each file of one kind, in manifest order, through `parse`; the first that fails refuses the pack.
 fn read_kind(
-    files: &DirFiles<'_>,
+    files: &LinkFreeDirFiles<'_>,
     list: Option<&[String]>,
     what: &str,
     parse: impl Fn(&str) -> std::result::Result<Value, Problem>,

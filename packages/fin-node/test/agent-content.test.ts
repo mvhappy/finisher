@@ -2,7 +2,7 @@
 // its definition and the crate's RFC 8785 hash, or refused as the crate's first problem (field,
 // stable reason, words), never thrown.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -63,6 +63,7 @@ test("pack_agent_content_reads_a_packs_roles_prompts_and_skills: each listed fil
     expect(packAgentContent(dir)).toEqual({
       ok: true,
       id: "@test/pack",
+      files: ["finisher-plugin.json", "roles/scout.json", "prompts/a.json", "skills/rough-cut.md"],
       roles: [{ definition: { ...ROLE, name: "scout" }, sha256: canonicalSha256(role) }],
       prompts: [{ definition: PROMPT, sha256: canonicalSha256(prompt) }],
       skills: [{ definition: { slug: "rough-cut", title: "Rough cut", summary: "How to cut.", version: 1, text: "Keep the takes." }, sha256: createHash("sha256").update(SKILL).digest("hex") }],
@@ -81,5 +82,40 @@ test("pack_agent_content_reads_a_packs_roles_prompts_and_skills: each listed fil
     expect(packAgentContent("relative/dir")).toMatchObject({ ok: false, reason: "notAbsolute" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pack_agent_content_refuses_a_linked_path: a listed file, or a folder on its path, that is a symbolic link is not served", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fin-node-pack-"));
+  const outside = mkdtempSync(join(tmpdir(), "fin-node-outside-"));
+  try {
+    const role = JSON.stringify({ ...ROLE, name: "scout" });
+    mkdirSync(join(dir, "roles"));
+    writeFileSync(join(dir, "roles", "scout.json"), role);
+    const manifest = { manifestVersion: 1, id: "@test/pack", version: "1.0.0", kind: "content", hostApi: "^1.6", license: "MIT", publisher: { name: "Test" }, contributes: { roles: ["roles/scout.json"] } };
+    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify(manifest));
+    expect(packAgentContent(dir)).toMatchObject({ ok: true });
+    // The listed file replaced by a link to a role outside the pack.
+    writeFileSync(join(outside, "evil.json"), JSON.stringify({ ...ROLE, name: "scout", title: "Outside" }));
+    rmSync(join(dir, "roles", "scout.json"));
+    symlinkSync(join(outside, "evil.json"), join(dir, "roles", "scout.json"));
+    expect(packAgentContent(dir)).toMatchObject({ ok: false, file: "roles/scout.json" });
+    // A folder on the path that is a link (to a folder outside holding the same name).
+    rmSync(join(dir, "roles", "scout.json"));
+    mkdirSync(join(outside, "roles"));
+    writeFileSync(join(outside, "roles", "scout.json"), role);
+    renameSync(join(dir, "roles"), join(dir, "old-roles"));
+    symlinkSync(join(outside, "roles"), join(dir, "roles"));
+    expect(packAgentContent(dir)).toMatchObject({ ok: false, file: "roles/scout.json" });
+    // The manifest itself as a link.
+    rmSync(join(dir, "roles"));
+    renameSync(join(dir, "old-roles"), join(dir, "roles"));
+    writeFileSync(join(dir, "roles", "scout.json"), role);
+    renameSync(join(dir, "finisher-plugin.json"), join(outside, "finisher-plugin.json"));
+    symlinkSync(join(outside, "finisher-plugin.json"), join(dir, "finisher-plugin.json"));
+    expect(packAgentContent(dir)).toMatchObject({ ok: false, file: "finisher-plugin.json" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });

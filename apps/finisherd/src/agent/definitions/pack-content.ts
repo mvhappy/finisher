@@ -6,6 +6,8 @@
 //
 // A definition here has already passed install validation (Task 8), so a consumer checks only
 // what needs the rest of the server (a prompt's role, a skill's use), at use.
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import type { RoleDefinition, SavedPrompt, Skill } from "@finisher/core-types";
 import { packAgentContent, parseRole, parseSavedPrompt, parseSkill } from "@finisher/fin-node";
 import { diagnostics, shortName } from "../../plugins/provenance.ts";
@@ -82,63 +84,104 @@ export interface ManifestPackDeps {
   readonly log: (message: string) => void;
 }
 
+/** What one row's folder held when last read: the folder, the stats of the files read, the definitions. */
+interface FolderRead {
+  readonly dir: string;
+  readonly files: readonly string[];
+  readonly print: string;
+  readonly roles: readonly PackDefinition<RoleDefinition>[];
+  readonly prompts: readonly PackDefinition<SavedPrompt>[];
+  readonly skills: readonly PackDefinition<Skill>[];
+}
+
+/** The stats of `files` under `dir`, a link never followed: a file deleted, replaced or edited changes it. */
+function printOf(dir: string, files: readonly string[]): string {
+  return files
+    .map((f) => {
+      try {
+        const s = lstatSync(join(dir, ...f.split("/")), { bigint: true });
+        return `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.isSymbolicLink() ? "l" : "f"}`;
+      } catch {
+        return "-";
+      }
+    })
+    .join("|");
+}
+
 /**
  * The enabled plugins' validated `contributes.roles`, `prompts` and `skills` (8J Tasks 9 to 11), read from each one's folder by
- * fin-node's `packAgentContent` as install validation read them, each with the provenance its row
- * gives (`provenance.ts`). A plugin that is disabled, revoked or crash-looped lists nothing; one
- * whose folder no longer holds what was validated lists nothing and is logged once. Read again
- * when the rows change, never per call.
+ * fin-node's `packAgentContent` as install validation read them (no symbolic link below the
+ * folder followed), each with the provenance its row gives (`provenance.ts`). A plugin that is
+ * disabled, revoked or crash-looped lists nothing; one whose folder no longer holds what was
+ * validated, or whose manifest names another plugin than its row, lists nothing and is logged
+ * once. Every lookup checks the files a folder's definitions came from (their stats, never their
+ * text) and reads a folder again when one changed, so a file deleted or edited after a read is
+ * never served from the cache; the rows are read again when they change.
  */
 export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
   let ready = false;
   let stale = true;
   let seen = "";
-  let roles: PackDefinition<RoleDefinition>[] = [];
-  let prompts: PackDefinition<SavedPrompt>[] = [];
-  let skills: PackDefinition<Skill>[] = [];
+  let rows: readonly InstalledFull[] = [];
+  const folders = new Map<string, FolderRead>();
   const logged = new Set<string>();
   d.onChange(() => {
     stale = true;
   });
-  const read = (): void => {
-    roles = [];
-    prompts = [];
-    skills = [];
-    for (const row of d.rows()) {
-      if (!row.enabled || row.state !== "active") continue;
-      const who = diagnostics.inClear(row) ? row.id : "an installed plugin";
-      let got: ReturnType<typeof packAgentContent>;
-      try {
-        got = packAgentContent(d.dirOf(row));
-      } catch (e) {
-        got = { ok: false, file: "", reason: "dir", message: (e as Error).message };
-      }
-      if (!got.ok) {
-        const once = `${row.id}\n${row.dir}`;
-        if (!logged.has(once)) d.log(`the agent content of ${who} is not used: ${got.file === "" ? "its folder" : got.file}: ${got.reason}: ${got.message}`);
-        logged.add(once);
-        continue;
-      }
-      const named = shortName.flag(row);
-      const source = row.source as PackSource;
-      const entry = <T>(local: string, f: { readonly definition: T; readonly sha256: string }): PackDefinition<T> => ({ id: idOf(row.id, local), pack: row.id, local, source, shortName: named, sha256: f.sha256, definition: f.definition });
-      roles.push(...got.roles.map((f) => entry(f.definition.name, f)));
-      prompts.push(...got.prompts.map((f) => entry(f.definition.name, f)));
-      skills.push(...got.skills.map((f) => entry(f.definition.slug, f)));
-    }
+  const refuse = (row: InstalledFull, file: string, reason: string, message: string): undefined => {
+    const once = `${row.id}\n${row.dir}\n${file}\n${reason}`;
+    const who = diagnostics.inClear(row) ? row.id : "an installed plugin";
+    if (!logged.has(once)) d.log(`the agent content of ${who} is not used: ${file === "" ? "its folder" : file}: ${reason}: ${message}`);
+    logged.add(once);
+    return undefined;
   };
-  const current = (): void => {
-    if (!ready) return;
+  const load = (row: InstalledFull, dir: string): FolderRead | undefined => {
+    let got: ReturnType<typeof packAgentContent>;
+    try {
+      got = packAgentContent(dir);
+    } catch (e) {
+      return refuse(row, "", "dir", (e as Error).message);
+    }
+    if (!got.ok) return refuse(row, got.file, got.reason, got.message);
+    // The folder is the row's plugin's: its manifest names the row's id, which every id here is under.
+    if (got.id !== row.id) return refuse(row, "finisher-plugin.json", "idMismatch", "the manifest names another plugin than the installed row");
+    const named = shortName.flag(row);
+    const source = row.source as PackSource;
+    const entry = <T>(local: string, f: { readonly definition: T; readonly sha256: string }): PackDefinition<T> => ({ id: idOf(row.id, local), pack: row.id, local, source, shortName: named, sha256: f.sha256, definition: f.definition });
+    const roles = got.roles.map((f) => entry(f.definition.name, f));
+    const prompts = got.prompts.map((f) => entry(f.definition.name, f));
+    const skills = got.skills.map((f) => entry(f.definition.slug, f));
+    return { dir, files: got.files, print: printOf(dir, got.files), roles, prompts, skills };
+  };
+  const folder = (row: InstalledFull): FolderRead | undefined => {
+    let dir: string;
+    try {
+      dir = d.dirOf(row);
+    } catch (e) {
+      return refuse(row, "", "dir", (e as Error).message);
+    }
+    const prev = folders.get(row.id);
+    if (prev !== undefined && prev.dir === dir && printOf(dir, prev.files) === prev.print) return prev;
+    folders.delete(row.id);
+    const next = load(row, dir);
+    if (next !== undefined) folders.set(row.id, next);
+    return next;
+  };
+  const current = (): readonly FolderRead[] => {
+    if (!ready) return [];
     const key = d.key();
-    if (!stale && key === seen) return;
-    stale = false;
-    seen = key;
-    read();
+    if (stale || key !== seen) {
+      stale = false;
+      seen = key;
+      rows = d.rows().filter((r) => r.enabled && r.state === "active");
+      for (const id of [...folders.keys()]) if (!rows.some((r) => r.id === id)) folders.delete(id);
+    }
+    return rows.flatMap((r) => folder(r) ?? []);
   };
   return {
-    prompts: () => (current(), prompts),
-    roles: () => (current(), roles),
-    skills: () => (current(), skills),
+    prompts: () => current().flatMap((f) => f.prompts),
+    roles: () => current().flatMap((f) => f.roles),
+    skills: () => current().flatMap((f) => f.skills),
     refresh: () => {
       ready = true;
       stale = true;

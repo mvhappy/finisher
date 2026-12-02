@@ -36,10 +36,11 @@ export interface PackFile<T> {
  * An installed plugin's agent-facing content, read from its folder (absolute: a store folder or a
  * developer plugin's own): each file its manifest lists under a kind the host consumes, parsed as
  * install validation parses it (8J Tasks 9 to 11). A folder that no longer holds what was
- * validated is refused whole, naming the file (`""` for the folder) and why.
+ * validated is refused whole, naming the file (`""` for the folder) and why. `files` is every package
+ * path read, the manifest first. A symbolic link below the folder is never followed.
  */
 export declare function packAgentContent(dir: string):
-  | { readonly ok: true; readonly id: string; readonly roles: readonly PackFile<RoleDefinition>[]; readonly prompts: readonly PackFile<SavedPrompt>[]; readonly skills: readonly PackFile<Skill>[] }
+  | { readonly ok: true; readonly id: string; readonly files: readonly string[]; readonly roles: readonly PackFile<RoleDefinition>[]; readonly prompts: readonly PackFile<SavedPrompt>[]; readonly skills: readonly PackFile<Skill>[] }
   | { readonly ok: false; readonly file: string; readonly reason: string; readonly message: string; readonly problem?: Omit<DefinitionRefused, "ok"> };
 
 /** A skill file's text (Markdown with its front matter), parsed and checked in Rust (8J Task 11); `sha256` is the file's bytes'. */

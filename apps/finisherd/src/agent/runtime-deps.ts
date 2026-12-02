@@ -38,6 +38,16 @@ export interface SessionPlan {
   readonly roleRecord?: RoleRecord;
 }
 
+/** How a start is planned beyond its request and principal. */
+export interface PlanOptions {
+  readonly personPresent?: boolean;
+  /**
+   * The caller is an agent's whatever credential it presents (`isAgentCaller`: an agent or MCP
+   * principal, or a call from an agent session's process): it sees no developer pack's role (fc §2.3).
+   */
+  readonly agentCaller?: boolean;
+}
+
 export interface SessionPlanner {
   /**
    * Decision 15.1: role (`editor`), mode (`draft`, at most the role's ceiling), harness
@@ -50,7 +60,7 @@ export interface SessionPlanner {
    * call, which the caller decides from the chain's origin (`personPresent`, #242), never the
    * principal's kind alone. Only an agent session spawns a child today, so no caller sets it.
    */
-  plan(req: StartRequest, by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan>;
+  plan(req: StartRequest, by: Principal, parent?: Session, options?: PlanOptions): Promise<SessionPlan>;
 }
 
 /** What a provider instance is opened with (spec §4.1, §8.5). */

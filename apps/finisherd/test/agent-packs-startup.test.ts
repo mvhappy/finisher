@@ -167,4 +167,33 @@ describe("the manifest-backed reader", () => {
     expect(logs[0]).toContain("roles/scout.json: role:");
     expect(logs[0]).not.toContain(PACK);
   });
+
+  test("manifest_reader_fails_closed: a listed file deleted or changed after a warm read is seen at the next lookup, rows unchanged", () => {
+    writePack({ roles: ["roles/scout.json"] }, { "roles/scout.json": role("scout") });
+    const dir = join(serverData, "plugins", ...DIR.split("/"));
+    const full = { id: PACK, version: "1.0.0", source: "registry", registryId: "r", kind: "content", enabled: true, state: "active", treeHash: "t", dir: DIR } as unknown as InstalledFull;
+    const live = manifestPackContent({ rows: () => [full], key: () => "same", onChange: () => {}, dirOf: () => dir, log: () => {} });
+    live.refresh();
+    expect(live.roles().map((r) => r.id)).toEqual([`${PACK}:scout`]);
+    // Deleted: gone at the next lookup, with no row change and no refresh.
+    rmSync(join(dir, "roles", "scout.json"));
+    expect(live.roles()).toEqual([]);
+    // Back, then edited in place: the edit is what is served.
+    writeFileSync(join(dir, "roles", "scout.json"), role("scout"));
+    expect(live.roles().map((r) => r.definition.title)).toEqual(["scout"]);
+    writeFileSync(join(dir, "roles", "scout.json"), JSON.stringify({ ...JSON.parse(role("scout")), title: "Scout two" }));
+    expect(live.roles().map((r) => r.definition.title)).toEqual(["Scout two"]);
+  });
+
+  test("manifest_reader_refuses_another_id: a folder whose manifest names another plugin than its row lists nothing", () => {
+    writePack({ roles: ["roles/scout.json"] }, { "roles/scout.json": role("scout") });
+    const dir = join(serverData, "plugins", ...DIR.split("/"));
+    const full = { id: "@other/pack", version: "1.0.0", source: "registry", registryId: "r", kind: "content", enabled: true, state: "active", treeHash: "t", dir: DIR } as unknown as InstalledFull;
+    const logs: string[] = [];
+    const live = manifestPackContent({ rows: () => [full], key: () => "same", onChange: () => {}, dirOf: () => dir, log: (m) => logs.push(m) });
+    live.refresh();
+    expect(live.roles()).toEqual([]);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toContain("finisher-plugin.json: idMismatch");
+  });
 });

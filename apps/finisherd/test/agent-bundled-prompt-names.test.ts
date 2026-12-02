@@ -98,10 +98,10 @@ describe("the shipped bundle's prompt names", () => {
       rmSync(a, { recursive: true, force: true });
       const b = root({ "@a/one": ["outro"] });
       if (linked(join(b, "-a-one"), "finisher-plugin.json", join(outside, "manifest.json"))) expect(() => bundledPackContent(b)).toThrow(/-a-one\/finisher-plugin\.json is a symbolic link/);
-      // A prompt path that climbs out is refused the same way.
+      // A prompt path that climbs out is refused before any join: install validation refuses it as a package path.
       const c = root({ "@a/one": ["outro"] });
       writeFileSync(join(c, "-a-one", "finisher-plugin.json"), JSON.stringify({ id: "@a/one", contributes: { prompts: ["../../../../etc/hosts"] } }));
-      expect(() => bundledPackContent(c)).toThrow(/outside the pack|cannot be read/);
+      expect(() => bundledPackContent(c)).toThrow(/"\.\.\/\.\.\/\.\.\/\.\.\/etc\/hosts" is not a package path/);
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }

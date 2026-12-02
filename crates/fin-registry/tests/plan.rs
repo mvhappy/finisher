@@ -297,10 +297,11 @@ fn plan_refuses_incompatible_host_api_platform_and_node() {
 fn plan_refuses_unconsumable_kind() {
     let fx = Fx::new();
     let mut m = content("@acme/pack", "1.0.0");
-    m["contributes"]["skills"] = json!([{ "file": "styles/bold.json" }]);
+    // `rubrics` stays unconsumed (sub-project 10); `skills` is typed and consumed since 8J.
+    m["contributes"]["rubrics"] = json!([{ "file": "styles/bold.json" }]);
     let e = fx.plan_target(fx.target(&m, &default_files())).unwrap_err();
     assert_eq!(e.code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-    assert_eq!(e.details["kind"], json!("skills"));
+    assert_eq!(e.details["kind"], json!("rubrics"));
 }
 
 #[test]

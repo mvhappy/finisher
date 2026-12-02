@@ -94,6 +94,22 @@ test("the assembly refuses a role name that two bundled packs share, or a pack a
   assert.deepEqual(assemble(opts(kinds)), ["one", "two"]);
 });
 
+test("the assembly refuses a listed path the package validator refuses, a non-string entry and a missing file", () => {
+  const out = (root) => join(root, "out");
+  const opts = (root) => ({ bundled: join(root, "bundled"), out: out(root), platform: P, hostPrompts: join(root, "none"), hostRoles: join(root, "none") });
+  const listing = (roles, files = {}) =>
+    fixtureRoot({ "bundled/one/finisher-plugin.json": JSON.stringify({ id: "@finisher/one", version: "1.0.0", kind: "content", contributes: { roles } }), "bundled/one/scout.json": JSON.stringify({ name: "scout" }), "bundled/one/nested/x.json": "{}", ...files });
+  // `nested/../scout.json` names a file inside the pack once joined, but install validation refuses the path itself.
+  for (const bad of ["nested/../scout.json", "./scout.json", "/scout.json", "nested//scout.json", "nested\\scout.json", "C:/scout.json"]) {
+    const root = listing([bad]);
+    assert.throws(() => assemble(opts(root)), /is not a package path/, bad);
+    assert.equal(existsSync(out(root)), false, bad);
+  }
+  assert.throws(() => assemble(opts(listing([7]))), /is not a package path/);
+  assert.throws(() => assemble(opts(listing(["missing.json"]))), /one: missing\.json cannot be read/);
+  assert.deepEqual(assemble(opts(listing(["scout.json"]))), ["one"]);
+});
+
 // 8J Task 11: and two skills (the host's topic files under `agent/skills`, a pack's `contributes.skills`).
 const skillFile = (slug) => `---\nslug: ${slug}\ntitle: T\nsummary: S\nversion: 1\n---\n\nText.\n`;
 const skillPack = (id, slugs) => ({

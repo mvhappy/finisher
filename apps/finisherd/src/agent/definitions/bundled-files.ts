@@ -55,6 +55,21 @@ export function refuseBundledLinks(bundleRoot: string): void {
   walk(root);
 }
 
+/**
+ * `fin_plugin_api::validate::is_package_path`, as install validation checks a listed file: a
+ * relative `/`-separated path with no empty, `.` or `..` component, no `\\`, NUL or control
+ * character, and no drive letter; at most 1,024 bytes. Checked on the entry as written, before
+ * any join could normalise it.
+ */
+export function isPackagePath(p: unknown): p is string {
+  if (typeof p !== "string" || p === "" || Buffer.byteLength(p) > 1024 || p.startsWith("/") || p.includes("\\")) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(p)) return false;
+  const parts = p.split("/");
+  if (Buffer.byteLength(parts[0]!) === 2 && parts[0]!.endsWith(":")) return false;
+  return parts.every((c) => c !== "" && c !== "." && c !== "..");
+}
+
 /** The folders of `root` that hold a bundled pack's manifest, sorted. */
 export function bundledPacks(bundleRoot: string): string[] {
   const root = realpathSync(bundleRoot);
@@ -84,8 +99,9 @@ export function bundledFiles(bundleRoot: string, kind: BundledKind): BundledFile
     const files = m?.contributes?.[kind];
     if (typeof m?.id !== "string" || !Array.isArray(files)) continue;
     for (const f of files) {
-      const real = within(base, join(dir, String(f)), `${at}: ${String(f)}`);
-      out.push({ pack: m.id, folder, file: String(f), text: readFileSync(real, "utf8") });
+      if (!isPackagePath(f)) throw new Error(`${at}: ${JSON.stringify(f)} is not a package path (relative, \`/\`-separated, no empty, \`.\` or \`..\` part)`);
+      const real = within(base, join(dir, ...f.split("/")), `${at}: ${f}`);
+      out.push({ pack: m.id, folder, file: f, text: readFileSync(real, "utf8") });
     }
   }
   return out;
