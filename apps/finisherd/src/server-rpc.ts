@@ -11,7 +11,7 @@ import { UNBUILT_RPCS } from "./ingest/rpc.ts";
 export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
 /**
  * Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted;
- * not the RPCs held back (`UNBUILT_RPCS`, remote ingest until its Task 7's placement).
+ * not the RPCs held back (`UNBUILT_RPCS`, remote ingest until its Task 8's sweeper).
  */
 export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS.filter((t) => !UNBUILT_RPCS.has(t)), ...SERVER_FEATURES].sort();
 
