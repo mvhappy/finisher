@@ -468,9 +468,11 @@ describe("a host under a path the agent profile denies, confined (#831, second r
     return { fake, real, host: checkCodeModeHost(real, { platform: process.platform, dev: true }) };
   }
 
-  test.skipIf(NO_FAKE || !CONFINED)("the_probe_under_the_launcher_runs: it is granted no host, so ~/.codex is never a grant", async () => {
-    const { fake, real, host } = hostIn(".codex");
-    expect(host.real).toBe(join(tmp, "home", ".codex", HOST));
+  // The host lies in `~/.ssh`, which the agent profile denies in every mode (`~/.codex` is denied
+  // only where the process runs on another home, and #874 opens one file of it for the program).
+  test.skipIf(NO_FAKE || !CONFINED)("the_probe_under_the_launcher_runs: it is granted no host, so a denied path is never a grant", async () => {
+    const { fake, real, host } = hostIn(".ssh");
+    expect(host.real).toBe(join(tmp, "home", ".ssh", HOST));
     const { status: _s, ...launched } = { ...sandboxDeps(), parent: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: join(tmp, "home"), LANG: "C.UTF-8" }, agentListener: async () => "tcp:127.0.0.1:1" };
     // As a test-hooks build runs a fake: `FIN_CODEX_BIN` grants its folder (its sidecar), never the host's link target.
     const was = process.env.FIN_CODEX_BIN;
