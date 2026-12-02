@@ -10,6 +10,8 @@
 - Second review's 7 points fixed: no link from server data to a pack or the staging folder, dangling managed link fails closed, canonical styles/templates via new native `Registry.canonicalStyle`/`canonicalTemplate`, transient staging/validator failures and cleanup errors never kept, `messages/` path, robust preset pin.
 - First review's 8 blockers fixed (links refused, validated bytes served, managed non-object fails closed, snapshot keyed on pack digest and never kept racy, managed lock on `profiles.active` applied, kernel caption presets, transient pack failures retried, production-shaped fixtures).
 
+- Gate 3 (`agent-critic-identity.test.ts` `no_literal_role_or_plugin_id_in_host_code`): the person packs' ids are derived from the `local` publisher and the layer in `provenance.ts`, no pack-id literal in host code.
+
 ## Next step
 - Native Linux build and run: `cargo test -p fin-node canonical_ missing_manifest` (new), clippy, `packages/fin-node/test/registry.test.ts` `validate_manifest_offline`, `customise-local-packs.test.ts` with the real binary (incl. `local_pack_style_is_canonical_as_installed`, skipped without it); then Task 8 fills `SourcesDeps.project`.
 
