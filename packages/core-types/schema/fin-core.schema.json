@@ -22854,7 +22854,7 @@
           "type": "string"
         },
         "out": {
-          "description": "An export's folder for its files (a person's; absolute or relative to the project\nfolder); the shared exports folder when absent. Refused for an import.",
+          "description": "An export's folder for its files (a person's; absolute or relative to the project\nfolder); the shared exports folder when absent. Refused for an import. Naming one\ntakes `project.write`, as `media.render`'s `out` does; an export without `out` needs\n`project.read` only.",
           "type": "string"
         },
         "projectId": {

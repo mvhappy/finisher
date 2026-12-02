@@ -180,7 +180,7 @@ describe("an agent's plugin.file.run through the real chain (egress)", () => {
     server.core.store.startRun(opened.session.id, { trigger: "prompt" });
     const a = await server.agent(opened.credentialPath);
     const callWith = (probe: unknown) => run(a, projectId, COMMAND, { branch: opened.session.rootBranch!, args: script(probe) });
-    // An export whose plugin ran and then failed (an output it did not declare), and one that works.
+    // An export whose plugin ran and then failed (it wrote a file but declared an empty file list: `PLUGIN_OUTPUT_INVALID`), and one that works.
     const failing = () => callWith({ outputs: [{ name: "stray.edl", text: "x" }], answer: { direction: "export", files: [] } });
     const call = () => callWith(EDL);
     const card = (e: Awaited<ReturnType<typeof call>>) => server.core.store.approval(String((e.ok ? undefined : (e.error.details as { approval?: string }).approval)))!;

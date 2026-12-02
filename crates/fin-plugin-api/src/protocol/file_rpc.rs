@@ -63,7 +63,9 @@ pub struct PluginFileRunRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
     /// An export's folder for its files (a person's; absolute or relative to the project
-    /// folder); the shared exports folder when absent. Refused for an import.
+    /// folder); the shared exports folder when absent. Refused for an import. Naming one
+    /// takes `project.write`, as `media.render`'s `out` does; an export without `out` needs
+    /// `project.read` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out: Option<String>,
     /// An import: validate the returned transaction against the snapshot the plugin saw and

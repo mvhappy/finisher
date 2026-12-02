@@ -22,7 +22,9 @@ export const PluginFileListSuccess = kept(G.PluginFileListSchema);
  * the file command on `projectId`'s `branch` (`main` when absent) with `args`. An import names the
  * file it reads in `from` (a location on the server: as `asset.probe` resolves a path for a
  * person; an agent's only under its workspace) and may `dryRun`; an export may name a folder for
- * its files in `out` (a person's; an agent's go to the shared exports folder).
+ * its files in `out` (a person's; an agent's go to the shared exports folder). Naming an `out`
+ * takes `project.write` besides, as `media.render`'s and `media.look`'s `out` do; an export
+ * without one needs `project.read` only (amended 2026-12-02, #940 review).
  */
 export const PluginFileRunPayload = Schema.Struct({
   projectId: Schema.String,

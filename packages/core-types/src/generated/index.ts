@@ -14428,7 +14428,9 @@ export interface PluginFileRunRequest {
   name: string;
   /**
    * An export's folder for its files (a person's; absolute or relative to the project
-   * folder); the shared exports folder when absent. Refused for an import.
+   * folder); the shared exports folder when absent. Refused for an import. Naming one
+   * takes `project.write`, as `media.render`'s `out` does; an export without `out` needs
+   * `project.read` only.
    */
   out?: string;
   projectId: string;

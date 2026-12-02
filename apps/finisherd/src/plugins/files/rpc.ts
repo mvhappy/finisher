@@ -20,7 +20,7 @@ import { Effect } from "effect";
 import { authorizationIn } from "../../agent/egress-authorization.ts";
 import { chainOf, spendGrant } from "../../chain/chain.ts";
 import { authorOf, stampedAuthor } from "../../chain/policy.ts";
-import type { ChainProjects } from "../../chain/resolve.ts";
+import { type ChainProjects, rootsOf } from "../../chain/resolve.ts";
 import { finError } from "../../errors.ts";
 import type { HandlerCtx } from "../../handler-ctx.ts";
 import { type CommitAsInvoker } from "../host/commit-tx.ts";
@@ -103,7 +103,11 @@ export function fileHandlers(d: FileHandlerDeps) {
       if (req.from != null) return yield* Effect.fail(wrongField(req.name, "from", "export"));
       if (req.dryRun === true) return yield* Effect.fail(wrongField(req.name, "dryRun", "export"));
       if (direction === "export") {
-        const done = yield* s.runner.runExport(p, { ...base, ...(req.out == null ? {} : { out: req.out }), decided });
+        // The destination the job will use (the default folder too) is checked against the caller's
+        // roots, a paired device's allowed ones: `outFile` checked the `out` as sent. An agent has
+        // its workspace's own confinement (`exportTarget`), a person on the server no roots.
+        const roots = actsForAgent(p) ? undefined : yield* rootsOf(p, d.projects, req.projectId);
+        const done = yield* s.runner.runExport(p, { ...base, ...(req.out == null ? {} : { out: req.out }), ...(roots === undefined ? {} : { roots }), decided });
         return { direction: "export", files: done.files };
       }
       return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", "this server does not publish through file commands yet", { kind: "plugin.file", reason: "publishNotServed" }));

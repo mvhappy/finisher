@@ -14,8 +14,10 @@
 
 - Review round 1 fixed: device `out` confined (chain `outFile` resolver + `project.write`), registry row `plugin.file`→`plugin.file.run` (registry.json edited by hand: regen must be a fixpoint), imports routed by `probe.ts` `routeOf` (catalogued library files), `_RequestMatches` compares shapes, `dryRun:false` doc, agent e2e (grant spent once, remembered allow).
 
+- Review round 2 fixed: device roots checked on the pinned destination (`exportTarget` `roots`, default folder too), catalogued imports held to their row (`FILE_CHANGED`: size+mtime before, bytes after measure), `out` => project.write recorded in plan and contract docs.
+
 ## Blockers/questions
 - None.
 
 ## Last verification
-- Round 1, light only: tsc; vitest 11 files 188 (plugin-file-*, sources, agent-command-of, egress, chain-asset-paths, device-roots, plugins-commands); contracts vitest 269. Not run: cargo (registry row), regen fixpoint, gates, full vitest.
+- Round 2, light only: tsc; vitest 7 files 135 (plugin-file-{rpc,sources,kind,import,export}, agent-command-of, egress-paths). Not run: cargo (doc comment only), regen fixpoint (generated doc text edited by hand), gates, full vitest.

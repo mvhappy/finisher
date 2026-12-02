@@ -99,6 +99,7 @@ import { actsForAgent, type FinError, type Principal } from "@finisher/contracts
 import type { ExportFile, FileExported, FileOutput, FilePlaced } from "@finisher/core-types";
 import { CommitCancel, pluginFileMatches, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
 import { Effect } from "effect";
+import { pathNotAllowed } from "../../chain/fixes.ts";
 import { finError, toFinError } from "../../errors.ts";
 import type { FileOutputCtx } from "../../jobs/kinds/plugin.file.ts";
 import { EXPORT_DIR, exportFolder, inside, isStateName, recordExport, reportedFile, settleExports } from "../../media/destination.ts";
@@ -139,6 +140,13 @@ export interface ExportTargetRequest {
   readonly out?: string;
   /** The server's data (never a destination). */
   readonly protect: ReadonlyArray<string>;
+  /**
+   * The folders the caller may write in (a paired device's allowed roots, canonical: `rootsOf`);
+   * absent: no roots (a person on the server). The destination this run pins, the default
+   * folder included, must lie inside one (`PATH_NOT_ALLOWED`, before any job): the chain's
+   * `outFile` check of the `out` as sent is the early one, this is of what the job will use.
+   */
+  readonly roots?: ReadonlyArray<string>;
 }
 
 type Step = "stage" | "place";
@@ -376,6 +384,7 @@ export function exportTarget(r: ExportTargetRequest): Effect.Effect<ExportTarget
     const agent = actsForAgent(r.principal) ? { agent: session === undefined ? {} : { session } } : {};
     const target: ExportTarget = { projectDir: r.projectDir, ...(r.out === undefined ? {} : { out: r.out }), fallback, ...agent };
     const w = yield* where(target, r.protect);
+    if (r.roots !== undefined && !r.roots.some((root) => inside(w.dir, root))) return yield* Effect.fail(pathNotAllowed("plugin.file.run", w.dir));
     // Fixed now, walked as they are at the placement: inside the project its names, outside its canonical folder.
     if (w.walkRoot !== w.root) return { ...target, abs: w.dir };
     return { ...target, parts: relative(w.root, w.dir).split(sep).filter((p) => p !== "") };
