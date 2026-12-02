@@ -17224,13 +17224,14 @@ export interface TestProgressFloodParams {
 }
 /**
  * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
- * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+ * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed
+ * (without it, 120 s: a hang backstop for a test that waits for its `promote`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestQosParams".
  */
 export interface TestQosParams {
-  waitMs: number;
+  waitMs?: number;
 }
 /**
  * `test.qos`: its class at the start and at the end (`default`, `utility`, `background`),
