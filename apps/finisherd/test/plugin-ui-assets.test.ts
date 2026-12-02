@@ -14,6 +14,7 @@ import { loopbackPolicy } from "../src/http/policy.ts";
 import { panelPackages, type ServedPackage, servePanelAsset } from "../src/plugins/ui/panel/assets.ts";
 import { frameDocumentHeaders, PANEL_HEADERS } from "../src/plugins/ui/panel/headers.ts";
 
+const WIN = process.platform === "win32";
 const HASH_A = "3f9a0c1d2e4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeef";
 const HASH_B = "c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbcc";
 
@@ -126,14 +127,23 @@ test("no_cross_version_cache", async () => {
 test("only_package_files_served", async () => {
   const outside = packageDir({ "secret.js": "secret" });
   const dir = packageDir({ ...A_FILES, "_finisher/base/v1.css": "shadow" });
-  symlinkSync(join(outside, "secret.js"), join(dir, "ui", "link.js"));
-  symlinkSync(outside, join(dir, "ui", "linked"));
+  // A file symlink needs SeCreateSymbolicLinkPrivilege on Windows (elevation or Developer Mode):
+  // skipped there with a notice; folder links are junctions, which need none.
+  let fileLink = true;
+  try {
+    symlinkSync(join(outside, "secret.js"), join(dir, "ui", "link.js"));
+  } catch (e) {
+    if (!WIN || (e as NodeJS.ErrnoException).code !== "EPERM") throw e;
+    fileLink = false;
+    console.warn("plugin-ui-assets.test: cannot create file symlinks here (non-elevated Windows); skipping the symlinked-file case");
+  }
+  symlinkSync(outside, join(dir, "ui", "linked"), WIN ? "junction" : "dir");
   const { get, port } = await listen(() => [{ id: "@acme/storyboard", treeHash: HASH_A, dir }]);
   const h = panelHost({ id: "@acme/storyboard", treeHash: HASH_A })!;
   expect((await get(`/${h}/ui/app.js`)).headers["content-type"]).toBe("text/javascript; charset=utf-8");
   expect((await get(`/${h}/ui/app.js`, { method: "HEAD" })).status).toBe(200);
   for (const path of [
-    `/${h}/ui/link.js`, // a symbolic link to a file
+    ...(fileLink ? [`/${h}/ui/link.js`] : []), // a symbolic link to a file
     `/${h}/ui/linked/secret.js`, // through a linked folder
     `/${h}/ui/../../secret.js`, // traversal
     `/${h}/ui/%2e%2e/%2e%2e/secret.js`,
@@ -163,7 +173,7 @@ test("package_folder_reached_through_a_link_refused", async () => {
   const real = packageDir(A_FILES);
   const holder = packageDir({});
   const linked = join(holder, "linked-package");
-  symlinkSync(real, linked);
+  symlinkSync(real, linked, WIN ? "junction" : "dir");
   const { get } = await listen(() => [{ id: "@acme/storyboard", treeHash: HASH_A, dir: linked }]);
   expect((await get(`/${panelHost({ id: "@acme/storyboard", treeHash: HASH_A })}/ui/panel.html`)).status).toBe(404);
 });
