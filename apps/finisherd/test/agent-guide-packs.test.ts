@@ -218,7 +218,7 @@ describe("topics from packs", () => {
     const badSlug = skill("@acme/cuts", "Not_A_Slug");
     const wrongId = { ...skill("@acme/cuts", "mismatch"), id: "@acme/cuts:other" };
     const topics = topicsWith(contentOf(() => [exact, over, longSummary, badSlug, wrongId]));
-    expect([...topics.keys()].filter((k) => k.startsWith("@"))).toEqual(["@acme/cuts:fits"]);
+    expect([...topics.keys()].filter((k) => k.startsWith("@acme/"))).toEqual(["@acme/cuts:fits"]);
     for (const id of ["too-long", "wordy", "Not_A_Slug", "mismatch"]) {
       const r = await run(topics, undefined, `@acme/cuts:${id}`);
       expect(r._tag === "Failure" ? r.failure.code : r._tag, id).toBe("GUIDE_TOPIC_UNKNOWN");
@@ -255,7 +255,7 @@ describe("a role naming a bundled pack's topic", () => {
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
     const notes = { slug: "app-notes", title: "App notes", summary: "Notes from the app", version: 1, text: "Read the notes." };
     // A bundled pack's role (the start checks the bundled packs' roles, P0 Task 10).
-    server = new AgentServer(serverData, { packContent: withApp(inMemoryPackContent([agentsPack(), { pack: "@finisher/more", source: "bundled", roles: [noterFile("colour-matching", "app-notes")], skills: [notes] }])) });
+    server = new AgentServer(serverData, { packContent: inMemoryPackContent([agentsPack(), { pack: "@finisher/more", source: "bundled", roles: [noterFile("colour-matching", "app-notes")], skills: [notes] }]) });
     await server.start();
     const local = await server.local();
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
@@ -269,7 +269,7 @@ describe("a role naming a bundled pack's topic", () => {
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
     // A registry pack's `app-notes` is reached by its id only: it does not satisfy a bundled role's bare name.
-    server = new AgentServer(serverData, { packContent: withApp(inMemoryPackContent([agentsPack(), { pack: "@finisher/more", source: "bundled", roles: [noterFile("app-notes")] }, { pack: "@acme/more", source: "registry", skills: [{ slug: "app-notes", title: "T", summary: "S", version: 1, text: "x" }] }])) });
+    server = new AgentServer(serverData, { packContent: inMemoryPackContent([agentsPack(), { pack: "@finisher/more", source: "bundled", roles: [noterFile("app-notes")] }, { pack: "@acme/more", source: "registry", skills: [{ slug: "app-notes", title: "T", summary: "S", version: 1, text: "x" }] }]) });
     await expect(server.start()).rejects.toThrow(/no fin guide topic named app-notes/);
     server = undefined;
   });

@@ -60,11 +60,11 @@ const failure = (e: unknown) => {
   return x.ok ? undefined : { code: x.error.code, details: x.error.details, fix: x.error.fix };
 };
 
-async function boot(): Promise<{ local: NdjsonClient; projectId: string }> {
+async function boot(folder = "P"): Promise<{ local: NdjsonClient; projectId: string }> {
   server = new AgentServer(serverData, { timers: false, fakeScripts: [WORKING] });
   await server.start();
   const local = await server.local();
-  const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
+  const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, folder), name: folder, rate: "30" })).projectId;
   return { local, projectId };
 }
 
@@ -95,7 +95,7 @@ describe("the bundled @finisher/agents pack", () => {
     await setAgents(false);
     await server!.stop();
     server = undefined;
-    const b = await boot();
+    const b = await boot("P2");
     expect(await agentsRow()).toMatchObject({ source: "bundled", enabled: false });
     expect(ok<{ topics: unknown[] }>(await b.local.call("agent.guide", { projectId: b.projectId })).topics).toEqual([]);
     expect(ok<{ prompts: Array<{ id: string }> }>(await b.local.call("agent.savedPrompt.list", { projectId: b.projectId })).prompts.map((p) => p.id)).not.toContain(`${AGENTS_PACK}:make-shorts`);
@@ -169,11 +169,13 @@ describe("the bundled @finisher/agents pack", () => {
     writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify({ manifestVersion: 1, id: REGISTRY, version: "1.0.0", kind: "content", hostApi: "^1.6", requires: ["kind:roles"], license: "MIT", publisher: { name: "Test" }, contributes: { roles: ["roles/editor.json"] } }));
     const control = openControlStore(serverData, { serverId: serverIdentity(serverData).id, checkpoint: false });
     try {
-      new PluginTables(control).addPlugin({ id: REGISTRY, version: "1.0.0", source: "registry", treeHash: "t", dir: REGISTRY_DIR, kind: "content", enabled: true, state: "active", installedBy: "console:console", installedAt: 0 });
+      new PluginTables(control).addPlugin({ id: REGISTRY, version: "1.0.0", source: "registry", treeHash: "t", dir: REGISTRY_DIR, kind: "content", enabled: false, state: "disabled", installedBy: "console:console", installedAt: 0 });
     } finally {
       void control.close();
     }
     const b = await boot();
+    // Installed disabled and turned on by a person, as a registry install is (`plugin.enable`).
+    ok(await confirmed(await server!.console(), "plugin.enable", { id: REGISTRY }));
     for (const more of [{}, { role: "editor" }]) {
       const { sessionInfo: s } = ok<{ sessionInfo: Session }>(await start(b.local, b.projectId, more));
       expect(server!.core.store.roleRecords.of(s.id)?.id).toBe(`${AGENTS_PACK}:editor`);

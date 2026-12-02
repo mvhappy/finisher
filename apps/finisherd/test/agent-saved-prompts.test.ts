@@ -144,7 +144,8 @@ describe("saved prompts", () => {
     const { local, projectId } = await setUp();
     settings({ savedPrompts: [prompt("tighten"), prompt("broken", { template: "{{nope}}" }), { ...prompt("make-shorts"), template: "My own shorts: {{scope}}" }] });
     const l = await list(local, projectId);
-    expect(l.prompts.map((p) => [p.name, p.source])).toEqual([["make-shorts", "settings"], ["tighten", "settings"]]);
+    // The owner's takes the short name; the pack's stays listed by its id (8J Task 10).
+    expect(l.prompts.map((p) => [p.id, p.source])).toEqual([["@finisher/agents:make-shorts", "pack"], ["make-shorts", "settings"], ["tighten", "settings"]]);
     expect(l.invalid).toEqual([expect.objectContaining({ name: "broken", source: expect.stringContaining("savedPrompts[1]") })]);
     const r = ok<{ sessionInfo: Session }>(await run(local, projectId, "tighten", { scope: "outro", tone: "punchy", notes: "keep the logo" }));
     expect(firstPrompt(r.sessionInfo.id)).toBe("Tighten the outro pass, tone punchy, notes: keep the logo");
@@ -183,9 +184,9 @@ describe("saved prompts", () => {
     // A project prompt may shadow the bundle's, but never an owner's.
     write("make-shorts", { ...prompt("make-shorts"), template: "Project shorts {{scope}}" });
     ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: rules, expectedPromptsHash: (await list(local, projectId)).promptsHash }));
-    expect((await list(local, projectId)).prompts.find((p) => p.name === "make-shorts")?.source).toBe("project");
+    expect((await list(local, projectId)).prompts.find((p) => p.id === "make-shorts")?.source).toBe("project");
     settings({ savedPrompts: [{ ...prompt("make-shorts"), template: "Owner shorts {{scope}}" }] });
-    expect((await list(local, projectId)).prompts.find((p) => p.name === "make-shorts")?.source).toBe("settings");
+    expect((await list(local, projectId)).prompts.find((p) => p.id === "make-shorts")?.source).toBe("settings");
     expect(firstPrompt(ok<{ sessionInfo: Session }>(await run(local, projectId, "make-shorts")).sessionInfo.id)).toBe("Owner shorts intro");
     // The file changes (an agent could edit it): every project prompt stops until trusted again.
     write("outro", { ...prompt("outro"), template: "Different {{scope}}" });
@@ -239,7 +240,7 @@ describe("saved prompts", () => {
   test("unknown_is_saved_prompt_unknown: over RPC and as the console's exit 3", async () => {
     const { local, dir, projectId } = await setUp();
     const e = errOf(await run(local, projectId, "nope"));
-    expect(e).toMatchObject({ code: "SAVED_PROMPT_UNKNOWN", details: { name: "nope", prompts: ["make-shorts"] } });
+    expect(e).toMatchObject({ code: "SAVED_PROMPT_UNKNOWN", details: { name: "nope", prompts: ["@finisher/agents:make-shorts"] } });
     let err = "";
     const argv = (...a: string[]) => runConsole([...a, "--server-data", server.serverData], { output: { out: () => undefined, err: (t: string) => void (err += `${t}\n`) } } as never);
     expect(await argv("agent", "run", "nope", "--project", dir)).toBe(3);

@@ -135,7 +135,7 @@ describe("saved prompts from packs", () => {
     };
     const { local, projectId } = await setUp([pack]);
     const l = await list(local, projectId);
-    expect(l.prompts.filter((p) => p.source === "pack").map((p) => p.id)).toEqual(["@acme/agents:trim"]);
+    expect(l.prompts.filter((p) => p.source === "pack" && p.id?.startsWith("@acme/")).map((p) => p.id)).toEqual(["@acme/agents:trim"]);
     expect(l.invalid).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ source: "@acme/agents:ghosted", name: "ghosted", reason: expect.stringContaining("no agent role named ghost") }),
