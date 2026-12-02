@@ -28,6 +28,8 @@ import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugi
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { type HostCommit, hostCommitOf, txToCommit, withHostCommit } from "../src/plugins/host/commit-channel.ts";
 import type { CommitAsInvoker } from "../src/plugins/host/commit-tx.ts";
+import type { RunDecision } from "../src/plugins/host/command-run.ts";
+import { grantsDigest } from "../src/agent/egress-authorization.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
 import { testClock } from "./support/jobs.ts";
@@ -62,7 +64,7 @@ interface Rig {
   /** Binds `p` to the connection the commit goes through (the live invoker). */
   as(p: Principal): void;
   /** An import of `probe` (the probe's `args.probe`) as the connection's invoker. */
-  run(probe: Record<string, unknown>, o?: { dryRun?: boolean; grants?: ReadonlyArray<Permission> }): Promise<Exit.Exit<PluginCommandRunResult, FinError>>;
+  run(probe: Record<string, unknown>, o?: { dryRun?: boolean; grants?: ReadonlyArray<Permission>; decided?: RunDecision }): Promise<Exit.Exit<PluginCommandRunResult, FinError>>;
   head(): Promise<number>;
   commit(t: Record<string, unknown>): Promise<CommittedTx>;
   /** The import jobs, newest last. */
@@ -197,6 +199,7 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
           args: { probe },
           source: { root: src, path: join(src, "subs.srt") },
           ...(r.dryRun === undefined ? {} : { dryRun: r.dryRun }),
+          ...(r.decided === undefined ? {} : { decided: r.decided }),
           commit,
         }),
       ),
@@ -996,6 +999,37 @@ describe("plugin.file import", () => {
       expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: job.id });
       expect(job.result).toEqual(done);
       expect(await r.head()).toBe(base + 1);
+    },
+    LONG,
+  );
+
+  // The #877 merge (8J Task 4 review): an import carries the egress decision of its call as a
+  // command run does. The plugin decided on is checked again before any job (`pluginChanged`),
+  // the call's one-time grant is spent at the submit, the job holds the decision (`host.egress`),
+  // and its own commit is authorized (`HostCommit.authorized`), keyed to its job and run.
+  test(
+    "import_carries_its_egress_decision",
+    async () => {
+      const r = await rig();
+      const decision = (version: string) => ({ plugin: ID, version, grants: grantsDigest(GRANTS), entry: "srt", basis: { kind: "none" as const } });
+      // Another version than the installed one: refused before any job, the grant kept.
+      let spent = 0;
+      const changed = errorOf(await r.run(answer([insert(5, 5, r.ids["$a"])]), { decided: { authorization: decision("0.9.0"), spend: () => void spent++ } }));
+      expect(changed).toMatchObject({ code: "CONFLICT", details: { reason: "pluginChanged" } });
+      expect(spent).toBe(0);
+      expect(r.jobs()).toHaveLength(0);
+      // The installed plugin: the job carries the decision, its commit the run's authorization.
+      const base = await r.head();
+      const done = value(await r.run(answer([insert(5, 5, r.ids["$a"])]), { decided: { authorization: decision(VERSION), spend: () => void spent++ } }));
+      expect(done).toMatchObject({ outcome: "accepted", rev: base + 1 });
+      expect(spent).toBe(1);
+      const job = r.jobs()[0]!;
+      const row = r.cold.control.db.prepare("SELECT host FROM jobs WHERE id = ?").get(job.id) as { host: string };
+      expect((JSON.parse(row.host) as { egress?: unknown }).egress).toEqual(decision(VERSION));
+      expect(r.commits.at(-1)?.host?.authorized).toEqual({ job: job.id, principal: { kind: "local", id: "local" }, plugin: PLUGIN, command: "srt", projectId: r.projectId, branch: "main" });
+      // A run with no decision (a person's) authorizes nothing.
+      value(await r.run(answer([insert(30, 1, r.ids["$a"])])));
+      expect(r.commits.at(-1)?.host?.authorized).toBeUndefined();
     },
     LONG,
   );
