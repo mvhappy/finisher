@@ -10,7 +10,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Rule, Session } from "@finisher/contracts";
+import { type Principal, type Rule, SCOPES, type Session } from "@finisher/contracts";
+import { Effect, Exit } from "effect";
+import { chainOf } from "../src/chain/chain.ts";
+import type { AgentOrigin } from "../src/connections.ts";
+import { agentHandlers } from "../src/agent/rpc.ts";
 import { canonicalSha256, packRole } from "@finisher/fin-node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { credentialPath } from "../src/agent/credentials.ts";
@@ -289,6 +293,25 @@ describe("who sees a developer pack's role", () => {
       expect(e!.fix, r).not.toContain("@dev/pack:scout");
     }
     expect(JSON.stringify(failure(await spawn("missing")))).not.toContain("@dev/pack");
+  });
+});
+
+describe("a person's credential from an agent's process", () => {
+  test("agent_origin_local_start_sees_no_dev_role: agent.session.start by the owner's local key, from an agent session's process, cannot start a developer pack's role", async () => {
+    const b = await boot(content([pack("@dev/pack", [role("scout")], "dev")]));
+    const parent = (await start(b.local, b.projectId, { mode: "draft" })).session;
+    const handlers = agentHandlers({ guard: (_tag, e) => e, store: server!.core.store, reach: {} as never, agents: server!.agents, principalOf: (o) => chainOf(o)!.principal, projects: {} as never, now: () => Date.now() });
+    const LOCAL: Principal = { kind: "local", id: "local", scopes: [...SCOPES], projects: "*", branches: "*", human: true };
+    const call = (origin?: AgentOrigin) =>
+      Effect.runPromiseExit(handlers["agent.session.start"]({ projectId: b.projectId, harness: "fake", prompt: "go", role: "@dev/pack:scout", mode: "draft" } as never, { client: { id: 1 }, headers: {}, guard: {}, principal: LOCAL, ...(origin === undefined ? {} : { origin: () => origin }) } as never));
+    // From an agent session's process: the agent's view, where a developer pack's role is not.
+    const refused = await call({ session: parent.id });
+    expect(Exit.isFailure(refused) ? (Exit.findErrorOption(refused) as { value: { code: string; details: { roles: string[] } } }).value : refused).toMatchObject({ code: "ROLE_UNKNOWN" });
+    expect(Exit.isFailure(refused) && (Exit.findErrorOption(refused) as { value: { details: { roles: string[] } } }).value.details.roles).not.toContain("@dev/pack:scout");
+    // A process the server cannot place is an agent's too (`unverified`).
+    expect(Exit.isFailure(await call({ unverified: "noPeer" }))).toBe(true);
+    // The same key with no agent origin is a person's: it starts.
+    expect(Exit.isSuccess(await call())).toBe(true);
   });
 });
 
