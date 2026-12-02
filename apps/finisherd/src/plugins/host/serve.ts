@@ -16,6 +16,7 @@ import type { InstalledAnalyzer } from "../../jobs/kinds/analyze.ts";
 import type { LibraryService } from "../../library/service.ts";
 import type { VettedOriginals } from "../../media/vetted.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
+import type { PluginRecord } from "../../agent/rules-plugin-holds.ts";
 import type { CallDeps } from "./calls.ts";
 import { agentSubtree } from "./reach.ts";
 import { liveInvokers } from "./rights.ts";
@@ -44,6 +45,8 @@ export interface AnalysisSources {
   readonly generation: (cls: string) => number;
   /** The model choice (8C Task 29; `job.submit` refuses an unchosen model). */
   readonly chosen?: (plugin: string, sha256: string) => boolean;
+  /** The plugins' egress records, for a hook's submit (`job-submit.ts` `hookDecision`). */
+  readonly records?: (id: string) => PluginRecord | undefined;
 }
 
 export function pluginCallDeps(s: ServeSources): CallDeps {
@@ -77,7 +80,7 @@ export function pluginCallDeps(s: ServeSources): CallDeps {
             ort: () => (ort ??= locateOrt()),
             ...(s.analysis.vetted === undefined ? {} : { vettedHolds: (project: string, fingerprint: string) => s.analysis!.vetted!.holds(project, fingerprint) }),
           },
-          jobs: { submit: (owner, spec) => s.analysis!.engine.submit(owner, spec), analyzersOf: s.analysis.analyzersOf, generation: s.analysis.generation, ...(s.analysis.chosen === undefined ? {} : { chosen: s.analysis.chosen }) },
+          jobs: { submit: (owner, spec) => s.analysis!.engine.submit(owner, spec), analyzersOf: s.analysis.analyzersOf, generation: s.analysis.generation, ...(s.analysis.chosen === undefined ? {} : { chosen: s.analysis.chosen }), ...(s.analysis.records === undefined ? {} : { records: s.analysis.records }) },
         }),
   };
 }

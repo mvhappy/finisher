@@ -21,6 +21,7 @@ import type { KindRegistry, KindSpec } from "../../jobs/kinds.ts";
 import { analyzeKind, installedAnalyzers } from "../../jobs/kinds/analyze.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { layerPlugins, type PluginsOptions } from "../registries.ts";
+import { pluginRecordsOf } from "../agent-access.ts";
 import { PluginTables } from "../tables.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./command-rpc.ts";
 import { type ApprovedDevPlugin, devPluginForRun } from "./dev.ts";
@@ -53,6 +54,7 @@ export interface PluginWiringDeps {
 export const pluginWiring = (d: PluginWiringDeps) =>
   Effect.gen(function* () {
     const tables = new PluginTables(d.control);
+    const egressRecords = pluginRecordsOf(tables);
     // Developer mode: an earlier run's `@dev` row goes; this run's, if any, until it stops.
     yield* devPluginForRun(tables, d.dev, (m) => d.log("warning", m), d.audit);
     // Its texts and log lines lose the projects', libraries' and linked folders whole (#697).
@@ -87,7 +89,7 @@ export const pluginWiring = (d: PluginWiringDeps) =>
             ...s,
             ...(a === undefined
               ? {}
-              : { analysis: { ...a, analyses: () => d.analyses, analyzersOf: (via) => installedAnalyzers({ serverData: d.serverData, tables }, via), generation: (cls) => host.generations.of(cls), chosen: chosenModels(d.control.db) } }),
+              : { analysis: { ...a, analyses: () => d.analyses, analyzersOf: (via) => installedAnalyzers({ serverData: d.serverData, tables }, via), generation: (cls) => host.generations.of(cls), chosen: chosenModels(d.control.db), records: (id) => egressRecords.of(id) } }),
           }),
         ),
       /** The plugin registries' service and the commands' RPC service (they need the control store, audit and fonts). */

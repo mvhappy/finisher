@@ -18,12 +18,18 @@
 //   the caller's (`normal` at most, the kind's).
 // - **The cap:** 16 submits per root job: a submitted job's own submits count against the job
 //   that started the chain. Counted in memory, dropped once every job of the chain ended.
-import type { FinError, JobOwner, JobView, Priority } from "@finisher/contracts";
+// - **The decision** (8J Task 4b): the new job carries the calling job's decision of its plugin,
+//   read from the job's stored host-only state (`CallCtx.host`, the engine's, never the
+//   process's), for this analyzer; a hook job of an agent's or MCP client's event has none, so its
+//   submit is decided here without a person (`hookDecision`).
+import { actsForAgent, type FinError, type JobOwner, type JobView, type Priority } from "@finisher/contracts";
 import type { JobRights, JobSubmit, Recipe } from "@finisher/core-types";
 import { analysisArtifactRef } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { qualifiedAnalyzer } from "../../analysis/choose.ts";
-import { egressHost, egressOfJob } from "../../agent/egress-authorization.ts";
+import { type EgressBasis, egressHost, egressOfJob, type PluginAuthorization } from "../../agent/egress-authorization.ts";
+import type { PluginRecord } from "../../agent/rules-plugin-holds.ts";
+import { HOOK_KIND } from "../../jobs/kinds/plugin.hook.ts";
 import { finError } from "../../errors.ts";
 import type { SubmitSpec } from "../../jobs/api.ts";
 import { gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
@@ -42,6 +48,36 @@ export interface JobSubmitDeps {
   readonly generation: (cls: string) => number;
   /** Whether a person chose model `sha256` for `plugin` (8C Task 29; absent: the kind's `prepare` alone checks it). */
   readonly chosen?: (plugin: string, sha256: string) => boolean;
+  /** The plugins' egress records (`agent/rules-plugin-holds.ts`), for a hook's submit (`hookDecision`); none: such a submit is refused. */
+  readonly records?: (id: string) => PluginRecord | undefined;
+}
+
+/**
+ * The decision of an analysis a hook job of an agent's or MCP client's event submits (8J Task 4b).
+ * A hook job is an event's, not a call: nothing decided it and no person can be asked from inside
+ * it, so `default.plugin-egress` is decided here without one: a plugin that holds neither `net`
+ * nor `secrets`, or one a person ticked "agents may call this plugin unasked", gets its basis, and
+ * the dispatch checks it again; any other (or a record that cannot be read) is refused.
+ */
+function hookDecision(deps: JobSubmitDeps, via: string, entry: string): PluginAuthorization | FinError {
+  const [plugin, version] = [via.slice(0, via.lastIndexOf("@")), via.slice(via.lastIndexOf("@") + 1)];
+  let record: PluginRecord | undefined;
+  try {
+    record = deps.records?.(plugin);
+  } catch {
+    record = undefined;
+  }
+  const egress = record === undefined || record.perms.some((p) => p === "net" || p === "secrets");
+  const basis: EgressBasis | undefined = !egress ? { kind: "none" } : record?.unasked === true ? { kind: "tick", epoch: record.tick ?? "" } : undefined;
+  if (record === undefined || basis === undefined || record.version !== version) {
+    return finError(
+      "PLUGIN_PERMISSION_DENIED",
+      `a hook of ${plugin} started for an agent's call cannot queue its analysis: the plugin can send data out and agents must ask before running it`,
+      { perm: "jobs:submit", reason: "egressHook", plugin },
+      `No person can be asked from inside a hook. A person who trusts ${plugin} can let agents call it without asking (finisherd plugin agents ${plugin} allow).`,
+    );
+  }
+  return { plugin, version, grants: record.grants, entry, basis };
 }
 
 const RANK: Readonly<Record<Priority, number>> = { background: 0, normal: 1, interactive: 2 };
@@ -132,11 +168,15 @@ export function makeJobSubmits() {
       const priority: Priority = RANK[job.priority] < RANK.normal ? job.priority : "normal";
       // The calling job's decision of its plugin, for this analyzer (8J Task 4 review): a submit
       // from inside a run the agent's call was decided for (`egress-authorization.ts`).
-      const decided = egressOfJob(job);
+      // A hook job of an agent's or MCP client's event carries none: decided here (`hookDecision`).
+      const inherited = egressOfJob(job);
+      const hook = inherited === undefined && job.kind === HOOK_KIND && actsForAgent(owner) ? hookDecision(deps, via, `analyze:${own.id}`) : undefined;
+      if (hook !== undefined && "code" in hook) return yield* Effect.fail(hook);
+      const decided = hook ?? (inherited === undefined ? undefined : { ...inherited, entry: `analyze:${own.id}` });
       const spec: SubmitSpec = {
         kind: p.kind,
         params: p.params,
-        ...egressHost(decided === undefined ? undefined : { ...decided, entry: `analyze:${own.id}` }),
+        ...egressHost(decided),
         via: { plugin: via },
         rights: submittedRights(narrowed, deps.generation(narrowed.class)),
         priority,
