@@ -156,6 +156,9 @@ export function waitJobs(e: Engine, ids: ReadonlyArray<string>, opts: { readonly
         );
       });
       for (const id of ids) e.addWaiter(id, onDone);
+      // A job that ended between the first check and the registration notified no one: check
+      // again now that the waiters are in (#938 round 5; an unbounded wait would hang).
+      onDone();
       return Effect.sync(cleanup);
     });
   });

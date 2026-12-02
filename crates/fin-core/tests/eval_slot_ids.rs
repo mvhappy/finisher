@@ -1,7 +1,7 @@
 //! Review #51: a keyframed-only graphic slot whose id contains a dot is evaluated like any
 //! other slot. The slot id is everything after `slots.` at import, mutation and evaluation.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::eval::{PlanValue, eval_frame};

@@ -37,6 +37,21 @@ fn names(row: &CodecCaps, direction: Direction) -> Vec<&str> {
         .collect()
 }
 
+/// The guidance a software-only AV1 row may carry here: none, but on Windows without the AV1
+/// Video Extension (a hosted runner, #228) the platform's own gap, which
+/// `FIN_REQUIRE_PLATFORM_CODECS=1` makes a failure.
+fn av1_gaps_here() -> Vec<GuidanceCode> {
+    #[cfg(windows)]
+    if !fin_codecs::mf::decodes(Av1) {
+        assert!(
+            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+            "FIN_REQUIRE_PLATFORM_CODECS=1 but the AV1 Video Extension is not installed"
+        );
+        return vec![GuidanceCode::Av1Extension, GuidanceCode::LtscStoreCodecs];
+    }
+    Vec::new()
+}
+
 #[test]
 fn report_lists_every_codec_row() {
     let r = probe::probe(&ProbeResult::software_only());
@@ -65,11 +80,15 @@ fn report_lists_every_codec_row() {
             assert_eq!(level, want, "{row:?}");
         }
     }
+    let av1_gaps = av1_gaps_here();
     for row in rows(&r, Av1) {
         assert_eq!((row.decode, row.encode), (CapLevel::Sw, CapLevel::Sw));
         assert_eq!(names(row, Direction::Decode), ["dav1d"]);
         assert_eq!(names(row, Direction::Encode), ["svt-av1"]);
-        assert!(row.guidance.is_empty(), "{row:?}");
+        assert!(
+            row.guidance.iter().all(|g| av1_gaps.contains(&g.code)),
+            "{row:?}"
+        );
     }
     for c in [H264, Hevc, Vp9, ProRes] {
         for row in rows(&r, c) {

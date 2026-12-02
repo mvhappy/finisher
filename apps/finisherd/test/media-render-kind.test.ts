@@ -10,7 +10,7 @@ import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { type ExportReport, type FormatTemplate, type RenderParams, type RenderResult, SCHEMA_VERSION } from "@finisher/core-types";
-import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
+import { CommitCancel, commitJobOutput, Engine, exportCommitBound, exportFileMatches, probe, renderFactsDigest, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { finError, toFinError } from "../src/errors.ts";
@@ -29,6 +29,7 @@ import { closeTestEngines, hostOf, OWNER, procOf, run, testClock, testEngine, ty
 import { makeAv1Fixture, testRoots } from "./support/media.ts";
 import type { Roots } from "../src/media/roots.ts";
 import { inputReadsOf } from "../src/jobs/materialiser.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const hooks = testHooks;
@@ -61,8 +62,8 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 const tx = (txId: string, baseRev: number, ops: unknown[]) => JSON.stringify({ txId, author: "test", branch: "main", baseRev, schemaVersion: SCHEMA_VERSION, ops });
 
 const av1Web = (): FormatTemplate => {
-  const t = templateFind("av1-web");
-  if (t === null) throw new Error("av1-web is first-party");
+  const t = packTemplate("av1-web");
+  if (t === null) throw new Error("av1-web is in the formats pack");
   return t;
 };
 
@@ -349,14 +350,14 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
     registerMediaKinds(r, { serverData: "/sd", projects: { prepareMediaJob: () => Effect.die("unused"), dirOf: () => undefined, onBranch: () => Effect.die("unused") } as never });
     for (const k of r.kinds()) {
       if (typeof k.hookTimeoutS === "function") continue;
-      expect(hookTimeoutOf(k, {}), k.kind).toBe(k.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
+      expect(hookTimeoutOf(k, {}, "onSucceeded"), k.kind).toBe(k.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S);
     }
-    expect(hookTimeoutOf({}, {})).toBe(DEFAULT_HOOK_TIMEOUT_S);
-    expect(hookTimeoutOf({ hookTimeoutS: 7 }, {})).toBe(7);
-    expect(hookTimeoutOf({ hookTimeoutS: (p: unknown) => (p as { s: number }).s }, { s: 9 })).toBe(9);
+    expect(hookTimeoutOf({}, {}, "onSucceeded")).toBe(DEFAULT_HOOK_TIMEOUT_S);
+    expect(hookTimeoutOf({ hookTimeoutS: 7 }, {}, "onSucceeded")).toBe(7);
+    expect(hookTimeoutOf({ hookTimeoutS: (p: unknown) => (p as { s: number }).s }, { s: 9 }, "onSucceeded")).toBe(9);
     // A function that throws or answers nonsense gives the default.
-    expect(hookTimeoutOf({ hookTimeoutS: () => Number.NaN }, {})).toBe(DEFAULT_HOOK_TIMEOUT_S);
-    expect(hookTimeoutOf({ hookTimeoutS: () => -1 }, {})).toBe(DEFAULT_HOOK_TIMEOUT_S);
+    expect(hookTimeoutOf({ hookTimeoutS: () => Number.NaN }, {}, "onSucceeded")).toBe(DEFAULT_HOOK_TIMEOUT_S);
+    expect(hookTimeoutOf({ hookTimeoutS: () => -1 }, {}, "onSucceeded")).toBe(DEFAULT_HOOK_TIMEOUT_S);
     expect(
       hookTimeoutOf(
         {
@@ -365,6 +366,7 @@ describe("hookTimeoutS as a function of the params (5C, Coordination)", () => {
           },
         },
         {},
+        "onSucceeded",
       ),
     ).toBe(DEFAULT_HOOK_TIMEOUT_S);
     // Through the engine: `prepare` and `onSucceeded` each run under the value the params give,

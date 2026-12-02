@@ -1,5 +1,6 @@
-// Remote ingest's staging file and its resumable hash (plan 2026-11-28-remote-ingest Task 2) over
-// crates/fin-node/src/ingest/; types in `ingest.d.ts`.
+// Remote ingest's staging file and its resumable hash (plan 2026-11-28-remote-ingest Task 2) and
+// its placement beneath a project's `sources/` (Task 3) over crates/fin-node/src/ingest/; types in
+// `ingest.d.ts`.
 import { call, native, toFinError } from "./native.js";
 
 /** A chunk call's promise; a refusal the binding throws at once (`INGEST_BUSY`) rejects it. */
@@ -34,4 +35,23 @@ export function ingestResume(dir, sessionId, bytes, offset) {
 /** Ends a session and removes its staging; see `ingest.d.ts`. */
 export function ingestDiscard(dir, sessionId) {
   return call(native.ingestDiscard(dir, sessionId));
+}
+
+/** Places a session's whole upload beneath the project's `sources/`; see `ingest.d.ts`. */
+export function ingestFinish(request) {
+  return call(native.ingestFinish(request));
+}
+
+/** The name an upload places under first; see `ingest.d.ts`. */
+export function ingestPlacedName(name, contentHash) {
+  try {
+    return native.ingestPlacedName(name, contentHash);
+  } catch (e) {
+    throw toFinError(e);
+  }
+}
+
+/** Removes stale ingest temporaries from a project's `sources/`; see `ingest.d.ts`. */
+export function ingestSweepTemps(projectRoot, rootIdentity, keep) {
+  return call(native.ingestSweepTemps(projectRoot, rootIdentity, keep));
 }

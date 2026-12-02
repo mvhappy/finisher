@@ -3,7 +3,7 @@
 //! pick of a copied inverse whose ops carry inverse-only fields (`item.slide`'s `sides`) is
 //! not refused as a client edit.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::moves::slide;

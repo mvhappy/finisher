@@ -4,8 +4,8 @@
 //! the record step marks it with the internal `keepSource`, which a client may not send but
 //! replay, internal applies and the re-run of a stored older edit accept.
 
-mod common;
-mod transcript_support;
+use crate::common;
+use crate::transcript_support;
 
 use common::memlog::MemLog;
 use common::*;

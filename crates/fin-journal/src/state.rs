@@ -120,10 +120,12 @@ impl Writer {
         if let Some(k) = self.sh.key()
             && !k.persisted()
         {
+            // Made (and prepared) before the key is written into it.
+            crate::files::ensure_root(&self.dir, &self.sh.opts)?;
             k.persist(&self.dir)?;
         }
         if self.state_dirty {
-            crate::files::ensure_dir(&self.dir)?;
+            crate::files::ensure_root(&self.dir, &self.sh.opts)?;
             let s = StateFile {
                 consent: self.state,
                 other: self.state_other.clone(),

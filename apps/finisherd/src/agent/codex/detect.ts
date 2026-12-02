@@ -319,7 +319,10 @@ function probe(deps: CodexDetectDeps, real: string, key: string | undefined, pin
         if (compareCodexVersions(version, pinned) >= 0 && answer === undefined) {
           const readAt = Date.now();
           const read = yield* Effect.result(
-            sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
+            sync(() => {
+              const os = deps.platform ?? deps.sandbox.platform ?? process.platform;
+              return appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned, os), { ...DETECT_FEATURES, os }));
+            }).pipe(
               Effect.flatMap((argv) => spawn(box, argv, true)),
               Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, ms), catch: (e) => e as FinError })),
               Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),

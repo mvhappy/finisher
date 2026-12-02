@@ -16,6 +16,8 @@ import { createInterface } from "node:readline";
 
 const warm = process.argv.includes("--warm");
 let seq = 0;
+/** The `plugin.file` job that answers a cancel with a progress message (`progress`). */
+let progressOnCancel;
 const send = (m) => process.stdout.write(`${JSON.stringify({ v: 1, ...m, seq: ++seq })}\n`);
 let kinds = [
   { kind: "test.echo", version: 1 },
@@ -138,6 +140,8 @@ async function cold(job, v) {
  * the file `answerFrom` beside the probe (read once the gate opened: an answer the test makes
  * after the submit), by default an empty answer of the run's direction. `rewrite` (`{name,
  * text}`) writes `out/<name>` again once the answer is sent, before the process exits.
+ * `progress` sends one progress message before the gate (the test's sign that the worker runs);
+ * a cancel from the host is not heeded, so an answer opened after it is still sent.
  */
 async function file(job, v) {
   const fs = await import("node:fs");
@@ -160,6 +164,11 @@ async function file(job, v) {
   }
   for (const o of v.outputs ?? []) fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_OUT, o.name), o.text);
   fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
+  // `progress`: one progress message, the test's sign that the worker runs (an event, not a file to poll).
+  if (v.progress) {
+    send({ t: "progress", job: job.id, done: 0, unit: "items" });
+    progressOnCancel = job.id;
+  }
   // A gate the test opens (a file beside the probe): the run is held until then, however slow the runner.
   if (v.gate) await held(600_000, v.gate);
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
@@ -318,6 +327,12 @@ rl.on("line", async (line) => {
   if (m.t === "reply") {
     replies.get(m.id)?.(m);
     replies.delete(m.id);
+    return;
+  }
+  // A cancel is not heeded; a `progress` job answers it with a progress message (the test's sign
+  // that the host asked it to cancel).
+  if (m.t === "cancel") {
+    if (m.job === progressOnCancel) send({ t: "progress", job: m.job, done: 1, unit: "items" });
     return;
   }
   if (m.t !== "start") return;

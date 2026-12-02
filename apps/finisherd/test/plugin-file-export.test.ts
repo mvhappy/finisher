@@ -164,7 +164,7 @@ async function direct(r: Rig, id = "01jobrerun0000000000000000", files: Record<s
   const target = await Effect.runPromise(exportTarget({ principal: LOCAL, projectDir: r.dir, pluginId: ID, protect: [r.cold.serverData] }));
   const job = { id, kind: FILE_KIND, owner: { kind: "local", id: "local" }, project: r.projectId, params: { command: "vtt", direction: "export", args: {} } } as unknown as FileOutputCtx["job"];
   const result = { direction: "export", files: Object.entries(files).map(([name, text]) => ({ name, mediaType: "text/vtt", bytes: Buffer.byteLength(text) })) } as FileOutputCtx["result"];
-  return { id, out, call: (rerun) => Effect.runPromiseExit(r.files.directions.export({ job, result, outDir: out, command: EXPORT as never, rerun, host: { out: target } }) as Effect.Effect<FileExported, FinError>) };
+  return { id, out, call: (rerun) => Effect.runPromiseExit(r.files.directions.export({ job, result, sent: result, outDir: out, command: EXPORT as never, rerun, host: { out: target } }) as Effect.Effect<FileExported, FinError>) };
 }
 
 /** The export job after the first `before` once its probe wrote its outputs (and is held on its gate). */

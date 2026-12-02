@@ -1,6 +1,6 @@
 //! The multi-op builders `fin` uses (plan 4C Decisions 17, 21 and 22).
 
-mod common;
+use crate::common;
 
 use common::moves::*;
 use common::*;

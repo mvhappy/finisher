@@ -57,6 +57,8 @@ export interface JobEngine {
   list(q: JobQuery): { readonly jobs: JobView[]; readonly next?: string };
   wait(ids: ReadonlyArray<string>, opts: { readonly any?: boolean; readonly timeoutMs: number }): Effect.Effect<ReadonlyArray<JobView>, FinError>;
   cancel(id: string): Effect.Effect<JobView, FinError>;
+  /** Whether job `id`'s running attempt was asked to cancel (its run control; a cancel in `phase: hooks` asks nothing). */
+  cancelRequested(id: string): boolean;
   /** Whether a `pause {all}` holds dispatch (its jobs stay `queued`; control.ts). */
   readonly pausedAll: boolean;
   /** A queued or paused job fails with `error` now (sp8b Task 5); a started or ended one is left alone. */

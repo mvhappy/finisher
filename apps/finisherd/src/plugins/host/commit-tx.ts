@@ -84,10 +84,11 @@ export interface CommitTxArgs {
   readonly seenGeneration?: unknown;
 }
 
-/** What a commit did: the run's answer, and the committed transaction's id when one was written. */
+/** What a commit did: the run's answer, and the committed record when one was written (or the store answered one under its txId). */
 export interface TxCommitted {
   readonly result: PluginCommandRunResult;
   readonly txId?: string;
+  readonly record?: CommittedTx;
 }
 
 /** `a.tx` committed as the live invoker (module docs). */
@@ -119,8 +120,10 @@ export function commitTx(commit: CommitAsInvoker, a: CommitTxArgs): Effect.Effec
       return { result: { outcome: "conflict", rev: pin.rev, ops, ...(details === undefined || details === null ? {} : { details }) } satisfies PluginCommandRunResult };
     }
     const c = committed.c;
-    // A dry run's plan (or an empty transaction's `{dryRun: true}`): nothing was committed.
-    if (dryRun || "dryRun" in c) return { result: { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult };
-    return { result: { outcome: c.rev === pin.rev + 1 ? "accepted" : "rebased", txId: c.tx.txId, rev: c.rev }, txId: c.tx.txId };
+    // A dry run's plan (or an empty transaction's `{dryRun: true}`): nothing was committed. The
+    // plan's record goes with it: the store answers a txId already committed with that record
+    // (`deduped`), which is not this transaction's plan.
+    if (dryRun || "dryRun" in c) return { result: { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult, ...("tx" in c ? { record: c } : {}) };
+    return { result: { outcome: c.rev === pin.rev + 1 ? "accepted" : "rebased", txId: c.tx.txId, rev: c.rev }, txId: c.tx.txId, record: c };
   });
 }

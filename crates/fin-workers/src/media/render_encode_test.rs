@@ -23,7 +23,7 @@ use fin_core::eval::AudioPlan;
 use fin_jobs::JobError;
 use fin_media::VideoCodec;
 use fin_media::colour::{Matrix, Primaries, Range, Transfer};
-use fin_media::export::template::find;
+use fin_media::export::template::fixture;
 use fin_media::jobs::render::RenderRange;
 use fin_media::jobs::{QUALITY_CHECK_VERSION, QualifiedAdapter};
 use fin_media::testing::{pattern, read_id_y};
@@ -266,7 +266,7 @@ const SMALL: Size = Size {
 
 #[test]
 fn export_config_is_the_templates() {
-    let t = find("av1-web").unwrap();
+    let t = fixture("av1-web").unwrap();
     let c = export_config(t, SMALL, Rational::from_int(30), RenderPurpose::Export).unwrap();
     assert_eq!(c.codec, VideoCodec::Av1);
     assert_eq!(c.purpose, EncodePurpose::Export);
@@ -307,7 +307,7 @@ fn av1_export(
     secs: i64,
 ) -> (Vec<u8>, u64, u64) {
     let j = job();
-    let t = find(template).unwrap();
+    let t = fixture(template).unwrap();
     let rg = range(secs);
     let a = audio(&j.job, t, &rg);
     let mut cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
@@ -452,7 +452,7 @@ fn interleave_by_time() {
 #[test]
 fn hang_restarts_from_zero_with_next_candidate() {
     let j = job();
-    let t = find("av1-web").unwrap();
+    let t = fixture("av1-web").unwrap();
     let rg = range(1);
     let a = audio(&j.job, t, &rg);
     let cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
@@ -518,7 +518,7 @@ fn hang_restarts_from_zero_with_next_candidate() {
 #[test]
 fn hang_falls_back_within_h264() {
     let j = job();
-    let t = find("social-9x16-1080p").unwrap();
+    let t = fixture("social-9x16-1080p").unwrap();
     let rg = range(1);
     let size = Size::new(64, 64);
     let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
@@ -560,7 +560,7 @@ fn hang_falls_back_within_h264() {
 #[test]
 fn hang_without_candidate_fails_encoder_hung() {
     let j = job();
-    let t = find("av1-web").unwrap();
+    let t = fixture("av1-web").unwrap();
     let rg = range(1);
     let cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
     let hung = FakeEncoderBackend::new("svt-av1", true, &[VideoCodec::Av1])
@@ -620,7 +620,7 @@ fn vt_hang_falls_back_none_left() {
         .collect();
     encoders.extend([hung.clone() as Arc<dyn EncoderBackend>, av1.clone()]);
     let j = job();
-    let t = find("social-9x16-1080p").unwrap();
+    let t = fixture("social-9x16-1080p").unwrap();
     let rg = range(1);
     let size = Size::new(64, 64);
     let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
@@ -654,7 +654,7 @@ fn vt_hang_falls_back_none_left() {
 
 fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
     export_config(
-        find("social-9x16-1080p").unwrap(),
+        fixture("social-9x16-1080p").unwrap(),
         size,
         Rational::from_int(30),
         purpose,
@@ -1109,7 +1109,7 @@ fn export_backends_binds_the_gpu_before_choosing() {
         "timeline": "tl1",
         "from": "0",
         "to": "1",
-        "template": find("social-9x16-1080p").unwrap(),
+        "template": fixture("social-9x16-1080p").unwrap(),
         "purpose": "export",
         "outName": "export.mp4",
     }))

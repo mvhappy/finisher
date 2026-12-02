@@ -56,7 +56,7 @@ fn baseline() -> Catalogue {
 }
 
 fn first(name: &str) -> &'static FormatTemplate {
-    template::find(name).unwrap_or_else(|| panic!("{name} is first-party"))
+    template::fixture(name).unwrap_or_else(|| panic!("{name} is a fixture"))
 }
 
 fn fixed(w: u32, h: u32) -> SizeRule {
@@ -82,8 +82,8 @@ fn loud(integrated: Option<f64>, true_peak: Option<f64>) -> Option<LoudnessTarge
 
 /// Decision 3's table, field by field; every first-party file parses through `parse` itself.
 #[test]
-fn first_party_parse_and_validate() {
-    let names: Vec<&str> = template::first_party()
+fn pack_templates_parse_and_validate() {
+    let names: Vec<&str> = template::pack_fixtures()
         .iter()
         .map(|t| t.name.as_str())
         .collect();
@@ -96,7 +96,7 @@ fn first_party_parse_and_validate() {
             "av1-web"
         ]
     );
-    for t in template::first_party() {
+    for t in template::pack_fixtures() {
         assert_eq!(t.version, 1, "{}", t.name);
         assert_eq!(t.container, Container::Mp4, "{}", t.name);
         assert!(!t.title.is_empty(), "{}", t.name);
@@ -169,7 +169,7 @@ fn first_party_parse_and_validate() {
         }
     );
     assert_eq!(web.loudness, loud(Some(-14.0), Some(-1.0)));
-    assert!(template::find("nope").is_none());
+    assert!(template::fixture("nope").is_none());
 }
 
 /// A codec other than H.264, AV1 and HEVC is refused by the parser, as unsupported.
@@ -211,7 +211,7 @@ fn hevc_template_parses_but_none_first_party() {
         ("FORMAT_TEMPLATE_INVALID", &json!("profile"))
     );
     assert!(
-        template::first_party()
+        template::pack_fixtures()
             .iter()
             .all(|t| t.video.codec != VideoCodec::Hevc)
     );
@@ -420,17 +420,17 @@ fn bounds_refused() {
     }
 }
 
-/// `test-av1-aac` (Decision 4) is never a first-party template: `first_party()` is what ships
-/// and `--list-templates` lists; with the `testing` feature (on in this test build) `find`
-/// resolves it for the Linux AAC export tests.
+/// `test-av1-aac` (Decision 4) is never one of the pack's templates: `pack_fixtures()` is the pack's
+/// four; with the `testing` feature (on in this test build) `fixture` resolves it too, for the Linux
+/// AAC export tests.
 #[test]
 fn test_template_only_with_testing() {
     assert!(
-        template::first_party()
+        template::pack_fixtures()
             .iter()
             .all(|t| t.name != "test-av1-aac")
     );
-    let t = template::find("test-av1-aac").expect("testing is on in this build");
+    let t = template::fixture("test-av1-aac").expect("testing is on in this build");
     assert_eq!(t.video.codec, VideoCodec::Av1);
     assert_eq!(t.video.size, fixed(1080, 1920));
     assert_eq!(t.video.rc, RcRule::Vbr { bps: 6_000_000 });
@@ -587,9 +587,71 @@ fn bad_encoder_value_refused() {
 #[test]
 fn first_party_templates_are_auto() {
     use template::EncoderChoice;
-    for t in template::first_party() {
+    for t in template::pack_fixtures() {
         assert_eq!(t.video.encoder, EncoderChoice::Auto, "{}", t.name);
         let v = serde_json::to_value(t).unwrap();
         assert!(v["video"].get("encoder").is_none(), "{}: {v}", t.name);
     }
+}
+
+/// The kernel compiles in no format template (P0 Task 9; fc §2.5): outside the `testing` feature
+/// `template.rs` holds no `include_str!`, no `first_party` and no `find`, so a template reaches a
+/// render only through a pack. `FIRST_PARTY_JSON` was the four files; `testing` keeps the pack's
+/// files (read by path) and `test-av1-aac` for tests.
+#[test]
+fn fin_media_ships_no_template() {
+    let src = include_str!("../src/export/template.rs");
+    for gone in ["FIRST_PARTY_JSON", "fn first_party", "pub fn find"] {
+        assert!(!src.contains(gone), "template.rs still has `{gone}`");
+    }
+    let lines: Vec<&str> = src.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        if !line.contains("include_str!") {
+            continue;
+        }
+        let guarded = lines[..i]
+            .iter()
+            .rev()
+            .take_while(|l| !l.trim().is_empty() && !l.trim_start().starts_with("//"))
+            .any(|l| l.contains("cfg(feature = \"testing\")"));
+        assert!(
+            guarded,
+            "template.rs:{} compiles a file in outside `testing`: {line}",
+            i + 1
+        );
+    }
+}
+
+/// Every file of the bundled `@finisher/formats` pack parses with `template::parse` (what the
+/// install does, 6E Task 2b), in the manifest's order, and `fixture` serves exactly those.
+#[test]
+#[allow(clippy::disallowed_methods)] // a test reading the repository's own pack files
+fn pack_templates_parse_with_fin_media() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../resources/plugins/bundled/formats");
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("finisher-plugin.json")).unwrap()).unwrap();
+    let paths: Vec<&str> = manifest["contributes"]["formatTemplates"]
+        .as_array()
+        .expect("the pack contributes templates")
+        .iter()
+        .map(|p| p.as_str().unwrap())
+        .collect();
+    assert_eq!(paths.len(), 4, "{paths:?}");
+    let mut names = Vec::new();
+    for p in &paths {
+        let bytes = std::fs::read(dir.join(p)).unwrap();
+        let t = template::parse_bytes(&bytes).unwrap_or_else(|e| panic!("{p}: {e:?}"));
+        assert_eq!(
+            template::fixture(&t.name),
+            Some(&t),
+            "{p}: the fixture is the pack's file"
+        );
+        names.push(t.name);
+    }
+    let served: Vec<&str> = template::pack_fixtures()
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(served, names);
 }

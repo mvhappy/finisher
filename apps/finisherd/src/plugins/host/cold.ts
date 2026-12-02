@@ -59,6 +59,8 @@ export interface ColdKindSpec<P, R> {
   readonly crashRestarts?: boolean;
   readonly dedupe?: (params: P) => string | undefined;
   readonly memory?: MemoryRule | ((params: P, job: JobView) => MemoryRule);
+  /** The bound of the kind's hooks, or per hook (`KindSpec.hookTimeoutS`; the engine's default when unset). */
+  readonly hookTimeoutS?: number | { readonly prepare: number; readonly onSucceeded: number };
   /** `<server-data>/jobs` (the job's `in/` and `out/` are under `<jobsRoot>/<id>/`). */
   readonly jobsRoot: string;
   /** `PluginHost.contextOf`. */
@@ -78,7 +80,8 @@ export interface ColdKindSpec<P, R> {
   /**
    * After the process exited: the answer checked and committed from `outDir` (the host's path).
    * `rerun`: a restart runs it again for a job whose last run stopped in it (`restart.ts`), so
-   * what it commits may already be committed. `host`: the submitter's host-only state.
+   * what it commits may already be committed. `host`: the submitter's state, persisted with the
+   * job (`SubmitSpec.host`).
    */
   readonly onOutput: (ctx: { readonly job: JobView & { params: P }; readonly result: unknown; readonly outDir: string; readonly rerun: boolean; readonly host?: unknown }) => Effect.Effect<R, FinError>;
 }
@@ -179,6 +182,7 @@ export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
     ...(spec.crashRestarts === undefined ? {} : { crashRestarts: spec.crashRestarts }),
     ...(spec.dedupe === undefined ? {} : { dedupe: spec.dedupe }),
     ...(spec.memory === undefined ? {} : { memory: spec.memory }),
+    ...(spec.hookTimeoutS === undefined ? {} : { hookTimeoutS: spec.hookTimeoutS }),
     files: [
       { name: "in/", mode: "read" },
       { name: "out/", mode: "write" },

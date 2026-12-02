@@ -20,6 +20,8 @@ mod session;
 mod sys;
 mod transfer;
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use fin_core::CoreError;
 use fin_media::backend::BackendEntry;
 use fin_media::jobs::Profile;
@@ -28,6 +30,7 @@ use fin_media::{Chroma, VideoCodec};
 use crate::config::{DecoderConfig, StreamDesc};
 use crate::registry::{DecoderBackend, entry};
 use crate::traits::VideoDecoder;
+use sys::Status;
 
 pub use encode::VideoToolboxEncoderBackend;
 
@@ -35,8 +38,73 @@ pub use encode::VideoToolboxEncoderBackend;
 pub struct VideoToolboxBackend;
 
 /// Whether this machine decodes AV1 with VideoToolbox (Apple M3 and later).
+///
+/// `VTIsHardwareDecodeSupported` alone is not enough: a macOS VM on an M3 or later (GitHub's
+/// `macos-15` runners) answers yes to it but has no AV1 decoder to make a session with
+/// (`kVTCouldNotFindVideoDecoderErr`), so the registry would pick VideoToolbox, the worker would
+/// fall back to dav1d and every cache key planned for VideoToolbox would mismatch. So a yes is
+/// confirmed by making a real decompression session, through the decoder's own path
+/// (`format::describe`'s description, `Session::open`), for a small 8-bit 4:2:0 Main stream.
+///
+/// The answer is kept for the process only when it is definite: a session made, no hardware
+/// decode, or a "no decoder" status (`session::NO_DECODER`). Any other failure (the decoder
+/// not available just now, an XPC hiccup, a GPU change) is tried once more and, failing again,
+/// answers no this time only: host and workers each ask, and a no kept from a passing failure
+/// on one side would plan AV1 for dav1d there and VideoToolbox on the other (`PLAN_MISMATCH`).
 pub fn av1_decode_available() -> bool {
-    sys::hardware_decode(u32::from_be_bytes(*b"av01"))
+    match AV1_GATE.load(Ordering::Acquire) {
+        YES => return true,
+        NO => return false,
+        _ => {}
+    }
+    let answer = if sys::hardware_decode(AV01) {
+        av1_gate(av1_session_check)
+    } else {
+        Some(false)
+    };
+    if let Some(yes) = answer {
+        AV1_GATE.store(if yes { YES } else { NO }, Ordering::Release);
+    }
+    answer.unwrap_or(false)
+}
+
+/// [`av1_decode_available`]'s kept answer: [`UNKNOWN`] until a definite one.
+static AV1_GATE: AtomicU8 = AtomicU8::new(UNKNOWN);
+const UNKNOWN: u8 = 0;
+const YES: u8 = 1;
+const NO: u8 = 2;
+
+const AV01: u32 = u32::from_be_bytes(*b"av01");
+
+/// An `av1C` record: version 1, Main profile, level 4.0, 8-bit 4:2:0, no config OBUs.
+const PROBE_AV1C: [u8; 4] = [0x81, 0x08, 0x0c, 0x00];
+
+/// The session check's answer to keep, `None` when it failed twice with a status that is not a
+/// definite "no decoder".
+fn av1_gate(mut check: impl FnMut() -> Result<(), Status>) -> Option<bool> {
+    for _ in 0..2 {
+        match check() {
+            Ok(()) => return Some(true),
+            Err(status) if session::NO_DECODER.contains(&status) => return Some(false),
+            Err(_) => {}
+        }
+    }
+    None
+}
+
+/// Makes an AV1 decompression session (dropped at once): the status it failed with, if any.
+fn av1_session_check() -> Result<(), Status> {
+    #[cfg(feature = "testing")]
+    {
+        testing::AV1_SESSION_CHECKS.fetch_add(1, Ordering::SeqCst);
+        match testing::AV1_SESSION_STATUS.load(Ordering::SeqCst) {
+            0 => {}
+            forced => return Err(forced),
+        }
+    }
+    sys::FormatDesc::video(AV01, 64, 64, &[("av1C", &PROBE_AV1C)])
+        .and_then(|desc| session::Session::open(desc, format::NV12_VIDEO))
+        .map(drop)
 }
 
 /// Whether VideoToolbox decodes VP9 here (the supplemental decoder, registered on first ask).
@@ -47,12 +115,13 @@ pub fn vp9_decode_available() -> bool {
 
 /// Whether VideoToolbox decodes `codec` (at `profile`) in hardware on this machine
 /// (`VTIsHardwareDecodeSupported`; VP9 after its registration): the capability probe's answer
-/// for a row it has no fixture to decode (plan 6B-1 Task 8).
+/// for a row it has no fixture to decode (plan 6B-1 Task 8). AV1's is [`av1_decode_available`]'s
+/// (confirmed by a session), so the probe's row and the registry's pick agree.
 pub fn hardware_decode(codec: VideoCodec, profile: Option<Profile>) -> bool {
     let fourcc = match (codec, profile) {
         (VideoCodec::H264, _) => b"avc1",
         (VideoCodec::Hevc, _) => b"hvc1",
-        (VideoCodec::Av1, _) => b"av01",
+        (VideoCodec::Av1, _) => return av1_decode_available(),
         (VideoCodec::Vp9, _) => {
             sys::register_vp9();
             b"vp09"
@@ -101,11 +170,56 @@ impl DecoderBackend for VideoToolboxBackend {
     }
 }
 
-/// Test hooks: a VideoToolbox decoder whose session can be torn down as a GPU change would, and
-/// whose sessions can be counted.
+/// Test hooks: the AV1 gate's session check forced to fail and its kept answer read, and a
+/// VideoToolbox decoder whose session can be torn down as a GPU change would, and whose sessions
+/// can be counted.
 #[cfg(feature = "testing")]
 pub mod testing {
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+
     use super::*;
+
+    pub(super) static AV1_SESSION_STATUS: AtomicI32 = AtomicI32::new(0);
+    pub(super) static AV1_SESSION_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+    /// Makes [`av1_decode_available`]'s session check fail with `status` (-12906, a VM with no
+    /// AV1 decoder; -12913, a decoder not available just now), or check for real again at 0.
+    /// A definite answer is kept for the process, so call this before any other thread can ask
+    /// (a thread inside the first ask has not kept its answer yet): `false` when one is kept.
+    pub fn fail_av1_session_probe(status: i32) -> bool {
+        AV1_SESSION_STATUS.store(status, Ordering::SeqCst);
+        AV1_GATE.load(Ordering::SeqCst) == UNKNOWN
+    }
+
+    /// The gate's kept answer, `None` before a definite one.
+    pub fn av1_gate_kept() -> Option<bool> {
+        match AV1_GATE.load(Ordering::SeqCst) {
+            YES => Some(true),
+            NO => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Forgets the gate's kept answer, so the next ask checks again.
+    pub fn forget_av1_gate() {
+        AV1_GATE.store(UNKNOWN, Ordering::SeqCst);
+    }
+
+    /// Session checks the gate has made so far in this process (forced ones included).
+    pub fn av1_session_checks() -> u64 {
+        AV1_SESSION_CHECKS.load(Ordering::SeqCst)
+    }
+
+    /// `VTIsHardwareDecodeSupported('av01')` alone, without the session check.
+    pub fn av1_hardware_decode() -> bool {
+        sys::hardware_decode(AV01)
+    }
+
+    /// Whether this process runs in a VM (`sysctl kern.hv_vmm_present`), `None` when the
+    /// sysctl cannot be read.
+    pub fn in_vm() -> Option<bool> {
+        sys::vmm_present()
+    }
 
     pub struct Invalidatable(super::decode::VtDecoder);
 

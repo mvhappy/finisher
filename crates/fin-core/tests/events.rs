@@ -12,7 +12,7 @@ use fin_core::events::*;
 use schemars::JsonSchema;
 use serde_json::{Map, Value, json};
 
-mod events_samples;
+use crate::events_samples;
 
 use events_samples::*;
 
