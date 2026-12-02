@@ -100,7 +100,7 @@ pub const HASH_B: &str = "c0ffee00112233445566778899aabbccddeeff0011223344556677
 /// The longest legal id's hash.
 pub const HASH_C: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 /// The longest legal publisher (39) and name (64).
-pub const LONGEST_ID: &str = "@puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae";
+pub const LONGEST_ID: &str = "@puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae";
 
 const A: &str = "@acme/storyboard";
 const B: &str = "@other/tool";
@@ -348,7 +348,7 @@ pub const FILTER_CASES: &[FilterRow] = &[
     row(
         LONGEST_ID,
         HASH_C,
-        "fin-panel://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaq.naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae.puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/ui/panel.html",
+        "fin-panel://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaq.naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaae.puuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuub/ui/panel.html",
         "subFrame",
         true,
     ),
