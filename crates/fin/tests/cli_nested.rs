@@ -3,7 +3,7 @@
 //! `--source-in`) and the refusals the core makes (`NOT_FOUND`, `NESTED_CYCLE`,
 //! `INVALID_RANGE`, `TRACK_KIND_MISMATCH`).
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::settings::snapshot;

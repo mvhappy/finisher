@@ -4,6 +4,9 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# The integration tests are one binary, tests/all.rs (#1047); scripts/check-test-binaries.mjs
+# fails a tests/*.rs that no [[test]] below compiles.
+autotests = false
 publish = false
 description = "The render graph: geometry, coverage, mips, the CPU reference compositor and (6A-2) the wgpu compositor."
 
@@ -47,3 +50,46 @@ fin-media = { path = "../fin-media", features = ["testing"] }
 libm = { workspace = true }
 # Writes reference renders for inspection (FIN_REFERENCE_PNG).
 png = "0.18"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# Its own binary: it runs itself again (current_exe).
+[[test]]
+name = "gpu"
+path = "tests/gpu.rs"
+
+# Their own binaries: CI builds them for wasm32-wasip1 by name (`--test reference --test geometry ...`).
+
+[[test]]
+name = "reference"
+path = "tests/reference.rs"
+
+[[test]]
+name = "geometry"
+path = "tests/geometry.rs"
+
+[[test]]
+name = "adjust"
+path = "tests/adjust.rs"
+
+[[test]]
+name = "group"
+path = "tests/group.rs"
+
+[[test]]
+name = "mask"
+path = "tests/mask.rs"
+
+[[test]]
+name = "frame_blend"
+path = "tests/frame_blend.rs"
+
+[[test]]
+name = "caption"
+path = "tests/caption.rs"
+
+[[test]]
+name = "corpus_layers"
+path = "tests/corpus_layers.rs"

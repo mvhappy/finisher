@@ -5,7 +5,7 @@
 //! before: its `hostApi` admits no host older than the features it uses (audit PLUG-4,
 //! `PLUGIN_MANIFEST_INVALID {reason: hostApiTooLow}` over the frozen [`LEGACY_MINORS`]).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

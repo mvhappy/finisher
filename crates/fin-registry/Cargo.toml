@@ -4,6 +4,9 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# The integration tests are one binary, tests/all.rs (#1047); scripts/check-test-binaries.mjs
+# fails a tests/*.rs that no [[test]] below compiles.
+autotests = false
 publish = false
 description = "Plugin packages (strict reader, reproducible packer, tree hashes), install plans and the plugin store, and TUF registries over local folders (trust store, refresh, repository editor)."
 
@@ -79,3 +82,7 @@ fin-errors = { path = "../fin-errors" }
 # The hostile-archive corpus writes zip bytes by hand (tests/support/hostile.rs).
 crc32fast = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

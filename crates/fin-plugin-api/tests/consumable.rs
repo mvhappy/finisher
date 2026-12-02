@@ -2,7 +2,7 @@
 //! the kinds whose `kind:` id it has. The legacy baseline of every 1.x minor is pinned, so the
 //! frozen table never changes one.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::features::{Feature, LEGACY_MINORS, host_features, legacy_features};
 use fin_plugin_api::{ContributionKind as K, HOST_API, consumable, host_api};

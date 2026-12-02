@@ -2,8 +2,8 @@
 //! batch E: #25, #26, #27, #31, #34, #44), against a real `finisherd`. Tests that need the
 //! server print `SKIPPED <test>: <reason>` and pass when Node or fin-node is missing.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

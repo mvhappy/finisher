@@ -7,7 +7,7 @@
 //! `GPU_UNAVAILABLE`, which these tests accept unless `FIN_REQUIRE_GPU=1`. The AV1 clip is made
 //! by `fin-codecs`' `make_fixture` example (SVT-AV1), once per test binary.
 
-mod support;
+use crate::support;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

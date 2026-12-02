@@ -5,7 +5,7 @@
 //! A pack kind's analyzer declares the kind's `artifactSchema` (#451), in 8B's schema subset, with
 //! the field id `field:analyzers[].artifactSchema`.
 
-mod support;
+use crate::support;
 
 use fin_core::analysis::{ArtifactKind, ArtifactRef, BuiltinArtifactKind, plugin_id_ok};
 use fin_plugin_api::features::{HOST_FEATURES, LEGACY_MINORS};

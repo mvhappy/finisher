@@ -2,7 +2,7 @@
 //! server data's id for renewal at the next open (`renewed_reason` `reset`), and refuses
 //! `SERVER_RUNNING` while a finisherd holds this server data's `finisherd.lock`.
 
-mod support;
+use crate::support;
 
 use std::fs::{File, OpenOptions};
 
