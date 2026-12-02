@@ -130,8 +130,10 @@ export function clientKey(root, commit, { env = process.env, toolchain = rustcVe
   h.update(`pinned toolchain\n${pinned(root, commit, env)}\n`);
   // The pinned tree's own cargo config (from the commit), and those cargo reads above where it is
   // built (`buildDir`, the step's target dir: the old tree is checked out under it) and CARGO_HOME's.
-  const own = spawnSync("git", ["show", `${commit}:.cargo/config.toml`], { cwd: root, encoding: "utf8" });
-  h.update(`pinned config ${own.status === 0 ? sha256(own.stdout) : "-"}\n`);
+  for (const f of [".cargo/config", ".cargo/config.toml"]) {
+    const own = spawnSync("git", ["show", `${commit}:${f}`], { cwd: root, encoding: "utf8" });
+    h.update(`pinned ${f} ${own.status === 0 ? sha256(own.stdout) : "-"}\n`);
+  }
   h.update(buildContext(buildDir, env, toolchain));
   return h.digest("hex");
 }
