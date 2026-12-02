@@ -44,7 +44,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use fin_container::CodecConfig;
-use fin_core::{CoreError, Rational};
+use fin_core::CoreError;
 use fin_media::backend::{BackendEntry, EncodePurpose};
 use fin_media::export::fit;
 use fin_media::jobs::Profile;
@@ -57,7 +57,7 @@ use super::sys::{
     CvColour, CvMatrix, CvPrimaries, CvTransfer, Encoded, H264_LEVELS, Image, PlaneMut,
     ProfileLevel, Prop, RateLimit, Status, VtCompressor,
 };
-use crate::config::{EncoderConfig, Gop, RateControl};
+use crate::config::{EncoderConfig, RateControl};
 use crate::frame::{EncodedPacket, RawFrame};
 use crate::registry::{EncoderBackend, OpenToken, codec_name, entry, unavailable};
 use crate::traits::VideoEncoder;
@@ -120,28 +120,10 @@ impl EncoderBackend for VtSoftware {
     }
 }
 
-/// The VideoToolbox gate's check (`super::videotoolbox_available`, #228): a 64 × 64 H.264
-/// encoder opened as a proxy's is (made, configured, its primer encoded), then dropped.
-pub(super) fn session_check() -> Result<(), CoreError> {
-    let cfg = EncoderConfig {
-        codec: VideoCodec::H264,
-        profile: None,
-        size: Size::new(64, 64),
-        rate: Rational::from_int(30),
-        gop: Gop {
-            key_every_frames: 30,
-            closed: true,
-            intra_only: false,
-            b_frames: false,
-        },
-        rc: RateControl::Crf(38),
-        purpose: EncodePurpose::Proxy,
-        adapter: None,
-        preset: None,
-        threads: 1,
-        colour: ColourTags::BT709,
-    };
-    VtEncoder::open(&cfg, true).map(drop)
+/// The VideoToolbox gate's check (`super::gate`, #228): `cfg` (`super::gate::check_config`)
+/// opened as a proxy's encoder is (made, configured, its primer encoded), then dropped.
+pub(super) fn session_check(cfg: &EncoderConfig) -> Result<(), CoreError> {
+    VtEncoder::open(cfg, true).map(drop)
 }
 
 /// `kVTCouldNotFindVideoEncoderErr`, `kVTVideoEncoderNotAvailableNowErr`: no encoder here.

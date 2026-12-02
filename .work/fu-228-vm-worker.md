@@ -8,6 +8,9 @@
 - Done: videotoolbox_available gate (session check only in a VM; real Mac kept yes, no session);
   apple_vt_gate test; four self_sandbox_macos tests with VM branches (Metal archive test too);
   FIN_TEST_MAC_VM and FIN_TEST_SANDBOX_NO_IOKIT hooks; spec 7 §25.4 item and product change.
+- Done (Codex review): VM gate check bounded by the proxy hang deadline on a detached thread
+  (apple/gate.rs; a stall is a kept no) and first ask serialised; VM assertions in the look,
+  capabilities and proxy tests no longer skip on the unconfined controls.
 
 ## Next step
 - Lane b reviews and lands; then confirm GitHub macos-15 runs the VM branches green.

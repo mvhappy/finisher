@@ -15,6 +15,7 @@
 mod decode;
 mod encode;
 mod format;
+mod gate;
 mod session;
 #[allow(unsafe_code)]
 mod sys;
@@ -33,6 +34,8 @@ use crate::traits::VideoDecoder;
 use sys::Status;
 
 pub use encode::VideoToolboxEncoderBackend;
+use gate::VT_GATE;
+pub use gate::videotoolbox_available;
 
 /// VideoToolbox as a registry decoder: hardware first, class `os`.
 pub struct VideoToolboxBackend;
@@ -105,76 +108,6 @@ fn av1_session_check() -> Result<(), Status> {
     sys::FormatDesc::video(AV01, 64, 64, &[("av1C", &PROBE_AV1C)])
         .and_then(|desc| session::Session::open(desc, format::NV12_VIDEO))
         .map(drop)
-}
-
-/// Whether VideoToolbox can make a session in this process (#228): asked before it is offered
-/// as a decoder ([`VideoToolboxBackend`]'s `decodes`) or an encoder
-/// ([`VideoToolboxEncoderBackend`]'s `encodes`), so a worker where none can be made has no
-/// VideoToolbox at all (an H.264 proxy is `CODEC_UNAVAILABLE`, AV1 goes to dav1d, and
-/// `media.capabilities` lists it nowhere) instead of a backend whose sessions fail
-/// (`ENCODE_FAILED`). The OS's own queries (`VTIsHardwareDecodeSupported`) open no session: a
-/// confined media worker in a macOS VM, whose `worker` profile grants neither of the VM's
-/// paravirtual clients (`AppleParavirtDeviceUserClient`,
-/// `AppleVideoToolboxParavirtualizationUserClient`), still gets their answers, but no session.
-///
-/// Only in a VM (`kern.hv_vmm_present`; not a supported host, D31) is a session opened to
-/// find out: an H.264 encoder as a proxy's is (`encode::session_check`: made, configured, its
-/// primer encoded; hardware preferred, not required), dropped at once. A session made is yes; a
-/// definite failure (`probe::open_failure::definite`: no encoder here, a refused configuration)
-/// or any other failure twice is no. On a real Mac it opens none: every Mac this runs on makes
-/// that session, and a check under the machine's load could fail for no lasting reason (#1018),
-/// so the answer is yes and a job's own open meets any failure and says so. Either answer is
-/// kept for the process, as [`av1_decode_available`]'s is.
-pub fn videotoolbox_available() -> bool {
-    match VT_GATE.load(Ordering::Acquire) {
-        YES => return true,
-        NO => return false,
-        _ => {}
-    }
-    let yes = !in_vm() || vt_gate(vt_session_check);
-    VT_GATE.store(if yes { YES } else { NO }, Ordering::Release);
-    yes
-}
-
-/// [`videotoolbox_available`]'s kept answer: [`UNKNOWN`] until the first ask.
-static VT_GATE: AtomicU8 = AtomicU8::new(UNKNOWN);
-
-/// The VM's session check: a session made (yes), a definite failure, or any failure twice (no).
-fn vt_gate(mut check: impl FnMut() -> Result<(), CoreError>) -> bool {
-    for _ in 0..2 {
-        match check() {
-            Ok(()) => return true,
-            Err(e) if crate::probe::open_failure::definite(&e) => return false,
-            Err(_) => {}
-        }
-    }
-    false
-}
-
-/// Opens the gate's H.264 encoder (dropped at once): the error it failed with, if any.
-fn vt_session_check() -> Result<(), CoreError> {
-    #[cfg(feature = "testing")]
-    {
-        testing::VT_SESSION_CHECKS.fetch_add(1, Ordering::SeqCst);
-        match testing::VT_SESSION_STATUS.load(Ordering::SeqCst) {
-            0 => {}
-            status => {
-                let details = serde_json::json!({ "backend": "videotoolbox", "status": status });
-                return Err(CoreError::new("ENCODE_FAILED", "forced").with_details(details));
-            }
-        }
-    }
-    encode::session_check()
-}
-
-/// Whether this process runs in a macOS VM (`kern.hv_vmm_present` = 1; an unreadable sysctl is
-/// a real Mac). `testing` builds also count `FIN_TEST_MAC_VM=1` ([`testing::VM_ENV`]).
-fn in_vm() -> bool {
-    #[cfg(feature = "testing")]
-    if testing::vm_forced() {
-        return true;
-    }
-    sys::vmm_present() == Some(true)
 }
 
 /// Whether VideoToolbox decodes VP9 here (the supplemental decoder, registered on first ask).
@@ -250,12 +183,12 @@ pub mod testing {
     use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
     use super::*;
+    pub use gate::hooks::{
+        fail_videotoolbox_session_probe, set_videotoolbox_gate_deadline,
+        stall_videotoolbox_session_probe, videotoolbox_session_checks,
+    };
 
-    pub(super) static VT_SESSION_STATUS: AtomicI32 = AtomicI32::new(0);
-    pub(super) static VT_SESSION_CHECKS: AtomicU64 = AtomicU64::new(0);
-
-    /// `FIN_TEST_MAC_VM=1`: this process counts as a macOS VM ([`in_vm`], and the VideoToolbox
-    /// gate's), so a Mac runs the VM path (`fin-workers`' `self_sandbox_macos`).
+    /// `FIN_TEST_MAC_VM=1`: this process counts as a macOS VM (the VideoToolbox gate's `in_vm`), so a Mac runs the VM path (`fin-workers`' `self_sandbox_macos`).
     pub const VM_ENV: &str = "FIN_TEST_MAC_VM";
 
     static FAKE_VM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -267,15 +200,6 @@ pub mod testing {
 
     pub(super) fn vm_forced() -> bool {
         FAKE_VM.load(Ordering::SeqCst) || std::env::var_os(VM_ENV).is_some_and(|v| v == "1")
-    }
-
-    /// Makes [`videotoolbox_available`]'s session check (made only in a VM) fail with `status`
-    /// as an encoder's `ENCODE_FAILED` would (-12908, no encoder: definite; any other: no after
-    /// a second try), or check for real again at 0. As [`fail_av1_session_probe`]: `false` once an answer is
-    /// kept.
-    pub fn fail_videotoolbox_session_probe(status: i32) -> bool {
-        VT_SESSION_STATUS.store(status, Ordering::SeqCst);
-        VT_GATE.load(Ordering::SeqCst) == UNKNOWN
     }
 
     /// The VideoToolbox gate's kept answer, `None` before the first ask.
@@ -290,11 +214,6 @@ pub mod testing {
     /// Forgets the VideoToolbox gate's kept answer, so the next ask checks again.
     pub fn forget_videotoolbox_gate() {
         VT_GATE.store(UNKNOWN, Ordering::SeqCst);
-    }
-
-    /// Session checks the VideoToolbox gate has made so far in this process (forced ones too).
-    pub fn videotoolbox_session_checks() -> u64 {
-        VT_SESSION_CHECKS.load(Ordering::SeqCst)
     }
 
     pub(super) static AV1_SESSION_STATUS: AtomicI32 = AtomicI32::new(0);
