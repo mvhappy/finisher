@@ -40,7 +40,7 @@ import type { Clock } from "./clock.ts";
 import type { LayeredRules } from "./rules.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import { sessionInReach } from "./session-access.ts";
-import type { Role } from "./roles.ts";
+import type { PromptRoleOf } from "./definitions/prompts.ts";
 import { checkTrustedHooks } from "../hooks/config.ts";
 import { checkTrustedPrompts } from "./saved-prompts.ts";
 import type { AgentStore } from "./store.ts";
@@ -57,7 +57,8 @@ export interface RulesRpcDeps {
   readonly ruleStore: RuleStore;
   readonly audit: Audit;
   readonly clock: Clock;
-  readonly roles: ReadonlyMap<string, Role>;
+  /** The role a person's or a project's saved prompt names (`RoleCatalogue.promptRoleOf`). */
+  readonly roleOf: PromptRoleOf;
   /** The folder of a project (open, else indexed). */
   readonly dirOf: (projectId: string) => string | undefined;
   readonly principalOf: (options: object) => Principal;
@@ -233,7 +234,7 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
         // The hooks file (7F) and the saved prompts (Task 10) are checked first, so a refusal changes nothing.
         const hooksHash = expectedHooksHash === undefined ? undefined : checkTrustedHooks(dir, projectId, expectedHooksHash);
-        const promptsHash = expectedPromptsHash === undefined ? undefined : checkTrustedPrompts(dir, projectId, expectedPromptsHash, deps.roles);
+        const promptsHash = expectedPromptsHash === undefined ? undefined : checkTrustedPrompts(dir, projectId, expectedPromptsHash, deps.roleOf);
         // One transaction: the trust, the remembered allows it adopts (#687 P2), the prompts' and hooks' hashes.
         const { trust, rules: count, adopted, rememberedHash } = trustProject(ruleStore, projectId, dir, expectedHash, `${p.kind}:${p.id}`, deps.clock.now(), {
           ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
@@ -256,4 +257,4 @@ export function rulesHandlers(deps: RulesRpcDeps) {
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) =>
-  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roles: ctx.agentRuntime.roles, dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming });
+  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roleOf: (pack, name, viewer) => ctx.agentRuntime.roleCatalogue.promptRoleOf(pack, name, viewer), dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming });

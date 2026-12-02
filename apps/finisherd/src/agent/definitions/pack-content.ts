@@ -55,7 +55,17 @@ export interface PackContent {
   roles(): readonly PackDefinition<RoleDefinition>[];
   /** The skills of every enabled pack. */
   skills(): readonly PackDefinition<Skill>[];
+  /**
+   * The packs installed but off (disabled, revoked or crash-looped) that would serve the bare name
+   * `local` of `kind` if on: those a short name may reach (`shortName.flag`), read from their
+   * installed rows and folders. Only an error's fix asks (fc §2.5 "no kernel fallback hides a
+   * disabled pack", P0 Decision 8); none for content that is not read from installed rows.
+   */
+  heldOff?(kind: AgentKind, local: string): readonly string[];
 }
+
+/** The agent content kinds, by their `contributes` key. */
+export type AgentKind = "roles" | "prompts" | "skills";
 
 const idOf = (pack: string, local: string) => `${pack}:${local}`;
 
@@ -208,7 +218,26 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
     }
     return rows.flatMap((r) => folder(r) ?? []);
   };
+  /** The bare-name packs that are off and list `local` of `kind` (read now: an error path only, nothing cached or logged). */
+  const heldOff = (kind: AgentKind, local: string): readonly string[] => {
+    if (!ready) return [];
+    const off = d.rows().filter((r) => !(r.enabled && r.state === "active") && shortName.flag(r));
+    return off
+      .filter((row) => {
+        try {
+          const got = (d.read ?? packAgentContent)(d.dirOf(row));
+          if (!got.ok || got.id !== row.id) return false;
+          const names = kind === "skills" ? got.skills.map((f) => f.definition.slug) : (kind === "roles" ? got.roles : got.prompts).map((f) => f.definition.name);
+          return names.includes(local);
+        } catch {
+          return false;
+        }
+      })
+      .map((r) => r.id)
+      .sort();
+  };
   return {
+    heldOff,
     prompts: () => current().flatMap((f) => f.prompts),
     roles: () => current().flatMap((f) => f.roles),
     skills: () => current().flatMap((f) => f.skills),
