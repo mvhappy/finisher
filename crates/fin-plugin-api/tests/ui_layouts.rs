@@ -1,7 +1,7 @@
 //! Dock zones, density sizes, layouts, rail item targets and the `ui.layout` class-V key consumer
 //! (plan 8K Task 4; first-class spec §4.3, §5.3, §5.7, §5.16).
 
-mod support;
+use crate::support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
