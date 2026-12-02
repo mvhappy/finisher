@@ -13,7 +13,8 @@
 // `local` with `project`); no profile sets one (validation refuses it in every pack's profiles).
 
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
-import type { CustomiseDoc, KernelKey, ProfileContribution, SettingContribution } from "@finisher/core-types";
+import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
+import { findProfile } from "./packs.ts";
 import type { CustomiseLayer, Ignored, Overridden, Resolved, ResolveAsk, ResolvedValues, Snapshot } from "./types.ts";
 
 /** The value layers, weakest first (`folder` is in the order and never read). */
@@ -263,26 +264,11 @@ class Resolution {
     }
   }
 
-  /** The definition of profile `id` and the layer it applies at, if any pack or `@local` pack has it. */
-  private definition(id: string): { def: ProfileContribution; layer: CustomiseLayer } | undefined {
-    const colon = id.lastIndexOf(":");
-    if (colon < 0) return undefined;
-    const owner = id.slice(0, colon);
-    const name = id.slice(colon + 1);
-    for (const p of this.s.packs) {
-      if (p.id !== owner) continue;
-      const def = p.profiles.find((x) => x.name === name);
-      // A pack's profile applies at `plugin`, a person's own at its pack's layer (§4.7).
-      if (def !== undefined) return { def, layer: p.person === true ? p.home : "plugin" };
-    }
-    return undefined;
-  }
-
   /** The profiles that apply, in application order (the person's `profiles.active` order, then the project's). */
   private applied(): Applied[] {
     const out: Applied[] = [];
     for (const a of this.s.activeProfiles) {
-      const found = this.definition(a.id);
+      const found = findProfile(this.s.packs, a.id);
       if (found === undefined) {
         this.ignored.push({ layer: a.layer, profile: a.id, reason: "profileUnknown" });
       } else if (!a.current) {
@@ -293,7 +279,7 @@ class Resolution {
     }
     const named = this.s.project?.trusted?.profile;
     if (named !== undefined) {
-      const found = this.definition(named);
+      const found = findProfile(this.s.packs, named);
       if (found === undefined) this.ignored.push({ layer: "project", profile: named, reason: "profileUnknown" });
       else out.push({ id: named, layer: "project", values: found.def.values ?? {} });
     }

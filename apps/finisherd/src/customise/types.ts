@@ -4,7 +4,10 @@
 // pins (Task 13) build it and cache it by file metadata and a digest of the plugin rows.
 
 import type { CustomiseLayer } from "@finisher/contracts/errors";
-import type { CustomiseDoc, KernelKey, ProfileContribution, ProjectCustomise, SettingContribution } from "@finisher/core-types";
+import type { AliasKind, CustomiseDoc, KernelKey, ProfileContribution, ProjectCustomise, SettingContribution } from "@finisher/core-types";
+
+/** Local names of named definitions, by alias kind (`bold` for `@a/captions:bold`). */
+export type DefinitionsByKind = Readonly<Partial<Record<AliasKind, ReadonlyArray<string>>>>;
 
 export type { CustomiseLayer };
 
@@ -26,6 +29,13 @@ export interface SnapshotPack {
   readonly home: PackHome;
   /** A person's own pack (its `home` is `server` or `user`): its profiles apply at `home`, a pack's at `plugin`. */
   readonly person?: true;
+  /**
+   * fc §2.3 "A short name without an alias" (`plugins/provenance.ts` `shortName.flag`): a bare
+   * name reaches this pack's definitions (a bundled pack's), step 5 of §4.4.
+   */
+  readonly shortName?: true;
+  /** Its named definitions, by kind (Task 6). */
+  readonly definitions?: DefinitionsByKind;
   readonly settings: ReadonlyArray<SettingContribution>;
   readonly profiles: ReadonlyArray<ProfileContribution>;
 }
@@ -45,6 +55,8 @@ export interface ActiveProfile {
 /** The project layer: the project file when it is trusted (`null` while untrusted or changed, Task 8). */
 export interface SnapshotProject {
   readonly trusted: ProjectCustomise | null;
+  /** The trusted project's own saved prompts (`prompts/*.json`, agent §6.4), by name. */
+  readonly prompts?: ReadonlyArray<string>;
 }
 
 /** `managed` (agent §7.2): a ceiling, not a layer; a key it holds is locked to its value. */
@@ -67,6 +79,10 @@ export interface Snapshot {
   readonly project?: SnapshotProject;
   readonly local?: CustomiseDoc;
   readonly managed: ManagedDoc;
+  /** The kernel's own named definitions (bare, reserved), by kind. */
+  readonly kernelNames?: DefinitionsByKind;
+  /** The person's saved prompts in `settings.json` (`agents.savedPrompts`), by name. */
+  readonly savedPrompts?: ReadonlyArray<string>;
   readonly activeProfiles: ReadonlyArray<ActiveProfile>;
 }
 
