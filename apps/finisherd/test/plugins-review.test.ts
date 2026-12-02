@@ -781,6 +781,21 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     });
   }
 
+  test("an_empty_recovery_generation_is_refused_until_a_refresh_repairs_it", async () => {
+    // An older build's recovery committed an empty generation on a first refresh: an enable is
+    // refused until a refresh, which reads it as a fresh store, repairs it (approved scope).
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await run(s.life.disable("@acme/pack"));
+    const trust = join(f.serverData, "plugins", "trust", s.reg.rootSha256);
+    mkdirSync(join(trust, "gen-99", "roles"), { recursive: true });
+    writeFileSync(join(trust, "current"), "99");
+    const e = await failure(s.life.enable("@acme/pack"));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["REGISTRY_INVALID", "trustStore"]);
+    await run(s.plugins.refresh("team", CONSOLE));
+    expect((await run(s.life.enable("@acme/pack"))).enabled).toBe(true);
+  });
+
   test("removing_a_held_registry_ends_its_hold", async () => {
     // Review (codex): a hold outlived its registry and blocked its plugins' jobs for ever. It goes
     // with the registry; the plugins installed from it then follow the removal rules: they stay
@@ -834,6 +849,57 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
     expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => r.details.pluginId)).toEqual(["@acme/pack"]);
     expect(advisoriesHold(s.tables)(s.tables.installedFull("@acme/pack")!)).toBeUndefined();
+  });
+
+  test("a_failed_write_for_one_root_does_not_stop_the_others", async () => {
+    // Review (codex): the sweep returned at the first root whose revocations could not be
+    // recorded, so a later root's signed disable stayed unapplied. Every root is swept; each
+    // failed one is held; the first write error is the step's, at the end.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    const other = f.registry({ packages: ["@acme/spare@1.0.0"] });
+    await run(s.plugins.add({ cfg: { id: "other", path: other.dir }, root: { kind: "sha256", sha256: other.rootSha256 } }, CONSOLE));
+    await run(s.plugins.refresh("other", CONSOLE));
+    await install(s, "@acme/spare", { registry: "other" });
+    // `other` comes first in the sweep, and its revocation cannot be recorded.
+    // Its trusted metadata carries a disable that is not applied yet (the native step alone).
+    f.publish(other, { advisories: [advisory("@acme/spare", "1.0.0")] });
+    await s.native.registryRefresh("other", true);
+    const strict = s.audit.appendStrict.bind(s.audit);
+    s.audit.appendStrict = (e) => {
+      if ((e.details as { registryId?: string } | undefined)?.registryId === "other") throw new Error("database or disk is full");
+      strict(e);
+    };
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    expect(Exit.isFailure(await Effect.runPromiseExit(s.plugins.refresh("team", CONSOLE)))).toBe(true);
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
+    expect(s.tables.installedOne("@acme/spare")).toMatchObject({ state: "active" });
+    const held = advisoriesHold(s.tables);
+    expect(held(s.tables.installedFull("@acme/spare")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
+    expect(held(s.tables.installedFull("@acme/pack")!)).toBeUndefined();
+  });
+
+  test("a_database_refusing_both_writes_still_holds_the_root_in_this_process", async () => {
+    // Fable ruling on #877: the revocation's write and the hold's row both fail. The root is held
+    // in memory for this process (the start sweep derives it again), and the step fails with the
+    // revocation's own error, not a defect from the hold's write.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    s.audit.appendStrict = () => {
+      throw Object.assign(new Error("database or disk is full"), { code: "IO_ERROR", details: { op: "write" }, finNode: true });
+    };
+    const db = s.tables.store.db;
+    const prepare = db.prepare.bind(db);
+    db.prepare = ((sql: string) => {
+      if (sql.startsWith("INSERT INTO meta") && sql.includes("'1'")) throw new Error("database or disk is full");
+      return prepare(sql);
+    }) as typeof db.prepare;
+    const e = await failure(s.plugins.refresh("team", CONSOLE));
+    db.prepare = prepare;
+    expect(e?.code).toBe("IO_ERROR");
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "active" });
+    expect(advisoriesHold(s.tables)(s.tables.installedFull("@acme/pack")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
   });
 
   test("a_crash_between_a_removal_and_its_hold_cleanup_is_repaired_at_start", async () => {

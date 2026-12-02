@@ -127,7 +127,7 @@ impl Adapter {
         })?;
         self.store.save_root(version, &bytes)?;
         if rotates_online_keys(&prev, &bytes) {
-            let mut files = self.store.current()?;
+            let mut files = self.store.current_for_refresh()?;
             let ts = files.remove("timestamp.json").is_some();
             let snap = files.remove("snapshot.json").is_some();
             // Only when there is a timestamp or snapshot to drop: a store's first refresh has

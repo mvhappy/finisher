@@ -247,11 +247,32 @@ impl TrustStore {
         self.dir.join(format!("gen-{k}"))
     }
 
-    /// The trusted generation: file name (`timestamp.json`, `roles/<role>.json`, …) → bytes.
+    /// The trusted generation: file name (`timestamp.json`, `roles/<role>.json`, …) → bytes;
+    /// one that is not what `commit` writes is an error.
     pub(crate) fn current(&self) -> Result<BTreeMap<String, Vec<u8>>, TufError> {
+        let (out, dir) = self.read_current()?;
+        if let Some(dir) = dir {
+            whole(&out, &dir)?;
+        }
+        Ok(out)
+    }
+
+    /// [`TrustStore::current`] for a refresh: a generation with no files at all (an older
+    /// build's recovery on a first refresh) reads as none, a fresh store the refresh repairs;
+    /// anything partial is still an error (review, codex; approved scope).
+    pub(crate) fn current_for_refresh(&self) -> Result<BTreeMap<String, Vec<u8>>, TufError> {
+        let (out, dir) = self.read_current()?;
+        if let Some(dir) = dir.filter(|_| !out.is_empty()) {
+            whole(&out, &dir)?;
+        }
+        Ok(out)
+    }
+
+    /// The files of the generation `current` names, and its directory (none without one).
+    fn read_current(&self) -> Result<(BTreeMap<String, Vec<u8>>, Option<PathBuf>), TufError> {
         let mut out = BTreeMap::new();
         let Some(k) = self.current_gen()? else {
-            return Ok(out);
+            return Ok((out, None));
         };
         let dir = self.gen_dir(k);
         if !dir.is_dir() {
@@ -267,27 +288,6 @@ impl TrustStore {
             if let Some(b) = read_opt(&dir.join(name))? {
                 out.insert(name.to_string(), b);
             }
-        }
-        // What `commit` writes: a refresh's whole set (timestamp, snapshot, targets, roles), or a
-        // fast-forward recovery's, the previous generation less its timestamp and snapshot (and
-        // only when it had them, so never before a first full refresh). So every generation has
-        // its `targets.json`, and timestamp and snapshot come together; anything else is
-        // damaged, never "no targets", which would read as no advisories (review, codex).
-        let has = |n: &str| out.contains_key(n);
-        let missing = if !has("targets.json") {
-            Some("targets.json")
-        } else if has("timestamp.json") && !has("snapshot.json") {
-            Some("snapshot.json")
-        } else if has("snapshot.json") && !has("timestamp.json") {
-            Some("timestamp.json")
-        } else {
-            None
-        };
-        if let Some(name) = missing {
-            return Err(TufError::invalid(
-                "trustStore",
-                format!("{} is missing {name}", dir.display()),
-            ));
         }
         let roles = dir.join("roles");
         // No `roles/` is a generation without delegations; any other failure to list it is an
@@ -306,7 +306,7 @@ impl TrustStore {
             }
         }
         read_tree(&dir.join(KEPT), KEPT, &mut out)?;
-        Ok(out)
+        Ok((out, Some(dir)))
     }
 
     /// The generations on disk.
@@ -446,6 +446,32 @@ fn read_tree(
         }
     }
     Ok(())
+}
+
+/// Whether `out` (the files of generation `dir`) is what `commit` writes: a refresh's whole
+/// set (timestamp, snapshot, targets, roles), or a fast-forward recovery's, the previous
+/// generation less its timestamp and snapshot (and only when it had them, so never before a
+/// first full refresh). So every generation has its `targets.json`, and timestamp and snapshot
+/// come together; anything else is damaged, never "no targets", which would read as no
+/// advisories (review, codex).
+fn whole(out: &BTreeMap<String, Vec<u8>>, dir: &Path) -> Result<(), TufError> {
+    let has = |n: &str| out.contains_key(n);
+    let missing = if !has("targets.json") {
+        Some("targets.json")
+    } else if has("timestamp.json") && !has("snapshot.json") {
+        Some("snapshot.json")
+    } else if has("snapshot.json") && !has("timestamp.json") {
+        Some("timestamp.json")
+    } else {
+        None
+    };
+    match missing {
+        Some(name) => Err(TufError::invalid(
+            "trustStore",
+            format!("{} is missing {name}", dir.display()),
+        )),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

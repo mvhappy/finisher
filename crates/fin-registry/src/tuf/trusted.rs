@@ -94,12 +94,20 @@ fn parse<T: serde::de::DeserializeOwned>(name: &str, b: &[u8]) -> Result<T, TufE
 }
 
 impl Trusted {
-    /// Loads the trusted set; the caller holds a lock of `store`.
-    fn load(store: &TrustStore) -> Result<Trusted, TufError> {
+    /// Loads the trusted set; the caller holds a lock of `store`. `layout`: whose completeness
+    /// rules apply (Finisher's own, or a generic repository's). `for_refresh`: a refresh reads a
+    /// generation with no metadata at all (an older build's recovery) as a fresh store, and
+    /// repairs it; every other read refuses it (review, codex; approved scope).
+    fn load(store: &TrustStore, layout: Layout, for_refresh: bool) -> Result<Trusted, TufError> {
         let (_, root) = store.latest_root()?.ok_or_else(|| {
             TufError::invalid("trustStore", "the trust store holds no root".to_string())
         })?;
-        Trusted::from_files(parse("root.json", &root)?, &store.current()?)
+        let files = if for_refresh {
+            store.current_for_refresh()?
+        } else {
+            store.current()?
+        };
+        Trusted::from_files(parse("root.json", &root)?, &files, layout)
     }
 }
 
@@ -158,12 +166,29 @@ impl TrustedRepo {
         TrustedRepo::open(store)
     }
 
-    /// Opens a store that [`TrustedRepo::init`] created, first removing what a crash left.
+    /// Opens a store that [`TrustedRepo::init`] created, first removing what a crash left, under
+    /// Finisher's layout rules.
     pub fn open(store: TrustStore) -> Result<Self, TufError> {
+        TrustedRepo::open_as(store, Layout::Finisher, false)
+    }
+
+    /// [`TrustedRepo::open`] under `layout`'s rules (`Layout::Generic`: the conformance client).
+    pub fn open_with_layout(store: TrustStore, layout: Layout) -> Result<Self, TufError> {
+        TrustedRepo::open_as(store, layout, false)
+    }
+
+    /// Opens a store to refresh it: a generation with no metadata at all (an older build's
+    /// recovery) reads as a fresh store, which the refresh repairs; anything partial is still
+    /// refused (review, codex; approved scope).
+    pub fn open_for_refresh(store: TrustStore) -> Result<Self, TufError> {
+        TrustedRepo::open_as(store, Layout::Finisher, true)
+    }
+
+    fn open_as(store: TrustStore, layout: Layout, for_refresh: bool) -> Result<Self, TufError> {
         store.recover()?;
         let trusted = {
             let _lock = store.lock_shared()?;
-            Trusted::load(&store)?
+            Trusted::load(&store, layout, for_refresh)?
         };
         Ok(TrustedRepo {
             store,
@@ -246,7 +271,7 @@ impl TrustedRepo {
         let _lock = self.store.lock()?;
         self.store.clear_scratch();
         let before = self.versions();
-        self.trusted = Trusted::load(&self.store)?;
+        self.trusted = Trusted::load(&self.store, policy.layout, true)?;
         let r = self.refresh_inner(t, policy, clock, before);
         self.store.clear_scratch();
         r
@@ -268,7 +293,7 @@ impl TrustedRepo {
             .ok_or_else(|| TufError::invalid("trustStore", "no trusted root".to_string()))?;
         let ds = self.store.scratch("datastore")?;
         for name in ["timestamp.json", "snapshot.json"] {
-            if let Some(b) = self.store.current()?.get(name) {
+            if let Some(b) = self.store.current_for_refresh()?.get(name) {
                 let p = ds.join(name);
                 std::fs::write(&p, b).map_err(|e| TufError::io("write", &p, e))?;
             }
@@ -315,7 +340,7 @@ impl TrustedRepo {
         checks::root(repo.root())?;
         checks::delegations(repo.targets(), repo.snapshot(), policy.layout)?;
         let mut files = promoted_files(&repo, &st.served)?;
-        let mut fresh = Trusted::from_files(repo.root().clone(), &files)?;
+        let mut fresh = Trusted::from_files(repo.root().clone(), &files, policy.layout)?;
         if policy.layout == Layout::Finisher {
             let advisories: Vec<TargetInfo> = fresh.targets().filter(is_advisories).collect();
             for info in advisories {
@@ -333,7 +358,7 @@ impl TrustedRepo {
         report
             .warnings
             .extend(freshness::check(&fresh, policy, now)?);
-        let changed = self.store.current()? != files;
+        let changed = self.store.current_for_refresh()? != files;
         if changed {
             self.store.commit(&files)?;
         }
@@ -524,6 +549,7 @@ impl Trusted {
     fn from_files(
         root: Signed<Root>,
         files: &BTreeMap<String, Vec<u8>>,
+        layout: Layout,
     ) -> Result<Trusted, TufError> {
         let mut roles = BTreeMap::new();
         let mut kept = BTreeMap::new();
@@ -546,7 +572,11 @@ impl Trusted {
             roles,
             kept,
         };
-        trusted.roles_whole()?;
+        // Finisher's layout only: a generic repository (the `tuf-conformance` client) may delegate
+        // a role it never loads, as its documented behaviour says (`Layout::Generic`).
+        if layout == Layout::Finisher {
+            trusted.roles_whole()?;
+        }
         Ok(trusted)
     }
 

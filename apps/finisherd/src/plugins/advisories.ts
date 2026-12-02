@@ -94,16 +94,20 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
     Effect.uninterruptible(
       Effect.gen(function* () {
         const out: Revoked[] = [];
+        // The first revocation write that failed: every root is swept first (review, codex).
+        let unwritten: FinError | undefined;
         for (const r of tables.registries()) {
           const read = yield* Effect.exit(revoke(r.id, by));
           if (Exit.isFailure(read)) {
             const error = Exit.findErrorOption(read);
             // Revocations read and not recorded (the transaction rolled back, an audit row could not
-            // be written): the root's jobs are held until a sweep records them, and the step fails
-            // with the write's error, whatever it was for (review, codex).
+            // be written): the root's jobs are held until a sweep records them, the other roots are
+            // still swept, and the step fails with the first write's error at the end, whatever it
+            // was for (review, codex).
             if (Option.isSome(error) && error.value instanceof Unwritten) {
               unread(tables, r.rootSha256, true);
-              return yield* Effect.fail(error.value.error);
+              unwritten ??= error.value.error;
+              continue;
             }
             if (atStart) unread(tables, r.rootSha256, true);
             if (r.id === required) return yield* Effect.failCause(read.cause as Cause.Cause<FinError>);
@@ -113,6 +117,7 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
           unread(tables, r.rootSha256, false);
           out.push(...read.value);
         }
+        if (unwritten !== undefined) return yield* Effect.fail(unwritten);
         return out;
       }),
     );
@@ -147,10 +152,21 @@ const UNREAD = "plugins.advisoriesUnread.";
  * of that root's metadata ends it, never one of another root under a reused id.
  */
 function unread(tables: PluginTables, root: string, on: boolean): void {
-  const db = tables.store.db;
-  if (on) db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING").run(UNREAD + root);
-  else db.prepare("DELETE FROM meta WHERE key = ?").run(UNREAD + root);
+  // In memory first, for this process, whatever the database does (Fable ruling on #877): a
+  // database refusing the row still holds the root here, and the start sweep derives it again.
+  if (on) heldHere.add(root);
+  else heldHere.delete(root);
+  try {
+    const db = tables.store.db;
+    if (on) db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING").run(UNREAD + root);
+    else db.prepare("DELETE FROM meta WHERE key = ?").run(UNREAD + root);
+  } catch {
+    // Not persisted: the in-memory hold stands, and the caller's own error is the one returned.
+  }
 }
+
+/** The roots held in this process (`unread`): checked alongside the persisted rows. */
+const heldHere = new Set<string>();
 
 /**
  * Registry `id` (root `root`) was removed: the hold of its root ends with it unless another
@@ -170,8 +186,7 @@ export function holdRemoved(tables: PluginTables, root: string): void {
 export function dropOrphanHolds(tables: PluginTables): void {
   const roots = new Set(tables.registries().map((r) => r.rootSha256));
   const keys = tables.store.db.prepare("SELECT key FROM meta WHERE key LIKE ?").all(`${UNREAD}%`) as Array<{ key: string }>;
-  for (const k of keys) {
-    const root = k.key.slice(UNREAD.length);
+  for (const root of [...keys.map((k) => k.key.slice(UNREAD.length)), ...heldHere]) {
     if (!roots.has(root)) unread(tables, root, false);
   }
 }
@@ -186,7 +201,7 @@ export function dropOrphanHolds(tables: PluginTables): void {
 export function advisoriesHold(tables: PluginTables): (row: { readonly id: string; readonly rootSha256?: string | null | undefined }) => FinError | undefined {
   return (row) => {
     const keys = tables.store.db.prepare("SELECT key FROM meta WHERE key LIKE ?").all(`${UNREAD}%`) as Array<{ key: string }>;
-    const held = new Set(keys.map((k) => k.key.slice(UNREAD.length)));
+    const held = new Set([...keys.map((k) => k.key.slice(UNREAD.length)), ...heldHere]);
     if (!held.has(row.rootSha256 as string)) return undefined;
     return finError(
       "PLUGIN_RUNTIME_UNAVAILABLE",

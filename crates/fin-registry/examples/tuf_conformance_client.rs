@@ -113,7 +113,8 @@ fn run(a: Args) -> Result<(), String> {
             let url = a.metadata_url.ok_or("--metadata-url is required")?;
             let targets = a.target_base_url.clone().unwrap_or_else(|| url.clone());
             let t = Arc::new(HttpTransport::new(&url, &targets));
-            let mut repo = TrustedRepo::open(store(&dir)?).map_err(tuf)?;
+            let mut repo =
+                TrustedRepo::open_with_layout(store(&dir)?, Layout::Generic).map_err(tuf)?;
             let r = repo.refresh(t.clone(), &POLICY, clock()?.as_ref());
             mirror(&dir, &repo)?;
             r.map_err(tuf)?;
