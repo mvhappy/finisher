@@ -72,7 +72,8 @@ function hookDecision(deps: JobSubmitDeps, via: string, entry: string): PluginAu
   if (record === undefined || basis === undefined || record.version !== version) {
     return finError(
       "PLUGIN_PERMISSION_DENIED",
-      `a hook of ${plugin} started for an agent's call cannot queue its analysis: the plugin can send data out and agents must ask before running it`,
+      // The call reply carries only code, message and details (`JobError`): the way out is in the message too.
+      `a hook of ${plugin} started for an agent's call cannot queue its analysis: the plugin can send data out and agents must ask before running it; a person who trusts it can let agents call it without asking (finisherd plugin agents ${plugin} allow)`,
       { perm: "jobs:submit", reason: "egressHook", plugin },
       `No person can be asked from inside a hook. A person who trusts ${plugin} can let agents call it without asking (finisherd plugin agents ${plugin} allow).`,
     );

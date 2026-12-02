@@ -14,11 +14,25 @@ const TABLE = {
   version: 2,
   expr: { ops: ["path", "eq", "not"], maxNodes: 32, maxDepth: 8 },
   contextPaths: ["playhead"],
+  contextIdPaths: ["selection.ids"],
   liveSources: ["transport.time"],
   elements: ["text", "meter"],
   reservedElements: ["view"],
   liveElements: ["text", "meter"],
   fieldKinds: ["bool"],
+  themeTokens: [{ name: "bg-canvas", category: "color", kind: "color" }],
+  lockedTokens: [{ name: "focus-ring", category: "focusRing" }],
+  dockZones: ["left", "right", "floating", "window:secondary"],
+  baseThemes: { dark: { "bg-canvas": "#111318" }, light: { "bg-canvas": "#f7f8fa" } },
+  commandCategories: ["edit"],
+  icons: ["sparkles"],
+  menuLocations: ["palette"],
+  toolbarZones: ["main"],
+  chordModifiers: ["mod", "shift", "alt"],
+  chordKeys: ["k", "escape"],
+  reservedChords: ["escape", "mod+escape"],
+  panelEscapeChord: "escape",
+  trustActions: ["trust.approve"],
   spaces: [{ name: "canvas", on: "preview" }, { name: "time", on: "timeline" }],
   gestures: ["point", "rect"],
   gestureOptions: ["fine"],
@@ -48,11 +62,20 @@ test("ui_tables_mirror_the_export", () => {
 
 test("ui_tables_refuse_another_version_or_shape", () => {
   const bads = [{ ...TABLE, version: 1 }, { ...TABLE, expr: { ops: [] } }, { ...TABLE, elements: "text" }, undefined];
-  bads.push({ ...TABLE, spaces: [{ name: "canvas", on: "elsewhere" }] }, { ...TABLE, gestures: "point" }, { ...TABLE, clipMarksMax: "200" });
+  bads.push(
+    { ...TABLE, spaces: [{ name: "canvas", on: "elsewhere" }] },
+    { ...TABLE, gestures: "point" },
+    { ...TABLE, clipMarksMax: "200" },
+    { ...TABLE, panelEscapeChord: 42 },
+    { ...TABLE, panelEscapeChord: null },
+  );
   for (const bad of bads) {
     const r = root({ title: "FinCore", "x-ui": bad, $defs: {} });
     const out = gen(r);
     assert.notEqual(out.code, 0, JSON.stringify(bad));
     assert.match(out.out, /x-ui/);
   }
+  const nonStr = gen(root({ title: "FinCore", "x-ui": { ...TABLE, panelEscapeChord: 42 }, $defs: {} }));
+  assert.notEqual(nonStr.code, 0);
+  assert.match(nonStr.out, /panelEscapeChord is not a string/);
 });

@@ -155,15 +155,20 @@ export function branchProtected(tag: string, branch: string): FinError {
 
 export function approvalRequired(tag: string, approvalId: string, reason: string, ask?: Pick<Ask, "command" | "rule" | "authorization">): FinError {
   // No card holds this ask (no running session to hold one): nothing in the app lists it. An egress ask
-  // names what a person can do about it, the plugin's tick (8J Task 4b; `finisherd plugin agents`).
-  const plugin = ask?.rule === PLUGIN_EGRESS_RULE ? (ask.authorization?.plugin ?? /^plugin:(@[^/]+\/[^/]+)\//.exec(ask.command ?? "")?.[1]) : undefined;
+  // says so, and names what a person can do about it when its plugin is known: the plugin's tick (8J
+  // Task 4b; `finisherd plugin agents`). An unresolved one (`plugin:?/…`) names none.
+  const egress = ask?.rule === PLUGIN_EGRESS_RULE;
+  const plugin = egress ? (ask.authorization?.plugin ?? /^plugin:(@[^/]+\/[^/]+)\//.exec(ask.command ?? "")?.[1]) : undefined;
+  const noCard = "No approval card holds this request: it was not carried out, and retrying does not change that.";
   return finError(
     "APPROVAL_REQUIRED",
     `${tag} waits for a person's approval: ${reason}`,
     { tag, approvalId, reason },
-    plugin === undefined
+    !egress
       ? "A person must approve this first. Ask the owner of this Finisher server to look at the request in the Finisher app."
-      : `No approval card holds this request: it was not carried out, and retrying does not change that. A person who trusts ${plugin} can let agents call it without asking: \`finisherd plugin agents ${plugin} allow\` (or the same setting in the Finisher app's plugin manager). They are then no longer asked for any call into it.`,
+      : plugin === undefined
+        ? `${noCard} The plugin it would run cannot be identified (an analyzer or plugin this server does not know, or whose record cannot be read), so it is never let through unasked. Check the name you called.`
+        : `${noCard} A person who trusts ${plugin} can let agents call it without asking: \`finisherd plugin agents ${plugin} allow\` (or the same setting in the Finisher app's plugin manager). They are then no longer asked for any call into it.`,
   );
 }
 

@@ -60,6 +60,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { seedAccountKey } from "./account-key.ts";
 import { putFinOnPath } from "./fin-path.ts";
 import { seedFonts, type TaskFont } from "./fonts.ts";
+import { startTimeoutMs } from "./start-timeout.ts";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -81,7 +82,6 @@ interface E2eLib {
   socketCall(server: ServerRef, tag: string, payload: unknown, credential?: string, options?: { confirm?: boolean }): Promise<unknown>;
   socketSession<T>(server: ServerRef, credential: string, f: (s: Session) => Promise<T>): Promise<T>;
   consoleRpc(server: ServerRef, tag: string, payload: unknown, options?: { confirm?: boolean }): Promise<unknown>;
-  START_TIMEOUT_MS: number;
 }
 
 let libs: Promise<{ lib: E2eLib }> | undefined;
@@ -295,6 +295,7 @@ export interface StartOptions {
   readonly fonts?: readonly TaskFont[];
   /** The eval ledger's account key (`account-key.ts`), seeded into a server data folder that has none. */
   readonly accountKey?: string;
+  readonly startTimeoutMs?: number; // how long it may take to become ready (`start-timeout.ts`: 10 min by default)
 }
 
 /**
@@ -523,7 +524,7 @@ export async function startServer(o: StartOptions): Promise<EvalServer> {
           return undefined; // mid-write
         }
       },
-      lib.START_TIMEOUT_MS,
+      startTimeoutMs(o.startTimeoutMs),
       tail,
     );
   } catch (e) {
