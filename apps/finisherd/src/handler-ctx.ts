@@ -44,7 +44,7 @@ import { mediaCapabilities } from "./media/caps.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { refreshPolicy } from "./media/refresh-wiring.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
-import { libraryStageGate, libraryRefusal, stagePluginOf } from "./analysis/stage-gate.ts";
+import { declaredStages, libraryStageGate, libraryRefusal, stagePluginOf } from "./analysis/stage-gate.ts";
 import { enablerReach } from "./library/stage-enablers.ts";
 import { egressNow, pluginRecordOrNone } from "./library/stage-hold.ts";
 import { cataloguedAt } from "./library/reach.ts";
@@ -221,6 +221,7 @@ export const makeHandlerCtx = Effect.gen(function* () {
     const of = spec.plugin !== undefined ? { plugin: spec.plugin, appInstalled: spec.appInstalled === true } : stagePluginOf({}, spec.name);
     return of !== undefined && egressNow(pluginRecordOrNone(agentRuntime.pluginRecords, of.plugin), of.appInstalled);
   };
+  library.stages.declared = () => declaredStages({});
   if (pluginCommands !== undefined) pluginCommands.host.stageReach = stageReach;
   const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, stageGate, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, lifts: agentRuntime.lifts, minutes: renderMinutes(registry), naming: agentRuntime.naming, plugins: agentRuntime.pluginRecords }), ...agentRuntime.hookWiring.policies];
   // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.

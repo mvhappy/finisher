@@ -66,13 +66,14 @@ export function enablersAfter(prev: { readonly stages: ReadonlyArray<string>; re
 }
 
 type EnabledLib = { readonly stages: ReadonlyArray<string>; readonly stageEnablers?: Enablers };
-type EnabledSpec = { readonly name: string; readonly job?: unknown; readonly appInstalled?: boolean };
+type EnabledSpec = { readonly name: string; readonly job?: unknown; readonly plugin?: string; readonly appInstalled?: boolean };
 
 /** Who was recorded enabling `spec` in `lib`, else undefined (module docs). */
 export function recordedEnablerOf(lib: EnabledLib, spec: EnabledSpec): string | undefined {
   const recorded = lib.stageEnablers ?? {};
   if (lib.stages.length > 0) return recorded[spec.name];
-  if (spec.job === undefined || spec.appInstalled === true) return SYSTEM_ENABLER;
+  // A stage that runs no plugin code (no job, no plugin named) or one of a plugin the app installs.
+  if ((spec.job === undefined && spec.plugin === undefined) || spec.appInstalled === true) return SYSTEM_ENABLER;
   return recorded[DEFAULTS];
 }
 

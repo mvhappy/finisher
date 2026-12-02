@@ -227,8 +227,10 @@ class WarmAttempt extends AttemptBase {
     if (control.requested !== undefined || this.fault !== undefined) {
       return this.#early(this.fault === undefined ? { ok: false, error: stopped(), cause: "stopped" } : { ok: false, ...this.fault });
     }
-    // The family's refusal right before `start` (#877: a library stage held while the job's
-    // preparation yielded): no `start`, and the worker stays the pool's.
+    // The family's last word, synchronously before `start` and before the job counts as served
+    // (#877: a library stage held while the job's preparation yielded): no `start`, the attempt
+    // ends here (`#early`), and the worker stays the pool's. The pool's own check before
+    // (`warm.ts`) retires a worker whose plugin went; this one keeps it.
     const refused = usableNow(this.a.family, this.a.row);
     if (refused !== undefined) return this.#early({ ok: false, error: refused, cause: "refused" });
     this.#link.started();

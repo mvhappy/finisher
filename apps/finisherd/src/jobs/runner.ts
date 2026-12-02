@@ -351,6 +351,13 @@ class ColdAttempt extends AttemptBase {
       this.failWith(mismatch, "mismatch", "jobEnded");
       return;
     }
+    // The family's last word, synchronously before the `start` is written (#877: a library
+    // stage's enabler revoked while the worker came up): no `start`; the cold worker goes.
+    const refused = usableNow(family, this.a.row);
+    if (refused !== undefined) {
+      this.failWith(refused, "refused", "jobEnded");
+      return;
+    }
     this.sendStart(memoryBytes, grants);
   }
 

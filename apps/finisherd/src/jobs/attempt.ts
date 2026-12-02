@@ -226,13 +226,6 @@ export abstract class AttemptBase {
     const params = kind.workerParams === undefined ? this.a.params : kind.workerParams(this.a.params as never);
     const extra = workerExtra(this.a.extra);
     if (this.proc === undefined) return;
-    // The family's refusal again, synchronously before the `start` is written (#877: a library
-    // stage's enabler revoked while the worker came up or the job's preparation yielded): no `start`.
-    const refused = usableNow(this.a.family, row);
-    if (refused !== undefined) {
-      this.failWith(refused, "refused", "jobEnded");
-      return;
-    }
     this.started = true;
     this.#diagnostics = env.diagnostics();
     const job: StartJob = {

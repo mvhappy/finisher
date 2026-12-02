@@ -32,14 +32,30 @@ test("cold_revoked_between_program_and_hello_starts_nothing", { timeout: 60_000 
   expect(v.result).toBeUndefined();
 });
 
-test("warm_revoked_after_the_worker_was_taken_starts_nothing", { timeout: 60_000 }, async () => {
+test("warm_refused_at_the_final_check_ends_early_and_frees_the_worker", { timeout: 60_000 }, async () => {
   let asked = 0;
-  // The pool's check passes (the first ask); the enabler is revoked before `start` (the next).
-  const t = await testEngine({ testKinds: { families: { test: { usable: () => (++asked >= 2 ? HELD : undefined) } } } });
+  // The pool's check passes (the first ask); the enabler is revoked before `start`: refused at the
+  // final check (the second) only.
+  const t = await testEngine({ testKinds: { families: { test: { usable: () => (++asked === 2 ? HELD : undefined) } } } });
   const v = await t.runJob("test.warm", { value: 1 });
-  expect(asked).toBeGreaterThanOrEqual(2);
+  expect(asked).toBe(2);
   expect(v).toMatchObject({ state: "failed", attempts: 1, error: { code: "STAGE_HELD" } });
   expect(v.result).toBeUndefined();
+  // Its slot is free and the worker is the pool's: the next job runs on it.
+  const [worker] = t.engine.workers().warm;
+  expect(worker).toMatchObject({ state: "ready", served: 0 });
+  const next = await t.runJob("test.warm", { value: 2 });
+  expect(next).toMatchObject({ state: "succeeded" });
+  expect(t.engine.workers().warm).toEqual([expect.objectContaining({ pid: worker!.pid, served: 1 })]);
+});
+
+test("warm_attempt_asks_twice_the_pool_and_the_final_check", { timeout: 60_000 }, async () => {
+  let asked = 0;
+  // The final check is the last one: none inside the start path after it, where a refusal could
+  // not end the attempt (the job would keep its slot and the worker stay busy).
+  const t = await testEngine({ testKinds: { families: { test: { usable: () => (++asked, undefined) } } } });
+  expect(await t.runJob("test.warm", { value: 1 })).toMatchObject({ state: "succeeded" });
+  expect(asked).toBe(2);
 });
 
 test("cold_held_at_dispatch_is_deterministic_not_a_spawn_retry", { timeout: 60_000 }, async () => {

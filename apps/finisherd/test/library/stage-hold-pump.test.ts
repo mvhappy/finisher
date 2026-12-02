@@ -166,6 +166,43 @@ describe("round 6: what the pump binds after preparation, and what the view show
     expect((await rows(w)).filter((r) => r.state === "queued" || r.state === "done")).toEqual([]);
   });
 
+  test("reregistered_during_preparation_submits_nothing_and_spends_no_attempt", { timeout: 120_000 }, async () => {
+    let asked = 0;
+    const w = await world((base) => ({
+      ...base,
+      params: async (files, ctx) => {
+        asked++;
+        if (asked === 1) {
+          // A plugin update while the job's params are made: same stage and recipe version, another
+          // package (here: one that applies to nothing, so the new registration launches nothing either).
+          await w.rig.svc.stages.unregister("t.net");
+          w.rig.svc.registerStage({ ...base, plugin: NET, appliesTo: () => false });
+        }
+        return base.params(files, ctx);
+      },
+    }));
+    const before = jobs(w).length;
+    await setLibrary(w.rig.svc, w.lib, { stages: ["t.other", "t.net"] }, PERSON);
+    await eventually(async () => asked > 0);
+    await settle(w);
+    expect(jobs(w)).toHaveLength(before);
+    expect((await rows(w)).filter((r) => r.state === "failed" || r.state === "queued" || r.attempts > 0)).toEqual([]);
+  });
+
+  test("held_default_analyzer_waiting_for_a_model_is_warned", { timeout: 120_000 }, async () => {
+    const w = await world();
+    await w.rig.svc.stages.unregister("t.net");
+    w.egress = true;
+    // An analyzer's default stage, declared but not registered (its model is not ready).
+    w.rig.svc.stages.declared = () => [{ name: "t.model", plugin: NET, appInstalled: false, default: true }];
+    w.rig.svc.stages.egressOf = (spec) => spec.plugin === NET && w.egress;
+    await setLibrary(w.rig.svc, w.lib, { stages: [] }, AGENT);
+    expect(held(w).map((x) => x.details)).toEqual([{ stage: "t.model", reason: "needsPerson" }]);
+    // A person's default list: not held.
+    await setLibrary(w.rig.svc, w.lib, { stages: [] }, PERSON);
+    expect(held(w)).toEqual([]);
+  });
+
   test("held_warning_names_the_library_by_id_and_covers_a_configured_stage_not_registered", { timeout: 120_000 }, async () => {
     const w = await world();
     w.egress = true;

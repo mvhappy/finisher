@@ -80,8 +80,11 @@ export function stageHeldWarning(library: string, stage: string, reason: StageHo
   return { code: STAGE_HELD, message: `${WHY(stage)} ${FIX(library)}`, details: { stage, reason } };
 }
 
-/** A stage as the hold reads it: a registered one's spec, or only the name of one a list names that is not registered now. */
+/** A stage as the hold reads it: a registered one's spec, or what is known of one not registered now. */
 export type HoldSpec = Pick<StageSpec, "name"> & Partial<Pick<StageSpec, "job" | "plugin" | "appInstalled">>;
+
+/** A library stage an analyzer declares (`analysis/stage-gate.ts` `declaredStages`): its plugin, and whether an empty list runs it. */
+export type DeclaredStage = HoldSpec & { readonly plugin: string; readonly default: boolean };
 
 /** What the pump asks the hold of (`StagePump.egressOf`, `enablerReaches`; set by `handler-ctx.ts`). */
 export interface HoldHooks {
@@ -105,12 +108,15 @@ export function stageHost(row: Omit<HeldLib, "name">, spec: HoldSpec): { readonl
 
 /**
  * The held ones of library `row`'s stages, as its view's warnings: the registered stages it runs
- * (`registered`), and each stage its list names that is not registered now (one waiting for a
- * model, or for its plugin), which runs once it is.
+ * (`registered`), and each it would run that is not registered now (one waiting for a model, or
+ * for its plugin), which runs once it is: a stage its list names, or with an empty list each
+ * default stage an analyzer declares (`declared`).
  */
-export function heldWarnings(h: HoldHooks, row: HeldLib, registered: ReadonlyArray<StageSpec>): LibraryWarning[] {
+export function heldWarnings(h: HoldHooks, row: HeldLib, registered: ReadonlyArray<StageSpec>, declared: ReadonlyArray<DeclaredStage> = []): LibraryWarning[] {
   const named = new Set(registered.map((s) => s.name));
-  const specs: HoldSpec[] = [...registered, ...row.stages.filter((n) => !named.has(n)).map((name) => ({ name }))];
+  const byName = new Map(declared.map((d) => [d.name, d] as const));
+  const waiting: HoldSpec[] = row.stages.length > 0 ? row.stages.filter((n) => !named.has(n)).map((name) => byName.get(name) ?? { name }) : declared.filter((d) => d.default && !named.has(d.name));
+  const specs: HoldSpec[] = [...registered, ...waiting];
   return specs.flatMap((s) => {
     const reason = holdOf(h, row, s);
     return reason === undefined ? [] : [stageHeldWarning(row.id, s.name, reason)];

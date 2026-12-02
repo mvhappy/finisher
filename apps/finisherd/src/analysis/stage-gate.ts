@@ -117,6 +117,13 @@ function stagesOf(d: StageGateDeps, stages: readonly unknown[]): { readonly acti
   return { activated, unknown };
 }
 
+/** The library stages the analyzers declare (`library/stage-hold.ts` `DeclaredStage`), registered or not. */
+export function declaredStages(d: Pick<StageGateDeps, "analyzers">): Array<{ readonly name: string; readonly plugin: string; readonly appInstalled: boolean; readonly default: boolean }> {
+  return (d.analyzers ?? (() => analyzersFor(undefined)))()
+    .filter((r) => r.contribution.stage?.library === true)
+    .map((r) => ({ name: stageNameOf(r.plugin.id, r.contribution.id), plugin: r.plugin.id, appInstalled: installedBy.appAnalyzer(r.plugin), default: r.contribution.stage?.default === true }));
+}
+
 /** A library stage's plugin by its name, as the analyzers list it (a stage a list names that is not registered now: `library/stage-hold.ts`). */
 export function stagePluginOf(d: Pick<StageGateDeps, "analyzers">, name: string): { readonly plugin: string; readonly appInstalled: boolean } | undefined {
   const r = (d.analyzers ?? (() => analyzersFor(undefined)))().find((x) => x.contribution.stage?.library === true && stageNameOf(x.plugin.id, x.contribution.id) === name);
