@@ -17,7 +17,11 @@
 //
 // Review fixes (T10): writes to one target (a project's file, its `local` row, the server file,
 // the user layer) run one after another in this process, so two edits never both read the same
-// old document; an edit changes only its own field and keeps everything else as read; and a write
+// old document. At most `QUEUE_MAX` wait per target (past it `INVALID_REQUEST {field: layer,
+// reason: busy}`); one whose caller left before its turn (`signal`) never starts, and one that
+// started finishes with its `commit` (the audit) inside the same turn, so nothing is written
+// unaudited. A project's write first checks that its folder still holds that project
+// (`finisher.project.json`'s id): a stale index entry never sends it into another project; an edit changes only its own field and keeps everything else as read; and a write
 // whose output its layer's reader could not read back (`CONFIG_FILE_MAX`) is refused
 // `INVALID_REQUEST {field: value, reason: fileFull}` before anything changes.
 
@@ -62,6 +66,18 @@ export interface WriterDeps {
 export interface Written {
   readonly customiseHash?: string;
   readonly trustMoved?: boolean;
+}
+
+/** Writes waiting (or running) per target at most. */
+export const QUEUE_MAX = 16;
+/** `finisher.project.json` (`chain/resolve.ts` `PROJECT_FILE_MAX`): what a project's folder names itself. */
+const PROJECT_JSON = "finisher.project.json";
+const PROJECT_JSON_MAX = 64 * 1024;
+
+/** How a write is run: dropped if `signal` aborted before its turn; `commit` runs in its turn once it wrote. */
+export interface WriteRun {
+  readonly signal?: AbortSignal;
+  readonly commit?: (w: Written) => void;
 }
 
 /** How long the project file's read and write may take in the path worker (ms), as `remember`'s. */
@@ -147,18 +163,39 @@ export class LayerWriter {
   readonly #d: WriterDeps;
   /** Each target's last write: the next waits for it (one server process: no two edits read the same old document). */
   readonly #turns = new Map<string, Promise<unknown>>();
+  /** Writes waiting or running per target. */
+  readonly #pending = new Map<string, number>();
 
   constructor(d: WriterDeps) {
     this.#d = d;
   }
 
+  /** How many writes wait for (or run on) `layer`'s target (`projectId` for `local` and `project`). */
+  queued(layer: Checked["layer"], projectId?: string): number {
+    return this.#pending.get(layer === "server" || layer === "user" ? layer : `${layer}:${projectId}`) ?? 0;
+  }
+
   /** Writes `c` (checked by `set-check.ts`); `packs` are the snapshot's, for the profile a project file names. */
-  write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string): Promise<Written> {
+  write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string, run: WriteRun = {}): Promise<Written> {
     const target = c.layer === "server" || c.layer === "user" ? c.layer : `${c.layer}:${projectId}`;
-    const turn = (this.#turns.get(target) ?? Promise.resolve()).then(() => this.#write(c, projectId, packs, by));
+    const pending = this.#pending.get(target) ?? 0;
+    if (pending >= QUEUE_MAX) {
+      return Promise.reject(finError("INVALID_REQUEST", `customise.set: ${QUEUE_MAX} writes already wait for this layer`, { field: "layer", reason: "busy", layer: c.layer, max: QUEUE_MAX, ...(projectId === undefined ? {} : { projectId }) }, "retry in a moment"));
+    }
+    this.#pending.set(target, pending + 1);
+    const turn = (this.#turns.get(target) ?? Promise.resolve()).then(async () => {
+      // The caller left before this write's turn: it never starts.
+      if (run.signal?.aborted === true) throw finError("INVALID_REQUEST", "customise.set: the caller left before the write started", { field: "layer", reason: "cancelled" });
+      const written = await this.#write(c, projectId, packs, by);
+      run.commit?.(written);
+      return written;
+    });
     const tail = turn.catch(() => undefined);
     this.#turns.set(target, tail);
     void tail.then(() => {
+      const left = (this.#pending.get(target) ?? 1) - 1;
+      if (left <= 0) this.#pending.delete(target);
+      else this.#pending.set(target, left);
       if (this.#turns.get(target) === tail) this.#turns.delete(target);
     });
     return turn;
@@ -214,7 +251,9 @@ export class LayerWriter {
   #local(c: Checked, projectId: string, by: string): void {
     const row = this.#d.store.local(projectId);
     if (row !== undefined && "invalid" in row) throw finError("INVALID_REQUEST", `this project's local layer does not read: ${row.invalid}`, { field: "layer", reason: "unreadable", projectId });
-    const next = parseDoc(edited((row?.doc ?? {}) as Raw, c.target, c.value), "local");
+    // The row as stored, every field kept (a newer server's too); only the target changes.
+    const next = edited(row === undefined ? {} : (JSON.parse(row.text) as Raw), c.target, c.value);
+    parseDoc(next, "local");
     this.#d.store.setLocal(projectId, next, by);
   }
 
@@ -223,6 +262,7 @@ export class LayerWriter {
     if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
     const path = join(dir, PROJECT_CUSTOMISE_FILE);
     const io = this.#d.files ?? workerIo;
+    await this.#sameProject(io, dir, projectId);
     const got = await io.read(path, CONFIG_FILE_MAX);
     if (got === "late") throw projectRefused(projectId, "late", "its folder does not answer");
     if ("notRegular" in got) throw projectRefused(projectId, "notRegular", "not a regular file (a link, a folder or a FIFO)");
@@ -257,6 +297,28 @@ export class LayerWriter {
     // A compare-and-set: a trust decision made while the write ran stands.
     const trustMoved = trusted !== undefined && old.customiseHash !== undefined && trusted === old.customiseHash && this.#d.trust.moveCustomiseTrust(projectId, trusted, customiseHash);
     return { customiseHash, trustMoved };
+  }
+
+  /**
+   * The folder still holds `projectId` (its `finisher.project.json` names it), read in the path
+   * worker without following a link: a stale index entry (the project moved, another one sits in
+   * its old folder) is refused `INVALID_REQUEST {field: projectId, reason: anotherProject}`, so
+   * neither that project's file nor any trust record is touched.
+   */
+  async #sameProject(io: ProjectFileIo, dir: string, projectId: string): Promise<void> {
+    const got = await io.read(join(dir, PROJECT_JSON), PROJECT_JSON_MAX);
+    if (got === "late") throw projectRefused(projectId, "late", "its folder does not answer");
+    let id: unknown;
+    if (!("absent" in got) && !("notRegular" in got) && !("error" in got) && got.bytes !== undefined) {
+      try {
+        id = (JSON.parse(Buffer.from(got.bytes).toString("utf8")) as { id?: unknown } | null)?.id;
+      } catch {
+        id = undefined;
+      }
+    }
+    if (id !== projectId) {
+      throw finError("INVALID_REQUEST", `the folder recorded for project ${projectId} holds ${typeof id === "string" ? "another project" : "no project"} now`, { field: "projectId", reason: "anotherProject", projectId }, "open the project from where it is now, then retry");
+    }
   }
 
   /** `raw` as a layer document that reads (`doc.ts`), else `SETTINGS_INVALID`: it is never overwritten. */

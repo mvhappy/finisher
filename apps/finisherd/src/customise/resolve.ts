@@ -17,6 +17,7 @@
 // a project-layer value is never a path); one that does not fit is listed `invalidValue` or
 // `pathValue` and the next weaker layer answers.
 
+import { CUSTOMISE_VALUE_JSON_MAX } from "@finisher/contracts";
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
 import { findProfile } from "./packs.ts";
@@ -46,6 +47,12 @@ type KeySpec =
   | { readonly kind: "setting"; readonly plugin: string; readonly setting: SettingContribution; readonly home: CustomiseLayer };
 
 const PROVIDER_PREFIX = "defaults.provider.";
+
+/**
+ * Longer as JSON than `customise.get` carries a value (`CUSTOMISE_VALUE_JSON_MAX`): ignored
+ * `tooLarge` at its own layer, so a valid value of another layer still answers (T10 re-review).
+ */
+const tooLarge = (v: unknown): boolean => (JSON.stringify(v) ?? "").length > CUSTOMISE_VALUE_JSON_MAX;
 const PROFILES_ACTIVE = "profiles.active";
 
 /** A deep-frozen copy: what callers receive may be shared and must not change the table. */
@@ -200,7 +207,7 @@ class Resolution {
         continue;
       }
       known.push(key);
-      const fits = spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value);
+      const fits = !tooLarge(value) && (spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value));
       if (!fits) {
         this.badLocks.add(key);
         this.ignored.push({ layer: "managed", key, reason: "invalidValue" });
@@ -254,7 +261,7 @@ class Resolution {
     if (spec.kind === "kernel") {
       if (layer === "project" && !spec.row.projectSettable) return refuse("notProjectSettable");
       const problem = kernelValueProblem(spec.row, key, value);
-      return problem === undefined ? true : refuse(problem);
+      return problem !== undefined ? refuse(problem) : tooLarge(value) ? refuse("tooLarge") : true;
     }
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
     // validation refuses one in every pack's profiles, a person's own too).
@@ -264,7 +271,7 @@ class Resolution {
     if (!inScope) return refuse("notInScope");
     if (!settingValueOk(spec.setting, value)) return refuse("invalidValue");
     const problem = layer === "project" ? settingProjectProblem(spec.setting, value) : undefined;
-    return problem === undefined ? true : refuse(problem);
+    return problem !== undefined ? refuse(problem) : tooLarge(value) ? refuse("tooLarge") : true;
   }
 
   private docLayer(layer: CustomiseLayer, doc: CustomiseDoc | undefined): void {

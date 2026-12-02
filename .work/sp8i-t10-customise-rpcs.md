@@ -5,14 +5,16 @@
 
 ## Status
 - Built: contracts `customise.ts` + `rpc/customise.ts`, audit kind `customise.set`; finisherd `customise/{handlers,set-check,write,rpc}.ts`, `LayerWriter` on `CustomiseTag`, `patchSection` takes a function patch; index and mirror registries regenerated (`gen-registries.mjs`, both stages).
-- Pure tests green on the Mac (`customise-rpc.test.ts` 27/27); contracts suite green.
+- Pure tests green on the Mac (`customise-rpc.test.ts` 37/37); contracts suite green.
+- Codex re-review (6 blockers, 1 optional) fixed: `fix(chain)` indexedDir roots check, `fix(agent)` re-check before rename/removal, `fix(customise)` project identity, queue bound + cancel + audit in the write's turn, raw `local` edits, per-layer `tooLarge`, wired-handler and trusted-`none` tests.
 - Codex review (6 blockers, 2 optional) fixed in one `fix(customise)` commit: personPresent audience, `projectReach` resolver, per-target write queue, O_NOFOLLOW comparison in `writeFileAsk`, trust CAS (`RuleStore.moveCustomiseTrust`), reader-cap and value-size refusals, disabled plugins' keys, alias audit keys, field-only edits, `profiles.active` user/local only.
 
 ## Next step
-- Linux: `pnpm regen` check (index + mirror written on the Mac; the Rust schema export untouched), `pnpm test` (whole finisherd suite: payload fixtures, `every_rpc_is_named_or_rpc_only`, protocol/scope tests over every RPC), `pnpm gates`, `cargo test -p fin-core` (`names_rpc_gen.rs` gained three names); the path-worker and remember tests (`writeFileAsk` now compares through an `O_NOFOLLOW` fd) and the chain tests (new resolver `projectReach`).
+- Linux: `pnpm regen` check (index + mirror written on the Mac; the Rust schema export untouched), `pnpm test` (whole finisherd suite: payload fixtures, `every_rpc_is_named_or_rpc_only`, protocol/scope tests over every RPC), `pnpm gates`, `cargo test -p fin-core` (`names_rpc_gen.rs` gained three names); the path-worker and remember tests (`writeFileAsk` now compares through an `O_NOFOLLOW` fd) and the chain tests (new resolver `projectReach`, fact `indexedDir`).
+- Owner choice (optional): a dedicated `CUSTOMISE_BUSY` code instead of `INVALID_REQUEST {reason: busy}` needs a fin-errors row and a regen.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- Mac (after review fixes): pure vitest 123 passed (1 native-only failure, pre-existing), contracts vitest 269 passed, tsc finisherd + contracts clean, biome clean, gates private-door, principal-kind, file-size, test-waits, registries, envelopes, registry, cloud-imports, module-escapes, error-ledger green.
+- Mac (after re-review fixes): pure vitest 133 passed (1 native-only failure, pre-existing), contracts vitest 269 passed, tsc finisherd + contracts clean, biome clean, gates private-door, principal-kind, file-size, test-waits, registries, envelopes, registry, cloud-imports, module-escapes, error-ledger green.

@@ -23,7 +23,7 @@
 // - **Pins** (Task 13): a write of `profiles.active` or `ui.keymap` calls `pinned`, the hook
 //   point where the profiles' and keymap's content hashes will be recorded.
 
-import { auditDetailsValid, CUSTOMISE_VALUE_JSON_MAX, type FinError, type Principal } from "@finisher/contracts";
+import { auditDetailsValid, type FinError, type Principal } from "@finisher/contracts";
 import type { AliasKind } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { AuditInput } from "../control/audit.ts";
@@ -34,7 +34,7 @@ import { resolveValues } from "./resolve.ts";
 import { checkSet, type SetAsk } from "./set-check.ts";
 import type { LayerSources } from "./sources.ts";
 import type { Audience, CustomiseLayer, Ignored, Resolved } from "./types.ts";
-import type { LayerWriter } from "./write.ts";
+import type { LayerWriter, Written } from "./write.ts";
 
 type Guard = <A>(tag: string, self: Effect.Effect<A, FinError>) => Effect.Effect<A, FinError>;
 
@@ -80,19 +80,13 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
           const audience: Audience = d.presentOf(options) ? "person" : "agent";
           const { snapshot, problems } = yield* build(projectId);
           const r = resolveValues(snapshot, { ...(projectId === undefined ? {} : { projectId }), ...(keys === undefined ? {} : { keys }), audience });
-          // A value written by hand past what an answer carries (`CUSTOMISE_VALUE_JSON_MAX`) is left
-          // out, and listed for a person: never an answer that does not encode.
-          const tooLarge: Ignored[] = [];
+          // A value longer than an answer carries is ignored at its own layer by the resolver (`tooLarge`),
+          // so a valid weaker or stronger one still answers.
           const values = Object.entries(r.values)
             .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-            .flatMap(([key, v]) => {
-              const out = audience === "person" ? valueOut(key, v) : { key, valueJson: json(v.value), layer: v.layer };
-              if (out.valueJson.length <= CUSTOMISE_VALUE_JSON_MAX && !("overrides" in out && out.overrides?.some((o) => o.valueJson.length > CUSTOMISE_VALUE_JSON_MAX))) return [out];
-              tooLarge.push({ layer: v.layer, key, reason: "tooLarge" });
-              return [];
-            });
+            .map(([key, v]) => (audience === "person" ? valueOut(key, v) : { key, valueJson: json(v.value), layer: v.layer }));
           if (audience === "agent") return { values };
-          const ignored = [...r.ignored, ...tooLarge];
+          const ignored = r.ignored;
           return { values, ...(ignored.length === 0 ? {} : { ignored: ignored.map(ignoredOut) }), ...(problems.length === 0 ? {} : { problems: problems.map(problemOut) }) };
         }),
       ),
@@ -128,10 +122,13 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
           // Declarations of every installed plugin, a switched-off one's too: its keys stay its own to edit or remove.
           const declared = yield* Effect.tryPromise({ try: () => d.sources.declared(), catch: toFinError });
           const checked = yield* Effect.try({ try: () => checkSet(snapshot, ask, declared), catch: toFinError });
-          const written = yield* Effect.tryPromise({ try: () => d.writer.write(checked, ask.projectId, snapshot.packs, p.id), catch: toFinError });
           const removed = checked.value === null;
-          if (PINNED_KEYS.has(ask.key)) d.pinned?.({ layer: checked.layer, ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }), key: ask.key, value: checked.value });
-          const base = {
+          // The write's audit (and Task 13's pins) run in the write's own turn (`write.ts` `WriteRun`):
+          // a write that started is audited even if its caller has left; one still queued when the
+          // caller leaves (`signal`, aborted by the interruption) never starts.
+          const commit = (written: Written) => {
+            if (PINNED_KEYS.has(ask.key)) d.pinned?.({ layer: checked.layer, ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }), key: ask.key, value: checked.value });
+            const base = {
             rpc: "customise.set",
             layer: checked.layer,
             key: ask.key,
@@ -140,10 +137,12 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
             ...(written.customiseHash === undefined ? {} : { customiseHash: written.customiseHash }),
             ...(written.trustMoved === undefined ? {} : { trustMoved: written.trustMoved }),
           };
-          const withValue = !removed && !checked.guarded && checked.auditable ? { ...base, value: checked.value } : base;
-          // A value the row's schema does not take (an enum word outside the ref grammar) is left out, never the row.
-          const details = withValue !== base && auditDetailsValid("customise.set", withValue) ? withValue : base;
-          d.audit.append({ kind: "customise.set", principal: { kind: p.kind, id: p.id }, outcome: "ok", details });
+            const withValue = !removed && !checked.guarded && checked.auditable ? { ...base, value: checked.value } : base;
+            // A value the row's schema does not take (an enum word outside the ref grammar) is left out, never the row.
+            const details = withValue !== base && auditDetailsValid("customise.set", withValue) ? withValue : base;
+            d.audit.append({ kind: "customise.set", principal: { kind: p.kind, id: p.id }, outcome: "ok", details });
+          };
+          const written = yield* Effect.tryPromise({ try: (signal) => d.writer.write(checked, ask.projectId, snapshot.packs, p.id, { signal, commit }), catch: toFinError });
           return {
             layer: checked.layer,
             key: ask.key,
