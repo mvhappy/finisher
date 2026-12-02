@@ -203,8 +203,13 @@ fn hooks(m: &Manifest, out: &mut Vec<Invalid>) {
     }
 }
 
-/// A plan/validation warning for a `ui`-only command when no analyzer or slot exposes its data
-/// to agents (fc §5.15, plan 8K Decision 5).
+/// A plan/validation warning for a `ui`-only command when the manifest exposes no
+/// agent-readable data source (fc §5.15, plan 8K Decision 5).
+///
+/// Known blind spot: manifests do not yet declare command output schemas or link a `ui`-only
+/// command to the specific artifact, slot, or agent-readable command exposing the same data.
+/// Any unrelated analyzer, `slots` contribution, or agent-callable read command in the same
+/// manifest therefore suppresses this warning (see [`ui_only_sole_warnings`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UiOnlySoleWarning {
     /// `uiOnlySole`.

@@ -10,7 +10,10 @@ use fin_plugin_api::manifest::ui::chords::{
     CHORD_KEYS, CHORD_MODIFIERS, Chord, PANEL_ESCAPE_CHORD, RESERVED_CHORDS, TRUST_ACTIONS,
     is_reserved, is_trust_action,
 };
-use fin_plugin_api::manifest::ui::keys::{MENU_LOCATIONS, TOOLBAR_ZONES, is_menu_where};
+use fin_plugin_api::manifest::ui::keys::{
+    MAX_KEYMAP_EXTENDS_DEPTH, MAX_KEYMAPS, MENU_LOCATIONS, TOOLBAR_ZONES, is_menu_where,
+};
+use fin_plugin_api::validate::MAX_MANIFEST_BYTES;
 use fin_plugin_api::{ContributionKind, SourceClass, ValidateCtx};
 use serde_json::{Value, json};
 use support::{MemFiles, check_with, ctx, fixture, reasons, set};
@@ -487,7 +490,7 @@ fn keybinding_on_reserved_chord_refused_for_plugins() {
     );
     assert!(check_with(&v, &files(), &ui_ctx()).is_ok());
 
-    // Foreign `plugin:` command is refused in `ui.keybindings` (keymap-only, fc §5.5).
+    // Foreign `plugin:` command is refused in `ui.keybindings` (keymap-only, fc §5.5, Decision U10).
     let v = code_with_ui(
         json!({
             "keybindings": [{ "chord": "mod+shift+k", "command": "plugin:@other/pack/tidy" }]
@@ -557,9 +560,11 @@ fn trust_actions_unbindable() {
 }
 
 #[test]
-fn keymap_may_rebind_taken_not_reserved() {
-    // A content-pack keymap may rebind standard taken chords (`space`, `mod+z`, `mod+s`, `j`, `k`,
-    // `l`) and reference another plugin's command by qualified id (checked at use, fc §5.5).
+fn keymap_validation_accepts_taken_chords_not_reserved() {
+    // Manifest validation only (runtime precedence over the default keymap is 8K Task 11's
+    // resolver): a content-pack keymap may name standard taken chords (`space`, `mod+z`, `mod+s`,
+    // `j`), the four app-menu chords kept free for selected keymaps in fc §5.5 (`mod+h`, `mod+m`,
+    // `mod+r`, `f12`), and another plugin's command by qualified id (checked at use, fc §5.5).
     let v = content_with_ui(
         json!({
             "keymaps": [{
@@ -571,6 +576,10 @@ fn keymap_may_rebind_taken_not_reserved() {
                     { "chord": "mod+z", "action": "edit.undo" },
                     { "chord": "mod+s", "action": "project.save" },
                     { "chord": "j", "action": "transport.shuttleBack" },
+                    { "chord": "mod+h", "action": "view.toggleHandles" },
+                    { "chord": "mod+m", "action": "timeline.marker.add" },
+                    { "chord": "mod+r", "action": "timeline.clip.speed" },
+                    { "chord": "f12", "action": "timeline.clip.overwrite" },
                     { "chord": "mod+shift+k", "command": "plugin:@other/pack/tidy" }
                 ]
             }]
@@ -1065,4 +1074,203 @@ fn menu_args_binding_type_matches_schema() {
         reasons(check_with(&v, &files(), &ui_ctx())),
         ["menuArgType"]
     );
+}
+
+#[test]
+fn keymap_count_capped_at_max() {
+    let make = |n: usize| {
+        let kms: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({
+                    "name": format!("k{i}"),
+                    "title": "keymap.premiere",
+                    "bindings": []
+                })
+            })
+            .collect();
+        content_with_ui(json!({ "keymaps": kms }), &["ui.keymaps"])
+    };
+
+    // At the cap: accepted.
+    assert!(check_with(&make(MAX_KEYMAPS), &files(), &ui_ctx()).is_ok());
+
+    // One over the cap: refused with `keymapCount`.
+    let errs = check_with(&make(MAX_KEYMAPS + 1), &files(), &ui_ctx()).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("keymapCount"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/keymaps"));
+    assert_eq!(errs[0].details["count"], json!(MAX_KEYMAPS + 1));
+    assert_eq!(errs[0].details["max"], json!(MAX_KEYMAPS));
+}
+
+#[test]
+fn keymap_extends_depth_capped_at_max() {
+    // Chain of `hops` local/external `extends` edges ending at `"default"`:
+    // k0 -> k1 -> ... -> k{hops-1} -> default.
+    let chain_to_default = |hops: usize| {
+        let kms: Vec<Value> = (0..hops)
+            .map(|i| {
+                let ext = if i + 1 < hops {
+                    format!("k{}", i + 1)
+                } else {
+                    "default".to_string()
+                };
+                json!({
+                    "name": format!("k{i}"),
+                    "title": "keymap.premiere",
+                    "extends": ext,
+                    "bindings": []
+                })
+            })
+            .collect();
+        content_with_ui(json!({ "keymaps": kms }), &["ui.keymaps"])
+    };
+
+    assert!(
+        check_with(
+            &chain_to_default(MAX_KEYMAP_EXTENDS_DEPTH),
+            &files(),
+            &ui_ctx()
+        )
+        .is_ok()
+    );
+    let errs = check_with(
+        &chain_to_default(MAX_KEYMAP_EXTENDS_DEPTH + 1),
+        &files(),
+        &ui_ctx(),
+    )
+    .unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("keymapExtendsDepth"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/keymaps/0/extends"));
+    assert_eq!(
+        errs[0].details["depth"],
+        json!(MAX_KEYMAP_EXTENDS_DEPTH + 1)
+    );
+    assert_eq!(errs[0].details["max"], json!(MAX_KEYMAP_EXTENDS_DEPTH));
+
+    // Chain of `hops` local `extends` edges ending at a keymap with no `extends`:
+    // k0 -> k1 -> ... -> k{hops}.
+    let local_chain = |hops: usize| {
+        let kms: Vec<Value> = (0..=hops)
+            .map(|i| {
+                let mut obj = json!({
+                    "name": format!("k{i}"),
+                    "title": "keymap.premiere",
+                    "bindings": []
+                });
+                if i < hops {
+                    obj["extends"] = json!(format!("k{}", i + 1));
+                }
+                obj
+            })
+            .collect();
+        content_with_ui(json!({ "keymaps": kms }), &["ui.keymaps"])
+    };
+
+    assert!(check_with(&local_chain(MAX_KEYMAP_EXTENDS_DEPTH), &files(), &ui_ctx()).is_ok());
+    let errs = check_with(
+        &local_chain(MAX_KEYMAP_EXTENDS_DEPTH + 1),
+        &files(),
+        &ui_ctx(),
+    )
+    .unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("keymapExtendsDepth"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/keymaps/0/extends"));
+    assert_eq!(
+        errs[0].details["depth"],
+        json!(MAX_KEYMAP_EXTENDS_DEPTH + 1)
+    );
+    assert_eq!(errs[0].details["max"], json!(MAX_KEYMAP_EXTENDS_DEPTH));
+}
+
+#[test]
+fn keymap_long_extends_chain_and_cycle_linear() {
+    // 3,000 keymaps in one `extends` chain (`k0 -> k1 -> ... -> k2999`) plus one 2-cycle
+    // (`c0 -> c1 -> c0`), fitting under the 256 KiB manifest size cap.
+    const CHAIN_LEN: usize = 3_000;
+    let mut kms: Vec<Value> = (0..CHAIN_LEN)
+        .map(|i| {
+            let mut obj = json!({
+                "name": format!("k{i}"),
+                "title": "keymap.premiere",
+                "bindings": []
+            });
+            if i + 1 < CHAIN_LEN {
+                obj["extends"] = json!(format!("k{}", i + 1));
+            }
+            obj
+        })
+        .collect();
+    kms.push(json!({
+        "name": "c0",
+        "title": "keymap.premiere",
+        "extends": "c1",
+        "bindings": []
+    }));
+    kms.push(json!({
+        "name": "c1",
+        "title": "keymap.premiere",
+        "extends": "c0",
+        "bindings": []
+    }));
+
+    let v = content_with_ui(json!({ "keymaps": kms }), &["ui.keymaps"]);
+    let raw = serde_json::to_vec(&v).unwrap();
+    assert!(
+        raw.len() <= MAX_MANIFEST_BYTES,
+        "manifest must fit under {MAX_MANIFEST_BYTES} bytes (got {})",
+        raw.len()
+    );
+
+    let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+    let count_err = errs
+        .iter()
+        .find(|e| e.reason() == Some("keymapCount"))
+        .expect("expected keymapCount");
+    assert_eq!(count_err.path(), Some("/contributes/ui/keymaps"));
+    assert_eq!(count_err.details["count"], json!(CHAIN_LEN + 2));
+    assert_eq!(count_err.details["max"], json!(MAX_KEYMAPS));
+
+    let depth_err = errs
+        .iter()
+        .find(|e| {
+            e.reason() == Some("keymapExtendsDepth")
+                && e.path() == Some("/contributes/ui/keymaps/0/extends")
+        })
+        .expect("expected keymapExtendsDepth at k0");
+    assert_eq!(depth_err.details["depth"], json!(CHAIN_LEN - 1));
+    assert_eq!(depth_err.details["max"], json!(MAX_KEYMAP_EXTENDS_DEPTH));
+
+    let cycle_paths: Vec<Option<&str>> = errs
+        .iter()
+        .filter(|e| e.reason() == Some("keymapExtendsCycle"))
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(
+        cycle_paths,
+        vec![
+            Some("/contributes/ui/keymaps/3000/extends"),
+            Some("/contributes/ui/keymaps/3001/extends"),
+        ]
+    );
+
+    // A short prefix leading into a cycle reports `keymapExtendsCycle` only on the cycle members.
+    let v = content_with_ui(
+        json!({
+            "keymaps": [
+                { "name": "premiere", "title": "keymap.premiere", "extends": "capcut", "bindings": [] },
+                { "name": "capcut", "title": "keymap.capcut", "extends": "third", "bindings": [] },
+                { "name": "third", "title": "keymap.third", "extends": "capcut", "bindings": [] }
+            ]
+        }),
+        &["ui.keymaps"],
+    );
+    let errs = check_with(&v, &files(), &ui_ctx()).unwrap_err();
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("keymapExtendsCycle"));
+    assert_eq!(errs[0].path(), Some("/contributes/ui/keymaps/1/extends"));
+    assert_eq!(errs[1].reason(), Some("keymapExtendsCycle"));
+    assert_eq!(errs[1].path(), Some("/contributes/ui/keymaps/2/extends"));
 }

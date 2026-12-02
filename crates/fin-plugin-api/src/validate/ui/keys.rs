@@ -8,7 +8,8 @@
 //! - `menuActionArgs`: `args` set on a menu entry targeting a shell `action`;
 //! - `menuArgIdsOnly`: menu `args` binding does not name an id-only host-context path;
 //! - `menuArgType`: menu `args` binding's value type does not match the argument schema;
-//! - `foreignCommand`: menu entry or `ui.keybindings` entry names another plugin's command;
+//! - `foreignCommand`: menu entry or `ui.keybindings` entry names another plugin's command
+//!   (fc §5.5, Decision U10);
 //! - `agentOnlyCommand`: menu entry or keybinding names an `agent`-only command (fc §5.15);
 //! - `commandRef`: malformed `plugin:<id>/<name>` command reference;
 //! - `commandUnknown`, `argUnknown`, `liveSource`, `contextPath` (same reasons as `tree.rs`);
@@ -20,21 +21,23 @@
 //! - `reservedChord`: chord (canonicalised) is in `RESERVED_CHORDS`;
 //! - `duplicateKeybinding`: same canonical chord and `when` bound twice across `ui.keybindings`
 //!   and `ui.tools[].keybinding` (no `when` on tools), or within one keymap;
-//! - `keymapName`, `duplicateKeymap`, `keymapExtends`, `keymapExtendsCycle`;
+//! - `keymapCount`, `keymapName`, `duplicateKeymap`, `keymapExtends`, `keymapExtendsCycle`,
+//!   `keymapExtendsDepth`;
 //! - `schema`: non-boolean `revealable` on an untyped `ui.panels[]` entry.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde_json::Value;
 
 use super::super::Invalid;
+use super::keymap_graph;
 use super::tree::{esc, when};
-use crate::content_ref::{ContentRef, is_content_name};
+use crate::content_ref::is_content_name;
 use crate::customise::names::{AliasKind, check_ref};
 use crate::manifest::ui::chords::{Chord, is_reserved, is_trust_action};
 use crate::manifest::ui::context::{PathClass, classify, dotted, is_context_id_path};
 use crate::manifest::ui::expr::Expr;
-use crate::manifest::ui::keys::{Keybinding, Keymap, MenuEntry, is_menu_where};
+use crate::manifest::ui::keys::{Keybinding, Keymap, MAX_KEYMAPS, MenuEntry, is_menu_where};
 use crate::manifest::ui::vocab::Bind;
 use crate::manifest::{CommandContribution, Manifest, PluginId};
 
@@ -59,11 +62,25 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) -> BTreeSet<(String, O
         );
     }
     if let Some(kms) = &ui.keymaps {
+        if kms.len() > MAX_KEYMAPS {
+            out.push(
+                Invalid::manifest(
+                    &format!("{UI}/keymaps"),
+                    "keymapCount",
+                    format!(
+                        "at most {MAX_KEYMAPS} keymaps may be declared (found {})",
+                        kms.len()
+                    ),
+                )
+                .with("count", kms.len())
+                .with("max", MAX_KEYMAPS),
+            );
+        }
         let mut keymap_names = BTreeSet::new();
         for (i, km) in kms.iter().enumerate() {
             keymap(m, km, &format!("{UI}/keymaps/{i}"), &mut keymap_names, out);
         }
-        keymap_extends_cycles(m, kms, out);
+        keymap_graph::check(m, kms, out);
     }
     // Until Task 6 types `ui.panels`, validate `revealable` on untyped panel objects.
     for (i, panel) in ui.panels.iter().flatten().enumerate() {
@@ -458,58 +475,5 @@ fn keymap<'a>(
             &mut seen_chords,
             out,
         );
-    }
-}
-
-/// Resolves `ext` to a keymap name within `m`'s own `ui.keymaps`, if it points there.
-/// Bare `"default"` always refers to the host's built-in default keymap, never a pack's own.
-fn local_keymap_target(
-    m: &Manifest,
-    ext: &str,
-    own: &BTreeMap<&str, Option<&str>>,
-) -> Option<String> {
-    if let Ok(cr) = ContentRef::parse(ext) {
-        (cr.id == m.id && own.contains_key(cr.name.as_str())).then_some(cr.name)
-    } else if ext != "default" && own.contains_key(ext) {
-        Some(ext.to_string())
-    } else {
-        None
-    }
-}
-
-/// Refuses self-extension and direct or indirect `extends` cycles among a pack's own keymaps.
-fn keymap_extends_cycles(m: &Manifest, keymaps: &[Keymap], out: &mut Vec<Invalid>) {
-    let mut own: BTreeMap<&str, Option<&str>> = BTreeMap::new();
-    for km in keymaps {
-        if is_content_name(&km.name) {
-            own.entry(km.name.as_str()).or_insert(km.extends.as_deref());
-        }
-    }
-    for (i, km) in keymaps.iter().enumerate() {
-        let Some(ext) = km.extends.as_deref() else {
-            continue;
-        };
-        let mut visited = BTreeSet::new();
-        let mut cur = local_keymap_target(m, ext, &own);
-        while let Some(name) = cur {
-            if name == km.name {
-                out.push(
-                    Invalid::manifest(
-                        &format!("{UI}/keymaps/{i}/extends"),
-                        "keymapExtendsCycle",
-                        format!("keymap {} extends itself in a cycle via {ext}", km.name),
-                    )
-                    .with("extends", ext),
-                );
-                break;
-            }
-            if !visited.insert(name.clone()) {
-                break;
-            }
-            cur = own
-                .get(name.as_str())
-                .and_then(|e| *e)
-                .and_then(|e| local_keymap_target(m, e, &own));
-        }
     }
 }

@@ -29,6 +29,12 @@ pub const MENU_LOCATIONS: &[&str] = &[
 /// The closed toolbar zones for `toolbar:<zone>` menu placements (seeded, preview).
 pub const TOOLBAR_ZONES: &[&str] = &["main", "timeline", "preview", "inspector", "transport"];
 
+/// Maximum number of `ui.keymaps` entries per manifest (fc §6.4 per-kind contribution cap).
+pub const MAX_KEYMAPS: usize = 256;
+
+/// Maximum `extends` inheritance chain depth within a manifest's `ui.keymaps` (fc §6.4).
+pub const MAX_KEYMAP_EXTENDS_DEPTH: usize = 16;
+
 /// Whether `w` is a valid `ui.menus[].where` location.
 pub fn is_menu_where(w: &str) -> bool {
     MENU_LOCATIONS.contains(&w)

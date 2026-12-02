@@ -14,6 +14,7 @@
 
 mod bindings;
 mod gestures;
+mod keymap_graph;
 mod keys;
 pub(super) mod messages;
 mod overlays;
