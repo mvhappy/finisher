@@ -161,6 +161,7 @@ export async function retryTerminalWrite(
   id: string,
   outcome: JobState,
   write: () => JobView,
+  onRecovered?: (view: JobView) => void,
 ): Promise<JobView | undefined> {
   for (let i = 0; ; i++) {
     try {
@@ -170,6 +171,7 @@ export async function retryTerminalWrite(
       const msg = toFinError(e).message;
       const committed = committedView(env, id);
       if (committed !== undefined) {
+        onRecovered?.(committed);
         env.log("error", `job ${id}: terminal write (${outcome}) threw after committing (${committed.state}): ${msg}`);
         return committed;
       }

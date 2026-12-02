@@ -29,6 +29,46 @@ export function stoppedRun(o: AttemptOutcome): boolean {
   return o.stopSent && (o.cause === "exit" || o.cause === "helper" || (o.cause === "worker" && o.error.code === "JOB_CANCELLED"));
 }
 
+/** Delay before retrying a dispatch whose start transition threw (on the engine's clock, #1055). */
+export const DISPATCH_RETRY_MS = 50;
+
+/**
+ * Starts queued job `id`, cold or on the warm worker `lease` lends; false (slots and lease given
+ * back) when it cannot run or its `running` transition throws (leaving it queued for a retry).
+ */
+export function dispatchJob(e: Engine, id: string, lease?: WarmLease): boolean {
+  const resources = e.resources.get(id) ?? [];
+  const row = e.d.store.row(id);
+  const runnable = row?.state === "queued";
+  if (!runnable || !e.d.pools.take(resources, lease === undefined ? undefined : e.warmPools.overrun())) {
+    // A warm job whose slots are taken waits in the queue; anything else is a bug.
+    if (runnable && lease !== undefined) e.d.log("debug", `job ${id}: its slots are taken; it waits`);
+    else {
+      e.queue.remove(id);
+      e.d.log("error", `job ${id}: dispatched but not runnable (${row?.state ?? "gone"})`);
+    }
+    lease?.release();
+    return false;
+  }
+  try {
+    startRun(e, row, resources, lease);
+    return true;
+  } catch (err) {
+    e.d.pools.give(resources);
+    lease?.release();
+    try {
+      if (e.d.store.row(id)?.state !== "queued") e.queue.remove(id);
+    } catch {
+      // Leave queued so the next scheduling pass rechecks it once the store recovers.
+    }
+    if (!e.crashed && !e.closing) {
+      e.d.log("error", `job ${id}: failed to start dispatched run (retrying in ${DISPATCH_RETRY_MS} ms): ${toFinError(err).message}`);
+      e.wakeAt(e.d.now() + DISPATCH_RETRY_MS);
+    }
+    return false;
+  }
+}
+
 /**
  * Starts the run of queued job `row`, its slots taken (`Engine.dispatch`): `running`, its
  * `RunControl` registered (a cancel asked before it registered applies at once; a promoted
@@ -37,11 +77,11 @@ export function stoppedRun(o: AttemptOutcome): boolean {
  */
 export function startRun(e: Engine, row: JobRow, resources: ReadonlyArray<string>, lease?: WarmLease): void {
   const id = row.id;
-  e.queue.remove(id);
   // An isolation run spends no attempt (spec §6.5): the job keeps the one that crashed into
   // isolation, and a stop of the run refunds nothing (readiness audit CTRL-J7).
   const spends = memoOf(row).isolation === undefined;
   const view = e.transition(id, "running", { attempts: spends ? row.attempts + 1 : row.attempts, nextRunAt: null, warm: lease !== undefined });
+  e.queue.remove(id);
   e.publish({ type: "state", job: view });
   const control = new RunControl(spends);
   // No attempt is bound yet: nothing to tell, every spawn of the run reads `promoted`.
@@ -106,6 +146,8 @@ export async function runDispatched(e: Engine, id: string, resources: ReadonlyAr
     // succeeded and `onSucceeded` may already have committed its side effect.
     if (row !== undefined && !finished(row) && row.phase !== "hooks") {
       await e.end(id, "failed", { error: data(finError("INTERNAL", `the job's runner failed: ${toFinError(err).message}`)) });
+    } else if (row?.phase === "hooks") {
+      e.pump();
     }
   } finally {
     // A run the policy dispatched again in this turn (an isolation run, an at-once retry) has

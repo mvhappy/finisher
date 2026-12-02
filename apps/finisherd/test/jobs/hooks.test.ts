@@ -417,19 +417,12 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
 
       const a = await t.submit("test.echo", { value: 1 });
       await until(() => startedA !== undefined);
-      const b = await t.submit("test.echo", { value: 2 });
-      expect(t.jobs.get(b.id)?.state).toBe("queued");
 
       let aSucceededWrites = 0;
-      let bRunningThrows = 0;
       let illegalTransitions = 0;
       const real = JobStore.prototype.transition;
       vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
         if (id === a.id && to === "succeeded") aSucceededWrites++;
-        if (id === b.id && to === "running") {
-          bRunningThrows++;
-          throw new Error("SQLITE_BUSY: database is locked");
-        }
         try {
           return real.call(this, id, to, patch);
         } catch (e) {
@@ -437,15 +430,20 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
           throw e;
         }
       });
+      const origAnnounce = engine.announce;
+      vi.spyOn(engine, "announce").mockImplementationOnce(function (this: Engine, view, stats) {
+        origAnnounce.call(this, view, stats);
+        throw new Error("SQLITE_BUSY: post-commit failure");
+      });
 
       const clockBefore = clock.now();
       const s = startedA!;
       fake.emit({ type: "message", proc: s.proc, msg: { t: "result", job: s.job, value: { value: 1 } } });
       fake.exit(s.proc, { reason: "exited", code: 0 });
-      await until(() => aSucceededWrites >= 1 && bRunningThrows >= 1);
-      await advanceUntilIdle(t.engine, clock);
-      await until(() => engine.active.size === 0);
+      // Wait for cleanup without advancing the clock (Finding 4: no race with async dir removal).
+      await until(() => engine.active.size === 0 || logs.some((l) => /retrying in/i.test(l.message)));
 
+      expect(engine.active.size).toBe(0);
       expect(aSucceededWrites).toBe(1);
       expect(illegalTransitions).toBe(0);
       expect(clock.now()).toBe(clockBefore);
@@ -454,7 +452,212 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       expect(t.sink.done).toEqual([expect.objectContaining({ outcome: "succeeded" })]);
       expect(logs.some((l) => l.level === "error" && l.message.includes("SQLITE_BUSY"))).toBe(true);
       expect(logs.some((l) => /phase:\s*hooks|restart recovery|illegal job transition/i.test(l.message))).toBe(false);
-      await until(() => !existsSync(join(t.serverData, "jobs", a.id)));
+      expect(existsSync(join(t.serverData, "jobs", a.id))).toBe(false);
+      await t.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("dispatch_transition_failure_releases_slots_and_retries_next_job", async () => {
+    const clock = await testClock();
+    try {
+      const started = new Map<string, number>();
+      const fake = new FakeHost((host, proc) => {
+        host.emit({
+          type: "hello",
+          proc,
+          hello: { v: 1, minor: 0, role: "worker", family: "test", kinds: [{ kind: "test.echo", version: 1 }], warm: false, pid: 1 },
+        });
+      });
+      fake.onSend = (_host, proc, msg) => {
+        if (msg.t === "start") started.set(msg.job.id, proc);
+      };
+      const t = await testEngine({
+        clock: clock.clock,
+        cores: 2,
+        jobHost: fake.factory,
+        testKinds: {
+          overrides: {
+            "test.echo": {
+              onSucceeded: (ctx) => Effect.succeed({ committed: true, value: (ctx.result as { value: unknown }).value }),
+            },
+          },
+        },
+      });
+      const engine = t.engine as Engine;
+      const a = await t.submit("test.echo", { value: 1 });
+      await until(() => started.has(a.id));
+      const b = await t.submit("test.echo", { value: 2 });
+      expect(t.jobs.get(b.id)?.state).toBe("queued");
+
+      let bRunningAttempts = 0;
+      const real = JobStore.prototype.transition;
+      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (id === b.id && to === "running" && ++bRunningAttempts === 1) {
+          throw new Error("SQLITE_BUSY: database is locked");
+        }
+        return real.call(this, id, to, patch);
+      });
+
+      const procA = started.get(a.id)!;
+      fake.emit({ type: "message", proc: procA, msg: { t: "result", job: a.id, value: { value: 1 } } });
+      fake.exit(procA, { reason: "exited", code: 0 });
+      await until(() => t.jobs.get(a.id)?.state === "succeeded" && bRunningAttempts === 1 && engine.active.size === 0);
+
+      // B's failed start gave back its slot and kept B queued (not stranded).
+      expect(t.jobs.get(b.id)?.state).toBe("queued");
+      expect(t.engine.workers().pools.find((p) => p.name === "cpu")?.used).toBe(0);
+      expect(engine.queue.get(b.id)).toBeDefined();
+
+      // Once SQLite recovers and the dispatch retry fires, B runs and succeeds.
+      await clock.adjust(50);
+      await until(() => started.has(b.id));
+      const procB = started.get(b.id)!;
+      fake.emit({ type: "message", proc: procB, msg: { t: "result", job: b.id, value: { value: 2 } } });
+      fake.exit(procB, { reason: "exited", code: 0 });
+      expect(await t.wait(b.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 2 } });
+      expect(bRunningAttempts).toBe(2);
+      await t.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("exhausted_terminal_write_retries_still_pumps_unrelated_queued_cold_job", async () => {
+    const clock = await testClock();
+    try {
+      const started = new Map<string, number>();
+      const fake = new FakeHost((host, proc) => {
+        host.emit({
+          type: "hello",
+          proc,
+          hello: { v: 1, minor: 0, role: "worker", family: "test", kinds: [{ kind: "test.echo", version: 1 }], warm: false, pid: 1 },
+        });
+      });
+      fake.onSend = (_host, proc, msg) => {
+        if (msg.t === "start") started.set(msg.job.id, proc);
+      };
+      const t = await testEngine({
+        clock: clock.clock,
+        cores: 2,
+        jobHost: fake.factory,
+        testKinds: {
+          overrides: {
+            "test.echo": {
+              onSucceeded: (ctx) => Effect.succeed({ committed: true, value: (ctx.result as { value: unknown }).value }),
+            },
+          },
+        },
+      });
+      const engine = t.engine as Engine;
+      const a = await t.submit("test.echo", { value: 1 });
+      await until(() => started.has(a.id));
+      const b = await t.submit("test.echo", { value: 2 });
+      expect(t.jobs.get(b.id)?.state).toBe("queued");
+
+      let aSucceededWrites = 0;
+      const real = JobStore.prototype.transition;
+      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (id === a.id && to === "succeeded") {
+          aSucceededWrites++;
+          throw new Error("SQLITE_FULL: database or disk is full");
+        }
+        return real.call(this, id, to, patch);
+      });
+
+      const procA = started.get(a.id)!;
+      fake.emit({ type: "message", proc: procA, msg: { t: "result", job: a.id, value: { value: 1 } } });
+      fake.exit(procA, { reason: "exited", code: 0 });
+      await until(() => aSucceededWrites >= 1);
+      for (let i = 0; i < 20 && aSucceededWrites <= HOOK_END_RETRY_MS.length; i++) {
+        await clock.adjust(50);
+      }
+      await until(() => aSucceededWrites === HOOK_END_RETRY_MS.length + 1 && !engine.runs.has(a.id));
+
+      // A stays in phase: hooks, while B is pumped onto the freed cpu slot and succeeds.
+      expect(t.jobs.row(a.id)).toMatchObject({ state: "running", phase: "hooks" });
+      expect(t.jobs.get(b.id)?.state).toBe("running");
+      await until(() => started.has(b.id));
+      const procB = started.get(b.id)!;
+      fake.emit({ type: "message", proc: procB, msg: { t: "result", job: b.id, value: { value: 2 } } });
+      fake.exit(procB, { reason: "exited", code: 0 });
+      expect(await t.wait(b.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 2 } });
+      await t.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("committed_write_with_failed_readback_reconciles_admission_counters", async () => {
+    const clock = await testClock();
+    try {
+      const started = new Map<string, number>();
+      const fake = new FakeHost((host, proc) => {
+        host.emit({
+          type: "hello",
+          proc,
+          hello: { v: 1, minor: 0, role: "worker", family: "test", kinds: [{ kind: "test.echo", version: 1 }], warm: false, pid: 1 },
+        });
+      });
+      fake.onSend = (_host, proc, msg) => {
+        if (msg.t === "start") started.set(msg.job.id, proc);
+      };
+      const t = await testEngine({
+        clock: clock.clock,
+        cores: 2,
+        queueLimit: 1,
+        ownerLimit: 1,
+        jobHost: fake.factory,
+        testKinds: {
+          overrides: {
+            "test.echo": {
+              onSucceeded: (ctx) => Effect.succeed({ committed: true, value: (ctx.result as { value: unknown }).value }),
+            },
+          },
+        },
+      });
+      const engine = t.engine as Engine;
+      const limitedOwner = { kind: "agent", id: "session-1" } as const;
+      const a = await run(t.engine.submit(limitedOwner, { kind: "test.echo", params: { value: 1 } }));
+      await until(() => started.has(a.id));
+
+      let aSucceededWrites = 0;
+      let readbackThrows = 0;
+      const realTransition = JobStore.prototype.transition;
+      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (id === a.id && to === "succeeded") aSucceededWrites++;
+        return realTransition.call(this, id, to, patch);
+      });
+      const realGet = JobStore.prototype.get;
+      vi.spyOn(JobStore.prototype, "get").mockImplementation(function (this: JobStore, id) {
+        // Throw once strictly AFTER the SQLite UPDATE in store.transition committed.
+        if (id === a.id && readbackThrows === 0 && this.row(id)?.finishedAt !== undefined) {
+          readbackThrows++;
+          throw new Error("SQLITE_BUSY: readback failed");
+        }
+        return realGet.call(this, id);
+      });
+
+      const procA = started.get(a.id)!;
+      fake.emit({ type: "message", proc: procA, msg: { t: "result", job: a.id, value: { value: 1 } } });
+      fake.exit(procA, { reason: "exited", code: 0 });
+      await until(() => engine.active.size === 0);
+
+      expect(readbackThrows).toBe(1);
+      expect(aSucceededWrites).toBe(1);
+      expect(t.jobs.get(a.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 1 } });
+      expect(t.jobs.row(a.id)?.phase).toBe("done");
+      expect(engine.unfinished).toBe(0);
+      expect(engine.owned.size).toBe(0);
+
+      // Admission capacity (both global queueLimit: 1 and ownerLimit: 1) was freed.
+      const b = await run(t.engine.submit(limitedOwner, { kind: "test.echo", params: { value: 2 } }));
+      await until(() => started.has(b.id));
+      const procB = started.get(b.id)!;
+      fake.emit({ type: "message", proc: procB, msg: { t: "result", job: b.id, value: { value: 2 } } });
+      fake.exit(procB, { reason: "exited", code: 0 });
+      expect(await t.wait(b.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 2 } });
       await t.close();
     } finally {
       await clock.close();
