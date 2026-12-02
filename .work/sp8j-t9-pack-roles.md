@@ -10,6 +10,8 @@ session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
   fin-node `packAgentContent(dir)` reads a plugin's listed roles; `main.ts` runs `checkPackContent`.
 - `roles` in `ContributesSchema`.
 
+- Codex review blockers fixed: agent-origin start view, link-free reader, fail-closed cache, id mismatch.
+
 ## Next step
 - Re-review; land after #877, #878, #881 and #882 (merge each in as it lands).
 
