@@ -88,6 +88,13 @@
     },
     {
       "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P5",
+      "sites": 2,
+      "row": "publisherScopes",
+      "why": "a person's own two packs, @local/server and @local/user, the only ids the local source class admits (8I Task 7)"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
       "rule": "P1",
       "sites": 1,
       "row": "publisherScopes",

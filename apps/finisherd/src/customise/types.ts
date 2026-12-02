@@ -64,9 +64,23 @@ export interface SnapshotProject {
   readonly prompts?: ReadonlyArray<string>;
 }
 
-/** `managed` (agent §7.2): a ceiling, not a layer; a key it holds is locked to its value. */
+/**
+ * `managed` (agent §7.2): a ceiling, not a layer; a key it holds is locked to its value. It may
+ * also forbid plugins, contribution kinds and profiles (§4.2; enablement reads it, Task 11a).
+ */
 export interface ManagedDoc {
+  /** Its `locks`: each key locked to its value. */
   readonly values?: Readonly<Record<string, unknown>>;
+  readonly forbid?: {
+    readonly plugins?: ReadonlyArray<string>;
+    readonly kinds?: ReadonlyArray<string>;
+    readonly profiles?: ReadonlyArray<string>;
+  };
+  /**
+   * The file does not read: it locks nothing, and `forbid.plugins` lists every installed plugin
+   * that did not come with the app until it is fixed (fail closed, as `managed` rules deny).
+   */
+  readonly unreadable?: true;
 }
 
 /**

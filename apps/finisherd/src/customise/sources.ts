@@ -1,0 +1,198 @@
+// The layer sources and the snapshot the resolvers read (8I Task 7; plugins-first-class §4.2, §4.6,
+// §4.7, §4.8). `resolve.ts` and `names.ts` are pure over a `Snapshot`; this module reads what it
+// holds and caches it.
+//
+// - **What is read.** `managed-settings.json`'s `customise` key (`{locks, forbid}`, the ceiling),
+//   `server/customise.json` (the `server` layer), `settings.json`'s `customise` key (the `user`
+//   layer), the project's `local` row in `control.db`, the installed plugins' settings, profiles
+//   and definitions, and the person's two packs (`local-packs.ts`). Files are read through
+//   `agent/file-cache.ts` (`readCached`: kept by file identity, never a racy write); the person's
+//   saved prompts and a project's trusted ones come from `agent/saved-prompts.ts` (passed in).
+// - **A file that does not read applies nothing from its layer** and is listed in `problems`
+//   (`unreadable`), never half a layer. Except `managed`: an unreadable one locks nothing but
+//   forbids every installed plugin that did not come with the app until it is fixed (fail closed,
+//   as an unreadable `managed` rules layer denies). A pack that does not validate is left out
+//   whole and listed (`packInvalid`).
+// - **Provenance is asked here, never in the resolvers** (fc §2.4 gate 3): `plugins/provenance.ts`
+//   says each installed pack's `home` (`bundled` when the app installs it, else `plugin`) and
+//   whether a bare name reaches it (`shortName`); the person's packs are `home: server | user`,
+//   `person: true`.
+// - **The project layer** (`project.trusted`, `finisher.customise.json` under `customiseHash`) is
+//   Task 8's `project` input; without it a project's layer is `null`, so nothing of a project file
+//   applies. A project's own prompts follow their own trust (`promptsHash`), listed only when
+//   trusted.
+// - **Cached** per project by everything it was built from: the files' content hashes, the plugin
+//   rows, the `local` row, the person's packs' identities, the prompts and the project input. An
+//   unchanged input answers the same snapshot object; an installed pack's facts are kept by its
+//   store folder (which names its version and tree hash).
+
+import type { CustomiseDoc, KernelKey, ProjectCustomise } from "@finisher/core-types";
+import { KERNEL_KEYS } from "@finisher/contracts/customise-keys";
+import { type Read, readCached } from "../agent/file-cache.ts";
+import { installedBy, shortName } from "../plugins/provenance.ts";
+import { parseDoc, parseManaged } from "./doc.ts";
+import { type LayerProblem, type LocalPacks, type PackFacts, type PackRead, type PackRow, PERSON_LAYERS } from "./local-packs.ts";
+import type { LayerFiles } from "./paths.ts";
+import type { CustomiseStore } from "./store.ts";
+import type { ActiveProfile, CustomiseLayer, ManagedDoc, Snapshot, SnapshotPack } from "./types.ts";
+
+/** Saved prompt names by where they come from (`SavedPrompts.list`): the person's, a trusted project's, the bundle's. */
+export interface PromptNames {
+  readonly settings: ReadonlyArray<string>;
+  readonly project: ReadonlyArray<string>;
+  readonly bundle: ReadonlyArray<string>;
+}
+
+/** The project file's layer (Task 8): the file when trusted, else `null`; `key` changes with the file and its trust. */
+export interface ProjectLayer {
+  readonly trusted: ProjectCustomise | null;
+  readonly key: string;
+}
+
+export interface SourcesDeps {
+  readonly files: LayerFiles;
+  readonly store: CustomiseStore;
+  readonly packs: LocalPacks;
+  /** Every installed plugin. */
+  readonly rows: () => ReadonlyArray<PackRow>;
+  /** An installed pack's facts from its store folder; a throw leaves it out (`packInvalid`). */
+  readonly factsOfRow: (row: PackRow) => Promise<PackFacts>;
+  readonly prompts?: (projectId?: string) => PromptNames;
+  /** Task 8 fills it; absent, a project's layer is `null`. */
+  readonly project?: (projectId: string) => ProjectLayer;
+  /** The kernel key table (`KERNEL_KEYS` unless a test passes another). */
+  readonly kernel?: ReadonlyArray<KernelKey>;
+}
+
+export interface Built {
+  readonly snapshot: Snapshot;
+  readonly problems: ReadonlyArray<LayerProblem>;
+}
+
+/** Snapshots kept at most (one per project asked; past it the cache starts again). */
+const SNAPSHOTS_MAX = 256;
+const EMPTY: CustomiseDoc = Object.freeze({});
+
+/** What a layer file read as: its document (or `undefined` for none), its cache key, and why it does not apply. */
+interface LayerRead<T> {
+  readonly value?: T;
+  readonly key: string;
+  readonly problem?: LayerProblem;
+}
+
+function layerOf<T>(read: Read<T | undefined>, layer: CustomiseLayer, path: string): LayerRead<T> {
+  if ("absent" in read) return { key: "absent" };
+  if ("error" in read) return { key: `error:${read.error}`, problem: { layer, reason: "unreadable", message: `${path}: ${read.error}` } };
+  if (read.invalid !== undefined) return { key: read.hash, problem: { layer, reason: "unreadable", message: `${path}: ${read.invalid}` } };
+  return read.value === undefined ? { key: read.hash } : { key: read.hash, value: read.value };
+}
+
+/** The `customise` key of a settings file, if it has one. */
+const customiseKey = (json: unknown): unknown => (typeof json === "object" && json !== null && !Array.isArray(json) ? (json as { customise?: unknown }).customise : undefined);
+
+const packKey = (r: PackRead): string => ("absent" in r ? "absent" : "problem" in r ? `problem:${r.problem.message}` : r.pack.key);
+
+export class LayerSources {
+  readonly #d: SourcesDeps;
+  readonly #kernel: ReadonlyArray<KernelKey>;
+  readonly #built = new Map<string, { readonly key: string; readonly built: Built }>();
+  readonly #facts = new Map<string, PackFacts>();
+
+  constructor(d: SourcesDeps) {
+    this.#d = d;
+    this.#kernel = d.kernel ?? KERNEL_KEYS;
+  }
+
+  /** The snapshot for `projectId` (server-wide without one), and what did not apply. */
+  async build(projectId?: string): Promise<Built> {
+    const { files } = this.#d;
+    const managed = layerOf(readCached(files.managed, "customise.managed", (j) => (customiseKey(j) === undefined ? undefined : parseManaged(customiseKey(j)))), "managed", files.managed);
+    const server = layerOf(readCached(files.server, "customise.server", (j) => parseDoc(j, "server")), "server", files.server);
+    const user = layerOf(readCached(files.settings, "customise.user", (j) => (customiseKey(j) === undefined ? undefined : parseDoc(customiseKey(j), "customise"))), "user", files.settings);
+    const localRow = projectId === undefined ? undefined : this.#d.store.local(projectId);
+    const local: LayerRead<CustomiseDoc> =
+      localRow === undefined ? { key: "absent" } : "invalid" in localRow ? { key: localRow.text, problem: { layer: "local", reason: "unreadable", message: `local: ${localRow.invalid}` } } : { key: localRow.text, value: localRow.doc };
+    const rows = [...this.#d.rows()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const personal = await Promise.all(PERSON_LAYERS.map((l) => this.#d.packs.read(l)));
+    const prompts = this.#d.prompts?.(projectId);
+    const project = projectId === undefined ? undefined : this.#d.project?.(projectId);
+
+    const key = JSON.stringify([
+      managed.key,
+      server.key,
+      user.key,
+      local.key,
+      rows.map((r) => [r.id, r.version, r.dir, r.kind, r.enabled, r.state, r.source]),
+      personal.map(packKey),
+      prompts ?? null,
+      project?.key ?? null,
+    ]);
+    const slot = projectId ?? "";
+    const hit = this.#built.get(slot);
+    if (hit?.key === key) return hit.built;
+
+    const problems: LayerProblem[] = [];
+    for (const l of [managed, server, user, local]) if (l.problem !== undefined) problems.push(l.problem);
+    const packs: SnapshotPack[] = [];
+    for (const r of rows.filter((x) => x.enabled && x.state !== "revoked")) {
+      const home = installedBy.byApp(r) ? "bundled" : "plugin";
+      const facts = await this.#factsOf(r, home, problems);
+      if (facts !== undefined) packs.push({ id: r.id, home, ...(shortName.flag(r) ? { shortName: true as const } : {}), ...facts });
+    }
+    personal.forEach((read, i) => {
+      if ("problem" in read) problems.push(read.problem);
+      else if ("pack" in read) packs.push({ id: read.pack.id, home: PERSON_LAYERS[i]!, person: true, ...read.pack.facts });
+    });
+
+    const managedDoc: ManagedDoc = managed.problem !== undefined ? { forbid: { plugins: rows.filter((r) => !installedBy.byApp(r)).map((r) => r.id) }, unreadable: true } : (managed.value ?? {});
+    const docs = { server: server.problem === undefined ? (server.value ?? EMPTY) : EMPTY, user: user.problem === undefined ? (user.value ?? EMPTY) : EMPTY, local: local.problem === undefined ? local.value : undefined };
+    const snapshot: Snapshot = {
+      kernel: this.#kernel,
+      packs,
+      server: docs.server,
+      user: docs.user,
+      ...(docs.local === undefined ? {} : { local: docs.local }),
+      ...(projectId === undefined ? {} : { project: { trusted: project?.trusted ?? null, ...(prompts === undefined ? {} : { prompts: [...prompts.project] }) } }),
+      managed: managedDoc,
+      ...(prompts === undefined ? {} : { savedPrompts: [...prompts.settings], ...(prompts.bundle.length === 0 ? {} : { kernelNames: { prompt: [...prompts.bundle] } }) }),
+      activeProfiles: activeProfiles(docs),
+    };
+    const built: Built = { snapshot, problems };
+    if (this.#built.size >= SNAPSHOTS_MAX) this.#built.clear();
+    this.#built.set(slot, { key, built });
+    return built;
+  }
+
+  /** An installed pack's facts, kept by its store folder; one that does not read is left out and listed. */
+  async #factsOf(r: PackRow, home: CustomiseLayer, problems: LayerProblem[]): Promise<PackFacts | undefined> {
+    const kept = this.#facts.get(r.dir);
+    if (kept !== undefined) return kept;
+    try {
+      const facts = await this.#d.factsOfRow(r);
+      if (this.#facts.size >= SNAPSHOTS_MAX) this.#facts.clear();
+      this.#facts.set(r.dir, facts);
+      return facts;
+    } catch (e) {
+      const err = e as { code?: unknown; message?: unknown };
+      problems.push({ layer: home, reason: "packInvalid", code: typeof err.code === "string" ? err.code : "PLUGIN_MANIFEST_INVALID", message: `${r.id}: ${String(err.message ?? e)}` });
+      return undefined;
+    }
+  }
+}
+
+/**
+ * The profiles switched on: the strongest person layer's `profiles.active`, in its order (a
+ * layer's list replaces a weaker one's, as any value). Pins are Task 13's: until then every entry
+ * applies (`current`) and carries no hash.
+ */
+function activeProfiles(docs: { readonly server: CustomiseDoc; readonly user: CustomiseDoc; readonly local: CustomiseDoc | undefined }): ActiveProfile[] {
+  const layers: ReadonlyArray<readonly [CustomiseLayer, CustomiseDoc | undefined]> = [
+    ["local", docs.local],
+    ["user", docs.user],
+    ["server", docs.server],
+  ];
+  const strongest = layers.find(([, d]) => d?.profiles !== undefined);
+  if (strongest === undefined) return [];
+  const [layer, doc] = strongest;
+  return (doc?.profiles?.active ?? []).map((id) => ({ id, layer, sha256: "", current: true }));
+}

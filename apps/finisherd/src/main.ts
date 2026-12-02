@@ -50,6 +50,8 @@ import { Diagnostics, makeDiagnostics } from "./diagnostics.ts";
 import { withServerLock } from "./lock.ts";
 // Registers the `jobs` migration chain: imported before the control store opens.
 import "./jobs/store.ts";
+import { customiseWiring } from "./customise/wiring.ts"; // registers the `customise` chain too
+import { PluginsTag } from "./plugins/registries.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 import { JobEventSinkTag } from "./jobs/events.ts";
 import { journalSink } from "./jobs/journal-sink.ts";
@@ -516,6 +518,7 @@ export const serve = ({
           Layer.succeed(ReviewsTag, started.reviews),
         ),
       );
+      customiseWiring({ serverData, control: controlStore, plugins: Context.get(served, PluginsTag), agent: agentRuntime, projects }); // 8I Task 7: layer sources; the person's packs served
       yield* Layer.build(
         Layer.mergeAll(serveRpc(local, connections.local), serveRpc(ws, connections.ws), serveRpc(remote.socketServer(), connections.wss)).pipe(
           Layer.provide(Layer.succeedContext(served)),
