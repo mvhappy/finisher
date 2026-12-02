@@ -415,9 +415,10 @@ describe("the session's token", () => {
   test("a revoked device's tokens drop through Tickets.onDrop", async () => {
     const hooks: Array<(pred: (p: Principal) => boolean) => void> = [];
     const { volume, storageOf, rootIdentity, fingerprintAt } = deps();
-    const wired = await Effect.runPromise(
+    // Scoped: the sweeper's timer ends with the scope (the sessions stay usable).
+    const wired = await Effect.runPromise(Effect.scoped(
       wireIngest({ serverData: join(tmp, "sd"), control, audit: { append: () => undefined }, tickets: { onDrop: (h) => void hooks.push(h) }, devices: { get: (id) => (live.has(id) ? { id } : undefined) }, clock: () => now }, { volume, storageOf, rootIdentity, fingerprintAt }),
-    );
+    ));
     expect(hooks).toHaveLength(1);
     const a = await run(wired.api.begin(DEV_A, req(), { id: PROJECT, dir: projectDir }));
     const b = await run(wired.api.begin(DEV_B, req(), { id: PROJECT, dir: projectDir }));
@@ -443,8 +444,7 @@ describe("ingest.list and capabilities", () => {
     expect((await run(api.list(DEV_B))).sessions).toHaveLength(1);
   });
 
-  // Task 8 removes `UNBUILT_RPCS` once its sweeper lands (nothing expires before it) and turns this on.
-  test.skip("capabilities_list_ingest_rpcs (server.hello advertises them, Task 8)", () => {
+  test("capabilities_list_ingest_rpcs (server.hello advertises them once abandoned sessions expire, Task 8)", () => {
     for (const tag of ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]) {
       expect(RPC_TAGS, tag).toContain(tag);
       expect(CAPABILITIES, tag).toContain(tag);

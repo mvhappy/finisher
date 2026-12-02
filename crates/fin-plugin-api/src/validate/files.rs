@@ -53,6 +53,15 @@ pub(super) fn referenced(m: &Manifest) -> Vec<(String, String)> {
     for (i, file) in m.contributes.format_templates.iter().flatten().enumerate() {
         v.push((format!("/contributes/formatTemplates/{i}"), file.clone()));
     }
+    for (key, list) in [
+        ("roles", &m.contributes.roles),
+        ("prompts", &m.contributes.prompts),
+        ("skills", &m.contributes.skills),
+    ] {
+        for (i, file) in list.iter().flatten().enumerate() {
+            v.push((format!("/contributes/{key}/{i}"), file.clone()));
+        }
+    }
     v
 }
 

@@ -41,7 +41,7 @@
     "commands": [
       {
         "name": "trim-silence",
-        "title": "cmd.trimSilence",
+        "title": "cmd.trimsilence",
         "writes": true,
         "args": {
           "type": "object",
@@ -54,7 +54,7 @@
       },
       {
         "name": "fetch-title",
-        "title": "cmd.fetchTitle",
+        "title": "cmd.fetchtitle",
         "writes": false,
         "timeoutS": 30,
         "args": {

@@ -1,6 +1,6 @@
 // Remote ingest, Task 5 over a running server: `ingest.*` is wired (`ingest/wiring.ts` from
 // `main.ts`, `IngestTag` in the handlers' context), a paired device begins and inspects a session
-// over its WebSocket, `server.hello` lists the RPCs, and `local` is refused (Decision 5).
+// over its WebSocket, `server.hello` lists the RPCs (Task 8), and `local` is refused (Decision 5).
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,12 +65,12 @@ describe("ingest.* over a server", () => {
     expect(codeOf(await exitOf(ws, "ingest.status", { session: "01nosuchsession00000000000" }))).toBe("INGEST_NOT_FOUND");
   });
 
-  test("local_is_refused_and_hello_hides_ingest", async () => {
+  test("local_is_refused_and_hello_lists_ingest", async () => {
     const local = await connectProved(server);
     clients.push(local);
     const exit = await local.call("ingest.list", {});
     expect(JSON.stringify(exit)).toContain("SCOPE_DENIED");
     const hello = JSON.stringify(await local.call("server.hello", { protocolVersion: 1 }));
-    for (const tag of ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]) expect(hello, tag).not.toContain(`"${tag}"`);
+    for (const tag of ["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]) expect(hello, tag).toContain(`"${tag}"`);
   });
 });

@@ -39,6 +39,37 @@ export type RegistryAddRequest = typeof RegistryAddPayload.Type;
 
 export const RegistryForgetPayload = Schema.Struct({ rootSha256: Sha256Schema, challenge: ChallengeField });
 
+/** A permission, fin-plugin-api's closed set (`{perm, ...}`; the generated `Permission`). */
+const PermissionJsonSchema = G.PermissionSchema;
+/**
+ * What a version asks for beyond the installed one (fin-registry's `PermissionDiff` without
+ * `removed`): permissions it adds, permissions it widens (the installed
+ * version's grant, `granted`, and what the update asks for, `asked`: not `from`/`to`, which are
+ * strings in every other output), and whether the risk rises.
+ */
+const AsksMoreFields = {
+  added: Schema.Array(PermissionJsonSchema),
+  widened: Schema.Array(Schema.Struct({ granted: PermissionJsonSchema, asked: PermissionJsonSchema })),
+  riskUp: Schema.Boolean,
+};
+/**
+ * An update a person's refresh found and did not install because it asks for more (owner
+ * decision 2026-11-30, Gitea #877): the version, the registry, the diff, and when it was found
+ * (ms). The installed version keeps running; only a person's plan and approval installs it.
+ */
+export const PendingUpdateSchema = Schema.Struct({ version: Schema.String, registryId: Schema.String, ...AsksMoreFields, foundAt: Schema.Number });
+export type PendingUpdate = typeof PendingUpdateSchema.Type;
+/** One pending update in a refresh's answer: the plugin and the installed version it would replace. */
+export const PendingFoundSchema = Schema.Struct({ id: Schema.String, from: Schema.String, ...PendingUpdateSchema.fields });
+export type PendingFound = typeof PendingFoundSchema.Type;
+/**
+ * A bundled plugin the app update replaced with a version that asks for more (owner decision
+ * 2026-11-30 on Gitea #877, option (a)): installed, the app update being the acceptance; this is the
+ * person's notice, in the status of the start that installed it only.
+ */
+export const BundledAsksMoreSchema = Schema.Struct({ from: Schema.String, ...AsksMoreFields });
+export type BundledAsksMore = typeof BundledAsksMoreSchema.Type;
+
 /** `registry.refresh`: one registry, or every added one without `id`. */
 export const RegistryRefreshPayload = Schema.Struct({ id: Schema.optional(RegistryIdSchema) });
 
@@ -77,6 +108,7 @@ export const RegistryRefreshSuccess = kept(
     applied: Schema.Struct({
       revocations: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, advisory: Schema.String })),
       updates: Schema.Array(Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String })),
+      pending: Schema.Array(PendingFoundSchema),
     }),
   }),
 );
@@ -163,6 +195,8 @@ export const InstalledRowSchema = Schema.Struct({
    * (8J Task 1), `startedAt` when each began (ms); the server-wide one is `state: crashLoop`.
    */
   problems: Schema.optional(Schema.Array(CrashLoopProblemSchema)),
+  /** In `plugin.list` and `plugin.info`: an update that waits for a person because it asks for more. */
+  pendingUpdate: Schema.optional(PendingUpdateSchema),
 });
 export type InstalledRow = typeof InstalledRowSchema.Type;
 
@@ -177,7 +211,7 @@ export const PluginListSuccess = Schema.Struct({
   bundled: Schema.optional(
     Schema.Struct({
       integrity: Schema.Literals(["hashesOnly", "signed"]),
-      plugins: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, ok: Schema.Boolean, code: Schema.optional(Schema.String) })),
+      plugins: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.String, ok: Schema.Boolean, code: Schema.optional(Schema.String), asksMore: Schema.optional(BundledAsksMoreSchema) })),
     }),
   ),
   /**

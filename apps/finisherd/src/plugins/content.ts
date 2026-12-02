@@ -24,6 +24,10 @@
 //   name may reach it (fc §2.3 `shortName`, asked of `provenance.ts`). Two bundled packs
 //   defining one name is a build error, refused at start (`checkBundledNames`).
 //
+// - **A person's own packs** (`@local/user`, `@local/server`, 8I Task 7) are no rows: they are
+//   served through `useLocal` (`customise/local-packs.ts`), asked only for an id no row holds, so
+//   `fin style add --from @local/user:bold` works as for an installed pack.
+//
 // Everything is read from the pack's store folder by fin-node, which validates each file again
 // as the install did: `Registry.packContent` for the font catalogs of a sync, and
 // `Registry.packStyle` for `plugin.content.get`, which parses only the style it serves. A
@@ -133,8 +137,14 @@ const templateOf = (id: string, version: string, template: FormatTemplate): Plug
   template,
 });
 
+/** Packs served beside the installed ones (8I Task 7): `undefined` when `req.id` is none of them. */
+export interface LocalContent {
+  readonly get: (req: PluginContentGetRequest) => Effect.Effect<PluginContentResult | undefined, FinError>;
+}
+
 export function makeContent({ native, tables, fonts }: ContentDeps) {
   let problems: ReadonlyArray<ContentProblem> = [];
+  let local: LocalContent | undefined;
   // `<store folder>\n<style name>` → the style, least recently used first.
   const served = new Map<string, PluginContentStyle>();
   // What the font manager has now: the packs and their folders, so an unchanged set costs nothing.
@@ -214,8 +224,12 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       return templateOf(pack.id, pack.version, pack.found);
     });
 
-  /** `plugin.content.get`: why a pack serves nothing, or the style or template. */
-  const get = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> => (req.kind === "formatTemplate" ? getTemplate(req) : getStyle(req));
+  /** `plugin.content.get`: why a pack serves nothing, or the style or template (an installed pack's, else a person's own). */
+  const get = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> => {
+    const installed = () => (req.kind === "formatTemplate" ? getTemplate(req) : getStyle(req));
+    if (local === undefined || tables.installedFull(req.id) !== undefined) return installed();
+    return Effect.flatMap(local.get(req), (got) => (got === undefined ? installed() : Effect.succeed(got)));
+  };
 
   const getStyle = (req: PluginContentGetRequest): Effect.Effect<PluginContentStyle, FinError> =>
     Effect.gen(function* () {
@@ -299,10 +313,23 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
   const templateByRef = (ref: string): Effect.Effect<PluginContentTemplate, FinError> =>
     Effect.flatMap(
       Effect.try({ try: () => JSON.parse(Registry.parseContentRef(ref)) as { readonly id: string; readonly name: string }, catch: (e) => e as FinError }),
-      ({ id, name }) => getTemplate({ id, kind: "formatTemplate", name }),
+      // A person's own pack too (`get`): a `formatTemplate` request answers a template.
+      ({ id, name }) => Effect.map(get({ id, kind: "formatTemplate", name }), (t) => t as PluginContentTemplate),
     );
 
-  return { sync, get, templates, templateByRef, definers, checkBundledNames, problems: (): ReadonlyArray<ContentProblem> => problems };
+  return {
+    sync,
+    get,
+    templates,
+    templateByRef,
+    definers,
+    checkBundledNames,
+    problems: (): ReadonlyArray<ContentProblem> => problems,
+    /** Serves a person's own packs from now on (`customise/wiring.ts`). */
+    useLocal: (l: LocalContent): void => {
+      local = l;
+    },
+  };
 }
 
 export type Content = ReturnType<typeof makeContent>;
