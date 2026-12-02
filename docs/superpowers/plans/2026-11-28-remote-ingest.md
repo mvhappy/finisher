@@ -280,7 +280,9 @@
 
 **Failing tests first:** the scenario's steps as assertions: `uploaded_bytes_match`, `resume_after_server_restart`, `second_upload_of_same_bytes_is_existing`, `asset_location_is_project_sources`, `content_hash_set`.
 
-- [ ] Scenario → FAIL (before wiring); implement; `rtk pnpm e2e ingest` → PASS. **Commit** `test(ingest): resumable upload and import e2e`.
+- [x] Scenario → FAIL (before wiring); implement; `rtk pnpm e2e ingest` → PASS. **Commit** `test(ingest): resumable upload and import e2e`.
+
+*Note (Task 10, as built):* `scripts/e2e/ingest.mjs` (order 260, found by the runner's listing; no runner change) and `ingest-lib.mjs` (a WAV generator, the BLAKE3 of `scripts/blake3.mjs`, the pinned keep-alive chunk client, `pairInProcess`), with `ingest-lib.test.mjs`. The device pairs over the remote TLS listener (`FIN_LISTEN`), uploads a 40 MiB WAV of noise (the first chunk's sniff needs media) in 16 MiB chunks, and is cut off after 8 MiB of chunk 2 (the cut waits on the staging file `<server-data>/ingest/<session>/data` growing past 16 MiB, then on its truncation back). What the server does after the restart, which the plan's order of steps did not say: the old token is `404` (tokens are in memory); with the new token from `ingest.resume`, `HEAD` is `409` (the restart closed the project, which pauses its sessions) until the device calls `project.open`, then `204` with the kept offset. `content_hash_set` reads the hash back with `fin asset hash` (`unchanged: true`, no job), since `fin asset ls` lists no hash. The settings give `server.ingest` no headroom (`reserveBytes`, `reservePercent` 0) so the run does not depend on the host's free disk.
 
 ### Task 11: The abuse corpus — tier: opus — C
 
