@@ -1,9 +1,9 @@
 //! The VideoToolbox gate (issue #228): where VideoToolbox makes no session (a confined media
 //! worker in a macOS VM), it is no backend at all: it decodes and encodes nothing, an H.264
 //! proxy's encoder is `CODEC_UNAVAILABLE` (not `ENCODE_FAILED`), and the probe lists it nowhere.
-//! Only a definite answer is kept; on a real Mac a failure that may be the machine's load
-//! answers yes that time (#1018). Its own test binary: the gate's answer is kept per process,
-//! and this forces it.
+//! Only in a VM is a session opened to find out; a real Mac opens none and answers yes (a check
+//! under load could fail for no lasting reason, #1018). Either answer is kept. Its own test
+//! binary: the gate's answer is kept per process, and this forces it.
 
 #![cfg(target_os = "macos")]
 
@@ -69,15 +69,18 @@ fn a_videotoolbox_that_makes_no_session_is_no_backend() {
     testing::fake_vm(false);
     let real_vm = testing::in_vm() == Some(true);
     if !real_vm {
-        // A real Mac: a failure that is not definite is tried once more, answers yes this time
-        // and is not kept (the probe's clip and the job's open meet it: #1018).
-        assert_eq!(ask(), (true, 2));
-        assert_eq!(testing::videotoolbox_gate_kept(), None);
-        assert_eq!(ask(), (true, 2));
+        // A real Mac: no session check, even one that would fail; yes, kept.
+        assert_eq!(ask(), (true, 0));
+        assert_eq!(testing::videotoolbox_gate_kept(), Some(true));
+        assert_eq!(ask(), (true, 0));
+        assert!(VideoToolboxBackend.decodes(&h264()));
+        assert!(VideoToolboxEncoderBackend.encodes(VideoCodec::H264, None));
+        assert_eq!(ask().1, 0);
     }
 
-    // A definite "no encoder": one check, kept; VideoToolbox is no backend.
+    // In a VM, a definite "no encoder": one check, kept; VideoToolbox is no backend.
     testing::forget_videotoolbox_gate();
+    testing::fake_vm(true);
     assert!(testing::fail_videotoolbox_session_probe(NO_ENCODER));
     assert_eq!(ask(), (false, 1));
     assert_eq!(testing::videotoolbox_gate_kept(), Some(false));
@@ -105,29 +108,27 @@ fn a_videotoolbox_that_makes_no_session_is_no_backend() {
         assert!(!listed.contains("\"videotoolbox\""), "{listed}");
     }
 
-    // In a VM (not a supported host), any failure twice is kept.
+    // In a VM (not a supported host), any failure twice is no, kept.
     testing::forget_videotoolbox_gate();
-    testing::fake_vm(true);
     assert!(testing::fail_videotoolbox_session_probe(MALFUNCTION));
     assert_eq!(ask(), (false, 2));
     assert_eq!(testing::videotoolbox_gate_kept(), Some(false));
     assert_eq!(ask(), (false, 0));
 
-    // The real check: kept either way (a session on a real Mac).
-    testing::fake_vm(false);
+    // In a VM, the real check: kept either way (on a Mac, a session).
     testing::forget_videotoolbox_gate();
     assert!(testing::fail_videotoolbox_session_probe(0));
     let (yes, checks) = ask();
-    assert!(checks >= 1);
+    assert!((1..=2).contains(&checks), "{checks}");
     if !real_vm {
         assert_eq!(
             (yes, checks),
             (true, 1),
             "a real Mac makes the gate's session"
         );
-        assert_eq!(testing::videotoolbox_gate_kept(), Some(true));
         assert!(VideoToolboxBackend.decodes(&h264()));
         assert!(VideoToolboxEncoderBackend.encodes(VideoCodec::H264, None));
     }
-    assert_eq!(ask().1, 0, "{:?}", testing::videotoolbox_gate_kept());
+    assert_eq!(testing::videotoolbox_gate_kept(), Some(yes));
+    assert_eq!(ask().1, 0);
 }

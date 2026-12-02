@@ -117,44 +117,38 @@ fn av1_session_check() -> Result<(), Status> {
 /// paravirtual clients (`AppleParavirtDeviceUserClient`,
 /// `AppleVideoToolboxParavirtualizationUserClient`), still gets their answers, but no session.
 ///
-/// The check opens an H.264 encoder as a proxy's is (`encode::session_check`: made, configured,
-/// its primer encoded), the session every Mac this runs on makes in hardware, and drops it. Its
-/// answer is kept for the process, as [`av1_decode_available`]'s is, when it is definite: a
-/// session made (yes); a definite failure (`probe::open_failure::definite`: no encoder here, a
-/// refused configuration) or, in a VM (`kern.hv_vmm_present`; not a supported host, D31), a
-/// failure twice (no). Any other failure, twice, on a real Mac may be the machine's load
-/// (#1018): that ask answers yes and the next checks again, so the probe's test clip and a
-/// job's open meet the failure and say so (`openFailed`, a provisional report).
+/// Only in a VM (`kern.hv_vmm_present`; not a supported host, D31) is a session opened to
+/// find out: an H.264 encoder as a proxy's is (`encode::session_check`: made, configured, its
+/// primer encoded; hardware preferred, not required), dropped at once. A session made is yes; a
+/// definite failure (`probe::open_failure::definite`: no encoder here, a refused configuration)
+/// or any other failure twice is no. On a real Mac it opens none: every Mac this runs on makes
+/// that session, and a check under the machine's load could fail for no lasting reason (#1018),
+/// so the answer is yes and a job's own open meets any failure and says so. Either answer is
+/// kept for the process, as [`av1_decode_available`]'s is.
 pub fn videotoolbox_available() -> bool {
     match VT_GATE.load(Ordering::Acquire) {
         YES => return true,
         NO => return false,
         _ => {}
     }
-    let (kept, now) = vt_gate(vt_session_check, in_vm());
-    if let Some(yes) = kept {
-        VT_GATE.store(if yes { YES } else { NO }, Ordering::Release);
-    }
-    now
+    let yes = !in_vm() || vt_gate(vt_session_check);
+    VT_GATE.store(if yes { YES } else { NO }, Ordering::Release);
+    yes
 }
 
-/// [`videotoolbox_available`]'s kept answer: [`UNKNOWN`] until a definite one.
+/// [`videotoolbox_available`]'s kept answer: [`UNKNOWN`] until the first ask.
 static VT_GATE: AtomicU8 = AtomicU8::new(UNKNOWN);
 
-/// The session check's answer to keep (`None`: none) and this ask's.
-fn vt_gate(mut check: impl FnMut() -> Result<(), CoreError>, vm: bool) -> (Option<bool>, bool) {
+/// The VM's session check: a session made (yes), a definite failure, or any failure twice (no).
+fn vt_gate(mut check: impl FnMut() -> Result<(), CoreError>) -> bool {
     for _ in 0..2 {
         match check() {
-            Ok(()) => return (Some(true), true),
-            Err(e) if crate::probe::open_failure::definite(&e) => return (Some(false), false),
+            Ok(()) => return true,
+            Err(e) if crate::probe::open_failure::definite(&e) => return false,
             Err(_) => {}
         }
     }
-    if vm {
-        (Some(false), false)
-    } else {
-        (None, true)
-    }
+    false
 }
 
 /// Opens the gate's H.264 encoder (dropped at once): the error it failed with, if any.
@@ -275,16 +269,16 @@ pub mod testing {
         FAKE_VM.load(Ordering::SeqCst) || std::env::var_os(VM_ENV).is_some_and(|v| v == "1")
     }
 
-    /// Makes [`videotoolbox_available`]'s session check fail with `status` as an encoder's
-    /// `ENCODE_FAILED` would (-12908, no encoder: definite; any other: definite only in a VM),
-    /// or check for real again at 0. As [`fail_av1_session_probe`]: `false` once an answer is
+    /// Makes [`videotoolbox_available`]'s session check (made only in a VM) fail with `status`
+    /// as an encoder's `ENCODE_FAILED` would (-12908, no encoder: definite; any other: no after
+    /// a second try), or check for real again at 0. As [`fail_av1_session_probe`]: `false` once an answer is
     /// kept.
     pub fn fail_videotoolbox_session_probe(status: i32) -> bool {
         VT_SESSION_STATUS.store(status, Ordering::SeqCst);
         VT_GATE.load(Ordering::SeqCst) == UNKNOWN
     }
 
-    /// The VideoToolbox gate's kept answer, `None` before a definite one.
+    /// The VideoToolbox gate's kept answer, `None` before the first ask.
     pub fn videotoolbox_gate_kept() -> Option<bool> {
         match VT_GATE.load(Ordering::SeqCst) {
             YES => Some(true),

@@ -766,6 +766,21 @@ fn cold_look(
     caches: Vec<PathBuf>,
     extra: &[(&'static str, String)],
 ) -> std::time::Duration {
+    let (run, took) = look_run(server, fx, confined, caches, extra);
+    let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
+    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
+    assert_eq!(res.frames.len(), 2);
+    took
+}
+
+/// [`cold_look`]'s run, whatever it ended with, and its wall time from the spawn.
+fn look_run(
+    server: &Server,
+    fx: &Fixture,
+    confined: bool,
+    caches: Vec<PathBuf>,
+    extra: &[(&'static str, String)],
+) -> (Run, std::time::Duration) {
     let plain = fx.job(None);
     let job = server.job();
     for f in [
@@ -801,17 +816,15 @@ fn cold_look(
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
     let took = t0.elapsed(); // wall-clock: the cold look's time is what the test measures
-    let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
-    assert!(res.skipped.is_empty(), "{:?}", res.skipped);
-    assert_eq!(res.frames.len(), 2);
-    took
+    (run, took)
 }
 
 /// 7C Task 21 (#876): Finisher's own Metal shader archive. `fin-workers media --metal-archive`
 /// records it (unconfined, as `finisherd` runs it; no input read); a confined look given it read-only builds its pipelines
 /// without compiling them (well under the same look without it, which compiles every one: the
 /// profile reaches none of the user's Metal caches); the worker cannot write it; and the user's
-/// own `com.apple.metal` cache is refused to it.
+/// own `com.apple.metal` cache is refused to it. On a VM (#228) the recording still runs
+/// unconfined, but a confined look finds no GPU (`GPU_UNAVAILABLE`, not a file denial).
 #[test]
 fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache() {
     let test = "a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache";
@@ -855,6 +868,16 @@ fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache(
     let bytes = std::fs::read(&archive).unwrap();
 
     let fx = Fixture::new();
+    if on_a_vm() {
+        let mut env = vec![("FIN_METAL_ARCHIVE", archive.display().to_string())];
+        env.extend(vm_env());
+        let (run, _) = look_run(&server, &fx, true, vec![archive.clone()], &env);
+        let e = run.error();
+        assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
+        assert!(!e.message.contains("Operation not permitted"), "{e:?}");
+        assert_eq!(std::fs::read(&archive).unwrap(), bytes, "never written");
+        return;
+    }
     let env = [("FIN_METAL_ARCHIVE", archive.display().to_string())];
     // `FIN_TEST_LOOK_RUNS` (default 3) of each, interleaved: confined with the archive, confined
     // without it (every pipeline compiled), unconfined (the user's own Metal cache, warm).
