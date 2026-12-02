@@ -15,8 +15,10 @@
 
 use std::path::Path;
 
-/// The file names of Codex's code-mode host.
-const HOSTS: [&str; 2] = ["codex-code-mode-host", "codex-code-mode-host.exe"];
+/// The file name of Codex's code-mode host off Windows, the only systems with these holes (the
+/// agent profile grants no file inside a CLI home on Windows; `host-resolve.ts`'s
+/// `codeModeHostName`).
+const HOST: &str = "codex-code-mode-host";
 const MANIFEST: &str = "codex-package.json";
 const RESOURCES: &str = "codex-resources";
 
@@ -38,9 +40,7 @@ fn package(program: &Path) -> Option<&Path> {
 
 /// Whether `helper` is a code-mode host where the Codex at `program` looks for one.
 pub fn is_host_of(program: &Path, helper: &Path) -> bool {
-    let named = helper
-        .file_name()
-        .is_some_and(|n| HOSTS.iter().any(|h| n == *h));
+    let named = helper.file_name().is_some_and(|n| n == HOST);
     let (Some(dir), Some(folder)) = (program.parent(), helper.parent()) else {
         return false;
     };
@@ -74,6 +74,7 @@ mod tests {
             assert!(!is_host_of(&exe, &p(bad).join(h)), "{bad}");
         }
         assert!(!is_host_of(&exe, &p("/r/bin/auth.json")));
+        assert!(!is_host_of(&exe, &p("/r/bin/codex-code-mode-host.exe")));
         assert!(is_manifest_of(&exe, &p("/r/codex-package.json")));
         assert!(!is_manifest_of(&exe, &p("/r/bin/codex-package.json")));
         assert!(!is_manifest_of(&exe, &p("/other/codex-package.json")));

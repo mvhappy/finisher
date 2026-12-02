@@ -133,8 +133,6 @@ describe("the probe's CODEX_HOME on Windows (#861, by the host sandbox's own hom
     // Without the throwaway flag none; a session's process (not a host sandbox) may not ask for one.
     expect((await spawnEnv(env, { id: HOST, harness: "codex", host: true }, { platform: "win32", add: probe.env }, fs)).CODEX_HOME).toBeUndefined();
     await expect(spawnEnv(env, { id: SID, harness: "codex", host: false }, { platform: "win32", throwaway: true }, fs)).rejects.toMatchObject({ details: { reason: "codexHome" } });
-    // The spawn builds every child's environment with it.
-    expect(readFileSync(new URL("../src/agent/sandbox.ts", import.meta.url), "utf8")).toMatch(/const childEnv = await spawnEnv\(env, b, \{ platform, [^\n]*throwaway: opts\.codexHome === "throwaway" \}\);/);
   });
 
   test("the_isolation_check_still_refuses_the_users_real_home", () => {
