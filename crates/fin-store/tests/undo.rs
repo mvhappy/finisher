@@ -2,7 +2,7 @@
 //! path, stacks per person (every device) or non-person author and branch derived from the log, rebased inverses, dry runs on a
 //! follower, retries, and followers replaying the records.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::PathBuf;
 

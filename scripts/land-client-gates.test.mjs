@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, watch, readFileSync, rmSync, writeFil
 import { dirname, join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, runEnv, runGates, verdict,
+  acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -98,8 +98,15 @@ test("freeDisk fails below the skew builds' floor, naming the machine", () => {
   const dir = fixtureRoot({});
   const fs = (gb) => () => ({ bavail: gb * 4, bsize: 2 ** 28 });
   assert.doesNotThrow(() => freeDisk(join(dir, "not", "made"), {}, fs(30)));
-  assert.throws(() => freeDisk(dir, {}, fs(10)), /only 10 GB free .*need 25.*not this branch's fault/);
+  assert.throws(() => freeDisk(dir, {}, fs(10)), (e) => e instanceof MachineLacks && /only 10 GB free .*need 25.*not this branch's fault/.test(e.message));
   assert.doesNotThrow(() => freeDisk(dir, { FIN_SKEW_MIN_FREE_GB: "8" }, fs(10)));
+});
+
+test("a child that exits 75 (build-skew-next's disk floor) is the machine's: MachineLacks, so the step exits 75; any other failure is the step's", () => {
+  const node = (code) => run(process.execPath, ["-e", `process.exit(${code})`], { stdio: "ignore" });
+  assert.throws(() => node(75), (e) => e instanceof MachineLacks && /not fit.*not this branch's fault/.test(e.message));
+  assert.throws(() => node(1), (e) => !(e instanceof MachineLacks) && /failed \(exit 1\)/.test(e.message));
+  assert.doesNotThrow(() => node(0));
 });
 
 test("the step's builds use their own target dir inside the check's, and LAND_CLIENT_GATES_JOBS of the cores", () => {
@@ -166,21 +173,21 @@ const runShell = (root, steps, env = {}) => {
   return { ...r, toolsRan: existsSync(join(cache, "..", "tools.ran")) ? readFileSync(join(cache, "..", "tools.ran"), "utf8") : null };
 };
 
-test("land-check.sh sets the client gates' tools up before any step when the plan runs them; a machine without one exits 2", { skip: SKIP }, () => {
+test("land-check.sh sets the client gates' tools up before any step when the plan runs them; a machine without one exits 75", { skip: SKIP }, () => {
   const marker = join(fixtureRoot({}), "ran");
   const steps = [["first", "-", `touch ${marker}`], ["client gates", "tests", "true", "-"]];
-  const bad = runShell(shellRepo(2), steps);
-  assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+  const bad = runShell(shellRepo(75), steps);
+  assert.equal(bad.status, 75, bad.stdout + bad.stderr);
   assert.match(bad.toolsRan ?? "", /^tools --cache .*cache$/);
   assert.equal(existsSync(marker), false, "no step ran after the tools failed");
-  assert.match(bad.stdout, /client-gates tools +FAILED \(exit 2\)/);
+  assert.match(bad.stdout, /client-gates tools +FAILED \(exit 75\)/);
   assert.match(bad.stderr + bad.stdout, /lacks libgtk-3\.so\.0/);
 
   const ok = runShell(shellRepo(0), steps);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.equal(existsSync(marker), true);
 
-  const without = runShell(shellRepo(2), [["first", "-", "true"]]);
+  const without = runShell(shellRepo(75), [["first", "-", "true"]]);
   assert.equal(without.status, 0, without.stdout + without.stderr);
   assert.equal(without.toolsRan, null, "no client gates in the plan: no tools step");
 });

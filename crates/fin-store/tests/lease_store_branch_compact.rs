@@ -17,7 +17,7 @@
 //! - round 6: a phase 2 waiting for a missing pack stays parked while a user writes its
 //!   branch; an asked-for run unparks a parked phase 2 and a parked orphan.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::PathBuf;
