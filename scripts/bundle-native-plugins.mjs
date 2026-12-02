@@ -8,10 +8,15 @@
 // `fin-analyze` first (`cargo build --release -p fin-analyze`, in `$CARGO_TARGET_DIR`). Build
 // `fin-node` with `FIN_BUNDLED_NATIVE_DIR=<dir>` so its compiled-in hashes cover the executables,
 // and point the server at it with `FIN_BUNDLED_PLUGINS_DIR=<dir>`. `<dir>` must be new or empty.
+// The assembly refuses a bundle in which two prompts share a local name (the host's bundled prompts
+// and every pack's `contributes.prompts`, fc §4.4 step 5), with the check the server's start runs.
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// Node strips these files' types; they import nothing of the server (8J Task 10).
+import { duplicateBundleName } from "../apps/finisherd/src/agent/definitions/bundle-names.ts";
+import { bundledPromptFiles } from "../apps/finisherd/src/agent/definitions/bundled-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "finisher-plugin.json";
@@ -47,9 +52,32 @@ export function packages(bundled) {
     .map((name) => ({ name, dir: join(bundled, name), manifest: readJson(join(bundled, name, MANIFEST)) }));
 }
 
+/** The host's own bundled prompts (`apps/finisherd/src/agent/prompts`): a file is named for its prompt. */
+const HOST_PROMPTS = join(ROOT, "apps", "finisherd", "src", "agent", "prompts");
+
+/** Throws when two prompts that come with the app share a local name: the host's files and the bundled packs'. */
+export function checkPromptNames(bundled, hostPrompts = HOST_PROMPTS) {
+  const names = existsSync(hostPrompts)
+    ? readdirSync(hostPrompts).filter((n) => n.endsWith(".json")).sort().map((n) => ({ name: n.slice(0, -5), id: `host:${n.slice(0, -5)}` }))
+    : [];
+  for (const f of bundledPromptFiles(bundled)) {
+    let name;
+    try {
+      name = JSON.parse(f.text).name;
+    } catch (e) {
+      throw new Error(`bundled pack ${f.folder}: ${f.file} is not valid JSON: ${e.message}`);
+    }
+    if (typeof name !== "string") throw new Error(`bundled pack ${f.folder}: ${f.file} names no prompt`);
+    names.push({ name, id: `${f.pack}:${name}` });
+  }
+  const twice = duplicateBundleName(names);
+  if (twice !== undefined) throw new Error(`saved prompt ${twice.name} is defined more than once by what comes with the app (${twice.ids.join(", ")}): a build error`);
+}
+
 /** Assembles `bundled` into `out` for `platform` with `exec` (see the header). */
-export function assemble({ bundled, out, exec, platform }) {
+export function assemble({ bundled, out, exec, platform, hostPrompts }) {
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty: assemble into a new folder`);
+  checkPromptNames(bundled, hostPrompts);
   const pkgs = packages(bundled);
   if (pkgs.some((p) => isNative(p.manifest)) && !existsSync(exec ?? "")) throw new Error(`no ${EXECUTABLE} at ${exec}`);
   mkdirSync(out, { recursive: true });

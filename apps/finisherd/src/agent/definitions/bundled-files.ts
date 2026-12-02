@@ -1,0 +1,65 @@
+// Where the bundled packs' prompt files are (8J Task 10): each pack folder under a bundled root
+// that holds a `finisher-plugin.json` listing `contributes.prompts`. Node-only imports and no
+// runtime-only syntax, so `scripts/bundle-native-plugins.mjs` loads this file too (the assembly
+// refuses a duplicate prompt name) and `bundled-content.ts` parses what it finds.
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
+
+/** One prompt file of a bundled pack. */
+export interface BundledPromptFile {
+  /** The pack's id from its manifest. */
+  readonly pack: string;
+  /** The pack's folder name under the root. */
+  readonly folder: string;
+  /** The path the manifest lists. */
+  readonly file: string;
+  readonly text: string;
+}
+
+const MANIFEST = "finisher-plugin.json";
+
+/** `path`'s real location, refused when it leaves `base` (a link that escapes the pack). */
+function within(base: string, path: string, what: string): string {
+  let real: string;
+  try {
+    real = realpathSync(path);
+  } catch (e) {
+    throw new Error(`${what} cannot be read: ${(e as Error).message}`);
+  }
+  const rel = relative(base, real);
+  if (rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) throw new Error(`${what} is outside the pack`);
+  return real;
+}
+
+/** The folders of `root` that hold a bundled pack's manifest, sorted. */
+export function bundledPacks(root: string): string[] {
+  return readdirSync(root, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && existsSync(join(root, e.name, MANIFEST)))
+    .map((e) => e.name)
+    .sort();
+}
+
+/** Every prompt file the bundled packs under `root` list, in pack then manifest order; a bad manifest or file throws, naming it. */
+export function bundledPromptFiles(root: string): BundledPromptFile[] {
+  const out: BundledPromptFile[] = [];
+  for (const folder of bundledPacks(root)) {
+    const dir = join(root, folder);
+    const manifest = join(dir, MANIFEST);
+    const base = realpathSync(dir);
+    const at = `bundled pack ${folder}`;
+    const realManifest = within(base, manifest, `${at}: ${MANIFEST}`);
+    let m: { id?: unknown; contributes?: { prompts?: unknown } };
+    try {
+      m = JSON.parse(readFileSync(realManifest, "utf8")) as typeof m;
+    } catch (e) {
+      throw new Error(`${at}: ${MANIFEST} is not valid JSON: ${(e as Error).message}`);
+    }
+    const files = m?.contributes?.prompts;
+    if (typeof m?.id !== "string" || !Array.isArray(files)) continue;
+    for (const f of files) {
+      const real = within(base, join(dir, String(f)), `${at}: ${String(f)}`);
+      out.push({ pack: m.id, folder, file: String(f), text: readFileSync(real, "utf8") });
+    }
+  }
+  return out;
+}

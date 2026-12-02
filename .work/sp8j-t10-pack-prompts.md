@@ -14,7 +14,7 @@ Wait for the dependencies below, rebase onto each, then reconcile the seam with 
 - `// T8:` markers: `agent/definitions/pack-content.ts` (manifest-backed `PackContent`, `PackSkill` type), `agent/wiring.ts` (where it replaces `NO_PACK_CONTENT`).
 - `// T9:` marker in `agent/definitions/prompts.ts`: a pack's own role by qualified id.
 - `// T8:` in `handbook.rs`: retype `kind:prompts` from `SavedPrompt` to the manifest's package-path item.
-- Build-time bundle check: `test/agent-bundled-prompt-names.test.ts` reads every bundled pack's `contributes.prompts` (`bundled-content.ts`, replaced by T8's reader). No script assembles the bundle, so CI's test run is the build step.
+- Build checks: `scripts/bundle-native-plugins.mjs` (`checkPromptNames`, in `assemble`) and `test/agent-bundled-prompt-names.test.ts` share `bundle-names.ts` and `bundled-files.ts` with the server's start check; `bundled-content.ts` is replaced by T8's reader.
 - Bundle start check (`checkBundleNames`, wiring) covers host files and bundled packs; Task 8's real `PackContent` must keep `shortName` from `provenance.ts`.
 - `scripts/check-rust-fmt.mjs` fails on Task 7's files (not this branch's).
 
