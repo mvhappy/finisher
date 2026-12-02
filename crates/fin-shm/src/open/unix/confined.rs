@@ -9,7 +9,7 @@ use std::path::{Component, Path};
 
 use libc::c_int;
 
-use super::{cname, facts_of, openat, stat_fd, stat_nofollow};
+use super::{DIR_FLAGS, cname, facts_of, openat, stat_fd, stat_nofollow};
 use crate::checks::{Fail, Kind, Reason};
 
 fn escapes(message: impl Into<String>) -> Fail {
@@ -51,26 +51,23 @@ fn walk(
         escapes("the destination is not inside the folder the commit is confined to")
     })?;
     let croot = cname(root.as_os_str())?;
-    let mut cur = openat(
-        libc::AT_FDCWD,
-        &croot,
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        0,
-    )
-    .map_err(|e| match e.raw_os_error() {
-        Some(libc::ELOOP) => escapes("the folder the commit is confined to is a link"),
-        // macOS answers a link opened `O_NOFOLLOW | O_DIRECTORY` with `ENOTDIR` too.
-        Some(libc::ENOTDIR) => match std::fs::symlink_metadata(root) {
-            Ok(m) if m.file_type().is_symlink() => {
-                escapes("the folder the commit is confined to is a link")
-            }
-            _ => Fail::new(
-                Reason::NotRegular,
-                "the folder the commit is confined to is not a folder",
-            ),
-        },
-        _ => Fail::io(e),
-    })?;
+    // Search only (`O_PATH`, `O_SEARCH`): a folder that may be searched but not listed is passed,
+    // as a path lookup passes it; the listing reopens the last folder for reading.
+    let mut cur =
+        openat(libc::AT_FDCWD, &croot, DIR_FLAGS, 0).map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP) => escapes("the folder the commit is confined to is a link"),
+            // macOS answers a link opened `O_NOFOLLOW | O_DIRECTORY` with `ENOTDIR` too.
+            Some(libc::ENOTDIR) => match std::fs::symlink_metadata(root) {
+                Ok(m) if m.file_type().is_symlink() => {
+                    escapes("the folder the commit is confined to is a link")
+                }
+                _ => Fail::new(
+                    Reason::NotRegular,
+                    "the folder the commit is confined to is not a folder",
+                ),
+            },
+            _ => Fail::io(e),
+        })?;
     if let Some(want) = root_id {
         let st = stat_fd(cur.as_raw_fd()).map_err(Fail::io)?;
         #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
@@ -140,7 +137,7 @@ fn open_or_make_dir(
     shown: &OsStr,
     make: bool,
 ) -> Result<Option<OwnedFd>, Fail> {
-    const FLAGS: c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    const FLAGS: c_int = DIR_FLAGS;
     let pfd = parent.as_raw_fd();
     for _ in 0..3 {
         let e = match openat(pfd, name, FLAGS, 0) {

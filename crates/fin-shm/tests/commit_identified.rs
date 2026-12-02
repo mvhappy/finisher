@@ -263,3 +263,29 @@ fn remove_matching_confined_removes_only_through_the_folder_walked() {
     );
     assert!(!t.root.join("gone").exists());
 }
+
+#[test]
+fn confined_walk_passes_search_only_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tree();
+    // `x` may be searched but not listed (0o111): the walk passes it, as a path lookup does.
+    let y = t.root.join("x").join("y");
+    std::fs::create_dir_all(&y).unwrap();
+    std::fs::write(y.join(".a.tmp"), b"x").unwrap();
+    let x = t.root.join("x");
+    std::fs::set_permissions(&x, std::fs::Permissions::from_mode(0o111)).unwrap();
+    let tmp = |n: &std::ffi::OsStr| n.to_string_lossy().ends_with(".tmp");
+    let swept = remove_matching_confined(&y, &tmp);
+    let from = output(&t, "a.vtt", b"WEBVTT\n");
+    let moved = commit_output_identified(
+        &from,
+        &y.join("a.vtt"),
+        CAP,
+        &opts(&t.root, false),
+        false,
+        None,
+    );
+    std::fs::set_permissions(&x, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(swept.unwrap(), vec![std::ffi::OsString::from(".a.tmp")]);
+    assert_eq!(moved.unwrap(), id(&y.join("a.vtt")));
+}

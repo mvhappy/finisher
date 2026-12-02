@@ -545,6 +545,35 @@ describe("plugin.file export", () => {
   );
 
   test(
+    "person_export_spelled_inside_never_follows_a_pre_link",
+    async () => {
+      const r = await rig();
+      // Before the person submits, the agent points `workspace/shared/exports` at a folder outside
+      // the project; while the plugin runs it retargets the link at the project's `media/`. The
+      // destination is spelled inside the project, so it is walked from the project's folder and
+      // the link refused: nothing lands in either folder.
+      const outside = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-pre-")));
+      cleanups.push(() => rmSync(outside, { recursive: true, force: true }));
+      const media = join(r.dir, "media");
+      mkdirSync(media);
+      const link = join(r.dir, "workspace", "shared", "exports");
+      symlinkSync(outside, link);
+      const gate = "gate-prelink-939";
+      const before = r.jobs().length;
+      const fiber = Effect.runFork(Effect.promise(() => r.run(subs({ gate }))));
+      await written(r, before);
+      unlinkSync(link);
+      symlinkSync(media, link);
+      r.open(gate);
+      const e = errorOf(await Effect.runPromise(Fiber.join(fiber)));
+      expect(e).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      expect(readdirSync(media)).toEqual([]);
+      expect(readdirSync(outside)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
     "concurrent_exports_never_share_a_name",
     async () => {
       const r = await rig();

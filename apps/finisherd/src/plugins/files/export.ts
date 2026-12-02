@@ -38,8 +38,10 @@
 //    `workspace/shared/`, with no link below it (`PATH_NOT_ALLOWED {reason}`). The destination
 //    travels in the job's host-only state, never its params: inside the project as the names of
 //    its folder from the project's own folder (`parts`), fixed by this check and never resolved
-//    again (the placement walks exactly those names, #939 review round 4); outside it (a person's,
-//    the owner's space) as asked, resolved again at the placement.
+//    again (the placement walks exactly those names, #939 review round 4). A person's destination is
+//    inside the project when its spelling is (round 5: a link on it is then refused, wherever it
+//    leads), or, spelled outside, when it resolves into the project (an owner's link: fixed as
+//    resolved); only one outside both ways (the owner's space) is resolved again at the placement.
 // 2. The outputs (`pluginFileOutputs`, after exit): each declared file in `out/` by fin-shm's
 //    rule 1, the declared size and a declared type's extension, nothing else there
 //    (`FILE_OUTPUT_INVALID {file, reason}`); nothing is placed unless all pass. `out/` stays whole
@@ -247,11 +249,18 @@ function where(t: ExportTarget, protect: ReadonlyArray<string>): Effect.Effect<W
     if (t.parts !== undefined) return yield* pinnedWhere(t, t.parts);
     if (t.agent !== undefined) return yield* agentWhere(t, t.agent, protect);
     const f = yield* folderOf(t, protect);
-    if (inside(f.dir, f.root)) {
-      const parts = yield* walkedNames(f.root, f.dir, f.file);
+    // Inside the project by its spelling (`..` and `.` resolved against the project's folder, no
+    // link followed): walked from the project's folder through those names, so a link anywhere on
+    // them is refused (#939 review round 5); never classified by where a link leads.
+    const asked = t.out === undefined ? t.fallback : resolve(t.projectDir, t.out.replace(/(?<=.)[/\\]+$/u, ""));
+    const spelled = [t.projectDir, f.root].find((base) => inside(asked, base));
+    // Else inside it once resolved (an owner's link from outside into the project): fixed now, as resolved.
+    const within = spelled === undefined ? (inside(f.dir, f.root) ? f.dir : undefined) : join(f.root, relative(spelled, asked));
+    if (within !== undefined) {
+      const parts = yield* walkedNames(f.root, within, reportedFile(within, f.root));
       return { root: f.root, walkRoot: f.root, walkRootId: f.rootId, dir: join(f.root, ...parts), atRoot: parts.length === 0 };
     }
-    // Outside the project: the owner's space, walked from its nearest existing folder.
+    // Outside the project, spelled and resolved: the owner's space, walked from its nearest existing folder.
     return { root: f.root, walkRoot: f.boundary.root, walkRootId: f.boundary.rootId, dir: f.dir, atRoot: false };
   });
 }
