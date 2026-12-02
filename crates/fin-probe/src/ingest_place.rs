@@ -38,7 +38,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -288,6 +288,10 @@ fn into_temp(
     // The identity is read before the move (a rename keeps it), so no failure after the move
     // can leave the only staged copy under the temporary's name unaccounted for (review 2, #3).
     let ours = folder_id(staged.file)?;
+    // A rename keeps the mtime: an upload whose last chunk came long ago would appear in
+    // `sources` as a temporary the sweep takes for stale (unchanged 10 minutes) before it is
+    // placed. Touched first, it appears fresh (Task 8 review).
+    staged.file.set_modified(SystemTime::now())?;
     match place_at(staged.dir, staged.name, sources, temp, Name::Other) {
         Ok(()) => {
             // The rename is done: what fails from here leaves our file under `temp`, removed.

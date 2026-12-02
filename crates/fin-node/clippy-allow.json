@@ -20,6 +20,10 @@
     "reason": "real_directory resolves a root once at library.add (and the server data directory); never a file under a root."
   },
   {
+    "path": "src/plugin_files/out.rs",
+    "reason": "Lists a job's out/ (server data) to refuse an export's undeclared outputs; never a library path."
+  },
+  {
     "path": "src/test_registry.rs",
     "reason": "The test-hooks registry checks for its own publisher key file, and test registries keep their publishers' keys in a keys folder outside the registry (test-hooks builds only); never a library path."
   },
@@ -74,6 +78,10 @@
   {
     "path": "tests/export_check.rs",
     "reason": "Tests build and inspect temporary files by path; none is a library reader."
+  },
+  {
+    "path": "tests/file_out.rs",
+    "reason": "Builds and inspects a job's out/ in temporary folders by path; never a library path."
   },
   {
     "path": "tests/file_stage.rs",

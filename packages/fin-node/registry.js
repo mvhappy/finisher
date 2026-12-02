@@ -105,6 +105,22 @@ export class Registry {
     }
   }
 
+  permissionDiff(oldJson, newJson) {
+    try {
+      return this.#native.permissionDiff(oldJson, newJson);
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
+  permissionsDigest(permsJson) {
+    try {
+      return this.#native.permissionsDigest(permsJson);
+    } catch (e) {
+      throw toFinError(e);
+    }
+  }
+
   bundledExecutables() {
     try {
       return this.#native.bundledExecutables();

@@ -49,21 +49,36 @@ export interface SourceRequest {
 const notAllowed = (path: string, reason: string): FinError =>
   finError("PATH_NOT_ALLOWED", `${path} is not a file this caller may import from`, { path, reason }, "name a file this caller may read (an agent: under workspace/<session>/… or workspace/shared/…)");
 
+/** The session an agent principal's workspace folder is (an MCP client has none). */
+export const ownSession = (p: Principal): string | undefined => (isAgentSession(p) ? p.id : undefined);
+
+/**
+ * Where `path` (absolute, or relative to `projectDir`) lies for an agent (`agent`, `mcp`) whose
+ * own session is `own` (`ownSession`): beneath its session's folder or `workspace/shared/` (`root`,
+ * canonical, not a link itself), or why not (`outsideWorkspace`, `otherSession`, `linkedFolder`).
+ * `folder` (an export's destination, 8L Task 6) also admits that folder itself, and one not made
+ * yet.
+ */
+export async function agentWorkspaceOf(own: string | undefined, projectDir: string, path: string, o: { readonly folder?: boolean } = {}): Promise<FileSource | { readonly reason: string }> {
+  const t = await workspaceTarget(projectDir, path);
+  if (t === undefined) return { reason: "outsideWorkspace" };
+  // `workspace/<session>/…` is that session's alone: an agent's own, never an MCP client's.
+  if (t.sessionId !== undefined && t.sessionId !== own) return { reason: "otherSession" };
+  // Directly under `workspace/` is no session's and not shared.
+  const folder = join(t.root, t.sessionId ?? "shared");
+  if (!t.path.startsWith(folder + sep) && !(o.folder === true && t.path === folder)) return { reason: "outsideWorkspace" };
+  // The folder is the open's root: it must be itself, not a link to another session's.
+  const real = await realpath(folder).catch(() => undefined);
+  if (real !== folder && !(o.folder === true && real === undefined)) return { reason: "linkedFolder" };
+  return { root: folder, path: t.path };
+}
+
 /** An agent's source: beneath its own session's folder or `workspace/shared/`, that folder canonical. */
 function workspaceSource(r: SourceRequest): Effect.Effect<FileSource, FinError> {
   return Effect.gen(function* () {
-    const t = yield* Effect.promise(() => workspaceTarget(r.projectDir, r.path));
-    if (t === undefined) return yield* Effect.fail(notAllowed(r.path, "outsideWorkspace"));
-    // `workspace/<session>/…` is that session's alone: an agent's own, never an MCP client's.
-    const own = isAgentSession(r.principal) ? r.principal.id : undefined;
-    if (t.sessionId !== undefined && t.sessionId !== own) return yield* Effect.fail(notAllowed(r.path, "otherSession"));
-    // Directly under `workspace/` is no session's and not shared.
-    const folder = join(t.root, t.sessionId ?? "shared");
-    if (!t.path.startsWith(folder + sep)) return yield* Effect.fail(notAllowed(r.path, "outsideWorkspace"));
-    // The folder is the open's root: it must be itself, not a link to another session's.
-    const real = yield* Effect.promise(() => realpath(folder).catch(() => undefined));
-    if (real !== folder) return yield* Effect.fail(notAllowed(r.path, "linkedFolder"));
-    return { root: folder, path: t.path };
+    const w = yield* Effect.promise(() => agentWorkspaceOf(ownSession(r.principal), r.projectDir, r.path));
+    if ("reason" in w) return yield* Effect.fail(notAllowed(r.path, w.reason));
+    return w;
   });
 }
 

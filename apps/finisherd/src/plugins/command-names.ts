@@ -24,11 +24,13 @@
 // `pluginNames` answers the agent runtime's naming (`command-of.ts` `PluginNames`): a spelling's
 // set, each spelling with the current name it stands for when the installed version runs it.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import type { CommandContribution } from "@finisher/core-types";
+import { actsForAgent, type Principal } from "@finisher/contracts";
+import type { CommandContribution, PluginCommandInfo } from "@finisher/core-types";
 import { finError } from "../errors.ts";
 import type { PluginNames, PluginSpelling } from "../agent/command-of.ts";
 import type { ControlStore } from "../control/db.ts";
 import { commandName, parseCommandName } from "./host/commands.ts";
+import { scrubData } from "./host/command-data.ts";
 
 /** What a manifest says of one command's names. */
 export type ManifestCommand = Pick<CommandContribution, "name" | "aliases">;
@@ -238,4 +240,61 @@ export function pluginNames(names: PluginCommandNames): PluginNames {
       );
     },
   };
+}
+
+/** What a non-human caller reads of a command's title (characters) and of each argument's description (bytes): validation's own caps (`command_text.rs`). */
+export const TITLE_MAX_CHARS = 120;
+export const DESCRIPTION_MAX_BYTES = 1024;
+
+const cutBytes = (t: string, max: number): string => {
+  if (Buffer.byteLength(t) <= max) return t;
+  let out = "";
+  for (const c of t) {
+    if (Buffer.byteLength(out) + Buffer.byteLength(c) > max) break;
+    out += c;
+  }
+  return out;
+};
+
+/** `[A-Za-z][A-Za-z0-9_]{0,63}`: what validation requires of an argument name (`command_text.rs` `property_name_ok`). */
+const TOKEN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+/** Each property of `schema` with a description key, nested ones as `box.deep`; a name that is no token (a manifest an older host accepted) is left out, with what is under it. */
+function describedArgs(schema: unknown, prefix: string, out: Array<{ name: string; key: string }>, depth = 0): void {
+  if (depth > 16 || schema === null || typeof schema !== "object") return;
+  const o = schema as { properties?: Record<string, unknown>; items?: unknown };
+  for (const [name, child] of Object.entries(o.properties ?? {}).filter(([n]) => TOKEN.test(n)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const at = prefix === "" ? name : `${prefix}.${name}`;
+    const d = (child as { description?: unknown } | null)?.description;
+    if (typeof d === "string") out.push({ name: at, key: d });
+    describedArgs(child, at, out, depth + 1);
+  }
+  describedArgs(o.items, prefix, out, depth + 1);
+}
+
+/**
+ * A plugin command as an MCP tool describes it (8J Task 13, fc §3.14, §6.3 M2): its title's `en`
+ * text, then a line per described argument (`name: text`). `text` answers a message key (a key
+ * with no text is written as itself, a token). For a non-human caller (`agent`, `mcp`: `actsForAgent`)
+ * every text goes through `scrub` (the host's `dataScrubber`: each location `<path>`) after its
+ * control, bidi, separator and tag characters become spaces, then is cut at the validation caps
+ * (title 120 characters, a description 1 KiB); a person reads the manifest's text as written.
+ * Validation refuses such text already; this is the wall for a manifest an older host accepted.
+ */
+export function commandDescription(
+  info: Pick<PluginCommandInfo, "title" | "args">,
+  text: (key: string) => string | undefined,
+  caller: Pick<Principal, "kind">,
+  scrub: (t: string) => string,
+): string {
+  const guard = actsForAgent(caller);
+  const say = (key: string, cap: (t: string) => string): string => {
+    const t = text(key) ?? key;
+    return guard ? cap(scrubData(t, scrub) as string) : t;
+  };
+  const lines = [say(info.title, (t) => [...t].slice(0, TITLE_MAX_CHARS).join(""))];
+  const args: Array<{ name: string; key: string }> = [];
+  describedArgs(info.args, "", args);
+  for (const a of args) lines.push(`${a.name}: ${say(a.key, (t) => cutBytes(t, DESCRIPTION_MAX_BYTES))}`);
+  return lines.join("\n");
 }

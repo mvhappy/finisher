@@ -3,7 +3,7 @@
 // permission on its own line with its risk, and what an update adds. Text only: nothing here
 // connects or asks.
 import type { InstallPlan, Listing, Permission, PluginInfo } from "@finisher/core-types";
-import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
+import type { BundledAsksMore, InstalledRow, PendingUpdate, RegistryEntry } from "@finisher/contracts";
 import { safe } from "./safe.ts";
 import { whatItIs } from "../plugins/provenance.ts";
 
@@ -130,6 +130,38 @@ export function agentsLine(p: InstalledRow): string[] {
   return [p.agentsUnasked ? `  agents: may call it without asking you (finisherd plugin agents ${safe(p.id)} ask to change)` : `  agents: ask you before calling it (finisherd plugin agents ${safe(p.id)} allow to change)`];
 }
 
+/** What a version asks for beyond the installed one, in one line: `adds net (origins: …); widens …`. */
+export function asksMoreText(d: Pick<PendingUpdate, "added" | "widened" | "riskUp">): string {
+  const parts = [
+    ...d.added.map((p) => `adds ${permissionText(p as unknown as Permission)}`),
+    ...d.widened.map((w) => `widens ${permissionText(w.granted as unknown as Permission)} → ${permissionText(w.asked as unknown as Permission)}`),
+    ...(d.riskUp ? ["its risk goes up"] : []),
+  ];
+  return parts.join("; ");
+}
+
+/**
+ * An update that waits for the person because it asks for more (owner decision 2026-11-30,
+ * Gitea #877), as `plugin ls` and `plugin info` show it under the plugin; nothing without one.
+ */
+export function pendingLines(p: Pick<InstalledRow, "id" | "pendingUpdate">): string[] {
+  const u = p.pendingUpdate;
+  if (u === undefined) return [];
+  return [`  !! ${pendingText({ id: p.id, ...u })}`];
+}
+
+/**
+ * "@x 1.2.0 is available and asks for more: adds net (…) — run `finisherd plugin update @x@1.2.0`
+ * to review". The command names the version the diff is of: a plain `plugin update` plans the
+ * newest, which a later listing may have moved past this record (review, codex).
+ */
+export const pendingText = (u: { readonly id: string; readonly version: string } & Pick<PendingUpdate, "added" | "widened" | "riskUp">): string =>
+  `${safe(u.id)} ${safe(u.version)} is available and asks for more: ${asksMoreText(u)} — run \`finisherd plugin update ${safe(u.id)}@${safe(u.version)}\` to review`;
+
+/** A bundled plugin the app update replaced with a version that asks for more (#877, option (a)): the one-time notice. */
+export const bundledAsksMoreText = (b: { readonly id: string; readonly version: string; readonly asksMore: BundledAsksMore }): string =>
+  `!! the Finisher update replaced ${safe(b.id)} ${safe(b.asksMore.from)} with ${safe(b.version)}, which asks for more: ${asksMoreText(b.asksMore)}`;
+
 /** Who disabled a row, as a line's state goes on (8I Task 9). */
 const BY: Readonly<Record<NonNullable<InstalledRow["disabledBy"]>, string>> = {
   person: "disabled by a person",
@@ -212,7 +244,7 @@ export function registryLines(e: RegistryEntry): string[] {
 export function infoLines(id: string, installed: InstalledRow | undefined, registries: ReadonlyArray<PluginInfo>): string[] {
   const out = [safe(id)];
   out.push(installed === undefined ? "  not installed" : `  installed: ${installedLine(installed)}`);
-  if (installed !== undefined) out.push(...agentsLine(installed), ...loopLines(installed).map((l) => `  ${l}`));
+  if (installed !== undefined) out.push(...agentsLine(installed), ...pendingLines(installed), ...loopLines(installed).map((l) => `  ${l}`));
   for (const r of registries) {
     out.push(`  registry ${safe(r.registryId)}:`);
     for (const v of r.versions) out.push(`    ${safe(v.version)}  ${safe(v.kind)}  ${safe(v.license)}  ${bytesText(v.bytesUnpacked)}${v.yanked ? "  YANKED" : ""}${v.needsNewerHost == null ? "" : `  ${newerHostText(v.needsNewerHost.keys)}`}`);
