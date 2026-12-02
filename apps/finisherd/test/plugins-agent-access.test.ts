@@ -331,6 +331,7 @@ describe("bundled and developer plugins", () => {
     const asksMore = { from: "1.0.0", added: [], widened: [{ granted: NET, asked: wider }], riskUp: expect.any(Boolean) };
     // The crash: the replacement's install commits, and nothing after it runs.
     const v11 = codeTree(root, "probe-net", "1.1.0", [wider]);
+    standIn(s, [v11]);
     await run(s.life.installBundled(root, v11));
     const restarted = f.service({ bundledRoot: root });
     standIn(restarted, [v11]);
