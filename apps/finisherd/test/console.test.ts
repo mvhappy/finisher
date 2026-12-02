@@ -16,6 +16,7 @@ import { exitCodeOf } from "@finisher/contracts/errors";
 import { printFailure } from "../src/console/format.ts";
 import { isServeCommand, runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
+import { TEST_TIMEOUT_MS } from "./support/hang-guard.ts";
 import { person } from "./support/person.ts";
 import type { Connection } from "../src/connections.ts";
 import { connectProved, type Exit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
@@ -43,8 +44,8 @@ function env(): NodeJS.ProcessEnv {
   return rest;
 }
 
-async function start(timeoutMs = 15_000): Promise<RunningServer> {
-  server = await startServer(serverData, timeoutMs, env());
+async function start(): Promise<RunningServer> {
+  server = await startServer(serverData, 15_000, env());
   return server;
 }
 
@@ -71,7 +72,8 @@ function spawned(argv: string[]): Promise<{ code: number | null; out: string; er
     child.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
     // What `yes |` would send.
     child.stdin.end("y\ny\ny\n");
-    child.once("exit", (code) => resolve({ code, out, err }));
+    // `close`, not `exit`: stdout can still arrive after the process exits.
+    child.once("close", (code) => resolve({ code, out, err }));
   });
 }
 
@@ -340,33 +342,23 @@ describe("read-only, service and confirmed commands", () => {
     expect(nonsense!.code).toBe(2);
   });
 
-  // #1058: the test is the stop, not the server's start. A `finisherd` costs ~1 CPU-s to load,
-  // which a loaded machine stretches past vitest's 5 s, so the start is this block's fixture with
-  // its own budget (`SERVER_START_MS`), and the body loads no other `finisherd`: the refusal is
-  // checked on the server the console then stops (not on a second one), and `stop` runs in-process
-  // without a terminal, as a spawned `finisherd stop` with piped stdio does (the spawned console's
-  // exit codes are held by `read_only_commands_run_without_tty` and
-  // `console_without_server_is_server_unavailable`).
-  describe("stop", () => {
-    const SERVER_START_MS = 60_000;
-    let s: RunningServer;
-    beforeEach(async () => {
-      s = await start(SERVER_START_MS);
-    }, SERVER_START_MS + 10_000);
-
-    test("stop_shuts_down_gracefully", async () => {
-      const exited = new Promise<number | null>((r) => (s.child.exitCode !== null ? r(s.child.exitCode) : s.child.once("exit", r)));
-      // `fin` is not the owner: `server.stop` is human-only for it, and the server keeps running.
-      const local = await connectProved(s, "local");
-      expect(codeOf(await local.call("server.stop", {}))).toBe("HUMAN_ONLY");
-      await local.close();
-      expect(s.child.exitCode).toBeNull();
-      const r = await run(["stop"], NOT_A_TERMINAL);
-      expect(r.code).toBe(0);
-      expect(r.out).toContain("stopped");
-      expect(await exited).toBe(0);
-      expect(existsSync(join(serverData, "finisherd.json"))).toBe(false);
-    });
+  // Two processes start here (the server, then `finisherd stop`), ~1.5 CPU-s each: 2.7 s on a quiet machine, 10 s
+  // beside six CPU burners (#1058; the graceful stop itself took under 0.4 s). So the test takes the run's own timeout
+  // (`hang-guard.ts`), never vitest's 5 s default when it runs without this repository's config.
+  test("stop_shuts_down_gracefully", { timeout: TEST_TIMEOUT_MS }, async () => {
+    const s = await start();
+    // `fin` is not the owner: `server.stop` is human-only for it, and the refused call leaves the server running.
+    // Asked of this server: a second server only for this cost the test another start.
+    const local = await connectProved(s, "local");
+    expect(codeOf(await local.call("server.stop", {}))).toBe("HUMAN_ONLY");
+    await local.close();
+    expect(s.child.exitCode).toBeNull();
+    const exited = new Promise<number | null>((r) => (s.child.exitCode !== null ? r(s.child.exitCode) : s.child.once("exit", r)));
+    const r = await spawned(["stop"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("stopped");
+    expect(await exited, s.stderr()).toBe(0);
+    expect(existsSync(join(serverData, "finisherd.json"))).toBe(false);
   });
 
   test("audit_purge_with_the_word_typed_is_audited", async () => {
