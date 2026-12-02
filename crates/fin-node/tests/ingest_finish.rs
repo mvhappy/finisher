@@ -340,3 +340,183 @@ fn placed_name_refuses_a_bad_name_or_hash() {
     let e = finish::placed_name("a.mp4", "blake3:XYZ").unwrap_err();
     assert_eq!(e.code, "INVALID_REQUEST");
 }
+
+impl Fixture {
+    fn recover(
+        &self,
+        expected: &str,
+    ) -> Result<fin_probe::ingest_place::Placed, fin_core::CoreError> {
+        finish::recover(&self.root, self.expect, expected, "clip.mp4", TEMP)
+    }
+
+    /// The state a finish cut off after its same-volume move leaves: the bytes as the temporary.
+    fn left(&self, bytes: &[u8]) {
+        fs::create_dir_all(self.root.join("sources")).unwrap();
+        fs::write(self.root.join("sources").join(TEMP), bytes).unwrap();
+    }
+}
+
+#[test]
+fn recover_places_the_left_temporary() {
+    let f = fixture();
+    let bytes = media(300_000);
+    f.left(&bytes);
+    let placed = f.recover(&hash_of(&bytes)).unwrap();
+    let name = format!("clip-{}.mp4", &blake3::hash(&bytes).to_hex()[..16]);
+    assert_eq!(
+        (placed.name.as_str(), placed.created),
+        (name.as_str(), true)
+    );
+    assert_eq!(placed.content_hash, hash_of(&bytes));
+    assert_eq!(placed.bytes, bytes.len() as u64);
+    assert_eq!(f.listed(), vec![name.clone()]);
+    assert_eq!(fs::read(f.root.join("sources").join(&name)).unwrap(), bytes);
+    // Run again (cut off after the place, before its row moved on): the placed file answers.
+    let again = f.recover(&hash_of(&bytes)).unwrap();
+    assert_eq!(
+        (again.name, again.created, again.fingerprint),
+        (name.clone(), false, placed.fingerprint)
+    );
+    assert_eq!(f.listed(), vec![name]);
+}
+
+#[test]
+fn recover_with_nothing_left_is_not_found() {
+    let f = fixture();
+    let bytes = media(5000);
+    // No `sources` at all: none is made.
+    assert_eq!(
+        f.recover(&hash_of(&bytes)).unwrap_err().code,
+        "INGEST_NOT_FOUND"
+    );
+    assert!(!f.root.join("sources").exists());
+    // A `sources` holding other bytes under the content name.
+    fs::create_dir(f.root.join("sources")).unwrap();
+    let name = format!("clip-{}.mp4", &blake3::hash(&bytes).to_hex()[..16]);
+    fs::write(f.root.join("sources").join(&name), media(4000)).unwrap();
+    assert_eq!(
+        f.recover(&hash_of(&bytes)).unwrap_err().code,
+        "INGEST_NOT_FOUND"
+    );
+}
+
+#[test]
+fn recover_hash_mismatch_removes_the_temporary() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.left(&bytes[..4000]);
+    let e = f.recover(&hash_of(&bytes)).unwrap_err();
+    assert_eq!(e.code, "INGEST_HASH_MISMATCH");
+    assert_eq!(e.details["actual"], hash_of(&bytes[..4000]));
+    assert_eq!(f.listed(), Vec::<String>::new());
+}
+
+#[test]
+fn recover_unsupported_type_removes_the_temporary() {
+    let f = fixture();
+    let elf = b"\x7fELF\x02\x01\x01\x00rest of a binary".to_vec();
+    f.left(&elf);
+    assert_eq!(
+        f.recover(&hash_of(&elf)).unwrap_err().code,
+        "ASSET_TYPE_UNSUPPORTED"
+    );
+    assert_eq!(f.listed(), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn recover_never_follows_a_link_at_the_temporary() {
+    let f = fixture();
+    let bytes = media(5000);
+    let victim = f.root.join("victim.mp4");
+    fs::write(&victim, &bytes).unwrap();
+    fs::create_dir(f.root.join("sources")).unwrap();
+    std::os::unix::fs::symlink(&victim, f.root.join("sources").join(TEMP)).unwrap();
+    assert_eq!(
+        f.recover(&hash_of(&bytes)).unwrap_err().code,
+        "INGEST_NOT_FOUND"
+    );
+    assert_eq!(fs::read(&victim).unwrap(), bytes);
+    assert_eq!(f.listed(), vec![TEMP.to_string()]);
+}
+
+#[test]
+fn recover_refuses_a_moved_root() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.left(&bytes);
+    let other = fixture();
+    let e = finish::recover(&f.root, other.expect, &hash_of(&bytes), "clip.mp4", TEMP).unwrap_err();
+    assert_eq!(
+        (e.code.as_str(), e.details["reason"].as_str()),
+        ("INGEST_PLACE_REFUSED", Some("rootMoved"))
+    );
+    assert_eq!(f.listed(), vec![TEMP.to_string()]);
+}
+
+#[test]
+fn placed_answer_carries_the_files_stat() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
+    let file = File::open(f.root.join("sources").join(&placed.name)).unwrap();
+    assert_eq!(placed.id, folder_id(&file).unwrap());
+    let mtime = fs::metadata(f.root.join("sources").join(&placed.name))
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    assert_eq!(placed.mtime_ns as u128, mtime);
+}
+
+#[test]
+fn remove_placed_takes_back_only_its_own_file() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
+    // Another file under the name now: it stays.
+    let path = f.root.join("sources").join(&placed.name);
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert!(!finish::remove_placed(&f.root, f.expect, &placed.name, placed.id).unwrap());
+    assert!(path.exists());
+    // Its own file: removed.
+    let id = folder_id(&File::open(&path).unwrap()).unwrap();
+    assert!(finish::remove_placed(&f.root, f.expect, &placed.name, id).unwrap());
+    assert_eq!(f.listed(), Vec::<String>::new());
+    // Gone already, a bad name, a moved root.
+    assert!(!finish::remove_placed(&f.root, f.expect, &placed.name, id).unwrap());
+    assert_eq!(
+        finish::remove_placed(&f.root, f.expect, "../x", id)
+            .unwrap_err()
+            .code,
+        "INVALID_REQUEST"
+    );
+    let other = fixture();
+    assert_eq!(
+        finish::remove_placed(&f.root, other.expect, &placed.name, id)
+            .unwrap_err()
+            .code,
+        "INGEST_PLACE_REFUSED"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_placed_never_follows_a_swapped_sources_link() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
+    // `sources` swapped for a link to a victim folder holding the same file.
+    let victim = f.root.join("victim");
+    fs::rename(f.root.join("sources"), &victim).unwrap();
+    std::os::unix::fs::symlink(&victim, f.root.join("sources")).unwrap();
+    let e = finish::remove_placed(&f.root, f.expect, &placed.name, placed.id).unwrap_err();
+    assert_eq!(e.details["reason"], "symlink");
+    assert!(victim.join(&placed.name).exists());
+}

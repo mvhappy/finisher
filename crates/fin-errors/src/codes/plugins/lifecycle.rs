@@ -100,6 +100,13 @@ pub struct PluginNotFound {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<Vec<String>>,
+    /// Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for PluginNotFound {
@@ -299,6 +306,13 @@ pub struct PluginRuntimeUnavailable {
     pub need: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exec: Option<String>,
+    /// Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for PluginRuntimeUnavailable {

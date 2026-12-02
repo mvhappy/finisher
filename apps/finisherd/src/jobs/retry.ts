@@ -105,7 +105,7 @@ async function requeue(e: Engine, row: JobRow, kind: KindSpec, o: { error: FinEr
 async function healthy(e: Engine, row: JobRow, kind: KindSpec): Promise<boolean> {
   const ask = kind.resourceHealthy;
   if (ask === undefined) return true;
-  const out = await runHook(e.env, "resourceHealthy", Effect.suspend(() => ask(viewOf(row) as JobView & { params: never })), hookTimeoutOf(kind, row.params));
+  const out = await runHook(e.env, "resourceHealthy", Effect.suspend(() => ask(viewOf(row) as JobView & { params: never })), hookTimeoutOf(kind, row.params, "resourceHealthy"));
   return out.ok && out.value;
 }
 

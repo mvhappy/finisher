@@ -377,7 +377,7 @@ test("a 75 step beside a step that exits 1 fails the check 1: the branch is at f
 
 test("a step killed by a signal is not a machine fault, even beside a 75 step", { skip: SKIP }, () => {
   const s = setup();
-  const r = check(s, [["skew builds", "-", "exit 75"], ["killed", "-", 'kill -KILL "$BASHPID"']]);
+  const r = check(s, [["skew builds", "-", "exit 75"], ["killed", "-", "exec sh -c 'kill -KILL $$'"]]);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(summary(r), /killed +FAILED \(exit 137\)/);
   assert.doesNotMatch(r.stdout, /the machine is not fit/);
@@ -523,10 +523,10 @@ test("LAND_FAILURES_OUT names the vitest files that failed twice", { skip: SKIP 
 
 test("a step of a parallel group killed by a signal, its row never written, fails the check and is named", { skip: SKIP }, () => {
   const s = setup();
-  // Kills the group's job that runs the step (the parent of the step's own subshell), as a signal would.
-  // sh's $PPID is the step's subshell (its parent is the group's job). Not $BASHPID: bash 3.2 (macOS) lacks it,
-  // and not $(...) in the step, which would name a subshell that has already exited.
-  const kill = `sh -c 'kill -TERM "$(ps -o ppid= -p "$PPID" | tr -d " ")"'; sleep 1`;
+  // Kills the group's job that runs the step (the parent of the step's own shell), as a signal would. `exec sh`
+  // takes over the step's process, so sh's $PPID is that job, however many subshells this bash nests (3.2 on
+  // macOS forks fewer than 5.x); no $BASHPID, which bash 3.2 lacks.
+  const kill = "exec sh -c 'kill -TERM $PPID; sleep 1'";
   const r = check(s, [["slow", "tests", kill, "-"], ["fast", "tests", "true", "-"]]);
   assert.notEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(summary(r), /slow +FAILED: killed before it finished/);
