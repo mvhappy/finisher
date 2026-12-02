@@ -11,6 +11,8 @@ mod approval;
 mod artifact_kinds;
 #[path = "command_aliases.rs"]
 mod command_aliases;
+#[path = "command_fields.rs"]
+mod command_fields;
 #[path = "command_history.rs"]
 mod command_history;
 #[path = "consumable.rs"]
@@ -19,6 +21,11 @@ mod consumable;
 mod customise_keys;
 #[path = "customise_schema.rs"]
 mod customise_schema;
+mod definitions_corpus;
+#[path = "definitions_role.rs"]
+mod definitions_role;
+#[path = "definitions_saved_prompt.rs"]
+mod definitions_saved_prompt;
 #[path = "file_commands.rs"]
 mod file_commands;
 #[path = "file_protocol.rs"]
@@ -54,16 +61,24 @@ mod provenance;
 #[path = "stage_abi.rs"]
 mod stage_abi;
 mod support;
+#[path = "ui_editors_cards.rs"]
+mod ui_editors_cards;
 #[path = "ui_expr.rs"]
 mod ui_expr;
 #[path = "ui_handles_tools.rs"]
 mod ui_handles_tools;
+#[path = "ui_keys.rs"]
+mod ui_keys;
+#[path = "ui_labels.rs"]
+mod ui_labels;
 #[path = "ui_layouts.rs"]
 mod ui_layouts;
 #[path = "ui_manifest.rs"]
 mod ui_manifest;
 #[path = "ui_overlays.rs"]
 mod ui_overlays;
+#[path = "ui_parity.rs"]
+mod ui_parity;
 #[path = "ui_selection.rs"]
 mod ui_selection;
 #[path = "ui_themes.rs"]
