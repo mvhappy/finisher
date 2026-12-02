@@ -5,7 +5,7 @@
 //! they are by as many redos, and a stale edit based anywhere in the history (between two of
 //! its units too) lands as it does over the plain undos.
 
-mod common;
+use crate::common;
 
 use common::gen4c::{G, Shape, World, base4c, g_edit, shape};
 use common::memlog::MemLog;

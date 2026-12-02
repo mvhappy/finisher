@@ -2,7 +2,7 @@
 // `(pinned version, flags hash, OS, FIN_SERVER kind)` and cached in `<server-data>/agents/codex-probe.json` (temp then
 // rename, 0600, no account data). It runs the pinned binary with the session's flags
 // (`codexLaunch` of a probe role) plus `--strict-config` through a **host sandbox**
-// (`openHostSandbox("probe", "codex")`: no `CODEX_HOME`, so Codex's default `$HOME/.codex` under
+// (`openHostSandbox("probe", "codex")`: no `CODEX_HOME` (but on Windows, #861), so Codex's default `$HOME/.codex` under
 // the host directory's empty `tmp/home`, a throwaway home with no sign-in). It proves Finisher's
 // flags on this pin and OS, not the user's configuration: each real instance re-runs the check on
 // the user's own home (spec §8.6.3). Every method it sends is free:
@@ -21,6 +21,7 @@
 // `checkInstance` completes it (`completeProbe`), never a paid turn (7D Decision 8's rule).
 //
 import { createHash, randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, win32 } from "node:path";
 import type { FinError, Session } from "@finisher/contracts";
@@ -233,7 +234,7 @@ const NO_PROOF = (launch: CodexLaunch): ProbeSteps => ({ proof: async () => ({ c
  * after the lists and gives the launch the thread is checked against. Sends no `turn/start` and
  * no login.
  */
-export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHome: string, steps: ProbeSteps = NO_PROOF(launch), version: string = codexPinFacts().version): Promise<ProbeOutcome> {
+export async function probeInstance(rpc: CodexRpc, launch: CodexLaunch, codexHome: string | readonly string[], steps: ProbeSteps = NO_PROOF(launch), version: string = codexPinFacts().version): Promise<ProbeOutcome> {
   const initialize = await run(rpc.request("initialize", { clientInfo: CLIENT, capabilities: { experimentalApi: true } }));
   ok(checkInitialize(initialize, version, codexHome));
   await run(rpc.notify("initialized"));
@@ -278,20 +279,47 @@ async function within<A>(child: SandboxedChild, ms: number, work: Promise<A>): P
   }
 }
 
+/**
+ * What the probe's Codex process adds to its sandbox's environment: the launch's, and on Windows
+ * only (`os`) `CODEX_HOME` = its throwaway home (#861, judge ruling on #832, spec 7 §8.6.3).
+ * Codex there reads its home through the profile API, not `HOME`/`USERPROFILE`, so the throwaway
+ * `tmp/home` would not be its home: it would run on the user's real `%USERPROFILE%\.codex`, and
+ * `checkInitialize` (the isolation check, unchanged) would refuse it on every run. The launch,
+ * its flags hash and every real session's environment are untouched: a session runs on the user's
+ * own CLI home with no `CODEX_HOME` of its own (plan 7D Task 19).
+ */
+export function probeSpawnEnv(launchEnv: Readonly<Record<string, string>>, codexHome: string, os: NodeJS.Platform): Record<string, string> {
+  return os === "win32" ? { ...launchEnv, CODEX_HOME: codexHome } : { ...launchEnv };
+}
+
+/**
+ * The throwaway Codex home on Windows, made (a `CODEX_HOME` Codex is given must exist, unlike its
+ * default home, which it creates) and with the spellings `initialize.codexHome` may take (#861):
+ * Codex answers the home resolved, so also the resolved path (long names, links) and that path
+ * without a `\\?\` prefix, as `codexHomeSpellings` does for a session's home.
+ */
+export async function windowsHomeSpellings(codexHome: string): Promise<readonly string[]> {
+  await mkdir(codexHome, { recursive: true });
+  const real = realpathSync.native(codexHome);
+  return [...new Set([codexHome, real, real.replace(/^\\\\\?\\/, "")])];
+}
+
 /** One probe instance in `box`: spawn, the exchange, then the group killed. */
 async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: ProbeKey): Promise<CodexProbeResult> {
   const os = deps.os ?? process.platform;
-  // The probe's throwaway home (plan 7D Task 19: no `CODEX_HOME` in any sandbox environment):
-  // Codex's default `$HOME/.codex` under the host directory's `tmp/home`.
+  // The probe's throwaway home (plan 7D Task 19: no `CODEX_HOME` in any sandbox environment
+  // but the Windows probe's): Codex's default `$HOME/.codex` under the host directory's
+  // `tmp/home`; on Windows named outright (`probeSpawnEnv`, #861).
   const home = box.env.HOME;
   if (home === undefined) throw finError("SANDBOX_ENV", "the probe sandbox has no HOME", { name: "HOME" });
   const codexHome = (os === "win32" ? win32 : posix).join(home, ".codex");
+  const homes = os === "win32" ? await windowsHomeSpellings(codexHome) : codexHome;
   const launch = probeLaunch(box, os, deps.mode, deps.binary, SEED, key.version);
   if (flagsHashOf(launch) !== key.flagsHash) throw finError("INTERNAL", "the probed Codex launch is not the one its cache key names", { flagsHash: key.flagsHash });
   const binary = launch.argv[0]!;
   const node = deps.node ?? process.execPath;
   // The user's Codex install is read, as for a session (`adapter.ts`, `install.ts`).
-  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: launch.env, extraRead: [...codexInstallRead(binary, os), node] }));
+  const child = await run(box.spawn(launch.argv, { cwd: box.workspace, stdio: "pipe", env: probeSpawnEnv(launch.env, codexHome, os), extraRead: [...codexInstallRead(binary, os), node] }));
   child.stderr.resume();
   const rpc = codexRpc({ stdin: child.stdin, stdout: child.stdout }, { probe: true });
   // The host directory (`agents/host-<id>`): `TMPDIR` is its `tmp/` (`session-dirs.ts`).
@@ -302,7 +330,7 @@ async function runInstance(box: SessionSandbox, deps: CodexProbeDeps, key: Probe
     planFor: (proof) => probeLaunch(box, os, deps.mode, deps.binary, proof, key.version),
   };
   try {
-    const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, codexHome, steps, key.version));
+    const out = await within(child, deps.timeoutMs ?? 30_000, probeInstance(rpc, launch, homes, steps, key.version));
     const base = { version: key.version, mode: deps.mode, finServer: key.finServer, sandbox: key.sandbox, ...out.proof };
     return out.kind === "deferred" ? { ...base, models: [], initPending: true } : { ...base, models: out.models };
   } finally {

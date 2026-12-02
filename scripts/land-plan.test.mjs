@@ -2,11 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { cargoTestInvocations, WORKFLOW } from "./check-ci-tests.mjs";
+import { fileURLToPath } from "node:url";
 import {
-  changedFiles, CI_STEPS, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, isDocs, owner, patchedCrates, plan, SEPARATE_LINES, select,
+  changedFiles, CI_STEPS, CLIENT_GATE_ENTRIES, CLIENT_GATE_FILES, VITEST_RUN, CLIPPY_HOOK_LINES, CLIPPY_LINES, cratesOf, dependents, isDocs, owner, patchedCrates, plan, SEPARATE_LINES, select,
 } from "./land-plan.mjs";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
@@ -89,10 +90,10 @@ test("a fin-core change selects its reverse dependencies over every edge kind, a
   assert.equal(cmd(p, "rust fin-node"), NFF(SEPARATE_LINES["fin-node"]));
   assert.deepEqual(names(p), [
     "golden-schema", "gates", "clippy", "fin-node build", "fin-node build:test", "font cache", "rust build",
-    "wasm build", "wasm checks", "codex pin", "rust tests", "vitest", "doc tests", "rust fin-node",
+    "wasm build", "wasm checks", "codex pin", "client gates", "rust tests", "vitest", "doc tests", "rust fin-node",
   ]);
   // The tests run side by side, after every build they need.
-  assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["rust tests", "tests"], ["vitest", "tests"]]);
+  assert.deepEqual(p.steps.filter((s) => s.group).map((s) => [s.name, s.group]), [["client gates", "tests"], ["rust tests", "tests"], ["vitest", "tests"]]);
   assert.equal(cmd(p, "vitest"), `FIN_REQUIRE_WASM=1 FIN_REQUIRE_SERVER=1 FIN_FONT_CACHE="$FIN_LAND_FONT_CACHE" FIN_REQUIRE_FONTS=1 ${VITEST_RUN} packages/fin-node packages/plugin-sdk packages/preview packages/eval apps/finisherd`);
   assert.equal(cmd(p, "clippy"), [...CLIPPY_LINES, CLIPPY_HOOK_LINES["fin-node"], CLIPPY_HOOK_LINES["fin-workers"]].join(" && "));
   assert.ok(!p.steps.some((s) => s.run.includes("fin-store-xhost")), "the cross-host harness is never tested, as in CI");
@@ -112,9 +113,75 @@ test("a fin-wasm-only change: its native tests, the browser builds and the previ
   const p = run(["crates/fin-wasm/tests/golden/fonts.json"]);
   assert.deepEqual(p.crates, ["fin-wasm"]);
   assert.deepEqual(p.packages, ["@finisher/preview"]);
-  assert.deepEqual(names(p), ["golden-schema", "gates", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "rust tests", "vitest", "doc tests"]);
+  // fin-wasm is the client: the client gates run, on fin-node's production build too.
+  assert.deepEqual(names(p), [
+    "golden-schema", "gates", "fin-node build", "fin-node build:test", "font cache", "rust build", "wasm build", "wasm checks", "client gates",
+    "rust tests", "vitest", "doc tests",
+  ]);
   assert.equal(cmd(p, "rust tests"), `${RUN} fin-wasm`);
   assert.match(cmd(p, "vitest"), /^FIN_REQUIRE_WASM=1 .* packages\/preview$/);
+});
+
+test("the client gates run for anything that reaches the server, the client or the wire, and nothing else", () => {
+  const on = [
+    "crates/fin-core/src/model/mod.rs", "crates/fin/src/main.rs", "crates/fin-node/src/lib.rs", "crates/fin-workers/src/main.rs", "crates/fin-wasm/src/lib.rs",
+    "crates/fin-codecs/src/lib.rs", "crates/fin-compositor/src/lib.rs", "packages/contracts/errors.json", "packages/core-types/src/index.ts",
+    "packages/fin-node/index.js", "packages/preview/src/index.ts", "packages/preview/harness/specs/skew.spec.ts", "apps/finisherd/src/main.ts",
+    "third_party/skew-client.json", "third_party/preview-tools.json", ".github/workflows/preview.yml", "scripts/build-skew-next.mjs",
+    "scripts/land-client-gates.mjs", "scripts/check-client-gates.mjs", "Cargo.lock", "pnpm-lock.yaml", "third_party/libfoo/src/x.c",
+  ];
+  for (const f of on) assert.equal(run([f]).clientGates, true, f);
+  const off = ["docs/specs/x.md", "scripts/gates.mjs", ".github/workflows/ci.yml", "crates/fin-jobhost/src/lib.rs", "crates/fin-registry/src/lib.rs", "crates/fin-fetch/src/lib.rs", "packages/eval/src/x.ts", "examples/plugins/rust-tools/src/main.rs"];
+  for (const f of off) {
+    const p = run([f]);
+    assert.equal(p.clientGates, false, f);
+    assert.ok(!names(p).some((n) => n.startsWith("client")), f);
+  }
+});
+
+test("a spec-only change (the red-run demo's: one assertion in client-path.spec.ts) runs the client gates, in the real tree", () => {
+  const root = new URL("..", import.meta.url).pathname;
+  for (const f of ["packages/preview/harness/specs/client-path.spec.ts", "packages/preview/harness/specs/skew.spec.ts", "packages/preview/harness/gate-steps.json"]) {
+    const changed = join(fixtureRoot({ "c.txt": `${f}\n.work/demo.md\n` }), "c.txt");
+    const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    const p = JSON.parse(r.stdout);
+    assert.equal(p.clientGates, true, f);
+    const gates = p.steps.find((s) => s.name === "client gates");
+    assert.deepEqual([gates?.group, gates?.rerun], ["tests", ""], `${f}: in the tests group, never rerun`);
+  }
+  // And in the fixture workspace, by ownership alone.
+  assert.equal(run(["packages/preview/harness/specs/client-path.spec.ts"]).clientGates, true);
+});
+
+test("every script the client gates start, and all it imports, selects them", () => {
+  const seen = new Set();
+  const stack = [...CLIENT_GATE_ENTRIES];
+  while (stack.length) {
+    const f = stack.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/(?:from|import\()\s*["'](\.{1,2}\/[^"']+)["']/g)) stack.push(posix.normalize(posix.join(posix.dirname(f), m[1])));
+  }
+  for (const f of seen) assert.ok(CLIENT_GATE_FILES.has(f), `${f} (a client-gates script imports it) is not in CLIENT_GATE_FILES`);
+  assert.ok(seen.size > CLIENT_GATE_ENTRIES.length, "the walk followed imports");
+});
+
+test("the client gates run in the tests group, after every build they read, with no rerun", () => {
+  for (const f of ["crates/fin/src/main.rs", "apps/finisherd/src/main.ts", "third_party/skew-client.json", "packages/core-types/src/index.ts"]) {
+    const p = run([f]);
+    // The client package and its wasm are selected; so is fin-node's production build.
+    assert.ok(p.packages.includes("@finisher/preview") && p.wasm, f);
+    const n = names(p);
+    for (const before of ["fin-node build", "fin-node build:test", "rust build", "wasm build"]) assert.ok(n.indexOf(before) !== -1 && n.indexOf(before) < n.indexOf("client gates"), `${f}: ${before}`);
+    const gates = p.steps.find((s) => s.name === "client gates");
+    assert.deepEqual([gates.run, gates.group, gates.rerun], ['land_wasm_bindgen && node scripts/land-client-gates.mjs gates --cache "$cache"', "tests", ""], f);
+    // One run of the group: the steps beside it are its neighbours in the plan.
+    const grouped = p.steps.filter((s) => s.group === "tests").map((s) => s.name);
+    assert.deepEqual(n.slice(n.indexOf("client gates"), n.indexOf("client gates") + grouped.length), grouped, f);
+    assert.ok(!n.includes("client-gates build"), f);
+  }
 });
 
 test("@finisher/preview selected without fin-wasm still builds the wasm its tests load", () => {
@@ -289,7 +356,7 @@ test("changedFiles unions the runner's list with the diff without rename detecti
 
 test("land-check.sh with LAND_CHECK_PLAN=1 prints the plan of this tree and exits", { skip: process.platform === "win32" && "bash runner" }, () => {
   const changed = fixtureRoot({ "changed.txt": "docs/specs/x.md\ncrates/fin-wasm/tests/golden/fonts.json\n" });
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const r = spawnSync("bash", ["scripts/land-check.sh"], {
     cwd: root, encoding: "utf8",
     env: { ...baseEnv, LAND_CHECK_PLAN: "1", LAND_BASE: "HEAD", LAND_HEAD: "HEAD", LAND_CHANGED_FILES: join(changed, "changed.txt") },
@@ -410,7 +477,7 @@ test("land-check.sh fails when a step changed a tracked file", { skip: process.p
 });
 
 test("the real tree's plan: a script only imported indirectly selects the tests that reach it", () => {
-  const root = new URL("..", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const planOf = (f) => {
     const changed = join(fixtureRoot({ "c.txt": `${f}\n` }), "c.txt");
     const r = spawnSync(process.execPath, ["scripts/land-plan.mjs", "--json", "--changed", changed], { cwd: root, encoding: "utf8", env: { ...baseEnv, LAND_BASE: "" } });

@@ -121,9 +121,12 @@ mod windows {
         );
     }
 
-    /// `(protected, number of access rules)` of `path`, as PowerShell reads its DACL.
+    /// `(protected, number of access rules)` of `path`, as PowerShell reads its DACL. Windows
+    /// PowerShell 5.1 is started without the caller's `PSModulePath` (PowerShell 7's makes
+    /// `Get-Acl` fail to load, #228).
     fn acl(path: &Path) -> (bool, usize) {
         let out = std::process::Command::new("powershell")
+            .env_remove("PSModulePath")
             .args(["-NoProfile", "-Command"])
             .arg(format!(
                 "$a = Get-Acl -LiteralPath '{}'; \"$($a.AreAccessRulesProtected) $($a.Access.Count)\"",
@@ -132,7 +135,9 @@ mod windows {
             .output()
             .unwrap();
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        let (p, n) = s.split_once(' ').unwrap_or_else(|| panic!("{s}"));
+        let err = String::from_utf8_lossy(&out.stderr);
+        let (p, n) = s.split_once(' ').unwrap_or_else(|| panic!("{s} {err}"));
+        assert!(p == "True" || p == "False", "Get-Acl: {s:?} {err}");
         (p == "True", n.parse().unwrap())
     }
 

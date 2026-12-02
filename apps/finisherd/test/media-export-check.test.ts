@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { ExportCheckParams, ExportReport, RenderParams } from "@finisher/core-types";
-import { checkExportOutput, templateFind, testHooks, validateJobParams } from "@finisher/fin-node";
+import { checkExportOutput, testHooks, validateJobParams } from "@finisher/fin-node";
 import { Effect, Fiber } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { MEDIA_EXPORT_CHECK, mediaExportCheckKind } from "../src/jobs/kinds/media.exportCheck.ts";
@@ -23,6 +23,7 @@ import { exportExpect, inProcessLimit, mediaProbeWorker } from "../src/media/pro
 import { closeTestEngines, type TestEngine, testEngine } from "./support/jobs.ts";
 import { fastFingerprint } from "./support/media.ts";
 import { writeSampleTableMp4 } from "./support/sample-tables.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const IN_PROCESS = 1 << 20;
 /** The workers' sample limit (`fin_probe::WORKER_MAX_SAMPLES`, 16 Mi since #224). */
@@ -86,7 +87,7 @@ describe("the kind", () => {
   });
 
   test("the check's budget is the commit hook's bound less the copy's share and room, at least 45 s", () => {
-    const template = templateFind("av1-web");
+    const template = packTemplate("av1-web");
     // Five hours at its ceiling: a bound of thousands of seconds.
     const p = { template, from: "0", to: String(5 * 3600) } as unknown as RenderParams;
     const bytes = 4e9;

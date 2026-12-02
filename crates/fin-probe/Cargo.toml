@@ -8,6 +8,8 @@ repository.workspace = true
 [features]
 # Exposes the `fixtures` writers so other crates' tests can generate media.
 fixtures = ["dep:zip"]
+# The ingest placement's per-thread hooks (`ingest_place::hooks`), for tests.
+test-hooks = []
 
 [dependencies]
 # `sync_file`: `F_FULLFSYNC`, with a plain `fsync` where a volume refuses it (macOS smbfs).
@@ -23,6 +25,9 @@ fin-media = { path = "../fin-media" }
 # default features, never `opt-simd*`). `flac` and `mp3` are symphonia's reader-and-decoder
 # bundles; only their readers run here (no decoder is opened in `fin-probe`).
 symphonia = { workspace = true, features = ["aiff", "caf", "flac", "ogg", "mp3"] }
+# An ingested file's client name in NFC before it is sanitised (plan 2026-11-28-remote-ingest
+# Decision 2; MIT OR Apache-2.0, already in the tree for fin-library and fin-registry).
+unicode-normalization = "0.1"
 # Font faces, family names and script coverage: the one source (4C Decision 38).
 fin-text = { path = "../fin-text" }
 # PNG, JPEG and WebP sizes from the header only.
@@ -55,6 +60,6 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # `tests/media.rs`: rotated, VFR and edited files from the muxer's test knobs.
 fin-container = { path = "../fin-container", features = ["testing"] }
-fin-probe = { path = ".", features = ["fixtures"] }
+fin-probe = { path = ".", features = ["fixtures", "test-hooks"] }
 fin-testfonts = { path = "../fin-testfonts" }
 tempfile = "3"

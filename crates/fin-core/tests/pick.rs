@@ -3,7 +3,7 @@
 //! newest first and are mirrored in later stale rebases (and pair part by part through undos
 //! and redos of them), and `left_to_merge` lists what a merge would still copy.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;
