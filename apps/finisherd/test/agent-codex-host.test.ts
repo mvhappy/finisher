@@ -198,6 +198,42 @@ describe("the code-mode host beside the user's Codex (#831)", () => {
     expect(() => checkCodeModeHostVersion(h, "1.0.0+build.7", () => '{"version":"1.0.1"}')).toThrow(expect.objectContaining({ details: expect.objectContaining({ reason: "codeModeHostMismatch" }) }));
   });
 
+  test.skipIf(NO_FAKE || WIN)("a_host_linked_into_another_install_is_checked_by_that_install's_release (Codex review of 2e9457965)", async () => {
+    // Install A (this release) and install B (another), each a package with its manifest; A's host is a link to B's.
+    const pkg = (name: string, version: string) => {
+      const dir = join(tmp, name, "pkg");
+      mkdirSync(join(dir, "bin"), { recursive: true, mode: 0o755 });
+      writeFileSync(join(dir, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version }));
+      return dir;
+    };
+    const a = pkg("a", PIN);
+    const b = pkg("b", "0.166.0");
+    const fake = installFake(join("a", "pkg", "bin"));
+    const hostA = join(a, "bin", HOST);
+    const hostB = join(b, "bin", HOST);
+    writeFileSync(hostB, "", { mode: 0o755 });
+    unlinkSync(hostA);
+    symlinkSync(hostB, hostA);
+    // The trust check accepts the chain and the identity is B's file; its release is B's.
+    const e = await failure(detectCodex(searched(fake.bin)));
+    expect(e).toMatchObject({ code: "PROVIDER_UNAVAILABLE", details: { reason: "codeModeHostMismatch", at: hostA, version: PIN, reported: "0.166.0" } });
+    expect(e.message).toContain(hostB);
+    // B of the same release: one release's host, accepted.
+    writeFileSync(join(b, "codex-package.json"), JSON.stringify({ layoutVersion: 1, version: PIN }));
+    invalidateCodexDetection();
+    expect(await Effect.runPromise(detectCodex(searched(fake.bin)))).toMatchObject({ host: { path: hostA, real: hostB } });
+    // A host linked out of A's package to a file of no package: no release to vouch for it.
+    const loose = join(tmp, "loose");
+    mkdirSync(loose, { mode: 0o755 });
+    writeFileSync(join(loose, HOST), "", { mode: 0o755 });
+    unlinkSync(hostA);
+    symlinkSync(join(loose, HOST), hostA);
+    invalidateCodexDetection();
+    const outside = await failure(detectCodex(searched(fake.bin)));
+    expect(outside).toMatchObject({ details: { reason: "codeModeHostMismatch", at: hostA } });
+    expect(outside.message).toContain("no Codex package");
+  });
+
   test.skipIf(NO_FAKE || WIN)("a_launch_rechecks_the_lookup_path: a repointed link, another file, a new host Codex would prefer", async () => {
     const fake = installFake("recheck");
     const real = realpathSync(fake.bin);
