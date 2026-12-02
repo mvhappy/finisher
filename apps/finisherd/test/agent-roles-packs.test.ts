@@ -4,17 +4,17 @@
 // candidates}`; a pack role narrows its mode, never widens it, and its rules are the `role`
 // layer, found by the id the session recorded. References between packs are checked at use.
 // Pack content comes through the `PackContent` seam (`agent/definitions/pack-content.ts`), its
-// in-memory form here until Task 8's manifest-backed one. Against a real server on the `fake`
+// in-memory form here until Task 8's manifest-backed one; a disabled pack is not listed. Against a real server on the `fake`
 // harness, as `agent-critic-identity.test.ts`.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
-import { canonicalSha256 } from "@finisher/fin-node";
+import { canonicalSha256, packRole } from "@finisher/fin-node";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { credentialPath } from "../src/agent/credentials.ts";
-import { MemoryPackContent, packRoleOf, type PackOf } from "../src/agent/definitions/pack-content.ts";
+import { type InMemoryPack, inMemoryPackContent, type PackContent, type PackSource } from "../src/agent/definitions/pack-content.ts";
 import { RoleCatalogue } from "../src/agent/definitions/roles.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import { LayeredRules } from "../src/agent/rule-layers.ts";
@@ -27,8 +27,8 @@ import { AgentServer } from "./support/agent-server.ts";
 import { type NdjsonClient, ok } from "./support/ndjson-client.ts";
 
 const BUNDLED_DIR = new URL("../src/agent/roles/", import.meta.url);
-const REGISTRY: PackOf = { id: "@test/pack", bundled: false, enabled: true };
-const OTHER: PackOf = { id: "@other/pack", bundled: false, enabled: true };
+const REGISTRY = "@test/pack";
+const OTHER = "@other/pack";
 
 let tmp: string;
 let serverData: string;
@@ -58,16 +58,22 @@ afterEach(async () => {
 
 /** A bundled role file, parsed. */
 const bundled = (name: string) => JSON.parse(readFileSync(new URL(`${name}.json`, BUNDLED_DIR), "utf8")) as Record<string, unknown>;
-/** A role file's text: the bundled editor under `name`, with no spawn list, `more` over it. */
-const roleText = (name: string, more: Record<string, unknown> = {}) => {
+/** A role file: the bundled editor under `name`, with no spawn list, `more` over it. */
+const role = (name: string, more: Record<string, unknown> = {}) => {
   const { spawn: _spawn, ...editor } = bundled("editor");
-  return JSON.stringify({ ...editor, name, title: name, ...more });
+  return { ...editor, name, title: name, ...more };
 };
-const packRole = (pack: PackOf, name: string, more: Record<string, unknown> = {}) => packRoleOf(pack, roleText(name, more));
+const pack = (id: string, roles: readonly unknown[], source: PackSource = "registry"): InMemoryPack => ({ pack: id, source, roles });
 
-async function boot(packs: MemoryPackContent, o: { diagnostics?: boolean } = {}) {
+/** `packs`' content, less the packs `off` holds (a disabled pack is not listed): `off` may change between calls. */
+function content(packs: readonly InMemoryPack[], off: ReadonlySet<string> = new Set()): PackContent {
+  const all = inMemoryPackContent(packs);
+  return { prompts: () => all.prompts(), roles: () => all.roles().filter((r) => !off.has(r.pack)), skills: () => all.skills() };
+}
+
+async function boot(packContent: PackContent, o: { diagnostics?: boolean } = {}) {
   writeFileSync(settingsPath(serverData), JSON.stringify({ privacy: { diagnostics: o.diagnostics === true ? "on" : "off" } }));
-  server = new AgentServer(serverData, { timers: false, fakeScripts: [WORKING], packs });
+  server = new AgentServer(serverData, { timers: false, fakeScripts: [WORKING], packContent });
   await server.start();
   const local = await server.local();
   const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
@@ -99,18 +105,19 @@ async function start(by: NdjsonClient, projectId: string, more: Record<string, u
 
 describe("starting a session of a pack's role", () => {
   test("start_with_qualified_pack_role: by its qualified id; the session records the id and the definition's hash", async () => {
-    const scout = packRole(REGISTRY, "scout");
-    expect(scout).toMatchObject({ id: "@test/pack:scout", name: "scout", pack: REGISTRY, sha256: canonicalSha256(roleText("scout")) });
-    const b = await boot(new MemoryPackContent({ roles: [scout] }));
+    const text = JSON.stringify(role("scout"));
+    // fin-node's `packRole`: the file checked as install validation does, with its qualified id.
+    expect(packRole(REGISTRY, text)).toMatchObject({ ok: true, id: "@test/pack:scout", sha256: canonicalSha256(text) });
+    expect(packRole("test", text)).toMatchObject({ ok: false, field: "pack", reason: "notPack" });
+    const b = await boot(content([pack(REGISTRY, [role("scout")])]));
     const { session } = await start(b.local, b.projectId, { role: "@test/pack:scout", mode: "draft" });
     // The branch and the session author keep the local name (§3.2); the record holds the id.
     expect(session.role).toBe("scout");
-    expect(row(session.id)).toMatchObject({ role: "scout", roleId: "@test/pack:scout", roleSha256: scout.sha256 });
+    expect(row(session.id)).toMatchObject({ role: "scout", roleId: "@test/pack:scout", roleSha256: canonicalSha256(text) });
   });
 
   test("short_name_resolves_bundled_only: a registry pack's editor changes nothing", async () => {
-    const theirs = packRole(REGISTRY, "editor", { modeCeiling: "plan", defaultMode: "plan" });
-    const b = await boot(new MemoryPackContent({ roles: [theirs] }));
+    const b = await boot(content([pack(REGISTRY, [role("editor", { modeCeiling: "plan", defaultMode: "plan" })])]));
     const named = await start(b.local, b.projectId, { role: "editor", mode: "draft" });
     expect(row(named.session.id)).toMatchObject({ roleId: "@finisher/agents:editor", roleSha256: BUNDLED_ROLES.get("editor")!.sha256 });
     // No role named: the bundled default, as before.
@@ -122,43 +129,48 @@ describe("starting a session of a pack's role", () => {
   });
 
   test("unknown_short_name_unqualified_with_candidates: NAME_UNQUALIFIED names every installed pack's qualified spelling", async () => {
-    const disabled: PackOf = { id: "@off/pack", bundled: false, enabled: false };
-    const b = await boot(new MemoryPackContent({ roles: [packRole(REGISTRY, "scout"), packRole(OTHER, "scout"), packRole(disabled, "scout"), packRole(REGISTRY, "lookout")] }));
+    // A disabled pack's roles are not listed, so they are no candidates.
+    const b = await boot(content([pack(REGISTRY, [role("scout"), role("lookout")]), pack(OTHER, [role("scout")]), pack("@off/pack", [role("scout")])], new Set(["@off/pack"])));
     const e = failure(await startRaw(b.local, b.projectId, { role: "scout" }));
-    expect(e).toMatchObject({ code: "NAME_UNQUALIFIED", details: { kind: "role", name: "scout", candidates: ["@off/pack:scout", "@other/pack:scout", "@test/pack:scout"] } });
+    expect(e).toMatchObject({ code: "NAME_UNQUALIFIED", details: { kind: "role", name: "scout", candidates: ["@other/pack:scout", "@test/pack:scout"] } });
     expect(e?.fix).toContain("@test/pack:scout");
     // A name nothing defines: no candidates, still unqualified (step 6).
     expect(failure(await startRaw(b.local, b.projectId, { role: "nobody" }))).toMatchObject({ code: "NAME_UNQUALIFIED", details: { kind: "role", name: "nobody", candidates: [] } });
   });
 
   test("pack_role_narrows_mode_never_widens: its ceiling caps the start; a default above it is refused at parse", async () => {
-    const b = await boot(new MemoryPackContent({ roles: [packRole(REGISTRY, "watcher", { modeCeiling: "plan", defaultMode: "plan" })] }));
+    const b = await boot(content([pack(REGISTRY, [role("watcher", { modeCeiling: "plan", defaultMode: "plan" })])]));
     expect(failure(await startRaw(b.local, b.projectId, { role: "@test/pack:watcher", mode: "draft" }))).toMatchObject({ code: "MODE_INVALID", details: { mode: "draft", ceiling: "plan" } });
     const { session } = await start(b.local, b.projectId, { role: "@test/pack:watcher" });
     expect(row(session.id).mode).toBe("plan");
     // A pack role that would widen its own default past its ceiling never parses.
-    expect(() => packRole(REGISTRY, "wide", { modeCeiling: "draft", defaultMode: "auto" })).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ field: "defaultMode", reason: "aboveCeiling" }) }));
+    expect(packRole(REGISTRY, JSON.stringify(role("wide", { modeCeiling: "draft", defaultMode: "auto" })))).toMatchObject({ ok: false, field: "defaultMode", reason: "aboveCeiling" });
     // Nor may it allow a scope no session may hold, as a host file may not.
-    expect(() => packRole(REGISTRY, "wider", { rules: [{ id: "x", effect: "allow", command: "plugin.install" }] })).toThrow(expect.objectContaining({ code: "ROLE_INVALID" }));
+    expect(packRole(REGISTRY, JSON.stringify(role("wider", { rules: [{ id: "x", effect: "allow", command: "plugin.install" }] })))).toMatchObject({ ok: false, reason: "neverSessionScope" });
   });
 
-  test("disabled_pack_role_unavailable_with_problem: refused at start, listed with its problem", async () => {
-    const packs = new MemoryPackContent({ roles: [packRole(REGISTRY, "scout")] });
+  test("disabled_pack_role_unavailable_with_problem: refused at start, the fix naming its pack; a prompt naming it has no role", async () => {
+    const off = new Set<string>();
+    const packs = content([pack(REGISTRY, [role("scout")])], off);
     const b = await boot(packs);
-    packs.setEnabled(REGISTRY.id, false);
+    off.add(REGISTRY);
     const e = failure(await startRaw(b.local, b.projectId, { role: "@test/pack:scout" }));
-    expect(e).toMatchObject({ code: "PLUGIN_DISABLED", details: { plugin: "@test/pack" } });
-    expect(e?.fix).toContain("@test/pack");
+    expect(e).toMatchObject({ code: "ROLE_UNKNOWN", details: { role: "@test/pack:scout" } });
+    expect(e?.fix).toContain("fin plugin enable @test/pack");
+    // Task 10's prompt check: a pack prompt naming the role finds none, so it is unavailable with `unknownRole`.
     const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs });
-    expect(catalogue.list().find((r) => r.id === "@test/pack:scout")).toEqual({ id: "@test/pack:scout", problem: { code: "PLUGIN_DISABLED", plugin: "@test/pack" } });
-    // Enabled again, it starts.
-    packs.setEnabled(REGISTRY.id, true);
+    expect(catalogue.ids()).not.toContain("@test/pack:scout");
+    expect(catalogue.promptRoleOf(REGISTRY, "scout")).toBeUndefined();
+    // Enabled again, it starts, and a prompt of its pack finds it by its local name.
+    off.delete(REGISTRY);
+    expect(catalogue.promptRoleOf(REGISTRY, "scout")?.id).toBe("@test/pack:scout");
+    expect(catalogue.promptRoleOf(REGISTRY, "fixer")?.id).toBe("@finisher/agents:fixer");
     await start(b.local, b.projectId, { role: "@test/pack:scout", mode: "draft" });
   });
 
   test("spawn_reference_checked_at_use: a missing target makes that child unavailable, and nothing else", async () => {
-    const lead = packRole(REGISTRY, "lead", { spawn: { roles: ["helper", "ghost", "@finisher/agents:fixer", "@gone/pack:fixer"] } });
-    const b = await boot(new MemoryPackContent({ roles: [lead, packRole(REGISTRY, "helper")] }));
+    const lead = role("lead", { spawn: { roles: ["helper", "ghost", "@finisher/agents:fixer", "@gone/pack:fixer"] } });
+    const b = await boot(content([pack(REGISTRY, [lead, role("helper")])]));
     // The parent starts though two of its references resolve to nothing.
     const parent = await start(b.local, b.projectId, { role: "@test/pack:lead", mode: "draft" });
     const spawn = (role: string) => parent.client.call("agent.session.start", { projectId: b.projectId, role, prompt: `a ${role}`, harness: "fake" });
@@ -175,21 +187,21 @@ describe("starting a session of a pack's role", () => {
   });
 
   test("two_bundled_same_local_name_build_error: two bundled definitions of one local name fail the catalogue's build", () => {
-    const a: PackOf = { id: "@finisher/extra", bundled: true, enabled: true };
-    const c: PackOf = { id: "@finisher/more", bundled: true, enabled: true };
-    const clash = (packs: MemoryPackContent) => () => new RoleCatalogue({ host: BUNDLED_ROLES, packs });
-    expect(clash(new MemoryPackContent({ roles: [packRole(a, "scout"), packRole(c, "scout")] }))).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ field: "name", reason: "bundledClash" }) }));
+    const a = (roles: readonly unknown[]) => pack("@finisher/extra", roles, "bundled");
+    const c = (roles: readonly unknown[]) => pack("@finisher/more", roles, "bundled");
+    const clash = (packs: readonly InMemoryPack[]) => () => new RoleCatalogue({ host: BUNDLED_ROLES, packs: content(packs) });
+    expect(clash([a([role("scout")]), c([role("scout")])])).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ field: "name", reason: "bundledClash" }) }));
     // With the host's own bundled roles too.
-    expect(clash(new MemoryPackContent({ roles: [packRole(a, "editor")] }))).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ reason: "bundledClash" }) }));
-    // A registry pack's same name is no clash: it never gets the short name.
-    const fine = new RoleCatalogue({ host: BUNDLED_ROLES, packs: new MemoryPackContent({ roles: [packRole(a, "scout"), packRole(REGISTRY, "scout")] }) });
+    expect(clash([a([role("editor")])])).toThrow(expect.objectContaining({ code: "ROLE_INVALID", details: expect.objectContaining({ reason: "bundledClash" }) }));
+    // A registry or developer pack's same name is no clash: it never gets the short name.
+    const fine = new RoleCatalogue({ host: BUNDLED_ROLES, packs: content([a([role("scout")]), pack(REGISTRY, [role("scout")]), pack("@dev/pack", [role("scout")], "dev")]) });
     expect(fine.resolve("scout").id).toBe("@finisher/extra:scout");
   });
 });
 
 describe("what a pack role brings", () => {
   test("pack_role_diagnostics_other: a pack's role is `other` in diagnostics, whatever its local name", async () => {
-    const b = await boot(new MemoryPackContent({ roles: [packRole(REGISTRY, "critic")] }), { diagnostics: true });
+    const b = await boot(content([pack(REGISTRY, [role("critic")])]), { diagnostics: true });
     await start(b.local, b.projectId, { role: "@test/pack:critic", mode: "draft" });
     ok(await b.local.call("diagnostics.status", {}));
     const sessions = agentEntries(serverData, "events").filter((e) => e.kind === "agent.session");
@@ -198,7 +210,7 @@ describe("what a pack role brings", () => {
 
   test("role_layer_rules_from_pack_role: the layer is the recorded id's role, never the bundled role of its local name", async () => {
     const deny = { id: "pack.checkpoint", effect: "deny", command: "checkpoint" };
-    const packs = new MemoryPackContent({ roles: [packRole(REGISTRY, "editor", { rules: [deny] })] });
+    const packs = content([pack(REGISTRY, [role("editor", { rules: [deny] })])]);
     const control = await openControlStore(join(tmp, "control"), { serverId: "sid-1", checkpoint: false });
     try {
       const recorded = new Map([["S-pack", "@test/pack:editor"], ["S-bundled", "@finisher/agents:editor"], ["S-gone", "@gone/pack:editor"]]);

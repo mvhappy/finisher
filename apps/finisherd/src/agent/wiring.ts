@@ -52,7 +52,7 @@ import { type RollbackRegistry, Rollbacks } from "./rollback.ts";
 import { FakeAdapter, type FakeScript } from "./fake.ts";
 import { fakeAllowed, fakeScriptsOf } from "./fake-scripts.ts";
 import { sessionPlanner } from "./planner.ts";
-import type { PackContent } from "./definitions/pack-content.ts";
+import { NO_PACK_CONTENT, type PackContent } from "./definitions/pack-content.ts";
 import { RoleCatalogue } from "./definitions/roles.ts";
 import { BUNDLED_ROLES, type Role } from "./roles.ts";
 import { Runtime } from "./runtime.ts";
@@ -107,8 +107,8 @@ export interface AgentServeOptions {
    */
   readonly fetch?: typeof fetch;
   readonly roles?: ReadonlyMap<string, Role>;
-  /** Installed packs' agent content (8J Task 9); none: no pack roles. T8: the plugin host's. */
-  readonly packs?: PackContent;
+  /** Tests (8J Task 10): the enabled packs' roles, prompts and skills, in place of the manifest-backed content. */
+  readonly packContent?: PackContent;
   /** The runtime's hourly sweep and budget check (default on). */
   readonly timers?: boolean;
   /** A test's crash point: runs after a one-time grant was consumed, before the handler (7B Task 5). */
@@ -144,7 +144,9 @@ export interface AgentRuntimeParts {
   /** The hook engine (7F Task 4) and what the chain takes from it; closed on shutdown. */
   readonly hookWiring: HooksWiring;
   readonly roles: ReadonlyMap<string, Role>;
-  /** The host's roles and every pack's, by qualified id (8J Task 9). */
+  /** The enabled packs' content (8J Tasks 9 to 11). */
+  readonly packContent: PackContent;
+  /** The host's roles and every enabled pack's, by qualified id (8J Task 9). */
   readonly roleCatalogue: RoleCatalogue;
   /** Durable approvals for agents' asks (7B Task 4) and the key of their `argsHash`. */
   readonly approvals: AgentApprovals;
@@ -268,7 +270,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
   Effect.gen(function* () {
     const { core, serverData, log } = d;
     const roles = d.options?.roles ?? BUNDLED_ROLES;
-    const roleCatalogue = new RoleCatalogue({ host: roles, ...(d.options?.packs === undefined ? {} : { packs: d.options.packs }), recordOf: (id) => core.store.roleRecords.of(id)?.id });
+    // T8: the manifest-backed `PackContent` (the enabled plugin rows' validated `contributes`) replaces `NO_PACK_CONTENT` here.
+    const packContent = d.options?.packContent ?? NO_PACK_CONTENT;
+    const roleCatalogue = new RoleCatalogue({ host: roles, packs: packContent, recordOf: (id) => core.store.roleRecords.of(id)?.id });
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
@@ -530,7 +534,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, roleCatalogue, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, roleCatalogue, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

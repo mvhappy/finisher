@@ -9,10 +9,11 @@
 //   definition is reached by its qualified id only, so installing a pack that ships an `editor`
 //   changes nothing about what `editor` means, and a second such pack cannot turn a working
 //   name into an error. Install order is never an input.
-// - **Two bundled definitions of one local name** are a build error (`bundledIndex`), never a
-//   choice made at run time.
-// - A **disabled** bundled pack's definitions resolve no short name ("no kernel fallback hides a
-//   disabled pack", §2.5): the name is unqualified, its candidates spell the pack's ids.
+// - **Two definitions of one local name that may take a short name** (the host's, a bundled
+//   pack's: `PackDefinition.shortName`, from `provenance.ts`) are a build error (`shortIndex`),
+//   never a choice made at run time.
+// - A **disabled** pack's definitions are not listed (`PackContent`), so they resolve nothing
+//   ("no kernel fallback hides a disabled pack", §2.5).
 import { finError } from "../../errors.ts";
 
 /** A definition as the name steps see it. */
@@ -20,11 +21,9 @@ export interface Named {
   /** The qualified id, `@pub/pack:<local>`. */
   readonly id: string;
   /** The local name. */
-  readonly name: string;
-  /** The kernel's, or a bundled plugin's (step 5). */
-  readonly bundled: boolean;
-  /** Whether it may be used now (its pack enabled). */
-  readonly enabled: boolean;
+  readonly local: string;
+  /** Whether a bare name may reach it (step 5): the kernel's, or a bundled plugin's. */
+  readonly shortName: boolean;
 }
 
 /** Whether `ref` is a qualified id (`@pub/pack:<local>`) rather than a short name. */
@@ -37,29 +36,29 @@ export const localOf = (ref: string): string => (isQualified(ref) ? ref.slice(re
 export const packOf = (ref: string): string | undefined => (isQualified(ref) ? ref.slice(0, ref.indexOf(":")) : undefined);
 
 /**
- * The bundled definitions by local name (step 5's table), built once. Two with one local name
- * call `clash` (a build error: it throws).
+ * The definitions a short name may reach, by local name (step 5's table). Two with one local
+ * name call `clash` (a build error: it throws).
  */
-export function bundledIndex<T extends Named>(defs: readonly T[], clash: (name: string, ids: readonly string[]) => never): ReadonlyMap<string, T> {
+export function shortIndex<T extends Named>(defs: readonly T[], clash: (name: string, ids: readonly string[]) => never): ReadonlyMap<string, T> {
   const out = new Map<string, T>();
   for (const d of defs) {
-    if (!d.bundled) continue;
-    const seen = out.get(d.name);
-    if (seen !== undefined && seen.id !== d.id) clash(d.name, [seen.id, d.id].sort());
-    out.set(d.name, d);
+    if (!d.shortName) continue;
+    const seen = out.get(d.local);
+    if (seen !== undefined && seen.id !== d.id) clash(d.local, [seen.id, d.id].sort());
+    out.set(d.local, d);
   }
   return out;
 }
 
 /**
- * Steps 5 and 6 for a short `name` of `kind`: the enabled bundled definition of it, else
- * `NAME_UNQUALIFIED` whose candidates are every installed definition's qualified id of that
- * local name (enabled or not, sorted).
+ * Steps 5 and 6 for a short `name` of `kind`: the one definition a short name reaches, else
+ * `NAME_UNQUALIFIED` whose candidates are every enabled pack's qualified id of that local name
+ * (sorted).
  */
-export function resolveShort<T extends Named>(kind: string, name: string, bundled: ReadonlyMap<string, T>, all: readonly T[]): T {
-  const found = bundled.get(name);
-  if (found !== undefined && found.enabled) return found;
-  const candidates = [...new Set(all.filter((d) => d.name === name).map((d) => d.id))].sort();
+export function resolveShort<T extends Named>(kind: string, name: string, short: ReadonlyMap<string, T>, all: readonly T[]): T {
+  const found = short.get(name);
+  if (found !== undefined) return found;
+  const candidates = [...new Set(all.filter((d) => d.local === name).map((d) => d.id))].sort();
   throw finError(
     "NAME_UNQUALIFIED",
     `no ${kind} is called ${name} without its pack`,
