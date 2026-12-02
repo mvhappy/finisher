@@ -55,6 +55,7 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use agent_content::MAX_AGENT_CONTENT_BYTES;
 pub use content::{UiOnlySoleWarning, ui_only_sole_warnings};
 pub use customise::{MAX_SETTING_STRING, MAX_SETTINGS, MAX_SETTINGS_BYTES, settings_worst_case};
 pub use files::is_package_path;

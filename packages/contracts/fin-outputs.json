@@ -61110,6 +61110,49 @@
       "title": "plugin.ls",
       "type": "object"
     },
+    "plugin.plan": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`fin plugin plan`: the plan's ids and the lines a person reads.",
+      "properties": {
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "planId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "planId",
+        "digest",
+        "lines"
+      ],
+      "title": "plugin.plan",
+      "type": "object"
+    },
     "plugin.rm": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`fin plugin rm` and `fin registry rm`, a person's only (`PluginRemoveSuccess`; `registry.remove`\nanswers the same).",

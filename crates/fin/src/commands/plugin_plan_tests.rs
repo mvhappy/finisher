@@ -58,7 +58,10 @@ fn the_critic_is_said_in_words() {
     assert!(has(&plan_lines(&p), "critic: no"));
     p["agentContent"]["roles"][0]["critic"] = json!(true);
     let lines = plan_lines(&p);
-    assert!(has(&lines, "critic: yes — it declares itself the critic"), "{lines:#?}");
+    assert!(
+        has(&lines, "critic: yes — it declares itself the critic"),
+        "{lines:#?}"
+    );
     assert!(!has(&lines, "critic: no"));
 }
 
@@ -66,9 +69,13 @@ fn the_critic_is_said_in_words() {
 fn an_update_prints_its_diff_and_never_installs_unasked() {
     let mut p = plan("update");
     p["from"] = json!("1.0.0");
-    p["agentContent"]["diff"] = json!("--- roles/editor.json\n+++ roles/editor.json\n@@ -1,1 +1,1 @@\n-old\n+new\n");
+    p["agentContent"]["diff"] =
+        json!("--- roles/editor.json\n+++ roles/editor.json\n@@ -1,1 +1,1 @@\n-old\n+new\n");
     let lines = plan_lines(&p);
-    assert!(has(&lines, "Update @acme/agents 1.0.0 → 1.1.0"), "{lines:#?}");
+    assert!(
+        has(&lines, "Update @acme/agents 1.0.0 → 1.1.0"),
+        "{lines:#?}"
+    );
     assert!(has(&lines, "Changes to agent-facing files since 1.0.0:"));
     assert!(lines.contains(&"  -old".to_string()), "{lines:#?}");
     assert!(lines.contains(&"  +new".to_string()));
@@ -84,15 +91,24 @@ fn hook_warnings_print_each_handler_with_its_policy() {
     p["warnings"] = json!([
         { "code": "blockingHooks", "details": { "handlers": [
             { "event": "PreCommand", "handler": "lint", "onTimeout": "block" },
-            { "event": "PreMerge", "handler": "guard", "onTimeout": "allow" },
+            { "event": "UserPrompt", "handler": "guard", "onTimeout": "allow" },
         ]}},
         { "code": "addsAgentContext", "details": { "events": ["SessionStart", "UserPrompt"] } },
     ]);
     let lines = plan_lines(&p);
     assert!(has(&lines, "Hooks that can refuse an action:"));
-    assert!(has(&lines, "  PreCommand lint (onTimeout block): if it fails, the action is refused"));
-    assert!(has(&lines, "  PreMerge guard (onTimeout allow): if it fails, the action goes on"));
-    assert!(has(&lines, "Adds text agents read: on SessionStart, UserPrompt"));
+    assert!(has(
+        &lines,
+        "  PreCommand lint (onTimeout block): if it fails, the action is refused"
+    ));
+    assert!(has(
+        &lines,
+        "  UserPrompt guard (onTimeout allow): if it fails, the action goes on"
+    ));
+    assert!(has(
+        &lines,
+        "Adds text agents read: on SessionStart, UserPrompt"
+    ));
 }
 
 #[test]
@@ -106,7 +122,9 @@ fn control_and_bidi_characters_never_pass_raw() {
     assert!(all.contains("Ed\\u{1b}[2Jitor\\u{202e}"), "{all}");
     assert!(all.contains("-a\\u{d}+b\\u{9b}  c\\u{2066}"), "{all}");
     assert!(
-        !all.chars().any(|c| (c.is_control() && c != '\n') || ('\u{202a}'..='\u{202e}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)),
+        !all.chars().any(|c| (c.is_control() && c != '\n')
+            || ('\u{202a}'..='\u{202e}').contains(&c)
+            || ('\u{2066}'..='\u{2069}').contains(&c)),
         "{all:?}"
     );
 }

@@ -338,6 +338,40 @@
       ],
       "type": "object"
     },
+    "AgentContent": {
+      "additionalProperties": false,
+      "description": "The plan's `agentContent`: present when the package contributes a role, saved prompt or\nskill, or an update takes agent-facing files away.",
+      "properties": {
+        "diff": {
+          "description": "An update's or downgrade's unified text diff of every agent-facing file that changed\n(roles, saved prompts and skills, added and removed ones too); absent on a first\ninstall and when none changed.",
+          "type": "string"
+        },
+        "prompts": {
+          "items": {
+            "$ref": "#/$defs/PlanPrompt"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/PlanRole"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/PlanSkill"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "roles",
+        "prompts",
+        "skills"
+      ],
+      "type": "object"
+    },
     "AgentInput": {
       "additionalProperties": false,
       "description": "A CLI agent session (spec §8.1, §8.5, §8.6; plan 7C Decision 6, 7D Task 19).",
@@ -12116,6 +12150,14 @@
           ],
           "description": "\"Agents may call this plugin unasked\" (8J Task 2): present when the new version holds\n`net` or `secrets`. Not part of the digest."
         },
+        "agentContent": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AgentContent"
+            }
+          ],
+          "description": "What the package's roles, saved prompts and skills say and let an agent do (8J Task 14),\nwith the text diff of every agent-facing file on an update. Absent when the package\ncontributes none and an update removes none. Part of the digest."
+        },
         "agentFacing": {
           "description": "The package contributes agent-facing content (spec §4.2): an update of it never\ninstalls without a person's approval (§5.3).",
           "type": "boolean"
@@ -22022,6 +22064,83 @@
       ],
       "type": "object"
     },
+    "PlanPrompt": {
+      "additionalProperties": false,
+      "description": "A saved prompt: the role it starts and in which mode.",
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/PromptBudget"
+        },
+        "id": {
+          "description": "`<plugin id>:<name>`.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "role": {
+          "description": "The role as the prompt names it (a local name or a qualified id).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "PlanRole": {
+      "additionalProperties": false,
+      "description": "A role: what a session of it may do.",
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/RoleBudget"
+        },
+        "critic": {
+          "description": "The role declares itself the critic (`critic: true`, 8J Task 5), so what it approves\ncounts as a review. The declaration, not the name.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "`<plugin id>:<name>`, the id the role has once installed.",
+          "type": "string"
+        },
+        "modeCeiling": {
+          "$ref": "#/$defs/AgentMode"
+        },
+        "models": {
+          "$ref": "#/$defs/RoleModels"
+        },
+        "spawn": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/RoleSpawn"
+            }
+          ],
+          "description": "The roles it may start, absent when it may start none."
+        },
+        "title": {
+          "type": "string"
+        },
+        "tools": {
+          "description": "`tools.allow`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "critic",
+        "tools",
+        "models",
+        "budget",
+        "modeCeiling"
+      ],
+      "type": "object"
+    },
     "PlanSample": {
       "additionalProperties": false,
       "description": "The BLAKE3 of a frame plan at one time (plan 6A Decision 4): lowercase hex of the plan's\ncompact JSON, as `fin-core`'s eval corpus hashes it.",
@@ -22036,6 +22155,24 @@
       "required": [
         "at",
         "blake3"
+      ],
+      "type": "object"
+    },
+    "PlanSkill": {
+      "additionalProperties": false,
+      "description": "A skill (a `fin guide` topic an agent can read).",
+      "properties": {
+        "id": {
+          "description": "`<plugin id>:<slug>`.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
       ],
       "type": "object"
     },
@@ -22147,7 +22284,7 @@
     },
     "PlanWarning": {
       "additionalProperties": false,
-      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15).",
+      "description": "A warning shown with the plan: `thirdPartyCode {confined}`, `yanked`, `advisory` (from the\nregistry), `lookalikeId {similar}`, `copyleft {spdx}`, `licenceUnknown {spdx}`,\n`modelLicence {model, license}` (a model off pl §18.2's list),\n`registryStale {days}`, `commandsRemoved {names}` (a command spelling the installed version\nruns that the planned one neither names nor lists as an alias, #550), `commandsRetired\n{names}` (one the planned version lists as a retired alias: it stops running), `previewApi\n{kinds}` (the preview contribution kinds it contributes, which the host may change in a\nminor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall\nbelow WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),\n`uiOnlySole {command}` (a `ui`-only command when the manifest exposes no\nanalyzer, slot or agent-callable read command, fc §5.15), `blockingHooks {handlers}` (each\nhandler that can refuse an action, `[{event, handler, onTimeout}]`, with the policy a failure\nfollows: `block` or `allow`, fc §4.6, §9) and `addsAgentContext {events}` (the events whose\nhandlers may answer `context`, which the host puts in front of an agent, fc §6.3).",
       "properties": {
         "code": {
           "type": "string"

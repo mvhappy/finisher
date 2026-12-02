@@ -124,7 +124,9 @@ pub fn plan_lines(plan: &Value) -> Vec<String> {
     };
     out.push(format!("{verb} {} {version}", text(&p["id"])));
     out.push(format!("  Risk: {}", text(&plan["risk"])));
-    let perms = plan["permissions"].as_array().map_or(&[][..], Vec::as_slice);
+    let perms = plan["permissions"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
     if perms.is_empty() {
         out.push("Permissions: none".into());
     } else {
@@ -149,7 +151,10 @@ pub fn plan_lines(plan: &Value) -> Vec<String> {
     out.extend(hook_lines(plan));
     out.extend(content_lines(plan));
     if plan["agentFacing"] == json!(true) && plan["action"] == json!("update") {
-        out.push("Agent-facing: an update of this plugin is never installed without your approval.".into());
+        out.push(
+            "Agent-facing: an update of this plugin is never installed without your approval."
+                .into(),
+        );
     }
     out
 }
@@ -226,12 +231,18 @@ fn content_lines(plan: &Value) -> Vec<String> {
         ));
     }
     for s in c["skills"].as_array().into_iter().flatten() {
-        out.push(format!("  Skill {} — {}", text(&s["id"]), text(&s["title"])));
+        out.push(format!(
+            "  Skill {} — {}",
+            text(&s["id"]),
+            text(&s["title"])
+        ));
     }
     if let Some(diff) = c["diff"].as_str() {
         out.push(format!(
             "Changes to agent-facing files since {}:",
-            plan["from"].as_str().map_or_else(|| "the installed version".into(), plain)
+            plan["from"]
+                .as_str()
+                .map_or_else(|| "the installed version".into(), plain)
         ));
         out.extend(diff.lines().map(|l| format!("  {}", plain(l))));
     } else if plan["action"] != json!("install") {

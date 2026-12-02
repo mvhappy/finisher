@@ -6,10 +6,13 @@
 //! `plan.json` is written, so the sweeper never sees half a plan. Plans live 10 minutes
 //! ([`PLAN_TTL_MS`]).
 
+mod agent_content;
 mod agents;
 mod checks;
+mod hooks;
 mod names;
 mod stage;
+mod textdiff;
 mod types;
 
 use std::path::{Path, PathBuf};
@@ -27,6 +30,7 @@ use crate::error::RegistryError;
 use crate::store::Store;
 use crate::target::VerifiedTarget;
 
+pub use agent_content::{AgentContent, PlanPrompt, PlanRole, PlanSkill};
 pub use agents::{AgentAccess, AgentsBase, holds_egress, widens};
 pub use checks::lookalike;
 pub use fin_plugin_api::command_history::NameSet;
@@ -262,9 +266,22 @@ fn build(
     if let Some(installed) = &req.installed {
         warnings.extend(checks::command_warnings(&manifest, &installed.commands));
     }
+    warnings.extend(hooks::warnings(&manifest));
     if let Some(days) = stale.filter(|d| *d > 0) {
         warnings.push(PlanWarning::new("registryStale", json!({ "days": days })));
     }
+    let old_tree = req.installed.as_ref().map(|i| base.join(&i.dir));
+    let agent_content = agent_content::build(
+        &manifest,
+        &files,
+        req.installed
+            .as_ref()
+            .zip(old_tree.as_deref())
+            .map(|(i, root)| agent_content::Installed {
+                root,
+                version: &i.version,
+            }),
+    );
     let mut plan = InstallPlan {
         plan_id: plan_id.to_string(),
         digest: String::new(),
@@ -291,6 +308,7 @@ fn build(
         registry_stale_days: stale,
         agent_facing: manifest.agent_facing() || req.test_agent_facing,
         agent_access: agents::agent_access(&manifest.permissions, req.agents.as_ref()),
+        agent_content,
         tree_hash: unpacked.tree_hash.clone(),
         target_sha256,
         expires_at: now.saturating_add(PLAN_TTL_MS),
@@ -346,7 +364,8 @@ pub fn is_plan_id(s: &str) -> bool {
 }
 
 /// BLAKE3 (hex) of the plan's canonical JSON with `digest` empty and without `agentAccess`: the
-/// digest binds what the package is, not the person's record (8J Decision 4).
+/// digest binds what the package is (its `agentContent` too, 8J Task 14), not the person's record
+/// (8J Decision 4).
 pub fn plan_digest(plan: &InstallPlan) -> String {
     let mut p = plan.clone();
     p.digest = String::new();

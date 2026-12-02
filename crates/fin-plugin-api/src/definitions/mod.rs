@@ -26,6 +26,9 @@ mod skill;
 
 use serde::Serialize;
 
+/// The session mode a role's ceiling and a saved prompt's `mode` name (so a crate that reads
+/// definitions needs no `fin-core` of its own).
+pub use fin_core::events::payloads::AgentMode;
 pub use host_gen::{AGENT_TEXT_MAX, NEVER_SESSION_SCOPES};
 pub use role::{
     ROLE_TOOLS, RoleBudget, RoleDefinition, RoleModels, RolePrompt, RoleSpawn, RoleTools,

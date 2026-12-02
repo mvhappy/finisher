@@ -67,12 +67,12 @@ describe("the approval screen shows agent-facing content", () => {
 
   test("hook_warnings_have_words_not_json", () => {
     const warnings = [
-      { code: "blockingHooks", details: { handlers: [{ event: "PreCommand", handler: "lint", onTimeout: "block" }, { event: "PreMerge", handler: "guard", onTimeout: "allow" }] } },
+      { code: "blockingHooks", details: { handlers: [{ event: "PreCommand", handler: "lint", onTimeout: "block" }, { event: "UserPrompt", handler: "guard", onTimeout: "allow" }] } },
       { code: "addsAgentContext", details: { events: ["SessionStart", "UserPrompt"] } },
     ];
     const text = renderPlan(plan({ warnings })).lines.join("\n");
     expect(text).toContain("PreCommand lint (onTimeout block): if it fails, the action is refused");
-    expect(text).toContain("PreMerge guard (onTimeout allow): if it fails, the action goes on");
+    expect(text).toContain("UserPrompt guard (onTimeout allow): if it fails, the action goes on");
     expect(text).toContain("Adds text agents read: on SessionStart, UserPrompt");
     expect(text).not.toContain("blockingHooks");
   });

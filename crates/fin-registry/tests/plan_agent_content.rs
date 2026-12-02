@@ -192,7 +192,10 @@ fn plan_lists_role_tools_models_budget_spawn() {
     files[0].1 = role("editor", "Edit.", json!({ "spawn": null }));
     let plan = plan_of(&fx, &pack_manifest("1.0.0"), &files, &install_req());
     let wire = serde_json::to_value(&plan).unwrap();
-    assert!(wire["agentContent"]["roles"][0].get("spawn").is_none(), "{wire}");
+    assert!(
+        wire["agentContent"]["roles"][0].get("spawn").is_none(),
+        "{wire}"
+    );
     let plain = Fx::new();
     let t = plain.target(&content("@acme/plain", "1.0.0"), &default_files());
     let req = PlanRequest {
@@ -251,12 +254,24 @@ fn update_plan_text_diff() {
     assert_eq!(plan.action, PlanAction::Update);
     let diff = plan.agent_content.unwrap().diff.expect("a diff");
     // A changed file: both headers, the changed lines with their context.
-    assert!(diff.contains("--- roles/editor.json\n+++ roles/editor.json\n"), "{diff}");
-    assert!(diff.contains("-    \"text\": \"Edit.\",\n"), "{diff}");
-    assert!(diff.contains("+    \"text\": \"Edit with care.\",\n"), "{diff}");
-    assert!(diff.contains("-Use tracks.\n+Use tracks and bins.\n"), "{diff}");
+    assert!(
+        diff.contains("--- roles/editor.json\n+++ roles/editor.json\n"),
+        "{diff}"
+    );
+    assert!(diff.contains("-    \"text\": \"Edit.\"\n"), "{diff}");
+    assert!(
+        diff.contains("+    \"text\": \"Edit with care.\"\n"),
+        "{diff}"
+    );
+    assert!(
+        diff.contains("-Use tracks.\n+Use tracks and bins.\n"),
+        "{diff}"
+    );
     // An added file is a diff against nothing.
-    assert!(diff.contains("--- /dev/null\n+++ skills/trims.md\n"), "{diff}");
+    assert!(
+        diff.contains("--- /dev/null\n+++ skills/trims.md\n"),
+        "{diff}"
+    );
     // An unchanged file is not in it.
     assert!(!diff.contains("prompts/make-shorts.json"), "{diff}");
 
@@ -269,25 +284,33 @@ fn update_plan_text_diff() {
     files.pop();
     let plan = plan_of(&fx, &m, &files, &update_from(&fx, old));
     let diff = plan.agent_content.unwrap().diff.expect("a diff");
-    assert!(diff.contains("--- skills/timeline-basics.md\n+++ /dev/null\n"), "{diff}");
+    assert!(
+        diff.contains("--- skills/timeline-basics.md\n+++ /dev/null\n"),
+        "{diff}"
+    );
     assert!(diff.contains("-Use tracks.\n"), "{diff}");
 
     // Nothing agent-facing changed: no diff, though the content is still listed.
     let fx = Fx::new();
     let old = installed(&fx, "1.0.0", &pack_manifest("1.0.0"), &old_files);
-    let plan = plan_of(&fx, &pack_manifest("1.1.0"), &old_files, &update_from(&fx, old));
+    let plan = plan_of(
+        &fx,
+        &pack_manifest("1.1.0"),
+        &old_files,
+        &update_from(&fx, old),
+    );
     let c = plan.agent_content.unwrap();
     assert!(c.diff.is_none());
     assert_eq!(c.roles.len(), 1);
 }
 
 #[test]
-fn update_plan_diff_survives_a_long_rewrite() {
-    // A rewrite too large to align line by line still produces a complete diff: every old line
-    // removed, every new line added.
+fn update_plan_diff_of_a_whole_rewrite_is_complete() {
+    // A skill rewritten from the first line to the last: every old line removed, every new line
+    // added (the aligner's size cap has its own unit test, `textdiff.rs`).
     let fx = Fx::new();
     let big = |tag: &str| -> String {
-        (0..3000)
+        (0..300)
             .map(|i| format!("{tag} line {i}"))
             .collect::<Vec<_>>()
             .join("\n")
@@ -298,7 +321,7 @@ fn update_plan_diff_survives_a_long_rewrite() {
     let plan = plan_of(&fx, &pack_manifest("1.1.0"), &files, &update_from(&fx, old));
     let diff = plan.agent_content.unwrap().diff.unwrap();
     assert!(diff.contains("-old line 0\n"), "{}", &diff[..200]);
-    assert!(diff.contains("+new line 2999\n"));
+    assert!(diff.contains("+new line 299\n"));
 }
 
 #[test]
@@ -378,13 +401,14 @@ fn blocking_hooks_warning_with_policy() {
     ]));
     // Each handler on an event that refuses the action, in manifest order, with the policy a
     // failure follows: absent means `block` on every such event (owner, 2026-11-15), and `allow`
-    // marks an advisory one. PostCommand cannot undo its command, SessionStart and the observe
-    // events ignore a block: none of them is listed.
+    // marks an advisory one, except on PreMerge and PreRender, which block whatever the handler
+    // declares (the policy listed is the one the host applies). PostCommand cannot undo its
+    // command, SessionStart and the observe events ignore a block: none of them is listed.
     assert_eq!(
         warning(&plan, "blockingHooks"),
         Some(json!({ "handlers": [
             { "event": "PreCommand", "handler": "lint", "onTimeout": "block" },
-            { "event": "PreMerge", "handler": "guard", "onTimeout": "allow" },
+            { "event": "PreMerge", "handler": "guard", "onTimeout": "block" },
             { "event": "UserPrompt", "handler": "tidy", "onTimeout": "allow" },
         ]}))
     );
@@ -440,7 +464,9 @@ fn digest_binds_agent_content() {
     // The listed content is part of what the person approves: changing any of it changes the
     // digest (a plan whose `agentContent` was edited after it was made fails `commit`).
     let mut b = a.clone();
-    b.agent_content.as_mut().unwrap().roles[0].tools.push("Bash".into());
+    b.agent_content.as_mut().unwrap().roles[0]
+        .tools
+        .push("Bash".into());
     assert_ne!(plan_digest(&b), a.digest);
     let mut c = a.clone();
     c.agent_content.as_mut().unwrap().roles[0].critic = true;

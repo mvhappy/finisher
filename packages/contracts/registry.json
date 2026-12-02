@@ -2951,6 +2951,26 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
+      "id": "plugin.plan",
+      "identity": [
+        "id",
+        "version",
+        "registry"
+      ],
+      "mutates": true,
+      "name": "plugin.plan",
+      "rpcs": [
+        {
+          "method": "plugin.plan"
+        }
+      ],
+      "toolName": "plugin_plan",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
+      "group": "plugin",
       "id": "plugin.update",
       "identity": [
         "id",
