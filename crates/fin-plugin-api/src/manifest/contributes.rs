@@ -502,9 +502,9 @@ struct ContributesSchema {
     #[serde(default)]
     file_commands: Vec<FileCommandContribution>,
     /// UI contributions by surface (8K), each surface its own `ui.*` kind; `ui.panels` once the
-    /// host announces `kind:ui.panels`.
+    /// host announces `kind:ui.panels`. An object when present, never `null` (as the parser).
     #[serde(default)]
-    ui: Option<UiContributions>,
+    ui: UiContributions,
 }
 
 impl JsonSchema for Contributes {

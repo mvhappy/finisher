@@ -11,16 +11,20 @@
 //   as `plugin.commands` reads its commands) and kept per id, version and tree hash; a version
 //   that no longer validates is left out, and read again on the next ask. The answer for one set
 //   of plugin versions and one client is kept too (unless a read failed), so a repeated ask is a
-//   map lookup.
+//   map lookup; the client is keyed by what it shows (its served kinds and known gestures), so
+//   two clients that show the same share an answer. A `--plugin-dir` row is read live, its files
+//   edited in place under one version: neither its `ui` nor an answer holding it is kept.
 // - **What the client shows** (`ServerHelloPayload.ui`; absent, the console's set: every served
 //   `ui.*` kind and every gesture): a kind it does not name is cut (`kindUnsupported`), a tool
 //   whose gesture it does not draw is cut (`UI_TOOL_GESTURE_UNSUPPORTED {tool, gesture}`, fc
 //   §5.12), and a layout's docked surface that is not served here is cut from the layout
-//   (`surfaceAbsent`, fc §5.7: a ref to a plugin not offered, to no such surface, or to a
-//   surface cut for this client; a bare name that is not one of the layout's own plugin's cut
-//   surfaces is a kernel surface and stays). Each cut is listed in `skipped`.
+//   (`surfaceAbsent`, fc §5.7: a ref to a plugin not offered, to no dockable surface (a pane, a
+//   panel or an editor), or to one cut for this client; a bare name that names none of the
+//   layout's own plugin's contributions is a kernel surface and stays). Each cut is listed in
+//   `skipped`.
 // - Not here: managed `forbid.kinds` (8I Task 11c will narrow by kind), panels (8K Task 17).
 import type { FinError } from "@finisher/contracts";
+import { UI_TABLES } from "@finisher/contracts/ui-tables";
 import type { ContributionKind, Gesture, PluginUi, PluginUiContributions, UiContributions, UiSkipped, ValidationReport } from "@finisher/core-types";
 import { validateManifest } from "@finisher/fin-node";
 import { Effect } from "effect";
@@ -79,7 +83,12 @@ export function makeUiContributions(d: ContributionsDeps): UiContributionsServic
   const answers = new Map<string, PluginUiContributions>();
   const keep = d.keep ?? 64;
 
+  /** A `--plugin-dir` row: its files are read live, edited under one version. */
+  const live = (row: InstalledFull): boolean => !whatItIs.hasStoreFolder(row);
+  const gestureSet = new Set<string>(UI_TABLES.gestures);
+
   const uiOf = (row: InstalledFull): Promise<UiContributions | undefined> => {
+    if (live(row)) return d.readUi(row);
     const key = `${row.id}@${row.version}#${row.treeHash}`;
     let p = versions.get(key);
     if (p === undefined) {
@@ -99,7 +108,9 @@ export function makeUiContributions(d: ContributionsDeps): UiContributionsServic
           .rows()
           .filter((r) => r.enabled && r.state === "active" && offered(r.id) && !d.looped(r.id, projectId))
           .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-        const key = JSON.stringify([rows.map((r) => [r.id, r.version, r.treeHash]), [...client.surfaces].sort(), [...client.gestures].sort()]);
+        // What the client shows, not how it said it: unknown names and repeats do not change the answer.
+        const shows = (names: ReadonlyArray<string>, known: (n: string) => boolean) => [...new Set(names.filter(known))].sort();
+        const key = JSON.stringify([rows.map((r) => [r.id, r.version, r.treeHash]), shows(client.surfaces, (n) => d.served.includes(n as ContributionKind)), shows(client.gestures, (n) => gestureSet.has(n))]);
         const hit = answers.get(key);
         if (hit !== undefined) {
           answers.delete(key);
@@ -115,7 +126,7 @@ export function makeUiContributions(d: ContributionsDeps): UiContributionsServic
           (read) => {
             const answer = serve(read, client, d.served);
             // An answer missing a version that failed to read is not kept: the next ask reads it again.
-            if (read.every((p) => p.ok)) {
+            if (read.every((p) => p.ok) && !rows.some(live)) {
               answers.set(key, answer);
               while (answers.size > keep) answers.delete(answers.keys().next().value!);
             }
@@ -204,10 +215,13 @@ function without(ui: UiContributions, kind: ContributionKind): UiContributions {
   return out as UiContributions;
 }
 
-/** The ids of `ui`'s surfaces (every entry with an `id`), as `<plugin>:<id>` refs. */
-function surfaceRefs(plugin: string, ui: UiContributions): string[] {
+/** The members a layout docks (fc §5.7: panes and panels; an editor names its zones too, §5.14). */
+const DOCKABLE = MEMBERS.filter(([, top, sub]) => sub === "panes" || top === "panels" || top === "editors");
+
+/** The ids of `ui`'s contributions in `members` (every entry with an `id`), as `<plugin>:<id>` refs. */
+function surfaceRefs(plugin: string, ui: UiContributions, members: typeof MEMBERS = MEMBERS): string[] {
   const refs: string[] = [];
-  for (const [, top, sub] of MEMBERS) {
+  for (const [, top, sub] of members) {
     const v = memberOf(ui, top, sub);
     if (!Array.isArray(v)) continue;
     for (const e of v) if (typeof (e as { id?: unknown }).id === "string") refs.push(`${plugin}:${(e as { id: string }).id}`);
@@ -249,8 +263,9 @@ export function serve(read: ReadonlyArray<ReadPlugin>, client: ClientUi, served:
     kept.push({ id: p.id, version: p.version, ui });
   }
 
-  // Layouts last: they name surfaces of every plugin served here.
-  const available = new Set(kept.flatMap((p) => surfaceRefs(p.id, p.ui)));
+  // Layouts last: they name surfaces of every plugin served here, and only dockable ones stay.
+  const available = new Set(kept.flatMap((p) => surfaceRefs(p.id, p.ui, DOCKABLE)));
+  const named = new Set([...cut, ...kept.flatMap((p) => surfaceRefs(p.id, p.ui))]);
   const plugins: PluginUi[] = [];
   for (const p of kept) {
     let ui = p.ui;
@@ -261,8 +276,8 @@ export function serve(read: ReadonlyArray<ReadPlugin>, client: ClientUi, served:
           ...dock,
           surfaces: dock.surfaces.filter((ref) => {
             const q = qualified(p.id, ref);
-            // A bare name is the layout's own surface when it names one, else a kernel surface.
-            const absent = ref.startsWith("@") ? !available.has(q) : cut.has(q);
+            // A bare name is the layout's own contribution when it names one, else a kernel surface.
+            const absent = (ref.startsWith("@") || named.has(q)) && !available.has(q);
             if (absent) skipped.push({ plugin: p.id, surface: ref, reason: "surfaceAbsent", layout: layout.name });
             return !absent;
           }),

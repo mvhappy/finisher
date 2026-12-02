@@ -2,7 +2,7 @@
 // of the plugins a project offers (8I's enablement), as the asking client shows them, behind one
 // digest; answered from the installed manifests, never by starting a plugin.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -21,7 +21,7 @@ import { PluginProjects } from "../src/plugins/project-store.ts";
 import type { InstalledFull } from "../src/plugins/tables.ts";
 import { consoleUi, makeUiContributions, servedUiKinds, storedUi } from "../src/plugins/ui/contributions.ts";
 import { contributionsHandlers } from "../src/plugins/ui/rpc.ts";
-import { countingReader, richUi, row } from "./support/ui-contributions.ts";
+import { countingReader, placePack, richUi, row } from "./support/ui-contributions.ts";
 
 const P = "01P00000000000000000000001";
 const Q = "01P00000000000000000000002";
@@ -241,7 +241,8 @@ describe("plugin.ui.contributions", () => {
     } as unknown as UiContributions;
     const r = rig([row("@a/look"), row("@b/look"), row("@l/lay")], new Map([...uisOf("@a/look", "@b/look"), ["@l/lay", own]]));
     r.people.set(P, "@b/look", false, "console:owner");
-    // A client without inspectors: the layout's own `grade` (bare and qualified) is cut with it.
+    // A client without inspectors: the layout's own `grade` (bare and qualified) goes (an
+    // inspector is not docked in any case: only panes, panels and editors are).
     const a = await r.ask(P, { surfaces: SERVED.filter((k) => k !== "ui.inspectors"), gestures: UI_TABLES.gestures });
     const lay = a.plugins.find((p) => p.id === "@l/lay")!;
     expect(lay.ui.layouts).toEqual([
@@ -260,6 +261,40 @@ describe("plugin.ui.contributions", () => {
       { plugin: "@l/lay", surface: "@l/lay:grade", reason: "surfaceAbsent", layout: "edit" },
     ]);
   });
+
+  test("a layout docks only panes, panels and editors", async () => {
+    const lay = {
+      layouts: [{ name: "edit", docks: [{ zone: "left", surfaces: ["@a/look:looks", "@a/look:crop-tool", "@a/look:grade", "@a/look:status", "inspector"] }] }],
+    } as unknown as UiContributions;
+    const r = rig([row("@a/look"), row("@l/lay")], new Map([...uisOf("@a/look"), ["@l/lay", lay]]));
+    // The console's set: the tool, the inspector and the status item are all served, yet none docks.
+    const a = await r.ask(P);
+    expect(a.plugins.find((p) => p.id === "@l/lay")!.ui.layouts![0]!.docks[0]!.surfaces).toEqual(["@a/look:looks", "inspector"]);
+    expect(a.skipped.map((s) => [s.surface, s.reason])).toEqual([
+      ["@a/look:crop-tool", "surfaceAbsent"],
+      ["@a/look:grade", "surfaceAbsent"],
+      ["@a/look:status", "surfaceAbsent"],
+    ]);
+  });
+
+  test("a --plugin-dir row is read live: a same-version edit is served", async () => {
+    const uis = new Map([["@d/dev", richUi("@d/dev")]]);
+    const r = rig([row("@d/dev", { source: "dev", treeHash: "dev" } as Partial<InstalledFull>)], uis);
+    const before = await r.ask(P);
+    uis.set("@d/dev", { themes: [{ name: "edited", base: "dark", tokens: {} }] } as unknown as UiContributions);
+    const after = await r.ask(P);
+    expect(after.plugins[0]!.kinds).toEqual(["ui.themes"]);
+    expect(after.digest).not.toBe(before.digest);
+    expect(r.reads.get("@d/dev@1.0.0")).toBe(2);
+  });
+
+  test("clients that show the same share one kept answer", async () => {
+    const r = rig([row("@a/look")], uisOf("@a/look"));
+    const console = await r.ask(P);
+    // Repeats and names this server does not know change nothing: the kept answer itself.
+    const noisy: ClientUi = { surfaces: [...[...SERVED].reverse(), "ui.hologram", SERVED[0]!], gestures: [...UI_TABLES.gestures, "wave", "rect"] };
+    expect(await r.ask(P, noisy)).toBe(console);
+  });
 });
 
 describe("the stored manifest", () => {
@@ -269,33 +304,12 @@ describe("the stored manifest", () => {
   });
   afterEach(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-  /** A content pack in the store with `ui`, as an install placed it; `requires` lists its kinds. */
-  function place(serverData: string, id: string, ui: object, kinds: string[]): InstalledFull {
-    const dir = `store/${id}/1.0.0-000000000000`;
-    const at = join(serverData, "plugins", ...dir.split("/"));
-    mkdirSync(at, { recursive: true });
-    const manifest = {
-      manifestVersion: 1,
-      id,
-      version: "1.0.0",
-      kind: "content",
-      license: "MIT",
-      publisher: { name: "Acme" },
-      hostApi: "^1.6.0",
-      preview: kinds,
-      requires: [...kinds.map((k) => `kind:${k}`), "field:preview"],
-      contributes: { ui },
-    };
-    writeFileSync(join(at, "finisher-plugin.json"), JSON.stringify(manifest));
-    return row(id, { dir });
-  }
-
   test("each version's ui is read from its validated manifest, once", async () => {
     const serverData = join(tmp, "server-data");
     const ui = { themes: [{ name: "midnight", base: "dark", tokens: {} }], layouts: [{ name: "edit", docks: [{ zone: "left", surfaces: ["inspector"] }] }] };
-    const good = place(serverData, "@acme/brand", ui, ["ui.themes", "ui.layouts"]);
+    const good = placePack(serverData, "@acme/brand", ui, ["ui.themes", "ui.layouts"]);
     // `ui.panels` is not served here: the manifest does not validate, and the pack is left out.
-    const panels = place(serverData, "@acme/panel", { panels: [] }, ["ui.panels"]);
+    const panels = placePack(serverData, "@acme/panel", { panels: [] }, ["ui.panels"]);
     let reads = 0;
     const stored = storedUi(serverData);
     const service = makeUiContributions({

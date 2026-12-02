@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 
 use fin_plugin_api::features::{Feature, PREVIEW};
 use fin_plugin_api::{
-    ContributionKind, FeatureId, Manifest, SourceClass, Stability, ValidateCtx, host_features,
+    Contributes, ContributionKind, Manifest, SourceClass, Stability, ValidateCtx, host_features,
 };
 use serde_json::{Value, json};
-use support::{MemFiles, check, check_with, ctx, fixture, reasons, set, ui_contributes};
+use support::{MemFiles, check, check_with, ctx, fixture, reasons, set};
 
 fn ui_keys() -> Vec<&'static str> {
     ContributionKind::ALL
@@ -339,6 +339,11 @@ fn contributes_schema_gains_ui_with_its_first_consumed_kind() {
         has_ui, consumed_ui,
         "Contributes' schema has `ui` exactly when the host consumes a ui.* kind"
     );
+    // An object when present, as the parser reads it: omitted is fine, `null` is not.
+    let ui = &schema["$defs"]["Contributes"]["properties"]["ui"];
+    assert!(!ui.to_string().contains("null"), "{ui}");
+    assert!(serde_json::from_value::<Contributes>(json!({})).is_ok());
+    assert!(serde_json::from_value::<Contributes>(json!({ "ui": null })).is_err());
 }
 
 #[test]

@@ -1,6 +1,8 @@
 // Rows and manifests for `plugin.ui.contributions`' tests and bench (8K Task 7): installed rows as
 // `control.db` holds them and each version's `contributes.ui`, read through a counting reader in
 // place of the stored manifest (`storedUi`), so a test sees every read.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { UiContributions } from "@finisher/core-types";
 import type { InstalledFull } from "../../src/plugins/tables.ts";
 import type { ReadUi } from "../../src/plugins/ui/contributions.ts";
@@ -50,4 +52,25 @@ export function richUi(id: string): UiContributions {
     ],
     layouts: [{ name: "edit", docks: [{ zone: "left", surfaces: [`${id}:looks`, "inspector"] }] }],
   } as unknown as UiContributions;
+}
+
+/** A content pack in `serverData`'s store with `ui`, as an install placed it; `requires` lists its kinds. */
+export function placePack(serverData: string, id: string, ui: object, kinds: ReadonlyArray<string>): InstalledFull {
+  const dir = `store/${id}/1.0.0-000000000000`;
+  const at = join(serverData, "plugins", ...dir.split("/"));
+  mkdirSync(at, { recursive: true });
+  const manifest = {
+    manifestVersion: 1,
+    id,
+    version: "1.0.0",
+    kind: "content",
+    license: "MIT",
+    publisher: { name: "Acme" },
+    hostApi: "^1.6.0",
+    preview: kinds,
+    requires: [...kinds.map((k) => `kind:${k}`), "field:preview"],
+    contributes: { ui },
+  };
+  writeFileSync(join(at, "finisher-plugin.json"), JSON.stringify(manifest));
+  return row(id, { dir });
 }
