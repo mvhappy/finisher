@@ -44,7 +44,7 @@
 //   version, command, project and branch; `commandRules` does not hold the egress rule again for
 //   exactly that commit. Every other rule still applies.
 import { createHash } from "node:crypto";
-import { type FinError, isAgentSession, type JobOwner, type Principal, samePrincipal } from "@finisher/contracts";
+import { actsForAgent, type FinError, type JobOwner, type Principal, samePrincipal } from "@finisher/contracts";
 import { finError } from "../errors.ts";
 import type { PluginRecord, PluginReach } from "./rules-plugin-holds.ts";
 
@@ -249,8 +249,8 @@ export function egressOfHost(host: unknown): PluginAuthorization | undefined {
 /** The authorization a job row carries (`JobRow.host`; a view has none). */
 export const egressOfJob = (job: object): PluginAuthorization | undefined => egressOfHost((job as { host?: unknown }).host);
 
-/** Whether `owner` is an agent principal whose plugin jobs need an authorization. */
-export const agentOwned = (owner: Pick<JobOwner | Principal, "kind">): boolean => isAgentSession(owner);
+/** Whether `owner` acts for an agent (an `agent` or an `mcp` principal, 8J Task 4b): its plugin jobs need an authorization. */
+export const agentOwned = (owner: Pick<JobOwner | Principal, "kind">): boolean => actsForAgent(owner);
 
 /** Whether a run authorization is exactly for this commit (module docs). */
 export function authorizesCommit(a: RunAuthorization | undefined, c: { readonly principal: Principal; readonly via: { readonly plugin: string; readonly command: string }; readonly payload: unknown }): boolean {

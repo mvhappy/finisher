@@ -4868,6 +4868,22 @@
             "$ref": "#/$defs/HookContribution"
           },
           "type": "array"
+        },
+        "prompts": {
+          "default": [],
+          "description": "Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "default": [],
+          "description": "Role files (package paths), once the host announces `kind:roles` (8J Task 9).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -26691,6 +26707,7 @@
     },
     "SavedPrompt": {
       "additionalProperties": false,
+      "description": "A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.\nA person starts one by its name, or a pack's by its qualified id; an agent never does.",
       "properties": {
         "budget": {
           "$ref": "#/$defs/PromptBudget"

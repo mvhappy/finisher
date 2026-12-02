@@ -28,7 +28,7 @@ import { isUlid, ulid } from "../control/ulid.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows.ts";
 import { STAGE_NAME } from "./stage-name.ts";
-import { type Enablers, enablersAfter } from "./stage-enablers.ts";
+import { type Enablers, enablersAfter, enablersAtAdd } from "./stage-enablers.ts";
 
 registerChain("libraries", [libraries0001, libraries0002], { formatVersion: 2, minReaderVersion: 2 });
 
@@ -377,7 +377,7 @@ export class Registry {
       if (this.byName(name) !== undefined) throw finError("LIBRARY_NAME_TAKEN", "a library with this name exists", { name });
       this.#stmt(
         "INSERT INTO libraries (id, name, nameKey, root, rootKey, aliases, volume, storage, storageOverride, state, include, exclude, kinds, " +
-          "scan, hydrate, bandwidthMiBs, stages, gen, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?, ?, ?, '[]', 0, ?, ?)",
+          "scan, hydrate, bandwidthMiBs, stages, stageEnablers, gen, createdBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?, ?, ?, ?, '[]', ?, 0, ?, ?)",
       ).run(
         id,
         name,
@@ -394,6 +394,7 @@ export class Registry {
         JSON.stringify(scan),
         f.hydrate ? 1 : 0,
         f.bandwidth ?? null,
+        JSON.stringify(enablersAtAdd(`${actor.kind}:${actor.id}`)),
         `${actor.kind}:${actor.id}`,
         now,
       );

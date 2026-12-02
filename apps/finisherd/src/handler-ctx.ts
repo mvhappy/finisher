@@ -46,6 +46,7 @@ import { refreshPolicy } from "./media/refresh-wiring.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
 import { libraryStageGate, libraryRefusal } from "./analysis/stage-gate.ts";
 import { enablerReach } from "./library/stage-enablers.ts";
+import { egressNow, pluginRecordOrNone } from "./library/stage-hold.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import type { AnalysesService } from "./analysis/api.ts";
 import { locateOrt } from "./analysis/ort.ts";
@@ -210,10 +211,14 @@ export const makeHandlerCtx = Effect.gen(function* () {
   // And again at the write, with the principal the chain carried (`library/admin.ts`).
   library.stageGate = (principal, patch, current) => libraryRefusal(stageDeps, principal, patch, current);
   // A stage runs only while its enabler reaches its library (8J Task 4 review, item iii).
-  library.stages.enablerReaches = enablerReach({
+  const stageReach = enablerReach({
     credential: (kind, id) => credentials.lookup({ kind: kind as never, id })?.principal,
     device: (id) => deviceAccess.devices.get(id) !== undefined,
   });
+  library.stages.enablerReaches = stageReach;
+  // And one whose plugin can send data out now runs only while a person who reaches the library turned it on (`library/stage-hold.ts`): at submission, and at dispatch.
+  library.stages.egressOf = (spec) => spec.plugin !== undefined && egressNow(pluginRecordOrNone(agentRuntime.pluginRecords, spec.plugin), spec.appInstalled === true);
+  if (pluginCommands !== undefined) pluginCommands.host.stageReach = stageReach;
   const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, stageGate, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, lifts: agentRuntime.lifts, minutes: renderMinutes(registry), naming: agentRuntime.naming, plugins: agentRuntime.pluginRecords }), ...agentRuntime.hookWiring.policies];
   // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
   const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);

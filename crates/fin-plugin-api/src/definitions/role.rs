@@ -6,6 +6,8 @@
 //!  tools: {allow: [tool…]}, budget, spawn?: {roles: [name…], maxChildren?}, critic?: true}
 //! ```
 //!
+//! `spawn.roles` names local roles (slugs) or other packs' by qualified id.
+//!
 //! A role narrows, never widens: `defaultMode` sits at or below `modeCeiling`; `tools.allow`
 //! names tools of [`ROLE_TOOLS`] only; a rule may not take a `default.` id, `allow` a scope no
 //! session may hold, or name `where.costOver` (#185); the budget's limits are at least 1.
@@ -16,8 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::check::{
-    Check, MODES, array, budget, fail, index, int, join, mode_rank, object, one_of, slug,
-    string,
+    Check, MODES, array, budget, fail, index, int, join, mode_rank, object, one_of, slug, string,
 };
 use super::rule::check_rule;
 use super::{AGENT_TEXT_MAX, Parsed, Problem, RoleRule, read, typed};
@@ -112,7 +113,10 @@ pub struct RoleSpawn {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RoleDefinition {
     /// The local name (`<pack>:<name>` is its qualified id).
-    #[schemars(length(min = 1, max = 64), regex(pattern = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"))]
+    #[schemars(
+        length(min = 1, max = 64),
+        regex(pattern = r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+    )]
     pub name: String,
     #[schemars(length(min = 1, max = 200))]
     pub title: String,
@@ -166,46 +170,36 @@ pub fn parse_role(json: &str) -> Result<Parsed<RoleDefinition>, Problem> {
     })
 }
 
-/// A `prompt.skills` entry: a bundled topic's slug, or a pack topic's qualified id
-/// (`@publisher/pack:slug`, §4.4). Whether the topic exists is checked at use, never here.
-fn skill_ref(v: &Value, at: &str) -> Check<()> {
-    let s = string(v, at, 1, 200)?;
-    let Some(rest) = s.strip_prefix('@') else {
-        return slug(v, at).map(|_| ());
-    };
-    let named = |part: &str| {
-        let b = part.as_bytes();
-        !b.is_empty()
-            && b.len() <= 64
-            && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-            && b.iter()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
-    };
-    let ok = rest.split_once(':').is_some_and(|(pack, local)| {
-        pack.split_once('/')
-            .is_some_and(|(publisher, name)| named(publisher) && named(name))
-            && super::check::is_slug(local)
-            && local.len() <= 64
-    });
-    if ok {
-        Ok(())
-    } else {
-        fail(
-            at,
-            "pattern",
-            format!("{s:?} is neither a topic slug nor a qualified id (@publisher/pack:slug)"),
-        )
+/// A name another definition gives (`spawn.roles`, `prompt.skills`): a local name (a slug: the
+/// role's own pack's role, or a topic that comes with the app) or a qualified id
+/// (`@<publisher>/<pack>:<name>`, another pack's, checked at use, fc §3.2).
+fn name_ref(v: &Value, at: &str) -> Check<()> {
+    if v.as_str().is_some_and(|s| s.starts_with('@')) {
+        let s = string(v, at, 1, 200)?;
+        return match crate::content_ref::ContentRef::parse(s) {
+            Ok(_) => Ok(()),
+            Err(e) => fail(at, "pattern", format!("{s:?}: {e}")),
+        };
     }
+    slug(v, at).map(|_| ())
 }
 
 fn check_role(v: &Value) -> Check<()> {
     let m = object(v, "", ROLE_KEYS, ROLE_REQUIRED)?;
     slug(&m["name"], "name")?;
     string(&m["title"], "title", 1, 200)?;
-    let p = object(&m["prompt"], "prompt", &["text", "skills"], &["text", "skills"])?;
+    let p = object(
+        &m["prompt"],
+        "prompt",
+        &["text", "skills"],
+        &["text", "skills"],
+    )?;
     string(&p["text"], "prompt.text", 1, AGENT_TEXT_MAX)?;
-    for (i, s) in array(&p["skills"], "prompt.skills", 0, ROLE_LIST_MAX)?.iter().enumerate() {
-        skill_ref(s, &index("prompt.skills", i))?;
+    for (i, s) in array(&p["skills"], "prompt.skills", 0, ROLE_LIST_MAX)?
+        .iter()
+        .enumerate()
+    {
+        name_ref(s, &index("prompt.skills", i))?;
     }
     let ceiling = one_of(&m["modeCeiling"], "modeCeiling", MODES)?;
     let default = one_of(&m["defaultMode"], "defaultMode", MODES)?;
@@ -216,31 +210,48 @@ fn check_role(v: &Value) -> Check<()> {
             format!("{default} is above the role's modeCeiling ({ceiling})"),
         );
     }
-    let models = object(&m["models"], "models", &["builtin", "claudeCode", "codex", "local"], &[])?;
+    let models = object(
+        &m["models"],
+        "models",
+        &["builtin", "claudeCode", "codex", "local"],
+        &[],
+    )?;
     for (k, x) in models {
         string(x, &join("models", k), 1, 200)?;
     }
     let mut seen = Vec::new();
-    for (i, r) in array(&m["rules"], "rules", 0, ROLE_LIST_MAX)?.iter().enumerate() {
+    for (i, r) in array(&m["rules"], "rules", 0, ROLE_LIST_MAX)?
+        .iter()
+        .enumerate()
+    {
         check_rule(r, &index("rules", i), &mut seen)?;
     }
     let tools = object(&m["tools"], "tools", &["allow"], &["allow"])?;
-    for (i, t) in array(&tools["allow"], "tools.allow", 1, ROLE_TOOLS.len())?.iter().enumerate() {
+    for (i, t) in array(&tools["allow"], "tools.allow", 1, ROLE_TOOLS.len())?
+        .iter()
+        .enumerate()
+    {
         let at = index("tools.allow", i);
         let t = string(t, &at, 1, 64)?;
         if !ROLE_TOOLS.contains(&t) {
             return fail(
                 &at,
                 "unknownTool",
-                format!("{t} is not a tool name (allowed: {})", ROLE_TOOLS.join(", ")),
+                format!(
+                    "{t} is not a tool name (allowed: {})",
+                    ROLE_TOOLS.join(", ")
+                ),
             );
         }
     }
     budget(&m["budget"], "budget", 1)?;
     if let Some(s) = m.get("spawn") {
         let s = object(s, "spawn", &["roles", "maxChildren"], &["roles"])?;
-        for (i, r) in array(&s["roles"], "spawn.roles", 0, ROLE_LIST_MAX)?.iter().enumerate() {
-            slug(r, &index("spawn.roles", i))?;
+        for (i, r) in array(&s["roles"], "spawn.roles", 0, ROLE_LIST_MAX)?
+            .iter()
+            .enumerate()
+        {
+            name_ref(r, &index("spawn.roles", i))?;
         }
         if let Some(n) = s.get("maxChildren") {
             int(n, "spawn.maxChildren", 1, 8)?;
@@ -249,7 +260,11 @@ fn check_role(v: &Value) -> Check<()> {
     if let Some(c) = m.get("critic")
         && c != &Value::Bool(true)
     {
-        return fail("critic", "notOneOf", "is true when present (a role declares the critic)");
+        return fail(
+            "critic",
+            "notOneOf",
+            "is true when present (a role declares the critic)",
+        );
     }
     Ok(())
 }

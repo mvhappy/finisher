@@ -8,10 +8,17 @@
 // `fin-analyze` first (`cargo build --release -p fin-analyze`, in `$CARGO_TARGET_DIR`). Build
 // `fin-node` with `FIN_BUNDLED_NATIVE_DIR=<dir>` so its compiled-in hashes cover the executables,
 // and point the server at it with `FIN_BUNDLED_PLUGINS_DIR=<dir>`. `<dir>` must be new or empty.
+// The assembly refuses a bundle in which two prompts, or two roles, share a local name (the host's
+// own files and every pack's `contributes.prompts` or `contributes.roles`, fc §4.4 step 5), with
+// the rule the server's start applies, and any symbolic link in a bundled package (a copy would
+// point it back into the source tree).
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+// Node strips these files' types; they import nothing of the server (8J Task 10).
+import { duplicateBundleName } from "../apps/finisherd/src/agent/definitions/bundle-names.ts";
+import { bundledFiles, refuseBundledLinks } from "../apps/finisherd/src/agent/definitions/bundled-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "finisher-plugin.json";
@@ -47,9 +54,58 @@ export function packages(bundled) {
     .map((name) => ({ name, dir: join(bundled, name), manifest: readJson(join(bundled, name, MANIFEST)) }));
 }
 
+const AGENT = join(ROOT, "apps", "finisherd", "src", "agent");
+/** The host's own bundled prompts (`agent/prompts`) and roles (`agent/roles`): a file is named for its definition. */
+const HOST_PROMPTS = join(AGENT, "prompts");
+const HOST_ROLES = join(AGENT, "roles");
+
+/** Each kind the check covers: its `contributes` key, its word, and the local name of one of its files. */
+const KINDS = [
+  { kind: "prompts", what: "saved prompt", nameOf: (text) => JSON.parse(text).name },
+  { kind: "roles", what: "role", nameOf: (text) => JSON.parse(text).name },
+];
+
+/** The host's names of one kind: each `.json` file in `dir`, named for its definition. */
+const hostNames = (dir) =>
+  existsSync(dir)
+    ? readdirSync(dir)
+        .filter((n) => n.endsWith(".json"))
+        .sort()
+        .map((n) => ({ name: n.slice(0, -5), id: `host:${n.slice(0, -5)}` }))
+    : [];
+
+/**
+ * Throws when two definitions of one kind that come with the app share a local name: the host's
+ * files (`hosts`, by kind) and the bundled packs'. Each kind has its own names.
+ */
+export function checkBundleNames(bundled, hosts = {}) {
+  const dirs = { prompts: HOST_PROMPTS, roles: HOST_ROLES, ...hosts };
+  for (const { kind, what, nameOf } of KINDS) {
+    const names = hostNames(dirs[kind]);
+    for (const f of bundledFiles(bundled, kind)) {
+      let name;
+      try {
+        name = nameOf(f.text);
+      } catch (e) {
+        throw new Error(`bundled pack ${f.folder}: ${f.file} cannot be read: ${e.message}`);
+      }
+      if (typeof name !== "string") throw new Error(`bundled pack ${f.folder}: ${f.file} names no ${what}`);
+      names.push({ name, id: `${f.pack}:${name}` });
+    }
+    const twice = duplicateBundleName(names);
+    if (twice !== undefined) throw new Error(`${what} ${twice.name} is defined more than once by what comes with the app (${twice.ids.join(", ")}): a build error`);
+  }
+}
+
 /** Assembles `bundled` into `out` for `platform` with `exec` (see the header). */
-export function assemble({ bundled, out, exec, platform }) {
+export function assemble({ bundled: bundleRoot, out, exec, platform, hostPrompts, hostRoles }) {
+  // The bundle's root is configuration (`FIN_BUNDLED_PLUGINS_DIR`, a linked resources folder): resolved, not refused.
+  const bundled = realpathSync(bundleRoot);
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty: assemble into a new folder`);
+  // Before any copy or rewrite: a link would be copied pointing back into the source tree, and a
+  // manifest rewrite would write through it.
+  refuseBundledLinks(bundled);
+  checkBundleNames(bundled, { ...(hostPrompts === undefined ? {} : { prompts: hostPrompts }), ...(hostRoles === undefined ? {} : { roles: hostRoles }) });
   const pkgs = packages(bundled);
   if (pkgs.some((p) => isNative(p.manifest)) && !existsSync(exec ?? "")) throw new Error(`no ${EXECUTABLE} at ${exec}`);
   mkdirSync(out, { recursive: true });

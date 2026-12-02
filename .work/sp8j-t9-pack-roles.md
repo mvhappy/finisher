@@ -1,0 +1,23 @@
+# sp8j-t9-pack-roles — 8J Task 9, roles consumable from packs (#883)
+
+## Goal
+Roles from packs by qualified id; §4.4 steps 5 and 6 for roles; the `role` layer by the
+session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
+
+## Status
+- Stacked on T8 (`p8j-t8-manifest-content`, with T4b); T8's `spawn_name()` takes spawn.roles.
+- Manifest-backed `PackContent` (`manifestPackContent`, `plugin-pack-content.ts`) wired at start;
+  fin-node `packAgentContent(dir)` reads a plugin's listed roles; `main.ts` runs `checkPackContent`.
+- `roles` in `ContributesSchema`.
+
+## Next step
+- Re-review; land after #877, #878, #881 and #882 (merge each in as it lands).
+
+## Blockers/questions
+- None.
+
+## Last verification
+- macOS: agent-packs-startup 2/2 (fails ROLE_UNKNOWN with no reader wired); agent role, session,
+  rule, saved-prompt, critic, rpc, tools, subagent, guide suites 360 pass, 3 skipped (maxWorkers 4).
+- fin-node agent-content + exports-pin pass; cargo test -p fin-plugin-api pass; typecheck, regen
+  clean, gates 62/62.

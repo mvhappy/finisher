@@ -3,6 +3,8 @@
 //! server (through `fin-node`), install validation of a pack and `@finisher/core-types` (the
 //! JSON Schema export) share one definition.
 //!
+//! A skill (a `fin guide` topic, 8J Task 8) is a Markdown file with a front matter: [`parse_skill`].
+//!
 //! A definition is parsed from its file's text: [`parse_role`] and [`parse_saved_prompt`] answer
 //! the typed definition and its SHA-256 (RFC 8785, [`crate::canonical_sha256`]), or the first
 //! [`Problem`]: the field (`rules[0].id`, `""` for the file) and a stable reason (`reservedId`,
@@ -16,11 +18,11 @@
 //! what the server would refuse.
 
 mod check;
-#[path = "host_gen.rs"]
 mod host_gen;
 mod role;
 mod rule;
 mod saved_prompt;
+mod skill;
 
 use serde::Serialize;
 
@@ -34,6 +36,7 @@ pub use saved_prompt::{
     PROMPT_PARAMS_MAX, PROMPT_STRING_MAX, PROMPT_TEMPLATE_MAX, PROMPT_VALUES_MAX, PromptBudget,
     PromptDefault, SavedPrompt, SavedPromptParam, SavedPromptParamType, parse_saved_prompt,
 };
+pub use skill::{SKILL_MAX_TOKENS, SKILL_SUMMARY_MAX, Skill, parse_skill, skill_tokens};
 
 /// Why a definition file is refused: the first problem found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

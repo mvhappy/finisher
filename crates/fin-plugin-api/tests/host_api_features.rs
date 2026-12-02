@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Seven kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Nine kinds (8J Task 9's `roles`, Task 10's `prompts` and Task 11's `skills` among them), seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -178,6 +178,9 @@ fn the_host_announces_the_built_rows() {
             "kind:hooks",
             "kind:formatTemplates",
             "kind:analyzers",
+            "kind:roles",
+            // 8J Task 10: saved prompts from packs.
+            "kind:prompts",
             // 8J Task 11: a manifest's `skills`.
             "kind:skills",
             "field:hooks[].onTimeout",
@@ -263,12 +266,15 @@ fn host_features_equal_the_legacy_baseline() {
     // after the freeze have no legacy row (#313's qualified artifact kinds).
     let host = host_features();
     let post_freeze = ids(&[
+        "kind:prompts",
         "kind:skills",
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
         "field:commands[].aliases",
         "field:models[].languages",
         "field:preview",
+        // 8J Task 9: a pack's roles, reached only through `requires`.
+        "kind:roles",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()
@@ -335,6 +341,8 @@ fn consumable_answers_from_the_feature_set() {
             K::Commands,
             K::Hooks,
             K::Skills,
+            K::Prompts,
+            K::Roles,
             K::Analyzers,
             K::FormatTemplates
         ]
@@ -778,10 +786,15 @@ fn the_highest_minor_used_decides() {
 #[test]
 fn the_legacy_table_matches_consumable() {
     // Every kind the legacy baseline adds after 1.0 is in the table at the minor that adds it,
-    // and every kind in the table is consumed from that minor and not before.
+    // and every kind in the table is consumed from that minor and not before. A kind added after
+    // the freeze (8J Task 9's `roles`, Task 10's `prompts`, Task 11's `skills`) has no row: a
+    // manifest reaches it only through `requires`.
+    let post_freeze = [
+        ContributionKind::Roles,
+        ContributionKind::Prompts,
+        ContributionKind::Skills,
+    ];
     let host = fin_plugin_api::HOST_API.1;
-    // Kinds added after the freeze have no legacy row (8J Task 11 adds `skills`).
-    let post_freeze = [ContributionKind::Skills];
     for kind in ContributionKind::ALL {
         let first = (0..=host).find(|m| consumable(&legacy_features(*m)).contains(&kind));
         let listed = LEGACY_MINORS.iter().find_map(|(m, f)| match f {
@@ -789,9 +802,13 @@ fn the_legacy_table_matches_consumable() {
             _ => None,
         });
         assert_eq!(listed, first, "{kind:?}");
+        if post_freeze.contains(&kind) {
+            assert_eq!(first, None, "{kind:?}");
+        }
         assert_eq!(
             consumable(&host_features()).contains(&kind),
-            first.is_some() || post_freeze.contains(&kind)
+            first.is_some() || post_freeze.contains(&kind),
+            "{kind:?}"
         );
     }
 }

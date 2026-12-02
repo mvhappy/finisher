@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
+use crate::definitions::{RoleDefinition, SavedPrompt};
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
@@ -70,6 +71,10 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Hooks => schema_of::<HookContribution>(),
         ContributionKind::FormatTemplates => schema_of::<FormatTemplateContribution>(),
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
+        // A `roles` entry is a package path; what it contributes is the role file (8J Task 9).
+        ContributionKind::Roles => schema_of::<RoleDefinition>(),
+        // A `prompts` entry is a package path; what it contributes is the saved-prompt file (8J Task 10).
+        ContributionKind::Prompts => schema_of::<SavedPrompt>(),
         // 8J Task 11: a pack's `fin guide` topics.
         ContributionKind::Skills => schema_of::<SkillTopic>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.

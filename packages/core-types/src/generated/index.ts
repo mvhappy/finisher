@@ -8339,6 +8339,14 @@ export interface Contributes {
    */
   formatTemplates?: string[];
   hooks?: HookContribution[];
+  /**
+   * Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).
+   */
+  prompts?: string[];
+  /**
+   * Role files (package paths), once the host announces `kind:roles` (8J Task 9).
+   */
+  roles?: string[];
 }
 /**
  * One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
@@ -15259,6 +15267,9 @@ export interface SandboxStatus {
   worker: SandboxMechanism;
 }
 /**
+ * A saved prompt: a role and a mode, and a template whose `{{name}}` slots are typed parameters.
+ * A person starts one by its name, or a pack's by its qualified id; an agent never does.
+ *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SavedPrompt".
  */
