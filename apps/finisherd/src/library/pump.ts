@@ -42,7 +42,7 @@ import { itemFates, rescanItems, rowOf } from "./stage-outcome.ts";
 import { DEFAULT_MAX_IN_FLIGHT, MAX_ATTEMPTS, PROBE_STAGE, RETRY_AFTER_MS, type StageRegistry, stageFile } from "./stages.ts";
 import { SYSTEM_OWNER, type ServiceTimers, exec, toFin } from "./states.ts";
 import { type EnablerReach, enablerOf } from "./stage-enablers.ts";
-import { heldWarnings, holdOf, stageHost } from "./stage-hold.ts";
+import { type HoldHooks, heldWarnings, holdOf, stageHost } from "./stage-hold.ts";
 
 export { submitHash, submitProbe } from "./pump-submit.ts";
 
@@ -81,7 +81,7 @@ export class StagePump {
   /** Whether a stage's enabler reaches its library now (`stage-enablers.ts`; set by `handler-ctx.ts`): a stage whose enabler does not launches nothing. */
   enablerReaches: EnablerReach | undefined;
   /** Whether a stage's plugin can send data out now (`stage-hold.ts` `egressNow`; set by `handler-ctx.ts`). Unset: none can. */
-  egressOf: ((spec: StageSpec) => boolean) | undefined;
+  egressOf: HoldHooks["egressOf"];
   readonly #d: PumpDeps;
   /** `stage\0fp` the caller prioritized, waiting for a dependency. */
   readonly #wanted = new Map<string, { fp: string; stage: string }>();
@@ -278,9 +278,9 @@ export class StagePump {
       const params: unknown = await spec.params(files, { library: row.id, pools });
       // A plugin stage's job names its plugin and its owner's rights (8C Decision 21).
       const job = spec.job?.(files, { library: row.id });
-      // The hold again, on the row as it is now, with no await before the submit; the job carries what it was submitted under (`stage-hold.ts`).
+      // The library as it is now still runs this stage at this version, and the hold again, with no await before the submit; the job carries what it was submitted under (`stage-hold.ts`).
       const now = this.#d.registry.get(row.id);
-      if (now === undefined || holdOf(this, now, spec) !== undefined) {
+      if (now === undefined || !this.#d.stages.forLibrary(now).some((s) => s.name === spec.name && s.version === spec.version) || holdOf(this, now, spec) !== undefined) {
         this.inflight.release(reserved);
         return undefined;
       }

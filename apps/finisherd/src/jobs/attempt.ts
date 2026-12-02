@@ -226,6 +226,13 @@ export abstract class AttemptBase {
     const params = kind.workerParams === undefined ? this.a.params : kind.workerParams(this.a.params as never);
     const extra = workerExtra(this.a.extra);
     if (this.proc === undefined) return;
+    // The family's refusal again, synchronously before the `start` is written (#877: a library
+    // stage's enabler revoked while the worker came up or the job's preparation yielded): no `start`.
+    const refused = usableNow(this.a.family, row);
+    if (refused !== undefined) {
+      this.failWith(refused, "refused", "jobEnded");
+      return;
+    }
     this.started = true;
     this.#diagnostics = env.diagnostics();
     const job: StartJob = {
@@ -368,5 +375,14 @@ export abstract class AttemptBase {
   /** The verdict's exit, as a `worker.exit` of this attempt's worker. */
   protected workerExit(info: JobHostExitInfo, verdict: ExitVerdict, jobsServed: number): void {
     sendWorkerExit(this.a.env, this.a.family, info, verdict.reason, jobsServed, `job ${this.a.row.id}`, exitPluginId(this.a.family, this.a.row.via));
+  }
+}
+
+/** The family's refusal of `row` now (`FamilySpec.usable`), a throw included; undefined: it may run. */
+export function usableNow(family: Pick<FamilySpec, "usable">, row: JobRow): FinError | undefined {
+  try {
+    return family.usable?.(row);
+  } catch (e) {
+    return toFinError(e);
   }
 }

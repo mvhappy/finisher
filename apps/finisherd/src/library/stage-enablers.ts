@@ -9,7 +9,9 @@
 //   `""`: the default stages) and at every `library.set` of `stages`: a person's list is the
 //   person's, every stage in it (so a person turns on a held stage, `stage-hold.ts`); an agent's
 //   keeps the enabler of a stage it kept and records itself (`<kind>:<id>`) for one it adds; an
-//   empty list records its setter under `""`.
+//   empty list records its setter under `""`. A person's principal whose request came from an
+//   agent's process (`personPresent` false) is recorded as `agentProcess:<kind>:<id>`: never a
+//   person, as an agent's (its reach is its principal's).
 // - **Who enabled a stage** (`recordedEnablerOf`): its recorded enabler; for a default stage of an
 //   empty list, the system for a stage that runs no plugin code or one of a plugin the app
 //   installs, else who set the list; undefined when nothing was recorded (a row from before
@@ -42,6 +44,12 @@ export function parseEnablers(json: string | null | undefined): Enablers {
 
 /** The enablers a new library records: its creator's default list (module docs). */
 export const enablersAtAdd = (by: string): Enablers => ({ [DEFAULTS]: by });
+
+/** The prefix of an enabler whose principal is a person's but whose request came from an agent's process (`personPresent` false, AM-Q6): never a person. */
+const AGENT_PROCESS = "agentProcess:";
+
+/** `by` set the list from an agent's process: recorded so, never as a person (module docs). */
+export const agentProcessEnabler = (by: string): string => `${AGENT_PROCESS}${by}`;
 
 /** Whether an enabler is a person (`principal-is.ts`: only `local`, `console` and `device` principals carry a subject). */
 export function isPersonEnabler(enabler: string): boolean {
@@ -87,6 +95,8 @@ export interface EnablerReachDeps {
 export function enablerReach(d: EnablerReachDeps): EnablerReach {
   return (enabler, library) => {
     if (enabler === SYSTEM_ENABLER) return true;
+    // From an agent's process: the principal's own reach (a non-person's for the hold, `isPersonEnabler`).
+    if (enabler.startsWith(AGENT_PROCESS)) return enablerReach(d)(enabler.slice(AGENT_PROCESS.length), library);
     const at = enabler.indexOf(":");
     const [kind, id] = at < 0 ? [enabler, ""] : [enabler.slice(0, at), enabler.slice(at + 1)];
     if (kind === "local" || kind === "console") return true;

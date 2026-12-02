@@ -64,7 +64,7 @@ export function provenanceOf(host: unknown): StageProvenance | undefined {
   return { library: s["library"], stage: s["stage"], ...(typeof s["enabler"] === "string" ? { enabler: s["enabler"] } : {}) };
 }
 
-/** What a person runs to turn a held stage on. */
+/** What a person runs to turn a held stage on: `library` is the library's id. */
 const FIX = (library: string) => `A person turns it on again with \`finisherd library set ${library} --stages <name>,…\` (or \`--default-stages\`), or from the Finisher app.`;
 
 /** Why: the words of the hold. */
@@ -75,34 +75,44 @@ export function stageHeldError(p: StageProvenance, reason: StageHoldReason): Fin
   return finError(STAGE_HELD, WHY(p.stage), { stage: p.stage, reason }, FIX(p.library));
 }
 
-/** The library warning of a held stage (`LibraryViewSchema.warnings`). */
+/** The library warning of a held stage (`LibraryViewSchema.warnings`); `library` is its id (a name may not survive a shell). */
 export function stageHeldWarning(library: string, stage: string, reason: StageHoldReason): { code: string; message: string; details: { stage: string; reason: string } } {
   return { code: STAGE_HELD, message: `${WHY(stage)} ${FIX(library)}`, details: { stage, reason } };
 }
 
+/** A stage as the hold reads it: a registered one's spec, or only the name of one a list names that is not registered now. */
+export type HoldSpec = Pick<StageSpec, "name"> & Partial<Pick<StageSpec, "job" | "plugin" | "appInstalled">>;
+
 /** What the pump asks the hold of (`StagePump.egressOf`, `enablerReaches`; set by `handler-ctx.ts`). */
 export interface HoldHooks {
-  readonly egressOf: ((spec: StageSpec) => boolean) | undefined;
+  /** Whether the stage's plugin can send data out now (a stage named only: resolved by its name). */
+  readonly egressOf: ((spec: HoldSpec) => boolean) | undefined;
   readonly enablerReaches: EnablerReach | undefined;
 }
 
 type HeldLib = { readonly id: string; readonly name: string; readonly stages: ReadonlyArray<string>; readonly stageEnablers?: Enablers };
 
 /** Why `spec` is held in library `row` now, else undefined: `stageHold` over the row's recorded enabler. */
-export function holdOf(h: HoldHooks, row: Omit<HeldLib, "name">, spec: StageSpec): StageHoldReason | undefined {
+export function holdOf(h: HoldHooks, row: Omit<HeldLib, "name">, spec: HoldSpec): StageHoldReason | undefined {
   return stageHold({ egress: h.egressOf?.(spec) === true, library: row.id, enabler: recordedEnablerOf(row, spec) }, h.enablerReaches);
 }
 
 /** The provenance a stage's job carries (`SubmitSpec.host`): the library, the stage, its recorded enabler. */
-export function stageHost(row: Omit<HeldLib, "name">, spec: StageSpec): { readonly stage: StageProvenance } {
+export function stageHost(row: Omit<HeldLib, "name">, spec: HoldSpec): { readonly stage: StageProvenance } {
   const enabler = recordedEnablerOf(row, spec);
   return { stage: { library: row.id, stage: spec.name, ...(enabler === undefined ? {} : { enabler }) } };
 }
 
-/** The held ones of `specs` (the stages library `row` runs), as its view's warnings. */
-export function heldWarnings(h: HoldHooks, row: HeldLib, specs: ReadonlyArray<StageSpec>): LibraryWarning[] {
+/**
+ * The held ones of library `row`'s stages, as its view's warnings: the registered stages it runs
+ * (`registered`), and each stage its list names that is not registered now (one waiting for a
+ * model, or for its plugin), which runs once it is.
+ */
+export function heldWarnings(h: HoldHooks, row: HeldLib, registered: ReadonlyArray<StageSpec>): LibraryWarning[] {
+  const named = new Set(registered.map((s) => s.name));
+  const specs: HoldSpec[] = [...registered, ...row.stages.filter((n) => !named.has(n)).map((name) => ({ name }))];
   return specs.flatMap((s) => {
     const reason = holdOf(h, row, s);
-    return reason === undefined ? [] : [stageHeldWarning(row.name, s.name, reason)];
+    return reason === undefined ? [] : [stageHeldWarning(row.id, s.name, reason)];
   });
 }
