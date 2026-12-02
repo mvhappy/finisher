@@ -14,6 +14,11 @@
 // environment (never the user's `~/.codex`, never a sign-in), `app-server
 // generate-json-schema` (stable and `--experimental`) and `features list`, and writes the
 // committed snapshot `vendor/codex/<version>/{schema/, schema-experimental/, features.txt}`.
+// `features.txt` is the Linux/macOS list, the default section; Codex's Windows build differs in
+// some rows (#861: `secret_auth_storage` is on), so `features.win32.txt` holds the Windows rows
+// that differ, in the same form. The host's section only is written and checked (`--check` on
+// Linux compares `features.txt`, strictly; on Windows `features.txt` with the overrides on top);
+// the other OS's section is never touched.
 // `schema-experimental/` keeps only the two bundle files (Decision 2: the experimental
 // bundle is read for `dynamicTools` and `item/tool/call`).
 // `--check` writes nothing: it compares a fresh generation with the committed snapshot, and
@@ -33,6 +38,56 @@ import { cmdLine } from "./run-pnpm.mjs";
 
 export const TARGETS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
 export const EXPERIMENTAL_FILES = ["codex_app_server_protocol.schemas.json", "codex_app_server_protocol.v2.schemas.json"];
+
+export const FEATURES_WIN32 = "features.win32.txt";
+
+/** `{name: "stage default"}` of a `features list` output (the stage may be two words), blanks skipped. */
+export function featureRows(text) {
+  const rows = new Map();
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    const cols = line.trim().split(/\s+/);
+    if (cols[0]) rows.set(cols[0], cols.slice(1).join(" "));
+  }
+  return rows;
+}
+
+/** The rows of `fresh` that `base` lacks or has differently (Windows overrides), in `fresh`'s order, as lines. */
+export function featureOverrides(base, fresh) {
+  const have = featureRows(base);
+  const out = [];
+  for (const line of fresh.replace(/\r\n/g, "\n").split("\n")) {
+    const cols = line.trim().split(/\s+/);
+    if (cols[0] && have.get(cols[0]) !== cols.slice(1).join(" ")) out.push(line);
+  }
+  return out;
+}
+
+/** `base` with `overrides` replacing or adding rows (`apps/finisherd/src/agent/codex/features-os.ts`'s merge). */
+export function mergeFeatures(base, overrides) {
+  const over = new Map(overrides.replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim()).map((l) => [l.trim().split(/\s+/)[0], l]));
+  const rows = base.replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim()).map((l) => over.get(l.trim().split(/\s+/)[0]) ?? l);
+  const names = new Set(rows.map((l) => l.trim().split(/\s+/)[0]));
+  for (const [n, l] of over) if (!names.has(n)) rows.push(l);
+  return rows.length ? `${rows.join("\n")}\n` : "";
+}
+
+/** The committed list of `platform` in `dir`: `features.txt`, with `features.win32.txt` on top on Windows; `undefined` when absent. */
+export function committedFeatures(dir, platform = process.platform) {
+  const f = join(dir, "features.txt");
+  if (!existsSync(f)) return undefined;
+  const over = join(dir, FEATURES_WIN32);
+  return platform === "win32" && existsSync(over) ? mergeFeatures(readFileSync(f, "utf8"), readFileSync(over, "utf8")) : readFileSync(f, "utf8");
+}
+
+/** Whether two lists have the same rows (names, stages, defaults; spacing and order ignored); else the names that differ. */
+export function featureDrift(a, b) {
+  const x = featureRows(a);
+  const y = featureRows(b);
+  const names = [...new Set([...x.keys(), ...y.keys()])].filter((n) => x.get(n) !== y.get(n)).sort();
+  // The `--disable` order follows the list's (and so the flags hash): a reordered list is drift too.
+  if (names.length === 0 && [...x.keys()].join("\n") !== [...y.keys()].join("\n")) return ["row order"];
+  return names;
+}
 
 export function readPin(root) {
   return JSON.parse(readFileSync(join(root, "vendor/codex/pin.json"), "utf8"));
@@ -207,10 +262,10 @@ function codex(run, bin, args, env, cwd) {
  * throwaway home inside `workDir`, writing `<outDir>/{schema/, schema-experimental/,
  * features.txt}` (the experimental bundle keeps `EXPERIMENTAL_FILES` only).
  */
-export function generateArtifacts({ bin, outDir, workDir, run = defaultRun }) {
+export function generateArtifacts({ bin, outDir, workDir, run = defaultRun, platform = process.platform }) {
   const env = throwawayEnv(workDir);
   for (const d of [env.HOME, env.CODEX_HOME, env.TMPDIR]) mkdirSync(d, { recursive: true });
-  for (const n of ["schema", "schema-experimental", "features.txt"]) rmSync(join(outDir, n), { recursive: true, force: true });
+  for (const n of ["schema", "schema-experimental"]) rmSync(join(outDir, n), { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const stable = join(outDir, "schema");
   codex(run, bin, ["app-server", "generate-json-schema", "--out", stable], env, env.HOME);
@@ -222,7 +277,25 @@ export function generateArtifacts({ bin, outDir, workDir, run = defaultRun }) {
     if (!existsSync(join(exp, f))) throw new Error(`the experimental schema lacks ${f}`);
     copyFileSync(join(exp, f), join(keep, f));
   }
-  writeFileSync(join(outDir, "features.txt"), codex(run, bin, ["features", "list"], env, env.HOME));
+  writeFeatures(outDir, codex(run, bin, ["features", "list"], env, env.HOME), platform);
+}
+
+/**
+ * Writes the host's section of the list (#861): on Windows with a committed `features.txt`, only
+ * `features.win32.txt` (the rows that differ from it, removed when none do); anywhere else
+ * `features.txt` (and, there, a Windows section stays as committed). The other OS's file is never touched.
+ */
+export function writeFeatures(outDir, fresh, platform = process.platform) {
+  const base = join(outDir, "features.txt");
+  const over = join(outDir, FEATURES_WIN32);
+  if (platform !== "win32" || !existsSync(base)) return void writeFileSync(base, fresh);
+  const committed = readFileSync(base, "utf8");
+  // A row this OS's list lacks cannot be written as an override: refuse, rather than write what `--check` rejects.
+  const missing = [...featureRows(committed).keys()].filter((n) => !featureRows(fresh).has(n));
+  if (missing.length) throw new Error(`the ${platform} feature list lacks ${missing.join(", ")}, which features.txt has: a row Windows drops needs a decision, not an override`);
+  const rows = featureOverrides(committed, fresh);
+  if (rows.length) writeFileSync(over, `${rows.join("\n")}\n`);
+  else rmSync(over, { force: true });
 }
 
 function filesUnder(dir) {
@@ -240,9 +313,9 @@ function filesUnder(dir) {
 const text = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 
 /** Differences between a fresh generation and the committed snapshot (empty = identical). */
-export function checkSnapshot({ bin, snapshotDir, workDir, run = defaultRun }) {
+export function checkSnapshot({ bin, snapshotDir, workDir, run = defaultRun, platform = process.platform }) {
   const fresh = join(workDir, "fresh");
-  generateArtifacts({ bin, outDir: fresh, workDir, run });
+  generateArtifacts({ bin, outDir: fresh, workDir, run, platform });
   const diffs = [];
   for (const dir of ["schema", "schema-experimental"]) {
     const a = new Set(filesUnder(join(snapshotDir, dir)));
@@ -251,8 +324,10 @@ export function checkSnapshot({ bin, snapshotDir, workDir, run = defaultRun }) {
     for (const f of b) if (!a.has(f)) diffs.push(`${dir}/${f}: generated, not committed`);
     for (const f of a) if (b.has(f) && text(join(snapshotDir, dir, f)) !== text(join(fresh, dir, f))) diffs.push(`${dir}/${f}: differs`);
   }
-  const f = join(snapshotDir, "features.txt");
-  if (!existsSync(f) || text(f) !== text(join(fresh, "features.txt"))) diffs.push("features.txt: differs");
+  // The host's section: Linux and macOS compare `features.txt` alone, Windows its overrides on top.
+  const committed = committedFeatures(snapshotDir, platform);
+  const names = committed === undefined ? undefined : featureDrift(committed, readFileSync(join(fresh, "features.txt"), "utf8"));
+  if (names === undefined || names.length) diffs.push(`features.txt: differs${names?.length ? ` (${names.slice(0, 5).join(", ")}${names.length > 5 ? ", ..." : ""})` : ""}${platform === "win32" ? " on win32" : ""}`);
   return diffs;
 }
 
@@ -312,7 +387,7 @@ export async function main(argv, root = join(dirname(fileURLToPath(import.meta.u
         else console.log("codex-pin: the fresh schema and features equal the committed snapshot");
       } else {
         generateArtifacts({ bin, outDir: snapshotDir, workDir });
-        console.log(`codex-pin: wrote ${relative(root, snapshotDir)}/{schema, schema-experimental, features.txt}`);
+        console.log(`codex-pin: wrote ${relative(root, snapshotDir)}/{schema, schema-experimental, ${process.platform === "win32" && existsSync(join(snapshotDir, "features.txt")) ? FEATURES_WIN32 : "features.txt"}}`);
       }
     } finally {
       rmSync(workDir, { recursive: true, force: true });

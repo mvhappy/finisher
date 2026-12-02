@@ -97,6 +97,21 @@
         }
       ]
     },
+    "ActiveProfiles": {
+      "description": "`profiles.active` as a layer stores it: qualified profile ids, later entries winning.",
+      "properties": {
+        "active": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "active"
+      ],
+      "type": "object"
+    },
     "Actor": {
       "description": "Who caused an entry: a person, an agent (with its session and the tool call that ran\n`fin`), a plugin or the system. `session` is the agent or UI session (`FIN_SESSION`), not\nthe envelope's process run; `call` is the harness's tool-call id (`FIN_CALL`).",
       "properties": {
@@ -5114,50 +5129,69 @@
     },
     "ContributionKind": {
       "description": "Every key of spec §4.2, consumed or not. The UI kinds sit under `contributes.ui`, one key\nper surface (first-class spec §3.13, §5.3), and are named `ui.<surface>`; two are sub-kinds\ninside their parent's key (8K Decision 1): `ui.overlays.clip` is `contributes.ui.overlays.clip`\nand `ui.surfaces.cards` is `contributes.ui.surfaces.cards`. `fileCommands` replaced the cut\n`importers` (§3.11; audit PLUG-6).",
-      "enum": [
-        "fontCatalogs",
-        "captionStyles",
-        "commands",
-        "hooks",
-        "skills",
-        "prompts",
-        "roles",
-        "rubrics",
-        "analyzers",
-        "providers",
-        "codecBackends",
-        "matteProducers",
-        "audioProcessors",
-        "luts",
-        "effects",
-        "transitions",
-        "lottieTemplates",
-        "formatTemplates",
-        "exportPresets",
-        "qaProfiles",
-        "duckingRules",
-        "editPresets",
-        "ui.surfaces",
-        "ui.inspectors",
-        "ui.overlays",
-        "ui.railItems",
-        "ui.menus",
-        "ui.keybindings",
-        "ui.keymaps",
-        "ui.themes",
-        "ui.layouts",
-        "ui.panels",
-        "ui.handles",
-        "ui.tools",
-        "ui.overlays.clip",
-        "ui.editors",
-        "ui.surfaces.cards",
-        "agentProviders",
-        "slots",
-        "fileCommands",
-        "embedders"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "fontCatalogs",
+            "captionStyles",
+            "commands",
+            "hooks",
+            "skills",
+            "prompts",
+            "roles",
+            "rubrics",
+            "analyzers",
+            "providers",
+            "codecBackends",
+            "matteProducers",
+            "audioProcessors",
+            "luts",
+            "effects",
+            "transitions",
+            "lottieTemplates",
+            "formatTemplates",
+            "exportPresets",
+            "qaProfiles",
+            "duckingRules",
+            "editPresets",
+            "ui.surfaces",
+            "ui.inspectors",
+            "ui.overlays",
+            "ui.railItems",
+            "ui.menus",
+            "ui.keybindings",
+            "ui.keymaps",
+            "ui.themes",
+            "ui.layouts",
+            "ui.panels",
+            "ui.handles",
+            "ui.tools",
+            "ui.overlays.clip",
+            "ui.editors",
+            "ui.surfaces.cards",
+            "agentProviders",
+            "slots",
+            "fileCommands",
+            "embedders"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "settings",
+          "description": "A plugin's own settings (first-class §3.12, 8I).",
+          "type": "string"
+        },
+        {
+          "const": "profiles",
+          "description": "Switchable fragments of customisation (§4.7, 8I).",
+          "type": "string"
+        },
+        {
+          "const": "suggestions",
+          "description": "Values and aliases proposed for a person's `user` layer (§3.5, 8I).",
+          "type": "string"
+        }
+      ]
     },
     "CopyPath": {
       "description": "How frames travel between the decoder, the compositor and the encoder (spec §5.4): through\nhost memory (`copy`; all of 6A) or as shared GPU surfaces (`zeroCopy`, 6G).",
@@ -5302,6 +5336,30 @@
         "interp",
         "u"
       ],
+      "type": "object"
+    },
+    "CustomiseDoc": {
+      "description": "One layer's customisation: the `customise` key of `settings.json` (`user`), the whole\n`server/customise.json` (`server`), and the `local` layer's rows.",
+      "properties": {
+        "names": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "description": "Aliases by alias kind, then short name, to a qualified id.",
+          "type": "object"
+        },
+        "profiles": {
+          "$ref": "#/$defs/ActiveProfiles"
+        },
+        "values": {
+          "additionalProperties": true,
+          "description": "Kernel values by key (`ui.theme`), and plugin settings by `@pub/name:<key>`.",
+          "type": "object"
+        }
+      },
       "type": "object"
     },
     "CustomiseExport": {
@@ -22583,6 +22641,25 @@
       ],
       "type": "object"
     },
+    "PluginFilter": {
+      "additionalProperties": false,
+      "description": "The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is\n`@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema\nerror, never read as absent).",
+      "properties": {
+        "except": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "only": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "PluginHookProject": {
       "description": "The project an event belongs to, as a plugin handler reads it: its id, never its folder\n(#439). An older host's `dir` is ignored.",
       "properties": {
@@ -23846,6 +23923,46 @@
         }
       ]
     },
+    "ProfileContribution": {
+      "additionalProperties": false,
+      "description": "A named, switchable fragment of customisation (§4.7), `@publisher/name:<name>`. It applies\ninside the layer that defines it and only fills in what that layer does not set.",
+      "properties": {
+        "name": {
+          "description": "`[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.",
+          "type": "string"
+        },
+        "names": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "plugins": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/PluginFilter"
+            }
+          ],
+          "description": "Narrows what plugins offer; never grants, enables or stops a hook."
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "title"
+      ],
+      "type": "object"
+    },
     "Progress": {
       "description": "`progress`. The runtime fills `job` ([`crate::worker::JobCtx::progress`]).",
       "properties": {
@@ -23939,10 +24056,56 @@
       ],
       "type": "object"
     },
+    "ProjectCustomise": {
+      "description": "`finisher.customise.json` (§4.6), applied only while the project is trusted for it\n(`customiseHash`, 8I Task 8). Only `projectSettable` keys and aliases apply.",
+      "properties": {
+        "names": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "plugins": {
+          "$ref": "#/$defs/ProjectPlugins"
+        },
+        "profile": {
+          "description": "One more profile, applied in the `project` layer with the project's limits.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "ProjectId": {
       "pattern": "^[0-7][0-9a-hjkmnp-tv-z]{25}$",
       "type": "string",
       "x-fin-class": "meta"
+    },
+    "ProjectPlugins": {
+      "description": "What a project file says about plugins: it recommends and narrows, never installs or enables.",
+      "properties": {
+        "disable": {
+          "description": "Plugin ids not offered in this project (their hooks keep running).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "recommend": {
+          "description": "Plugin ids offered as suggestions labelled as the project file's.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "ProjectPolicy": {
       "description": "A project's policy as `fin diagnostics show` reports it.",
@@ -28057,6 +28220,121 @@
       ],
       "type": "object"
     },
+    "SettingContribution": {
+      "additionalProperties": false,
+      "description": "One of a plugin's own settings (§3.12), `@publisher/name:<key>`; a plugin reads only its own\nkeys, in `PluginContext.settings` (8I Task 12).",
+      "properties": {
+        "agentVisible": {
+          "description": "Whether a non-human caller of `customise.get` sees it; not by default.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "The plugin's default, of `type` and within the bounds."
+        },
+        "description": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        },
+        "key": {
+          "description": "`[a-z][A-Za-z0-9]*` segments joined by `.`, at most 64 bytes, unique in the plugin.",
+          "type": "string"
+        },
+        "max": {
+          "description": "The greatest value of an `int` or `number`.",
+          "format": "double",
+          "type": "number"
+        },
+        "maxLength": {
+          "description": "A `string`'s most characters, 1 to 1024 (8I Decision 6).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min": {
+          "description": "The least value of an `int` or `number`.",
+          "format": "double",
+          "type": "number"
+        },
+        "scope": {
+          "description": "The layers that may set it, each once, at least one.",
+          "items": {
+            "$ref": "#/$defs/SettingScope"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/SettingType"
+        },
+        "values": {
+          "description": "An `enum`'s values, each once.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "type",
+        "default",
+        "title",
+        "description",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "SettingScope": {
+      "description": "A layer a setting may be set in (§3.12; owner answer 3 names the spec body's `workspace`\nlayer `server`, which the decoder still accepts).",
+      "oneOf": [
+        {
+          "const": "server",
+          "description": "This server's shared defaults.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "A person's own choices.",
+          "type": "string"
+        },
+        {
+          "const": "project",
+          "description": "A trusted project file (§4.6); never a `secretRef`.",
+          "type": "string"
+        }
+      ]
+    },
+    "SettingType": {
+      "description": "What a setting's value is.",
+      "oneOf": [
+        {
+          "enum": [
+            "bool",
+            "int",
+            "number"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "string",
+          "description": "At most `maxLength` characters (required, at most 1024).",
+          "type": "string"
+        },
+        {
+          "const": "enum",
+          "description": "One of `values`.",
+          "type": "string"
+        },
+        {
+          "const": "secretRef",
+          "description": "The name of one of the plugin's declared `secrets`, never a value; refused until 8G\ntypes `secrets` (`secretsUnavailable`).",
+          "type": "string"
+        }
+      ]
+    },
     "Severity": {
       "enum": [
         "low",
@@ -28883,6 +29161,33 @@
       },
       "required": [
         "style"
+      ],
+      "type": "object"
+    },
+    "SuggestionContribution": {
+      "additionalProperties": false,
+      "description": "Values and aliases a pack proposes for a person's `user` layer (§3.5, §4.5): listed in the\ninstall plan and written only for the entries the person ticks.",
+      "properties": {
+        "names": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "object"
+        },
+        "title": {
+          "description": "A message key in the `en` catalogue.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "title"
       ],
       "type": "object"
     },

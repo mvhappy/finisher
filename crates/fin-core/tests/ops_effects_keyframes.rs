@@ -3,7 +3,7 @@
 //! project-wide counter (kept by a split), keyframe identity across start trims (B3, content
 //! offsets), split behaviour, and conflicts by parameter (Decision 20).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

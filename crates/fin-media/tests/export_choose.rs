@@ -22,7 +22,7 @@ fn r(num: i64, den: i64) -> Rational {
 }
 
 fn t(name: &str) -> &'static FormatTemplate {
-    template::find(name).unwrap()
+    template::fixture(name).unwrap()
 }
 
 fn vp(frame: Size, x: u32, y: u32, width: u32, height: u32) -> Viewport {

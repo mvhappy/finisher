@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use fin_core::events::*;
 use serde_json::{Value, json};
 
-mod events_samples;
+use crate::events_samples;
 
 use events_samples::*;
 

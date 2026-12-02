@@ -14,6 +14,8 @@
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
+//! - [`customise`]: `settings`, `profiles` and `suggestions` once consumed (8I Task 2): the
+//!   settings' types, bounds, scopes and worst-case size, the fragments' kernel keys and aliases;
 //! - `ui`: the UI contributions and the `preview` key (plan 8K);
 //! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
 //!   refused for bundled plugins (installed with no one to accept them); a model off the
@@ -28,6 +30,7 @@
 mod analyzers;
 pub mod compat;
 mod content;
+mod customise;
 mod file_commands;
 mod files;
 pub(crate) mod host_api;
@@ -49,6 +52,7 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use customise::{MAX_SETTING_STRING, MAX_SETTINGS, MAX_SETTINGS_BYTES, settings_worst_case};
 pub use files::is_package_path;
 
 /// The largest manifest accepted (8A Decision 1).
@@ -236,6 +240,7 @@ pub fn validate(
     files::check(&manifest, files, &mut out);
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
+    customise::check(&manifest, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
     ui::check(&manifest, files, ctx, &mut out);
     if out.is_empty() {
