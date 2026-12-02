@@ -10,6 +10,8 @@
 
 - Codex re-review fixed: `customise/refs.ts` (Rust's id/ref grammar), kernel values checked at every layer and for `managed` locks (invalid lock locks at the default), project alias targets checked, Rust-exact ref lists and providers, lone surrogates refused; Task 11a note covers stale recommendations. Provider defaults are qualified contribution ids (decided; bare names refused in TS and in Rust `check_value`), checked at every layer; `profiles.active` only under `profiles` (`misplacedKey` under `values`); model ids refuse lone surrogates; ignored project aliases left out of `listNames`.
 
+- Linux run at da0b94fd1 fixed: `agent.rules.list` synchronous without packs (agent-adopt-roots), agent-trust assertions match the wire, T7's gate-3 fix merged.
+
 ## Next step
 - Linux: `cargo test -p fin-plugin-api` and clippy (`check_value` refuses a bare provider); run `agent-trust.test.ts` (`trust_binds_expected_customise_hash` now checks the audit row, the console test's project-file part) and the agent tests whose formatVersion pin moved to 23 (`agent-store`, `agent-adopt`, `agent-critic-identity`, `agent-eval-tag`, `agent-remember-lift`).
 - Before merge: renumber agent 0023 if another branch took it first.
