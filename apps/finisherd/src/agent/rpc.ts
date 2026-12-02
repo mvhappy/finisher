@@ -18,6 +18,7 @@
 //   branch and tries, which `fin` reads and writes in place of `fin-config.json`.
 // - The owner's settings (`agent.key.*`, `agent.local.*`, `training.closedTargets.*`) are
 //   `admin.ts`'s; no answer holds a key.
+import { isAgentCaller } from "../plugins/host/command-data.ts";
 import { type AgentWarning, type ClientContext, type ErrorDetails, type FinError, isAgentSession, type Principal, type Session, type WorkspaceGcSuccess } from "@finisher/contracts";
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
@@ -141,7 +142,8 @@ export function agentHandlers(deps: AgentRpcDeps) {
         if (parent === undefined) {
           // A co-writer is a running session's child (arch D42): a person has no branch to share.
           if (req.coWriter === true) return Effect.fail(finError("INVALID_REQUEST", "only a running session adds a co-writer of its own branch", { field: "coWriter", reason: "noParent" }, "start it without coWriter"));
-          return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options), undefined, undefined, readAt(p)));
+          // The caller's view of the roles is the chain's (an agent's process with a person's key sees as an agent).
+          return withHookWarnings(req.projectId, runtime.start(req, p, metaOf(options), undefined, undefined, readAt(p), isAgentCaller(options)));
         }
         if (req.base !== undefined) return Effect.fail(finError("INVALID_REQUEST", "a child starts from its parent's branch", { field: "base", reason: "subagent" }, "spawn it without base"));
         if (req.prompt === undefined || req.prompt.trim() === "") return Effect.fail(finError("INVALID_REQUEST", "a child starts with a brief", { field: "prompt", reason: "subagent" }, "spawn it with a brief (`fin agent spawn --brief`)"));

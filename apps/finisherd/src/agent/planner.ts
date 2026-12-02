@@ -36,7 +36,7 @@ import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
 import type { Viewer } from "./definitions/pack-content.ts";
 import { RoleCatalogue } from "./definitions/roles.ts";
 import { budgetFor, MODE_RANK, type Role, roleModel } from "./roles.ts";
-import { harnessUnknown, pricingUnknown, type SessionPlan, type SessionPlanner, type StartRequest } from "./runtime-deps.ts";
+import { harnessUnknown, type PlanOptions, pricingUnknown, type SessionPlan, type SessionPlanner, type StartRequest } from "./runtime-deps.ts";
 import type { LocalEndpoint } from "./settings.ts";
 
 export interface PlannerDeps {
@@ -74,9 +74,9 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   const roles = RoleCatalogue.of(deps.roles);
   return {
-    async plan(req: StartRequest, by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
-      // fc §2.3: an agent or MCP caller sees no developer pack's role (`definitions/roles.ts`).
-      const viewer = { agent: actsForAgent(by) };
+    async plan(req: StartRequest, by: Principal, parent?: Session, options?: PlanOptions): Promise<SessionPlan> {
+      // fc §2.3: an agent or MCP caller, or a call from an agent's process, sees no developer pack's role (`definitions/roles.ts`).
+      const viewer = { agent: actsForAgent(by) || options?.agentCaller === true };
       const roleName = req.role ?? (parent === undefined ? BUNDLED_DEFAULT_ROLE : "");
       const role = parent === undefined ? roles.resolve(roleName, viewer) : childRole(roles, parent, roleName, viewer);
       const mode = req.mode ?? (parent === undefined ? role.defaultMode : lower(role.defaultMode, parent.mode));
