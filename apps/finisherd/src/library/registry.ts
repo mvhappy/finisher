@@ -28,7 +28,7 @@ import { isUlid, ulid } from "../control/ulid.ts";
 import { attempt, finError, toFinError } from "../errors.ts";
 import { COLUMNS, type DbRow, effectiveStorage, parseRow } from "./registry-rows.ts";
 import { STAGE_NAME } from "./stage-name.ts";
-import { type Enablers, enablersAfter, enablersAtAdd } from "./stage-enablers.ts";
+import { agentProcessEnabler, type Enablers, enablersAfter, enablersAtAdd } from "./stage-enablers.ts";
 
 registerChain("libraries", [libraries0001, libraries0002], { formatVersion: 2, minReaderVersion: 2 });
 
@@ -420,11 +420,11 @@ export class Registry {
    * `stages` list records who enabled each stage (`stage-enablers.ts`). `check`: run in the
    * write's transaction with the row there, before it (a throw writes nothing): `admin.ts`'s stage gate.
    */
-  set(id: string, patch: LibraryPatch, actor: Actor, check?: (current: LibraryRow) => void): Effect.Effect<LibraryRow, FinError> {
-    return Effect.try({ try: () => this.#set(id, patch, actor, check), catch: toFinError });
+  set(id: string, patch: LibraryPatch, actor: Actor, check?: (current: LibraryRow) => void, present = true): Effect.Effect<LibraryRow, FinError> {
+    return Effect.try({ try: () => this.#set(id, patch, actor, check, present), catch: toFinError });
   }
 
-  #set(id: string, p: LibraryPatch, actor: Actor, check?: (current: LibraryRow) => void): LibraryRow {
+  #set(id: string, p: LibraryPatch, actor: Actor, check?: (current: LibraryRow) => void, present = true): LibraryRow {
     const sets: string[] = [];
     const args: Array<string | number | null> = [];
     const put = (column: string, value: string | number | null): void => {
@@ -447,7 +447,8 @@ export class Registry {
     if (p.stages !== undefined) {
       const stages = cleanStages(p.stages);
       put("stages", JSON.stringify(stages));
-      put("stageEnablers", JSON.stringify(enablersAfter(row, stages, `${actor.kind}:${actor.id}`)));
+      const by = `${actor.kind}:${actor.id}`;
+      put("stageEnablers", JSON.stringify(enablersAfter(row, stages, present ? by : agentProcessEnabler(by))));
     }
     if (p.paused !== undefined) {
       // Pausing keeps an offline reason; resuming returns to what the library was.

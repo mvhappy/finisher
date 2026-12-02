@@ -2,7 +2,7 @@
 //! of its start-edge moves, an inverse negates them, a mapping adds them up, and a step and its
 //! mirror cancel.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

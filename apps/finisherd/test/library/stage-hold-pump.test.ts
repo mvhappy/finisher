@@ -21,16 +21,10 @@ const AGENT = { kind: "agent", id: "01S" } as const;
 const NET = "@acme/net";
 const WAIT = 60_000;
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function eventually<A>(f: () => Promise<A | undefined | false>, ms = WAIT): Promise<A> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v !== undefined && v !== false) return v;
-    if (Date.now() > end) throw new Error("condition not met in time");
-    await sleep(50);
-  }
-}
+/** Waits on a condition (`expect.poll`), never on the clock. */
+const eventually = async (f: () => Promise<boolean>): Promise<void> => {
+  await expect.poll(f, { timeout: WAIT, interval: 50 }).toBe(true);
+};
 
 function write(root: string, names: ReadonlyArray<string>, at: number): void {
   tree(root, { "": names });
@@ -56,7 +50,8 @@ async function world(net: (base: StageSpec) => StageSpec = (b) => b): Promise<Wo
   write(root, ["a.png"], 1_700_000_000);
   const rig = await liveRig({ register: (k) => registerTestStageKind(k) });
   const w = { rig, root, lib: "", egress: false, person: true } as World;
-  rig.svc.stages.egressOf = (spec: StageSpec) => spec.plugin === NET && w.egress;
+  // A stage named only (not registered now) is resolved by its name, as `handler-ctx.ts` does through the analyzers.
+  rig.svc.stages.egressOf = (spec) => (spec.plugin === NET || (spec.plugin === undefined && spec.name === "t.net")) && w.egress;
   rig.svc.stages.enablerReaches = (enabler: string) => enabler !== "device:d1" || w.person;
   rig.svc.registerStage(testStage("t.other"));
   const { library, job } = await addLibrary(rig.svc, { root }, ACTOR);
@@ -71,13 +66,12 @@ async function world(net: (base: StageSpec) => StageSpec = (b) => b): Promise<Wo
 
 const jobs = (w: World): JobView[] => w.rig.t.jobs.list({ kind: "test.stage", limit: 500 }).jobs;
 const rows = (w: World) => exec(w.rig.catalogs.reader.stageRows(w.lib, { stage: "t.net" })).then((r) => r.rows);
-const done = (w: World, n: number) => eventually(async () => ((await rows(w)).filter((r) => r.state === "done").length >= n ? true : undefined));
+const done = (w: World, n: number) => eventually(async () => (await rows(w)).filter((r) => r.state === "done").length >= n);
 const warnings = (w: World) => w.rig.svc.view(w.rig.svc.registry.get(w.lib)!).warnings;
 const held = (w: World) => warnings(w).filter((x) => x.code === "STAGE_HELD");
-/** Lets a pump turn run: nothing of `t.net` may launch in it. */
+/** Runs a pump turn to its end (`StagePump.idle`): what it would launch, it has submitted by then. */
 const settle = async (w: World) => {
   w.rig.svc.stages.kick(w.lib);
-  await sleep(1500);
   await w.rig.svc.stages.idle();
 };
 
@@ -143,6 +137,80 @@ describe("blocker 3: a legacy stage (libraries 0002 recorded {})", () => {
     await settle(w);
     expect(jobs(w)).toHaveLength(before);
     expect((await rows(w)).filter((r) => r.state === "done" || r.state === "queued")).toEqual([]);
+    expect(held(w).map((x) => x.details)).toEqual([{ stage: "t.net", reason: "needsPerson" }]);
+  });
+});
+
+describe("round 6: what the pump binds after preparation, and what the view shows", () => {
+  test("reset_to_defaults_during_preparation_submits_nothing", { timeout: 120_000 }, async () => {
+    let asked = 0;
+    const w = await world((base) => ({
+      ...base,
+      // A plugin stage (it names its job), not a default one: an empty list does not run it.
+      default: false,
+      job: () => undefined as never,
+      params: async (files, ctx) => {
+        asked++;
+        // A person switches the library to its default stages while the job's params are made.
+        await setLibrary(w.rig.svc, w.lib, { stages: [] }, PERSON);
+        return base.params(files, ctx);
+      },
+    }));
+    w.egress = true;
+    const before = jobs(w).length;
+    await setLibrary(w.rig.svc, w.lib, { stages: ["t.other", "t.net"] }, PERSON);
+    await eventually(async () => asked > 0);
+    await settle(w);
+    expect(w.rig.svc.registry.get(w.lib)?.stages).toEqual([]);
+    expect(jobs(w)).toHaveLength(before);
+    expect((await rows(w)).filter((r) => r.state === "queued" || r.state === "done")).toEqual([]);
+  });
+
+  test("reregistered_during_preparation_submits_nothing_and_spends_no_attempt", { timeout: 120_000 }, async () => {
+    let asked = 0;
+    const w = await world((base) => ({
+      ...base,
+      params: async (files, ctx) => {
+        asked++;
+        if (asked === 1) {
+          // A plugin update while the job's params are made: same stage and recipe version, another
+          // package (here: one that applies to nothing, so the new registration launches nothing either).
+          await w.rig.svc.stages.unregister("t.net");
+          w.rig.svc.registerStage({ ...base, plugin: NET, appliesTo: () => false });
+        }
+        return base.params(files, ctx);
+      },
+    }));
+    const before = jobs(w).length;
+    await setLibrary(w.rig.svc, w.lib, { stages: ["t.other", "t.net"] }, PERSON);
+    await eventually(async () => asked > 0);
+    await settle(w);
+    expect(jobs(w)).toHaveLength(before);
+    expect((await rows(w)).filter((r) => r.state === "failed" || r.state === "queued" || r.attempts > 0)).toEqual([]);
+  });
+
+  test("held_default_analyzer_waiting_for_a_model_is_warned", { timeout: 120_000 }, async () => {
+    const w = await world();
+    await w.rig.svc.stages.unregister("t.net");
+    w.egress = true;
+    // An analyzer's default stage, declared but not registered (its model is not ready).
+    w.rig.svc.stages.declared = () => [{ name: "t.model", plugin: NET, appInstalled: false, default: true }];
+    w.rig.svc.stages.egressOf = (spec) => spec.plugin === NET && w.egress;
+    await setLibrary(w.rig.svc, w.lib, { stages: [] }, AGENT);
+    expect(held(w).map((x) => x.details)).toEqual([{ stage: "t.model", reason: "needsPerson" }]);
+    // A person's default list: not held.
+    await setLibrary(w.rig.svc, w.lib, { stages: [] }, PERSON);
+    expect(held(w)).toEqual([]);
+  });
+
+  test("held_warning_names_the_library_by_id_and_covers_a_configured_stage_not_registered", { timeout: 120_000 }, async () => {
+    const w = await world();
+    w.egress = true;
+    await setLibrary(w.rig.svc, w.lib, { stages: ["t.other", "t.net"] }, AGENT);
+    const [warning] = held(w);
+    expect(warning!.message).toContain(`finisherd library set ${w.lib} `);
+    // Its stage goes (a model it needs is not ready, its plugin is updating): it is still configured, and still held.
+    await w.rig.svc.stages.unregister("t.net");
     expect(held(w).map((x) => x.details)).toEqual([{ stage: "t.net", reason: "needsPerson" }]);
   });
 });

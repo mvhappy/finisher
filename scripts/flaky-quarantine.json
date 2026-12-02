@@ -1,0 +1,62 @@
+[
+  {
+    "id": "apps/finisherd/test/agent-scope-marker.test.ts > crash recovery sweeps what a crashed sandbox left a marked escapee survives the crash and is swept by the next boot, before anything resumes",
+    "issue": 1029,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "apps/finisherd/test/analysis-stage.test.ts > the re-check's fixes a prioritized file whose feed was evicted keeps its priority (finding 5)",
+    "issue": 1028,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "apps/finisherd/test/asset-url.test.ts > asset URLs asset_url_late_original_open: an original opened past the deadline is closed, and a retry works",
+    "issue": 1038,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "apps/finisherd/test/jobs/qos-promote.test.ts > promotion on join a_promoted_job_resumes_at_utility",
+    "issue": 1027,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "apps/finisherd/test/jobs/restart.test.ts > restart restart_reruns_on_succeeded",
+    "issue": 1045,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "apps/finisherd/test/plugins-crash-loop-project.test.ts > runtime library_loop_leaves_system_jobs_running: only the processes that served the library stop",
+    "issue": 1040,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "apps/finisherd/test/reviews-rederive.test.ts > re-derivation rederive_makes_at_most_64_per_load",
+    "issue": 1023,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "apps/finisherd/test/template-size-check.test.ts > the backstop of a look's sized check (#569) an export's direct checkSized joining a look's queued sized job keeps the backstop off it",
+    "issue": 1037,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "fin-jobs::worker_runtime alive_every_interval_from_its_own_thread",
+    "issue": 999,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "fin-library::walk_fds stuck_reads_count_against_the_descriptor_budget",
+    "issue": 1000,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "fin-workers::bin/fin-workers media::fonts::tests::bytes_are_kept_while_their_file_is_unchanged",
+    "issue": 1041,
+    "added": "2026-12-01"
+  },
+  {
+    "id": "fin-workers::host_common progress_keeps_a_job_from_stalling",
+    "issue": 1001,
+    "added": "2026-12-01"
+  }
+]

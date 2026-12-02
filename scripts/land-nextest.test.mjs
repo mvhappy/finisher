@@ -5,13 +5,14 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { nextestArgs, nextestVerdict, parseJunit, rerunFilter, rerunRefusal, runnerChoice, selection } from "./land-nextest.mjs";
+import { fileURLToPath } from "node:url";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
 // setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
 const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_")));
 
 const SKIP = process.platform === "win32" && "sh fake cargo";
-const SCRIPT = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL("./land-rust-tests.mjs", import.meta.url));
 
 /** A JUnit report as nextest writes it: [binary id, test, "ok" | "failure" | "error"]… */
 const junit = (cases) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -27,7 +28,7 @@ test("the selection is a filterset over packages (never -p), with matcher text e
   assert.deepEqual(nextestArgs("x", { serial: true }), ["nextest", "run", "--release", "--no-fail-fast", "--profile", "land", "--retries", "0", "-j", "1", "-E", "x"]);
   // With the build step's reuse metadata: no cargo build options, so no build in the test group.
   const r = nextestArgs("x", { targetDir: "/t", reuse: true });
-  assert.deepEqual(r.slice(0, 6), ["nextest", "run", "--binaries-metadata", "/t/land-nextest-binaries.json", "--cargo-metadata", "/t/land-nextest-cargo.json"]);
+  assert.deepEqual(r.slice(0, 6), ["nextest", "run", "--binaries-metadata", join("/t", "land-nextest-binaries.json"), "--cargo-metadata", join("/t", "land-nextest-cargo.json")]);
   assert.ok(!r.includes("--release"));
 });
 

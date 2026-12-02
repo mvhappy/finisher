@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classify, codexCommands, codexPolls, codexResults, measureTranscript } from "./measure-agent-test-time.mjs";
+import { classify, codexCommands, codexPolls, codexResults, measureTranscript, splitRows } from "./measure-agent-test-time.mjs";
 
 const at = (s) => `2026-11-27T10:00:${String(s).padStart(2, "0")}.000Z`;
 
@@ -60,4 +60,34 @@ test("the plain-text Codex output form is read too", () => {
   assert.deepEqual(codexResults("Chunk ID: x\nProcess running with session ID 12\nOutput:"), [{ session_id: 12 }]);
   assert.deepEqual(codexResults("Process exited with code 0\nOutput:\nok"), [{ exit_code: 0 }]);
   assert.deepEqual(codexPolls({ type: "function_call", name: "write_stdin", arguments: JSON.stringify({ session_id: 12 }) }), [12]);
+});
+
+test("splitRows counts runs and takes p50/p75 minutes on each side of the split", () => {
+  const at = Date.parse("2026-11-28T12:00:00Z");
+  const run = (cat, start, min) => ({ cat, start, ms: min * 60e3 });
+  const rows = splitRows([
+    run("cargo test -p fin", "2026-11-28T10:00:00Z", 4),
+    run("cargo test -p fin", "2026-11-28T11:00:00Z", 2),
+    run("cargo test -p fin", "2026-11-28T13:00:00Z", 1),
+    run("gates", "2026-11-28T13:00:00Z", 8),
+  ], at);
+  assert.deepEqual(rows[0], {
+    cat: "cargo test -p fin",
+    before: { n: 2, p50: 4, p75: 4 },
+    after: { n: 1, p50: 1, p75: 1 },
+  });
+  assert.deepEqual(rows[1].before, { n: 0, p50: null, p75: null });
+  assert.equal(rows[1].after.p50, 8);
+});
+
+test("each measured run records its start time", () => {
+  const t0 = "2026-11-28T10:00:00.000Z";
+  const t1 = "2026-11-28T10:02:00.000Z";
+  const lines = [
+    { type: "assistant", timestamp: t0, message: { content: [{ type: "tool_use", id: "a", name: "Bash", input: { command: "cargo test -p fin" } }] } },
+    { type: "user", timestamp: t1, message: { content: [{ type: "tool_result", tool_use_id: "a", content: "ok" }] } },
+  ];
+  const { runs } = measureTranscript(lines);
+  assert.equal(runs[0].start, t0);
+  assert.equal(runs[0].ms, 120e3);
 });

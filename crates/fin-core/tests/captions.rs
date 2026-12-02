@@ -1,7 +1,7 @@
 //! Caption blocks, SRT, text alignment, presets and safe zones (plan 4C Task 18), and the
 //! `caption import` builder (`compose::caption_import`, Decision 17).
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::captions::presets::{preset, presets, safe_zones};

@@ -29,7 +29,7 @@ import { FinError as FinErrorClass, type LibraryFilesResult } from "@finisher/co
 import { Effect, Stream } from "effect";
 import { chainOf } from "../chain/chain.ts";
 import type { JobEngine } from "../jobs/api.ts";
-import { ANONYMOUS } from "../principal.ts";
+import { ANONYMOUS, personPresent } from "../principal.ts";
 import { toFinError } from "../errors.ts";
 import { acceptEmptyRoot, acceptUnmounted, acceptVolume, addLibrary, removeLibrary, scanLibrary, setLibrary } from "./admin.ts";
 import type { FileState } from "./api.ts";
@@ -51,6 +51,17 @@ export interface LibraryRpcDeps {
   /** `handlers.ts`' `guard`: defects become `INTERNAL`, the call is timed into `rpc.stats`. */
   readonly guard: Guard;
 }
+
+/**
+ * False when a person's principal made the call from an agent's process (`personPresent`, the
+ * chain's origin; AM-Q6) or outside the chain: what it sets is not a person's. Any other principal
+ * is judged by its own kind.
+ */
+const presentIn = (options: object): boolean => {
+  const c = chainOf(options);
+  // person-check: presence is asked of a person's principal only (`personPresent`); a non-person's is its kind's business
+  return c !== undefined && (!c.principal.human || c.origin === undefined || personPresent(c.principal, c.origin));
+};
 
 /** The chain's principal (`anonymous` outside it: reaches nothing). */
 const principalOf = (options: object): Principal => chainOf(options)?.principal ?? ANONYMOUS;
@@ -128,7 +139,7 @@ export function libraryHandlers({ service: svc, engine, guard }: LibraryRpcDeps)
           const actor = actorOf(options);
           return yield* run(async () => {
             const patch = defined(fields) as LibraryPatch;
-            if (Object.keys(patch).length > 0) await setLibrary(svc, lib.id, patch, actor, principalOf(options));
+            if (Object.keys(patch).length > 0) await setLibrary(svc, lib.id, patch, actor, principalOf(options), presentIn(options));
             if (accept === true) await acceptVolume(svc, lib.id, actor);
             if (empty === true) await acceptEmptyRoot(svc, lib.id, actor);
             const unmounted = mount === undefined ? undefined : (await acceptUnmounted(svc, lib.id, [mount], actor)).dirs.length;

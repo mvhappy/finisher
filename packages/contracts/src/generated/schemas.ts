@@ -79,7 +79,7 @@ export const CapBackendSchema = Schema.Struct({
   name: Schema.String,
 });
 export const capBackendMatches: Same<typeof CapBackendSchema.Type, T.CapBackend> = true;
-export const CapLevelSchema = Schema.Literals(["hw", "sw", "none"]);
+export const CapLevelSchema = Schema.Union([Schema.Literals(["hw", "sw", "none"]), Schema.Literal("unknown")], { mode: "oneOf" });
 export const capLevelMatches: Same<typeof CapLevelSchema.Type, T.CapLevel> = true;
 export const BatchSchema = Schema.Literals(["6C", "6D", "6E", "6F", "6G"]);
 export const batchMatches: Same<typeof BatchSchema.Type, T.Batch> = true;

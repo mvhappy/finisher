@@ -12,7 +12,7 @@
 //!   in `Replay` included (B1): `apply_tx_mode` never panics, and a success keeps the model's
 //!   structural invariants (policy ones too outside `Replay`).
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 

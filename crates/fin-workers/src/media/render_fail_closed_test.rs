@@ -12,7 +12,7 @@ use fin_codecs::testing::fake::FakeEncoderBackend;
 use fin_codecs::{DecoderBackend, EncoderBackend, EncoderSession, ProbeResult};
 use fin_core::Rational;
 use fin_jobs::StartJob;
-use fin_media::export::template::find;
+use fin_media::export::template::fixture;
 use fin_media::jobs::QUALITY_CHECK_VERSION;
 use fin_media::{Size, VideoCodec};
 use serde_json::{Value, json};
@@ -38,7 +38,7 @@ fn host() -> Host {
 /// The `media.render` job the host starts: `purpose` with the H.264 template, `software`
 /// forcing software encoders, and `extra` as `prepare` hands it over.
 fn start(purpose: &str, software: bool, extra: Option<Value>) -> StartJob {
-    let mut template = serde_json::to_value(find("social-9x16-1080p").unwrap()).unwrap();
+    let mut template = serde_json::to_value(fixture("social-9x16-1080p").unwrap()).unwrap();
     if software {
         template["video"]["encoder"] = json!("software");
     }
