@@ -12,6 +12,7 @@ Export outputs placed in the exports folder (Decision 6): `plugins/files/export.
 - Round 6: a person's destination is resolved once at the run (`canonicalOf`: owner links followed, a link lying in agent-writable space refused `linkedFolder`), stored as `parts` (inside) or `abs` (outside) and walked as is; `.finisher` refused on every name walked.
 - Round 7-8: any link whose folder is in the workspace (as spelled or resolved) is the agent's, refused; `inside()` takes `..drop` as a name; link targets and stored names split on the platform's separators only; the Windows walk compares names case-insensitively (`CompareStringOrdinal`). Nested `.finisher` inside agent space documented as not a protected place.
 - Round 9: on Windows any requested name, or link target name followed, of the 8.3 short-name form is refused `shortName` before classification (`isShortName`, `shortNameIn`).
+- Merged home/sp8l-t5-file-import (8b168788e, the #877 egress rule): exports carry their call's egress decision (`FileExportRequest.decided`: drift re-check, spend at submit, `host.egress`); no commit.
 - Windows code compiled and linted only, never run.
 
 ## Next step
@@ -21,5 +22,5 @@ Re-review of #939; then Task 7.
 - None.
 
 ## Last verification
-- cargo test fin-shm (all) and fin-node file_out (10) + file_stage (12); clippy fin-shm, fin-node, fin-errors -D warnings; Windows clippy fin-shm (all targets); fmt: pass.
-- regen; fin-node build:test; finisherd tsc; vitest plugin-file*, plugins-command*, media-render-*, media-export-check, media-look*, jobs-*, exports*: 25 files, 373 tests pass; gates.mjs: all 65 pass.
+- cargo test fin-errors, fin-shm, fin-node file_out (10) + file_stage (12); clippy fin-shm, fin-node, fin-errors -D warnings; Windows clippy fin-shm; fmt: pass.
+- regen clean; fin-node build:test; finisherd tsc; vitest plugin-file*, plugins-command*, agent-rules-plugin-egress*, media-render-*, media-export-check, media-look*, test/jobs, jobs-*, exports*: 60 files, 782 pass, 2 skipped; gates.mjs: all 66 pass.
