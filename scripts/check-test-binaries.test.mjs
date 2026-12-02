@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { fixtureRoot, runGate } from "./gate-helpers.mjs";
-import { manifest, modLines } from "./check-test-binaries.mjs";
+import { alone, manifest, modLines } from "./check-test-binaries.mjs";
 
 const gate = (root) => runGate("./check-test-binaries.mjs", ["--root", root]);
 const repo = fileURLToPath(new URL("..", import.meta.url));
@@ -120,4 +120,25 @@ test("a_multi_file_test_no_binary_compiles_fails", () => {
   assert.doesNotMatch(r.out, /common/);
   const ok = fixtureRoot({ ...files, "crates/x/Cargo.toml": toml("all") + '\n[[test]]\nname = "multi"\npath = "tests/multi/main.rs"\n' });
   assert.equal(gate(ok).code, 0, gate(ok).out);
+});
+
+test("a_file_that_runs_its_own_binary_stays_out_of_the_shared_one", () => {
+  const child = 'fn t() { std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "t"]); }\n';
+  const shared = fixtureRoot({ "crates/x/Cargo.toml": toml("all"), "crates/x/tests/all.rs": all("a"), "crates/x/tests/a.rs": child });
+  const r = gate(shared);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /tests\/a\.rs runs its own binary again \(current_exe\)/);
+  const alone = fixtureRoot({ "crates/x/Cargo.toml": toml("all", "a"), "crates/x/tests/all.rs": all(), "crates/x/tests/a.rs": child });
+  assert.equal(gate(alone).code, 0, gate(alone).out);
+});
+
+test("process_wide_state_needs_its_own_binary", () => {
+  assert.equal(alone("#[global_allocator]\nstatic A: Peak = Peak;\n").length, 1);
+  assert.equal(alone("unsafe { std::env::set_var(\"X\", \"1\") };\n").length, 1);
+  assert.equal(alone("std::env::set_current_dir(&d).unwrap();\n").length, 1);
+  assert.deepEqual(alone("let v = std::env::var(\"X\");\n"), []);
+  const root = fixtureRoot({ "crates/x/Cargo.toml": toml("all"), "crates/x/tests/all.rs": all("a"), "crates/x/tests/a.rs": "#[global_allocator]\nstatic A: P = P;\n" });
+  const r = gate(root);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /tests\/a\.rs installs a #\[global_allocator\]/);
 });

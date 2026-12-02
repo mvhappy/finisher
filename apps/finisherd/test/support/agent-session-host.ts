@@ -22,7 +22,8 @@
 //   {op: "listener"}                               → {endpoint}  (starts the agent listener, 7C Task 6)
 //   {op: "interrupt", sessionId, by?}              → {statusReason}: `agent.session.interrupt` by the
 //     session `by` (its agent principal) or else a person (7B Decision 16 as amended 2026-11-13)
-//   {op: "waitNode", sessionId, kind}              → {}: once the session has a node of `kind` (≤ 10 s)
+//   {op: "waitNode", sessionId, kind, count?}      → {}: once the session has `count` (default 1) nodes
+//     of `kind` (≤ 10 s)
 //   {op: "seed", sessionId, approvals, children, tries, notes?} → {approvals, children, tries, notes}: that
 //     many open cards, child sessions, recorded tries and `note` nodes (7G Task 7) on the session,
 //     straight into the store (7G Task 6)
@@ -66,7 +67,7 @@ type Request =
   | { op: "interrupt"; sessionId: string; by?: string }
   | { op: "end"; sessionId: string }
   | { op: "delete"; sessionId: string }
-  | { op: "waitNode"; sessionId: string; kind: string }
+  | { op: "waitNode"; sessionId: string; kind: string; count?: number }
   | { op: "seed"; sessionId: string; approvals: number; children: number; tries: number; notes?: number };
 
 async function handle(r: Request): Promise<unknown> {
@@ -125,7 +126,7 @@ async function handle(r: Request): Promise<unknown> {
     }
     case "waitNode": {
       for (const end = deadline(10_000); Date.now() < end; await new Promise((ok) => setTimeout(ok, 20))) {
-        if (c.store.nodes(r.sessionId, 1, 1000).some((n) => n.kind === r.kind)) return {};
+        if (c.store.nodes(r.sessionId, 1, 1000).filter((n) => n.kind === r.kind).length >= (r.count ?? 1)) return {};
       }
       throw new Error(`no ${r.kind} node in ${r.sessionId}`);
     }

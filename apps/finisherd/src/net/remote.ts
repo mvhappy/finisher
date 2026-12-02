@@ -29,6 +29,7 @@ import type { Audit } from "../control/audit.ts";
 import type { Environment } from "../env/descriptor.ts";
 import { type FrontRefusal, makeFront, type Route } from "../http/front.ts";
 import type { MediaRequestHandler } from "../media/http.ts";
+import type { IngestRequestHandler } from "../ingest/http.ts";
 import { type ListenerPolicy, loopbackHosts, MAX_UNAUTHENTICATED, normalOrigin, PER_ADDRESS } from "../http/policy.ts";
 import type { Tickets } from "../auth/tickets.ts";
 import type { NonceSource } from "../http/front.ts";
@@ -61,6 +62,8 @@ export interface RemoteDeps {
   readonly remoteOf?: ((s: never) => string) | undefined;
   /** The media route of this listener (6B-1 Task 17), built with the listener's own Host and Origin lists. */
   readonly media?: ((policy: ListenerPolicy) => MediaRequestHandler) | undefined;
+  /** Remote ingest's chunk route of this listener (plan 2026-11-28-remote-ingest Task 6), the same way. */
+  readonly ingest?: ((policy: ListenerPolicy) => IngestRequestHandler) | undefined;
 }
 
 interface Running {
@@ -246,6 +249,7 @@ export class RemoteListener {
           tls: { key: pair.key, cert: pair.cert },
           onRequest: makeFront(self.#d.httpRoutes, policy, self.#d.nonces, { onRefused: self.#d.onRefused, ...(self.#d.remoteOf === undefined ? {} : { remoteOf: self.#d.remoteOf as never }) }),
           ...(self.#d.media === undefined ? {} : { media: self.#d.media(policy) }),
+          ...(self.#d.ingest === undefined ? {} : { ingest: self.#d.ingest(policy) }),
           onRefused: self.#d.onUpgradeRefused,
           ...(self.#d.remoteOf === undefined ? {} : { remoteOf: self.#d.remoteOf as never }),
         }),

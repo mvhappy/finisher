@@ -2,7 +2,7 @@
 //! NFS mount and the `MOUNT_CACHE_UNSAFE` warning; and, gated by `FIN_TEST_NFS_DIR`, how long
 //! a real NFS client's listing misses a file another client made.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::PathBuf;
 use std::time::Duration;

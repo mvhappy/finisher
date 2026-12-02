@@ -16,7 +16,7 @@
 //! before it first opens, without `server-id.origin`, so it is kept; its first claim adopts
 //! the first server's): one tag, the same ids. Followers are other devices.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeSet;
 use std::fs;
