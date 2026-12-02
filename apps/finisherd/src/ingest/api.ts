@@ -376,6 +376,22 @@ export class IngestApi {
     return rows.find((r) => sameStat({ size: r.bytes, mtimeNs: r.mtimeNs, dev: dev(r.dev), ino: r.ino }, now))?.contentHash;
   }
 
+  /**
+   * Ends every open and placing session of a revoked device (Task 8, inside `revokeDevice`,
+   * synchronously): the rows `failed {DEVICE_REVOKED}`, their tokens dropped, audited. Answers
+   * the ids, whose requests and staging the caller ends (an ended row never advances again).
+   */
+  endDevice(device: string): string[] {
+    const error = { code: "DEVICE_REVOKED", message: "the device was unpaired" };
+    const ids = this.#d.store.endDevice(device, "failed", error);
+    for (const id of ids) {
+      this.#d.tokens.dropSession(id);
+      const row = this.#d.store.get(id);
+      if (row !== undefined) this.#audit("ingest.failed", row, error);
+    }
+    return ids;
+  }
+
   /** Drops the tokens of revoked principals (`Tickets.onDrop`); their sessions end in the revoke path (Task 8). */
   dropWhere(pred: (p: Principal) => boolean): number {
     return this.#d.tokens.dropWhere(pred);

@@ -246,7 +246,14 @@
 
 **Advertising** (moved here from Task 7): Task 8 removes Task 5's `UNBUILT_RPCS` (`ingest/rpc.ts`) and its filter in `server-rpc.ts`, so `server.hello` lists `ingest.*` once abandoned sessions expire; turns on `capabilities_list_ingest_rpcs` (in `test/ingest/rpc.test.ts`, written skipped by Task 7) and flips `rules.test.ts`'s and `rpc-server.test.ts`'s hello checks to listed.
 
-- [ ] Tests → FAIL; implement; `rtk pnpm test -- ingest auth` → PASS. **Commit** `feat(ingest): expiry, revocation and the start sweep`.
+- [x] Tests → FAIL; implement; `rtk pnpm test -- ingest auth` → PASS. **Commit** `feat(ingest): expiry, revocation and the start sweep`.
+
+*Note (Task 8, as built):* `ingest/sweep.ts` (`IngestSweeper`), wired in `ingest/wiring.ts` (start after the finisher's restart, then every 10 minutes under the server's scope; `revoke` handed to `remote-wiring.ts`'s one `revokeDevice` closure through one field in `main.ts`). Narrowest readings:
+- **Revocation** ends the rows `failed {DEVICE_REVOKED}` (audited `ingest.failed`), drops their tokens and cuts their requests (`IngestFlights.cut`) before `revokeDevice` returns; the staging goes at once when nothing holds it, else when the holder settles: the chunk route's `discardEnded`, or the finisher, which now discards an ended session's staging when its failure loses to the end. `env_reset`/`rotation` are tested through the revoke closure per device, as `env/descriptor.ts` calls it.
+- **Deletion never through a link:** staging is removed by `ingestDiscard` (names relative to their folder; a link at a session's name is removed itself), not `checkTree` (a job-mapping check); temporaries by `ingestSweepTemps` on the `sources` handle. Only `[a-z0-9_-]` names in the staging root are treated as sessions.
+- **The start sweep** judges only the rows there when it began (a `begin` racing it has its row before its staging). **Temporaries** are swept with every sweep, not only at start, in the `sources/` of each project with a session row (live, or ended within the 7 days): one younger than 10 minutes at start (the cut-off cross-volume copy's) goes on a later sweep; a `placing` row's `tempName` is kept.
+- The route-level rows (`revoke_ends_sessions_and_cuts_inflight_put`, `closed_project_pauses_sessions` with `reopened_project_resumes`) are in `test/ingest/http.test.ts`, whose rig holds a PUT in flight; the rest in `test/ingest/sweep.test.ts`.
+- **Advertising** (moved from Task 7) is done: `UNBUILT_RPCS` removed, `server.hello` lists `ingest.*`.
 
 ## Batch C: clients and proof
 
