@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import { join } from "node:path";
 import { CLASSES } from "./build-skew-next.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { CacheFault, cacheOp, CLIENT_KEY_FILES, clientKey, clientParts, entryName, gitlinks, jsSurface, KEEP, KEY_FILES, LOCK_FILES, nextParts, parts, problem, prune, readStamp, restoreOrBuild, skewKey, store, withLock } from "./land-skew-cache.mjs";
-import { spawnSync } from "node:child_process";
+import { CacheFault, cacheOp, CLIENT_KEY_FILES, clientKey, clientParts, entryName, gitlinks, jsSurface, KEEP, KEY_FILES, LOCK_FILES, nextParts, parts, problem, prune, readStamp, restoreOrBuild, skewKey, rustcVersion, store, withLock } from "./land-skew-cache.mjs";
+import { spawn, spawnSync } from "node:child_process";
 
 const COMMIT = "c0ffee";
 /** A tree with the key's inputs. */
@@ -168,7 +168,7 @@ test("prune keeps KEEP entries of each kind, the current key's landed builds fir
   assert.equal(KEEP, 3);
   const removed = prune(cacheDir, { first: (name, st) => name.startsWith("next-k-") && st?.builtFrom === "L1" });
   assert.deepEqual(readdirSync(cacheDir).sort(), ["client-b", "client-c", "client-d", "next-k-L1", "next-k-R2", "next-k-R3"]);
-  assert.deepEqual(removed.sort(), ["0395e48584d8", "client-a", "next-k-R1", "next-k-half"]);
+  assert.deepEqual([...removed].sort(), ["0395e48584d8", "client-a", "next-k-R1", "next-k-half"]);
 });
 
 test("the key follows every line of crates/ that gates the synthetic step, not the other lines of those files", () => {
@@ -197,16 +197,6 @@ test("jsSurface lists a wasm-bindgen glue file's functions, consts, classes and 
     "export default __wbg_init;",
   ].join("\n");
   assert.deepEqual(jsSurface(glue), ["Session", "Session.apply", "Session.open", "Session.writable", "VERSION", "initSync"]);
-});
-
-test("withLock: one holder at a time; a dead holder's lock is taken over; a live one is waited for, then refused", () => {
-  const dir = fixtureRoot({});
-  assert.equal(withLock(dir, () => existsSync(join(dir, ".lock"))), true);
-  assert.equal(existsSync(join(dir, ".lock")), false, "released");
-  writeFileSync(join(dir, ".lock"), "999999");
-  assert.equal(withLock(dir, () => "ran", { alive: () => false }), "ran");
-  writeFileSync(join(dir, ".lock"), String(process.pid));
-  assert.throws(() => withLock(dir, () => "never", { waitMs: 600, alive: () => true }), /held by pid/);
 });
 
 test("an entry another check evicts while this one builds the other part changes nothing here (#1047 review 1)", () => {
@@ -279,28 +269,74 @@ test("a fault of the cache's disk is a CacheFault; a store that dies leaves the 
   assert.ok(nexts.some((n) => n.endsWith("-D")), "the newest build is among them");
 });
 
-test("withLock: a waiter never removes a lock another waiter has just taken over from the same dead holder (#1047 review 2)", () => {
+/** A node process that takes withLock on `dir`, writes `held`, and keeps the lock until `go` appears. */
+function holder(dir) {
+  const mod = new URL("./land-skew-cache.mjs", import.meta.url).href;
+  const code = `import { existsSync, writeFileSync } from "node:fs"; import { withLock } from ${JSON.stringify(mod)};
+    withLock(${JSON.stringify(dir)}, () => { writeFileSync(${JSON.stringify(join(dir, "held"))}, "1"); while (!existsSync(${JSON.stringify(join(dir, "go"))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); });`;
+  return spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" });
+}
+/** Waits (a bounded condition wait) until `file` exists. */
+function until(file) {
+  for (let i = 0; i < 1500 && !existsSync(file); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  assert.ok(existsSync(file), `${file} never appeared`);
+}
+
+test("withLock: an OS lock held for the whole call; another process waits, then is refused as the machine's fault (#1047 review 2, N1, N2)", async () => {
   const dir = fixtureRoot({});
-  const lock = join(dir, ".lock");
-  writeFileSync(lock, "999999");
-  // While this waiter checks the dead holder, another waiter takes the lock over (pid 4242, alive).
-  const alive = (pid) => {
-    if (pid === 999999) {
-      writeFileSync(lock, "4242");
-      return false;
-    }
-    return pid === 4242;
+  assert.equal(withLock(dir, () => "ran"), "ran");
+  const child = holder(dir);
+  until(join(dir, "held"));
+  assert.throws(() => withLock(dir, () => "never", { waitMs: 200 }), (e) => e instanceof CacheFault && /not had within/.test(e.message));
+  writeFileSync(join(dir, "go"), "1");
+  await new Promise((r) => child.on("exit", r));
+  assert.equal(withLock(dir, () => "after", { waitMs: 30_000 }), "after");
+});
+
+test("withLock: a holder that dies (killed, no cleanup) frees the lock: the kernel drops it, nothing to take over", async () => {
+  const dir = fixtureRoot({});
+  const child = holder(dir);
+  until(join(dir, "held"));
+  child.kill("SIGKILL");
+  await new Promise((r) => child.on("exit", r));
+  assert.equal(withLock(dir, () => "taken", { waitMs: 30_000 }), "taken");
+});
+
+test("a storage fault while the lock is held is the machine's (CacheFault), as is one in the lock's own dir (#1047 review 6)", () => {
+  const dir = fixtureRoot({});
+  assert.throws(() => withLock(dir, () => { throw Object.assign(new Error("read-only"), { code: "EROFS" }); }), (e) => e instanceof CacheFault && /EROFS/.test(e.message));
+  assert.equal(withLock(dir, () => "again"), "again", "the lock was released");
+});
+
+test("prune makes room for an incoming build only within its own kind and only when it outranks what would go (#1047 review N3)", () => {
+  const cacheDir = fixtureRoot({});
+  const make = (name, day, stamp = {}) => {
+    mkdirSync(join(cacheDir, name));
+    writeFileSync(join(cacheDir, name, "stamp.json"), JSON.stringify(stamp));
+    const t = new Date(Date.UTC(2026, 0, day));
+    utimesSync(join(cacheDir, name, "stamp.json"), t, t);
   };
-  // A test clock that moves a second per look: the wait for the live holder times out at once.
-  let t = 0;
-  const now = () => (t += 1000);
-  assert.throws(() => withLock(dir, () => "never", { waitMs: 1, alive, now }), (e) => e instanceof CacheFault && /held by pid 4242/.test(e.message));
-  assert.equal(readFileSync(lock, "utf8"), "4242", "the other waiter's lock is still there");
-  assert.equal(existsSync(join(dir, ".lock.takeover")), false);
-  // A takeover marker left by a waiter that died is cleared once it is stale.
-  writeFileSync(lock, "999999");
-  mkdirSync(join(dir, ".lock.takeover"));
-  const old = new Date(Date.UTC(2020, 0, 1)); // far older than TAKEOVER_STALE_MS
-  utimesSync(join(dir, ".lock.takeover"), old, old);
-  assert.equal(withLock(dir, () => "ran", { alive: () => false }), "ran");
+  ["L1", "L2", "L3"].forEach((b, i) => make(`next-k-${b}`, 1 + i, { builtFrom: b }));
+  make("client-c", 1);
+  const first = (name, st) => name.startsWith("next-k-") && /^L/.test(st?.builtFrom ?? "");
+  // A red batch's build: KEEP landed ones outrank it, so it is not stored and nothing goes.
+  const red = prune(cacheDir, { first, incoming: { kind: "next", name: "next-k-R1", first: false } });
+  assert.equal(red.admit, false);
+  assert.deepEqual(readdirSync(cacheDir).sort(), ["client-c", "next-k-L1", "next-k-L2", "next-k-L3"]);
+  // A client build evicts no next entry.
+  const client = prune(cacheDir, { first, incoming: { kind: "client", name: "client-d", first: false } });
+  assert.equal(client.admit, true);
+  assert.deepEqual(readdirSync(cacheDir).sort(), ["client-c", "next-k-L1", "next-k-L2", "next-k-L3"]);
+  // A landed build makes the cut: the least recently used landed one goes.
+  const landed = prune(cacheDir, { first, incoming: { kind: "next", name: "next-k-L4", first: true } });
+  assert.equal(landed.admit, true);
+  assert.deepEqual(readdirSync(cacheDir).sort(), ["client-c", "next-k-L2", "next-k-L3"]);
+});
+
+test("the compiler cargo selects is keyed: RUSTC, its wrapper, the toolchain rustup resolves (#1047 review 5)", () => {
+  const real = rustcVersion(fixtureRoot({}));
+  assert.notEqual(rustcVersion(fixtureRoot({}), { ...process.env, RUSTC: "/bin/false" }), real);
+  const opts = { env: {}, toolchain: () => "rustc 1.99.1" };
+  const k = skewKey(tree(), opts);
+  for (const v of ["RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC"]) assert.notEqual(skewKey(tree(), { ...opts, env: { [v]: "/usr/bin/x" } }), k, v);
 });
