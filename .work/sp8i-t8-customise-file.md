@@ -8,10 +8,10 @@
 
 - Codex review (5 blockers, 1 optional) fixed: audit schema takes `customiseHash`; agent-store pin 23; `customise/values.ts` (declaration check at every layer, project shape and path check, no recursion); `recommend` → review items moved to Task 11a in the plan.
 
-- Codex re-review fixed: `customise/refs.ts` (Rust's id/ref grammar), kernel values checked at every layer and for `managed` locks (invalid lock locks at the default), project alias targets checked, Rust-exact ref lists and providers, lone surrogates refused; Task 11a note covers stale recommendations. Provider defaults are qualified contribution ids (decided; bare names refused), checked at every layer; `profiles.active` only under `profiles` (`misplacedKey` under `values`); model ids refuse lone surrogates; ignored project aliases left out of `listNames`.
+- Codex re-review fixed: `customise/refs.ts` (Rust's id/ref grammar), kernel values checked at every layer and for `managed` locks (invalid lock locks at the default), project alias targets checked, Rust-exact ref lists and providers, lone surrogates refused; Task 11a note covers stale recommendations. Provider defaults are qualified contribution ids (decided; bare names refused in TS and in Rust `check_value`), checked at every layer; `profiles.active` only under `profiles` (`misplacedKey` under `values`); model ids refuse lone surrogates; ignored project aliases left out of `listNames`.
 
 ## Next step
-- Linux: run `agent-trust.test.ts` (`trust_binds_expected_customise_hash` now checks the audit row, the console test's project-file part) and the agent tests whose formatVersion pin moved to 23 (`agent-store`, `agent-adopt`, `agent-critic-identity`, `agent-eval-tag`, `agent-remember-lift`).
+- Linux: `cargo test -p fin-plugin-api` and clippy (`check_value` refuses a bare provider); run `agent-trust.test.ts` (`trust_binds_expected_customise_hash` now checks the audit row, the console test's project-file part) and the agent tests whose formatVersion pin moved to 23 (`agent-store`, `agent-adopt`, `agent-critic-identity`, `agent-eval-tag`, `agent-remember-lift`).
 - Before merge: renumber agent 0023 if another branch took it first.
 
 ## Blockers/questions

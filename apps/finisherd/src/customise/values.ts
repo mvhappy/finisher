@@ -63,8 +63,8 @@ const PROVIDER_GENERATE = "defaults.provider.generate:";
 
 /**
  * A provider: its qualified contribution id `@publisher/pack:<local>`, never a bare name (decided
- * 2026-12-02: no kernel provider exists and bundled ones are qualified). Stricter than
- * fin-plugin-api's `check_value`, which also takes a bare provider name.
+ * 2026-12-02: no kernel provider exists and bundled ones are qualified), as fin-plugin-api's
+ * `check_value` reads it (`NotQualified`).
  */
 const providerProblem = (v: unknown): ValueProblem | undefined => {
   const p = refProblem("provider", v);

@@ -292,7 +292,8 @@ pub enum ValueProblem {
     Duplicate,
     /// An empty model id.
     Model,
-    /// An alias target that is a bare name, not a qualified id (8I plan Decision 4).
+    /// An alias target, or a provider default, that is a bare name, not a qualified id (8I plan
+    /// Decision 4; a provider: 8I Task 8).
     NotQualified,
 }
 
