@@ -18,11 +18,7 @@ fn every_bundled_prompt_parses_in_rust() {
         assert_eq!(format!("{}.json", parsed.definition.name), file);
         assert_eq!(parsed.sha256, canonical_sha256(&text).unwrap(), "{file}");
         let reordered = definitions_corpus::reversed_keys(&serde_json::from_str(&text).unwrap());
-        assert_eq!(
-            parse_saved_prompt(&reordered).unwrap().sha256,
-            parsed.sha256,
-            "{file}"
-        );
+        assert_eq!(parse_saved_prompt(&reordered).unwrap().sha256, parsed.sha256, "{file}");
     }
 }
 
@@ -31,13 +27,7 @@ fn prompt_corpus_refused_with_its_reason() {
     let mut n = 0;
     for c in cases(Kind::Prompt) {
         let p = parse_saved_prompt(&c.text).expect_err(&c.label);
-        assert_eq!(
-            (p.field.as_str(), p.reason.as_str()),
-            (c.field.as_str(), c.reason.as_str()),
-            "{}: {}",
-            c.label,
-            p.message
-        );
+        assert_eq!((p.field.as_str(), p.reason.as_str()), (c.field.as_str(), c.reason.as_str()), "{}: {}", c.label, p.message);
         n += 1;
     }
     assert!(n >= 15);
@@ -45,28 +35,16 @@ fn prompt_corpus_refused_with_its_reason() {
 
 #[test]
 fn prompt_template_unknown_slot_refused() {
-    let p = parse_saved_prompt(&with_patch(
-        Kind::Prompt,
-        json!({ "template": "Cut {{count}} clips of {{length}}." }),
-    ))
-    .unwrap_err();
-    assert_eq!(
-        (p.field.as_str(), p.reason.as_str()),
-        ("template", "unknownSlot")
-    );
+    let p = parse_saved_prompt(&with_patch(Kind::Prompt, json!({ "template": "Cut {{count}} clips of {{length}}." }))).unwrap_err();
+    assert_eq!((p.field.as_str(), p.reason.as_str()), ("template", "unknownSlot"));
     assert!(p.message.contains("{{length}}"), "{}", p.message);
     // Text that only looks like braces is refused too: templates have no expressions.
     for t in ["{{count + 1}}", "{{count}", "{{}}", "a {{ b"] {
-        let p =
-            parse_saved_prompt(&with_patch(Kind::Prompt, json!({ "template": t }))).unwrap_err();
+        let p = parse_saved_prompt(&with_patch(Kind::Prompt, json!({ "template": t }))).unwrap_err();
         assert_eq!(p.field, "template", "{t}");
     }
     // A single `{` or `}` is text.
-    parse_saved_prompt(&with_patch(
-        Kind::Prompt,
-        json!({ "template": "{a} {{count}} {{topic}} }" }),
-    ))
-    .unwrap();
+    parse_saved_prompt(&with_patch(Kind::Prompt, json!({ "template": "{a} {{count}} {{topic}} }" }))).unwrap();
 }
 
 #[test]
@@ -74,15 +52,8 @@ fn prompt_template_expansion_capped() {
     // A string slot can add its longest value: a template that could expand past the agent's
     // text limit is refused at load, never at a run.
     let slots = "{{topic}}".repeat(101);
-    let p = parse_saved_prompt(&with_patch(
-        Kind::Prompt,
-        json!({ "template": slots, "params": [{ "name": "topic", "type": "string" }] }),
-    ))
-    .unwrap_err();
-    assert_eq!(
-        (p.field.as_str(), p.reason.as_str()),
-        ("template", "expandsTooLong")
-    );
+    let p = parse_saved_prompt(&with_patch(Kind::Prompt, json!({ "template": slots, "params": [{ "name": "topic", "type": "string" }] }))).unwrap_err();
+    assert_eq!((p.field.as_str(), p.reason.as_str()), ("template", "expandsTooLong"));
 }
 
 #[test]
@@ -94,11 +65,7 @@ fn prompt_defaults_coerce_as_a_run_does() {
         json!([{ "name": "n", "type": "string", "default": 12 }]),
     ];
     for params in ok {
-        parse_saved_prompt(&with_patch(
-            Kind::Prompt,
-            json!({ "template": "{{n}}", "params": params }),
-        ))
-        .unwrap();
+        parse_saved_prompt(&with_patch(Kind::Prompt, json!({ "template": "{{n}}", "params": params }))).unwrap();
     }
 }
 
@@ -106,9 +73,7 @@ fn prompt_defaults_coerce_as_a_run_does() {
 fn prompt_schema_exports_json_schema() {
     let v = serde_json::to_value(schemars::schema_for!(SavedPrompt)).unwrap();
     assert_eq!(v["additionalProperties"], false);
-    for k in [
-        "name", "title", "role", "mode", "template", "params", "budget",
-    ] {
+    for k in ["name", "title", "role", "mode", "template", "params", "budget"] {
         assert!(v["properties"].get(k).is_some(), "{k}");
     }
     assert_eq!(v["properties"]["template"]["maxLength"], 20_000);
