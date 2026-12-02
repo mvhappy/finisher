@@ -3,7 +3,7 @@
 //! inverse is exact (resets included), animated paths are refused, conflicts are by parameter,
 //! and graphic slots are checked against their template.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

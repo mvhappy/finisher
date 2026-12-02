@@ -17,7 +17,7 @@
 //!
 //! The engine must give that order, or refuse when the oracle says so.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 

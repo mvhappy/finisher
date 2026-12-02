@@ -11,7 +11,7 @@
     allow(unused_imports, dead_code)
 )]
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::moves::move_to;
