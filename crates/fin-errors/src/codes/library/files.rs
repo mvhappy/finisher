@@ -158,6 +158,61 @@ impl Details for FileChanged {
     const CODE: &'static str = "FILE_CHANGED";
 }
 
+/// `FILE_CLOUD_ONLY`: a placeholder whose data is not on this machine. A media job's opener names
+/// the file's `library` (`media/job_sources.rs` `open_library`); `asset.probe`'s own refusal
+/// sends none.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FileCloudOnly {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
+    /// The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Details for FileCloudOnly {
+    const CODE: &'static str = "FILE_CLOUD_ONLY";
+}
+
+/// `FILE_NOT_LISTED`: a library job's item has no line in the batch file. Raised with no details
+/// of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FileNotListed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Details for FileNotListed {
+    const CODE: &'static str = "FILE_NOT_LISTED";
+}
+
+/// `LIBRARY_BATCH_REFUSED`: a library scan stopped because the host refused a batch. Raised with no
+/// details of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LibraryBatchRefused {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+}
+
+impl Details for LibraryBatchRefused {
+    const CODE: &'static str = "LIBRARY_BATCH_REFUSED";
+}
+
 /// `PATH_AMBIGUOUS`: the files (`fileIds`) or folders (`dirIds`) the path names, and their `library`.
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
