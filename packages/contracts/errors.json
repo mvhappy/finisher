@@ -6453,9 +6453,28 @@
       "additionalProperties": false,
       "description": "`FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses\nafter the plugin exited; nothing of the export is placed.",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "file": {
           "description": "The output's name as the plugin declared it (a plain name, never a server path), or\n`#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar\n(reason `name`): such a name is never echoed.",
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "reason": {
           "description": "Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared\n`produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any\ncomponent, `fin-shm` rule 1), `notRegular` (not a regular file), `linked` (more than one\nlink), `size` (not the declared bytes), `undeclared` (in `out/` but not declared; a name\nthat is not plain is `#out`), `changed` (its bytes changed while it was placed), `tooMany` (over 16 files), `tooLarge` (over 1 GiB\ntogether), `duplicate` (declared twice).",

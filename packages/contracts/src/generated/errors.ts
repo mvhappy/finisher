@@ -3096,12 +3096,18 @@ export interface FileNotListed {
  * via the `definition` "FileOutputInvalid".
  */
 export interface FileOutputInvalid {
+  asset?: string | null;
   /**
    * The output's name as the plugin declared it (a plain name, never a server path), or
    * `#<index>` (its 0-based place in the answer's `files`) when the name fails the grammar
    * (reason `name`): such a name is never echoed.
    */
   file: string;
+  fix?: string | null;
+  /**
+   * Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+   */
+  job?: string | null;
   /**
    * Why (Tasks 2, 6): `name` (not `[A-Za-z0-9._-]{1,128}`), `extension` (no declared
    * `produces` type has it), `missing` (declared but not in `out/`), `link` (a link at any
@@ -10344,7 +10350,10 @@ export const FileNotListedSchema = Schema.Struct({
 });
 export const fileNotListedMatches: Same<typeof FileNotListedSchema.Type, FileNotListed> = true;
 export const FileOutputInvalidSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
   file: Schema.String,
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
   reason: Schema.String,
 });
 export const fileOutputInvalidMatches: Same<typeof FileOutputInvalidSchema.Type, FileOutputInvalid> = true;

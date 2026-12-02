@@ -54,6 +54,13 @@ pub struct FileOutputInvalid {
     /// that is not plain is `#out`), `changed` (its bytes changed while it was placed), `tooMany` (over 16 files), `tooLarge` (over 1 GiB
     /// together), `duplicate` (declared twice).
     pub reason: String,
+    /// Relayed when a job ends with this code (its id, the asset it stood on, the fix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl Details for FileOutputInvalid {
