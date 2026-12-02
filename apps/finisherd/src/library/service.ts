@@ -488,6 +488,7 @@ export class LibraryService implements Libraries {
     if (row.offlineReason !== undefined && WARNING_REASONS.has(row.offlineReason)) warnings.push(libraryWarning(row.offlineReason));
     if (live.watch === "degraded") warnings.push(libraryWarning("WATCH_DEGRADED"));
     if ((live.counts?.collisions ?? 0) > 0) warnings.push(libraryWarning("NAME_COLLISION", { count: live.counts!.collisions }));
+    warnings.push(...this.stages.held(row));
     const { rootKey: _k, volume: _v, storageDetected: _d, storageOverride: _o, gen: _g, createdBy: _c, lastFullAt: _f, ...shown } = row;
     return { ...shown, scan: { poll: shown.scan.poll, fullScan: shown.scan.full }, counts: { ...(live.counts?.files ?? {}) }, warnings, ...(live.lastScan === undefined ? {} : { lastScan: live.lastScan }) };
   }
