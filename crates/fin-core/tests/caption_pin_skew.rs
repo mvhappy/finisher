@@ -9,7 +9,7 @@
 //! schema-10 record. It must keep every known field equal to the newer writer's state, less
 //! the new members ([`known`]).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

@@ -3,7 +3,7 @@
 //! had: `sourceIn` (spec §5.13) moves with the edge exactly as a nested item's does. Item
 //! keyframes were already content-anchored and stay in phase with the template.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::eval::{FramePlan, eval_frame};

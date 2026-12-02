@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::ids_json::{ids_cover_every_id_in_json, ids_cover_json};
 use fin_core::{

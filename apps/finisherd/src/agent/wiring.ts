@@ -12,7 +12,7 @@
 //   harness only in a test-hooks build run with `FIN_TEST_HOOKS=1`.
 // - The runtime gets the core's journal (Task 10) and boots (crash recovery, the outbox, the
 //   credential reconcile, then its timers) before the transports serve; it closes on shutdown.
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness, Node, ProviderInfo, Session } from "@finisher/contracts";
 import { REGISTRY } from "@finisher/contracts/registry";
@@ -91,6 +91,7 @@ import type { Journal } from "@finisher/fin-node";
 import { journalReviewVerdicts, registryEngine, startReviews } from "../reviews/service.ts";
 import { AgentLookup } from "./store-lookup.ts";
 import { UnconfinedSessions } from "../media/vetted.ts";
+import { realPathNative } from "../real-path.ts";
 
 /** `serve`'s agent options (tests). */
 export interface AgentServeOptions {
@@ -310,7 +311,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     core.store.toolCalls.warm();
     // Every CLI harness's process goes through its session sandbox (plan 7C Task 11); what the
     // launcher observes is audited (`sandbox.violation`, spec §8.8: no path, the root kind).
-    const realData = realpathSync(serverData);
+    const realData = realPathNative(serverData);
     // The user's login `PATH` (owner answer O11, `sandbox/login-path.ts`), read when the first CLI
     // sandbox opens (a detection, usually), never on a server that runs no CLI; a failed read is
     // logged, warns `LOGIN_PATH_UNREAD` and is tried again later. This runtime's resolver is the

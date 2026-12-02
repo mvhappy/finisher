@@ -2,7 +2,7 @@
 //! mask's matte as an asset id, the `fit` item parameter and `CaptionStyle.animation`; and
 //! Task 4b's `frameBlend` clip parameter (Decision 26).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

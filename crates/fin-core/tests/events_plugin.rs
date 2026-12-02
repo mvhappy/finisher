@@ -4,8 +4,7 @@
 //! 8B Task 15: `plugin.stats`, `plugin.exit`, `plugin.command` and `worker.exit` `kv` 2,
 //! emitted by `finisherd` through `fin-node`'s `recordPlugin` (`journal/plugin_ref.rs`).
 
-#[path = "events_support/plugin.rs"]
-mod plugin_samples;
+use crate::events_samples::plugin_samples;
 
 use fin_core::events::names::{self, BUNDLED_PLUGINS, PLUGIN_ACTIONS, bundled_plugin_name};
 use fin_core::events::names_jobs;

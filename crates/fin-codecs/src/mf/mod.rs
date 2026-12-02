@@ -464,12 +464,13 @@ pub mod testing {
         sys::hide_media_foundation(hide)
     }
 
-    /// The LUIDs of this machine's hardware adapters, in DXGI's order.
+    /// The LUIDs of this machine's hardware adapters, in DXGI's order: not a software adapter,
+    /// not Microsoft's (WARP, the Basic Render Driver a GPU-less VM has, #228).
     pub fn adapters() -> Vec<u64> {
         sys::adapters()
             .map(|v| {
                 v.into_iter()
-                    .filter(|(_, a)| !a.software)
+                    .filter(|(_, a)| !a.software && a.vendor_id != MICROSOFT)
                     .map(|(_, a)| a.luid)
                     .collect()
             })

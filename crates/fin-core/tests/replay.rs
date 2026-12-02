@@ -1,6 +1,6 @@
 //! `apply_committed`: replay re-applies committed history with structural checks only.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
