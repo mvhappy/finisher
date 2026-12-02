@@ -125,7 +125,13 @@ fn each_profile_matches_its_golden() {
 fn only_the_worker_reads_its_mount_points_metadata() {
     let vol = p("/u/vol");
     let at = vol.clone();
-    let mounts = move |q: &Path| Some(if q.starts_with("/u/data") { at.clone() } else { p("/") });
+    let mounts = move |q: &Path| {
+        Some(if q.starts_with("/u/data") {
+            at.clone()
+        } else {
+            p("/")
+        })
+    };
     let reads_meta = |rules: &[Rule], m: &Path| {
         rules.iter().any(|r| {
             r.allow
@@ -135,9 +141,16 @@ fn only_the_worker_reads_its_mount_points_metadata() {
     };
     for (name, policy) in policies() {
         let with = rules_with(&policy, &id, None, &mounts).unwrap();
-        assert_eq!(reads_meta(&with, &vol), policy.profile == Profile::Worker, "{name}");
+        assert_eq!(
+            reads_meta(&with, &vol),
+            policy.profile == Profile::Worker,
+            "{name}"
+        );
         assert!(!reads_meta(&with, Path::new("/")), "{name}: no rule for /");
-        assert!(!reads_meta(&rules(&policy, &id).unwrap(), &vol), "{name}: none without mounts");
+        assert!(
+            !reads_meta(&rules(&policy, &id).unwrap(), &vol),
+            "{name}: none without mounts"
+        );
     }
 }
 

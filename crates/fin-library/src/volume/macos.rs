@@ -104,7 +104,9 @@ fn uuid_outcome(r: libc::c_int, err: io::Error, uuid: [u8; 16]) -> io::Result<Op
     match err.raw_os_error() {
         Some(libc::EPERM | libc::EACCES) => Err(io::Error::new(
             err.kind(),
-            format!("the volume's UUID cannot be read ({err}): its mount point's metadata is not readable"),
+            format!(
+                "the volume's UUID cannot be read ({err}): its mount point's metadata is not readable"
+            ),
         )),
         _ => Ok(None),
     }
@@ -158,8 +160,17 @@ mod tests {
 
     #[test]
     fn a_volume_without_a_uuid_falls_back() {
-        assert_eq!(uuid_outcome(0, io::Error::from_raw_os_error(0), [0; 16]).unwrap(), None);
-        assert_eq!(uuid_outcome(-1, io::Error::from_raw_os_error(libc::EINVAL), [0; 16]).unwrap(), None);
-        assert_eq!(uuid_outcome(0, io::Error::from_raw_os_error(0), [7; 16]).unwrap(), Some([7; 16]));
+        assert_eq!(
+            uuid_outcome(0, io::Error::from_raw_os_error(0), [0; 16]).unwrap(),
+            None
+        );
+        assert_eq!(
+            uuid_outcome(-1, io::Error::from_raw_os_error(libc::EINVAL), [0; 16]).unwrap(),
+            None
+        );
+        assert_eq!(
+            uuid_outcome(0, io::Error::from_raw_os_error(0), [7; 16]).unwrap(),
+            Some([7; 16])
+        );
     }
 }
