@@ -237,7 +237,9 @@ describe("what a pack role brings", () => {
   test("role_layer_rules_from_pack_role: the layer is the recorded id's role, never the bundled role of its local name", async () => {
     const deny = { id: "pack.checkpoint", effect: "deny", command: "checkpoint" };
     const packs = content([pack(REGISTRY, [role("editor", { rules: [deny] })])]);
-    const control = await openControlStore(join(tmp, "control"), { serverId: "sid-1", checkpoint: false });
+    const controlDir = join(tmp, "control");
+    mkdirSync(controlDir, { mode: 0o700 });
+    const control = openControlStore(controlDir, { serverId: "sid-1", checkpoint: false });
     try {
       const recorded = new Map([["S-pack", "@test/pack:editor"], ["S-bundled", "@finisher/agents:editor"], ["S-gone", "@gone/pack:editor"]]);
       const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs, recordOf: (id) => recorded.get(id) });
