@@ -24,7 +24,7 @@ import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { BranchCreated, BranchView } from "@finisher/core-types";
 import type { BudgetSpec, CredentialFile, FinError, Mode, Principal, Scope, Session } from "@finisher/contracts";
-import { defaultScopes, HUMAN_ONLY, isLocalCli } from "@finisher/contracts";
+import { defaultScopes, isLocalCli, NEVER_SESSION_SCOPES } from "@finisher/contracts";
 import { createPrivateFile } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { Credentials } from "../auth/credentials.ts";
@@ -58,16 +58,8 @@ export const MODE_SCOPES: { readonly [M in Mode]: ReadonlyArray<Scope> } = (() =
   return { plan, draft, auto: draft };
 })();
 
-/** Scopes no mode may hold, beside every human-only one (spec §6.1). */
-export const NEVER_SESSION_SCOPES: ReadonlySet<Scope> = new Set<Scope>([
-  ...HUMAN_ONLY,
-  "project.create",
-  "project.admin",
-  "branch.protected",
-  "review.decide",
-  "jobs.control",
-  "fonts.fetch",
-]);
+/** Scopes no mode may hold, beside every human-only one (spec §6.1): the contracts' set, which fin-plugin-api mirrors. */
+export { NEVER_SESSION_SCOPES };
 
 /**
  * A session's credential outlasts it (Decision 15.3): it ends with the session, so it has no
