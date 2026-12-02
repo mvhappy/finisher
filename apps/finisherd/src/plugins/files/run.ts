@@ -16,7 +16,10 @@
 //    handler refuses (`JOB_CANCELLED`) an import whose job was asked to cancel before its hooks,
 //    even when its worker answered in the cancel's grace; a cancel in the hooks asks nothing,
 //    and the commit then ends the job. A wait that fails for another reason re-reads the job and
-//    answers one that ended; past the cancel it waits on until the job ended. The store
+//    answers one that ended. Past the cancel it waits on with no bound only while the job may
+//    still commit (in its hooks, or in its cancel's grace); a job that cannot (a cancel whose
+//    write failed left it `queued`) gets a few short waits, then the error is answered and the
+//    hold released. A cancel that fails is answered unless the job may still commit. The store
 //    write runs inside the job's `onSucceeded` hook, which no timer bounds (`FILE_HOOK_TIMEOUT_S`),
 //    so the job's end is always the write's outcome. The held snapshot and the run's entry go
 //    only once the job ended (`runJob`'s release), so nothing runs untracked;
@@ -67,7 +70,7 @@ export interface FileRunDeps {
     /** The known roots of a project's text (#697); the host's folders alone without it. */
     rootsOf?(projectId: string): readonly string[];
   };
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "cancel" | "cancelRequested">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "cancel" | "cancelRequested" | "inHooks">;
   readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot" | "txGet">;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
@@ -75,6 +78,8 @@ export interface FileRunDeps {
   readonly sessionRootOf?: (p: Principal) => SessionReach | undefined;
   /** An `agent` or `mcp` invoker's read cursor on a branch id, read at invoke. */
   readonly seenOf?: (p: Principal, projectId: string, branch: string) => HostCommit["seen"];
+  /** The pause before the run waits again for a job whose wait failed (`ENDING_RETRY_MS` by default; tests inject theirs). */
+  readonly waitAgainAfter?: () => Effect.Effect<void>;
 }
 
 export interface FileImportRequest {
@@ -118,6 +123,8 @@ const notOurs = (c: CommittedTx, want: ImportExpected): FinError =>
 
 /** The pause before waiting again for a job whose wait failed while it had not ended. */
 const ENDING_RETRY_MS = 100;
+/** How many short waits a job that cannot commit (not in its hooks, not in a cancel's grace) gets before the run answers. */
+const ENDING_TRIES = 3;
 
 /** Long enough for `engine.wait` to mean no deadline (a timer's longest delay); waited again on expiry. */
 const NO_DEADLINE_MS = 2 ** 31 - 1;
@@ -144,6 +151,10 @@ const lostHold = (): FinError => finError("JOB_PARAMS_INVALID", "params.snapshot
 export function makeFileRun(d: FileRunDeps) {
   const live = new Map<string, Live>();
 
+  const pause = d.waitAgainAfter ?? (() => Effect.sleep(ENDING_RETRY_MS));
+  /** Whether job `id` may still commit: in its hooks, or asked to cancel (its grace) and so still running. */
+  const committing = (id: string): boolean => d.engine.inHooks(id) || d.engine.cancelRequested(id);
+
   /** `id` once it ended, when it did (a terminal view), else `undefined`. */
   const endedView = (id: string): Effect.Effect<JobView | undefined, never> =>
     Effect.map(Effect.exit(d.engine.get(id)), (x) => (Exit.isSuccess(x) && x.value.finishedAt !== undefined ? x.value : undefined));
@@ -161,18 +172,20 @@ export function makeFileRun(d: FileRunDeps) {
     );
 
   /**
-   * `id`'s end, however long it takes (a cancel's grace and a commit in flight are finite). A wait
-   * that fails while the job has not ended is waited again (after a pause, so a wait that keeps
-   * failing does not spin); only a job that can no longer be read ends it with that error.
+   * `id`'s end. Unbounded only while the job may still commit (`committing`: in its hooks, or
+   * asked to cancel and in its grace; both finite): a wait that fails then is waited again after
+   * a pause, so one that keeps failing does not spin. A job that cannot commit (it cannot run its
+   * hooks: a cancel whose write failed left it `queued`) gets `ENDING_TRIES` short waits, then
+   * the last wait's error.
    */
-  const ending = (id: string): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
-    waitFor(id, NO_DEADLINE_MS).pipe(
-      Effect.catchIf(
-        (e) => e.code === "WAIT_TIMEOUT",
-        () => ending(id),
-      ),
-      Effect.catch((e: FinError) =>
-        Effect.flatMap(Effect.exit(d.engine.get(id)), (x) => (Exit.isSuccess(x) ? Effect.sleep(ENDING_RETRY_MS).pipe(Effect.andThen(ending(id))) : Effect.fail(e))),
+  const ending = (id: string, tries = 0): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
+    Effect.suspend(() =>
+      waitFor(id, committing(id) ? NO_DEADLINE_MS : ENDING_RETRY_MS).pipe(
+        Effect.catch((e: FinError) => {
+          if (committing(id)) return Effect.andThen(pause(), ending(id));
+          if (tries + 1 >= ENDING_TRIES) return Effect.fail(e);
+          return Effect.andThen(pause(), ending(id, tries + 1));
+        }),
       ),
     );
 
@@ -193,10 +206,12 @@ export function makeFileRun(d: FileRunDeps) {
               (e) => e.code === "WAIT_TIMEOUT",
               () =>
                 Effect.gen(function* () {
-                  // Past the deadline the answer is the job's end, whatever the cancel found: a
-                  // worker still in its grace may answer, and its import is then refused.
-                  yield* Effect.ignore(d.engine.cancel(job.id));
+                  // Past the deadline the answer is the job's end: a worker still in its grace may
+                  // answer, and its import is then refused. A cancel that failed is answered,
+                  // unless the job may still commit (it is waited for then).
+                  const cancelled = yield* Effect.exit(d.engine.cancel(job.id));
                   late = true;
+                  if (Exit.isFailure(cancelled) && !committing(job.id)) return yield* Effect.failCause(cancelled.cause);
                   return yield* ending(job.id);
                 }),
             ),
@@ -209,7 +224,7 @@ export function makeFileRun(d: FileRunDeps) {
           if (done.error !== undefined) return yield* Effect.fail(asError(done.error, principalClass(principal) === "person"));
           return yield* Effect.fail(finError("JOB_CANCELLED", `${name} was cancelled`, { name, job: job.id }));
         }),
-      (job, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(d.engine.cancel(job.id).pipe(Effect.andThen(ending(job.id))))),
+      (job, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(d.engine.cancel(job.id)).pipe(Effect.andThen(Effect.ignore(ending(job.id))))),
     );
 
   /** An import of `r.command` as `principal` (module docs). */

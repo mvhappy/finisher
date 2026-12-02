@@ -495,6 +495,11 @@ export class Engine implements JobEngine {
     return this.runs.get(id)?.requested === "cancel";
   }
 
+  inHooks(id: string): boolean {
+    const row = this.d.store.row(id);
+    return row?.state === "running" && row.phase === "hooks";
+  }
+
   failQueued(id: string, error: FinError): Effect.Effect<JobView, FinError> {
     return promise(() => failQueuedJob(this, id, error));
   }
