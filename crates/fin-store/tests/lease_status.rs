@@ -16,7 +16,7 @@
 //! opens again and commits to `main`, B opens and commits to `side`. Each then tries the
 //! other's branch once and is refused `LEASE_HELD`.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::time::Duration;
 

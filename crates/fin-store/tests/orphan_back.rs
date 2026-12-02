@@ -9,7 +9,7 @@
 //! C, which never saw `u1`, takes over (epoch 3) and extends A's line: the highest epoch is on
 //! A's side now, so F rewinds `u1` and `side` comes back.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeSet;
 use std::fs;

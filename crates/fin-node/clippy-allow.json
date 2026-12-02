@@ -36,6 +36,10 @@
     "reason": "Reads a plugin source directory's manifest in validateManifest; plugin sources are never library paths."
   },
   {
+    "path": "tests/registry_host.rs",
+    "reason": "Builds temporary plugin store trees to test StoreChecks and validate_dir; never reads a library path."
+  },
+  {
     "path": "src/svg_stage.rs",
     "reason": "Writes the SVG or template bytes a probe read to a staging file under the server's own data (finisherd's tmp/svg-check/, tmp/template-check/) and hashes that file (stagedBlake3), never a library path."
   },

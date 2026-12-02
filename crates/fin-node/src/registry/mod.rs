@@ -21,16 +21,15 @@ mod log;
 mod manifest_read;
 mod provenance;
 mod registries;
+mod ui;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
 use fin_core::CoreError;
-use fin_plugin_api::{MANIFEST_FILE, PluginId, validate};
-use fin_registry::plan::{
-    Accept, InstalledPlugin, PlanInput, PlanRequest, SourceKind, ValidationReport, make_plan,
-};
+use fin_plugin_api::{MANIFEST_FILE, PluginId};
+use fin_registry::plan::{Accept, InstalledPlugin, PlanInput, PlanRequest, SourceKind, make_plan};
 use fin_registry::{RegistryError, Store, SystemClock};
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -391,7 +390,8 @@ fn plan(
 ) -> std::result::Result<fin_registry::plan::InstallPlan, RegistryError> {
     let class = provenance::class_of(&source);
     let (src, fetched) = resolve(inner, source, req)?;
-    let ctx = host::ctx(class, inner.node.clone());
+    let checks = host::StoreChecks::from_store(&inner.store);
+    let ctx = host::ctx_with(class, inner.node.clone(), &checks);
     let plan_host = host::Host {
         store: &inner.store,
     };
@@ -531,13 +531,16 @@ fn remove(
 }
 
 /// Validates the unpacked plugin in `dir` (`source`: `registry`, the default, `bundled`, `dev`
-/// or `local`, a person's own pack); resolves to the `ValidationReport` JSON, or rejects with
-/// `IO_ERROR` when the manifest is there but cannot be read. Offline: nothing is fetched or run.
+/// or `local`, a person's own pack; optional `server_data` for installed font catalogs); resolves
+/// to the `ValidationReport` JSON, or rejects with `IO_ERROR` when the manifest is there but cannot
+/// be read (a transient error is never reported as a missing manifest). Offline: nothing is
+/// fetched or run.
 #[napi(catch_unwind, ts_return_type = "Promise<string>")]
 pub fn validate_manifest<'e>(
     env: &'e Env,
     dir: String,
     source: Option<String>,
+    server_data: Option<String>,
 ) -> Result<Object<'e>> {
     let worker = Worker::spawn()?;
     let node = env
@@ -555,41 +558,15 @@ pub fn validate_manifest<'e>(
             }
         };
         let root = PathBuf::from(&dir);
-        let bytes = manifest_bytes(&root).map_err(|e| {
-            reject(
+        // A manifest that is there but cannot be read rejects (8I Task 7): a person's packs keep
+        // reports, and a transient error must not be kept as "missing".
+        if let Err(e) = manifest_bytes(&root) {
+            return Err(reject(
                 CoreError::new("IO_ERROR", format!("{dir}: {MANIFEST_FILE}: {e}"))
                     .with_details(json!({ "path": MANIFEST_FILE, "reason": "read" })),
-            )
-        })?;
-        let report = match bytes {
-            None => ValidationReport {
-                ok: false,
-                manifest: None,
-                errors: vec![fin_plugin_api::Invalid {
-                    code: "PLUGIN_MANIFEST_INVALID".into(),
-                    message: format!("{dir}: no {MANIFEST_FILE}"),
-                    details: json!({ "path": "", "reason": "missing" })
-                        .as_object()
-                        .cloned()
-                        .unwrap_or_default(),
-                }],
-            },
-            Some(bytes) => {
-                let files = fin_registry::plan::DirFiles(&root);
-                match validate(&bytes, &files, &host::ctx(source, node)) {
-                    Ok(m) => ValidationReport {
-                        ok: true,
-                        manifest: Some(m),
-                        errors: Vec::new(),
-                    },
-                    Err(errors) => ValidationReport {
-                        ok: false,
-                        manifest: None,
-                        errors,
-                    },
-                }
-            }
-        };
+            ));
+        }
+        let report = host::validate_dir(&root, source, node, server_data.as_deref());
         encode(&report)
     })
 }

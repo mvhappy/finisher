@@ -20,6 +20,9 @@
 // features exclude each other (fin-core refuses both). A failed build removes the class's
 // directory. `--clean` removes `<CARGO_TARGET_DIR>/skew-next/`. check-skew-features.mjs keeps
 // the features out of every other manifest, script and workflow.
+// Exit status: 0 built; 1 refused or failed; 128 + n killed by signal n in a build step; 75 the
+// machine is not fit (SKEW_NEXT_DISK: under the free-disk floor), which land-check.sh reads as
+// "not this branch": the same code as its own disk and tool checks.
 import { spawnSync } from "node:child_process";
 import { pnpmSync } from "./run-pnpm.mjs";
 import { constants as osConstants } from "node:os";
@@ -35,6 +38,13 @@ const MIN_FREE_GB = 25;
 const BINARIES = ["fin-workers", "fin-sandbox-exec"];
 
 class Refusal extends Error {}
+
+/** The exit status for "the machine is not fit for this build" (EX_TEMPFAIL): land-check.sh reads it
+ * as not this branch's fault and requeues the batch. Only a host's resources earn it (its disk), never a build failure. */
+export const MACHINE_FAULT_EXIT = 75;
+
+/** A refusal that is the host's fault (too little disk), not the caller's: exits MACHINE_FAULT_EXIT. */
+export class MachineFault extends Refusal {}
 
 /** A build step killed by a signal: the CLI exits 128 + the signal's number. */
 export class Interrupted extends Error {
@@ -126,7 +136,7 @@ function freeDisk(dir, env) {
   while (!existsSync(at)) at = dirname(at);
   const s = statfsSync(at);
   const free = (Number(s.bavail) * Number(s.bsize)) / 2 ** 30;
-  if (free < floor) throw new Refusal(`SKEW_NEXT_DISK: ${free.toFixed(1)} GB free under ${at}, below the ${floor} GB floor; clean up first`);
+  if (free < floor) throw new MachineFault(`SKEW_NEXT_DISK: ${free.toFixed(1)} GB free under ${at}, below the ${floor} GB floor; clean up first`);
 }
 
 /** Builds the class `argv` names; returns (and prints last) the addon directory. `run` is the
@@ -169,6 +179,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } else await buildSkewNext({ root, argv });
   } catch (e) {
     console.log(e instanceof Refusal || /^SKEW_/.test(e.message) ? e.message : `SKEW_NEXT_FAILED: ${e.message}`);
-    process.exitCode = e instanceof Interrupted ? 128 + (osConstants.signals[e.signal] ?? 0) : 1;
+    process.exitCode = e instanceof Interrupted ? 128 + (osConstants.signals[e.signal] ?? 0) : e instanceof MachineFault ? MACHINE_FAULT_EXIT : 1;
   }
 }

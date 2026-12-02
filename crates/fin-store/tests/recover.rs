@@ -5,10 +5,10 @@
 //! Setup as `tests/cascade.rs`: A (epoch 1) writes, pauses, B takes over (epoch 2); A's late
 //! files reach the follower F before B's.
 
-mod integration_support;
+use crate::integration_support;
 #[path = "recover_parts/seen.rs"]
 mod recover_seen;
-mod tagged_recover;
+use crate::tagged_recover;
 
 use std::fs;
 use std::path::Path;

@@ -2,7 +2,7 @@
 //! (a′)). Ignored: run on demand, in release, and read the table it prints:
 //!
 //! ```text
-//! cargo test --release -p fin-store --features test-hooks --test writer_bench -- --ignored --nocapture
+//! cargo test --release -p fin-store --features test-hooks --test all writer_bench:: -- --ignored --nocapture
 //! ```
 //!
 //! N writer threads (`FIN_BENCH_N`, default `1,2,3,4,5,6,7,8`) each commit `FIN_BENCH_COMMITS`
@@ -48,7 +48,7 @@
 //! third tx inserts five items, and every fourth is written against the head two records back,
 //! so the store rebases it over them (planning's share is biased low by inserts at the head).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
