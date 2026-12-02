@@ -64,6 +64,12 @@ export interface RuleFacts {
    * allowed roots as it checks a reopened one's (8I Task 10 re-review).
    */
   readonly indexedDir?: boolean;
+  /**
+   * With `indexedDir`: the indexed folder of each such project, as the authoriser checked it. The
+   * handler reads that folder, never looks the project up again (third review: the index may
+   * change while the call waits).
+   */
+  readonly indexedDirs?: Readonly<Record<string, string>>;
   /** `jobs.submit`: the scopes of the kind named, a kind clients may submit (5C-2 Decision 5). */
   readonly kindScopes?: ReadonlyArray<Scope>;
   /**
