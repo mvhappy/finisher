@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { type FinError, type JobOwner, type JobView, SCOPES } from "@finisher/contracts";
 import type { AnalyzeRun, ModelPath, Permission, Recipe } from "@finisher/core-types";
 import { AnalysisCache, analysisArtifactRef, blake3Hex } from "@finisher/fin-node";
-import { Effect, Layer } from "effect";
+import { type Clock, Effect, Layer } from "effect";
 import { analysesOver } from "../../src/analysis/api.ts";
 import { ControlStoreTag, type ControlStore, openControlStore } from "../../src/control/db.ts";
 import type { JobEngine } from "../../src/jobs/engine.ts";
@@ -69,6 +69,8 @@ export interface RigOptions {
   readonly analyze?: Partial<AnalyzeKindDeps>;
   /** Extra kinds (a generic cold `test.echo`). */
   readonly register?: (r: KindRegistry, host: PluginHost, serverData: string) => void;
+  /** The engine's clock (a `TestClock` drives its timers and hook bounds); the real one by default. */
+  readonly clock?: Clock.Clock;
 }
 
 export interface ColdRig {
@@ -142,6 +144,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
       cgroups: "off",
       cores: 4,
       timing: { killWaitMs: 2000 },
+      ...(opts.clock === undefined ? {} : { clock: opts.clock }),
       register: (r) => {
         host.register(r);
         r.registerKind(analyzeKind(deps) as unknown as KindSpec);

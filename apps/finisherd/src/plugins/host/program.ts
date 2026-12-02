@@ -7,11 +7,11 @@
 // user-level process can change an installed package unnoticed: the recorded residual).
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { type FinError, isAgentSession, type JobView } from "@finisher/contracts";
+import { type FinError, type JobView } from "@finisher/contracts";
 import type { Manifest } from "@finisher/core-types";
 import { finError, toFinError } from "../../errors.ts";
 import { SERVER_SCOPE, scopeDetails, scopesOfJob } from "../../jobs/job-scope.ts";
-import { basisRefusal, egressOfJob, egressUnchecked, pluginChanged, versionRefusal } from "../../agent/egress-authorization.ts";
+import { agentOwned, basisRefusal, egressOfJob, egressUnchecked, pluginChanged, versionRefusal } from "../../agent/egress-authorization.ts";
 import type { PluginRecord } from "../../agent/rules-plugin-holds.ts";
 import type { InstalledFull } from "../tables.ts";
 import { viaPlugin } from "./keys.ts";
@@ -143,14 +143,14 @@ function entryOfJob(job: JobView): string | undefined {
 }
 
 /**
- * Why an agent's plugin job may not run now (8J Task 4 review, `egress-authorization.ts`, path 5):
+ * Why an agent's (or an MCP client's, 8J Task 4b) plugin job may not run now (8J Task 4 review, path 5):
  * its decided plugin is not the installed one (other grants, another version or entry point), its
  * decision's basis does not hold now (`basisRefusal`: the tick cleared or changed, a decision
  * with no basis), or it carries no decision and the egress rule would hold for its plugin now
  * (`net` or `secrets`, not unasked, or its record unreadable). Undefined: it runs.
  */
 export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf): FinError | undefined {
-  if (!isAgentSession(job.owner) || !AGENT_CALL_KINDS.has(job.kind)) return undefined;
+  if (!agentOwned(job.owner) || !AGENT_CALL_KINDS.has(job.kind)) return undefined;
   let record: PluginRecord | undefined;
   try {
     record = records(id);
@@ -167,7 +167,7 @@ export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf
     return basisRefusal(job.id, decided, record);
   }
   if (record !== undefined && (record.unasked || !record.perms.some((p) => p === "net" || p === "secrets"))) return undefined;
-  return egressUnchecked(job.id, id, "it was queued before an agent's call into it was checked");
+  return egressUnchecked(job.id, id, "it was queued before the call of an agent or MCP client into it was checked");
 }
 
 /** Whether a library stage's enabler reaches its library now (`library/stage-enablers.ts`), bound once the server's auth is (`handler-ctx.ts`). */
