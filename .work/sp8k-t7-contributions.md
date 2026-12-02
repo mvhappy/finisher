@@ -3,14 +3,15 @@
 Goal: plugin.ui.contributions, the client's surface kinds (hello `ui`), every ui.* kind but ui.panels consumable.
 
 Status:
-- Stacked on sp8i-t11a-project-enablement plus T8's queued head (integration inside); 11a's plugin_project migration renumbered to plugins 0014 here (8J took 0013). On merging 11a take its side: migration list, `formatVersion` from `PLUGINS_MIGRATIONS.length`, and its two formatVersion tests (mine pin 14).
-- Rust: kind:ui.* rows (14), ui.panels pending (8K Task 17), ContributesSchema gains ui, freeze rule for containers, PluginUiContributions types.
-- TS: contracts plugin-ui (RPC, rule project.read), ServerHelloPayload.ui, finisherd plugins/ui/{contributions,digest,rpc}.ts, tests, bench.
+- Stacked on sp8i-t11a-project-enablement (merged through 7f2ebf471) and integration (sp4c-edit-breadth after T8). 11a's migration is plugins 0014 here; the chain follows `PLUGINS_MIGRATIONS`.
+- Payload is `{projectId}` (planned `branch?` dropped, as-built note says why); people only (`only: "people"` + handler check).
+- Regen output committed; bench on pc-worker: first ask median 1.09 ms, kept 0.01 ms (budget 50).
 
 Next step:
-- Regen + targeted tests on olhapi-t3code under heavy; fix fallout; Codex review; full gates once; plan as-built note.
+- Codex review (codex_o gpt-6.2-sol high) running: fix or reject every finding.
+- Targeted rerun on the 11a merge (pc-worker, heavy); then full `pnpm gates`, clippy, land-plan test once.
 
 Blockers/questions:
-- Submit only after 11a lands (lane a says when).
+- Submit (`land submit --lane a --task 917 --skip-check`) only after 11a lands (lane a says when).
 
-Last verification: none yet.
+Last verification: 53a25ccc1 on pc-worker: tsc finisherd/contracts ok; fin-plugin-api manifest test and plugins migration test failed, both fixed in e92d6a783 (rerun pending).
