@@ -1,0 +1,21 @@
+// The customisation service as the handlers see it (8I Task 8): what `wiring.ts` builds, provided by
+// `main.ts` as `CustomiseTag`. Its own module, so `handler-ctx.ts` reads the tag without importing
+// the wiring (which registers the `customise` chain and loads the native module).
+
+import { Context } from "effect";
+import type { ProjectFiles } from "./project-file.ts";
+import type { LayerSources } from "./sources.ts";
+import type { CustomiseStore } from "./store.ts";
+import type { SnapshotPack } from "./types.ts";
+
+export interface Customise {
+  readonly store: CustomiseStore;
+  readonly sources: LayerSources;
+  /** Each project's `finisher.customise.json` against its trust (Task 8). */
+  readonly projectFiles: ProjectFiles;
+  /** The packs in reach server-wide (the profiles a project file may name). */
+  readonly packs: () => Promise<ReadonlyArray<SnapshotPack>>;
+}
+
+/** Optional in `handler-ctx.ts`: a test server may not wire customisation. */
+export class CustomiseTag extends Context.Service<CustomiseTag, Customise>()("finisherd/Customise") {}

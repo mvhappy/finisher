@@ -50,6 +50,9 @@ import { Diagnostics, makeDiagnostics } from "./diagnostics.ts";
 import { withServerLock } from "./lock.ts";
 // Registers the `jobs` migration chain: imported before the control store opens.
 import "./jobs/store.ts";
+import { customiseWiring } from "./customise/wiring.ts"; // registers the `customise` chain too
+import { CustomiseTag } from "./customise/tag.ts";
+import { PluginsTag } from "./plugins/registries.ts";
 import { ReviewsTag } from "./reviews/service.ts";
 import { JobEventSinkTag } from "./jobs/events.ts";
 import { journalSink } from "./jobs/journal-sink.ts";
@@ -342,7 +345,7 @@ export const serve = ({
         tickets,
         connections: everyConnection,
         credentials,
-        revokeDeps,
+        revokeDeps, ingest: { endDevice: ingest.revoke },
         nonces,
         capabilities: CAPABILITIES,
         journal: diagnostics.journal,
@@ -491,7 +494,7 @@ export const serve = ({
       });
       // What every transport's handlers are served with, built once: the agent listener's
       // handlers, built later, share it with the two built now.
-      const served = yield* Layer.build(
+      const built = yield* Layer.build(
         Layer.mergeAll(
           Layer.succeedContext(registryContext),
           fontsLayer,
@@ -523,6 +526,8 @@ export const serve = ({
           Layer.succeed(ReviewsTag, started.reviews),
         ),
       );
+      // 8I Tasks 7, 8: layer sources, the person's packs served, the project file's trust (`CustomiseTag`).
+      const served = Context.add(built, CustomiseTag, customiseWiring({ serverData, control: controlStore, plugins: Context.get(built, PluginsTag), agent: agentRuntime, projects, log: (m) => logSink("warning", m) }));
       yield* Layer.build(
         Layer.mergeAll(serveRpc(local, connections.local), serveRpc(ws, connections.ws), serveRpc(remote.socketServer(), connections.wss)).pipe(
           Layer.provide(Layer.succeedContext(served)),

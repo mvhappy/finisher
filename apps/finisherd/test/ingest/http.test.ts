@@ -23,6 +23,9 @@ import { finErrorRaw } from "../../src/errors.ts";
 import { IngestApi } from "../../src/ingest/api.ts";
 import { BodyWatch, IngestFlights, type IngestHttpDeps, isIngestRequest, makeIngestHttp, MAX_INGEST_PER_DEVICE } from "../../src/ingest/http.ts";
 import { IngestStore } from "../../src/ingest/store.ts";
+import { IngestSweeper } from "../../src/ingest/sweep.ts";
+import { revokeDevice } from "../../src/auth/revoke.ts";
+import type { Audit } from "../../src/control/audit.ts";
 import { IngestTokens } from "../../src/ingest/tokens.ts";
 import { loopbackPolicy } from "../../src/http/policy.ts";
 import { makeTicketedWebSocketServer } from "../../src/upgrade.ts";
@@ -865,5 +868,95 @@ describe("the body's clock (BodyWatch)", () => {
       expect(w.check(T0 + s * 1000), String(s)).toBeUndefined();
     }
     expect(w.received).toBe(59 * 1024);
+  });
+});
+
+describe("the lifecycle over the route (Task 8)", () => {
+  test("revoke_ends_sessions_and_cuts_inflight_put (rows ended and the socket cut before revokeDevice returns)", async () => {
+    const r = await rig();
+    const s = await r.begin(DEV_A, media(2 * MIB));
+    const h = r.hold(s, 0, MIB);
+    h.req.write(s.bytes.subarray(0, 64 * 1024));
+    await until(() => (r.watches.get(s.session)?.received ?? 0) >= 64 * 1024);
+    const sweeper = new IngestSweeper({
+      api: r.api,
+      store: r.store,
+      stagingDir: dirname(dirname(r.staged(s))),
+      settings: () => INGEST_DEFAULTS,
+      now: () => r.clock.now,
+      flights: r.flights,
+      projectKnown: () => true,
+      projectFolder: async () => undefined,
+      native: { discard: ingestDiscard, sweepTemps: async () => [] },
+    });
+    const cut: Array<[string, boolean]> = [];
+    const realCut = r.flights.cut.bind(r.flights);
+    r.flights.cut = (id: string) => {
+      const done = realCut(id);
+      cut.push([id, done]);
+      return done;
+    };
+    revokeDevice(
+      {
+        tickets: { dropWhere: () => 0 },
+        connections: { closeWhere: () => 0, revoke: () => undefined },
+        audit: { append: () => undefined } as unknown as Audit,
+        devices: { get: () => ({ name: "phone" }), markEnded: (id: string) => r.live.delete(id), persist: () => undefined },
+        ingest: { endDevice: (id: string) => sweeper.revoke(id) },
+      },
+      DEV_A.id,
+      { reason: "owner", by: { kind: "console", id: "c" } },
+    );
+    // Before `revokeDevice` returned: the row ended and the request in flight cut.
+    expect(r.store.get(s.session)?.state).toBe("failed");
+    expect(cut).toEqual([[s.session, true]]);
+    expect(await h.result).toBeInstanceOf(Error);
+    // The partial chunk never advanced the row; the staging goes once the request is over.
+    await until(() => !existsSync(dirname(r.staged(s))));
+    expect(r.store.get(s.session)?.offset).toBe(0);
+  });
+
+  test("closed_project_pauses_sessions and reopened_project_resumes", async () => {
+    const r = await rig();
+    const s = await r.begin(DEV_A, media(3 * MIB));
+    expect((await r.put(s, 0, MIB)).status).toBe(204);
+    r.open.delete(PROJECT);
+    const paused = await r.put(s, MIB, MIB);
+    expect([paused.status, errorOf(paused).code]).toEqual([409, "INGEST_PAUSED"]);
+    // Paused, not ended: the session, its offset and its token stay.
+    expect(r.store.get(s.session)).toMatchObject({ state: "open", offset: MIB });
+    r.open.add(PROJECT);
+    expect((await r.put(s, MIB, MIB)).status).toBe(204);
+    expect((await r.put(s, 2 * MIB, MIB)).status).toBe(202);
+  });
+});
+
+
+describe("expiry over the route (Task 8)", () => {
+  test("a paused session expires, and its PUT then 404s (abandoned_session_cannot_be_written_after_expiry)", async () => {
+    const r = await rig();
+    const s = await r.begin(DEV_A, media(3 * MIB));
+    expect((await r.put(s, 0, MIB)).status).toBe(204);
+    r.open.delete(PROJECT);
+    expect((await r.put(s, MIB, MIB)).status).toBe(409);
+    // Closing pauses; the idle clock runs on.
+    r.clock.now += 48 * 3_600_000 + 1;
+    const sweeper = new IngestSweeper({
+      api: r.api,
+      store: r.store,
+      stagingDir: dirname(dirname(r.staged(s))),
+      settings: () => INGEST_DEFAULTS,
+      now: () => r.clock.now,
+      flights: r.flights,
+      projectKnown: () => true,
+      projectFolder: async () => undefined,
+      native: { discard: ingestDiscard, sweepTemps: async () => [] },
+    });
+    await sweeper.sweep();
+    expect(r.store.get(s.session)?.state).toBe("expired");
+    r.open.add(PROJECT);
+    const after = await r.put(s, MIB, MIB);
+    expect([after.status, errorOf(after).code]).toEqual([404, "INGEST_NOT_FOUND"]);
+    expect(existsSync(dirname(r.staged(s)))).toBe(false);
   });
 });
