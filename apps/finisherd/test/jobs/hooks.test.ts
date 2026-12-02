@@ -6,7 +6,7 @@ import { FinError } from "@finisher/contracts";
 import { Deferred, Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import type { JobEngine } from "../../src/jobs/engine.ts";
-import { DEFAULT_HOOK_TIMEOUT_S } from "../../src/jobs/hooks.ts";
+import { DEFAULT_HOOK_TIMEOUT_S, hookTimeoutOf } from "../../src/jobs/hooks.ts";
 import type { JobRow } from "../../src/jobs/store.ts";
 import { closeTestEngines, processGone, run, testEngine, until, testClock, waitThroughBackoff } from "../support/jobs.ts";
 
@@ -201,6 +201,15 @@ describe("kind hooks", () => {
     Effect.runSync(Deferred.succeed(gate, undefined));
     expect(await t.wait(v.id)).toMatchObject({ state: "succeeded" });
     await tc.close();
+  });
+
+  // #938 round 6: an object bound routes each hook: `resourceHealthy` takes `prepare`'s.
+  test("object_bounds_route_each_hook", () => {
+    const kind = { hookTimeoutS: { prepare: 3, onSucceeded: 9 } };
+    expect(hookTimeoutOf(kind, {}, "prepare")).toBe(3);
+    expect(hookTimeoutOf(kind, {}, "resourceHealthy")).toBe(3);
+    expect(hookTimeoutOf(kind, {}, "onSucceeded")).toBe(9);
+    expect(hookTimeoutOf({ hookTimeoutS: () => ({ prepare: 4, onSucceeded: Infinity }) }, {}, "onSucceeded")).toBe(Infinity);
   });
 
   test("cancel_during_hook_ends_succeeded", async () => {

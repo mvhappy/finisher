@@ -135,7 +135,9 @@ async function cold(job, v) {
  * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `gate` (a
  * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), or the JSON of
  * the file `answerFrom` beside the probe (read once the gate opened: an answer the test makes
- * after the submit), by default an empty answer of the run's direction.
+ * after the submit), by default an empty answer of the run's direction. `progress` sends one
+ * progress message before the gate (the test's sign that the worker runs); a cancel from the host
+ * is not heeded, so an answer opened after it is still sent.
  */
 async function file(job, v) {
   const fs = await import("node:fs");
@@ -157,6 +159,8 @@ async function file(job, v) {
     seen.calls.push(r.error === undefined ? { rev: r.value?.rev ?? null } : { error: { code: r.error.code, details: r.error.details } });
   }
   fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
+  // `progress`: one progress message, the test's sign that the worker runs (an event, not a file to poll).
+  if (v.progress) send({ t: "progress", job: job.id, done: 0, unit: "items" });
   // A gate the test opens (a file beside the probe): the run is held until then, however slow the runner.
   if (v.gate) await held(600_000, v.gate);
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));

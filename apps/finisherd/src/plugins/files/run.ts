@@ -10,10 +10,13 @@
 // 3. a `plugin.file` job owned by the invoker runs the command (`fileSubmit`), its host state
 //    holding what its commit must be (`ImportExpected`: the author, the branch id, `via`). The
 //    run's deadline (the command's own timeout, counted from the submit) bounds only the
-//    plugin's run: past it the run cancels the job; when the cancel finds it already in its hooks
-//    (the commit phase, which the engine never cancels) the run waits for the job's end with no
-//    deadline and answers it, as `plugin.command.run` commits after its job with no deadline. A
-//    wait that fails for another reason re-reads the job and answers a job that ended. The store
+//    plugin's run: past it the run cancels the job and waits for its end with no deadline (a
+//    cancel's grace and the hooks are finite), answering from it: the commit, or for a job
+//    cancelled or refused as cancelled, `PLUGIN_TIMEOUT`. A cancelled import never commits: the
+//    handler refuses (`JOB_CANCELLED`) an import whose job was asked to cancel before its hooks,
+//    even when its worker answered in the cancel's grace; a cancel in the hooks asks nothing,
+//    and the commit then ends the job. A wait that fails for another reason re-reads the job and
+//    answers one that ended; past the cancel it waits on until the job ended. The store
 //    write runs inside the job's `onSucceeded` hook, which no timer bounds (`FILE_HOOK_TIMEOUT_S`),
 //    so the job's end is always the write's outcome. The held snapshot and the run's entry go
 //    only once the job ended (`runJob`'s release), so nothing runs untracked;
@@ -64,7 +67,7 @@ export interface FileRunDeps {
     /** The known roots of a project's text (#697); the host's folders alone without it. */
     rootsOf?(projectId: string): readonly string[];
   };
-  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "cancel">;
+  readonly engine: Pick<JobEngine, "submit" | "wait" | "get" | "cancel" | "cancelRequested">;
   readonly projects: Pick<ProjectRegistryShape, "resolveBranch" | "snapshot" | "txGet">;
   /** The author the invoker's records carry (the chain stamps a credential's own anyway). */
   readonly authorOf: (p: Principal) => string;
@@ -113,6 +116,9 @@ const isOurs = (c: CommittedTx, want: ImportExpected, txId: string): boolean =>
 const notOurs = (c: CommittedTx, want: ImportExpected): FinError =>
   finError("IDEM_KEY_REUSED", `txId ${c.tx.txId} names a commit this import did not make`, { txId: c.tx.txId, rev: c.rev, author: c.tx.author, requestedAuthor: want.author }, "Run the import again.");
 
+/** The pause before waiting again for a job whose wait failed while it had not ended. */
+const ENDING_RETRY_MS = 100;
+
 /** Long enough for `engine.wait` to mean no deadline (a timer's longest delay); waited again on expiry. */
 const NO_DEADLINE_MS = 2 ** 31 - 1;
 
@@ -154,9 +160,21 @@ export function makeFileRun(d: FileRunDeps) {
       ),
     );
 
-  /** `id`'s end, however long it takes (a write in flight is finite). */
+  /**
+   * `id`'s end, however long it takes (a cancel's grace and a commit in flight are finite). A wait
+   * that fails while the job has not ended is waited again (after a pause, so a wait that keeps
+   * failing does not spin); only a job that can no longer be read ends it with that error.
+   */
   const ending = (id: string): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
-    waitFor(id, NO_DEADLINE_MS).pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => ending(id)));
+    waitFor(id, NO_DEADLINE_MS).pipe(
+      Effect.catchIf(
+        (e) => e.code === "WAIT_TIMEOUT",
+        () => ending(id),
+      ),
+      Effect.catch((e: FinError) =>
+        Effect.flatMap(Effect.exit(d.engine.get(id)), (x) => (Exit.isSuccess(x) ? Effect.sleep(ENDING_RETRY_MS).pipe(Effect.andThen(ending(id))) : Effect.fail(e))),
+      ),
+    );
 
   /**
    * The job's answer: run once (module docs, step 3). At the deadline the job is cancelled; one
@@ -169,21 +187,25 @@ export function makeFileRun(d: FileRunDeps) {
       d.engine.submit({ kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, submit),
       (job) =>
         Effect.gen(function* () {
+          let late = false;
           const ended = yield* waitFor(job.id, timeoutS * 1000).pipe(
             Effect.catchIf(
               (e) => e.code === "WAIT_TIMEOUT",
               () =>
                 Effect.gen(function* () {
-                  const v = yield* d.engine.cancel(job.id);
-                  if (v.finishedAt === undefined) return yield* ending(job.id);
-                  if (v.state === "cancelled") return yield* Effect.fail(fileTimeout(name, timeoutS));
-                  return [v];
+                  // Past the deadline the answer is the job's end, whatever the cancel found: a
+                  // worker still in its grace may answer, and its import is then refused.
+                  yield* Effect.ignore(d.engine.cancel(job.id));
+                  late = true;
+                  return yield* ending(job.id);
                 }),
             ),
           );
           const done = ended[0];
           if (done === undefined) return yield* Effect.fail(finError("INTERNAL", "the file command's job vanished", { job: job.id }));
           if (done.state === "succeeded") return done.result as unknown;
+          // Cancelled at the deadline, whether the worker stopped or its import was refused.
+          if (late && (done.state === "cancelled" || done.error?.code === "JOB_CANCELLED")) return yield* Effect.fail(fileTimeout(name, timeoutS));
           if (done.error !== undefined) return yield* Effect.fail(asError(done.error, principalClass(principal) === "person"));
           return yield* Effect.fail(finError("JOB_CANCELLED", `${name} was cancelled`, { name, job: job.id }));
         }),
@@ -275,6 +297,10 @@ export function makeFileRun(d: FileRunDeps) {
       const { expected } = run;
       const checked = yield* checkOutcome(run.name, run.pin, { kind: "tx", ...sent }, { txId: ctx.job.id, author: expected.author, branch: run.branch, baseRev: run.pin.rev, via: expected.via });
       if (checked.kind !== "tx") return yield* Effect.fail(finError("INTERNAL", "an import's answer is not a transaction", {}));
+      // A cancelled import never commits: one asked to cancel before its hooks (the caller's
+      // deadline, the caller gone) is refused here, before the store; a cancel in the hooks asks
+      // nothing (module docs, step 3).
+      if (d.engine.cancelRequested(ctx.job.id)) return yield* Effect.fail(finError("JOB_CANCELLED", `${run.name} was cancelled before it committed`, { name: run.name, job: ctx.job.id }));
       // In this hook, with no timer over it (module docs, step 3).
       const out = yield* Effect.exit(commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: expected.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }) }));
       // A failed call may still have written: only the import's own record answers it; a foreign

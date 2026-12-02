@@ -161,11 +161,13 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
   const submitted: Array<(job: JobView) => void> = [];
   const base = o.engine?.(cold.engine) ?? cold.engine;
   // The engine is a class: its methods are bound one by one (a spread would drop them).
-  const engine: Pick<ColdRig["engine"], "submit" | "wait" | "get" | "cancel"> = {
+  const engine: Pick<ColdRig["engine"], "submit" | "wait" | "get" | "cancel" | "cancelRequested"> = {
     submit: (owner, spec) => Effect.tap(base.submit(owner, spec), (job) => Effect.sync(() => submitted.splice(0).forEach((f) => f(job)))),
     wait: (ids, opts) => base.wait(ids, opts),
     get: (id) => base.get(id),
     cancel: (id) => base.cancel(id),
+    // The handler's question is the real engine's (a test's wrapper only shapes the run's waits).
+    cancelRequested: (id) => cold.engine.cancelRequested(id),
   };
   files = makeFileRun({ host: cold.host, engine, projects: lookups, authorOf: o.authorOf ?? authorOf });
 
@@ -654,35 +656,80 @@ describe("plugin.file import", () => {
     LONG,
   );
 
-  // Review of #938 round 5, 1: past the deadline the run waits again for a job in its hooks; that
-  // second wait failing for another reason still re-reads the job, which committed.
+  // Review of #938 rounds 5-6, 2: past the deadline the run waits for a job in its hooks; that
+  // wait failing for another reason while the commit is still in flight (the job not ended)
+  // keeps waiting for the job's end, which is the commit.
   test(
     "import_answers_its_commit_when_the_second_wait_fails",
     async () => {
-      const [inCommit, release, cancelled] = [latch(), latch(), latch()];
+      const [inCommit, release, secondFailed] = [latch(), latch(), latch()];
       let waits = 0;
       const r = await rig({
         engine: (e) => ({
           submit: (o, s) => e.submit(o, s),
           get: (id) => e.get(id),
-          // The deadline once the commit is in flight; then the second wait sees the end, and fails.
-          wait: (ids, opts) =>
-            waits++ === 0
-              ? Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {}))))
-              : e.wait(ids, opts).pipe(Effect.andThen(Effect.fail(finError("INTERNAL", "the wait failed", {})))),
-          cancel: (id) => Effect.sync(() => cancelled.open()).pipe(Effect.andThen(e.cancel(id))),
+          // The deadline once the commit is in flight; then the second wait fails at once, the
+          // commit still held; later waits are the engine's.
+          wait: (ids, opts) => {
+            const n = waits++;
+            if (n === 0) return Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {}))));
+            if (n === 1) return Effect.sync(() => secondFailed.open()).pipe(Effect.andThen(Effect.fail(finError("INTERNAL", "the wait failed", {}))));
+            return e.wait(ids, opts);
+          },
+          cancel: (id) => e.cancel(id),
         }),
         commit: (c) => (p, t, g, opts) => Effect.promise(async () => (inCommit.open(), await release.p)).pipe(Effect.andThen(c(p, t, g, opts))),
       });
       const base = await r.head();
       const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
-      await cancelled.p;
+      await secondFailed.p;
       release.open();
       const done = value(await Effect.runPromise(Fiber.join(fiber)));
       const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
       expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: job.id });
       expect(job.result).toEqual(done);
       expect(await r.head()).toBe(base + 1);
+    },
+    LONG,
+  );
+
+  // Review of #938 round 6, 1: the caller's deadline cancels a running worker, which still answers
+  // a valid import in its cancel's grace (the engine's clock holds the grace open). A cancelled
+  // import never commits: the handler refuses it, and the run answers from the job's end.
+  test(
+    "import_cancelled_before_its_hooks_never_commits",
+    async () => {
+      const tc = await testClock();
+      cleanups.push(() => tc.close());
+      const [started, cancelled] = [latch(), latch()];
+      let waits = 0;
+      const r = await rig({
+        clock: tc.clock,
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          get: (id) => e.get(id),
+          // The caller's deadline falls due once the worker runs.
+          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => started.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
+          cancel: (id) => Effect.sync(() => cancelled.open()).pipe(Effect.andThen(e.cancel(id))),
+        }),
+      });
+      const off = r.cold.engine.onEvent((ev) => {
+        if (ev.type === "progress") started.open();
+      });
+      cleanups.push(off);
+      const base = await r.head();
+      const fiber = Effect.runFork(Effect.promise(() => r.run({ progress: true, gate: "gate-cancel-938", ...answer([insert(5, 5, r.ids["$a"])]) })));
+      await cancelled.p;
+      // The worker got its cancel; it answers anyway, inside the grace.
+      r.open("gate-cancel-938");
+      const e = errorOf(await Effect.runPromise(Fiber.join(fiber)));
+      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      expect(e?.code, JSON.stringify(e)).toBe("PLUGIN_TIMEOUT");
+      expect(job.state, JSON.stringify(job)).not.toBe("succeeded");
+      expect(job.finishedAt).toBeDefined();
+      expect(await r.head()).toBe(base);
+      expect(r.commits).toHaveLength(0);
+      expect(await Effect.runPromise(r.projects.txGet(r.projectId, job.id))).toBeNull();
     },
     LONG,
   );
