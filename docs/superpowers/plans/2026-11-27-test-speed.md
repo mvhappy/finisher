@@ -212,6 +212,28 @@ against `forks`, `isolate` on and off where tests allow it, and file parallelism
 suite and on the slow files of Task 9, and check that the same tests pass. Shard the slow analysis
 and media files only where their tests are independent.
 
+**Status 2026-12-02 (#1049, partial; nothing adopted yet).** Measured on a shared, thermally
+limited 6-vCPU VM through `heavy` (3 workers, load 2-3.6), so absolute numbers are noisy.
+vitest 5.0.5, Task 9's six slow files together, 3 runs each, every run 98 passed and 5 skipped:
+
+| Config | Median | Range |
+|---|---|---|
+| forks, isolate (default) | 20.9 s | 20.7-22.7 s |
+| forks, no isolate | 20.8 s | 20.6-21.1 s |
+| threads, isolate | 21.3 s | 21.2-21.8 s |
+| threads, no isolate | 21.2 s | 21.0-21.4 s |
+| forks, isolate, no file parallelism | 31.8 s | 31.8-31.9 s |
+
+No pool or isolation setting moves these files beyond noise. After Task 9 they are no longer slow:
+`analysis-stage` takes 18 s of test time, `workspace-watch` 8 s, and the other four 2 s or less.
+`analysis-stage` bounds the run, but it does not justify a shard until the full suite shows it on the
+critical path. vitest 5.1.1 passes `pnpm check:npm-age` (all 251 locked packages are 7 or more days
+old) but has not been timed yet. **Not measured yet:** the full suite in the four pool and isolation
+configs (2 runs each), and 5.1.1 on the slow files and the full suite. **Pitfall:** run with a short
+`TMPDIR` (e.g. `/tmp`). Under a long agent-harness `TMPDIR`, finisherd refuses its socket path
+(`SOCKET_PATH_TOO_LONG`, 108 bytes), and the full suite fails 878 tests and takes 68 min, mostly hooks
+waiting out their 60 s timeout.
+
 ### Task 15: incremental gates
 
 Skip a gate step whose inputs are unchanged since the last green run on the same tree state
