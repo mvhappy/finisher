@@ -6,7 +6,7 @@ session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
 
 ## Status
 - Implemented and verified on macOS; base `p8j-t7-role-schemas` (4e14c73f4) merged in.
-- Codex review blocker 1 fixed: a refused spawn lists only roles the caller may see.
+- Review fixed: an agent's spawn refusal lists only targets that resolve for it (fc §2.3).
 - Pack content seam `agent/definitions/pack-content.ts`: identical to Task 10's (sp8j-t10-pack-prompts).
 - `kind:roles` is a post-freeze kind: no legacy row; its handbook row comes from `RoleDefinition`.
 
