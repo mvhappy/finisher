@@ -8033,8 +8033,27 @@
         "actual": {
           "type": "string"
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "expected": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -8047,6 +8066,25 @@
       "additionalProperties": false,
       "description": "`INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "type": "string"
         }
