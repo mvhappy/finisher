@@ -6,7 +6,7 @@
 import type { InstallPlan } from "@finisher/core-types";
 import { describe, expect, test } from "vitest";
 import { autoUpdatable } from "../src/plugins/plans.ts";
-import { asksMoreText, pendingLines } from "../src/console/plugin-render.ts";
+import { asksMoreText, bundledAsksMoreText, pendingLines } from "../src/console/plugin-render.ts";
 import { AGENT, as, CONSOLE, code, failure, NET, plugins, run, type Setup } from "./support/plugins-fixture.ts";
 
 const f = plugins();
@@ -197,6 +197,16 @@ describe("the console", () => {
       `  !! ${ID} 1.1.0 is available and asks for more: adds net (origins: https://api.example.org); widens secrets (names: k; mode: brokered) → secrets (names: k; mode: raw); its risk goes up — run \`finisherd plugin update ${ID}@1.1.0\` to review`,
     ]);
     expect(pendingLines({ id: ID, version: "1.0.0" } as never)).toEqual([]);
+  });
+
+  test("bundled_notice_names_the_origins_and_secrets", () => {
+    // Owner decision 2026-11-30, option (a), confirmed 2026-12-02: the notice of a bundled update
+    // that asks for more names exactly what it adds: the new secret names and the new origin.
+    const wider = net(...NET.origins, ORIGIN_B);
+    const text = bundledAsksMoreText({ id: "@finisher/probe-net", version: "1.1.0", asksMore: { from: "1.0.0", added: [secrets(["api-key"])], widened: [{ granted: NET, asked: wider }], riskUp: true } as never });
+    expect(text).toMatch(/^!! the Finisher update replaced @finisher\/probe-net 1\.0\.0 with 1\.1\.0, which asks for more: /);
+    expect(text).toContain("adds secrets (names: api-key; mode: brokered)");
+    expect(text).toContain(`widens net (origins: ${NET.origins[0]}) → net (origins: ${NET.origins[0]}, ${ORIGIN_B})`);
   });
 });
 
