@@ -219,7 +219,7 @@ function reportOf(result: unknown): ExportReport {
 }
 
 /** A refusal of the commit as the export's (`EXPORT_DESTINATION` for what the destination did), the job directory made job-relative. */
-export function commitError(e: unknown, jobDir: string, file: ExportReport["file"]): FinError {
+export function commitError(e: unknown, jobDir: string, file: ExportReport["file"], confined = true): FinError {
   const err = toFinError(e);
   const d = (err.details ?? {}) as { reason?: unknown; file?: unknown };
   if (err.code === "SHM_REFUSED" && d.reason === "exists") {
@@ -235,7 +235,9 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
   }
   if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") return REPLACE_UNSUPPORTED(file);
   if (err.code === "SHM_REFUSED" && d.reason === "escapes") {
-    return finError("EXPORT_DESTINATION", "the export's folder left the project (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "export to a folder of the project");
+    return confined
+      ? finError("EXPORT_DESTINATION", "the export's folder left the project (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "export to a folder of the project")
+      : finError("EXPORT_DESTINATION", "the export's folder changed (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "choose another --out");
   }
   if (err.code === "SHM_REFUSED" && d.reason === "noSpace") {
     return finError("EXPORT_DESTINATION", "the destination's volume is full", { reason: "space", file }, "free space where the export goes, or choose another --out");
@@ -364,13 +366,14 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         }
         const dir = deps.projects.dirOf(p.projectId);
         if (dir === undefined) return yield* Effect.fail(notCommitted(p.projectId));
-        // The destination's rules (Decision 17), its folder made; "exists" is decided below. A
-        // confined commit (an agent's) makes no folder by path: fin-shm walks and makes them from
-        // the project root's handle, never through a link, and moves the file relative to the
-        // folder it walked, so a folder swapped for a link after these checks cannot redirect it.
+        // The destination's rules (Decision 17); "exists" is decided below. Neither an agent's
+        // export nor a person's makes folders by path (#1057): `exportDestination` pins the real
+        // root (the project root inside the project, else the nearest existing folder) and its
+        // identity, and fin-shm walks and creates missing folders from that handle without
+        // following links, then moves the file relative to the walked folder handle.
         const confined = p.confine === "project";
         const dest = yield* Effect.tryPromise({
-          try: () => exportDestination(dir, p.out, p.purpose, `${p.timeline}-${p.template.name}`, true, [deps.serverData], { create: !confined, confine: confined }),
+          try: () => exportDestination(dir, p.out, p.purpose, `${p.timeline}-${p.template.name}`, true, [deps.serverData], { confine: confined, pin: true }),
           catch: toFinError,
         });
         if (dest.problem !== undefined) {
@@ -407,13 +410,13 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
           catch: toFinError,
         });
         const copy = yield* Effect.tryPromise({ try: async () => (await devOf(dirname(from))) !== (await devOf(dirname(dest.path))), catch: toFinError });
-        // Confined: from the real root the checks saw (its identity too), to the file below it.
+        // Pinned (agent and person alike, #1057): from the real root the checks saw (its identity
+        // too), walking and creating missing folders without following links.
         const c = dest.confined;
-        if (confined && c === undefined) return yield* Effect.fail(finError("INTERNAL", "a confined destination came back without its root", {}));
-        const target = c?.path ?? dest.path;
+        if (c === undefined) return yield* Effect.fail(finError("INTERNAL", "an export destination came back without its pinned folder", {}));
         yield* Effect.tryPromise({
-          try: () => commitJobOutput(from, target, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true, ...(c === undefined ? {} : { confineRoot: c.root, confineRootId: c.rootId }) }, cancel),
-          catch: (e) => commitError(e, jobDir, dest.file),
+          try: () => commitJobOutput(from, c.path, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true, confineRoot: c.root, confineRootId: c.rootId }, cancel),
+          catch: (e) => commitError(e, jobDir, dest.file, confined),
         }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));
         yield* Effect.promise(() => postRenderOnce(deps, ctx.job, dest.path, answer.report));
         return answer;

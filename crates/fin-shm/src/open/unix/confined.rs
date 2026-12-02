@@ -56,6 +56,11 @@ pub(super) fn open_dest_dir<'p>(
                 "the folder the commit is confined to is not a folder",
             ),
         },
+        // When `root_id` was recorded at check time, `root` existed then: if it is gone now
+        // (removed, or an ancestor was swapped for a link to another folder), treat it as escaped.
+        Some(libc::ENOENT) if root_id.is_some() => {
+            escapes("the folder the commit is confined to is gone since its checks")
+        }
         _ => Fail::io(e),
     })?;
     if let Some(want) = root_id {

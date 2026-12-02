@@ -341,12 +341,28 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
 }
 
 #[test]
-fn a_confined_commit_never_replaces_on_windows() {
-    let t = tree();
-    let from = output(&t);
-    std::fs::write(t.root.join("cuts").join("e.mp4"), b"old").unwrap();
+fn a_confined_commit_replaces_when_asked_and_refuses_when_not() {
     for copy in [false, true] {
+        let t = tree();
+        let from = output(&t);
+        std::fs::write(t.root.join("cuts").join("e.mp4"), b"old").unwrap();
+        // Without replace: refused `exists`, existing file intact.
         let e = commit(
+            &from,
+            &t.root.join("cuts").join("e.mp4"),
+            &t.root,
+            copy,
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(reason(&e), "exists", "copy {copy}");
+        assert_eq!(
+            std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
+            b"old"
+        );
+        // With replace: copied and moved relative to the held folder, replacing `old`.
+        commit(
             &from,
             &t.root.join("cuts").join("e.mp4"),
             &t.root,
@@ -354,14 +370,22 @@ fn a_confined_commit_never_replaces_on_windows() {
             true,
             None,
         )
-        .unwrap_err();
-        assert_eq!(reason(&e), "replaceUnsupported", "copy {copy}");
+        .unwrap();
         assert_eq!(
             std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
-            b"old"
+            b"frames",
+            "copy {copy}"
         );
+        assert_eq!(
+            names(&t.root.join("cuts")),
+            ["e.mp4"],
+            "no temporary left (copy {copy})"
+        );
+        assert!(!from.exists(), "source removed (copy {copy})");
     }
     // Asked to replace with nothing there: committed.
+    let t = tree();
+    let from = output(&t);
     commit(
         &from,
         &t.root.join("cuts").join("new.mp4"),
@@ -393,13 +417,29 @@ fn the_root_must_be_the_folder_of_the_id_given() {
     .unwrap_err();
     assert_eq!(reason(&e), "escapes");
     assert!(from.exists());
+    // A missing root when `confine_id` was recorded at check time is `escapes`, not `missing`.
+    let gone = t.root.join("gone");
+    let e = commit(
+        &from,
+        &gone.join("e.mp4"),
+        &gone,
+        false,
+        false,
+        Some(id_of(&t.root)),
+    )
+    .unwrap_err();
+    assert_eq!(reason(&e), "escapes");
+    assert!(from.exists());
+    // Node's bigint stat may report 64-bit volume serials: the low 32 bits match Windows'.
+    let (dev, ino) = id_of(&t.root);
+    let dev64 = dev | (0x1234_5678u64 << 32);
     commit(
         &from,
         &t.root.join("cuts").join("e.mp4"),
         &t.root,
         false,
         false,
-        Some(id_of(&t.root)),
+        Some((dev64, ino)),
     )
     .unwrap();
     assert_eq!(

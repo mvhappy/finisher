@@ -247,3 +247,65 @@ fn a_root_that_is_a_file_is_not_a_folder() {
     assert_eq!(reason(&e), "notRegular", "{e:?}");
     assert!(from.exists());
 }
+
+#[test]
+fn confined_commit_refuses_missing_root_when_id_given() {
+    use std::os::unix::fs::MetadataExt;
+    let t = tree();
+    let from = output(&t, b"frames");
+    let sub = t.root.join("deliver").join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let meta = std::fs::metadata(&sub).unwrap();
+    // An ancestor (`deliver`) is swapped for a link to `outside` (which has no `sub/`):
+    // with `confine_id`, the missing root is `escapes`, not raw `io`.
+    std::fs::remove_dir_all(t.root.join("deliver")).unwrap();
+    std::os::unix::fs::symlink(&t.outside, t.root.join("deliver")).unwrap();
+    let opts = CommitOptions {
+        copy: false,
+        replace: false,
+        public_mode: true,
+        cancel: None,
+        confine: Some(&sub),
+        confine_id: Some((meta.dev(), meta.ino())),
+    };
+    let e = commit_output_with(&from, &sub.join("a.mp4"), CAP, &opts).unwrap_err();
+    assert_eq!(reason(&e), "escapes", "{e:?}");
+    assert!(names(&t.outside).is_empty());
+    assert!(from.exists());
+}
+
+#[test]
+fn confined_commit_replaces_without_following_a_swap_after_walk() {
+    for copy in [false, true] {
+        let t = tree();
+        let from = output(&t, b"new-frames");
+        let cuts = t.root.join("cuts");
+        std::fs::create_dir(&cuts).unwrap();
+        std::fs::write(cuts.join("e.mp4"), b"old-inside").unwrap();
+        std::fs::write(t.outside.join("e.mp4"), b"outside-victim").unwrap();
+        let (root, outside) = (t.root.clone(), t.outside.clone());
+        fin_shm::hooks::after_confined_walk(move || {
+            std::fs::rename(root.join("cuts"), root.join("cuts2")).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("cuts")).unwrap();
+        });
+        let opts = CommitOptions {
+            copy,
+            replace: true,
+            public_mode: true,
+            cancel: None,
+            confine: Some(&t.root),
+            confine_id: None,
+        };
+        commit_output_with(&from, &cuts.join("e.mp4"), CAP, &opts).unwrap();
+        assert_eq!(
+            std::fs::read(t.outside.join("e.mp4")).unwrap(),
+            b"outside-victim",
+            "outside untouched (copy {copy})"
+        );
+        assert_eq!(
+            std::fs::read(t.root.join("cuts2").join("e.mp4")).unwrap(),
+            b"new-frames",
+            "replaced in walked folder (copy {copy})"
+        );
+    }
+}

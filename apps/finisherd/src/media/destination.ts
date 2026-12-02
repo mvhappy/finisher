@@ -96,10 +96,15 @@ function ancestors(dir: string): string[] {
 
 /**
  * Whether the folder `base` (absolute) is protected: the reason, or the folder resolved through
- * links and the project's own resolved root. Throws what the file system throws (a path that
- * cannot be resolved: not writable).
+ * links, the project's own resolved root, and the nearest existing ancestor of `real` with its
+ * identity as checked here. Throws what the file system throws (a path that cannot be resolved:
+ * not writable).
  */
-async function guard(projectDir: string, base: string, protect: ReadonlyArray<string>): Promise<{ readonly why: string } | { readonly real: string; readonly root: string }> {
+async function guard(
+  projectDir: string,
+  base: string,
+  protect: ReadonlyArray<string>,
+): Promise<{ readonly why: string } | { readonly real: string; readonly root: string; readonly nearest?: { readonly dir: string; readonly id: string } }> {
   const root = await ORIGINAL_FS.realpath(projectDir);
   const real = await resolveThroughLinks(base);
   for (const name of PROTECTED_DIRS) {
@@ -110,13 +115,15 @@ async function guard(projectDir: string, base: string, protect: ReadonlyArray<st
     const id = await identity(dir);
     if (id !== undefined) guarded.set(id, what);
   }
+  let nearest: { readonly dir: string; readonly id: string } | undefined;
   for (const a of ancestors(real)) {
     if (basename(a).toLowerCase() === ".finisher") return { why: "inside a .finisher folder" };
     const id = await identity(a);
     const what = id === undefined ? undefined : guarded.get(id);
     if (what !== undefined) return { why: `inside ${what}` };
+    if (nearest === undefined && id !== undefined) nearest = { dir: a, id };
   }
-  return { real, root };
+  return { real, root, ...(nearest === undefined ? {} : { nearest }) };
 }
 
 /**
@@ -159,10 +166,12 @@ export interface ExportDestination {
   /** What stands in the way, when anything does (`EXPORT_DESTINATION`'s reason). */
   readonly problem?: DestinationProblem;
   /**
-   * A confined destination's commit (an agent's export, Task 14 review): the project's real
-   * `root`, its identity (`"<dev>:<ino>"`) and the file's `path` below it, rebuilt from the
-   * ancestor that has the root's identity (so another spelling of the folder on a
-   * case-insensitive volume still walks from the root). fin-shm walks from `root` to it.
+   * The pinned commit root (an agent's confined export, Task 14 review; or a person's pinned
+   * commit, #1057): the real `root` (the project's real root when inside the project, else the
+   * nearest existing folder of the checked destination), its identity (`"<dev>:<ino>"`) and the
+   * file's `path` below it, rebuilt from the ancestor that has the root's identity (so another
+   * spelling of the folder on a case-insensitive volume still walks from the root). fin-shm walks
+   * from `root` to it without following links and makes any missing folders relative to it.
    */
   readonly confined?: { readonly root: string; readonly rootId: string; readonly path: string };
 }
@@ -248,7 +257,7 @@ export async function exportDestination(
   name: string,
   overwrite: boolean,
   protect: ReadonlyArray<string> = [],
-  opts: { readonly create?: boolean; readonly confine?: boolean } = {},
+  opts: { readonly create?: boolean; readonly confine?: boolean; readonly pin?: boolean } = {},
 ): Promise<ExportDestination> {
   const file = out == null ? `${name}.mp4` : basename(resolve(projectDir, out));
   const asked = out == null ? join(projectDir, ...(purpose === "qaRender" ? QA_DIR : EXPORT_DIR), file) : resolve(projectDir, out);
@@ -256,13 +265,19 @@ export async function exportDestination(
   const nameOk = exportNameOk(file) && (out == null ? !/[/\\]/u.test(name) : outSpellingOk(out));
   if (!nameOk) return { path: asked, file: lexical, problem: "name" };
   const dir = dirname(asked);
-  type Checked = { readonly real: string; readonly root: string; readonly within?: { readonly at: string; readonly id: string } };
+  type Checked = {
+    readonly real: string;
+    readonly root: string;
+    readonly nearest?: { readonly dir: string; readonly id: string };
+    readonly within?: { readonly at: string; readonly id: string };
+  };
   const check = async (): Promise<ExportDestination | Checked> => {
     const g = await guard(projectDir, dir, protect);
     if ("why" in g) return { path: asked, file: lexical, problem: "protected" };
-    if (opts.confine !== true) return g;
+    if (opts.confine !== true && opts.pin !== true) return g;
     const within = await withinByIdentity(g.real, g.root);
-    return within === undefined ? { path: asked, file: lexical, problem: "protected" } : { ...g, within };
+    if (opts.confine === true && within === undefined) return { path: asked, file: lexical, problem: "protected" };
+    return within === undefined ? g : { ...g, within };
   };
   let at: Checked;
   try {
@@ -281,7 +296,12 @@ export async function exportDestination(
     return { path: asked, file: lexical, problem: "notWritable" };
   }
   const path = join(at.real, file);
-  const confined = at.within === undefined ? undefined : { root: at.root, rootId: at.within.id, path: join(at.root, relative(at.within.at, at.real), file) };
+  const confined =
+    at.within !== undefined
+      ? { root: at.root, rootId: at.within.id, path: join(at.root, relative(at.within.at, at.real), file) }
+      : opts.pin === true && at.nearest !== undefined
+        ? { root: at.nearest.dir, rootId: at.nearest.id, path }
+        : undefined;
   const found = { path, file: reported(path, at.root), ...(confined === undefined ? {} : { confined }) };
   if (!(await writable(at.real))) return { ...found, problem: "notWritable" };
   try {

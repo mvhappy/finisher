@@ -21,10 +21,13 @@
 //!   `FileDispositionInfoEx` (delete, POSIX semantics, ignore read-only), falling back to
 //!   `FileDispositionInfo` where the volume does not take it (FAT32, exFAT, some SMB); a removal
 //!   that fails is reported with where the file may remain.
-//! - **The move is relative to the held folder's handle** (`FILE_RENAME_INFO.RootDirectory`, the
-//!   bare name), for the job's file and for the copy's temporary (moved by its own handle, which
-//!   shares nothing), and **never replaces**: a confined commit asked to replace is refused
-//!   `ReplaceUnsupported` when a file is there (fail closed until Batch G).
+//! - **The move is relative to the held folder's handle** (`FILE_RENAME_INFORMATION.RootDirectory`
+//!   via `NtSetInformationFile`, the bare name), for the job's file and for the copy's temporary
+//!   (moved by its own handle, which shares nothing). When replacing (`plan.replace`), the commit
+//!   always takes the copy path so the temporary is created and final-path-verified inside the
+//!   held folder first (making the folder non-empty so `FSCTL_SET_REPARSE_POINT` cannot set a
+//!   mount point in place on it) before `NtSetInformationFile` replaces the entry relative to the
+//!   held folder's handle (#1057).
 //! - **The backstop**: after the move the file's final path must sit below the root's; any
 //!   failure to show that counts as an escape and the file is deleted
 //!   (`FileDispositionInfoEx`: delete, POSIX semantics, ignoring the read-only attribute); a
@@ -214,11 +217,22 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
         if let Some(seg) = &step {
             cur = join(&cur, seg);
         }
-        let (opened, made) = open_or_make(&cur, step.is_some(), access, share, flags)?;
         let first = folders.is_empty();
+        let (opened, made) = match open_or_make(&cur, step.is_some(), access, share, flags) {
+            Ok(v) => v,
+            Err(f) if first && root_id.is_some() && is_missing(&f) => {
+                return Err(escapes(
+                    "the folder the commit is confined to is gone since its checks",
+                ));
+            }
+            Err(f) => return Err(f),
+        };
         let checked = (|| -> Result<Vec<u16>, Fail> {
             let facts = info(&opened)?;
-            if first && root_id.is_some_and(|id| id != facts.id) {
+            // `GetFileInformationByHandle` reports the low 32 bits of the volume serial number,
+            // while Node's bigint `stat` (`FILE_STAT_BASIC_INFORMATION`) may report 64 bits
+            // (same rule as `fin-probe`'s `FolderId::same`).
+            if first && root_id.is_some_and(|(dev, ino)| (dev & 0xFFFF_FFFF, ino) != facts.id) {
                 return Err(escapes(
                     "the folder the commit is confined to is not the one that was checked",
                 ));
@@ -297,6 +311,13 @@ fn remove_made(f: Fail, cur: &[u16]) -> Fail {
     }
 }
 
+fn is_missing(f: &Fail) -> bool {
+    matches!(
+        f.cause.as_ref().and_then(io::Error::raw_os_error),
+        Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32
+    )
+}
+
 /// Opens the folder `cur` for the hold, with exactly the hold's access and share (never
 /// `DELETE`: a handle with it beside the hold, which does not share delete, would refuse the
 /// hold's own opens and the move's); when it is missing and `may_make`, makes it first (by path:
@@ -309,14 +330,8 @@ fn open_or_make(
     share: u32,
     flags: u32,
 ) -> Result<(OwnedHandle, bool), Fail> {
-    let missing = |f: &Fail| {
-        matches!(
-            f.cause.as_ref().and_then(io::Error::raw_os_error),
-            Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32
-        )
-    };
     match create_file(cur, access, share, OPEN_EXISTING, flags) {
-        Err(f) if may_make && missing(&f) => {}
+        Err(f) if may_make && is_missing(&f) => {}
         other => return other.map(|h| (h, false)),
     }
     let p = wide(cur);
@@ -333,29 +348,24 @@ fn open_or_make(
         .map_err(|f| remove_made(f, cur))
 }
 
-/// Moves the file behind `h` to `name` in the held folder `dir`, relative to its handle and
-/// never replacing ([`move_refusal`] names an existing file).
-fn move_into(h: &File, dir: &OwnedHandle, name: &[u16]) -> Result<(), io::Error> {
-    super::rename_relative(h, dir.as_raw_handle() as HANDLE, name, false)
+/// Moves the file behind `h` to `name` in the held folder `dir`, relative to its handle.
+fn move_into(h: &File, dir: &OwnedHandle, name: &[u16], replace: bool) -> Result<(), io::Error> {
+    super::rename_relative(h, dir.as_raw_handle() as HANDLE, name, replace)
 }
 
-/// A refused move: `ReplaceUnsupported` when the commit was asked to replace and a file is there
-/// (fail closed until Batch G), `Exists` when it was not, else the OS's error.
+/// A refused move: `Exists` when the commit does not replace and a file is there, else the OS's.
 fn move_refusal(e: io::Error, plan: &Plan) -> Fail {
     let exists = matches!(
         e.raw_os_error(),
         Some(c) if c == ERROR_ALREADY_EXISTS as i32 || c == ERROR_FILE_EXISTS as i32
     );
-    match (exists, plan.replace) {
-        (true, true) => Fail::new(
-            Reason::ReplaceUnsupported,
-            "a confined export does not replace a file on Windows yet; remove the existing file or export under a new name",
-        ),
-        (true, false) => Fail::new(
+    if exists && !plan.replace {
+        Fail::new(
             Reason::Exists,
             "the destination exists and the commit does not replace it",
-        ),
-        _ => Fail::io(e),
+        )
+    } else {
+        Fail::io(e)
     }
 }
 
@@ -377,8 +387,8 @@ pub(super) fn commit(
         .ok_or_else(|| Fail::new(Reason::NotAbsolute, "the destination needs a name"))?
         .encode_wide()
         .collect();
-    if !plan.copy {
-        match move_into(&src.file, dir, &name) {
+    if !plan.copy && !plan.replace {
+        match move_into(&src.file, dir, &name, false) {
             Ok(()) => {
                 backstop(&src.file, &held.root_path, to)?;
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
@@ -429,7 +439,9 @@ pub(super) fn commit(
     }
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| crate::sync::sync_file(&out).map_err(Fail::io))
-        .and_then(|()| move_into(&out, dir, &name).map_err(|e| move_refusal(e, plan)));
+        .and_then(|()| {
+            move_into(&out, dir, &name, plan.replace).map_err(|e| move_refusal(e, plan))
+        });
     if let Err(f) = done {
         return Err(with_removal(
             f,

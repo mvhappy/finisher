@@ -569,6 +569,7 @@ describe("a real export (fin-workers media)", () => {
     let held = false;
     const devOf = async (path: string): Promise<bigint> => {
       if (path !== dirname(dest)) return 1n;
+      mkdirSync(path, { recursive: true });
       writeFileSync(join(path, `.${basename(dest)}.fin-shm-${process.pid}-1.tmp`), "half a copy");
       held = true;
       return new Promise<bigint>(() => undefined);
@@ -776,7 +777,10 @@ describe("the commit (onSucceeded)", () => {
       let n = 0n;
       const c = commitRig(f, {
         devOf: async (path) => {
-          if (path === dirname(dest) && !existsSync(dest)) writeFileSync(dest, "late stranger");
+          if (path === dirname(dest) && !existsSync(dest)) {
+            mkdirSync(dirname(dest), { recursive: true });
+            writeFileSync(dest, "late stranger");
+          }
           return cross ? ++n : 1n;
         },
       });
@@ -882,6 +886,133 @@ describe("the commit (onSucceeded)", () => {
     const ok = await commit(c.k, ctxOf(s, { ...c.params, confine: "project" }, f.report, f.sizeCap));
     expect(ok).toMatchObject({ ok: true });
     expect(readFileSync(c.dest).equals(readFileSync(f.file))).toBe(true);
+  });
+
+  test.skipIf(process.platform === "win32")("render_commit_person_swap_after_checks_refused_in_project (#1057)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const assetsDir = join(f.p.dir, "assets");
+    mkdirSync(assetsDir, { recursive: true });
+    const assetsBefore = readdirSync(assetsDir).sort();
+    for (const [label, nested, overwrite] of [
+      ["direct", false, false],
+      ["direct overwrite", false, true],
+      ["nested", true, false],
+    ] as const) {
+      for (const cross of [false, true]) {
+        let n = 0n;
+        let deliver = "";
+        let folder = "";
+        const c = commitRig(f, {
+          devOf: async (path) => {
+            if (path === folder && !lstatSync(deliver).isSymbolicLink()) {
+              rmSync(deliver, { recursive: true });
+              symlinkSync(assetsDir, deliver);
+            }
+            return cross ? ++n : 1n;
+          },
+        });
+        deliver = dirname(c.dest);
+        const outRel = nested ? join(dirname(c.params.out!), "sub", "final.mp4") : c.params.out!;
+        folder = nested ? join(deliver, "sub") : deliver;
+        mkdirSync(folder, { recursive: true });
+        const s = stage(f.serverData, f.file);
+        const out = await commit(c.k, ctxOf(s, { ...c.params, out: outRel, ...(overwrite ? { overwrite: true } : {}) }, f.report, f.sizeCap));
+        const what = `${label} cross=${cross}`;
+        expect(out, what).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+        expect(readdirSync(assetsDir).sort(), what).toEqual(assetsBefore);
+        expect(existsSync(s.out), what).toBe(true);
+        expect(c.observed.calls, what).toEqual([]);
+      }
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("render_commit_person_swap_after_checks_refused_external (#1057)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const assetsDir = join(f.p.dir, "assets");
+    mkdirSync(assetsDir, { recursive: true });
+    const assetsBefore = readdirSync(assetsDir).sort();
+    const extBase = realpathSync(mkdtempSync(join(work, "person-swap-")));
+    for (const [label, mode] of [
+      ["existing folder swapped", "existing"],
+      ["missing subfolder becomes link", "missingSub"],
+      ["ancestor swapped, target subfolder absent", "ancestorAbsent"],
+      ["ancestor swapped, target subfolder exists in assets", "ancestorPresent"],
+    ] as const) {
+      for (const cross of [false, true]) {
+        let n = 0n;
+        const deliver = join(extBase, `${mode}-${cross}`);
+        const sub = join(deliver, "sub");
+        const destFile = mode === "existing" ? join(deliver, "ext-final.mp4") : join(sub, "ext-final.mp4");
+        const targetDir = dirname(destFile);
+        mkdirSync(mode === "missingSub" ? deliver : targetDir, { recursive: true });
+        const assetsSub = join(assetsDir, "sub");
+        if (mode === "ancestorPresent") mkdirSync(assetsSub, { recursive: true });
+        try {
+          const c = commitRig(f, {
+            devOf: async (path) => {
+              if (path === targetDir) {
+                if (mode === "missingSub") {
+                  if (!existsSync(sub)) symlinkSync(assetsDir, sub);
+                } else if (!lstatSync(deliver).isSymbolicLink()) {
+                  rmSync(deliver, { recursive: true });
+                  symlinkSync(assetsDir, deliver);
+                }
+              }
+              return cross ? ++n : 1n;
+            },
+          });
+          const s = stage(f.serverData, f.file);
+          const out = await commit(c.k, ctxOf(s, { ...c.params, out: destFile }, f.report, f.sizeCap));
+          const what = `${label} cross=${cross}`;
+          expect(out, what).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+          if (mode === "ancestorPresent") expect(readdirSync(assetsSub), what).toEqual([]);
+          else expect(readdirSync(assetsDir).sort(), what).toEqual(assetsBefore);
+          expect(existsSync(s.out), what).toBe(true);
+          expect(c.observed.calls, what).toEqual([]);
+        } finally {
+          if (mode === "ancestorPresent") rmSync(assetsSub, { recursive: true, force: true });
+        }
+      }
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("render_commit_person_does_not_mkdir_by_path_before_commit (#1057)", { timeout: 600_000 }, async () => {
+    const f = await realExport();
+    if (f === undefined) return;
+    const assetsDir = join(f.p.dir, "assets");
+    const createdInAssets = join(assetsDir, "created-by-race");
+    let sawMissing = false;
+    let deliver = "";
+    let targetDir = "";
+    const c = commitRig(f, {
+      devOf: async (path) => {
+        if (path === targetDir) {
+          sawMissing = !existsSync(targetDir);
+          rmSync(deliver, { recursive: true });
+          symlinkSync(createdInAssets, deliver);
+        }
+        return 1n;
+      },
+    });
+    deliver = dirname(c.dest);
+    mkdirSync(deliver, { recursive: true });
+    const outRel = join(dirname(c.params.out!), "newsub", "final.mp4");
+    targetDir = join(deliver, "newsub");
+    const s = stage(f.serverData, f.file);
+    const out = await commit(c.k, ctxOf(s, { ...c.params, out: outRel }, f.report, f.sizeCap));
+    expect(sawMissing).toBe(true);
+    expect(out).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "protected" } } });
+    expect(existsSync(createdInAssets)).toBe(false);
+    // Happy path: a person's export into missing nested external folders creates them safely and commits.
+    const extDir = realpathSync(mkdtempSync(join(work, "person-ok-")));
+    const extFile = join(extDir, "a", "b", "final.mp4");
+    const okRig = commitRig(f);
+    const s2 = stage(f.serverData, f.file);
+    const ok = await commit(okRig.k, ctxOf(s2, { ...okRig.params, out: extFile }, f.report, f.sizeCap));
+    expect(ok).toMatchObject({ ok: true, value: { report: { file: { external: true, name: "final.mp4" } } } });
+    expect(readFileSync(extFile).equals(readFileSync(f.file))).toBe(true);
   });
 
   test("a malformed confineRootId is refused, never a skipped identity check", async () => {

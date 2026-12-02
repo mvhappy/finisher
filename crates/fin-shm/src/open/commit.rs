@@ -96,7 +96,11 @@ pub fn commit_output_with(
     let plan = Plan {
         // Windows: a renamed file keeps the job directory's private ACL; a copy made in the
         // destination's directory inherits that directory's, which is the public mode there.
-        copy: opts.copy || (opts.public_mode && cfg!(windows)),
+        // A confined replacing commit on Windows also copies so the temporary is created and
+        // final-path-verified inside the held folder (making it non-empty so no mount point can be
+        // set in place) before the handle-relative replace (#1057).
+        copy: opts.copy
+            || (cfg!(windows) && (opts.public_mode || (opts.confine.is_some() && opts.replace))),
         replace: opts.replace,
         mode: if opts.public_mode {
             os::public_mode()

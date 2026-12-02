@@ -245,6 +245,29 @@ describe("confinement by file identity (Task 14 review)", () => {
       vi.resetModules();
     }
   });
+
+  test("export_destination_pin_for_person_commit (#1057)", async () => {
+    const dir = project();
+    const dirSt = statSync(dir, { bigint: true });
+    // Inside the project: pinned to the project root, without creating folders.
+    const inProj = await exportDestination(dir, "deliver/sub/x.mp4", "export", "x", false, [], { pin: true });
+    expect(inProj.problem).toBeUndefined();
+    expect(inProj.confined).toEqual({ root: dir, rootId: `${dirSt.dev}:${dirSt.ino}`, path: join(dir, "deliver", "sub", "x.mp4") });
+    expect(existsSync(join(dir, "deliver"))).toBe(false);
+    // Outside the project: pinned to the nearest existing folder, without creating folders.
+    const outside = realpathSync(mkdtempSync(join(work, "pin-ext-")));
+    const outSt = statSync(outside, { bigint: true });
+    const extMissing = await exportDestination(dir, join(outside, "nested", "x.mp4"), "export", "x", false, [], { pin: true });
+    expect(extMissing.problem).toBeUndefined();
+    expect(extMissing.confined).toEqual({ root: outside, rootId: `${outSt.dev}:${outSt.ino}`, path: join(outside, "nested", "x.mp4") });
+    expect(existsSync(join(outside, "nested"))).toBe(false);
+    const existingSub = join(outside, "here");
+    mkdirSync(existingSub);
+    const subSt = statSync(existingSub, { bigint: true });
+    const extHere = await exportDestination(dir, join(existingSub, "x.mp4"), "export", "x", false, [], { pin: true });
+    expect(extHere.problem).toBeUndefined();
+    expect(extHere.confined).toEqual({ root: existingSub, rootId: `${subSt.dev}:${subSt.ino}`, path: join(existingSub, "x.mp4") });
+  });
 });
 
 describe("free space", () => {
