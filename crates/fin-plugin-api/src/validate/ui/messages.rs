@@ -121,6 +121,16 @@ pub(in crate::validate) fn keys(m: &Manifest) -> Keys {
     for (i, x) in ui.rail_items.iter().flatten().enumerate() {
         key(&mut out, format!("{UI}/railItems/{i}/label"), &x.label);
     }
+    for (i, t) in ui.themes.iter().flatten().enumerate() {
+        if let Some(title) = &t.title {
+            key(&mut out, format!("{UI}/themes/{i}/title"), title);
+        }
+    }
+    for (i, l) in ui.layouts.iter().flatten().enumerate() {
+        if let Some(title) = &l.title {
+            key(&mut out, format!("{UI}/layouts/{i}/title"), title);
+        }
+    }
     for (i, x) in ui.handles.iter().flatten().enumerate() {
         key(&mut out, format!("{UI}/handles/{i}/label"), &x.label);
     }

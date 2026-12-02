@@ -20,6 +20,7 @@ import type { ErrorDetails, FinError } from "@finisher/contracts";
 import type { CommittedTx, JobRights, PluginCommandRunResult, Tx } from "@finisher/core-types";
 import { pluginCommandOutcome } from "@finisher/fin-node";
 import { Effect } from "effect";
+import type { RunAuthorization } from "../../agent/egress-authorization.ts";
 import type { Generation } from "../../agent/read-cursors.ts";
 import { finError } from "../../errors.ts";
 import type { Pinned } from "./calls.ts";
@@ -27,7 +28,7 @@ import type { HostCommit } from "./commit-channel.ts";
 import { requirePermission } from "./rights.ts";
 
 /** A commit through the chain as the live invoker (`handlers.ts`); a dry run commits nothing. */
-export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean; readonly seen?: NonNullable<HostCommit["seen"]> }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
+export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean; readonly seen?: NonNullable<HostCommit["seen"]>; readonly authorized?: RunAuthorization }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
 
 /** Op kind (`op`, fin-core's wire name) → count. */
 export function opCounts(ops: ReadonlyArray<unknown>): Record<string, number> {
@@ -82,6 +83,11 @@ export interface CommitTxArgs {
   /** A person's own `seenRev` and the generation it was read at. */
   readonly seenRev?: number | null;
   readonly seenGeneration?: unknown;
+  /**
+   * The run's own authorization (8J Task 4 review, `egress-authorization.ts`): its egress rule
+   * was decided for the run, so the commit is not asked about it again. Host-only.
+   */
+  readonly authorized?: RunAuthorization;
 }
 
 /** What a commit did: the run's answer, and the committed record when one was written (or the store answered one under its txId). */
@@ -107,7 +113,7 @@ export function commitTx(commit: CommitAsInvoker, a: CommitTxArgs): Effect.Effec
     const sent = own ? { ...a.tx, seenRev: a.seenRev } : a.tx;
     const readAt = (a.seenGeneration ?? pin.generation) as Generation | undefined;
     const seenOpts = a.seenAt !== undefined ? { seen: a.seenAt } : own && readAt !== undefined ? { seenGeneration: readAt } : {};
-    const committed = yield* commit(a.projectId, sent, pin.generation, { via: a.via, dryRun, ...(empty ? { empty } : {}), ...seenOpts }).pipe(
+    const committed = yield* commit(a.projectId, sent, pin.generation, { via: a.via, dryRun, ...(empty ? { empty } : {}), ...seenOpts, ...(a.authorized === undefined ? {} : { authorized: a.authorized }) }).pipe(
       Effect.map((c) => ({ c }) as const),
       // Only a CONFLICT is an outcome; HISTORY_REWOUND (a cursor of a rewound line) stays the RPC's error (#634).
       Effect.catchIf(

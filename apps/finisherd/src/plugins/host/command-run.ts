@@ -25,6 +25,12 @@
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
 //    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
+// 6. the plugin is the one the command rules decided on (8J Task 4 review, `egress-authorization.ts`):
+//    another id, version, grants or command than the decided ones is `CONFLICT {reason:
+//    pluginChanged}` before any job; the job carries the decision (`host.egress`), and the run's
+//    own commit a host-only `RunAuthorization`, so its egress rule is not asked a second time. Once
+//    the job is submitted, plugin code may run: a later failure no longer gives back the one-time
+//    grant the run consumed (`spend`).
 // A name that is a live alias of the command (#727) runs it as its current name (the job, the
 // transaction's `via` and the journal name the command), and the answer carries the host's
 // `deprecated: {command, use}` notice; a retired alias is `COMMAND_RETIRED` at step 1.
@@ -53,6 +59,7 @@ import { scrubLogText } from "./log.ts";
 import { checkBranch, type ReachDeps } from "./reach.ts";
 import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
 import type { JobRights, Permission } from "@finisher/core-types";
+import { type CallDecision, drift, egressHost, grantsDigest, type RunAuthorization } from "../../agent/egress-authorization.ts";
 
 /**
  * What a run did, for the journal (Task 15): never its data or the ops themselves. A name that
@@ -79,6 +86,9 @@ export interface CommandRunEvent {
 
 // The commit itself is `commit-tx.ts`' (shared with 8L's file imports); re-exported for its users here.
 export { type CommitAsInvoker, opCounts } from "./commit-tx.ts";
+
+/** What the chain decided for a run (module docs, step 6). */
+export type RunDecision = CallDecision;
 
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
@@ -144,12 +154,16 @@ export function makeCommandRun(d: CommandRunDeps) {
    * cancelled unless it ended: at the command's timeout (`PLUGIN_TIMEOUT`), on any failure of
    * the wait, and when the caller goes away (an interrupt, even right after the submit).
    */
-  const runJob = (principal: Principal, entry: CommandEntry, params: CommandRun, rights: JobRights): Effect.Effect<{ readonly job: string; readonly out: unknown }, FinError> =>
+  const runJob = (principal: Principal, entry: CommandEntry, params: CommandRun, rights: JobRights, decided: RunDecision): Effect.Effect<{ readonly job: string; readonly out: unknown }, FinError> =>
     Effect.acquireUseRelease(
-      d.engine.submit(
-        { kind: principal.kind as JobView["owner"]["kind"], id: principal.id },
-        { kind: COMMAND_KIND, params, project: params.project, via: { plugin: entry.info.plugin }, rights, priority: "interactive", maxAttempts: 1 },
-      ),
+      Effect.suspend(() => {
+        // From here plugin code may run: the grant the run consumed is used up (step 6).
+        decided.spend?.();
+        return d.engine.submit(
+          { kind: principal.kind as JobView["owner"]["kind"], id: principal.id },
+          { kind: COMMAND_KIND, params, project: params.project, via: { plugin: entry.info.plugin }, rights, priority: "interactive", maxAttempts: 1, ...egressHost(decided.authorization) },
+        );
+      }),
       (job) =>
         Effect.gen(function* () {
           const ended = yield* d.engine
@@ -165,7 +179,7 @@ export function makeCommandRun(d: CommandRunDeps) {
     );
 
   /** `caller`: who asks (`callerOf`); without it, an `agent` or `mcp` principal is an agent caller. */
-  const run = (principal: Principal, req: PluginCommandRunRequest, caller: DataCaller = { agent: actsForAgent(principal), ...(isAgentSession(principal) ? { session: principal.id } : {}) }): Effect.Effect<PluginCommandRunResult, FinError> => {
+  const run = (principal: Principal, req: PluginCommandRunRequest, caller: DataCaller = { agent: actsForAgent(principal), ...(isAgentSession(principal) ? { session: principal.id } : {}) }, decided: RunDecision = {}): Effect.Effect<PluginCommandRunResult, FinError> => {
     const started = clock();
     const dryRun = req.dryRun === true;
     let entry: CommandEntry | undefined;
@@ -178,6 +192,9 @@ export function makeCommandRun(d: CommandRunDeps) {
       const checked = e.args.validate(args);
       if (!checked.ok) return yield* Effect.fail(finError("PLUGIN_COMMAND_ARGS", `the arguments of ${e.info.name} do not match its schema`, { name: e.info.name, problems: checked.problems }, "Check the command's arguments with `fin help`."));
       seen = { args };
+      // The plugin decided on, resolved again here (step 6).
+      const changed = drift(decided.authorization, { plugin: e.row.id, version: e.row.version, grants: grantsDigest(e.grants), entry: e.info.command });
+      if (changed !== undefined) return yield* Effect.fail(changed);
       const sessionRoot = d.sessionRootOf?.(principal);
       const rights = d.host.rightsOf({ kind: principal.kind, id: principal.id, scopes: principal.scopes, projects: principal.projects }, e.grants, sessionRoot);
       // A writing command that could never commit is refused before it runs.
@@ -203,7 +220,7 @@ export function makeCommandRun(d: CommandRunDeps) {
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
         (held) => Effect.gen(function* () {
           const params: CommandRun = { command: e.info.command, args, project: req.projectId, branch, rev: pin.rev, snapshot: held.id };
-          const { job, out } = yield* runJob(principal, e, params, rights);
+          const { job, out } = yield* runJob(principal, e, params, rights, decided);
           // A read-only command's transaction is refused before fin-core applies anything.
           if (!e.info.writes && (out as { kind?: unknown } | null)?.kind === "tx") return yield* Effect.fail(readOnly(e.info.name));
           const via = { plugin: e.info.plugin, command: e.info.command };
@@ -214,9 +231,11 @@ export function makeCommandRun(d: CommandRunDeps) {
             return answer;
           }
           const tx = checkedOut.tx;
-          // The ops reach the journal even when the commit is refused or conflicts.
+          // The ops reach the journal only for a run that may commit (a refused one fails first, in `commitTx`).
           if (requirePermission(rights, "project:write") === undefined) seen = { ...seen, ops: opCounts(tx.ops) };
-          const committed = yield* commitTx(d.commit, { projectId: req.projectId, tx, pin, rights, via, dryRun, ...(seenAt === undefined ? {} : { seenAt }), seenRev: req.seenRev ?? null, ...(req.seenGeneration == null ? {} : { seenGeneration: req.seenGeneration }) });
+          // The run's own commit, host-only (step 6): its egress rule is the run's, already decided.
+          const authorized: RunAuthorization | undefined = decided.authorization === undefined ? undefined : { job, principal: { kind: principal.kind, id: principal.id }, plugin: via.plugin, command: via.command, projectId: req.projectId, branch };
+          const committed = yield* commitTx(d.commit, { projectId: req.projectId, tx, pin, rights, via, dryRun, ...(seenAt === undefined ? {} : { seenAt }), seenRev: req.seenRev ?? null, ...(req.seenGeneration == null ? {} : { seenGeneration: req.seenGeneration }), ...(authorized === undefined ? {} : { authorized }) });
           if (committed.txId !== undefined) seen = { ...seen, txId: committed.txId };
           return committed.result;
         }),

@@ -20,7 +20,7 @@ import { listed } from "../src/agent/rules-rpc.ts";
 import "../src/agent/store.ts";
 import { NO_FILE } from "../src/agent/trust.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
-import { CONTROL_CHAINS } from "../src/control/migrations.ts";
+import { ChainRegistry, CONTROL_CHAINS } from "../src/control/migrations.ts";
 import { AGENT_MIGRATIONS } from "../src/control/migrations/agent/index.ts";
 import { DatabaseSync } from "node:sqlite";
 import { ALIAS_REGISTRY, aliasTx } from "./support/alias-registry.ts";
@@ -684,8 +684,32 @@ describe("agent migration 0017 (#678 review)", () => {
       { ruleId: "new", file: "rules" },
       { ruleId: "old", file: "rules" },
     ]);
-    // Readers from 22 since agent 0022 (8J Task 5).
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 22, minReaderVersion: 22 });
+    // Readers from 23 since agent 0023 (8J Task 4 review).
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 23, minReaderVersion: 23 });
     db.close();
+  });
+});
+
+describe("agent migration 0023 (8J Task 4 review, rollback)", () => {
+  test("a_reader_at_22_is_refused: a server without M5 never opens a database whose agent jobs and remembered egress need it", async () => {
+    const agent = CONTROL_CHAINS.get("agent")!;
+    const core = CONTROL_CHAINS.get("core")!;
+    expect(agent).toMatchObject({ formatVersion: 23, minReaderVersion: 23 });
+    const dir = mkdtempSync(join(tmpdir(), "agent-0023-"));
+    try {
+      await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();
+      const format22 = new ChainRegistry();
+      format22.register("core", core.migrations, core);
+      format22.register("agent", agent.migrations.slice(0, 22), { formatVersion: 22, minReaderVersion: 22 });
+      let err: unknown;
+      try {
+        openControlStore(dir, { serverId: "sid-1", checkpoint: false, chains: format22 });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "agent", minReaderVersion: 23, readerVersion: 22 }] } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

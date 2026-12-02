@@ -100,6 +100,7 @@ ahead once you answer y (or, for what cannot be undone, type the name it shows b
   library rm <library>                     forget a library and delete its catalog (the files stay)
   library set <library> [--hydrate on|off] [--bandwidth <MiB/s>|off] [--alias <path>]... [--no-aliases]
               [--accept-volume] [--accept-unmounted <dir>] [--accept-empty-root]
+              [--stages <name>,... | --default-stages]
                                            the library settings only a person changes
   folder map <id> <dir>                    map a linked folder (by the id projects name it with) to a folder
                                            here, or move it there: its files are read from there
