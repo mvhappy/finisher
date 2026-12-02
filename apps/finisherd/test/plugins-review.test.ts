@@ -667,7 +667,7 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     await run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));
     f.publish(s.reg, { advisories: [advisory("@acme/tool", "1.0.0")] });
     await s.native.registryRefresh("team", true);
-    const job = { id: "j", via: { plugin: "@acme/tool@1.0.0" } } as unknown as JobView;
+    const job = { id: "j", via: { plugin: "@acme/tool@1.0.0" }, owner: { kind: "local", id: "local" } } as unknown as JobView;
     const tables = new PluginTables(f.control);
     // (This fixture runs no code plugins, so the job is refused anyway; not as revoked yet.)
     expect(jobRow((id) => tables.installedFull(id), job)).not.toMatchObject({ error: { code: "PLUGIN_REVOKED" } });
@@ -711,7 +711,8 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     const tables = new PluginTables(f.control);
     await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
     const held = advisoriesHold(tables);
-    const job = (plugin: string) => ({ id: "j", via: { plugin: `${plugin}@1.0.0` } }) as unknown as JobView;
+    // Every job has an owner (here a person's): the stage hold reads it (8J Task 4).
+    const job = (plugin: string) => ({ id: "j", via: { plugin: `${plugin}@1.0.0` }, owner: { kind: "local", id: "local" } }) as unknown as JobView;
     expect(held(tables.installedFull("@acme/tool")!)).toMatchObject({ code: "PLUGIN_RUNTIME_UNAVAILABLE", details: { plugin: "@acme/tool", reason: "advisoriesUnread" } });
     expect(held(tables.installedFull("@acme/spare")!)).toBeUndefined();
     expect(jobRow((id) => tables.installedFull(id), job("@acme/tool"), undefined, undefined, undefined, held)).toMatchObject({ error: { code: "PLUGIN_RUNTIME_UNAVAILABLE" } });
