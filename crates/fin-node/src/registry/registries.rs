@@ -266,7 +266,8 @@ impl Registry {
 type Refresh = (RegistryStatus, fin_registry::tuf::RefreshReport, Refreshed);
 
 fn refresh(inner: &Inner, id: &str) -> std::result::Result<Refresh, TufError> {
-    let mut reg = Reg::open(base(inner), id)?;
+    // An empty generation an older build's recovery left is repaired by this refresh.
+    let mut reg = Reg::open_for_refresh(base(inner), id)?;
     let before = reg.trusted().versions();
     let report = reg.refresh(&SystemClock)?;
     let after = reg.trusted().versions();

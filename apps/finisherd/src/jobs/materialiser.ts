@@ -326,3 +326,16 @@ export function workerExtra(extra: unknown): unknown {
   const { reads: _legacy, ...rest } = extra as Record<string, unknown>;
   return Object.fromEntries(Object.entries(rest).filter(([k]) => !k.startsWith("$")));
 }
+
+/**
+ * The `extra` key by which a kind's `prepare` shortens this job's time limit below the kind's
+ * `timeoutS` (8L Task 4: a file command's own `timeoutS`); host-only, as every `$` key.
+ */
+export const JOB_TIMEOUT_EXTRA = "$timeoutS";
+
+/** The time limit of a job whose kind is `timeoutS` and whose prepared `extra` may shorten it (`JOB_TIMEOUT_EXTRA`), in seconds. */
+export function jobTimeoutS(timeoutS: number, extra: unknown): number {
+  const own = extra !== null && typeof extra === "object" ? (extra as Record<string, unknown>)[JOB_TIMEOUT_EXTRA] : undefined;
+  // Whole seconds only: the host's watch is whole milliseconds of a `u32` (#937).
+  return typeof own === "number" && Number.isInteger(own) && own > 0 && own < timeoutS ? own : timeoutS;
+}

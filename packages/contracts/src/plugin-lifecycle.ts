@@ -5,7 +5,7 @@ import type { InstallPlan } from "@finisher/core-types";
 import { Schema } from "effect";
 import { AUDIT_ID_PATTERN } from "./audit.ts";
 import { ChallengeField } from "./auth.ts";
-import { InstalledRowSchema, RegistryIdSchema } from "./plugins.ts";
+import { InstalledRowSchema, type PendingFound, RegistryIdSchema } from "./plugins.ts";
 
 export type { InstallPlan } from "@finisher/core-types";
 
@@ -115,4 +115,9 @@ export interface RefreshApplied {
   readonly revocations: ReadonlyArray<{ readonly id: string; readonly version: string; readonly advisory: string }>;
   /** Content packs updated automatically (a person's refresh only, nothing widening). */
   readonly updates: ReadonlyArray<{ readonly id: string; readonly from: string; readonly to: string }>;
+  /**
+   * Newer versions a person's refresh found and did not install because they ask for more (owner
+   * decision 2026-11-30, Gitea #877), with the permission diff; an agent's refresh finds none.
+   */
+  readonly pending: ReadonlyArray<PendingFound>;
 }
