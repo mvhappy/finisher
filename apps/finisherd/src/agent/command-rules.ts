@@ -30,7 +30,7 @@
 // epoch, and its hash covers its rule, layer and the epoch (`approvals.ts` `cardOf`). A call let
 // through carries the basis the egress rule let it through on (`EgressBasis`), which the plugin
 // host checks again at dispatch.
-import { type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
+import { actsForAgent, type FinError, isAgentSession, isPerson, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { HeadRead, Outcome, PolicyInput, PolicyRule } from "../chain/policy.ts";
 import { indexedProjectDir, type OpFile, opFilePath, opFiles, resolveWrites } from "../chain/resolve.ts";
@@ -253,17 +253,19 @@ export interface RuleSessions {
 }
 
 /**
- * The stage-5 `PolicyRule` (appended in `handlers.ts`): agent principals only; `deny` is
+ * The stage-5 `PolicyRule` (appended in `handlers.ts`): `agent` and `mcp` principals only; `deny` is
  * `RULE_DENIED`, `ask` the chain's ask (durable for a running session, `ChainDeps.agentAsk`),
  * `allow` no opinion (the other policies' guards stand).
  */
 export function commandRules(rules: RuleSource, sessions: RuleSessions, options: CommandRulesOptions = {}): PolicyRule {
   return (input) =>
     Effect.gen(function* () {
-      // A gc deletion asks every non-person (`rules-gc.ts`); the layers are an agent's alone.
-      const [agent, gc] = [isAgentSession(input.principal), !isPerson(input.principal) && gcDeletes(input.tag, input.payload)];
+      // A gc deletion asks every non-person (`rules-gc.ts`); the layers bind whoever acts for an
+      // agent: a session's credential, a session-less one, or an MCP client's (8J Task 4b). Only an
+      // `agent` id is a session's: an MCP client's never is, so it meets no role layer.
+      const [agent, gc] = [actsForAgent(input.principal), !isPerson(input.principal) && gcDeletes(input.tag, input.payload)];
       if (!agent && !gc) return undefined;
-      const session = agent ? sessions.get(input.principal.id) : undefined;
+      const session = isAgentSession(input.principal) ? sessions.get(input.principal.id) : undefined;
       // Every project the call names (stage 3's), and any `projectId` besides: more projects can only add rules.
       const payloadProject = field(input.payload, "projectId");
       const projectIds = [...new Set([...(input.projectIds ?? []), ...(typeof payloadProject === "string" ? [payloadProject] : [])])];

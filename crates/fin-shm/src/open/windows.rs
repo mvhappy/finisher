@@ -361,17 +361,31 @@ pub(crate) fn open(path: &Path, mode: Mode) -> Result<Opened, Fail> {
 }
 
 pub(crate) fn create(path: &Path) -> Result<Opened, Fail> {
+    create_with(path, GENERIC_READ | GENERIC_WRITE)
+}
+
+/// `create` for a host input (`write_input_from`) only: its handle also holds `DELETE`, so a
+/// refused input is discarded through it (`discard`). Every other caller keeps `create`'s
+/// access, which a reader or helper opening the file without `FILE_SHARE_DELETE` can share.
+pub(crate) fn create_input(path: &Path) -> Result<Opened, Fail> {
+    create_with(path, GENERIC_READ | GENERIC_WRITE | DELETE)
+}
+
+fn create_with(path: &Path, access: u32) -> Result<Opened, Fail> {
     let (held, full) = walk_anchored(path).1?;
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     let flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
-    let h = create_file(
-        &full,
-        GENERIC_READ | GENERIC_WRITE,
-        share,
-        CREATE_NEW,
-        flags,
-    )?;
+    let h = create_file(&full, access, share, CREATE_NEW, flags)?;
     finish(h, &full, held)
+}
+
+/// Discards a file `create_input` made and the caller still holds: marked for deletion on its
+/// own handle, gone when the handle closes, never removed by path (a junction swapped in above
+/// it meanwhile cannot redirect the removal). `Err` when the mark failed: the file may remain.
+pub(crate) fn discard(created: Opened, _path: &Path) -> Result<(), Fail> {
+    let marked = delete_on_close(&created.file);
+    drop(created);
+    marked.map_err(Fail::io)
 }
 
 /// Makes the directory `path` names below the checked walk; one already there is kept when it
@@ -464,7 +478,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
                 // have been made since the checks.
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
                 if verdict.is_err() {
-                    delete_on_close(&src.file);
+                    let _ = delete_on_close(&src.file);
                 }
                 return verdict;
             }
@@ -497,6 +511,6 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
         let _ = std::fs::remove_file(&tmp);
         return Err(f);
     }
-    delete_on_close(&src.file);
+    let _ = delete_on_close(&src.file);
     Ok(())
 }

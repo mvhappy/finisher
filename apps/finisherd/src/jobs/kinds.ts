@@ -154,11 +154,11 @@ export interface KindSpec<P = unknown, R = unknown> {
   /** At least once; must be idempotent (Decision 40). */
   readonly onSucceeded?: (ctx: SucceededCtx<P, R>) => Effect.Effect<R | void, FinError>;
   /**
-   * The bound of `prepare`, `onSucceeded` and `resourceHealthy`, in seconds (default 60): a
-   * number, or a function of the job's params (6E Task 13: `media.render`'s commit scales with
-   * the file), which every reader resolves on the params (`hookTimeoutOf`).
+   * The hooks' bound in seconds (default 60; `Infinity`: none), or per hook `{prepare, onSucceeded}`
+   * (8L #938; `resourceHealthy` takes `prepare`'s): a value, or a function of the params (6E Task 13:
+   * `media.render`'s commit scales with the file), resolved on the params (`hookTimeoutOf`).
    */
-  readonly hookTimeoutS?: OrFn<P, number>;
+  readonly hookTimeoutS?: OrFn<P, number | { readonly prepare: number; readonly onSucceeded: number }>;
   /** Extra `job.done` fields. */
   readonly journal?: (job: JobView) => Readonly<Record<string, unknown>>;
 }
@@ -206,8 +206,7 @@ export type ItemOutcome = { readonly value?: unknown } | { readonly error: FinEr
 
 export type ProgramSpec =
   | { readonly binary: "fin-workers" | "fin-analyze"; readonly args: ReadonlyArray<string> }
-  /** Plugins only (`Program::Path`). */
-  | { readonly path: string; readonly args: ReadonlyArray<string>; readonly process?: ProcessSpec };
+  | /** Plugins only (`Program::Path`). */ { readonly path: string; readonly args: ReadonlyArray<string>; readonly process?: ProcessSpec };
 
 /**
  * How a plugin family's process is started, in place of the engine's own (sp8b Task 4): its
@@ -229,6 +228,7 @@ export interface CallCtx {
   readonly owner: JobOwner;
   readonly via?: JobVia;
   readonly rights?: JobRights;
+  readonly host?: unknown; // The job's host-only state as stored (`JobRow.host`): the server's own (a decision), never the process's or a client's.
   /** The warm worker's key (`FamilySpec.warmKey`, `<project>/`-prefixed when confined); absent for a cold process. */
   readonly workerKey?: string;
   /** The job's directory for this attempt (a warm job's visits its worker's: `warm-run.ts`); absent for a helper. */
