@@ -69,6 +69,9 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
               meta,
               undefined,
               "savedPrompt",
+              undefined,
+              // The start resolves the role in the caller's view, as the prompt was found (fc §2.3).
+              isAgentCaller(options),
             );
             return deps.hooks === undefined ? started : deps.hooks.withWarnings(req.projectId, started);
           },

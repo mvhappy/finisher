@@ -9,6 +9,8 @@ A pack's saved prompt runs by `@pub/pack:name`; a bundled pack's also by short n
 - One `Viewer` type (pack-content.ts) for roles and prompts. Bundle-name check runs in `checkPackContent`.
 - Assembly (`checkBundleNames`) refuses duplicate prompt or role names.
 
+- Codex review blocker 4 fixed: a bundled entry is checked as a package path before any join.
+
 ## Next step
 - Re-review; land after T9 (#883) and #877, #878, #881, #882.
 
