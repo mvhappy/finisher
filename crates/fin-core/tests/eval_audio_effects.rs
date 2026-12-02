@@ -1,7 +1,7 @@
 //! `AudioItem.effects` (plan 6C Task 6, Decision 15): each enabled effect of an audio clip with
 //! its numbers as piecewise segments over the item's span and its other values resolved.
 
-mod eval_common;
+use crate::eval_common;
 
 use std::collections::BTreeSet;
 

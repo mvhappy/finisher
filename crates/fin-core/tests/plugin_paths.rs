@@ -4,7 +4,7 @@
 //! `asset.update` the only ops that write one. Since schema 9 (arch D40) only a `legacy`
 //! location's path can lead outside the project; these tests name their paths so.
 
-mod common;
+use crate::common;
 
 use common::{av_asset, project, secs, tx, with_clips};
 use fin_core::plugin_paths::{check_plugin_ops, outside_project, redact_for_plugin, redacted_path};

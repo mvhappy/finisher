@@ -1,7 +1,7 @@
 //! Per-op diffs (plan 4C Decision 4): every change and shift names its op, `split_diff` cuts a
 //! diff by it, and a footprint adds what the op's own diff records (Decision 20).
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::rebase::{Touch, footprint, split_diff};

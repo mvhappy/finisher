@@ -3,7 +3,7 @@
 //! domain, and `effect.add` refusing an effect whose domain does not match the item's track
 //! (`TRACK_KIND_MISMATCH`, policy) in both directions.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

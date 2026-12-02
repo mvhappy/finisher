@@ -7,7 +7,7 @@
 //! schema later (with its floor) that holds an unknown pack kind inside a restore applies it in
 //! full (written for 9 reading 10; one above the current version since #316).
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

@@ -3,7 +3,7 @@
 //! inverse. Refused as `ASSET_UPDATE_INVALID` for a kind change, a media file too short for the
 //! source ranges in use, a template missing a slot in use, or the same content.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 

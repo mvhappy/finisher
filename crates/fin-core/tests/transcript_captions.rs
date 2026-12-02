@@ -3,8 +3,8 @@
 //! (its checks, its rebase against a trim, its inverses after the flip) and `caption resync`
 //! (same artifact, remapped by time, refusals).
 
-mod common;
-mod transcript_support;
+use crate::common;
+use crate::transcript_support;
 
 use common::memlog::MemLog;
 use common::stale::rebase_over;

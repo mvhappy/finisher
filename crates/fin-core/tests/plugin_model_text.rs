@@ -2,7 +2,7 @@
 //! positions (names, labels, caption words, text params) with the host paths inside them as
 //! file names, and an op writing back exactly what it read at a position gets the real text.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
