@@ -246,7 +246,15 @@
 
 **Advertising** (moved here from Task 7): Task 8 removes Task 5's `UNBUILT_RPCS` (`ingest/rpc.ts`) and its filter in `server-rpc.ts`, so `server.hello` lists `ingest.*` once abandoned sessions expire; turns on `capabilities_list_ingest_rpcs` (in `test/ingest/rpc.test.ts`, written skipped by Task 7) and flips `rules.test.ts`'s and `rpc-server.test.ts`'s hello checks to listed.
 
-- [ ] Tests → FAIL; implement; `rtk pnpm test -- ingest auth` → PASS. **Commit** `feat(ingest): expiry, revocation and the start sweep`.
+- [x] Tests → FAIL; implement; `rtk pnpm test -- ingest auth` → PASS. **Commit** `feat(ingest): expiry, revocation and the start sweep`.
+
+*Note (Task 8, as built):* `ingest/sweep.ts` (`IngestSweeper`), wired in `ingest/wiring.ts` (start after the finisher's restart, then every 10 minutes under the server's scope; `revoke` handed to `remote-wiring.ts`'s one `revokeDevice` closure through one field in `main.ts`). Narrowest readings:
+- **Revocation** ends the rows `failed {DEVICE_REVOKED}` (audited `ingest.failed`), drops their tokens and cuts their requests (`IngestFlights.cut`) before `revokeDevice` returns; the staging goes at once when nothing holds it, else when the holder settles: the chunk route's `discardEnded`, or the finisher, which now discards an ended session's staging when its failure loses to the end. `env_reset`/`rotation` are tested through the revoke closure per device, as `env/descriptor.ts` calls it.
+- **Deletion never through a link:** staging is removed by `ingestDiscard` (names relative to their folder; a link at a session's name is removed itself), not `checkTree` (a job-mapping check); temporaries by `ingestSweepTemps` on the `sources` handle. Only `[a-z0-9_-]` names in the staging root are treated as sessions.
+- **The start sweep** judges only the rows there when it began (a `begin` racing it has its row before its staging). **Temporaries** are swept with every sweep, not only at start, in the `sources/` of each project with a session row (live, or ended within the 7 days): one younger than 10 minutes at start (the cut-off cross-volume copy's) goes on a later sweep; a `placing` row's `tempName` is kept.
+- The route-level rows (`revoke_ends_sessions_and_cuts_inflight_put`, `closed_project_pauses_sessions` with `reopened_project_resumes`) are in `test/ingest/http.test.ts`, whose rig holds a PUT in flight; the rest in `test/ingest/sweep.test.ts`.
+- **Advertising** (moved from Task 7) is done: `UNBUILT_RPCS` removed, `server.hello` lists `ingest.*`.
+- **Review fixes:** a failing `endDevice` is logged and never stops `revokeDevice`; the start sweep also leaves a session whose `begin` is still making its staging (`IngestApi.opening`); each project's temporaries are swept with the placing rows' names read just before it, and fin-node touches a staged file before moving it into `sources/` (a rename keeps the mtime, so an old upload would look stale); a project's failure never stops the sweep, and a replaced project folder (`rootMoved`) is logged once.
 
 ## Batch C: clients and proof
 
@@ -272,7 +280,9 @@
 
 **Failing tests first:** the scenario's steps as assertions: `uploaded_bytes_match`, `resume_after_server_restart`, `second_upload_of_same_bytes_is_existing`, `asset_location_is_project_sources`, `content_hash_set`.
 
-- [ ] Scenario → FAIL (before wiring); implement; `rtk pnpm e2e ingest` → PASS. **Commit** `test(ingest): resumable upload and import e2e`.
+- [x] Scenario → FAIL (before wiring); implement; `rtk pnpm e2e ingest` → PASS. **Commit** `test(ingest): resumable upload and import e2e`.
+
+*Note (Task 10, as built):* `scripts/e2e/ingest.mjs` (order 260, found by the runner's listing; no runner change) and `ingest-lib.mjs` (a WAV generator, the BLAKE3 of `scripts/blake3.mjs`, the pinned keep-alive chunk client, `pairInProcess`), with `ingest-lib.test.mjs`. The device pairs over the remote TLS listener (`FIN_LISTEN`), uploads a 40 MiB WAV of noise (the first chunk's sniff needs media) in 16 MiB chunks, and is cut off after 8 MiB of chunk 2 (the cut waits on the staging file `<server-data>/ingest/<session>/data` growing past 16 MiB, then on its truncation back). What the server does after the restart, which the plan's order of steps did not say: the old token is `404` (tokens are in memory); with the new token from `ingest.resume`, `HEAD` is `409` (the restart closed the project, which pauses its sessions) until the device calls `project.open`, then `204` with the kept offset. `content_hash_set` reads the hash back with `fin asset hash` (`unchanged: true`, no job), since `fin asset ls` lists no hash. The settings give `server.ingest` no headroom (`reserveBytes`, `reservePercent` 0) so the run does not depend on the host's free disk.
 
 ### Task 11: The abuse corpus — tier: opus — C
 
@@ -283,7 +293,13 @@
 
 **Cases (each a named test):** `token_guessing_rate` (1,000 random tokens: all 404, no session touched, timing of known vs unknown within noise), `replayed_chunk_after_advance_409`, `overlapping_offsets`, `interleaved_two_devices_one_project` (no cross-write), `huge_declared_bytes_refused_at_begin`, `many_tiny_chunks_rate` (1-byte chunks are refused: `chunkBytes` floor except the last), `begin_flood_hits_open_cap`, `cancel_race_with_put` (cancel during a write: staging gone, the write answers 404), `revoke_during_finish` (placement completes or is discarded, never a half file in `sources/`), `symlink_planted_in_sources_during_upload`, `project_folder_moved_during_upload` (`rootMoved`), `staging_filled_by_abandoned_sessions_expires` (fake clock), `name_injection` (`../x`, `a/b`, `C:x`, NUL, RTL override, 4 KiB name: refused or sanitised, never a path outside `sources/`), `content_type_confusion` (an HTML/SVG upload is placed only as a file; never served back as a document).
 
-- [ ] Tests → FAIL where the code is missing a guard (fix it in the owning module, with its own test there); `rtk pnpm test -- ingest` → PASS. **Commit** `test(ingest): abuse corpus`.
+- [x] Tests → FAIL where the code is missing a guard (fix it in the owning module, with its own test there); `rtk pnpm test -- ingest` → PASS. **Commit** `test(ingest): abuse corpus`.
+
+*Note (Task 11, as built):* `test/ingest/abuse.test.ts`, every case on both listeners (`describe.each`: the loopback one, plain HTTP; a remote one, TLS with the remote Host policy and its 4-per-address cap) over `test/support/ingest-rig.ts` (the sessions, the chunk route, the finish and the sweeper, fin-node's real staging and placement; fake volumes, roots and session clock). No guard was missing: every case passed against Tasks 5–8 as built, so no owning module changed. Narrower readings:
+- `token_guessing_rate` asserts what is deterministic: 1,000 random tokens (half on the real session id, half on made-up ids; HEAD and PUT) all answer 404, each id and method one answer byte for byte (a known session with a wrong token answers as an unknown one), and the session's row (state, offset, `touchedAt`) is untouched. The known-vs-unknown **timing** is not asserted: wall-clock comparisons flake under load, and a token is looked up by its SHA-256 in a map either way (`tokens.ts`), so a guess learns nothing from a near match.
+- `many_tiny_chunks_rate` asserts the `chunkBytes` floor (1-byte chunks are 400 `chunkLength` before their body, the last chunk may be short), not a rate.
+- `content_type_confusion`: the type check is the probe's allow-list by the first bytes, where text starting with `<` passes as an SVG for its limit (the SVG check itself runs at `asset.probe`), so an HTML page is placed as the bytes it is under its own extension, as the plan allows ("placed only as a file"); the route never serves bytes back (every method but `PUT`/`HEAD` is 405 with `nosniff` and no document type), and a binary outside the allow-list is 415 `ASSET_TYPE_UNSUPPORTED`.
+- `huge_declared_bytes_refused_at_begin`: 2^53−1 is refused by the headroom (`INGEST_QUOTA {reason: disk}`), 2^53 and a negative size by the RPC's schema; `name_injection` checks the schema and the handler both refuse `../x`, `a/b`, `a\b`, `.`, `..`, the empty name, a NUL and a 4 KiB name, and that `C:x`, an RTL override, `CON`, a leading dot and `%2e%2e%2f` place as plain names in `sources/`, keeping the client name as the display name.
 
 ## Batch D: validation and docs
 

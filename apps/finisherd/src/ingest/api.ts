@@ -126,6 +126,8 @@ const tryAsync = <A>(f: () => Promise<A>): Effect.Effect<A, FinError> => Effect.
 export class IngestApi {
   readonly #d: IngestApiDeps;
   readonly #newId: () => string;
+  /** Sessions whose row is written and whose staging is being made (a `begin` in flight). */
+  readonly #opening = new Set<string>();
 
   constructor(deps: IngestApiDeps) {
     this.#d = deps;
@@ -232,7 +234,8 @@ export class IngestApi {
       });
       if (decided !== undefined && "resumed" in decided) return self.#sessionAnswer(decided.resumed, d.tokens.mint(p, decided.resumed.id), storage);
       if (decided !== undefined) return yield* Effect.fail(decided.refused);
-      const opened = yield* Effect.exit(tryAsync(() => d.staging.open(d.stagingDir, id, req.bytes)));
+      self.#opening.add(id);
+      const opened = yield* Effect.exit(tryAsync(() => d.staging.open(d.stagingDir, id, req.bytes)).pipe(Effect.ensuring(Effect.sync(() => self.#opening.delete(id)))));
       if (opened._tag === "Failure") {
         d.store.end(id, "failed", { error: { code: "IO_ERROR", message: "the staging file could not be made" } });
         return yield* Effect.failCause(opened.cause);
@@ -326,6 +329,11 @@ export class IngestApi {
     await this.#d.staging.discard(this.#d.stagingDir, session).catch((e: unknown) => this.#d.log?.(`ingest: the staging of an ended session was not removed (${toFinError(e).code})`));
   }
 
+  /** Whether `begin` is making this session's staging now (its row is written, its file not yet): the start sweep leaves it. */
+  opening(session: string): boolean {
+    return this.#opening.has(session);
+  }
+
   /** The open or placing session a chunk request's token is good for (Task 6); `undefined` for any other. */
   check(token: string, session: string): IngestSessionRow | undefined {
     const grant = this.#d.tokens.resolve(token, session);
@@ -374,6 +382,22 @@ export class IngestApi {
     const dev = (d: string | bigint) => String(process.platform === "win32" ? BigInt(d) & 0xffff_ffffn : BigInt(d));
     const now = { size: Number(s.size), mtimeNs: String(s.mtimeNs), dev: dev(s.dev), ino: String(s.ino) };
     return rows.find((r) => sameStat({ size: r.bytes, mtimeNs: r.mtimeNs, dev: dev(r.dev), ino: r.ino }, now))?.contentHash;
+  }
+
+  /**
+   * Ends every open and placing session of a revoked device (Task 8, inside `revokeDevice`,
+   * synchronously): the rows `failed {DEVICE_REVOKED}`, their tokens dropped, audited. Answers
+   * the ids, whose requests and staging the caller ends (an ended row never advances again).
+   */
+  endDevice(device: string): string[] {
+    const error = { code: "DEVICE_REVOKED", message: "the device was unpaired" };
+    const ids = this.#d.store.endDevice(device, "failed", error);
+    for (const id of ids) {
+      this.#d.tokens.dropSession(id);
+      const row = this.#d.store.get(id);
+      if (row !== undefined) this.#audit("ingest.failed", row, error);
+    }
+    return ids;
   }
 
   /** Drops the tokens of revoked principals (`Tickets.onDrop`); their sessions end in the revoke path (Task 8). */

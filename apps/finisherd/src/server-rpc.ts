@@ -6,15 +6,11 @@ import { Effect } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { serverStatus, serverStop } from "./server-admin.ts";
 import { type HandlerCtx, handlersOf } from "./handler-ctx.ts";
-import { UNBUILT_RPCS } from "./ingest/rpc.ts";
 
 /** The RPC tags this server implements. */
 export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort();
-/**
- * Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted;
- * not the RPCs held back (`UNBUILT_RPCS`, remote ingest until its Task 8's sweeper).
- */
-export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS.filter((t) => !UNBUILT_RPCS.has(t)), ...SERVER_FEATURES].sort();
+/** Advertised in `server.hello`: the RPC tags and the features (`tx.commit.dryRun`), sorted. */
+export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS, ...SERVER_FEATURES].sort();
 
 /** `conn` with what its client renders (8K Task 7): each hello sets it, none named clears it. */
 function withUi(conn: Connection | undefined, ui: ClientUi | undefined): Connection | undefined {

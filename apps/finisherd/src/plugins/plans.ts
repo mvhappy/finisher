@@ -177,7 +177,15 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
       ...(registryChanged(deps, installed, registry) ? { registryChanged: true } : {}),
       ...(deps.testAgentFacing?.(req.id) === true ? { testAgentFacing: true } : {}),
     };
+    // The root the package is staged under (review, codex): registry add and remove run outside
+    // the lifecycle lock, so the registry may be replaced while the plan is made. The row carries
+    // the root read before staging, and a plan whose registry changed meanwhile is given up.
+    const root = tables.rootOf(registry);
     const plan = yield* attemptJson<InstallPlan>(() => native.plan(JSON.stringify(body)));
+    if (tables.rootOf(registry) !== root) {
+      yield* Effect.ignore(attempt(() => native.discardPlan(plan.planId)));
+      return yield* Effect.fail(finError("PLAN_MISMATCH", `registry ${registry} was replaced while the plan was made`, { reason: "registry" }, "Make a new plan."));
+    }
     // A refill puts back the bytes the person approved, nothing else: the same version with
     // another tree would also take the store's folder of that version (#192 review).
     if (refill && plan.treeHash !== installed.treeHash) {
@@ -205,7 +213,7 @@ export function stagePlan(deps: PlanDeps, req: PluginPlanRequest, by: Asker, reg
           byId: by.id,
           human: by.present,
           base,
-          ...(tables.rootOf(registry) === undefined ? {} : { rootSha256: tables.rootOf(registry)! }),
+          ...(root === undefined ? {} : { rootSha256: root }),
           unusable: !by.present,
           createdAt: deps.clock(),
           expiresAt: plan.expiresAt,

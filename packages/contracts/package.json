@@ -15,6 +15,7 @@
     "./error-class": "./src/generated/error-class.ts",
     "./customise-keys": "./src/generated/customise-keys.ts",
     "./ui-tables": "./src/generated/ui-tables.ts",
+    "./panel": "./src/panel/index.ts",
     "./errors.json": "./errors.json"
   },
   "engines": {
