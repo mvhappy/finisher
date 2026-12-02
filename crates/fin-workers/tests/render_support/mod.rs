@@ -30,7 +30,7 @@ use fin_core::{
 };
 use fin_jobs::HostMsg;
 use fin_media::backend::EncodePurpose;
-use fin_media::export::template::find;
+use fin_media::export::template::fixture;
 use fin_media::jobs::render::{ExportReport, audio_sample_at};
 use fin_media::jobs::{
     InputBinding, InputName, JobSnapshot, MANIFEST_VERSION, ManifestAsset, ManifestFonts,
@@ -206,7 +206,7 @@ pub fn params(p: &Project, template: &str, from: Rational, to: Rational) -> Rend
         timeline: "tl1".into(),
         from,
         to,
-        template: find(template).unwrap().clone(),
+        template: fixture(template).unwrap().clone(),
         pack: None,
         purpose: RenderPurpose::Export,
         out_name: "export.mp4".into(),

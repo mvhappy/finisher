@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
 use std::ptr::null_mut;
 
@@ -14,7 +14,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    GetNamedSecurityInfoW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation,
@@ -195,8 +195,48 @@ pub fn create_new(path: &Path) -> io::Result<File> {
     Ok(unsafe { File::from_raw_handle(h) })
 }
 
+/// The owner-only descriptor of a new folder or file ([`descriptor`]), for a creation by handle
+/// (`NtCreateFile`'s `OBJECT_ATTRIBUTES.SecurityDescriptor`); freed on drop.
+pub struct OwnerOnly(Local);
+
+impl OwnerOnly {
+    pub fn new(kind: Kind) -> io::Result<OwnerOnly> {
+        descriptor(kind).map(OwnerOnly)
+    }
+
+    /// The descriptor, alive as long as `self`.
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.0.0
+    }
+}
+
+/// [`check`] of the open handle `file` (its owner and DACL read from the handle, which needs
+/// `READ_CONTROL`); `path` names it in the fix.
+pub fn check_handle(file: &File, path: &Path, kind: Kind) -> io::Result<Option<Unprotected>> {
+    let mut owner: PSID = null_mut();
+    let mut dacl: *mut ACL = null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: a live handle and valid out-pointers; `sd` is LocalAlloc'ed.
+    let rc = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle() as HANDLE,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut sd,
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(rc as i32));
+    }
+    let _free = Local(sd);
+    review(path, kind, owner, dacl)
+}
+
 pub fn check(path: &Path, kind: Kind) -> io::Result<Option<Unprotected>> {
-    let user = current_user()?;
     let name = wide(path)?;
     let mut owner: PSID = null_mut();
     let mut dacl: *mut ACL = null_mut();
@@ -218,6 +258,12 @@ pub fn check(path: &Path, kind: Kind) -> io::Result<Option<Unprotected>> {
         return Err(io::Error::from_raw_os_error(rc as i32));
     }
     let _free = Local(sd);
+    review(path, kind, owner, dacl)
+}
+
+/// What the owner `owner` and DACL `dacl` of `path` allow beyond this user and the OS.
+fn review(path: &Path, kind: Kind, owner: PSID, dacl: *mut ACL) -> io::Result<Option<Unprotected>> {
+    let user = current_user()?;
     let trusted = |s: &str| s == user || s == SYSTEM || s == ADMINISTRATORS;
     let mut problems = Vec::new();
     let mut owner_bad = false;
@@ -373,9 +419,13 @@ mod tests {
         );
     }
 
-    /// Whether `path`'s DACL is protected (inherits nothing), as PowerShell reads it.
+    /// Whether `path`'s DACL is protected (inherits nothing), as PowerShell reads it. Windows
+    /// PowerShell 5.1 is started without the caller's `PSModulePath`: one PowerShell 7 set (a
+    /// hosted runner's shell) can make it load 7's `Microsoft.PowerShell.Security`, which fails
+    /// (#228: `Get-Acl` printed nothing there). Anything but `True`/`False` fails the test.
     fn protected(path: &Path) -> bool {
         let out = std::process::Command::new("powershell")
+            .env_remove("PSModulePath")
             .args(["-NoProfile", "-Command"])
             .arg(format!(
                 "(Get-Acl -LiteralPath '{}').AreAccessRulesProtected",
@@ -383,7 +433,11 @@ mod tests {
             ))
             .output()
             .unwrap();
-        String::from_utf8_lossy(&out.stdout).trim() == "True"
+        match String::from_utf8_lossy(&out.stdout).trim() {
+            "True" => true,
+            "False" => false,
+            s => panic!("Get-Acl: {s:?} {}", String::from_utf8_lossy(&out.stderr)),
+        }
     }
 
     /// A folder that grants Authenticated Users modify and Users read to everything below it,

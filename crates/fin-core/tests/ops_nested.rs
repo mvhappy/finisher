@@ -5,7 +5,7 @@
 //! `timeline.restore`), `timeline.remove` of a used timeline, and split, trim and slip of a
 //! nested item's `sourceIn`.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{

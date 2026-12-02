@@ -117,10 +117,21 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<customise::AliasKindRow>();
     g.subschema_for::<customise::CapabilityPattern>();
     g.subschema_for::<customise::Modality>();
+    // 8I Task 2: the customisation contributions, the layer document and the project file. The
+    // contributions are not in `Manifest`'s schema until a host consumes them (Tasks 12–14).
+    g.subschema_for::<crate::manifest::SettingContribution>();
+    g.subschema_for::<crate::manifest::ProfileContribution>();
+    g.subschema_for::<crate::manifest::SuggestionContribution>();
+    g.subschema_for::<customise::CustomiseDoc>();
+    g.subschema_for::<customise::ProjectCustomise>();
     // 8K Task 1: the stability marks and `contributes.ui` by surface (not yet in `Contributes`'
     // schema, which lists the kinds this host consumes).
     g.subschema_for::<Stability>();
     g.subschema_for::<UiContributions>();
     g.subschema_for::<UiSurfaces>();
     g.subschema_for::<UiOverlays>();
+    // 8K Task 2: the closed UI tables (the schema export's `x-ui`) and the expression form.
+    g.subschema_for::<crate::manifest::ui::tables::UiTables>();
+    g.subschema_for::<crate::manifest::ui::expr::ExprOp>();
+    g.subschema_for::<crate::manifest::ui::expr::ExprProblem>();
 }

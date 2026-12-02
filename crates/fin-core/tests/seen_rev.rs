@@ -4,8 +4,8 @@
 //! positions, the track end, list slots) are in `seen_rev_pos.rs`; the harness is
 //! `seen_support`.
 
-mod common;
-mod seen_support;
+use crate::common;
+use crate::seen_support;
 
 use common::gen4c::{TEST_SANS, asset_pin, catalog_pin, font_asset, pin, sha};
 use common::moves::with_v2;

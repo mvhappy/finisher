@@ -6,7 +6,7 @@
 //! target head makes fail a spec-free check is the conflict a person resolves (and a merge
 //! skipping conflicts skips), not `NEWER_FORMAT {class: additive}` (an update to wait for).
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

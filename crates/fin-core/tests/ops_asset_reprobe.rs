@@ -1,7 +1,7 @@
 //! `asset.reprobe` (schema 5, plan 6B-1 Task 11): a media asset's `video` and `audio` replaced
 //! by a fresh probe's, with the previous values as the inverse.
 
-mod common;
+use crate::common;
 
 use common::stale::{conflict_reason, rebase_over};
 use common::*;

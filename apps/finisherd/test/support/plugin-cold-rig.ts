@@ -4,6 +4,7 @@
 // real analysis cache, a fake model store and a fake ONNX Runtime folder. Every process here is
 // one this rig's engine started; nothing else is signalled.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +26,7 @@ import { makePluginHost, type PluginHost } from "../../src/plugins/host/processe
 import { rightsFor } from "../../src/plugins/host/rights.ts";
 import { finError } from "../../src/errors.ts";
 import { PluginTables } from "../../src/plugins/tables.ts";
+import { guardMs } from "./hang-guard.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "plugins", "probe");
 export const ID = "@test/probe";
@@ -139,7 +141,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
       testKinds: false,
       cgroups: "off",
       cores: 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(analyzeKind(deps) as unknown as KindSpec);
@@ -184,7 +186,7 @@ export async function coldRig(opts: RigOptions = {}): Promise<ColdRig> {
         }),
       ),
     async wait(id, ms = 30_000) {
-      const [v] = await Effect.runPromise(engine.wait([id], { timeoutMs: ms }));
+      const [v] = await Effect.runPromise(engine.wait([id], { timeoutMs: guardMs(ms) }));
       return v as JobView;
     },
     observed(job) {
@@ -236,14 +238,39 @@ const coldEchoKind = (host: PluginHost, serverData: string): KindSpec =>
     onOutput: ({ result }) => Effect.succeed(result),
   }) as unknown as KindSpec;
 
-/** Whether process `pid` is gone. */
+/**
+ * Whether process `pid` has exited: no such process, or a zombie not yet reaped. The job host
+ * reaps a group's leader only once the group is released (`closeGroup`, after the attempt's end;
+ * `fin-jobhost` `reap_leader`), so a job can be done while its exited worker is still a zombie,
+ * which `kill(pid, 0)` alone counts as alive (#997).
+ */
 export function gone(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return false;
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === "ESRCH";
   }
+  return zombie(pid);
+}
+
+/** Whether `pid` is a zombie (exited, its parent has not reaped it); `true` once it has no entry. */
+function zombie(pid: number): boolean {
+  if (process.platform === "linux") {
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    // `pid (comm) S …`: the state follows the last `)` (a command name may hold one).
+    return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+  }
+  if (process.platform === "darwin") {
+    const ps = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+    return ps.status !== 0 || ps.stdout.trim().startsWith("Z");
+  }
+  // Windows: a process that exited fails `kill(pid, 0)` (`ESRCH`) above.
+  return false;
 }
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");

@@ -11,7 +11,7 @@
 //! Intentions also add assets (an insert may use the newest one its own tx added), and the
 //! committed side is sometimes a record followed by its undo (a mirrored pair, Decision 24).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

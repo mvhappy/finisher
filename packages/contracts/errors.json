@@ -7895,8 +7895,26 @@
     },
     "IngestPlaceRefused": {
       "additionalProperties": false,
-      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.",
+      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`. Its\nliteral stands in fin-probe, which the media worker links, so it declares the keys a job's\nrelays add (`job`, `asset`, `fix`; fin-errors' `job_codes` test).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reason": {
           "$ref": "#/$defs/IngestPlaceReason"
         }
@@ -15191,6 +15209,13 @@
             "null"
           ]
         },
+        "command": {
+          "description": "The UI contributions' keys (plan 8K Tasks 2–3): the command a binding or tool names\n(`commandUnknown`, `argUnknown`, `argPointer`, `fieldKind`, `fieldRange`, `toolGeometry`)\nand the argument `pointer`; a live `source` (`liveSource`, `liveSourceUnknown`: as\nwritten, any JSON); a host-context path `value` (`contextPath`); a link's allowed\n`origins`; a kernel `param` (`kernelParamTitle`, `kernelParamInput`); a `surface` id\n(`surfaceUnknown`); a handle's `shape` (`handleParts`, `shapeTarget`); a `slot` path\n(`slotUndeclared`, `foreignSlot`); a tool's `geometry` argument (`toolGeometry`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "count": {
           "format": "uint64",
           "minimum": 0,
@@ -15250,6 +15275,12 @@
         },
         "file": {
           "description": "A package file the rule is about.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "geometry": {
           "type": [
             "string",
             "null"
@@ -15333,8 +15364,23 @@
             "null"
           ]
         },
+        "origins": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "owner": {
           "description": "The pointer of the name an alias (`aliasCollision`) or a file command (`nameTaken`)\ncollides with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "param": {
           "type": [
             "string",
             "null"
@@ -15348,6 +15394,12 @@
           ]
         },
         "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pointer": {
           "type": [
             "string",
             "null"
@@ -15382,6 +15434,31 @@
           ]
         },
         "sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shape": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": true,
+        "surface": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
           "type": [
             "string",
             "null"
@@ -21913,6 +21990,80 @@
       ],
       "type": "object"
     },
+    "UiSpaceUnknown": {
+      "additionalProperties": false,
+      "description": "`UI_SPACE_UNKNOWN` (fc §5.12; 8K Task 3): a handle, tool or overlay names a coordinate space\noutside the closed table (`canvas item source time itemTime track`), at JSON pointer `path`.",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "space": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "space"
+      ],
+      "type": "object"
+    },
+    "UiToolGestureUnsupported": {
+      "additionalProperties": false,
+      "description": "`UI_TOOL_GESTURE_UNSUPPORTED` (fc §5.12; 8K Task 3): a client that does not draw a tool's\ngesture skips the tool and says so in `plugin.ui.contributions` (`fin-plugin-api`\n`manifest::ui::tools::unsupported`).",
+      "properties": {
+        "gesture": {
+          "description": "The gesture (`point drag rect path range pick`).",
+          "type": "string"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "description": "The tool's id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "gesture"
+      ],
+      "type": "object"
+    },
     "Unauthenticated": {
       "additionalProperties": false,
       "description": "`UNAUTHENTICATED`: why (`reason`: the handshake's `noProof`, `badProof` …; the console's\n`noCredential`; `fin`'s `noCredential` and `credentialUnusable` with the `endpoint`, or\n`credentialUnsafe` with the file's `path`, its `problem` and its `mode` (Unix) or the\nDACL's `acl` problems (Windows)).",
@@ -26966,6 +27117,22 @@
         "$ref": "#/$defs/TxTooLarge"
       },
       "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "UI_SPACE_UNKNOWN",
+      "details": {
+        "$ref": "#/$defs/UiSpaceUnknown"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_TOOL_GESTURE_UNSUPPORTED",
+      "details": {
+        "$ref": "#/$defs/UiToolGestureUnsupported"
+      },
+      "feature": "plugins"
     },
     {
       "class": "denied",

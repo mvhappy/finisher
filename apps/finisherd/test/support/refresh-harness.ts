@@ -1,7 +1,6 @@
 // The automatic refresh's test harness (6E Tasks 27 and 28): a real project engine, the real probe
 // and the real vetted-originals record, with real files in a temp folder.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type CommittedTx, SCHEMA_VERSION } from "@finisher/core-types";
 import { Engine, probe, testHooks } from "@finisher/fin-node";
@@ -16,6 +15,7 @@ import { DeclinedFiles } from "../../src/media/declined.ts";
 import { type AftermathRegistry, RefreshAftermath } from "../../src/media/refresh-after.ts";
 import type { MediaRefreshDeps } from "../../src/media/refresh-rpc.ts";
 import type { AnalysisCache, MediaCache } from "@finisher/fin-node";
+import { longTempDir } from "./long-tmp.ts";
 
 export let work: string;
 const engines: Engine[] = [];
@@ -24,7 +24,9 @@ const stores: ControlStore[] = [];
 /** Registers the harness's folder and its clean-up on the calling test file. */
 export function useRefreshHarness(): void {
 beforeAll(() => {
-  work = realpathSync(mkdtempSync(join(tmpdir(), "fin-autorefresh-")));
+  // Native real paths throughout (#228): `media/refresh.ts` compares the vetted path with
+  // `fs/promises.realpath`'s spelling, which Windows' JS `realpathSync` does not give.
+  work = longTempDir("fin-autorefresh-");
 });
 afterEach(async () => {
   for (const e of engines.splice(0)) await e.close();
@@ -61,7 +63,7 @@ export interface Setup {
 
 /** A project whose asset is a 4 s, 25 fps clip with 48 kHz stereo audio, shown by one clip on a video track. */
 export async function setup(opts: Setup = {}) {
-  const base = realpathSync(mkdtempSync(join(work, "case-")));
+  const base = realpathSync.native(mkdtempSync(join(work, "case-")));
   const serverData = join(base, "sd");
   mkdirSync(serverData);
   const dir = join(base, "proj");
@@ -99,7 +101,7 @@ export async function setup(opts: Setup = {}) {
   const unconfined = new UnconfinedSessions(control.db, clock);
   const declined = new DeclinedFiles(control.db, clock);
   if (opts.vet !== false) {
-    vetted.refreshed(engine.projectId, asset, { path: realpathSync(clip), fileId: (await fileIdOf(clip))!, fingerprint: p.fingerprint as string, by: "person" });
+    vetted.refreshed(engine.projectId, asset, { path: realpathSync.native(clip), fileId: (await fileIdOf(clip))!, fingerprint: p.fingerprint as string, by: "person" });
   }
   now += 1_000;
   const roots = { project: dir, libraries: {}, folders: { [FOLDER]: folder } };
@@ -196,7 +198,7 @@ export async function setup(opts: Setup = {}) {
     const at = { root: { kind: "folder", id: FOLDER }, path: basename(file) };
     const { bindings } = JSON.parse(await engine.commit(tx("t-add2", (await snapshot()).rev, [{ op: "asset.add", id: "$b", kind: "media", location: at, fingerprint: q.fingerprint, duration: q.duration, video: q.video, audio: q.audio }]))) as { bindings: Record<string, string> };
     const id = bindings["$b"]!;
-    vetted.refreshed(engine.projectId, id, { path: realpathSync(file), fileId: (await fileIdOf(file))!, fingerprint: q.fingerprint as string, by: "person" });
+    vetted.refreshed(engine.projectId, id, { path: realpathSync.native(file), fileId: (await fileIdOf(file))!, fingerprint: q.fingerprint as string, by: "person" });
     return { asset: id, clip: file, rewrite: write, consider: (branch = "main") => auto.consider(engine.projectId, branch, [id]), read: async (branch = "main"): Promise<AssetJson> => (await snapshot(branch)).project.assets[id]! };
   };
   const consider = (branch = "main") => auto.consider(engine.projectId, branch, [asset]);

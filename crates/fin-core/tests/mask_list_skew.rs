@@ -8,7 +8,7 @@
 //! its floor, which is what a schema-11 reader sees of a schema-12 record. It must keep every
 //! known field equal to the newer writer's state, less the new member ([`known`]).
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

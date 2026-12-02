@@ -2,7 +2,7 @@
 //! `[inverse(our earlier ops), intervening steps, our rebased earlier ops]`, entity conflicts
 //! judged per entity, and each op re-run at the head with full policy.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 

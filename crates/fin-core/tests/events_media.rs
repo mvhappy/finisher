@@ -4,8 +4,7 @@
 //! `MEDIA_PROFILES` / `MEDIA_AUDIO_CODECS` tables. The emitters are the
 //! `media` worker family (`crates/fin-workers/tests/media_diag.rs`).
 
-#[path = "events_samples/mod.rs"]
-mod samples;
+use crate::events_samples as samples;
 
 use std::collections::BTreeSet;
 

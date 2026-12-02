@@ -4,7 +4,7 @@
 //! edge lies from the original edge. So the amplitude at every source/timeline time is what it
 //! was, and the split's inverse restores the left part's audio fields exactly.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::eval::{ShapeKind, eval_audio};
