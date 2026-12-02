@@ -52,7 +52,6 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Hooks => schema_of::<HookContribution>(),
         ContributionKind::FormatTemplates => schema_of::<FormatTemplateContribution>(),
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
-        // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
         _ => return None,
     })

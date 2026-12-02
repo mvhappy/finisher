@@ -34,6 +34,9 @@ pub enum PluginCmd {
     Disable(IdArgs),
     Agents(AgentsArgs),
     Commands(CommandsArgs),
+    /// File commands (8L): `plugin file ls` and `plugin file run`.
+    #[command(subcommand)]
+    File(crate::commands::plugin_file::FileCmd),
 }
 
 /// "Agents may call this plugin unasked" (8J Task 2): `allow` lets agents call a plugin holding
@@ -309,6 +312,12 @@ pub fn plugin(backend: &dyn Backend, g: &Globals, cmd: &PluginCmd) -> Result<Val
             json!({ "id": a.id, "unasked": a.answer == AgentsAnswer::Allow }),
         ),
         PluginCmd::Commands(a) => crate::commands::plugin_cmd::list(backend, a.id.as_deref()),
+        PluginCmd::File(crate::commands::plugin_file::FileCmd::Ls(a)) => {
+            crate::commands::plugin_file::ls(backend, a)
+        }
+        PluginCmd::File(crate::commands::plugin_file::FileCmd::Run(a)) => {
+            crate::commands::plugin_file::run(backend, g, a)
+        }
     }
 }
 

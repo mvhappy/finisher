@@ -1,0 +1,60 @@
+// File commands over RPC (8L Task 7; plan Decisions 1 and 4; fc §3.11): `plugin.file.list` lists
+// the file commands a caller can run, `plugin.file.run` runs one by its registry name
+// (`plugin:<id>/<command>`, the namespace of the plugin's `commands`). The shapes are
+// fin-plugin-api's generated types (`PluginFileList`, `PluginFileRunResult`); the request schema
+// below decodes the wire and is pinned to the generated type, so the two cannot drift.
+import type { PluginFileRunRequest } from "@finisher/core-types";
+import { Schema } from "effect";
+import { Rpc } from "effect/rpc";
+import { FinError } from "../errors.ts";
+import * as G from "../generated/schemas.ts";
+import { kept } from "../kept.ts";
+import type { RulesFor } from "./rule.ts";
+
+export type { PluginFileInfo, PluginFileList, PluginFileRunRequest, PluginFileRunResult } from "@finisher/core-types";
+
+/** `plugin.file.list`: the caller's file commands and their digest. */
+export const PluginFileListPayload = Schema.Struct({});
+export const PluginFileListSuccess = kept(G.PluginFileListSchema);
+
+/**
+ * `plugin.file.run` (`project.read` and `jobs.submit`; `project.write` too for an import): runs
+ * the file command on `projectId`'s `branch` (`main` when absent) with `args`. An import names the
+ * file it reads in `from` (a location on the server: as `asset.probe` resolves a path for a
+ * person; an agent's only under its workspace) and may `dryRun`; an export may name a folder for
+ * its files in `out` (a person's; an agent's go to the shared exports folder).
+ */
+export const PluginFileRunPayload = Schema.Struct({
+  projectId: Schema.String,
+  branch: Schema.optional(Schema.String),
+  name: Schema.String,
+  args: Schema.optional(Schema.Unknown),
+  from: Schema.optional(Schema.String),
+  out: Schema.optional(Schema.String),
+  dryRun: Schema.optional(Schema.Boolean),
+});
+export const PluginFileRunSuccess = kept(G.PluginFileRunResultSchema);
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Wire = { -readonly [K in keyof typeof PluginFileRunPayload.Type]: (typeof PluginFileRunPayload.Type)[K] };
+type Generated = { [K in keyof PluginFileRunRequest]-?: Exclude<PluginFileRunRequest[K], null> };
+type WireAll = { [K in keyof Wire]-?: Exclude<Wire[K], undefined> };
+/** Compile-time: the wire schema has the generated request's fields and types. */
+export const _RequestMatches: Same<keyof WireAll, keyof Generated> = true;
+
+export const RPCS = [
+  Rpc.make("plugin.file.list", { payload: PluginFileListPayload, success: PluginFileListSuccess, error: FinError }),
+  Rpc.make("plugin.file.run", { payload: PluginFileRunPayload, success: PluginFileRunSuccess, error: FinError }),
+] as const;
+
+export const RULES: RulesFor<typeof RPCS> = {
+  // Listing is what the caller can run, filtered to it, so it needs what a run needs to read
+  // (as `plugin.commands`: agent sessions hold no `plugin.read`).
+  "plugin.file.list": { scopes: ["project.read"] },
+  // A run reads the project and submits a job (Decision 3: a `plugin.file` job, in process); an
+  // import commits through `tx.commit` as the live invoker, so it needs `project.write` too. The
+  // direction is the file command's, resolved from its name (`commandWrites`, as a command's).
+  "plugin.file.run": { branchDefault: "main", scopes: ["project.read", "jobs.submit"], resolve: ["project", "branch", "pluginCommand"], escalate: (_, facts) => (facts.commandWrites === true ? ["project.write"] : []) },
+};
+
+export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];

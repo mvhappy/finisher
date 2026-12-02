@@ -3706,6 +3706,21 @@ export type PickTarget = "item" | "asset" | "track" | "mark";
 export type Placeholder =
   "dataless" | "icloudStub" | "nextcloud" | "owncloud" | "recallOnOpen" | "recallOnData" | "offline" | "unpinned";
 /**
+ * What a file command's run answered, by direction.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileRunResult".
+ */
+export type PluginFileRunResult =
+  | {
+      direction: "import";
+      result: PluginFileImported;
+    }
+  | {
+      direction: "export";
+      files: FilePlaced[];
+    };
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Severity".
  */
@@ -14123,6 +14138,120 @@ export interface PluginFile {
   mode: FileMode;
   name: string;
   path: string;
+}
+/**
+ * An import's commit as `plugin.file.run` answers it: a command run's answer less what only a
+ * command's data and a conflict carry (a conflict is the error `CONFLICT`, with the store's
+ * details).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileImported".
+ */
+export interface PluginFileImported {
+  /**
+   * A dry run: nothing was committed.
+   */
+  dryRun?: boolean;
+  /**
+   * The proposed ops (a dry run, an empty transaction: `[]`).
+   */
+  ops?: Op[];
+  /**
+   * `accepted` (committed on the revision the plugin saw), `rebased` (the branch had moved
+   * on and fin-core rebased it), or `data` (a dry run validated its transaction, or the
+   * transaction had no ops: nothing was committed).
+   */
+  outcome: CommandOutcome;
+  /**
+   * The committed revision; for a dry run or an empty transaction, the revision the plugin saw.
+   */
+  rev?: number;
+  /**
+   * The committed transaction's id: the job's.
+   */
+  txId?: string;
+}
+/**
+ * One file command as `plugin.file.list` lists it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileInfo".
+ */
+export interface PluginFileInfo {
+  /**
+   * The media types an import (or publish) takes; omitted for an export.
+   */
+  accepts?: string[];
+  args: SchemaSubset;
+  /**
+   * The command's name in its manifest.
+   */
+  command: string;
+  direction: FileDirection;
+  /**
+   * The registry name, `plugin:<id>/<command>`.
+   */
+  name: string;
+  /**
+   * `<id>@<version>` of the enabled plugin that serves it.
+   */
+  plugin: string;
+  /**
+   * The media types an export makes; omitted for an import (or publish).
+   */
+  produces?: string[];
+  /**
+   * Its timeout in seconds (the manifest's, 600 when absent, at most 3,600).
+   */
+  timeoutS: number;
+  /**
+   * A message key in the plugin's `en` catalogue.
+   */
+  title: string;
+}
+/**
+ * `plugin.file.list`: `digest` is the BLAKE3 of the canonical JSON of `commands`, so a client
+ * caches the list per server and digest.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileList".
+ */
+export interface PluginFileList {
+  commands: PluginFileInfo[];
+  digest: string;
+}
+/**
+ * `plugin.file.run`'s request.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFileRunRequest".
+ */
+export interface PluginFileRunRequest {
+  args?: unknown;
+  /**
+   * A branch name, id or `name#id`; `main` when absent.
+   */
+  branch?: string;
+  /**
+   * An import: validate the returned transaction against the snapshot the plugin saw and
+   * commit nothing. Refused for an export.
+   */
+  dryRun?: boolean;
+  /**
+   * An import's file: a location on the server (relative to the project folder or absolute;
+   * an agent's only under its workspace). Required for an import, refused for an export.
+   */
+  from?: string;
+  /**
+   * `plugin:<id>/<command>`.
+   */
+  name: string;
+  /**
+   * An export's folder for its files (a person's; absolute or relative to the project
+   * folder); the shared exports folder when absent. Refused for an import.
+   */
+  out?: string;
+  projectId: string;
 }
 /**
  * The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is

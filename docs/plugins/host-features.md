@@ -84,6 +84,22 @@ Entry fields:
 - `stage` (optional): A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
 - `version` (required): Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`); part of every recipe, so a new version re-keys every artifact.
 
+### `kind:fileCommands`
+
+One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.
+
+To rely on it, add `"requires": ["kind:fileCommands"]` to the manifest.
+
+Entry fields:
+
+- `accepts` (optional): The input's media types (`import`, `publish`: at least one, at most 16, each once, from the host's table); refused for `export`.
+- `args` (required)
+- `direction` (required)
+- `name` (required): `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin among file commands and the names and aliases of its `commands`.
+- `produces` (optional): The outputs' media types (`export`: at least one, at most 16, each once, from the host's table); refused for `import` and `publish`.
+- `timeoutS` (optional): Seconds, 1 to 3,600; 600 when absent.
+- `title` (required): A message key in the `en` catalogue.
+
 ## Fields
 
 Keys and values a later step added to a kind's entries.
@@ -353,9 +369,3 @@ Protocol behaviour no manifest key names.
 A `tx` command result's `minSchemaVersion`: the reader floor beside the plugin's `schemaVersion`. Send it only to a host that announces this id.
 
 To rely on it, add `"requires": ["wire:tx.minSchemaVersion"]` to the manifest.
-
-## Reserved
-
-Typed but not served yet: a manifest requiring one is refused with `PLUGIN_HOST_API`, and a call answers `featureMissing`.
-
-- `kind:fileCommands`: reserved for batch 8L Task 7 (once served: `"requires": ["kind:fileCommands"]`). One file command, run as `plugin:<id>/<name>` in the namespace of the plugin's `commands`.

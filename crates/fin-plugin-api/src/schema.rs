@@ -44,6 +44,12 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<protocol::PluginCommandRunRequest>();
     g.subschema_for::<protocol::CommandOutcome>();
     g.subschema_for::<protocol::PluginCommandRunResult>();
+    // 8L Task 7: the file commands' client RPCs.
+    g.subschema_for::<protocol::PluginFileInfo>();
+    g.subschema_for::<protocol::PluginFileList>();
+    g.subschema_for::<protocol::PluginFileImported>();
+    g.subschema_for::<protocol::PluginFileRunRequest>();
+    g.subschema_for::<protocol::PluginFileRunResult>();
     g.subschema_for::<protocol::JobRights>();
     g.subschema_for::<protocol::PluginScope>();
     g.subschema_for::<protocol::Reach>();

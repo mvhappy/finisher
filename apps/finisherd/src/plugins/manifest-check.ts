@@ -59,6 +59,8 @@ export function makeCommandsOf(serverData: string): CommandsOf {
       if (first !== undefined || report.manifest == null) {
         return yield* Effect.fail(finErrorRaw(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? `${row.id}'s manifest does not validate`, { ...first?.details, plugin: row.id }));
       }
-      return (report.manifest.contributes?.commands ?? []).map((c) => ({ name: c.name, ...(c.aliases === undefined ? {} : { aliases: c.aliases }) }));
+      // File commands share the namespace (8L Decision 1): their names join the history, none has aliases.
+      const named = (report.manifest.contributes?.commands ?? []).map((c) => ({ name: c.name, ...(c.aliases === undefined ? {} : { aliases: c.aliases }) }));
+      return [...named, ...(report.manifest.contributes?.fileCommands ?? []).map((c) => ({ name: c.name }))];
     });
 }

@@ -2,14 +2,16 @@
 //! imports, exports or publishes a file through a cold `plugin.file` job. `import` and `publish`
 //! accept media types and `export` produces them, each from the host's closed table
 //! (`media_types`); names share the plugin's command namespace (`nameTaken`); each direction
-//! needs its permission. The kind is consumable only once the host announces
-//! `kind:fileCommands` (Task 7), so these tests validate against a feature set holding it.
+//! needs its permission. The kind is consumable because the host announces `kind:fileCommands`
+//! (Task 7); a publish command's field `field:fileCommands[].direction.publish` is derived (a
+//! manifest using it must require it) but not announced until Task 10, so the tests that
+//! validate a publish command use a feature set holding it.
 
 mod support;
 
 use std::collections::BTreeSet;
 
-use fin_plugin_api::features::{FeatureId, PENDING_FEATURES};
+use fin_plugin_api::features::{DERIVED_FIELDS, FeatureId, HOST_FEATURES, PENDING_FEATURES};
 use fin_plugin_api::manifest::{FileCommandContribution, FileDirection};
 use fin_plugin_api::media_types::{self, MEDIA_TYPES};
 use fin_plugin_api::{
@@ -19,6 +21,7 @@ use serde_json::{Value, json};
 use support::{MemFiles, check_with, ctx, fixture, remove, set};
 
 const KIND: &str = "kind:fileCommands";
+const PUBLISH_FIELD: &str = "field:fileCommands[].direction.publish";
 
 /// A code plugin with one file command of each direction, the permissions they need, and a
 /// command `tidy` (so a name collision has something to collide with).
@@ -28,7 +31,12 @@ fn plugin() -> Value {
     let v = set(
         v,
         "/requires",
-        json!(["kind:commands", "field:commands[].aliases", KIND]),
+        json!([
+            "kind:commands",
+            "field:commands[].aliases",
+            KIND,
+            PUBLISH_FIELD
+        ]),
     );
     // Commands are a 1.1 kind: a legacy (no `requires`) variant must not admit 1.0.
     let v = set(v, "/hostApi", json!("^1.6"));
@@ -94,10 +102,10 @@ fn files() -> MemFiles {
     MemFiles::full().with("i18n/en.json", en.to_string().as_bytes())
 }
 
-/// This host's features plus `kind:fileCommands` (what Task 7 announces).
+/// This host's features plus the publish direction's field (what Task 10 announces).
 fn with_feature() -> ValidateCtx<'static> {
     let mut features: BTreeSet<FeatureId> = host_features();
-    features.insert(FeatureId::parse(KIND).unwrap());
+    features.insert(FeatureId::parse(PUBLISH_FIELD).unwrap());
     ValidateCtx {
         features,
         ..ctx(SourceClass::Registry)
@@ -421,15 +429,35 @@ fn timeout_args_and_messages_checked() {
     );
 }
 
+/// A host that does not announce `kind:fileCommands` (an older one), the publish field aside.
+fn without_kind() -> ValidateCtx<'static> {
+    let mut c = with_feature();
+    c.features.remove(&FeatureId::parse(KIND).unwrap());
+    c
+}
+
+/// `plugin()` less its publish command and the field's id: what this host accepts today.
+fn no_publish() -> Value {
+    let mut commands = plugin()["contributes"]["fileCommands"].clone();
+    commands.as_array_mut().unwrap().truncate(2);
+    let v = set(plugin(), "/contributes/fileCommands", commands);
+    set(
+        v,
+        "/requires",
+        json!(["kind:commands", "field:commands[].aliases", KIND]),
+    )
+}
+
 #[test]
 fn unsupported_without_feature() {
-    // Task 7 adds `kind:fileCommands` to the host's features; until then this host refuses the
-    // kind by presence, as every unconsumed kind, and checks none of its entries.
-    assert!(!host_features().contains(&FeatureId::parse(KIND).unwrap()));
+    // The host announces the kind (Task 7), no longer pending; against a host that does not
+    // (an older one) the kind is refused by presence, as every unconsumed kind, and none of its
+    // entries is checked.
+    assert!(host_features().contains(&FeatureId::parse(KIND).unwrap()));
     assert!(
         PENDING_FEATURES
             .iter()
-            .any(|(f, batch)| f.id().as_str() == KIND && *batch == "8L Task 7")
+            .all(|(f, _)| f.id().as_str() != KIND)
     );
     let bad = set(
         plugin(),
@@ -437,7 +465,7 @@ fn unsupported_without_feature() {
         json!(["text/x-nope"]),
     );
     for v in [plugin(), bad] {
-        let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+        let errs = check_with(&v, &files(), &without_kind()).unwrap_err();
         let unsupported: Vec<&Invalid> = errs
             .iter()
             .filter(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
@@ -463,15 +491,68 @@ fn consumable_with_feature() {
         m.contributes.kinds(),
         [ContributionKind::Commands, ContributionKind::FileCommands]
     );
+    // This host (Task 7): the kind is announced, so a manifest of import and export commands
+    // validates against its own feature set, no publish field needed.
+    let m = check_with(&no_publish(), &files(), &ctx(SourceClass::Registry)).unwrap();
+    assert_eq!(m.contributes.file_commands.as_ref().unwrap().len(), 2);
     // The kind is derived: a manifest that does not require it is told to.
     let v = set(
-        plugin(),
+        no_publish(),
         "/requires",
         json!(["kind:commands", "field:commands[].aliases"]),
     );
+    let errs = check_with(&v, &files(), &ctx(SourceClass::Registry)).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].reason(), Some("featureUndeclared"));
+    assert_eq!(errs[0].details["features"], json!([KIND]));
+}
+
+#[test]
+fn publish_without_requires_is_feature_undeclared() {
+    // The direction's field is derived: a manifest with a publish command that requires the kind
+    // but not the field is told to require it.
+    let v = set(
+        plugin(),
+        "/requires",
+        json!(["kind:commands", "field:commands[].aliases", KIND]),
+    );
     let e = one(&v);
+    assert_eq!(e.code, "PLUGIN_MANIFEST_INVALID");
     assert_eq!(e.reason(), Some("featureUndeclared"));
-    assert_eq!(e.details["features"], json!([KIND]));
+    assert_eq!(e.path(), Some("/requires"));
+    assert_eq!(e.details["features"], json!([PUBLISH_FIELD]));
+    // A legacy manifest (no `requires`) is told to require what this host has (the kind, not
+    // the field it does not announce); requiring the field then refuses it as above.
+    let legacy = remove(plugin(), "/requires");
+    let e = one(&legacy);
+    assert_eq!(e.reason(), Some("featureUndeclared"));
+    assert_eq!(
+        e.details["features"],
+        json!(["field:commands[].aliases", KIND])
+    );
+    // Import and export commands use no such field.
+    assert!(run(&no_publish()).is_ok());
+    // It is a derived field with its use test, and not announced (Task 10).
+    assert!(
+        DERIVED_FIELDS
+            .iter()
+            .any(|f| f.id().as_str() == PUBLISH_FIELD)
+    );
+}
+
+#[test]
+fn publish_refused_until_task_10() {
+    // The publish direction is typed and validated, but this host does not announce its field:
+    // a manifest requiring it (it must, to use it) is `PLUGIN_HOST_API {missing}`.
+    assert!(
+        !HOST_FEATURES
+            .iter()
+            .any(|f| f.id().as_str() == PUBLISH_FIELD)
+    );
+    let errs = check_with(&plugin(), &files(), &ctx(SourceClass::Registry)).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].code, "PLUGIN_HOST_API");
+    assert_eq!(errs[0].details["missing"], json!([PUBLISH_FIELD]));
 }
 
 #[test]

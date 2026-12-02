@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Seven kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -178,6 +178,8 @@ fn the_host_announces_the_built_rows() {
             "kind:hooks",
             "kind:formatTemplates",
             "kind:analyzers",
+            // 8L Task 7: file commands (the publish direction's field waits for Task 10).
+            "kind:fileCommands",
             "field:hooks[].onTimeout",
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
@@ -266,6 +268,8 @@ fn host_features_equal_the_legacy_baseline() {
         "field:commands[].aliases",
         "field:models[].languages",
         "field:preview",
+        // 8L Task 7: after the freeze, so no legacy row.
+        "kind:fileCommands",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()
@@ -332,7 +336,8 @@ fn consumable_answers_from_the_feature_set() {
             K::Commands,
             K::Hooks,
             K::Analyzers,
-            K::FormatTemplates
+            K::FormatTemplates,
+            K::FileCommands
         ]
     );
     // Calls, fields and unknown ids consume nothing.
@@ -783,9 +788,10 @@ fn the_legacy_table_matches_consumable() {
             _ => None,
         });
         assert_eq!(listed, first, "{kind:?}");
+        // A kind added after the freeze (8L's file commands) is consumed with no legacy row.
         assert_eq!(
             consumable(&host_features()).contains(&kind),
-            first.is_some()
+            first.is_some() || kind == ContributionKind::FileCommands
         );
     }
 }

@@ -3061,6 +3061,43 @@
     {
       "argKinds": {},
       "composable": false,
+      "group": "plugin",
+      "id": "plugin.file.ls",
+      "identity": [],
+      "mutates": false,
+      "name": "plugin.file.ls",
+      "rpcs": [
+        {
+          "method": "plugin.file.list"
+        }
+      ],
+      "toolName": "plugin_file_ls",
+      "write": false
+    },
+    {
+      "argKinds": {
+        "from": "path",
+        "out": "path"
+      },
+      "composable": false,
+      "group": "plugin",
+      "id": "plugin.file.run",
+      "identity": [
+        "name"
+      ],
+      "mutates": true,
+      "name": "plugin.file.run",
+      "rpcs": [
+        {
+          "method": "plugin.file.run"
+        }
+      ],
+      "toolName": "plugin_file_run",
+      "write": false
+    },
+    {
+      "argKinds": {},
+      "composable": false,
       "group": "registry",
       "id": "registry.ls",
       "identity": [],

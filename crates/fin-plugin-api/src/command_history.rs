@@ -29,7 +29,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::manifest::{CommandAliasState, CommandContribution};
+use crate::manifest::{CommandAliasState, CommandContribution, FileCommandContribution};
 
 /// The spellings that name one command across versions, never merged with another set.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -306,14 +306,27 @@ pub fn revived_since<'a>(
 }
 
 /// The version and commands of a manifest's bytes, read leniently (only those two fields: an
-/// earlier version was validated by the host or registry that took it), when they parse.
+/// earlier version was validated by the host or registry that took it), when they parse. A file
+/// command (8L Decision 1) shares the namespace of the commands, so it is one of them here: its
+/// name joins the history, without aliases.
 pub fn commands_of_manifest(bytes: &[u8]) -> Option<(Version, Vec<CommandContribution>)> {
     let v: Value = serde_json::from_slice(bytes).ok()?;
     let version = Version::parse(v.get("version")?.as_str()?).ok()?;
-    let commands = match v.pointer("/contributes/commands") {
+    let mut commands: Vec<CommandContribution> = match v.pointer("/contributes/commands") {
         None => Vec::new(),
         Some(c) => serde_json::from_value(c.clone()).ok()?,
     };
+    if let Some(files) = v.pointer("/contributes/fileCommands") {
+        let files: Vec<FileCommandContribution> = serde_json::from_value(files.clone()).ok()?;
+        commands.extend(files.into_iter().map(|f| CommandContribution {
+            name: f.name,
+            title: f.title,
+            args: f.args,
+            writes: false,
+            timeout_s: None,
+            aliases: Vec::new(),
+        }));
+    }
     Some((version, commands))
 }
 

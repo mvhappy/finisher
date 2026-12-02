@@ -19,8 +19,8 @@ import type { Credentials } from "../../auth/credentials.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry, KindSpec } from "../../jobs/kinds.ts";
 import { analyzeKind, installedAnalyzers } from "../../jobs/kinds/analyze.ts";
-import { fileKind } from "../../jobs/kinds/plugin.file.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
+import { PluginFilesTag, serverPluginFiles } from "../files/service.ts";
 import { layerPlugins, type PluginsOptions } from "../registries.ts";
 import { PluginTables } from "../tables.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./command-rpc.ts";
@@ -39,7 +39,9 @@ export interface PluginWiringDeps {
   readonly audit: Audit;
   readonly journal: Pick<Journal, "enabled" | "training" | "recordPlugin" | "recordAnalysis">;
   readonly log: (level: "debug" | "warning", message: string) => void;
-  readonly projects: Pick<ProjectRegistryShape, "dirOf" | "openDirs">;
+  readonly projects: Pick<ProjectRegistryShape, "dirOf" | "openDirs" | "resolveBranch" | "snapshot" | "txGet">;
+  /** The media wiring's start-up sweep of export commit temporaries (`exportsSwept`): a file export awaits it before its record changes. */
+  readonly swept?: PromiseLike<unknown> | undefined;
   /** The analysis cache (8C Task 14): `plugin.analyze` commits into it. */
   readonly analyses: AnalysesService;
   /** The media wiring's linked and pending folders (`media.rootDirs`). */
@@ -60,6 +62,8 @@ export const pluginWiring = (d: PluginWiringDeps) =>
     const roots = { dirOf: (id: string) => d.projects.dirOf(id), serverDirs: serverRootDirs(() => d.projects.openDirs(), d.rootDirs), onChange: d.rootsChanged.subscribe };
     const host = makePluginHost({ serverData: d.serverData, control: d.control, tables, credentials: d.credentials, roots, audit: d.audit, journal: d.journal, log: (l, m) => d.log(l === "warning" || l === "error" ? "warning" : "debug", m), ...(d.egress === undefined ? {} : { egressHooks: d.egress }) });
     const commands = serverPluginCommands({ serverData: d.serverData, tables, host });
+    // 8L Task 7: file commands run as cold `plugin.file` jobs, served by `plugin.file.run`.
+    const files = serverPluginFiles({ serverData: d.serverData, tables, commands: commands.registry, host, projects: d.projects, swept: d.swept });
     return {
       tables,
       host,
@@ -72,12 +76,13 @@ export const pluginWiring = (d: PluginWiringDeps) =>
         // A test-hooks build may widen the bundled speech analyzer's languages (Decision 24).
         setAnalyzerSource(withTestLanguages(analyzerSourceOf({ serverData: d.serverData, tables })));
         r.registerKind(analyzeKind({ serverData: d.serverData, host, tables, analyses: () => d.analyses, ort: () => locateOrt(), modelDirs: readyModelDirs(d.serverData, d.control.db), chosen: chosenModels(d.control.db) }) as unknown as KindSpec);
-        // 8L Task 4: file commands run as cold `plugin.file` jobs; their directions' commits and placements come with Tasks 5-6.
-        r.registerKind(fileKind({ serverData: d.serverData, host, tables }) as unknown as KindSpec);
+        // 8L Tasks 4-7: file commands run as cold `plugin.file` jobs; an import's commit and an export's placement are the runner's.
+        r.registerKind(files.kind);
       },
       /** The started engine: stops go to it, its job ends feed the crash loop and `analysis.run` events (8C Task 21). */
       bind: (engine: JobEngine): void => {
         host.bind(engine);
+        files.bind(engine);
         wireAnalysisJournal({ engine, journal: d.journal, log: d.log });
       },
       /**
@@ -95,7 +100,7 @@ export const pluginWiring = (d: PluginWiringDeps) =>
         ),
       /** The plugin registries' service and the commands' RPC service (they need the control store, audit and fonts). */
       served: (engine: JobEngine, suggestions: NonNullable<PluginsOptions["suggestions"]>) =>
-        Layer.mergeAll(layerPlugins(d.serverData, { host: host.hooks, suggestions }), Layer.succeed(PluginCommandsTag, commands.service(engine))),
+        Layer.mergeAll(layerPlugins(d.serverData, { host: host.hooks, suggestions }), Layer.succeed(PluginCommandsTag, commands.service(engine)), Layer.succeed(PluginFilesTag, files.service())),
     };
   });
 
