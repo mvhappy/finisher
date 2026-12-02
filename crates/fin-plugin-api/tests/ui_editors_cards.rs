@@ -1,7 +1,7 @@
 //! `ui.editors`, `ui.surfaces.cards` and the `ui.panels` schema (plan 8K Task 6; first-class spec
 //! §5.8, §5.9, §5.14, §5.15, §5.17). Panels are typed and checked here, still unconsumed.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::manifest::ui::panels::{BRIDGE_METHODS, RESERVED_BRIDGE_METHODS};
 use serde_json::{Value, json};
