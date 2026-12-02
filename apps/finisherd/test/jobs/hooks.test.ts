@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Engine, JobEngine } from "../../src/jobs/engine.ts";
 import { HOOK_END_RETRY_MS } from "../../src/jobs/hooks.ts";
 import { JobStore, type JobRow } from "../../src/jobs/store.ts";
+import { FakeHost } from "../support/fake-host.ts";
 import { closeTestEngines, processGone, run, testEngine, until, testClock, type TestClockHandle, waitThroughBackoff } from "../support/jobs.ts";
 
 const scratch: string[] = [];
@@ -372,6 +373,89 @@ describe("terminal-write failure after onSucceeded (#1055)", () => {
       expect(done).toMatchObject({ state: "succeeded", result: { committed: true, value: 7 } });
       expect(hookCalls).toBe(2);
       await second.close();
+    } finally {
+      await clock.close();
+    }
+  });
+
+  test("post_commit_throw_in_announce_does_not_retry_or_claim_phase_hooks", async () => {
+    const clock = await testClock();
+    try {
+      let startedA: { proc: number; job: string } | undefined;
+      const fake = new FakeHost((host, proc) => {
+        host.emit({
+          type: "hello",
+          proc,
+          hello: { v: 1, minor: 0, role: "worker", family: "test", kinds: [{ kind: "test.echo", version: 1 }], warm: false, pid: 1 },
+        });
+      });
+      fake.onSend = (_host, proc, msg) => {
+        if (msg.t === "start" && startedA === undefined) startedA = { proc, job: msg.job.id };
+      };
+      const t = await testEngine({
+        clock: clock.clock,
+        cores: 2,
+        jobHost: fake.factory,
+        testKinds: {
+          overrides: {
+            "test.echo": {
+              onSucceeded: (ctx) => Effect.succeed({ committed: true, value: (ctx.result as { value: unknown }).value }),
+            },
+          },
+        },
+      });
+      const engine = t.engine as Engine;
+      const logs: Array<{ level: string; message: string }> = [];
+      const origDLog = engine.d.log;
+      const origEnvLog = engine.env.log;
+      const recordLog = (orig: Engine["d"]["log"]) => (level: "debug" | "warning" | "error", message: string) => {
+        logs.push({ level, message });
+        orig(level, message);
+      };
+      vi.spyOn(engine.d, "log").mockImplementation(recordLog(origDLog));
+      vi.spyOn(engine.env, "log").mockImplementation(recordLog(origEnvLog));
+
+      const a = await t.submit("test.echo", { value: 1 });
+      await until(() => startedA !== undefined);
+      const b = await t.submit("test.echo", { value: 2 });
+      expect(t.jobs.get(b.id)?.state).toBe("queued");
+
+      let aSucceededWrites = 0;
+      let bRunningThrows = 0;
+      let illegalTransitions = 0;
+      const real = JobStore.prototype.transition;
+      vi.spyOn(JobStore.prototype, "transition").mockImplementation(function (this: JobStore, id, to, patch) {
+        if (id === a.id && to === "succeeded") aSucceededWrites++;
+        if (id === b.id && to === "running") {
+          bRunningThrows++;
+          throw new Error("SQLITE_BUSY: database is locked");
+        }
+        try {
+          return real.call(this, id, to, patch);
+        } catch (e) {
+          if (/illegal job transition/i.test(String(e))) illegalTransitions++;
+          throw e;
+        }
+      });
+
+      const clockBefore = clock.now();
+      const s = startedA!;
+      fake.emit({ type: "message", proc: s.proc, msg: { t: "result", job: s.job, value: { value: 1 } } });
+      fake.exit(s.proc, { reason: "exited", code: 0 });
+      await until(() => aSucceededWrites >= 1 && bRunningThrows >= 1);
+      await advanceUntilIdle(t.engine, clock);
+      await until(() => engine.active.size === 0);
+
+      expect(aSucceededWrites).toBe(1);
+      expect(illegalTransitions).toBe(0);
+      expect(clock.now()).toBe(clockBefore);
+      expect(t.jobs.get(a.id)).toMatchObject({ state: "succeeded", result: { committed: true, value: 1 } });
+      expect(t.jobs.row(a.id)?.phase).toBe("done");
+      expect(t.sink.done).toEqual([expect.objectContaining({ outcome: "succeeded" })]);
+      expect(logs.some((l) => l.level === "error" && l.message.includes("SQLITE_BUSY"))).toBe(true);
+      expect(logs.some((l) => /phase:\s*hooks|restart recovery|illegal job transition/i.test(l.message))).toBe(false);
+      await until(() => !existsSync(join(t.serverData, "jobs", a.id)));
+      await t.close();
     } finally {
       await clock.close();
     }

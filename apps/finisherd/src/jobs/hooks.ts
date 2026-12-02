@@ -4,7 +4,7 @@
 // simulated crash. A hook reaches the job's files only through `ctx.open` (`openMapped`: no
 // link, FIFO or hard link is ever opened), and before `onSucceeded` the job directory is
 // checked for anything a worker planted (`checkNoLinks`, then `checkTree`).
-import type { FinError, HelperSpec, JobView, MappedFile } from "@finisher/contracts";
+import type { FinError, HelperSpec, JobState, JobView, MappedFile } from "@finisher/contracts";
 import { Cause, Duration, Effect, Exit, Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { checkNoLinks, type JobDirs, jobDirs } from "./files.ts";
@@ -13,7 +13,7 @@ import { helperNames } from "./helpers.ts";
 import { type KindSpec, resolveOrFn } from "./kinds.ts";
 import type { RunControl } from "./run-control.ts";
 import type { RunnerEnv } from "./runner.ts";
-import type { JobRow } from "./store.ts";
+import { type JobRow, viewOf } from "./store.ts";
 import { materialiseJobOf } from "./materialiser.ts";
 
 export const DEFAULT_HOOK_TIMEOUT_S = 60;
@@ -150,35 +150,49 @@ async function sleepRetry(env: RunnerEnv, ms: number): Promise<void> {
 }
 
 /**
- * Writes a hook-phase job's terminal state with bounded retries (`HOOK_END_RETRY_MS`, on the
- * engine's clock, #1055). A transient store error completes without re-running `onSucceeded`;
- * a persistent one logs an error and leaves the row in `phase: hooks` (never falling through to
- * the runner's generic `failed` / `INTERNAL` catch), so the next start replays `onSucceeded`.
+ * Runs a hook-phase job's terminal transition with bounded retries (`HOOK_END_RETRY_MS`, on the
+ * engine's clock, #1055). Only the transition itself is retried: a throw after the row is already
+ * finished stops immediately and returns the committed view without retrying. A persistent store
+ * error logs an error and returns `undefined`, leaving the row in `phase: hooks` so the next
+ * start replays `onSucceeded`.
  */
-export async function finishHooks(
+export async function retryTerminalWrite(
   env: RunnerEnv,
   id: string,
-  outcome: "succeeded" | "failed",
-  write: () => Promise<void>,
-): Promise<boolean> {
+  outcome: JobState,
+  write: () => JobView,
+): Promise<JobView | undefined> {
   for (let i = 0; ; i++) {
     try {
-      await write();
-      return true;
+      return write();
     } catch (e) {
-      if (env.dead()) return false;
+      if (env.dead()) return undefined;
       const msg = toFinError(e).message;
+      const committed = committedView(env, id);
+      if (committed !== undefined) {
+        env.log("error", `job ${id}: terminal write (${outcome}) threw after committing (${committed.state}): ${msg}`);
+        return committed;
+      }
       const delay = HOOK_END_RETRY_MS[i];
       if (delay === undefined) {
         env.log(
           "error",
           `job ${id}: terminal write (${outcome}) after onSucceeded failed after ${i + 1} attempts; leaving row in phase: hooks for restart recovery: ${msg}`,
         );
-        return false;
+        return undefined;
       }
       env.log("warning", `job ${id}: terminal write (${outcome}) after onSucceeded failed (retrying in ${delay} ms): ${msg}`);
       await sleepRetry(env, delay);
-      if (env.dead()) return false;
+      if (env.dead()) return undefined;
     }
+  }
+}
+
+function committedView(env: RunnerEnv, id: string): JobView | undefined {
+  try {
+    const row = env.store.row(id);
+    return row !== undefined && row.finishedAt !== undefined ? viewOf(row) : undefined;
+  } catch {
+    return undefined;
   }
 }
