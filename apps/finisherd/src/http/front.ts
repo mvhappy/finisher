@@ -17,6 +17,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { DEVICE_ERROR_CODES, FinError } from "@finisher/contracts";
 import type { Audit } from "../control/audit.ts";
+import type { PanelAnswer } from "../plugins/ui/panel/assets.ts";
+import { PANEL_HEADERS } from "../plugins/ui/panel/headers.ts";
 import { finError, toFinError } from "../errors.ts";
 import { SERVER_PROTOCOL } from "../protocol-range.ts";
 import { strictAnswer, wireJson } from "../strict-errors.ts";
@@ -242,3 +244,30 @@ export const refusalAudits = (audit: Audit) => ({
       details: { reason: r.reason, transport: "pipe", peer: { pid: r.pid, ...(r.sid == null ? {} : { sid: r.sid }) } },
     }),
 });
+
+/**
+ * The panel asset listener's handler (8K Task 16, Decided here 3): panel files on an origin of
+ * their own, never the API's. `Host` must be one `policy` serves (DNS rebinding); a request with an
+ * `Origin` is refused, since no page reads this listener (the shell's `fin-panel:` handler fetches
+ * from the main process and passes the answer on, headers unchanged). Only `GET` and `HEAD`.
+ */
+export function makePanelFront(serve: (method: string, pathname: string) => Promise<PanelAnswer>, policy: ListenerPolicy): (req: IncomingMessage, res: ServerResponse) => void {
+  return (req, res) => {
+    const deny = (status: number) => {
+      res.writeHead(status, { ...PANEL_HEADERS, "Content-Type": "text/plain; charset=utf-8", "Content-Length": "0", Connection: "close" });
+      res.end();
+    };
+    if (!hostAllowed(policy, typeof req.headers.host === "string" ? req.headers.host : undefined)) return deny(403);
+    if (req.headers.origin !== undefined) return deny(403);
+    const target = req.url ?? "/";
+    const q = target.search(/[?#]/);
+    const method = (req.method ?? "GET").toUpperCase();
+    serve(method, q < 0 ? target : target.slice(0, q)).then(
+      (a) => {
+        res.writeHead(a.status, { ...a.headers, Connection: "close" });
+        res.end(a.body);
+      },
+      () => (res.headersSent ? res.destroy() : deny(500)),
+    );
+  };
+}
