@@ -5,7 +5,7 @@
 // whose staging is gone and removes stale temporaries from `sources/`; a revoked device's
 // sessions end synchronously inside `revokeDevice`. The sessions are `IngestApi`'s over a real
 // control store and staging root; the clock and the volumes are fakes; the files are fin-node's.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INGEST_DEFAULTS, type Principal, SCOPES } from "@finisher/contracts";
@@ -377,8 +377,10 @@ describe("the start sweep", () => {
 
   test("a project's bad record or moved folder never stops the sweep, and a moved folder is logged once", async () => {
     const s = await begun(DEV_A, inMemory(media(5000)));
-    // A replaced project folder: same path, another folder.
-    rmSync(projectDir, { recursive: true });
+    // A replaced project folder: same path, another folder. The old one is moved aside, not
+    // deleted: a deleted folder's inode can be reused at once (Linux, the land runner), and the
+    // new folder would then carry the recorded identity.
+    renameSync(projectDir, `${projectDir}.replaced`);
     mkdirSync(join(projectDir, "sources"), { recursive: true });
     writeFileSync(join(projectDir, "sources", TEMP(5)), "x");
     utimesSync(join(projectDir, "sources", TEMP(5)), LONG_AGO, LONG_AGO);
