@@ -16,7 +16,7 @@ import { Holds } from "./holds.ts";
 import { type KindRegistry, type KindSpec, type PoolName, resolveOrFn } from "./kinds.ts";
 import { closeEngine, crashEngine, recover } from "./restart.ts";
 import { submitJob, waitJobs } from "./submit.ts";
-import { runOnSucceeded } from "./hooks.ts";
+import { finishHooks, runOnSucceeded } from "./hooks.ts";
 import type { RunControl } from "./run-control.ts";
 import { ALIVE_MS, type RunnerEnv } from "./runner.ts";
 import { QueueIndex, type QueuedJob, schedule } from "./schedule.ts";
@@ -344,8 +344,8 @@ export class Engine implements JobEngine {
   async runHooks(row: JobRow, kind: KindSpec, value: unknown, rerun: boolean): Promise<void> {
     const out = await runOnSucceeded(this.env, row, kind, value, rerun);
     if (this.crashed) return;
-    if (out.ok) await this.end(row.id, "succeeded", { result: out.result, error: null });
-    else await this.end(row.id, "failed", { error: data(out.error) });
+    if (out.ok) await finishHooks(this.env, row.id, "succeeded", () => this.end(row.id, "succeeded", { result: out.result, error: null }));
+    else await finishHooks(this.env, row.id, "failed", () => this.end(row.id, "failed", { error: data(out.error) }));
   }
 
   /**
@@ -356,9 +356,9 @@ export class Engine implements JobEngine {
   async end(id: string, to: JobState, patch: TransitionPatch): Promise<void> {
     if (to === "failed" && patch.error != null) patch = { ...patch, error: this.#familyError(id, patch.error) };
     const stats = this.#stats.get(id) ?? newStats();
-    this.#stats.delete(id);
     // The stats go with the terminal row: a `job.done` re-sent at the next start carries them (9b review M5).
     const view = this.transition(id, to, { ...patch, phase: "announce", stats: { ...stats } });
+    this.#stats.delete(id);
     this.dropProgress(id);
     this.resources.delete(id);
     this.warmPools.forget(id);

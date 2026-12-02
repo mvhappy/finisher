@@ -5,7 +5,7 @@
 // until that deadline instead of running beside it. A hold lasts through the job's pause and
 // resume (Batch S review): it ends only when the process exits (`release`) or the job ends
 // (`drop`); its deadline passing while the job is paused fails the job at its resume.
-import { finError } from "../errors.ts";
+import { finError, toFinError } from "../errors.ts";
 import { data, type Engine } from "./engine.ts";
 
 /** How long a job waits queued for an abandoned process of its last attempt to exit (9b review H1). */
@@ -83,7 +83,13 @@ export class Holds {
     this.#timers.get(id)?.();
     this.#timers.delete(id);
     this.#until.delete(id);
-    if (!this.#e.crashed) this.#e.d.store.engineState.release(id);
+    if (!this.#e.crashed) {
+      try {
+        this.#e.d.store.engineState.release(id);
+      } catch (e) {
+        this.#e.d.log("warning", `job ${id}: its hold row could not be removed (pruned at the next start): ${toFinError(e).message}`);
+      }
+    }
   }
 
   /** Close or crash: the timers stop; the holds stay persisted for the next start. */

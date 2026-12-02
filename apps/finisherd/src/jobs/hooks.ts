@@ -5,7 +5,7 @@
 // link, FIFO or hard link is ever opened), and before `onSucceeded` the job directory is
 // checked for anything a worker planted (`checkNoLinks`, then `checkTree`).
 import type { FinError, HelperSpec, JobView, MappedFile } from "@finisher/contracts";
-import { Cause, Effect, Exit, Fiber } from "effect";
+import { Cause, Duration, Effect, Exit, Fiber } from "effect";
 import { finError, toFinError } from "../errors.ts";
 import { checkNoLinks, type JobDirs, jobDirs } from "./files.ts";
 import { checkTree, openMapped } from "./fsafe.ts";
@@ -130,4 +130,55 @@ export async function runOnSucceeded(
   const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params));
   if (!out.ok) return out;
   return { ok: true, result: out.value === undefined ? result : out.value };
+}
+
+/** Backoff between retries of a post-hook terminal write (on the engine's Effect clock, #1055). */
+export const HOOK_END_RETRY_MS: ReadonlyArray<number> = [50, 100, 250];
+
+/**
+ * Sleeps `ms` on the engine's Effect clock while tracking the fiber in `env.hooks`, so a
+ * simulated crash (`crashEngine`) interrupts it at once and a graceful `close` lets it finish.
+ */
+async function sleepRetry(env: RunnerEnv, ms: number): Promise<void> {
+  const fiber = env.run(Effect.sleep(Duration.millis(ms))) as Fiber.Fiber<unknown, unknown>;
+  env.hooks.add(fiber);
+  try {
+    await awaitFiber(fiber);
+  } finally {
+    env.hooks.delete(fiber);
+  }
+}
+
+/**
+ * Writes a hook-phase job's terminal state with bounded retries (`HOOK_END_RETRY_MS`, on the
+ * engine's clock, #1055). A transient store error completes without re-running `onSucceeded`;
+ * a persistent one logs an error and leaves the row in `phase: hooks` (never falling through to
+ * the runner's generic `failed` / `INTERNAL` catch), so the next start replays `onSucceeded`.
+ */
+export async function finishHooks(
+  env: RunnerEnv,
+  id: string,
+  outcome: "succeeded" | "failed",
+  write: () => Promise<void>,
+): Promise<boolean> {
+  for (let i = 0; ; i++) {
+    try {
+      await write();
+      return true;
+    } catch (e) {
+      if (env.dead()) return false;
+      const msg = toFinError(e).message;
+      const delay = HOOK_END_RETRY_MS[i];
+      if (delay === undefined) {
+        env.log(
+          "error",
+          `job ${id}: terminal write (${outcome}) after onSucceeded failed after ${i + 1} attempts; leaving row in phase: hooks for restart recovery: ${msg}`,
+        );
+        return false;
+      }
+      env.log("warning", `job ${id}: terminal write (${outcome}) after onSucceeded failed (retrying in ${delay} ms): ${msg}`);
+      await sleepRetry(env, delay);
+      if (env.dead()) return false;
+    }
+  }
 }
