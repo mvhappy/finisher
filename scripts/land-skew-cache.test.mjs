@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import { join } from "node:path";
 import { CLASSES } from "./build-skew-next.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { jsSurface, KEEP, KEY_FILES, parts, problem, prune, restoreOrBuild, skewKey, store, withLock } from "./land-skew-cache.mjs";
+import { CLIENT_KEY_FILES, clientKey, clientParts, entryName, jsSurface, KEEP, KEY_FILES, nextParts, parts, problem, prune, readStamp, restoreOrBuild, skewKey, store, withLock } from "./land-skew-cache.mjs";
 
 const COMMIT = "c0ffee";
 /** A tree with the key's inputs. */
@@ -17,9 +17,9 @@ function tree(over = {}) {
     ...over,
   });
 }
-/** What the skew builds leave under a target dir. */
-function built(target, tag = "1") {
-  for (const p of parts(COMMIT)) {
+/** What the builds leave under a target dir: `list`'s parts and a build tree the cache must not take. */
+function leave(target, list, tag) {
+  for (const p of list) {
     if (p.endsWith("built.json")) {
       mkdirSync(join(target, p, ".."), { recursive: true });
       writeFileSync(join(target, p), `{"commit":"${COMMIT}"}`);
@@ -30,6 +30,19 @@ function built(target, tag = "1") {
   }
   mkdirSync(join(target, "skew-next/additive/target/release"), { recursive: true });
   writeFileSync(join(target, "skew-next/additive/target/release/big"), "build tree");
+}
+const builtNext = (target, tag = "1") => leave(target, nextParts(), tag);
+const builtClient = (target, tag = "1") => leave(target, clientParts(COMMIT), tag);
+/** A restoreOrBuild call counting its builds: `{ r, client, next }`. */
+function run(o) {
+  const n = { client: 0, next: 0 };
+  const r = restoreOrBuild({
+    commit: COMMIT, log: () => {},
+    buildClient: () => (n.client++, builtClient(o.target, o.tag)),
+    buildNext: () => (n.next++, o.failNext ? (() => { throw new Error(o.failNext); })() : builtNext(o.target, o.tag)),
+    ...o,
+  });
+  return { r, ...n };
 }
 
 test("the key follows the pins, the schema and protocol versions and the recipe, not the Rust sources", () => {
@@ -44,71 +57,117 @@ test("the key follows the pins, the schema and protocol versions and the recipe,
   assert.throws(() => skewKey(tree({ "packages/contracts/src/index.ts": "nothing" })), /no PROTOCOL_VERSION/);
 });
 
-test("a miss builds, stores only what the harness reads, cleans the build up; the next tree with the same key is a hit and builds nothing", () => {
+test("a miss builds both, stores only what the harness reads, cleans the build up; the next tree with the same key builds nothing", () => {
   const root = tree();
   const cacheDir = join(fixtureRoot({}), "skew");
   const t1 = fixtureRoot({});
-  let builds = 0;
   let cleanups = 0;
-  const log = () => {};
-  const first = restoreOrBuild({ root, cacheDir, target: t1, commit: COMMIT, build: () => (builds++, built(t1)), cleanup: () => cleanups++, builtFrom: "abc", log });
-  assert.deepEqual([first.hit, builds, cleanups], [false, 1, 1]);
-  assert.equal(problem(first.entry, first.key, COMMIT), null);
-  assert.equal(existsSync(join(first.entry, "skew-next/additive/target")), false, "no build tree in the cache");
+  const first = run({ root, cacheDir, target: t1, builtFrom: "abc", cleanup: () => cleanups++ });
+  assert.deepEqual([first.r.hit, first.client, first.next, cleanups], [false, 1, 1, 1]);
+  assert.equal(problem(first.r.entry, first.r.key, nextParts()), null);
+  assert.equal(problem(first.r.clientEntry, clientKey(root), clientParts(COMMIT)), null);
+  assert.equal(existsSync(join(first.r.entry, "skew-next/additive/target")), false, "no build tree in the cache");
   assert.equal(existsSync(join(t1, "skew-next/additive/target")), false, "the target holds the stored parts only");
-  assert.equal(JSON.parse(readFileSync(join(first.entry, "stamp.json"), "utf8")).builtFrom, "abc");
-  // Another checkout, a Rust change: same key, a hit.
+  assert.equal(readStamp(first.r.entry).builtFrom, "abc");
+  // Another checkout, a Rust change: same keys, a hit for both.
   const t2 = fixtureRoot({});
-  const again = restoreOrBuild({ root: tree({ "crates/fin-core/src/lib.rs": "// moved on\n" }), cacheDir, target: t2, commit: COMMIT, build: () => builds++, log });
-  assert.deepEqual([again.hit, builds], [true, 1]);
+  const again = run({ root: tree({ "crates/fin-core/src/lib.rs": "// moved on\n" }), cacheDir, target: t2, builtFrom: "def" });
+  assert.deepEqual([again.r.hit, again.r.clientHit, again.client, again.next], [true, true, 0, 0]);
   for (const p of parts(COMMIT)) assert.ok(existsSync(join(t2, p)), p);
   assert.equal(readFileSync(join(t2, "skew-next/breaking/addon/f.bin"), "utf8"), "skew-next/breaking/addon 1");
 });
 
-test("an entry is used only when its stamp holds: a changed, missing or extra file, or another key, rebuilds it", () => {
+test("the pinned client's key follows its pin and recipe only; a next-step rebuild keeps the cached client", () => {
+  const k = clientKey(tree());
+  for (const f of CLIENT_KEY_FILES) assert.notEqual(clientKey(tree({ [f]: "changed" })), k, f);
+  assert.equal(clientKey(tree({ "scripts/build-skew-next.mjs": "changed", "crates/fin-core/src/lib.rs": "x" })), k);
+  // The servers one step ahead are refused (another export surface): only they are rebuilt.
   const root = tree();
   const cacheDir = join(fixtureRoot({}), "skew");
-  const target = fixtureRoot({});
-  const { entry, key } = restoreOrBuild({ root, cacheDir, target, commit: COMMIT, build: () => built(target), log: () => {} });
-  const file = join(entry, "skew-next/additive/addon/f.bin");
-  writeFileSync(file, "tampered");
-  assert.match(problem(entry, key, COMMIT), /f\.bin changed/);
-  let builds = 0;
+  run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
   const t2 = fixtureRoot({});
-  const r = restoreOrBuild({ root, cacheDir, target: t2, commit: COMMIT, build: () => (builds++, built(t2, "2")), log: () => {} });
-  assert.deepEqual([r.hit, builds], [false, 1]);
-  assert.equal(readFileSync(join(r.entry, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2");
-  writeFileSync(join(r.entry, "skew-next/additive/addon/extra"), "x");
-  assert.match(problem(r.entry, key, COMMIT), /not the ones the stamp lists/);
-  rmSync(join(r.entry, "skew-next/additive/addon/extra"));
-  rmSync(join(r.entry, "skew-next/breaking/client"), { recursive: true });
-  assert.match(problem(r.entry, key, COMMIT), /skew-next\/breaking\/client is missing/);
-  assert.match(problem(r.entry, "other", COMMIT), /another key/);
-  rmSync(join(r.entry, "stamp.json"));
-  assert.match(problem(r.entry, key, COMMIT), /no readable stamp/);
+  const r = run({ root, cacheDir, target: t2, builtFrom: "L2", tag: "2", accept: () => "the cached additive addon exports differ" });
+  assert.deepEqual([r.client, r.next, r.r.clientHit], [0, 1, true]);
+  assert.equal(readFileSync(join(t2, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2");
+  assert.equal(readFileSync(join(t2, `skew-client/${COMMIT}/src/packages/preview/dist/f.bin`), "utf8"), `skew-client/${COMMIT}/src/packages/preview/dist 1`);
+});
+
+test("a red batch's build never takes the place of the landed one: the next check after it hits the landed build", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  // Landed L1; then a batch whose tree the L1 build does not serve (new exports) builds R1 and is rejected.
+  run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  const red = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "R1", tag: "2", accept: (_e, st) => (st.builtFrom === "L1" ? "the cached additive addon exports differ" : null) });
+  assert.equal(red.next, 1);
+  assert.ok(existsSync(join(cacheDir, entryName("next", red.r.key, "L1"))), "L1 is still there");
+  // The next check is on the landed line: R1 is no ancestor, L1 serves.
+  const landed = (st) => st.builtFrom === "L1";
+  const t3 = fixtureRoot({});
+  const lines = [];
+  const after = run({ root, cacheDir, target: t3, builtFrom: "L2", log: (l) => lines.push(l), accept: (_e, st) => (landed(st) ? null : "it was built from R1, which is not an ancestor of HEAD"), landed });
+  assert.deepEqual([after.r.hit, after.next, after.client], [true, 0, 0]);
+  assert.equal(readFileSync(join(t3, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 1");
+  assert.match(lines.join("\n"), /not an ancestor/);
+});
+
+test("a check killed in its build (exit 75, a failed cargo) leaves the landed build in place and stores nothing", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  let cleaned = 0;
+  assert.throws(() => run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "B2", accept: () => "the cached additive addon exports differ", failNext: "disk below the floor (exit 75)", cleanup: () => cleaned++ }), /exit 75/);
+  assert.equal(cleaned, 1);
+  const names = readdirSync(cacheDir).filter((n) => n !== ".lock").sort();
+  assert.deepEqual(names, [entryName("client", clientKey(root)), entryName("next", skewKey(root), "L1")]);
+  const next = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L3" });
+  assert.deepEqual([next.r.hit, next.next, next.client], [true, 0, 0]);
+});
+
+test("an entry whose files no longer match its stamp is removed and rebuilt; another key is not used", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const { r } = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  writeFileSync(join(r.entry, "skew-next/additive/addon/f.bin"), "tampered");
+  assert.match(problem(r.entry, r.key, nextParts()), /f\.bin changed/);
+  const t2 = fixtureRoot({});
+  const again = run({ root, cacheDir, target: t2, builtFrom: "L1", tag: "2" });
+  assert.deepEqual([again.r.hit, again.next, again.client], [false, 1, 0]);
+  assert.equal(readFileSync(join(again.r.entry, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2");
+  writeFileSync(join(again.r.entry, "skew-next/additive/addon/extra"), "x");
+  assert.match(problem(again.r.entry, again.r.key, nextParts()), /not the ones the stamp lists/);
+  rmSync(join(again.r.entry, "skew-next/additive/addon/extra"));
+  rmSync(join(again.r.entry, "skew-next/breaking/client"), { recursive: true });
+  assert.match(problem(again.r.entry, again.r.key, nextParts()), /skew-next\/breaking\/client is missing/);
+  assert.match(problem(again.r.entry, "other", nextParts()), /another key/);
+  rmSync(join(again.r.entry, "stamp.json"));
+  assert.match(problem(again.r.entry, again.r.key, nextParts()), /no readable stamp/);
 });
 
 test("a build that leaves a part out stores nothing", () => {
   const target = fixtureRoot({});
   const cacheDir = join(fixtureRoot({}), "skew");
-  assert.throws(() => store(cacheDir, "k", target, COMMIT), /left no skew-next\/additive\/addon/);
+  assert.throws(() => store(cacheDir, entryName("next", "k", "x"), target, nextParts()), /left no skew-next\/additive\/addon/);
   assert.deepEqual(readdirSync(cacheDir), [], "no entry and no temporary dir left");
 });
 
-test("prune keeps the KEEP most recently used entries and the current one", () => {
+test("prune keeps KEEP entries of each kind, the current key's landed builds first, then the most recently used", () => {
   const cacheDir = fixtureRoot({});
-  const names = ["a", "b", "c", "d", "e"];
-  names.forEach((n, i) => {
-    mkdirSync(join(cacheDir, n));
-    writeFileSync(join(cacheDir, n, "stamp.json"), "{}");
-    const t = new Date(Date.UTC(2026, 0, 1 + i));
-    utimesSync(join(cacheDir, n, "stamp.json"), t, t);
-  });
-  mkdirSync(join(cacheDir, "half")); // no stamp: never complete
+  const make = (name, day, stamp = {}) => {
+    mkdirSync(join(cacheDir, name));
+    writeFileSync(join(cacheDir, name, "stamp.json"), JSON.stringify(stamp));
+    const t = new Date(Date.UTC(2026, 0, day));
+    utimesSync(join(cacheDir, name, "stamp.json"), t, t);
+  };
+  make("next-k-L1", 1, { builtFrom: "L1" });
+  ["R1", "R2", "R3"].forEach((b, i) => make(`next-k-${b}`, 2 + i, { builtFrom: b }));
+  ["a", "b", "c", "d"].forEach((c, i) => make(`client-${c}`, 1 + i));
+  mkdirSync(join(cacheDir, "next-k-half")); // no stamp: never complete
+  mkdirSync(join(cacheDir, "0395e48584d8")); // the old layout
+  writeFileSync(join(cacheDir, "0395e48584d8", "stamp.json"), "{}");
   assert.equal(KEEP, 3);
-  const removed = prune(cacheDir, { current: "a" });
-  assert.deepEqual(readdirSync(cacheDir).sort(), ["a", "d", "e"]);
-  assert.deepEqual(removed.sort(), ["b", "c", "half"]);
+  const removed = prune(cacheDir, { first: (name, st) => name.startsWith("next-k-") && st?.builtFrom === "L1" });
+  assert.deepEqual(readdirSync(cacheDir).sort(), ["client-b", "client-c", "client-d", "next-k-L1", "next-k-R2", "next-k-R3"]);
+  assert.deepEqual(removed.sort(), ["0395e48584d8", "client-a", "next-k-R1", "next-k-half"]);
 });
 
 test("the key follows every line of crates/ that gates the synthetic step, not the other lines of those files", () => {
@@ -137,30 +196,6 @@ test("jsSurface lists a wasm-bindgen glue file's functions, consts, classes and 
     "export default __wbg_init;",
   ].join("\n");
   assert.deepEqual(jsSurface(glue), ["Session", "Session.apply", "Session.open", "Session.writable", "VERSION", "initSync"]);
-});
-
-test("an entry the caller refuses (not landed, another surface) is rebuilt; a failed build still cleans up and stores nothing", () => {
-  const root = tree();
-  const cacheDir = join(fixtureRoot({}), "skew");
-  const t1 = fixtureRoot({});
-  restoreOrBuild({ root, cacheDir, target: t1, commit: COMMIT, build: () => built(t1), builtFrom: "rejected", log: () => {} });
-  let builds = 0;
-  const t2 = fixtureRoot({});
-  const lines = [];
-  const r = restoreOrBuild({
-    root, cacheDir, target: t2, commit: COMMIT, builtFrom: "landed", log: (l) => lines.push(l),
-    accept: (_e, stamp) => (stamp.builtFrom === "landed" ? null : "not an ancestor"),
-    build: () => (builds++, built(t2, "2")),
-  });
-  assert.deepEqual([r.hit, builds], [false, 1]);
-  assert.match(lines.join("\n"), /is not used \(not an ancestor\)/);
-  assert.equal(JSON.parse(readFileSync(join(r.entry, "stamp.json"), "utf8")).builtFrom, "landed");
-  // A build that fails: cleanup runs, the entry is gone, nothing half-stored.
-  rmSync(cacheDir, { recursive: true });
-  let cleaned = 0;
-  assert.throws(() => restoreOrBuild({ root, cacheDir, target: fixtureRoot({}), commit: COMMIT, build: () => { throw new Error("cargo failed"); }, cleanup: () => cleaned++, log: () => {} }), /cargo failed/);
-  assert.equal(cleaned, 1);
-  assert.deepEqual(readdirSync(cacheDir).filter((n) => n !== ".lock"), []);
 });
 
 test("withLock: one holder at a time; a dead holder's lock is taken over; a live one is waited for, then refused", () => {

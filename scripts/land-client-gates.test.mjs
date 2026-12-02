@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, watch, readFileSync, rmSync, writeFil
 import { dirname, join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
-  acceptEntry, checkLibs, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
+  acceptEntry, checkLibs, landedEntry, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
 } from "./land-client-gates.mjs";
 import { REQUIRE_VARS } from "./check-client-gates.mjs";
 
@@ -125,7 +125,8 @@ test("prepare: fin linked from the check's target, every build in the step's own
   let given;
   const skew = (o) => {
     given = o;
-    o.build();
+    o.buildClient();
+    o.buildNext();
     o.cleanup();
     return { hit: false };
   };
@@ -245,6 +246,11 @@ test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, n
   assert.match(out, /=== land-check: cut short, the log so far:\n\n=== land-check: client gates: until /, "the killed group's logs are printed");
   assert.match(summary, /land-check: FAILED \(exit 143\)/);
   assert.doesNotMatch(out, /land-check: passed/);
+});
+
+test("landedEntry: an entry counts as landed only when the commit it was built from is an ancestor of HEAD", () => {
+  const landed = landedEntry({ isAncestor: (c) => c === "landed" });
+  assert.deepEqual([landed({ builtFrom: "landed" }), landed({ builtFrom: "red" }), landed({}), landed(null)], [true, false, false, false]);
 });
 
 test("acceptEntry: a cache entry serves only when built from a landed commit and exporting what this tree's builds export", () => {

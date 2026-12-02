@@ -181,12 +181,19 @@ const differ = (a, b) => {
   return d.length ? d.slice(0, 5).join(" ") + (d.length > 5 ? ` … ${d.length - 5} more` : "") : null;
 };
 
+const ancestorOfHead = (root) => (c) => spawnSync("git", ["merge-base", "--is-ancestor", c, "HEAD"], { cwd: root }).status === 0;
+
+/** Whether a cache entry was built from a commit that has landed (prune keeps those first). */
+export function landedEntry({ root = ROOT, isAncestor = ancestorOfHead(root) } = {}) {
+  return (stamp) => Boolean(stamp?.builtFrom) && isAncestor(stamp.builtFrom);
+}
+
 /**
  * Whether a cache entry may serve this tree (land-skew-cache.mjs `accept`): built from a commit that
  * has landed (an ancestor of HEAD), and its addon and wasm bindings export what this tree's own
  * builds (made before the tests group) export, since this tree's JS loads them.
  */
-export function acceptEntry({ root = ROOT, isAncestor = (c) => spawnSync("git", ["merge-base", "--is-ancestor", c, "HEAD"], { cwd: root }).status === 0, surface = addonSurface } = {}) {
+export function acceptEntry({ root = ROOT, isAncestor = ancestorOfHead(root), surface = addonSurface } = {}) {
   return (entry, stamp) => {
     if (!stamp?.builtFrom) return "it names no commit it was built from";
     if (!isAncestor(stamp.builtFrom)) return `it was built from ${stamp.builtFrom.slice(0, 12)}, which is not an ancestor of HEAD (a batch that did not land)`;
@@ -211,7 +218,7 @@ export function acceptEntry({ root = ROOT, isAncestor = (c) => spawnSync("git", 
  * The step's builds, in its own target dir: `fin` linked from the check's (a `-p fin` build could
  * relink it with other features), the fixture writer, the harness page, the skew builds (cached).
  */
-export function prepare({ cache, env = process.env, runStep = run, skew = restoreOrBuild, accept = acceptEntry() }) {
+export function prepare({ cache, env = process.env, runStep = run, skew = restoreOrBuild, accept = acceptEntry(), landed = landedEntry() }) {
   const own = gatesEnv(env);
   const exe = process.platform === "win32" ? "fin.exe" : "fin";
   const fin = join(target(env), "release", exe);
@@ -224,14 +231,19 @@ export function prepare({ cache, env = process.env, runStep = run, skew = restor
   const pin = JSON.parse(readFileSync(join(ROOT, "third_party/skew-client.json"), "utf8"));
   const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout?.trim() || null;
   const start = Date.now();
+  let freed = false;
+  const roomFirst = () => freed || (freeDisk(own.CARGO_TARGET_DIR, own), (freed = true));
   const out = skew({
-    root: ROOT, cacheDir: join(resolve(cache), "skew"), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head, accept,
-    build: () => {
-      freeDisk(own.CARGO_TARGET_DIR, own);
+    root: ROOT, cacheDir: join(resolve(cache), "skew"), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head, accept, landed,
+    buildClient: () => {
+      roomFirst();
       runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
       // Online (CI seeds the store and installs offline): this machine's pnpm checks each package's
       // release age, which needs metadata that `pnpm fetch` does not cache (ERR_PNPM_NO_OFFLINE_META).
       runStep(process.execPath, ["scripts/build-skew-client.mjs"], { env: { ...own, FIN_SKEW_CLIENT_ONLINE: "1" } });
+    },
+    buildNext: () => {
+      roomFirst();
       for (const cls of CLASSES) runStep(process.execPath, ["scripts/build-skew-next.mjs", "--class", cls], { env: own });
     },
     // The builds' own trees (the old tree's worktree, the feature builds' target dirs) go once stored.
