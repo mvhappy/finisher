@@ -116,6 +116,10 @@ export interface IngestPlaced {
   bytes: number;
   /** The staging file was moved (same volume), not copied. */
   moved: boolean;
+  /** The placed file's mtime (ns since the epoch), device and file id, decimal: read from the handle it was placed through, never by path. */
+  mtimeNs: string;
+  dev: string;
+  ino: string;
 }
 
 /**
@@ -138,6 +142,42 @@ export interface IngestPlaced {
  * committed), `IO_ERROR {reason: poisoned}`, `SERVER_DATA_UNSAFE`, `IO_ERROR`.
  */
 export declare function ingestFinish(request: IngestFinishRequest): Promise<IngestPlaced>;
+
+/** What `ingestFinishFromTemp` asks for: a `placing` session's row after a restart. */
+export interface IngestLeftRequest {
+  /** The project folder, canonical, and its identity recorded at begin. */
+  projectRoot: string;
+  rootIdentity: IngestRootIdentity;
+  /** The declared content hash, `blake3:` and 64 lower-case hex digits. */
+  expected: string;
+  /** The client's file name. */
+  name: string;
+  /** The `tempName` recorded in the session row before the finish moved the staging file. */
+  tempName: string;
+}
+
+/**
+ * Places what a finish cut off after its same-volume move left in `<projectRoot>/sources/` (plan
+ * 2026-11-28-remote-ingest Task 7): the temporary `tempName`, opened through the folder's handle
+ * (never through a link, `sources` never made), whose whole BLAKE3 must be `expected`
+ * (`INGEST_HASH_MISMATCH {expected, actual}`) and whose kind and size pass `ingestFinish`'s check
+ * (`ASSET_TYPE_UNSUPPORTED`, `ASSET_TOO_LARGE`), both refusals removing it; then placed as
+ * `ingestFinish` places. No temporary: a content name already holding the declared bytes answers
+ * (`created: false`), else `INGEST_NOT_FOUND`. Also rejects `INGEST_PLACE_REFUSED {reason:
+ * rootMoved | symlink | notAFolder | name}`, `INVALID_REQUEST`, `IO_ERROR`. No staging session is
+ * held or touched: the caller discards the staging folder after.
+ */
+export declare function ingestFinishFromTemp(request: IngestLeftRequest): Promise<IngestPlaced>;
+
+/**
+ * Removes `name` from `<projectRoot>/sources/` (the root still `rootIdentity`, `sources` reached
+ * by handle, never through a link) only while it is the file `placed` (the identity
+ * `ingestFinish` answered): a finish whose session ended meanwhile takes back what it created.
+ * Resolves `false` when nothing of ours is there (gone, or another file now holds the name, which
+ * stays). Rejects `INVALID_REQUEST` (not one plain name), `INGEST_PLACE_REFUSED {reason}`,
+ * `IO_ERROR`.
+ */
+export declare function ingestRemovePlaced(projectRoot: string, rootIdentity: IngestRootIdentity, name: string, placed: IngestRootIdentity): Promise<boolean>;
 
 /**
  * The name a file of `contentHash` sent as `name` places under first, `<stem>-<blake3:16>.<ext>`:

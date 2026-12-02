@@ -252,6 +252,15 @@ pub struct Contributes {
     pub ui: Option<UiContributions>,
     /// File commands (fc §3.11, plan 8L): `Some` whenever the key is present, as `hooks`.
     pub file_commands: Option<Vec<FileCommandContribution>>,
+    /// Role files (8J Task 8, plugins-first-class §3.2): package paths of role schema v1 JSON
+    /// files, named by their own `name`. `Some` whenever the key is present, as `hooks`.
+    pub roles: Option<Vec<String>>,
+    /// Saved-prompt files (8J Task 8): package paths of saved-prompt JSON files, named by their
+    /// own `name`. `Some` whenever the key is present.
+    pub prompts: Option<Vec<String>>,
+    /// Skill files (8J Task 8): package paths of `fin guide` Markdown files, named by their own
+    /// `slug`. `Some` whenever the key is present.
+    pub skills: Option<Vec<String>>,
     unsupported: Vec<String>,
 }
 
@@ -275,6 +284,15 @@ impl Contributes {
         }
         if self.hooks.is_some() {
             v.push(ContributionKind::Hooks);
+        }
+        if self.skills.is_some() {
+            v.push(ContributionKind::Skills);
+        }
+        if self.prompts.is_some() {
+            v.push(ContributionKind::Prompts);
+        }
+        if self.roles.is_some() {
+            v.push(ContributionKind::Roles);
         }
         if self.analyzers_present || !self.analyzers.is_empty() {
             v.push(ContributionKind::Analyzers);
@@ -319,6 +337,15 @@ impl Serialize for Contributes {
         }
         if let Some(hooks) = &self.hooks {
             m.serialize_entry(ContributionKind::Hooks.key(), hooks)?;
+        }
+        if let Some(x) = &self.skills {
+            m.serialize_entry(ContributionKind::Skills.key(), x)?;
+        }
+        if let Some(x) = &self.prompts {
+            m.serialize_entry(ContributionKind::Prompts.key(), x)?;
+        }
+        if let Some(x) = &self.roles {
+            m.serialize_entry(ContributionKind::Roles.key(), x)?;
         }
         if self.analyzers_present || !self.analyzers.is_empty() {
             m.serialize_entry(ContributionKind::Analyzers.key(), &self.analyzers)?;
@@ -366,6 +393,24 @@ impl<'de> Deserialize<'de> for Contributes {
                 }
                 "hooks" => {
                     c.hooks = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "skills" => {
+                    c.skills = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "prompts" => {
+                    c.prompts = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "roles" => {
+                    c.roles = Some(
                         serde_json::from_value(value)
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
@@ -429,7 +474,8 @@ impl<'de> Deserialize<'de> for Contributes {
 /// Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
 /// other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
 // The schema of `Contributes`, which serialises by hand. 8I's `settings`, `profiles` and
-// `suggestions` join it in the commit that consumes each (Tasks 12–14), with its feature row:
+// `suggestions` join it in the commit that consumes each (Tasks 12–14), with its feature row,
+// and 8J's `roles`, `prompts` and `skills` with the commit that consumes each (Tasks 9 to 11):
 // the manifest schema lists only what a host accepts (`tests/manifest_freeze.rs`), and their own
 // types are exported on their own (`export_schema`). `ui` joins it with the first `ui.*`
 // kind the host consumes, never before: `tests/manifest_freeze.rs` needs a `kind:ui.*` id in

@@ -32,7 +32,7 @@ import type { Audit, AuditInput } from "../control/audit.ts";
 import { requireAbsolute } from "../paths.ts";
 import { ANONYMOUS, personPresent } from "../principal.ts";
 import { scrubError, scrubParts } from "./scrub.ts";
-import type { Installed, Revoked } from "./lifecycle.ts";
+import type { Installed } from "./lifecycle.ts";
 import { type Asker, isVerifyFailure, type PluginsShape } from "./registries.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 
@@ -99,13 +99,6 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
 
   const verifyFailures = (by: Asker, results: ReadonlyArray<RegistryRefreshResult["results"][number]>): void => {
     for (const r of results) if (r.kind === "failed" && isVerifyFailure(r.error.code)) record(by, "registry.verifyFail", "failed", { registryId: r.id }, r.error.code);
-  };
-
-  const revocations = (by: Asker, revoked: ReadonlyArray<Revoked>, registryId: string | undefined): void => {
-    for (const r of revoked) {
-      const reg = registryId ?? plugins.tables.installedOne(r.id)?.registryId;
-      record(by, "plugin.revoke", "ok", { pluginId: r.id, version: r.version, ...(reg === undefined ? {} : { registryId: reg }) }, "PLUGIN_REVOKED");
-    }
   };
 
   /** The audit rows of an approval: the install or update, and the grants it added. */
@@ -178,7 +171,6 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
           Effect.tap((r) =>
             Effect.sync(() => {
               verifyFailures(by, r.results);
-              revocations(by, r.applied.revocations, undefined);
               for (const u of r.updates) installs(by, u, true);
             }),
           ),
@@ -189,15 +181,21 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
         ),
       );
     },
-    "plugin.list": () =>
-      guard(
+    "plugin.list": (_req?: unknown, options?: Options) => {
+      // Outside the chain (no options): no person present, so nothing is marked seen.
+      const by = askerOf(options ?? {});
+      return guard(
         "plugin.list",
         // `executables` (8C Decision 18) is in-process until the contract carries it.
         Effect.map(plugins.installed(), (list) => {
           const { executables: _executables, ...bundled } = plugins.bundled();
+          // A person's listing acknowledges the bundled plugins' grants it showed (#877): their
+          // notices end. An agent's listing does not count.
+          if (by.present) plugins.bundledSeen(bundled.plugins.filter((p) => p.ok).map((p) => p.id));
           return { plugins: list, bundled, ...(plugins.problems().length === 0 ? {} : { problems: plugins.problems() }) };
         }),
-      ),
+      );
+    },
     "plugin.search": (q: PluginSearchRequest) => guard("plugin.search", plugins.search(q)),
     "plugin.info": ({ id }: { readonly id: string }): Effect.Effect<PluginInfoResult, FinError> => guard("plugin.info", plugins.info(id)),
     "plugin.content.get": (req: PluginContentGetRequest, _options: Options): Effect.Effect<PluginContentResult, FinError> => guard("plugin.content.get", plugins.content.get(req)),
@@ -205,10 +203,8 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
       const by = askerOf(options);
       return guard(
         "plugin.plan",
-        lifecycle.plan(req, by).pipe(
-          Effect.tap(({ revoked }) => Effect.sync(() => revocations(by, revoked, undefined))),
-          Effect.map(({ plan }) => plan),
-        ),
+        // Its refresh's revocations were audited where they were applied (`advisories.ts`).
+        Effect.map(lifecycle.plan(req, by), ({ plan }) => plan),
       );
     },
     "plugin.discard": ({ planId }: { readonly planId: string }, options: Options) => guard("plugin.discard", lifecycle.discard(planId, askerOf(options))),
@@ -238,7 +234,7 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
       );
     },
     "plugin.enable": ({ id, projectId }: { readonly id: string; readonly projectId?: string | undefined }, options: Options) =>
-      guard("plugin.enable", Effect.map(audited(askerOf(options), "plugin.enable", { pluginId: id, ...(projectId === undefined ? {} : { projectId }) }, lifecycle.enable(id, projectId === undefined ? undefined : { projectId, known: projectKnown?.(projectId) === true })), (plugin) => ({ plugin }))),
+      guard("plugin.enable", Effect.map(audited(askerOf(options), "plugin.enable", { pluginId: id, ...(projectId === undefined ? {} : { projectId }) }, lifecycle.enable(id, projectId === undefined ? undefined : { projectId, known: projectKnown?.(projectId) === true }, askerOf(options))), (plugin) => ({ plugin }))),
     "plugin.disable": ({ id }: { readonly id: string }, options: Options) =>
       guard("plugin.disable", Effect.map(audited(askerOf(options), "plugin.disable", { pluginId: id }, lifecycle.disable(id)), (plugin) => ({ plugin }))),
     "plugin.agents.set": ({ id, unasked }: PluginAgentsSetRequest, options: Options) =>
