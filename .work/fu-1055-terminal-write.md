@@ -8,4 +8,4 @@ Next step: hooks.test.ts + jobs folder green (heavy, --maxWorkers=3); L3 lands #
 
 Blockers/questions: none.
 
-Last verification: b4dbcbfeb — finisherd tsc 0; hooks.test.ts 18/18; jobs folder 35 files, 381 passed, 2 skipped (heavy, --maxWorkers=3). pnpm gates not yet run.
+Last verification: 74263c6dc — finisherd tsc 0; hooks.test.ts 20/20; jobs folder 35 files, 383 passed, 2 skipped (heavy, --maxWorkers=3). pnpm gates not yet run.
