@@ -236,6 +236,20 @@ pub(crate) fn create_dir(path: &Path) -> Result<(), Fail> {
     }
 }
 
+/// `create` (a host input's access is no different on Unix).
+pub(crate) fn create_input(path: &Path) -> Result<Opened, Fail> {
+    create(path)
+}
+
+/// Discards a file `create_input` made and the caller still holds: closed, then unlinked
+/// relative to its folder reached by a no-follow walk (`remove`), never by a path a link could
+/// redirect (best effort, as before).
+pub(crate) fn discard(created: Opened, path: &Path) -> Result<(), Fail> {
+    drop(created);
+    let _ = remove(path);
+    Ok(())
+}
+
 /// Unlinks the entry `path` names (a file or a link, never followed), below a no-follow walk.
 pub(crate) fn remove(path: &Path) -> Result<(), Fail> {
     let (parent, name) = walk(path)?;
@@ -303,7 +317,10 @@ fn sync_dir(dir: &OwnedFd) {
     }
 }
 
-pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
+pub(crate) use confined::{remove as remove_confined, remove_matching};
+
+/// The move (`commit::commit`): answers the identity of the file now at `to`.
+pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(u64, u64), Fail> {
     let (dir, name, os_name) = match plan.confine {
         Some(root) => {
             let walked = confined::open_dest_dir(root, plan.confine_id, to)?;
@@ -324,7 +341,7 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
             native_no_replace(pfd, &src.anchor.name, dir.as_raw_fd(), &name)
         };
         match moved {
-            Ok(()) => return arrived(src, &dir, &name, cap),
+            Ok(()) => return arrived(src, &dir, &name, cap).map(|()| src.facts.id),
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
             // No atomic no-replace rename here: the copy path's fallback links a copy, never the
             // job's own file (a crash between its link and its unlink would leave the output with
@@ -532,22 +549,25 @@ fn arrived(src: &Opened, dir: &OwnedFd, name: &CStr, cap: u64) -> Result<(), Fai
 
 /// Across volumes: a private copy (`O_EXCL` beside the destination, 0600), given the plan's mode
 /// and renamed into place (over the destination, or never over one); then the source is removed
-/// if it is still the checked file. A cancel, a full disk or a refused rename removes the copy.
+/// if it is still the checked file (unless `keep_source`). A cancel, a full disk or a refused
+/// rename removes the copy. Answers the copy's identity, from its own descriptor.
 fn copy_across(
     src: &Opened,
     dir: &OwnedFd,
     name: &CStr,
     os_name: &OsStr,
     plan: &Plan,
-) -> Result<(), Fail> {
+) -> Result<(u64, u64), Fail> {
     plan.check_cancel()?;
     let tmp = cname(&temp_name(os_name))?;
     let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let fd = openat(dir.as_raw_fd(), &tmp, flags, 0o600).map_err(Fail::io)?;
     let mut out = File::from(fd);
     let dfd = dir.as_raw_fd();
+    let mut id = (0, 0);
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| plan.mode.map_or(Ok(()), |m| fchmod(&out, m)))
+        .and_then(|()| facts(&out).map(|f| id = f.id))
         .and_then(|()| {
             if plan.replace {
                 renameat(dfd, &tmp, dfd, name).map_err(rename_fail)
@@ -560,9 +580,18 @@ fn copy_across(
         return Err(f);
     }
     sync_dir(dir);
+    // The name must now hold the copy written: a temporary swapped before its rename is refused.
+    if !stat_nofollow(dfd, name).is_ok_and(|st| facts_of(&st).id == id) {
+        return Err(Fail::new(
+            Reason::Changed,
+            "the copy was swapped before it was moved",
+        ));
+    }
     let pfd = src.anchor.parent.as_raw_fd();
-    if stat_nofollow(pfd, &src.anchor.name).is_ok_and(|st| facts_of(&st).id == src.facts.id) {
+    let ours =
+        stat_nofollow(pfd, &src.anchor.name).is_ok_and(|st| facts_of(&st).id == src.facts.id);
+    if ours && !plan.keep_source {
         unlinkat(pfd, &src.anchor.name);
     }
-    Ok(())
+    Ok(id)
 }

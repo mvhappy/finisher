@@ -148,17 +148,7 @@ fn touched_only(project: &Project, touched: &[TrackAt]) -> Project {
                     if touched.contains(&at) {
                         t.clone()
                     } else {
-                        Track {
-                            id: t.id.clone(),
-                            kind: t.kind,
-                            name: t.name.clone(),
-                            mute: t.mute,
-                            solo: t.solo,
-                            lock: t.lock,
-                            gain: t.gain,
-                            items: Vec::new(),
-                            transitions: Vec::new(),
-                        }
+                        untouched(t)
                     }
                 })
                 .collect(),
@@ -176,6 +166,21 @@ fn touched_only(project: &Project, touched: &[TrackAt]) -> Project {
         fonts: project.fonts.clone(),
         #[cfg(any(feature = "test-skew-additive", feature = "test-skew-breaking"))]
         skew_probe: project.skew_probe,
+    }
+}
+
+/// `track` as an empty shell: its id, kind and settings, with no items or transitions.
+fn untouched(track: &Track) -> Track {
+    Track {
+        id: track.id.clone(),
+        kind: track.kind,
+        name: track.name.clone(),
+        mute: track.mute,
+        solo: track.solo,
+        lock: track.lock,
+        gain: track.gain,
+        items: Vec::new(),
+        transitions: Vec::new(),
     }
 }
 

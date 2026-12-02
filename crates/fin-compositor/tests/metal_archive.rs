@@ -31,6 +31,27 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
+/// Opens `path` on `gpu`; `false` (the test skips) only on a paravirtual GPU, which writes binary
+/// archives `newLibraryWithURL` refuses ("Invalid library file": GitHub's macOS runners, a VM's
+/// "Apple Paravirtual device"), so Finisher keeps none there (`fin-workers`' recorder checks
+/// it, #876, #228). Any other device must read back what it wrote.
+fn reads_back(gpu: &Gpu, path: &Path) -> bool {
+    match gpu.use_metal_archive(path) {
+        Ok(()) => true,
+        Err(e) => {
+            let name = gpu.info().name;
+            assert!(
+                name.contains("Paravirtual"),
+                "{name} cannot open the archive it wrote: {e}"
+            );
+            eprintln!(
+                "notice: {name} cannot open its own Metal archive as a library ({e}); skipping"
+            );
+            false
+        }
+    }
+}
+
 /// Records `Compositor::warm`'s pipelines into `path`; returns how many it built.
 fn record(path: &Path) -> Option<usize> {
     let gpu = open()?;
@@ -54,7 +75,9 @@ fn a_recorded_archive_builds_every_warm_pipeline_without_a_compile() {
     let bytes = std::fs::read(&path).unwrap();
 
     let gpu = open().unwrap();
-    gpu.use_metal_archive(&path).unwrap();
+    if !reads_back(&gpu, &path) {
+        return;
+    }
     let mut c = Compositor::new(&gpu);
     assert_eq!(c.warm(&gpu).unwrap(), n);
     let s = gpu.metal_archive_stats().unwrap();
@@ -128,7 +151,9 @@ fn an_archive_without_the_pipelines_only_misses() {
     drop(gpu);
 
     let gpu = open().unwrap();
-    gpu.use_metal_archive(&foreign).unwrap();
+    if !reads_back(&gpu, &foreign) {
+        return;
+    }
     let mut c = Compositor::new(&gpu);
     let n = c.warm(&gpu).unwrap();
     let s = gpu.metal_archive_stats().unwrap();
