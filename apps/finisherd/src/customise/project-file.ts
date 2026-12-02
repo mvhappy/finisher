@@ -216,8 +216,8 @@ export class ProjectFiles {
     this.#d = d;
   }
 
-  #read(projectId: string): ProjectFileRead {
-    const dir = this.#d.dirOf(projectId);
+  #read(projectId: string, at?: string): ProjectFileRead {
+    const dir = at ?? this.#d.dirOf(projectId);
     return dir === undefined ? { kind: "none" } : readProjectFile(dir);
   }
 
@@ -230,8 +230,8 @@ export class ProjectFiles {
    * record (the packs a profile comes from are the snapshot's own key), `trusted` is the file when
    * it applies with those packs.
    */
-  layer(projectId: string): { readonly key: string; readonly trusted: (packs: ReadonlyArray<SnapshotPack>) => ProjectCustomise | null } {
-    const read = this.#read(projectId);
+  layer(projectId: string, dir?: string): { readonly key: string; readonly trusted: (packs: ReadonlyArray<SnapshotPack>) => ProjectCustomise | null } {
+    const read = this.#read(projectId, dir);
     const trustedHash = this.#d.trustOf(projectId)?.customiseHash;
     const file = read.kind === "file" ? sha256(read.bytes) : read.kind === "unreadable" ? `${read.reason}:${read.message}` : NO_FILE;
     return { key: JSON.stringify([read.kind, file, trustedHash ?? null]), trusted: (packs) => projectFileState(read, trustedHash, packs).trusted };

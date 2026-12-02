@@ -29,7 +29,7 @@ import { finError } from "../errors.ts";
 import { findProfile, splitId } from "./packs.ts";
 import { aliasOk, isContentName, refLooksLikePath } from "./refs.ts";
 import type { Snapshot, SnapshotPack } from "./types.ts";
-import { kernelValueProblem, settingProjectProblem, settingValueOk } from "./values.ts";
+import { kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge } from "./values.ts";
 
 /** The layers `customise.set` names. */
 export type SetLayer = "server" | "user" | "local" | "project" | "folder";
@@ -85,7 +85,7 @@ export function checkSet(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<
   if (!forProject && ask.projectId !== undefined) throw invalid("projectId", "notForLayer");
   if (value === undefined) throw invalid("value", "invalidValue", key);
   const removing = value === null;
-  if (!removing && JSON.stringify(value).length > CUSTOMISE_VALUE_JSON_MAX) throw finError("INVALID_REQUEST", `customise.set: the value of ${key} is longer than ${CUSTOMISE_VALUE_JSON_MAX} characters as JSON`, { field: "value", reason: "tooLarge", key, max: CUSTOMISE_VALUE_JSON_MAX });
+  if (!removing && valueTooLarge(value)) throw finError("INVALID_REQUEST", `customise.set: the value of ${key} is longer than ${CUSTOMISE_VALUE_JSON_MAX} characters as JSON`, { field: "value", reason: "tooLarge", key, max: CUSTOMISE_VALUE_JSON_MAX });
 
   if (key.startsWith(NAMES_PREFIX)) {
     const [, kind, short, ...rest] = key.split(".");

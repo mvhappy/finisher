@@ -20,5 +20,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     const chain = chainOf(options);
     return chain?.origin !== undefined && personPresent(ctx.principalOf(options), chain.origin);
   };
-  return customiseHandlers({ guard: ctx.guard, sources: c.sources, writer: c.writer, principalOf: ctx.principalOf, presentOf, audit: ctx.audit });
+  // A closed project's folder as the chain authorized it (`projectReach`): the handler reads there.
+  const authorizedDir = (options: object, projectId: string) => chainOf(options)?.facts.indexedDirs?.[projectId];
+  return customiseHandlers({ guard: ctx.guard, sources: c.sources, writer: c.writer, principalOf: ctx.principalOf, presentOf, authorizedDir, audit: ctx.audit });
 };

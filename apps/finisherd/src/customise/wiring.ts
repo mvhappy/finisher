@@ -80,8 +80,8 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
       }
       return factsOf(report.manifest, templateNames(dir, report.manifest));
     },
-    prompts: (projectId): PromptNames => promptNames(prompts.list(projectId)),
-    project: (projectId) => projectFiles.layer(projectId),
+    prompts: (projectId, dir): PromptNames => promptNames(prompts.list(projectId, dir)),
+    project: (projectId, dir) => projectFiles.layer(projectId, dir),
   });
   d.plugins.content.useLocal(packs.content());
   const writer = new LayerWriter({ serverData: d.serverData, store, patchSection, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trust: d.agent.ruleStore });

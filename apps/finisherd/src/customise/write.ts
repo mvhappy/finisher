@@ -20,8 +20,12 @@
 // old document. At most `QUEUE_MAX` wait per target (past it `INVALID_REQUEST {field: layer,
 // reason: busy}`); one whose caller left before its turn (`signal`) never starts, and one that
 // started finishes with its `commit` (the audit) inside the same turn, so nothing is written
-// unaudited. A project's write first checks that its folder still holds that project
-// (`finisher.project.json`'s id): a stale index entry never sends it into another project; an edit changes only its own field and keeps everything else as read; and a write
+// unaudited; a waiter whose caller leaves frees its slot at once. A project's write checks that
+// its folder still holds that project (`finisher.project.json`'s id) inside the write's own job,
+// right before the comparison and again before the rename (`path-files.ts`; the window from that
+// last check to the rename stays, as for the file itself): a stale index entry never sends it into
+// another project. A reply past the worker's deadline is an unknown outcome: the file holding the
+// new bytes means it landed (trust moved, audited), anything else is `late`; an edit changes only its own field and keeps everything else as read; and a write
 // whose output its layer's reader could not read back (`CONFIG_FILE_MAX`) is refused
 // `INVALID_REQUEST {field: value, reason: fileFull}` before anything changes.
 
@@ -183,9 +187,21 @@ export class LayerWriter {
       return Promise.reject(finError("INVALID_REQUEST", `customise.set: ${QUEUE_MAX} writes already wait for this layer`, { field: "layer", reason: "busy", layer: c.layer, max: QUEUE_MAX, ...(projectId === undefined ? {} : { projectId }) }, "retry in a moment"));
     }
     this.#pending.set(target, pending + 1);
+    // Its slot is freed once: when it ends, or as soon as its caller leaves before its turn.
+    let held = true;
+    let started = false;
+    const free = () => {
+      if (!held) return;
+      held = false;
+      const left = (this.#pending.get(target) ?? 1) - 1;
+      if (left <= 0) this.#pending.delete(target);
+      else this.#pending.set(target, left);
+    };
+    run.signal?.addEventListener("abort", () => (started ? undefined : free()), { once: true });
     const turn = (this.#turns.get(target) ?? Promise.resolve()).then(async () => {
       // The caller left before this write's turn: it never starts.
       if (run.signal?.aborted === true) throw finError("INVALID_REQUEST", "customise.set: the caller left before the write started", { field: "layer", reason: "cancelled" });
+      started = true;
       const written = await this.#write(c, projectId, packs, by);
       run.commit?.(written);
       return written;
@@ -193,9 +209,7 @@ export class LayerWriter {
     const tail = turn.catch(() => undefined);
     this.#turns.set(target, tail);
     void tail.then(() => {
-      const left = (this.#pending.get(target) ?? 1) - 1;
-      if (left <= 0) this.#pending.delete(target);
-      else this.#pending.set(target, left);
+      free();
       if (this.#turns.get(target) === tail) this.#turns.delete(target);
     });
     return turn;
@@ -262,7 +276,6 @@ export class LayerWriter {
     if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
     const path = join(dir, PROJECT_CUSTOMISE_FILE);
     const io = this.#d.files ?? workerIo;
-    await this.#sameProject(io, dir, projectId);
     const got = await io.read(path, CONFIG_FILE_MAX);
     if (got === "late") throw projectRefused(projectId, "late", "its folder does not answer");
     if ("notRegular" in got) throw projectRefused(projectId, "notRegular", "not a regular file (a link, a folder or a FIFO)");
@@ -288,8 +301,18 @@ export class LayerWriter {
     const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
     if (bytes.length > CONFIG_FILE_MAX) throw fileFull("project", bytes.length, projectId);
     const doc = parseProjectFile(next);
-    const wrote = await io.write({ path, bytes, mode, before: before.kind === "file" ? hashOf(before.bytes) : null });
+    // The folder's identity is checked in the write's own job, right before the comparison and again
+    // before the rename (`path-files.ts` `writeFileAsk`): a stale index entry, or another project
+    // taking the folder after this read, is refused there (`anotherProject`).
+    const project = { file: join(dir, PROJECT_JSON), id: projectId, max: PROJECT_JSON_MAX };
+    let wrote = await io.write({ path, bytes, mode, before: before.kind === "file" ? hashOf(before.bytes) : null, project });
+    // A reply past the worker's deadline says nothing of the outcome: the file decides. Holding the
+    // new bytes, the write landed (moved and audited as any); else it is refused `late`.
+    if (wrote === "late") wrote = (await this.#landed(io, path, bytes)) ? { ok: true } : "late";
     if (wrote === "late") throw projectRefused(projectId, "late", "its folder does not answer");
+    if ("anotherProject" in wrote) {
+      throw finError("INVALID_REQUEST", `the folder recorded for project ${projectId} holds another project now (or none)`, { field: "projectId", reason: "anotherProject", projectId }, "open the project from where it is now, then retry");
+    }
     if ("changed" in wrote) throw projectRefused(projectId, "changed", "it changed while it was being written");
     if ("error" in wrote) throw projectRefused(projectId, wrote.error === "not a regular file" ? "notRegular" : "unreadable", wrote.error);
     const customiseHash = projectFileState({ kind: "file", bytes, doc }, undefined, packs).customiseHash!;
@@ -299,26 +322,10 @@ export class LayerWriter {
     return { customiseHash, trustMoved };
   }
 
-  /**
-   * The folder still holds `projectId` (its `finisher.project.json` names it), read in the path
-   * worker without following a link: a stale index entry (the project moved, another one sits in
-   * its old folder) is refused `INVALID_REQUEST {field: projectId, reason: anotherProject}`, so
-   * neither that project's file nor any trust record is touched.
-   */
-  async #sameProject(io: ProjectFileIo, dir: string, projectId: string): Promise<void> {
-    const got = await io.read(join(dir, PROJECT_JSON), PROJECT_JSON_MAX);
-    if (got === "late") throw projectRefused(projectId, "late", "its folder does not answer");
-    let id: unknown;
-    if (!("absent" in got) && !("notRegular" in got) && !("error" in got) && got.bytes !== undefined) {
-      try {
-        id = (JSON.parse(Buffer.from(got.bytes).toString("utf8")) as { id?: unknown } | null)?.id;
-      } catch {
-        id = undefined;
-      }
-    }
-    if (id !== projectId) {
-      throw finError("INVALID_REQUEST", `the folder recorded for project ${projectId} holds ${typeof id === "string" ? "another project" : "no project"} now`, { field: "projectId", reason: "anotherProject", projectId }, "open the project from where it is now, then retry");
-    }
+  /** Whether `path` holds exactly `bytes` now (read in the path worker, never through a link). */
+  async #landed(io: ProjectFileIo, path: string, bytes: Buffer): Promise<boolean> {
+    const got = await io.read(path, CONFIG_FILE_MAX);
+    return got !== "late" && "bytes" in got && got.bytes !== undefined && hashOf(Buffer.from(got.bytes)) === hashOf(bytes);
   }
 
   /** `raw` as a layer document that reads (`doc.ts`), else `SETTINGS_INVALID`: it is never overwritten. */

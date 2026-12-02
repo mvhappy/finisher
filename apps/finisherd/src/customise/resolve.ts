@@ -17,11 +17,10 @@
 // a project-layer value is never a path); one that does not fit is listed `invalidValue` or
 // `pathValue` and the next weaker layer answers.
 
-import { CUSTOMISE_VALUE_JSON_MAX } from "@finisher/contracts";
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
 import { findProfile } from "./packs.ts";
-import { kernelValueProblem, settingProjectProblem, settingValueOk } from "./values.ts";
+import { kernelValueProblem, settingProjectProblem, settingValueOk, valueTooLarge as tooLarge } from "./values.ts";
 import type { CustomiseLayer, Ignored, Overridden, Resolved, ResolveAsk, ResolvedValues, Snapshot } from "./types.ts";
 
 /** The value layers, weakest first (`folder` is in the order and never read). */
@@ -48,11 +47,6 @@ type KeySpec =
 
 const PROVIDER_PREFIX = "defaults.provider.";
 
-/**
- * Longer as JSON than `customise.get` carries a value (`CUSTOMISE_VALUE_JSON_MAX`): ignored
- * `tooLarge` at its own layer, so a valid value of another layer still answers (T10 re-review).
- */
-const tooLarge = (v: unknown): boolean => (JSON.stringify(v) ?? "").length > CUSTOMISE_VALUE_JSON_MAX;
 const PROFILES_ACTIVE = "profiles.active";
 
 /** A deep-frozen copy: what callers receive may be shared and must not change the table. */
@@ -207,7 +201,8 @@ class Resolution {
         continue;
       }
       known.push(key);
-      const fits = !tooLarge(value) && (spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value));
+      // The shape first (never recursive), then the size: a lock that fails either locks at the default.
+      const fits = (spec.kind === "kernel" ? kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value)) && !tooLarge(value);
       if (!fits) {
         this.badLocks.add(key);
         this.ignored.push({ layer: "managed", key, reason: "invalidValue" });

@@ -74,10 +74,11 @@ const SETTINGS = [
 /** A pack installed but switched off: its settings are still its own to edit or remove. */
 const OFF_ROW = { id: "@acme/off", version: "1.0.0", dir: join("store", "off"), kind: "content", enabled: false, state: "active", source: "registry" } as const;
 
-function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () => Promise<void>; projectIdOf?: (id: string) => string } = {}) {
+function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () => Promise<void>; index?: (id: string) => string | undefined; late?: "landed" | "lost" } = {}) {
   const store = new CustomiseStore({ db, tx: (f) => f() }, () => 1000);
   const local = new LocalPacks({ serverData: sd, validate: async () => ({ ok: false, errors: [] }), canonical: { style: (b) => b, template: (b) => b as never } });
-  const dirOf = (id: string) => (id === P || id === Q ? join(projects, id) : undefined);
+  // The project index (`over.index` changes it under a call).
+  const dirOf = (id: string) => (over.index !== undefined ? over.index(id) : id === P || id === Q ? join(projects, id) : undefined);
   const projectFiles = new ProjectFiles({ dirOf, trustOf: (id) => trust.get(id) });
   const sources = new LayerSources({
     files: layerFiles(sd, { settings: join(sd, "settings.json"), managed: join(sd, "managed-settings.json") }),
@@ -85,7 +86,7 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
     packs: local,
     rows: () => (over.packs === false ? [] : [{ id: "@acme/brand", version: "1.0.0", dir: join(sd, "store", "brand"), kind: "content", enabled: true, state: "active", source: "registry" }, { ...OFF_ROW, dir: join(sd, OFF_ROW.dir) }]),
     factsOfRow: async (r) => ({ settings: r.id === OFF_ROW.id ? [setting("level", "int", 1, ["user"], { min: 0, max: 9 })] : SETTINGS, profiles: [profile("client", { "ui.theme": "@acme/brand:night" })], definitions: { captionStyle: ["bold", "thin"] }, titles: { captionStyle: { bold: "msg.bold" } } }),
-    project: (id) => projectFiles.layer(id),
+    project: (id, dir) => projectFiles.layer(id, dir),
   });
   const env = hostEnv();
   const writer = new LayerWriter({
@@ -107,7 +108,10 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
       write: async (w) => {
         over.beforeWrite?.();
         await over.gate?.();
-        return writeFileAsk(w, env);
+        // A reply past the worker's deadline (`LATE`): after the write landed, or with nothing written.
+        if (over.late === "lost") return "late";
+        const wrote = writeFileAsk(w, env);
+        return over.late === "landed" ? "late" : wrote;
       },
     },
   });
@@ -701,5 +705,143 @@ describe("customise RPCs: re-review fixes", () => {
     expect(got).toMatchObject({ trustMoved: true, customiseHash: now.customiseHash });
     expect(now.status).toBe("trusted");
     expect(trust.get(P)).toEqual({ customiseHash: now.customiseHash });
+  });
+});
+
+// The T10 third review's findings (Codex, 2026-12-02), one test each (3 was rejected: no file
+// system offers compare-and-swap on a path; the comment in `path-files.ts` states the window).
+describe("customise RPCs: third-review fixes", () => {
+  const P_A = () => join(projects, P);
+
+  test("a_device_read_uses_the_folder_it_was_authorized_for", async () => {
+    const { ruleOf } = await import("@finisher/contracts");
+    const { resolve } = await import("../src/chain/resolve.ts");
+    const { rpcHandlers } = await import("../src/customise/rpc.ts");
+    const { customiseHashOf } = await import("../src/customise/project-file.ts");
+    // Folder A (authorized) holds P's file; folder B is where the index points once the call waits.
+    const b = mkdtempSync(join(tmpdir(), "fin-customise-b-"));
+    try {
+      writeJson(join(b, "finisher.project.json"), { id: P });
+      writeJson(join(b, PROJECT_CUSTOMISE_FILE), { values: { "ui.theme": "@acme/brand:b" } });
+      writeJson(projectFile(P), { values: { "ui.theme": "@acme/brand:a" } });
+      trust.set(P, { customiseHash: customiseHashOf(readFileSync(projectFile(P))) });
+      let index = P_A();
+      const { sources, writer } = harness({ index: (id) => (id === P ? index : undefined) });
+      const deps = { isOpen: () => false, dirOf: () => undefined, indexedDirOf: () => index, resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]) };
+      const r = await Effect.runPromise(resolve(ruleOf("customise.get"), { projectId: P }, deps));
+      // The index changes while the handler waits.
+      index = b;
+      const handlers = rpcHandlers({ customise: { sources, writer }, guard: (_t: string, e: unknown) => e, principalOf: (o: object) => (o as { principal: Principal }).principal, audit: { append: () => {} } } as never);
+      const got = await Effect.runPromise(handlers["customise.get"]({ projectId: P, keys: ["ui.theme"] }, { guard: {}, principal: person.principal, origin: () => undefined, facts: r.facts }) as Effect.Effect<{ values: Array<{ valueJson: string; layer: string }> }, FinError>);
+      expect(got.values[0]).toMatchObject({ layer: "project", valueJson: '"@acme/brand:a"' });
+    } finally {
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
+  test("a_folder_swapped_before_the_write_job_is_refused_in_it", async () => {
+    // Q takes P's folder after the customise file was read, before the write job runs.
+    const { h } = harness({ beforeWrite: () => writeJson(join(projects, P, "finisher.project.json"), { id: Q }) });
+    writeJson(projectFile(P), { values: {} });
+    const e = await fail(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "anotherProject"]);
+    expect(readJson(projectFile(P))).toEqual({ values: {} });
+    expect(rows).toEqual([]);
+  });
+
+  test("a_late_reply_after_the_write_landed_is_a_success", async () => {
+    const { h, projectFiles, sources } = harness({ late: "landed" });
+    writeJson(projectFile(P), { values: {} });
+    trust.set(P, { customiseHash: projectFiles.state(P, (await sources.build(P)).snapshot.packs).customiseHash! });
+    const got = await run(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    expect(got.trustMoved).toBe(true);
+    expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:night" } });
+    expect(rows.map((r) => r.details.key)).toEqual(["ui.theme"]);
+    expect(trust.get(P)?.customiseHash).toBe(got.customiseHash);
+  });
+
+  test("a_late_reply_with_nothing_written_is_a_failure", async () => {
+    const { h } = harness({ late: "lost" });
+    writeJson(projectFile(P), { values: {} });
+    const e = await fail(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "late"]);
+    expect(rows).toEqual([]);
+  });
+
+  test("removing_local_profiles_active_lets_the_next_layer_apply", async () => {
+    const { h } = harness();
+    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:client"] } } });
+    db.prepare("INSERT INTO customise_local (projectId, doc, updatedBy, updatedAt) VALUES (?, ?, ?, ?)").run(P, JSON.stringify({ profiles: { active: [], note: "kept" } }), "person:me", 1);
+    // An explicit empty list is a real choice: none on, from `local`.
+    const empty = await run(h["customise.get"]({ projectId: P, keys: ["profiles.active"] }, person));
+    expect(empty.values[0]).toMatchObject({ layer: "local", valueJson: "[]" });
+    await run(set(h, { layer: "local", projectId: P, key: "profiles.active", value: null }));
+    const row = db.prepare("SELECT doc FROM customise_local WHERE projectId = ?").get(P) as { doc: string };
+    expect(JSON.parse(row.doc)).toEqual({ profiles: { note: "kept" } });
+    // No `active` is "not set": the user's list applies.
+    const got = await run(h["customise.get"]({ projectId: P, keys: ["profiles.active"] }, person));
+    expect(got.values[0]).toMatchObject({ layer: "user", valueJson: '["@acme/brand:client"]' });
+  });
+
+  test("an_oversized_profiles_list_switches_nothing_on", async () => {
+    const big = Array.from({ length: 4000 }, (_, i) => `@acme/brand:p${i}`);
+    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:client"] } } });
+    const { h, sources } = harness();
+    db.prepare("INSERT INTO customise_local (projectId, doc, updatedBy, updatedAt) VALUES (?, ?, ?, ?)").run(P, JSON.stringify({ profiles: { active: big } }), "person:me", 1);
+    expect((await sources.build(P)).snapshot.activeProfiles.map((a) => [a.id, a.layer])).toEqual([["@acme/brand:client", "user"]]);
+    const got = await run(h["customise.get"]({ projectId: P, keys: ["profiles.active"] }, person));
+    expect(got.values[0]).toMatchObject({ layer: "user" });
+    // A `managed` lock of that size locks at the default: nothing on, and both say so.
+    writeJson(join(sd, "managed-settings.json"), { customise: { locks: { "profiles.active": big } } });
+    expect((await sources.build(P)).snapshot.activeProfiles).toEqual([]);
+    const locked = await run(h["customise.get"]({ projectId: P, keys: ["profiles.active"] }, person));
+    expect(locked.values[0]).toMatchObject({ layer: "managed", valueJson: "[]", locked: true });
+  });
+
+  test("a_deep_invalid_lock_locks_at_the_default_and_the_read_stands", async () => {
+    // As deep as the reader's 256 KiB cap lets a file be (V8's JSON is iterative: this does not throw today; the order is pinned).
+    const n = 120_000;
+    writeFileSync(join(sd, "managed-settings.json"), `{"customise":{"locks":{"ui.theme":${"[".repeat(n)}${"]".repeat(n)}}}}`);
+    const { h } = harness();
+    const got = await run(h["customise.get"]({ keys: ["ui.theme"] }, person));
+    expect(got.values[0]).toMatchObject({ layer: "managed", valueJson: "null", locked: true });
+    expect(got.ignored).toContainEqual({ layer: "managed", key: "ui.theme", reason: "invalidValue" });
+  });
+
+  test("aborted_waiters_free_their_queue_slots", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let gated = true;
+    let entered = false;
+    const { h, writer } = harness({ gate: () => (gated ? ((gated = false), (entered = true), gate) : Promise.resolve()) });
+    writeJson(projectFile(P), { values: {} });
+    const held = Effect.runPromise(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    await expect.poll(() => entered).toBe(true);
+    const waiters = Array.from({ length: 15 }, () => Effect.runFork(set(h, { layer: "project", projectId: P, key: "ui.layout", value: "@acme/brand:wide" })));
+    await expect.poll(() => writer.queued("project", P)).toBe(16);
+    for (const w of waiters) await Effect.runPromise(Fiber.interrupt(w));
+    expect(writer.queued("project", P)).toBe(1);
+    const live = Effect.runPromise(set(h, { layer: "project", projectId: P, key: "defaults.captions.style", value: "@acme/brand:bold" }));
+    release();
+    await held;
+    await live;
+    expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:night", "defaults.captions.style": "@acme/brand:bold" } });
+  });
+
+  test("an_io_failure_in_the_last_check_is_an_error_not_a_conflict", async () => {
+    const path = join(projects, P, "f.json");
+    writeFileSync(path, "{}");
+    const before = `sha256:${createHash("sha256").update("{}").digest("hex")}`;
+    let calls = 0;
+    // The calls on the path: its lstat, the comparison, the staging; the last check then fails.
+    const env = {
+      ...hostEnv(),
+      around: <T>(p: string, f: () => T): T => {
+        if (p === path && ++calls === 4) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+        return f();
+      },
+    };
+    expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, env)).toEqual({ error: "EACCES" });
+    expect(readFileSync(path, "utf8")).toBe("{}");
   });
 });

@@ -45,6 +45,8 @@ export interface CustomiseHandlerDeps {
   readonly principalOf: (options: object) => Principal;
   /** Whether a person is present on the call (`principal.ts` `personPresent` with the chain's origin; fails closed). */
   readonly presentOf: (options: object) => boolean;
+  /** The folder the chain authorized for a closed project (`RuleFacts.indexedDirs`): read there, never looked up again. */
+  readonly authorizedDir?: (options: object, projectId: string) => string | undefined;
   readonly audit: { append(input: AuditInput): void };
   /** Task 13's hook point: a write of a pinned key (`profiles.active`, `ui.keymap`). */
   readonly pinned?: (w: { readonly layer: string; readonly projectId?: string; readonly key: string; readonly value: unknown }) => void;
@@ -70,7 +72,10 @@ const ignoredOut = (i: Ignored) => ({ layer: i.layer, ...(i.key === undefined ? 
 const problemOut = (p: LayerProblem) => ({ layer: p.layer as CustomiseLayer, reason: p.reason, ...(p.code === undefined ? {} : { code: p.code }), message: p.message });
 
 export function customiseHandlers(d: CustomiseHandlerDeps) {
-  const build = (projectId: string | undefined) => Effect.tryPromise({ try: () => d.sources.build(projectId), catch: toFinError });
+  const build = (projectId: string | undefined, options?: object) => {
+    const dir = projectId === undefined || options === undefined ? undefined : d.authorizedDir?.(options, projectId);
+    return Effect.tryPromise({ try: () => d.sources.build(projectId, dir === undefined ? {} : { dir }), catch: toFinError });
+  };
 
   return {
     "customise.get": ({ projectId, keys }: { projectId?: string; keys?: ReadonlyArray<string> }, options: object) =>
@@ -78,7 +83,7 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
         "customise.get",
         Effect.gen(function* () {
           const audience: Audience = d.presentOf(options) ? "person" : "agent";
-          const { snapshot, problems } = yield* build(projectId);
+          const { snapshot, problems } = yield* build(projectId, options);
           const r = resolveValues(snapshot, { ...(projectId === undefined ? {} : { projectId }), ...(keys === undefined ? {} : { keys }), audience });
           // A value longer than an answer carries is ignored at its own layer by the resolver (`tooLarge`),
           // so a valid weaker or stronger one still answers.
@@ -96,7 +101,7 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
         "customise.names",
         Effect.gen(function* () {
           const audience: Audience = d.presentOf(options) ? "person" : "agent";
-          const { snapshot } = yield* build(projectId);
+          const { snapshot } = yield* build(projectId, options);
           const listing = listNames(snapshot, kind, audience);
           const definitions = listing.definitions.map((x) => ({ id: x.id, ...(x.title === undefined ? {} : { title: x.title }), ...(audience === "person" && x.layer !== undefined ? { layer: x.layer } : {}) }));
           if (audience === "agent" || listing.shorts === undefined) return { kind, definitions };

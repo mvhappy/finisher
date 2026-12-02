@@ -36,7 +36,7 @@ import { parseDoc, parseManaged } from "./doc.ts";
 import { KERNEL_CAPTION_PRESETS } from "./kernel-names.ts";
 import { type LayerProblem, type LocalPacks, type PackFacts, type PackRead, type PackRow, PERSON_LAYERS } from "./local-packs.ts";
 import type { LayerFiles } from "./paths.ts";
-import { kernelValueProblem } from "./values.ts";
+import { kernelValueProblem, valueTooLarge } from "./values.ts";
 import type { CustomiseStore } from "./store.ts";
 import type { ActiveProfile, CustomiseLayer, ManagedDoc, Snapshot, SnapshotPack } from "./types.ts";
 
@@ -57,6 +57,11 @@ export interface ProjectLayer {
   readonly trusted: (packs: ReadonlyArray<SnapshotPack>) => ProjectCustomise | null;
 }
 
+/** Where a project is read from: the folder the chain authorized (`RuleFacts.indexedDirs`), never looked up again. */
+export interface BuildAt {
+  readonly dir?: string;
+}
+
 export interface SourcesDeps {
   readonly files: LayerFiles;
   readonly store: CustomiseStore;
@@ -65,9 +70,9 @@ export interface SourcesDeps {
   readonly rows: () => ReadonlyArray<PackRow>;
   /** An installed pack's facts from its store folder; a throw leaves it out (`packInvalid`). */
   readonly factsOfRow: (row: PackRow) => Promise<PackFacts>;
-  readonly prompts?: (projectId?: string) => PromptNames;
-  /** The project file (`ProjectFiles.layer`); absent, a project's layer is `null`. */
-  readonly project?: (projectId: string) => ProjectLayer;
+  readonly prompts?: (projectId?: string, dir?: string) => PromptNames;
+  /** The project file (`ProjectFiles.layer`, from `dir` when given); absent, a project's layer is `null`. */
+  readonly project?: (projectId: string, dir?: string) => ProjectLayer;
   /** The kernel key table (`KERNEL_KEYS` unless a test passes another). */
   readonly kernel?: ReadonlyArray<KernelKey>;
 }
@@ -126,10 +131,13 @@ function lockedProfiles(managed: ManagedDoc): ReadonlyArray<string> | undefined 
   return activeListOk(v) ? (v as string[]) : [];
 }
 
-/** A `profiles.active` list as the resolver admits one (`values.ts`: refs, each once); another switches none on. */
+/**
+ * A `profiles.active` list as the resolver admits one (`values.ts`: refs, each once, no longer than
+ * an answer carries); another switches none on, so the snapshot applies what `get` reports.
+ */
 function activeListOk(v: unknown): boolean {
   const row = KERNEL_KEYS.find((k) => k.name === PROFILES_ACTIVE);
-  return row !== undefined && kernelValueProblem(row, PROFILES_ACTIVE, v) === undefined;
+  return row !== undefined && kernelValueProblem(row, PROFILES_ACTIVE, v) === undefined && !valueTooLarge(v);
 }
 
 const PROFILES_ACTIVE = "profiles.active";
@@ -146,7 +154,7 @@ export class LayerSources {
   }
 
   /** The snapshot for `projectId` (server-wide without one), and what did not apply. */
-  async build(projectId?: string): Promise<Built> {
+  async build(projectId?: string, at: BuildAt = {}): Promise<Built> {
     const { files } = this.#d;
     const managed = managedOf(
       layerOf(
@@ -173,8 +181,8 @@ export class LayerSources {
       localRow === undefined ? { key: "absent" } : "invalid" in localRow ? { key: localRow.text, problem: { layer: "local", reason: "unreadable", message: `local: ${localRow.invalid}` } } : { key: localRow.text, value: localRow.doc };
     const rows = [...this.#d.rows()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const personal = await Promise.all(PERSON_LAYERS.map((l) => this.#d.packs.read(l)));
-    const prompts = this.#d.prompts?.(projectId);
-    const project = projectId === undefined ? undefined : this.#d.project?.(projectId);
+    const prompts = this.#d.prompts?.(projectId, at.dir);
+    const project = projectId === undefined ? undefined : this.#d.project?.(projectId, at.dir);
 
     const key = JSON.stringify([
       managed.key,
@@ -185,6 +193,7 @@ export class LayerSources {
       personal.map(packKey),
       prompts ?? null,
       project?.key ?? null,
+      at.dir ?? null,
     ]);
     const slot = projectId ?? "";
     const hit = this.#built.get(slot);
