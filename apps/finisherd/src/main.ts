@@ -342,7 +342,7 @@ export const serve = ({
         tickets,
         connections: everyConnection,
         credentials,
-        revokeDeps,
+        revokeDeps, ingest: { endDevice: ingest.revoke },
         nonces,
         capabilities: CAPABILITIES,
         journal: diagnostics.journal,

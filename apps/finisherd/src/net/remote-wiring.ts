@@ -55,6 +55,8 @@ export interface RemoteWiringDeps {
   readonly rewriteInfo: () => void;
   /** The remote listener's proof origins (Task 10; made after this wiring, so read late). */
   readonly remoteOrigins: () => ReadonlyArray<string>;
+  /** Remote ingest's sessions: a revoked device's end inside the revoke path (plan 2026-11-28 Task 8). */
+  readonly ingest?: { endDevice(id: string): unknown };
 }
 
 /** A timer for the server's lifetime. */
@@ -80,7 +82,7 @@ export const wireRemoteAccess = (d: RemoteWiringDeps) =>
     yield* every(ROUTES_POLL_MS, "route discovery", () => routes.poll());
     const tokens = new DeviceTokens();
     const revoke = (id: string, opts: DeviceRevokeOptions) =>
-      revokeDevice({ tickets: d.tickets, connections: d.connections, audit: d.audit, devices: d.devices, tokens }, id, opts);
+      revokeDevice({ tickets: d.tickets, connections: d.connections, audit: d.audit, devices: d.devices, tokens, ...(d.ingest === undefined ? {} : { ingest: d.ingest }) }, id, opts);
     const environment = new Environment({
       store: d.store,
       audit: d.audit,
