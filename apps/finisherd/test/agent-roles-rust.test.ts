@@ -74,6 +74,11 @@ describe("role and saved-prompt schemas in Rust", () => {
     }
   });
 
+  // Both sides run the one Rust parser (fin-node's binding is how finisherd validates now); what this
+  // pins is that the binding answers the crate's field and reason, and that finisherd's loaders carry
+  // them unchanged into their errors (`ROLE_INVALID`, a prompt's `INVALID_REQUEST.problem`). A
+  // prompt case reaches `loadPrompt` as a parsed value (as settings and project files do), so the
+  // file-text cases (`notJson`, `duplicateKey`) are the binding's and the roles' only.
   it("ts_and_rust_refuse_the_same_corpus", () => {
     expect(table.cases.length).toBeGreaterThan(30);
     for (const c of table.cases) {
