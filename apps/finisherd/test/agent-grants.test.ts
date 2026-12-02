@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Approval, FinError, ListedRule, Principal, Rule, Session } from "@finisher/contracts";
 import { Effect, Exit, Fiber } from "effect";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { AgentApprovals, agentAsk, MAX_WAITS_PER_SESSION, WAIT_POLL_MS } from "../src/agent/approvals.ts";
 import { grantPort, idemOf } from "../src/agent/grant-port.ts";
 import { manualClock, systemIds } from "../src/agent/clock.ts";
@@ -347,7 +347,12 @@ describe("remember into finisher.remembered.json (#678)", () => {
 
 // --- On a server --------------------------------------------------------------------------
 
+// One server for the tests that need nothing server-wide of their own (#1059: a server per test
+// crossed vitest's 5 s under load). Each test makes its own project, session and rules; a test
+// that restarts the server or moves its clock starts its own (`fresh`).
 describe("on a server", () => {
+  let base: string;
+  let shared: AgentServer;
   let server: AgentServer;
   let n = 0;
   const id = () => `01T${String(++n).padStart(23, "0")}`;
@@ -355,27 +360,44 @@ describe("on a server", () => {
   /** The crash point of `grant_survives_no_crash_double`. */
   let crash: { at: (() => void) | null; hang: boolean } = { at: null, hang: false };
 
-  beforeEach(() => {
-    serverData = join(dir, "server-data");
+  /** A started server over new data. */
+  async function fresh(): Promise<AgentServer> {
+    serverData = join(base, `server-data-${++n}`);
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
-    crash = { at: null, hang: false };
     server = new AgentServer(serverData, {
       afterGrantConsumed: () => {
         crash.at?.();
         return crash.hang ? new Promise<void>(() => {}) : Promise.resolve();
       },
     });
+    await server.start();
+    return server;
+  }
+
+  beforeAll(async () => {
+    base = mkdtempSync(join(tmpdir(), "agent-grants-server-"));
+    shared = await fresh();
+  });
+
+  beforeEach(() => {
+    crash = { at: null, hang: false };
+    server = shared;
   });
 
   afterEach(async () => {
-    await server.stop();
+    if (server === shared) for (const c of shared.clients.splice(0)) await c.close();
+    else await server.stop();
+  });
+
+  afterAll(async () => {
+    await shared?.stop();
+    if (base !== undefined) rmSync(base, { recursive: true, force: true });
   });
 
   /** A project, a session in a run, and an `ask checkpoint` rule for it. */
   async function setUp() {
-    await server.start();
     const local = await server.local();
-    const projectDir = join(dir, "P");
+    const projectDir = join(base, `P${++n}`);
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: projectDir, name: "P", rate: "30" })).projectId;
     asset = minted(await commit(local, projectId, tx(id(), 0, [addAsset()])));
     const opened = await open(server.core, local, projectId);
@@ -577,6 +599,8 @@ describe("on a server", () => {
   });
 
   test("grant_survives_no_crash_double: a crash between consume and commit loses the grant; the retry asks again, one commit in all", async () => {
+    // Its own server: it stops it and starts another on the same data.
+    await fresh();
     const { owner, projectId, session, a, credentialPath } = await setUp();
     const root = session.rootBranch!;
     const approvalId = String(details(await checkpoint(a, projectId, root, "c1"))!.approval);
@@ -617,6 +641,8 @@ describe("on a server", () => {
   });
 
   test("wait_timeout_is_pending_exit_8: the RPC answers allow, APPROVAL_DENIED on deny or expiry, APPROVAL_PENDING on timeout (repeatable)", async () => {
+    // Its own server: it moves the server's clock 31 minutes on.
+    await fresh();
     const { owner, projectId, session, a } = await setUp();
     const root = session.rootBranch!;
     const id1 = String(details(await checkpoint(a, projectId, root, "c1"))!.approval);
@@ -669,6 +695,9 @@ describe("on a server", () => {
 
   test("agent_cannot_answer_or_remember: every agent answer is refused, with or without remember", async () => {
     const { projectId, session, a, credentialPath } = await setUp();
+    // The server's allows before (other tests on this server remember some): the agent adds none.
+    const allows = () => server.agents.ruleStore.all().filter((r) => r.effect === "allow");
+    const before = allows();
     const approvalId = String(details(await checkpoint(a, projectId, session.rootBranch!))!.approval);
     for (const remember of [undefined, "session", "project", "projectLocal"]) {
       const e = await a.call("agent.approval.answer", { id: approvalId, decision: "allow", challenge: "x", ...(remember === undefined ? {} : { remember }) });
@@ -679,7 +708,7 @@ describe("on a server", () => {
     expect(code(await again.call("agent.approval.answer", { id: approvalId, decision: "deny", challenge: "x" }))).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY)$/);
     expect(server.core.store.approval(approvalId)!.status).toBe("open");
     expect(code(await a.call("agent.rules.add", { effect: "allow", command: "checkpoint", challenge: "x" }))).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY)$/);
-    expect(server.agents.ruleStore.all().filter((r) => r.effect === "allow")).toEqual([]);
+    expect(allows()).toEqual(before);
   });
 
   test("remember on a budget approval is INVALID_REQUEST", async () => {
@@ -693,8 +722,14 @@ describe("on a server", () => {
 
   describe("remember_adds_a_rule", () => {
     const listRules = async (owner: NdjsonClient, q: Record<string, unknown>) => ok<{ rules: ListedRule[]; projectRules?: string; rulesHash?: string }>(await owner.call("agent.rules.list", q));
-    const audits = async (owner: NdjsonClient) =>
-      ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", { kind: "agent.rule.add" })).entries;
+    const allAudits = async (owner: NdjsonClient) =>
+      ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", { kind: "agent.rule.add", limit: 1000 })).entries;
+    /** The `agent.rule.add` entries written since the test began (the server is shared). */
+    let earlier = new Set<string>();
+    beforeEach(async () => {
+      earlier = new Set((await allAudits(await server.console())).map((e) => JSON.stringify(e)));
+    });
+    const audits = async (owner: NdjsonClient) => (await allAudits(owner)).filter((e) => !earlier.has(JSON.stringify(e)));
 
     test("session: a local rule for the session; projectLocal: for the project; listed with source, removable, audited", async () => {
       const { owner, projectId, session, a } = await setUp();
