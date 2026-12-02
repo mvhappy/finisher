@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +71,14 @@ fn read_opt(path: &Path) -> Result<Option<Vec<u8>>, TufError> {
         Err(e) => Err(TufError::io("read", path, e)),
     }
 }
+
+/// How long a lock of a trust store waits for another holder (a refresh in this or another
+/// process) before the call fails: a stalled holder never keeps a refresh, and with it the host's
+/// lifecycle lock, waiting for ever (review, codex). A refresh of a local folder takes well under
+/// a second; thirty is a stall.
+pub const STORE_LOCK_WAIT: Duration = Duration::from_secs(30);
+/// How often a waiting lock tries again.
+const LOCK_POLL: Duration = Duration::from_millis(25);
 
 impl TrustStore {
     /// The store of the root whose SHA-256 is `root_sha256`, under `trust_base`
@@ -117,19 +126,46 @@ impl TrustStore {
             .map_err(|e| TufError::io("open", &p, e))
     }
 
-    /// The exclusive lock, waiting for other holders (a refresh in another process).
+    /// The exclusive lock, waiting for other holders (a refresh in another process) at most
+    /// [`STORE_LOCK_WAIT`].
     pub fn lock(&self) -> Result<StoreLock, TufError> {
-        let f = self.lock_file()?;
-        f.lock().map_err(|e| TufError::io("lock", &self.dir, e))?;
-        Ok(StoreLock { _file: f })
+        self.lock_within(STORE_LOCK_WAIT, false)
     }
 
-    /// The shared lock: readers wait for a refresh in progress, never for each other.
+    /// The shared lock: readers wait for a refresh in progress (at most [`STORE_LOCK_WAIT`]),
+    /// never for each other.
     pub(crate) fn lock_shared(&self) -> Result<StoreLock, TufError> {
+        self.lock_within(STORE_LOCK_WAIT, true)
+    }
+
+    /// The exclusive or `shared` lock, waiting at most `wait` for another holder; then
+    /// `IO_ERROR {op: lock, reason: timedOut}`. Polled, so nothing waits on after it returns.
+    pub(crate) fn lock_within(&self, wait: Duration, shared: bool) -> Result<StoreLock, TufError> {
         let f = self.lock_file()?;
-        f.lock_shared()
-            .map_err(|e| TufError::io("lock", &self.dir, e))?;
-        Ok(StoreLock { _file: f })
+        let deadline = Instant::now() + wait;
+        loop {
+            let tried = if shared {
+                f.try_lock_shared()
+            } else {
+                f.try_lock()
+            };
+            match tried {
+                Ok(()) => return Ok(StoreLock { _file: f }),
+                Err(fs::TryLockError::Error(e)) => return Err(TufError::io("lock", &self.dir, e)),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                    return Err(TufError::new(
+                        "IO_ERROR",
+                        format!(
+                            "lock {}: another refresh of this registry has held it for {} s",
+                            self.dir.display(),
+                            wait.as_secs_f32()
+                        ),
+                        serde_json::json!({ "op": "lock", "path": self.dir.display().to_string(), "reason": "timedOut" }),
+                    ));
+                }
+                Err(fs::TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
+            }
+        }
     }
 
     /// The exclusive lock if nobody holds the store, else `None`.
@@ -383,3 +419,7 @@ fn read_tree(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;
