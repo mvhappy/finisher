@@ -45276,7 +45276,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -45303,7 +45303,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -45315,6 +45315,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -45844,7 +45858,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -45871,7 +45885,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -45883,6 +45897,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -46477,7 +46505,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -46504,7 +46532,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -46516,6 +46544,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",

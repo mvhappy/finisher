@@ -24,6 +24,8 @@ import { testHooks } from "@finisher/fin-node";
 import { readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
 import { type ExportHooks, type ExportTarget, exportTarget, isShortName, PLACED, type PlacedEntry, shortNameIn } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
+import type { RunDecision } from "../src/plugins/host/command-run.ts";
+import { grantsDigest } from "../src/agent/egress-authorization.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
 import { until } from "./support/jobs.ts";
@@ -62,7 +64,7 @@ interface Rig {
   readonly hooks: ExportHooks;
   as(p: Principal): void;
   /** An export of `probe` (the probe's `args.probe`) as the current invoker, to `out` if given. */
-  run(probe: Record<string, unknown>, out?: string, command?: Record<string, unknown>): Promise<Exit.Exit<FileExported, FinError>>;
+  run(probe: Record<string, unknown>, out?: string, command?: Record<string, unknown>, decided?: RunDecision): Promise<Exit.Exit<FileExported, FinError>>;
   head(): Promise<number>;
   commit(t: Record<string, unknown>): Promise<CommittedTx>;
   /** The export jobs, newest last. */
@@ -119,8 +121,10 @@ async function rig(o: { readonly swept?: PromiseLike<unknown> } = {}): Promise<R
     as(p) {
       live = p;
     },
-    run: (probe, out, command = EXPORT) =>
-      Effect.runPromiseExit(files!.runExport(live, { projectId, plugin: { id: ID, version: VERSION, grants: [...GRANTS] }, command: command as never, args: { probe }, ...(out === undefined ? {} : { out }) })),
+    run: (probe, out, command = EXPORT, decided) =>
+      Effect.runPromiseExit(
+        files!.runExport(live, { projectId, plugin: { id: ID, version: VERSION, grants: [...GRANTS] }, command: command as never, args: { probe }, ...(out === undefined ? {} : { out }), ...(decided === undefined ? {} : { decided }) }),
+      ),
     head: async () => (await Effect.runPromise(projects.snapshot(projectId, "main"))).rev,
     commit: (t) => Effect.runPromise(projects.commit(projectId, t)) as Promise<CommittedTx>,
     jobs: () => cold.engine.list({ limit: 50 }).jobs.filter((j) => j.kind === FILE_KIND).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)),
@@ -208,6 +212,34 @@ async function written(r: Rig, before: number): Promise<JobView> {
 }
 
 describe("plugin.file export", () => {
+  // The #877 merge: an export runs a plugin, so it carries its call's egress decision as an import
+  // does. The plugin decided on is checked again before any job (`pluginChanged`), the call's
+  // one-time grant is spent at the submit, and the job holds the decision (`host.egress`).
+  test(
+    "export_carries_its_egress_decision",
+    async () => {
+      const r = await rig();
+      const decision = (version: string) => ({ plugin: ID, version, grants: grantsDigest(GRANTS), entry: "vtt", basis: { kind: "none" as const } });
+      // Another version than the installed one: refused before any job, the grant kept.
+      let spent = 0;
+      const changed = errorOf(await r.run(subs(), undefined, EXPORT, { authorization: decision("0.9.0"), spend: () => void spent++ }));
+      expect(changed).toMatchObject({ code: "CONFLICT", details: { reason: "pluginChanged" } });
+      expect(spent).toBe(0);
+      expect(r.jobs()).toHaveLength(0);
+      // The installed plugin: spent once at the submit, the job carries the decision beside its destination.
+      value(await r.run(subs(), undefined, EXPORT, { authorization: decision(VERSION), spend: () => void spent++ }));
+      expect(spent).toBe(1);
+      const host = (id: string) => JSON.parse((r.cold.control.db.prepare("SELECT host FROM jobs WHERE id = ?").get(id) as { host: string }).host) as { egress?: unknown; out?: unknown };
+      const job = r.jobs()[0]!;
+      expect(host(job.id).egress).toEqual(decision(VERSION));
+      expect(host(job.id).out).toBeDefined();
+      // A run with no decision (a person's) carries none.
+      value(await r.run(subs()));
+      expect(host(r.jobs().at(-1)!.id).egress).toBeUndefined();
+    },
+    LONG,
+  );
+
   test(
     "export_reads_held_snapshot",
     async () => {

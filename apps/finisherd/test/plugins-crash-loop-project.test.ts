@@ -292,7 +292,8 @@ describe("runtime", () => {
     f.control = openControlStore(f.serverData, { serverId: "sid-1", checkpoint: false });
     const again = new PluginTables(f.control);
     expect(again.crashLoops.of(ID)).toMatchObject([{ scope: PA }]);
-    const job = (project: string) => ({ id: "j", via: { plugin: `${ID}@1.0.0` }, project }) as unknown as JobView;
+    // Every job has an owner (here a person's): the stage hold reads it (8J Task 4).
+    const job = (project: string) => ({ id: "j", via: { plugin: `${ID}@1.0.0` }, project, owner: { kind: "local", id: "local" } }) as unknown as JobView;
     const of = (project: string) => jobRow((id) => again.installedFull(id), job(project), (id, scope) => again.crashLoops.looped(id, scope));
     expect("error" in of(PA) && of(PA)).toMatchObject({ error: { code: "PLUGIN_CRASH_LOOP", details: { projectId: PA } } });
     expect("row" in of(PB)).toBe(true);

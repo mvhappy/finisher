@@ -113,12 +113,6 @@ pub struct WorkerInput {
     /// GPU device nodes and driver files (sub-project 6 adds them, 6B-1).
     #[serde(default)]
     pub devices: Vec<DeviceRule>,
-    /// macOS only: the user's Metal shader cache folders a media worker reads and writes
-    /// (`com.apple.metal`, `com.apple.metalfe`, `com.apple.gpuarchiver` under
-    /// `$DARWIN_USER_CACHE_DIR`; owner option (b), 2026-11-29, #189), so it does not compile every
-    /// pipeline from scratch. Residual: it can write the caches the user's other apps read.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gpu_caches: Vec<PathBuf>,
     pub server_data: PathBuf,
     pub scope: WorkerScope,
 }

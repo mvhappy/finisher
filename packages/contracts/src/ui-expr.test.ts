@@ -39,6 +39,12 @@ test("expr_tables_come_from_the_export", () => {
   expect(UI_TABLES.contextPaths).toContain("selection.count");
   expect(UI_TABLES.elements).toContain("meter");
   expect(UI_TABLES.reservedElements).toEqual(["view"]);
+  expect(UI_TABLES.themeTokens.some((t) => t.name === "bg-canvas")).toBe(true);
+  expect(UI_TABLES.lockedTokens.some((t) => t.name === "focus-ring")).toBe(true);
+  expect(UI_TABLES.dockZones).toContain("floating");
+  expect(UI_TABLES.dockZones).toContain("window:secondary");
+  expect(UI_TABLES.baseThemes.dark["bg-canvas"]).toBeTypeOf("string");
+  expect(UI_TABLES.baseThemes.light["bg-canvas"]).toBeTypeOf("string");
 });
 
 test("expr_twin_truthiness", () => {

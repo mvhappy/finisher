@@ -45,6 +45,9 @@ import { mediaCapabilities } from "./media/caps.ts";
 import { MediaProxyTag, type ProxyService } from "./media/proxy.ts";
 import { refreshPolicy } from "./media/refresh-wiring.ts";
 import { LibraryServiceTag } from "./library/layer.ts";
+import { declaredStages, libraryStageGate, libraryRefusal, stagePluginOf } from "./analysis/stage-gate.ts";
+import { enablerReach } from "./library/stage-enablers.ts";
+import { egressNow, pluginRecordOrNone } from "./library/stage-hold.ts";
 import { cataloguedAt } from "./library/reach.ts";
 import type { AnalysesService } from "./analysis/api.ts";
 import { locateOrt } from "./analysis/ort.ts";
@@ -207,7 +210,25 @@ export const makeHandlerCtx = Effect.gen(function* () {
   // Then command rules (7B Task 2), for agent principals only; a person's allow is a one-time grant (Task 5).
   // Then protected branches (5E Task 6), for every principal without `branch.protected`.
   // Then the `PreCommand` and `PreMerge` hooks (7F Task 7): a rule's deny or ask comes first.
-  const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, lifts: agentRuntime.lifts, minutes: renderMinutes(registry), naming: agentRuntime.naming }), ...agentRuntime.hookWiring.policies];
+  // An agent's `library.set` that would turn on a stage able to send data out is refused (8J Task 4 review).
+  const stageDeps = { records: agentRuntime.pluginRecords, registered: (name: string) => library.stages.registered(name), library: (ref: string) => library.registry.resolve(ref) };
+  const stageGate = libraryStageGate(stageDeps);
+  // And again at the write, with the principal the chain carried (`library/admin.ts`).
+  library.stageGate = (principal, patch, current, present) => libraryRefusal(stageDeps, principal, patch, current, present);
+  // A stage runs only while its enabler reaches its library (8J Task 4 review, item iii).
+  const stageReach = enablerReach({
+    credential: (kind, id) => credentials.lookup({ kind: kind as never, id })?.principal,
+    device: (id) => deviceAccess.devices.get(id) !== undefined,
+  });
+  library.stages.enablerReaches = stageReach;
+  // And one whose plugin can send data out now runs only while a person who reaches the library turned it on (`library/stage-hold.ts`): at submission, and at dispatch.
+  library.stages.egressOf = (spec) => {
+    const of = spec.plugin !== undefined ? { plugin: spec.plugin, appInstalled: spec.appInstalled === true } : stagePluginOf({}, spec.name);
+    return of !== undefined && egressNow(pluginRecordOrNone(agentRuntime.pluginRecords, of.plugin), of.appInstalled);
+  };
+  library.stages.declared = () => declaredStages({});
+  if (pluginCommands !== undefined) pluginCommands.host.stageReach = stageReach;
+  const policies = [reach.policy, agentBranchLimitsExcept((p) => reach.covers(p)), protectedBranches, stageGate, commandRules(agentRuntime.rules, agents.store, { grants: agentRuntime.grants, lifts: agentRuntime.lifts, minutes: renderMinutes(registry), naming: agentRuntime.naming, plugins: agentRuntime.pluginRecords }), ...agentRuntime.hookWiring.policies];
   // A running session's rule ask becomes a durable card (7B Task 4): `APPROVAL_PENDING`.
   const agentAsk = agentAskPort(agentRuntime.approvals, agents.store, agentRuntime.approvalKey);
   /** An agent session's default branch, for `auth.whoami` (Decision 14a); none for any other principal. */

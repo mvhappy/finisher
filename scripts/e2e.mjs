@@ -20,7 +20,7 @@
 // After the builds, each scenario has a deadline (E2E_DEADLINE_MS, default 180 s): when it passes,
 // the server is killed and the script exits non-zero. Test hooks (scripts/e2e.test.mjs):
 // E2E_SERVER_CMD (a JSON array, `{serverData}` substituted) replaces the finisherd command,
-// and E2E_START_TIMEOUT_MS bounds the wait for its `finisherd.json` (default 30 s).
+// and E2E_START_TIMEOUT_MS bounds the wait for its `finisherd.json` (unset: no bound but the deadline).
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";

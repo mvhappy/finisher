@@ -50,8 +50,10 @@
 // without egress, and need `project:read` (`PLUGIN_PERMISSION_DENIED`); the destination is
 // checked before anything runs (`export.ts`' `exportTarget`: `EXPORT_DESTINATION`, an agent's
 // `PATH_NOT_ALLOWED`) and travels in the job's host state; the branch's snapshot is held as an
-// import's is; the job runs as an import's does (`runJob`); the kind's export handler places the
-// outputs (`placeExport`) and its answer, `FileExported`, is the run's.
+// import's is; the job runs as an import's does (`runJob`), carrying its call's egress decision
+// as an import's (`FileExportRequest.decided`: drift checked first, the grant spent at the submit,
+// `host.egress`); the kind's export handler places the outputs (`placeExport`) and its answer,
+// `FileExported`, is the run's.
 import { type FinError, isAgentSession, type JobView, type Principal, samePrincipal } from "@finisher/contracts";
 import type { CommittedTx, FileCommandContribution, FileExported, FileRun, JobRights, Permission, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
@@ -61,7 +63,8 @@ import type { JobEngine } from "../../jobs/api.ts";
 import { FILE_DEFAULT_TIMEOUT_S, type FileDirectionHandler, type FileOutputCtx, fileGrants, fileSubmit } from "../../jobs/kinds/plugin.file.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { type HostCalls, type Pinned, pinOf } from "../host/calls.ts";
-import { asError } from "../host/command-run.ts";
+import { drift, grantsDigest, type RunAuthorization } from "../../agent/egress-authorization.ts";
+import { asError, type RunDecision } from "../host/command-run.ts";
 import type { HostCommit } from "../host/commit-channel.ts";
 import { checkOutcome, type CommitAsInvoker, commitTx } from "../host/commit-tx.ts";
 import { principalClass } from "../host/keys.ts";
@@ -112,6 +115,13 @@ export interface FileImportRequest {
   readonly dryRun?: boolean;
   /** The invoker's own `tx.commit`, on its connection (`command-rpc.ts`' `CommitAsInvoker`). */
   readonly commit: CommitAsInvoker;
+  /**
+   * What the command rules decided for this call (8J Task 4 review, `egress-authorization.ts`),
+   * as `plugin.command.run` gets it: the plugin is checked again before any job (`drift`), the
+   * call's one-time grant is spent at the submit, the job carries the decision (`host.egress`)
+   * and its own commit the run's `RunAuthorization`.
+   */
+  readonly decided?: RunDecision;
 }
 
 export interface FileExportRequest {
@@ -123,6 +133,12 @@ export interface FileExportRequest {
   readonly args: unknown;
   /** A folder for the files (absolute, or relative to the project folder; Decision 6). */
   readonly out?: string;
+  /**
+   * What the command rules decided for this call, as for an import (`FileImportRequest.decided`):
+   * the plugin is checked again before any job (`drift`), the call's one-time grant is spent at
+   * the submit and the job carries the decision (`host.egress`). An export commits nothing.
+   */
+  readonly decided?: RunDecision;
 }
 
 /** What an import's commit must be, kept in its job's host state (`SubmitSpec.host.import`). */
@@ -176,6 +192,8 @@ interface Live {
   readonly seenAt?: HostCommit["seen"];
   readonly commit: CommitAsInvoker;
   readonly arm: Arm;
+  /** Whether the call was decided by the command rules: its commit is then the run's, authorized. */
+  readonly decided: boolean;
 }
 
 const fileTimeout = (name: string, timeoutS: number): FinError =>
@@ -235,9 +253,13 @@ export function makeFileRun(d: FileRunDeps) {
    * that ended, else gives up with that error. Any other way out (the caller gone) gives up too
    * before the release.
    */
-  const runJob = (principal: Principal, name: string, timeoutS: number, submit: Parameters<JobEngine["submit"]>[1], arm: Arm): Effect.Effect<unknown, FinError> =>
+  const runJob = (principal: Principal, name: string, timeoutS: number, submit: Parameters<JobEngine["submit"]>[1], arm: Arm, spend?: () => void): Effect.Effect<unknown, FinError> =>
     Effect.acquireUseRelease(
-      d.engine.submit({ kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, submit),
+      Effect.suspend(() => {
+        // From here plugin code may run: the grant the call consumed is used up (`FileImportRequest.decided`).
+        spend?.();
+        return d.engine.submit({ kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, submit);
+      }),
       (job) =>
         Effect.gen(function* () {
           let late = false;
@@ -274,6 +296,9 @@ export function makeFileRun(d: FileRunDeps) {
   const runImport = (principal: Principal, r: FileImportRequest): Effect.Effect<PluginCommandRunResult, FinError> =>
     Effect.gen(function* () {
       const name = `plugin:${r.plugin.id}/${r.command.name}`;
+      // The plugin the command rules decided on, resolved again here, before anything runs.
+      const changed = drift(r.decided?.authorization, { plugin: r.plugin.id, version: r.plugin.version, grants: grantsDigest(r.plugin.grants), entry: r.command.name });
+      if (changed !== undefined) return yield* Effect.fail(changed);
       const sessionRoot = d.sessionRootOf?.(principal);
       const invoker = { kind: principal.kind, id: principal.id, scopes: principal.scopes, projects: principal.projects };
       const rights = d.host.rightsOf(invoker, fileGrants("import", r.plugin.grants), sessionRoot);
@@ -300,15 +325,16 @@ export function makeFileRun(d: FileRunDeps) {
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
           const held = d.host.calls.hold(r.projectId, branch, pin);
-          live.set(held.id, { owner: { kind: principal.kind, id: principal.id }, name, projectId: r.projectId, branch, pin, rights, expected, dryRun: r.dryRun === true, ...(seenAt === undefined ? {} : { seenAt }), commit: r.commit, arm });
+          live.set(held.id, { owner: { kind: principal.kind, id: principal.id }, name, projectId: r.projectId, branch, pin, rights, expected, dryRun: r.dryRun === true, ...(seenAt === undefined ? {} : { seenAt }), commit: r.commit, arm, decided: r.decided?.authorization !== undefined });
           return held;
         }),
         (held) =>
           Effect.gen(function* () {
             const run: FileRun = { command: r.command.name, direction: "import", args: r.args as FileRun["args"], input, snapshot: { project: r.projectId, branch, rev: pin.rev, held: held.id } };
             const submit = fileSubmit(d.host, { owner: { kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, invoker, ...(sessionRoot === undefined ? {} : { sessionRoot }), plugin: r.plugin, run, location: r.source, project: r.projectId });
-            const host = { ...(submit.host as Record<string, unknown> | undefined), import: expected };
-            const answer = yield* runJob(principal, name, timeoutS, { ...submit, host, priority: "interactive" }, arm);
+            const egress = r.decided?.authorization;
+            const host = { ...(submit.host as Record<string, unknown> | undefined), import: expected, ...(egress === undefined ? {} : { egress }) };
+            const answer = yield* runJob(principal, name, timeoutS, { ...submit, host, priority: "interactive" }, arm, r.decided?.spend);
             return answer as PluginCommandRunResult;
           }),
         (held) =>
@@ -365,7 +391,9 @@ export function makeFileRun(d: FileRunDeps) {
       if (run.arm.disarmed) return yield* Effect.fail(finError("JOB_CANCELLED", `${run.name} was given up before it committed`, { name: run.name, job: ctx.job.id }));
       run.arm.writing = true;
       // In this hook, with no timer over it (module docs, step 3).
-      const out = yield* Effect.exit(commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: expected.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }) }));
+      // The run's own commit, host-only: its egress rule is the call's, already decided.
+      const authorized: RunAuthorization | undefined = run.decided ? { job: ctx.job.id, principal: run.owner, plugin: expected.via.plugin, command: expected.via.command, projectId: run.projectId, branch: run.branch } : undefined;
+      const out = yield* Effect.exit(commitTx(run.commit, { projectId: run.projectId, tx: checked.tx, pin: run.pin, rights: run.rights, via: expected.via, dryRun: run.dryRun, ...(run.seenAt === undefined ? {} : { seenAt: run.seenAt }), ...(authorized === undefined ? {} : { authorized }) }));
       // A failed call may still have written: only the import's own record answers it; a foreign
       // record, none, or a failed lookup keeps the refusal (module docs).
       if (Exit.isFailure(out)) {
@@ -385,6 +413,9 @@ export function makeFileRun(d: FileRunDeps) {
   const runExport = (principal: Principal, r: FileExportRequest): Effect.Effect<FileExported, FinError> =>
     Effect.gen(function* () {
       const name = `plugin:${r.plugin.id}/${r.command.name}`;
+      // The plugin the command rules decided on, resolved again here, before anything runs.
+      const changed = drift(r.decided?.authorization, { plugin: r.plugin.id, version: r.plugin.version, grants: grantsDigest(r.plugin.grants), entry: r.command.name });
+      if (changed !== undefined) return yield* Effect.fail(changed);
       const sessionRoot = d.sessionRootOf?.(principal);
       const invoker = { kind: principal.kind, id: principal.id, scopes: principal.scopes, projects: principal.projects };
       const rights = d.host.rightsOf(invoker, fileGrants("export", r.plugin.grants), sessionRoot);
@@ -413,7 +444,9 @@ export function makeFileRun(d: FileRunDeps) {
             const owner = { kind: principal.kind as JobView["owner"]["kind"], id: principal.id };
             const submit = fileSubmit(d.host, { owner, invoker, ...(sessionRoot === undefined ? {} : { sessionRoot }), plugin: r.plugin, run, out, project: r.projectId });
             const arm: Arm = { writing: false, disarmed: false };
-            return (yield* runJob(principal, name, r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S, { ...submit, priority: "interactive" }, arm)) as FileExported;
+            const egress = r.decided?.authorization;
+            const host = { ...(submit.host as Record<string, unknown> | undefined), ...(egress === undefined ? {} : { egress }) };
+            return (yield* runJob(principal, name, r.command.timeoutS ?? FILE_DEFAULT_TIMEOUT_S, { ...submit, host, priority: "interactive" }, arm, r.decided?.spend)) as FileExported;
           }),
         (held) => Effect.sync(() => held.release()),
       );

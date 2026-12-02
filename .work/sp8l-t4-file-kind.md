@@ -1,7 +1,7 @@
 # sp8l-t4-file-kind (#937, 8L Task 4)
 
 Goal: the `plugin.file` cold kind and input staging (plan 8L Task 4), test-first; stacked on sp8l-t3-sdk-file-commands.
-Status: four review rounds fixed; first queue entry cancelled (fin-errors job_codes: three codes lacked job/asset/fix), fixed and resubmitted (--skip-check).
+Status: review rounds fixed; job_codes fix in; #877 (egress SITES) merged and plugin.file classified (agreed with p5); resubmitted (--skip-check).
 Next step: land wait; then 8L Task 6 (export) after Task 5.
 Blockers/questions: none.
-Last verification: file_stage, fin-probe, fin-shm, clippy, fin-node build:test, finisherd vitest 193/193, plugin-file-kind 20/20, tsc, gates 63/63 on integration merged. Windows-only paths compiled (clippy x86_64-pc-windows-gnu), never run. After the fin-errors fix, on integration merged: regen, cargo test -p fin-errors, fmt, clippy, gates 65/65.
+Last verification: on integration with #877 merged: regen clean; cargo test fin-errors, fin-probe, fin-shm, fin-node file_stage; fmt; clippy; fin-node build:test; vitest 82 files 1084 pass, 2 fail (#1027, #1053 pre-existing); tsc; gates 66/66. Windows-only paths compiled only.
