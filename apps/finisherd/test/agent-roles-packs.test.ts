@@ -109,6 +109,7 @@ describe("starting a session of a pack's role", () => {
     // fin-node's `packRole`: the file checked as install validation does, with its qualified id.
     expect(packRole(REGISTRY, text)).toMatchObject({ ok: true, id: "@test/pack:scout", sha256: canonicalSha256(text) });
     expect(packRole("test", text)).toMatchObject({ ok: false, field: "pack", reason: "notPack" });
+    expect(packRole(REGISTRY, "{")).toMatchObject({ ok: false, reason: "notJson" });
     const b = await boot(content([pack(REGISTRY, [role("scout")])]));
     const { session } = await start(b.local, b.projectId, { role: "@test/pack:scout", mode: "draft" });
     // The branch and the session author keep the local name (§3.2); the record holds the id.
