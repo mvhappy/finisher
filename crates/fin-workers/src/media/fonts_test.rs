@@ -56,12 +56,18 @@ fn bytes_are_kept_while_their_file_is_unchanged() {
     assert_eq!(get(), Some(font.clone()));
     assert_eq!(get(), Some(font.clone()));
     assert_eq!(fonts.files_read(), 1);
-    // Replaced (another file there): read again.
+    // Replaced (another file there): read again. The old file stays linked under another name
+    // until the replacement is in place, so its inode cannot be handed to the replacement: a
+    // freed inode reused within one clock tick would carry the same size, mtime and ctime, and
+    // the stamp would rightly call it unchanged.
+    let old = d.path().join("old");
+    std::fs::hard_link(cache.join(&sha), &old).unwrap();
     std::fs::remove_file(cache.join(&sha)).unwrap();
     std::fs::write(d.path().join("new"), &font).unwrap();
     std::fs::rename(d.path().join("new"), cache.join(&sha)).unwrap();
     assert_eq!(get(), Some(font.clone()));
     assert_eq!(fonts.files_read(), 2);
+    std::fs::remove_file(&old).unwrap();
     // Other bytes, then a link to the right ones, then nothing: never the kept bytes.
     std::fs::write(cache.join(&sha), b"other bytes, longer").unwrap();
     assert_eq!(get(), None);

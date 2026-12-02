@@ -2,7 +2,7 @@
 //! records are candidates, the steps a candidate is rebased over (mirrors through copies), and
 //! the planner's conflicts, ids and authors.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

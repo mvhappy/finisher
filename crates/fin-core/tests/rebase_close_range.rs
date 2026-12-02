@@ -4,7 +4,7 @@
 //! outcome lane C listed, both ways: a stale close over a concurrent edit, and a stale edit
 //! over a committed close.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::moves::move_to;

@@ -1,7 +1,7 @@
 //! `asset.update` across histories (plan 7G Task 9, OD11, OD12): copies of its undo carried
 //! over two hops, rebased beside the font pins it moves, and the face a moved pin lands on.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

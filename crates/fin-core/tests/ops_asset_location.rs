@@ -3,7 +3,7 @@
 //! and `fp1:` fingerprints come only from replay and internal applies; `asset.hash` fills the
 //! hash later.
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::rebase::{Touch, footprint, split_diff};

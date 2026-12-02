@@ -5,8 +5,8 @@
 //! to the same state, is undone exactly, and rebased over a concurrent edit merges as the
 //! same request composed at the head does (a paper edit), or both orders converge.
 
-mod common;
-mod transcript_support;
+use crate::common;
+use crate::transcript_support;
 
 use common::stale::rebase_over;
 use common::*;

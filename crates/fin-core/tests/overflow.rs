@@ -7,7 +7,7 @@
 //! 972 px wide on 1080×1920, two lines). [`FakeMeasurer`] gives every character 0.5 em, so a
 //! 12-character word is 384 px at 64 px and 1200 px at 200 px.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
