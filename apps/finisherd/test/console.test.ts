@@ -340,20 +340,24 @@ describe("read-only, service and confirmed commands", () => {
     expect(nonsense!.code).toBe(2);
   });
 
+  // One `finisherd` process (#1058): each costs ~1 CPU-s to load, which a loaded machine stretches
+  // past the test's budget. The refusal is checked on the server the console then stops (not on a
+  // second one started after it), and `stop` runs in-process without a terminal (as a spawned
+  // `finisherd stop` with piped stdio does; the spawned console's exit codes are held by
+  // `read_only_commands_run_without_tty` and `console_without_server_is_server_unavailable`).
   test("stop_shuts_down_gracefully", async () => {
     const s = await start();
     const exited = new Promise<number | null>((r) => (s.child.exitCode !== null ? r(s.child.exitCode) : s.child.once("exit", r)));
-    const r = await spawned(["stop"]);
+    // `fin` is not the owner: `server.stop` is human-only for it, and the server keeps running.
+    const local = await connectProved(s, "local");
+    expect(codeOf(await local.call("server.stop", {}))).toBe("HUMAN_ONLY");
+    await local.close();
+    expect(s.child.exitCode).toBeNull();
+    const r = await run(["stop"], NOT_A_TERMINAL);
     expect(r.code).toBe(0);
     expect(r.out).toContain("stopped");
     expect(await exited).toBe(0);
     expect(existsSync(join(serverData, "finisherd.json"))).toBe(false);
-    // `fin` is not the owner: `server.stop` is human-only for it.
-    const again = await start();
-    const local = await connectProved(again, "local");
-    expect(codeOf(await local.call("server.stop", {}))).toBe("HUMAN_ONLY");
-    await local.close();
-    expect(again.child.exitCode).toBeNull();
   });
 
   test("audit_purge_with_the_word_typed_is_audited", async () => {
