@@ -607,6 +607,18 @@ export const PANEL_TABLES: PanelTables = {
       "accepted": true
     },
     {
+      "finisherdOrigin": "http://[0:0:0:0:0:0:0:1]:1234",
+      "accepted": true
+    },
+    {
+      "finisherdOrigin": "http://[192.0.2.1::]:1",
+      "accepted": false
+    },
+    {
+      "finisherdOrigin": "http://[::1:7777",
+      "accepted": false
+    },
+    {
       "finisherdOrigin": "http://finisherd.lan:7777",
       "accepted": false
     },
@@ -895,6 +907,24 @@ export const PANEL_TABLES: PanelTables = {
       "requestUrl": "ws://127.0.0.1:53111/rpc",
       "resourceType": "webSocket",
       "allowed": true
+    },
+    {
+      "finisherdOrigin": "http://[0:0:0:0:0:0:0:1]:1234",
+      "requestUrl": "http://[::1]:1234/rpc",
+      "resourceType": "xhr",
+      "allowed": true
+    },
+    {
+      "finisherdOrigin": "http://[::1]:7777",
+      "requestUrl": "ws://[0:0:0:0:0:0:0:1]:7777/rpc",
+      "resourceType": "webSocket",
+      "allowed": true
+    },
+    {
+      "finisherdOrigin": "http://localhost:7777",
+      "requestUrl": "http://LOCALHOST:7777/rpc",
+      "resourceType": "xhr",
+      "allowed": false
     },
     {
       "finisherdOrigin": "http://127.0.0.1:53111",
