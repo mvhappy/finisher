@@ -449,13 +449,14 @@ describe("the policy", () => {
     expect(await outcome([rule("local", "deny", "asset.add")], "tx.commit", add)).toMatchObject({ deny: { code: "RULE_DENIED" } });
   });
 
-  test("rules apply to agent principals only", async () => {
+  test("rules apply to agent and mcp principals only", async () => {
     const all = [rule("managed", "deny", "**")];
-    for (const kind of ["local", "console", "device", "mcp"] as const) {
+    for (const kind of ["local", "console", "device"] as const) {
       expect(await outcome(all, "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" }, {}, { ...AGENT, kind, id: kind }), kind).toBeUndefined();
     }
-    // A hand-minted agent credential (no session) still meets the server's layers.
+    // A hand-minted agent credential (no session) still meets the server's layers, and so does an MCP client's (8J Task 4b).
     expect(await outcome(all, "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" }, {}, { ...AGENT, id: "01MINTED00000000000000000A" })).toMatchObject({ deny: {} });
+    expect(await outcome(all, "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" }, {}, { ...AGENT, kind: "mcp", id: "mcp" })).toMatchObject({ deny: {} });
   });
 });
 
