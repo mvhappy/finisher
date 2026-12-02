@@ -227,10 +227,14 @@ export function resolve(
       // Serving a project that is not open reopens it (Decision 15): `project.write`.
       if (projects.some((id) => !deps.isOpen(id))) facts = { ...facts, reopens: true };
     }
-    // A read that serves a closed project from what is indexed: reach only, never a reopen.
+    // A read that serves a closed project from what is indexed: reach only, never a reopen; its
+    // indexed folder is still a device's path to check (`indexedDir`, `authorize.ts`).
     if (want.has("projectReach")) {
       const v = field(payload, "projectId");
-      if (typeof v === "string") projects.push(v);
+      if (typeof v === "string") {
+        projects.push(v);
+        if (!deps.isOpen(v)) facts = { ...facts, indexedDir: true };
+      }
     }
     // A job's project is checked for reach; nothing is opened for it.
     if (want.has("jobProject")) {

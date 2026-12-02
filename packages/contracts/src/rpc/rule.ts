@@ -58,6 +58,12 @@ export interface RuleFacts {
    * (taking its lease): that needs `project.write` whatever the RPC's own scopes (Decision 15).
    */
   readonly reopens?: boolean;
+  /**
+   * `projectReach`: a project the call names is not open here, so it is served from its indexed
+   * folder without a reopen. Adds no scope; the authoriser checks that folder against a device's
+   * allowed roots as it checks a reopened one's (8I Task 10 re-review).
+   */
+  readonly indexedDir?: boolean;
   /** `jobs.submit`: the scopes of the kind named, a kind clients may submit (5C-2 Decision 5). */
   readonly kindScopes?: ReadonlyArray<Scope>;
   /**
