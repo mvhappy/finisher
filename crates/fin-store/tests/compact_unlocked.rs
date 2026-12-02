@@ -3,9 +3,9 @@
 //! runs outside the store lock, so short calls answer meanwhile, and every delete is still
 //! checked, with the lock, against the database as it is then.
 
-mod integration_support;
-mod ordering_support;
-mod seed_support;
+use crate::integration_support;
+use crate::ordering_support;
+use crate::seed_support;
 
 use std::fs;
 use std::path::Path;

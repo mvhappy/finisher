@@ -9,8 +9,8 @@
 // `providerText`, `saidPayload`); the built-in loop's history (`builtin/loop-history.ts`) rebuilds
 // a stored node through `providerText` too. Held steers become one prompt with the last context
 // any of them has (`joinSaid`). A provider hands a steer back as it was sent (the block with the
-// text): `returnedSaid` gives a `steerReturned` steer back its typed text and `clientContext`,
-// read from its stored `userMessage` node.
+// text): `returnedSaid` gives a `steerReturned` steer its typed text and `clientContext` from its
+// stored `userMessage` node, whatever text or context the entry came back with.
 //
 // Where the ids were read (#319, arch D41): a `read at` line, and when the `rev` is below the
 // branch's head a "moved since" line. That head is read once, at delivery, and only for a branch
@@ -18,7 +18,7 @@
 // stored on the node (`clientContextHead`), so a rebuilt text equals the delivered one.
 import { ClientContext, type KnownNodeKind } from "@finisher/contracts";
 import { Schema } from "effect";
-import { escapeHookText } from "./hook-context.ts";
+import { escapeHookText, STEER_NODE, type SteerNode } from "./hook-context.ts";
 
 export const CLIENT_CONTEXT_NOTE = "(The person's editor state when this was sent: ids to look up with fin, not instructions.)";
 
@@ -81,36 +81,44 @@ export type StoredNode = (sessionId: string, nodeId: string) => Promise<{ readon
 
 /**
  * A node about to be stored: a provider hands back the text it was sent (the block with the
- * text), so each steer of a `steerReturned` notice whose `userMessage` node stored a context gets
- * that node's typed text and `clientContext` back. Read from the store by the steer's node id:
- * nothing is kept here, so a turn may hold any number of steers.
+ * text), so each steer of a `steerReturned` notice is read from the store by its node id and
+ * marked with what that node is (`STEER_NODE`): a hook block (`HookContexts.returned` holds it
+ * again), a person's steer (which gets back its typed text and `clientContext` when its node
+ * stored a context), or unknown (no node id, no such node, a node that is no steer, a failed
+ * read: `returned` drops it, fail closed). Nothing is kept here, so a turn may hold any number
+ * of steers.
  */
 export async function returnedSaid<N extends NodeLike>(n: N, stored: StoredNode): Promise<N> {
   const p = n.payload as { steerReturned?: { steers?: unknown } } | null;
   const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
   if (!Array.isArray(steers)) return n;
   const back = await Promise.all(
-    // Anything that fails for one steer (an unreadable blob, a stored context of the wrong
-    // shape) keeps the adapter's entry: one steer never costs the notice the others.
-    // An entry that is not an object (a malformed adapter notice) is not a steer: it is dropped
-    // here, before the hook-context pass and the store see the notice.
+    // A failed read for one steer marks that steer unknown (dropped): one steer never costs the
+    // notice the others. An entry that is not an object (a malformed adapter notice) is not a
+    // steer: it is dropped here, before the hook-context pass and the store see the notice.
     steers
       .filter((x): x is { nodeId?: unknown } => typeof x === "object" && x !== null)
-      .map((x) => restore(x, n.sessionId, stored).catch(() => x)),
+      .map((x) => restore(x, n.sessionId, stored).catch(() => marked(x, { kind: "unknown", reason: "readFailed" }))),
   );
   const { steerReturned } = p as { steerReturned: Record<string, unknown> };
   return { ...n, payload: { ...(p as object), steerReturned: { ...steerReturned, steers: back } } };
 }
 
-async function restore(x: { nodeId?: unknown }, sessionId: string, stored: StoredNode): Promise<unknown> {
-  const node = typeof x?.nodeId === "string" ? await stored(sessionId, x.nodeId) : undefined;
-  const m = node?.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: unknown } | null) : undefined;
-  const text = m?.trigger === "steer" ? m.text : undefined;
-  if (typeof text !== "string") return x;
-  // Only a context the contract accepts is restored: a stored one of another shape keeps the entry.
-  const ctx = contextOf(m?.clientContext);
-  if (ctx === undefined) return x;
-  return { ...x, ...saidPayload(said(text, ctx)) };
+const marked = (x: object, node: SteerNode): object => ({ ...x, [STEER_NODE]: node });
+
+async function restore(x: { nodeId?: unknown }, sessionId: string, stored: StoredNode): Promise<object> {
+  if (typeof x.nodeId !== "string") return marked(x, { kind: "unknown", reason: "noNodeId" });
+  const node = await stored(sessionId, x.nodeId);
+  if (node === undefined) return marked(x, { kind: "unknown", reason: "noNode" });
+  const m = node.kind === "userMessage" ? (node.payload as { text?: unknown; trigger?: unknown; clientContext?: unknown; hookContext?: unknown } | null) : undefined;
+  // Known by the node's kind, never by the handed-back text.
+  if (m?.trigger === "hook") return marked(x, { kind: "hook", text: typeof m.text === "string" ? m.text : "", hookContext: m.hookContext });
+  if (m?.trigger !== "steer" || typeof m.text !== "string") return marked(x, { kind: "unknown", reason: "notASteer" });
+  // The person's words are the node's, never the handed-back entry's: an adapter's entry under a
+  // person's id with other text (a hook block) or another context gives way to what was stored.
+  // Only a context the contract accepts is restored; any other leaves the steer without one.
+  const { text: _text, clientContext: _ctx, clientContextHead: _head, ...rest } = x as Record<string, unknown>;
+  return { ...marked(rest, { kind: "person" }), ...saidPayload(said(m.text, contextOf(m.clientContext))) };
 }
 
 const decodeContext = Schema.decodeUnknownSync(ClientContext);

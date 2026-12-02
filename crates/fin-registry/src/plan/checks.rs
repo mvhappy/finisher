@@ -248,6 +248,24 @@ pub(super) fn preview_warning(m: &Manifest) -> Option<PlanWarning> {
     (!kinds.is_empty()).then(|| PlanWarning::new("previewApi", json!({ "kinds": kinds })))
 }
 
+/// `lowContrast {theme, roles, pairs}` (fc §5.6, §9; plan 8K Task 4): one warning per theme whose
+/// resolved tokens fall below WCAG AA on any text or UI role pair.
+pub(super) fn contrast_warnings(m: &Manifest) -> Vec<PlanWarning> {
+    fin_plugin_api::validate::ui::contrast::theme_warnings(m)
+        .into_iter()
+        .map(|w| {
+            PlanWarning::new(
+                &w.code,
+                json!({
+                    "theme": w.theme,
+                    "roles": w.roles,
+                    "pairs": w.pairs,
+                }),
+            )
+        })
+        .collect()
+}
+
 pub(super) fn licence_warning(l: &PlanLicence) -> Option<PlanWarning> {
     let code = match l.class {
         LicenceClass::Copyleft | LicenceClass::WeakCopyleft => "copyleft",

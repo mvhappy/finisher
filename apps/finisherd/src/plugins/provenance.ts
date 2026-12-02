@@ -78,6 +78,8 @@ export const installedBy = {
   facts: (r: Sourced & { readonly version: string }): InstallFacts => ({ version: r.version, bundled: r.source === "bundled" }),
   /** Whether the app restores the plugin's files at start (so a restart is the fix). */
   restoredAtStart: (f: InstallFacts | undefined): boolean => f?.bundled === true,
+  /** Whether the app installs an analyzer row's plugin, so its default library stages are the system's (`library/stage-enablers.ts`). */
+  appAnalyzer: (p: AnalyzerPlugin): boolean => p.bundled,
 } as const;
 
 /** fc §2.3 "Removable": a bundled plugin can only be disabled; a developer one is gone at server stop. */
@@ -117,6 +119,8 @@ export const agentVisible = {
 export const egressDefault = {
   /** Whether "agents may call this plugin unasked" may be offered for the row at all (never for a developer plugin). */
   offered: (r: Sourced): boolean => r.source !== "dev",
+  /** Whether the tick is pre-set for an analyzer row's plugin (a bundled one: its origins ship and are reviewed with the app), so agents may turn on its library stages. */
+  preset: (p: AnalyzerPlugin): boolean => p.bundled,
 } as const;
 
 /** An analyzer row's plugin, as the analysis rows carry it. */

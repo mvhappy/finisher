@@ -2,7 +2,7 @@
 //! own unexported transfer competes as a transfer (never by epoch, never a fork), the verdict
 //! a follower that sees it exported reaches; an invalid transfer never competes.
 
-mod chain_support;
+use crate::chain_support;
 
 use chain_support::*;
 use fin_store::chain::Auth;

@@ -67,13 +67,27 @@ afterEach(async () => {
  * test's own `mkdir`s), and its stream starts after `watch` returns, so neither a sleep nor
  * `ready` covers it; events come in order, so that tail is in the same report as the write.
  */
+/**
+ * Writes sentinels into `dir` until `seen()`: one now, another each `RESEND_MS` while none is
+ * reported (a stream that started after a write never reports it). Only `until`'s hang guard
+ * ends it: a bounded retry count, or a short `until` per write, failed a slow Mac whose first
+ * report came late (#32; the hang guard turned each 1.5 s wait into the whole test timeout).
+ */
+async function provoke(dir: string, seen: () => boolean): Promise<void> {
+  let i = 0;
+  let next = 0;
+  await until(() => {
+    if (seen()) return true;
+    // wall-clock: the cadence of re-writes, not a deadline (the hang guard is `until`'s)
+    if (Date.now() >= next) (writeFileSync(join(dir, `settle-${i++}.mov`), "x"), (next = Date.now() + RESEND_MS));
+    return false;
+  }, WAIT);
+}
+const RESEND_MS = 1500;
+
 async function settle(w: Watches, events: WatchEvent[], lib: string, dir: string): Promise<void> {
   await until(() => w.ready(lib), WAIT);
-  for (let i = 0; events.length === 0; i++) {
-    if (i === 10) throw new Error("the watch never reported a write");
-    writeFileSync(join(dir, `settle-${i}.mov`), "x");
-    await until(() => events.length > 0, 1500).catch(() => undefined);
-  }
+  await provoke(dir, () => events.length > 0);
   // FSEvents also reports the folders made just before the stream started (as the root, `[]`),
   // and on a loaded Mac in a delivery of its own, as it can a slow sentinel: wait out every
   // report before forgetting them, or a late one reads as the test's first event (#32).
@@ -84,11 +98,7 @@ async function settle(w: Watches, events: WatchEvent[], lib: string, dir: string
 /** `settle` for a watch whose quiet time `time` moves: the sentinel's events are counted, then flushed and forgotten. */
 async function settleCounted(w: Watches, lib: string, dir: string, armed: { n: number }, time: ManualTime, events: WatchEvent[]): Promise<void> {
   await until(() => w.ready(lib), WAIT);
-  for (let i = 0; armed.n === 0; i++) {
-    if (i === 10) throw new Error("the watch never reported a write");
-    writeFileSync(join(dir, `settle-${i}.mov`), "x");
-    await until(() => armed.n > 0, 1500).catch(() => undefined);
-  }
+  await provoke(dir, () => armed.n > 0);
   await arrived(() => armed.n);
   await time.advance(10_000);
   events.length = 0;

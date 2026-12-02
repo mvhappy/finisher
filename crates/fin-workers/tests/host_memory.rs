@@ -7,7 +7,7 @@
 #![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
-mod host_support;
+use crate::host_support;
 
 use std::time::{Duration, Instant};
 
