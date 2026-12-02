@@ -132,8 +132,20 @@ export function cliResolve(raw: string, cwd: string, home: string, platform: Nod
   if (n.startsWith("~/")) return path.join(home, n.slice(2));
   // `q7`: `o + ":" + (s || "\\").replaceAll("/", "\\")` with `s = e.slice(2)`.
   const o = env.platform === "win32" && /^\/[a-z]\//i.test(n) ? `${n[1]!.toUpperCase()}:${(n.slice(2) || "\\").replaceAll("/", "\\")}` : n;
-  if (path.isAbsolute(o)) return path.normalize(o);
+  if (path.isAbsolute(o)) return rootedOnCwd(o, cwd, env) ?? path.normalize(o);
   return path.resolve(cwd, o);
+}
+
+/**
+ * Windows: a rooted path with no drive (`\x`, `/`) as the kernel opens it in the CLI, on its cwd's
+ * drive (or share), not on finisherd's own; else undefined. Without this a search of `/` from a
+ * workspace on `C:` was measured on the drive finisherd started from (`D:\` in CI) and allowed,
+ * while the CLI searched `C:\` and the home in it.
+ */
+function rootedOnCwd(o: string, cwd: string, env: { readonly platform: NodeJS.Platform; readonly path: PlatformPath }): string | undefined {
+  if (env.platform !== "win32" || !/^[\\/](?![\\/])/.test(o)) return undefined;
+  const device = env.path.parse(cwd).root;
+  return /^(?:[A-Za-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/.test(device) ? env.path.resolve(cwd, o) : undefined;
 }
 
 /** A spelling that looks like the home but that the CLI does not expand (module docs, point 2). */
