@@ -5,25 +5,21 @@
 // real format template). Where fin-node's native binary loads, the real `validateManifest(dir,
 // "local")` validates them; elsewhere a fake that holds the same rules for what these tests use.
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { stagingDir } from "../src/customise/confined.ts";
-import { type Canonical, LocalPacks } from "../src/customise/local-packs.ts";
+import { type Canonical, LocalPacks, type PackLimits } from "../src/customise/local-packs.ts";
 import { serverPackDir, userPackDir } from "../src/customise/paths.ts";
 
 let sd: string;
 beforeEach(() => {
   sd = mkdtempSync(join(tmpdir(), "fin-local-packs-"));
 });
-afterEach(() => {
-  // A test that made the staging folder read-only gives it back first.
-  if (existsSync(join(sd, "tmp", "local-packs"))) chmodSync(join(sd, "tmp", "local-packs"), 0o700);
-  rmSync(sd, { recursive: true, force: true });
-});
+afterEach(() => rmSync(sd, { recursive: true, force: true }));
 
 const MANIFEST = "finisher-plugin.json";
 const put = (path: string, value: unknown) => {
@@ -111,8 +107,20 @@ async function validator(refuse?: (m: Manifest) => ValidationReport | undefined,
 
 /** A test clock past every file's racy window: what the packs read is kept. */
 const later = () => 8.64e15;
-const packsWith = (v: { validate: (dir: string) => Promise<ValidationReport> }, now: () => number = later, extra: { canonical?: Canonical; log?: (m: string) => void } = {}) =>
-  new LocalPacks({ serverData: sd, validate: v.validate, canonical: extra.canonical ?? CANONICAL, now, ...(extra.log === undefined ? {} : { log: extra.log }) });
+const packsWith = (
+  v: { validate: (dir: string) => Promise<ValidationReport> },
+  now: () => number = later,
+  extra: { canonical?: Canonical; log?: (m: string) => void; remove?: (dir: string) => void; limits?: PackLimits } = {},
+) =>
+  new LocalPacks({
+    serverData: sd,
+    validate: v.validate,
+    canonical: extra.canonical ?? CANONICAL,
+    now,
+    ...(extra.log === undefined ? {} : { log: extra.log }),
+    ...(extra.remove === undefined ? {} : { remove: extra.remove }),
+    ...(extra.limits === undefined ? {} : { limits: extra.limits }),
+  });
 
 describe("the person's packs", () => {
   test("local_pack_revalidated_on_change", async () => {
@@ -285,8 +293,32 @@ describe("the person's packs", () => {
   test.skipIf(NATIVE === undefined)("local_pack_style_is_canonical_as_installed", async () => {
     userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] });
     put(join(userPackDir(sd), "styles", "bold.json"), { ...STYLE, gap: "2/4" });
-    const got = await Effect.runPromise(packsWith(await validator()).content().get({ id: "@local/user", kind: "captionStyle", name: "bold" }));
+    const local = packsWith(await validator()).content();
+    const got = await Effect.runPromise(local.get({ id: "@local/user", kind: "captionStyle", name: "bold" }));
     expect(got).toMatchObject({ style: { gap: "1/2" } });
+    // A template: what the native export makes of the file, served as it serialises it.
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }], formatTemplates: ["templates/web.json"] });
+    put(join(userPackDir(sd), "templates", "web.json"), TEMPLATE);
+    const tpl = await Effect.runPromise(local.get({ id: "@local/user", kind: "formatTemplate", name: TEMPLATE.name }));
+    const exported = NATIVE?.template(readFileSync(join(userPackDir(sd), "templates", "web.json")));
+    expect(tpl).toMatchObject({ name: TEMPLATE.name, template: exported });
+    expect(exported).toMatchObject({ name: TEMPLATE.name });
+  });
+
+  test("oversize_pack_settled_not_reread", async () => {
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] });
+    put(join(userPackDir(sd), "styles", "bold.json"), STYLE);
+    const v = await validator();
+    // Limits lowered for the test: the pack's files hold more than 64 bytes in all.
+    const packs = packsWith(v, later, { limits: { fileMax: 1 << 20, bytesMax: 64 } });
+    const first = await packs.read("user");
+    expect(first).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("more than 64 bytes") } });
+    // Settled: the same answer, from metadata alone, nothing read or validated, at every read.
+    expect(await packs.read("user")).toEqual(first);
+    expect(v.calls).toEqual([]);
+    // One file past its own limit, likewise.
+    const big = packsWith(v, later, { limits: { fileMax: 64, bytesMax: 1 << 20 } });
+    expect(await big.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("larger than 64 bytes") } });
   });
 
   test("transient_failures_not_kept", async () => {
@@ -300,11 +332,13 @@ describe("the person's packs", () => {
     expect(await packs.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("ENOSPC") }, unsettled: true });
     fail = false;
     expect(await packs.read("user")).toMatchObject({ pack: { id: "@local/user" } });
-    // A staged copy that cannot be removed is logged; the read's result stands.
+    // A staged copy that cannot be removed (the removal fails: injected, any platform) is logged; the read's result stands.
     const logged: string[] = [];
     userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }, { name: "calm", file: "styles/bold.json" }] });
-    const locking = await validator(undefined, () => chmodSync(join(sd, "tmp", "local-packs"), 0o500));
-    const read = await packsWith(locking, later, { log: (m) => logged.push(m) }).read("user");
+    const failing = () => {
+      throw Object.assign(new Error("EBUSY: resource busy or locked, rmdir"), { code: "EBUSY" });
+    };
+    const read = await packsWith(await validator(), later, { log: (m) => logged.push(m), remove: failing }).read("user");
     expect(read).toMatchObject({ pack: { facts: { definitions: { captionStyle: ["bold", "calm"] } } } });
     expect(logged).toEqual([expect.stringContaining("could not be removed")]);
   });

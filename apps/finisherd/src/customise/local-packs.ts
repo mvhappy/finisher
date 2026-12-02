@@ -22,7 +22,8 @@
 //   the read, or while read, is read again at every read until it settles (`unsettled`: the
 //   snapshot is not kept either). `digest` is the content validated: what a snapshot keys on.
 // - **A pack that does not validate is left out whole** and reported (`packInvalid`, with the
-//   validator's first refusal); no folder is no pack, not a problem. A failure that is not the
+//   validator's first refusal); no folder is no pack, not a problem. A pack past its size limits
+//   is refused from its metadata alone, nothing read: settled until the folder changes. A failure that is not the
 //   pack's (staging, the disk, the validator failing to run) is reported but never kept: the
 //   next read tries again. A staged copy that cannot be removed is logged, never the result.
 // - **Served beside installed packs** (`content()`, for `plugin.content.get`, `local-content.ts`).
@@ -128,16 +129,24 @@ const PACK_DEPTH_MAX = 8;
 const PACK_FILE_MAX = 4 * 1024 * 1024;
 const PACK_BYTES_MAX = 32 * 1024 * 1024;
 
+/** The size limits a pack is held to (these two by default; a test lowers them). */
+export interface PackLimits {
+  readonly fileMax: number;
+  readonly bytesMax: number;
+}
+const LIMITS: PackLimits = { fileMax: PACK_FILE_MAX, bytesMax: PACK_BYTES_MAX };
+
 type Walked =
   | { readonly absent: true }
   | { readonly error: string }
   | { readonly key: string; readonly racy: boolean; readonly files: ReadonlyArray<string> };
 
 /** `dir`'s identity and its files' package paths; a link, or anything but a file or a folder, anywhere is an error. */
-function walk(dir: string, now: number): Walked {
+function walk(dir: string, now: number, limits: PackLimits): Walked {
   const parts: string[] = [];
   const files: string[] = [];
   let newest = 0;
+  let total = 0;
   const visit = (path: string, rel: string, depth: number): string | undefined => {
     const st = lstatSync(path);
     const what = rel === "" ? "the folder" : rel;
@@ -147,6 +156,11 @@ function walk(dir: string, now: number): Walked {
     newest = Math.max(newest, st.mtimeMs, st.ctimeMs);
     if (parts.length > PACK_ENTRIES_MAX) return `more than ${PACK_ENTRIES_MAX} entries`;
     if (st.isFile()) {
+      // Past the limits by its metadata alone: the pack is left out, nothing read (a settled
+      // refusal, the same at every read until the folder changes).
+      if (st.size > limits.fileMax) return `${rel} is larger than ${limits.fileMax} bytes`;
+      total += st.size;
+      if (total > limits.bytesMax) return `more than ${limits.bytesMax} bytes`;
       files.push(rel);
       return undefined;
     }
@@ -167,14 +181,14 @@ function walk(dir: string, now: number): Walked {
 }
 
 /** Every file of `paths` under `dir`, read once and never through a link. */
-function readAll(dir: string, paths: ReadonlyArray<string>): Map<string, Buffer> | string {
+function readAll(dir: string, paths: ReadonlyArray<string>, limits: PackLimits): Map<string, Buffer> | string {
   const out = new Map<string, Buffer>();
   let total = 0;
   for (const rel of paths) {
-    const got = readBytesOnce(join(dir, rel), PACK_FILE_MAX);
+    const got = readBytesOnce(join(dir, rel), limits.fileMax);
     if (!("bytes" in got)) return `${rel}: ${"absent" in got ? "removed while read" : got.error}`;
     total += got.bytes.length;
-    if (total > PACK_BYTES_MAX) return `more than ${PACK_BYTES_MAX} bytes`;
+    if (total > limits.bytesMax) return `more than ${limits.bytesMax} bytes`;
     out.set(rel, got.bytes);
   }
   return out;
@@ -210,9 +224,14 @@ export interface LocalPacksDeps {
   readonly canonical: Canonical;
   /** A staged copy that could not be removed, and the like: never the read's result. */
   readonly log?: (message: string) => void;
+  /** Removes a staged copy (`rmSync` recursive; a test makes it fail). */
+  readonly remove?: (dir: string) => void;
+  readonly limits?: PackLimits;
   /** The clock the racy window is judged by. */
   readonly now?: () => number;
 }
+
+const removeStaged = (dir: string): void => rmSync(dir, { recursive: true, force: true });
 
 export class LocalPacks {
   readonly #d: LocalPacksDeps;
@@ -242,7 +261,7 @@ export class LocalPacks {
       this.#kept.delete(layer);
       return above;
     }
-    const walked = walk(dir, this.#now());
+    const walked = walk(dir, this.#now(), this.#d.limits ?? LIMITS);
     if ("absent" in walked) {
       this.#kept.delete(layer);
       return walked;
@@ -254,11 +273,11 @@ export class LocalPacks {
     const key = `${above.ids}\n${walked.key}`;
     const hit = this.#kept.get(layer);
     if (hit?.key === key && !walked.racy) return hit.read;
-    const files = readAll(dir, walked.files);
+    const files = readAll(dir, walked.files, this.#d.limits ?? LIMITS);
     // The same folders after the read (each component's and entry's device and inode): else the
     // bytes may not be the folder that was checked. Nothing is kept; the next read tries again.
     const aboveAfter = chainOf(this.#d.serverData, PACK_PARTS[layer].slice(0, -1));
-    const after = walk(dir, this.#now());
+    const after = walk(dir, this.#now(), this.#d.limits ?? LIMITS);
     if (typeof files === "string" || !("ids" in aboveAfter) || aboveAfter.ids !== above.ids || !("key" in after) || after.key !== walked.key) {
       this.#kept.delete(layer);
       return refused(`${dir}: ${typeof files === "string" ? files : "changed while it was read"}`, true);
@@ -293,7 +312,7 @@ export class LocalPacks {
     } finally {
       if (staged !== undefined) {
         try {
-          rmSync(staged, { recursive: true, force: true });
+          (this.#d.remove ?? removeStaged)(staged);
         } catch (e) {
           this.#d.log?.(`finisherd: a staged copy of ${publisherScopes.personPack(layer)} could not be removed (${staged}): ${firstLine(e)}`);
         }
