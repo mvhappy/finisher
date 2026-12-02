@@ -221,7 +221,7 @@ function reportOf(result: unknown): ExportReport {
 /** A refusal of the commit as the export's (`EXPORT_DESTINATION` for what the destination did), the job directory made job-relative. */
 export function commitError(e: unknown, jobDir: string, file: ExportReport["file"], confined = true): FinError {
   const err = toFinError(e);
-  const d = (err.details ?? {}) as { reason?: unknown; file?: unknown };
+  const d = (err.details ?? {}) as { reason?: unknown; file?: unknown; cleanup?: unknown };
   if (err.code === "SHM_REFUSED" && d.reason === "exists") {
     return finError("EXPORT_DESTINATION", "a file appeared at the export's destination; it is not replaced", { reason: "exists", file }, "choose another --out, or pass --overwrite");
   }
@@ -235,8 +235,8 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
   }
   if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") return REPLACE_UNSUPPORTED(file);
   if (err.code === "SHM_REFUSED" && d.reason === "escapes") {
-    const cleanupFailed = err.message.includes("could not be removed");
-    const tail = cleanupFailed ? "cleanup could not confirm removal" : "nothing was written";
+    // fin-shm says when something it made could not be removed (`details.cleanup`).
+    const tail = d.cleanup === "failed" ? "something it made could not be removed and may remain" : "nothing was written";
     return confined
       ? finError("EXPORT_DESTINATION", `the export's folder left the project (a link in its place) after its checks; ${tail}`, { reason: "protected", file }, "export to a folder of the project")
       : finError("EXPORT_DESTINATION", `the export's folder changed (a link in its place) after its checks; ${tail}`, { reason: "protected", file }, "choose another --out");
@@ -249,9 +249,9 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
   return finErrorRaw(err.code, err.message.split(d.file).join(rel), { ...(err.details as object), file: rel }, err.fix);
 }
 
-/** Windows, an agent's export with `--overwrite` and a file there: refused until Batch G runs the confined commit on a host. */
+/** Windows, any export with `--overwrite` and a file there: refused until plan 6E Batch G runs the confined commit's replace on a host (#1057 ruling). */
 const REPLACE_UNSUPPORTED = (file: ExportReport["file"]): FinError =>
-  finError("EXPORT_DESTINATION", "an agent's export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
+  finError("EXPORT_DESTINATION", "an export does not replace a file on Windows yet", { reason: "exists", file }, "remove the existing file or export under a new name");
 
 /** The device of `path`, or of its nearest existing ancestor (a confined commit's folder is made by fin-shm, after this). */
 const defaultDevOf = async (path: string): Promise<bigint> => {
@@ -409,11 +409,12 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         if (!p.overwrite && (yield* exists())) {
           return yield* Effect.fail(finError("EXPORT_DESTINATION", "a file is at the export's destination; it is not replaced", { reason: "exists", file: dest.file }, "choose another --out, or pass --overwrite"));
         }
-        // An agent's export on Windows stays no-replace until Batch G validates agent replacement
-        // on a host (`windows-test-runs.md`): fail fast here, and also pass `noReplace: true` to
-        // `commitJobOutput` so a late-arriving file is refused atomically (#1057).
-        const agentWinNoReplace = confined && p.overwrite === true && win32;
-        if (agentWinNoReplace && (yield* exists())) {
+        // On Windows no export replaces a file until plan 6E Batch G runs the confined commit's
+        // replace on a host (#1057 ruling, `windows-test-runs.md`): an `--overwrite` onto a file
+        // fails fast here, before any work is written, and the commit is made with `noReplace`
+        // so a file that arrives meanwhile is refused atomically, not replaced.
+        const winNoReplace = p.overwrite === true && win32;
+        if (winNoReplace && (yield* exists())) {
           return yield* Effect.fail(REPLACE_UNSUPPORTED(dest.file));
         }
         const checkBy = deadlineIn(exportCheckBudgetMs(p, report.bytes) - (Date.now() - started));
@@ -425,10 +426,10 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         });
         const copy = yield* Effect.tryPromise({ try: async () => (await devOf(dirname(from))) !== (await devOf(dirname(dest.path))), catch: toFinError });
         yield* Effect.tryPromise({
-          try: () => commitJobOutput(from, c.path, extra.sizeCap, copy, { noReplace: !p.overwrite || agentWinNoReplace, publicMode: true, confineRoot: c.root, confineRootId: c.rootId }, cancel),
+          try: () => commitJobOutput(from, c.path, extra.sizeCap, copy, { noReplace: !p.overwrite || winNoReplace, publicMode: true, confineRoot: c.root, confineRootId: c.rootId }, cancel),
           catch: (e) => {
             const err = toFinError(e);
-            if (agentWinNoReplace && err.code === "SHM_REFUSED" && (err.details as { reason?: unknown } | undefined)?.reason === "exists") return REPLACE_UNSUPPORTED(dest.file);
+            if (winNoReplace && err.code === "SHM_REFUSED" && (err.details as { reason?: unknown } | undefined)?.reason === "exists") return REPLACE_UNSUPPORTED(dest.file);
             return commitError(err, jobDir, dest.file, confined);
           },
         }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));

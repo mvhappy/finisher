@@ -3,7 +3,8 @@
 //! it fails with a sharing violation; a reparse point set in place on an empty held folder (which
 //! the hold cannot stop) never takes the file outside, because the move is relative to the held
 //! folder's handle and every handle is verified by its final path; a confined commit never
-//! replaces a file; the root must be the folder of the `confine_id` given.
+//! replaces a file (fail closed until plan 6E Batch G); the root must be the folder of the
+//! `confine_id` given.
 //!
 //! **Needs a Windows run**: built and linted for `x86_64-pc-windows-gnu`, never run here (plan
 //! 6E Batch G runs it on a host).
@@ -348,7 +349,11 @@ fn a_mount_point_set_in_place_never_creates_subfolder_or_temp_outside() {
     let from = output(&t);
     let mounted: Rc<RefCell<bool>> = Rc::default();
     let (cuts, outside, done) = (t.root.join("cuts"), t.outside.clone(), Rc::clone(&mounted));
-    hooks::after_confined_walk(move || *done.borrow_mut() = mount_in_place(&cuts, &outside));
+    // `cuts` (depth 1) is held and still empty: the mount point goes on it before the walk makes
+    // `newsub` in it, relative to the held handle.
+    hooks::after_confined_hold(1, move || {
+        *done.borrow_mut() = mount_in_place(&cuts, &outside);
+    });
     let result = commit(
         &from,
         &t.root.join("cuts").join("newsub").join("e.mp4"),
@@ -398,47 +403,35 @@ fn ancestor_moved_and_linked_preserving_root_id_is_refused() {
 }
 
 #[test]
-fn a_confined_commit_replaces_when_asked_and_refuses_when_not() {
+fn a_confined_commit_never_replaces_on_windows() {
     for copy in [false, true] {
         let t = tree();
         let from = output(&t);
         std::fs::write(t.root.join("cuts").join("e.mp4"), b"old").unwrap();
-        // Without replace: refused `exists`, existing file intact.
-        let e = commit(
-            &from,
-            &t.root.join("cuts").join("e.mp4"),
-            &t.root,
-            copy,
-            false,
-            None,
-        )
-        .unwrap_err();
-        assert_eq!(reason(&e), "exists", "copy {copy}");
-        assert_eq!(
-            std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
-            b"old"
-        );
-        // With replace: copied and moved relative to the held folder, replacing `old`.
-        commit(
-            &from,
-            &t.root.join("cuts").join("e.mp4"),
-            &t.root,
-            copy,
-            true,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
-            b"frames",
-            "copy {copy}"
-        );
-        assert_eq!(
-            names(&t.root.join("cuts")),
-            ["e.mp4"],
-            "no temporary left (copy {copy})"
-        );
-        assert!(!from.exists(), "source removed (copy {copy})");
+        // Without replace: refused `exists`; asked to replace: refused `replaceUnsupported`
+        // (fail closed until plan 6E Batch G). The existing file and the job's output stay.
+        for (replace, want) in [(false, "exists"), (true, "replaceUnsupported")] {
+            let e = commit(
+                &from,
+                &t.root.join("cuts").join("e.mp4"),
+                &t.root,
+                copy,
+                replace,
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(reason(&e), want, "copy {copy}, replace {replace}");
+            assert_eq!(
+                std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
+                b"old"
+            );
+            assert_eq!(
+                names(&t.root.join("cuts")),
+                ["e.mp4"],
+                "no temporary left (copy {copy}, replace {replace})"
+            );
+            assert!(from.exists(), "copy {copy}, replace {replace}");
+        }
     }
     // Asked to replace with nothing there: committed.
     let t = tree();

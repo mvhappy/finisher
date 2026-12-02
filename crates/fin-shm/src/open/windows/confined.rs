@@ -16,10 +16,9 @@
 //!   as a defense-in-depth backstop; any cleanup deletes strictly through open handles
 //!   (`FileDispositionInfoEx` / `FileDispositionInfo`), never by path.
 //! - **The move is relative to the held folder's handle** (`FILE_RENAME_INFORMATION.RootDirectory`
-//!   via `NtSetInformationFile`, bare name). Replacing commits (`plan.replace`) always take the
-//!   copy path so the temporary is created and verified inside the held folder (making it
-//!   non-empty before `NtSetInformationFile` runs); agent exports on Windows keep `noReplace: true`
-//!   at the `finisherd` layer until Batch G validates agent replacement on a host.
+//!   via `NtSetInformationFile`, bare name), and **never replaces**: a confined commit asked to
+//!   replace is refused `ReplaceUnsupported` when a file is there (fail closed until plan 6E
+//!   Batch G runs it on a host; `finisherd` refuses every Windows `--overwrite` onto a file first).
 
 use std::fs::File;
 use std::io;
@@ -42,13 +41,14 @@ use crate::checks::{Fail, Kind, Reason, check_file};
 
 /// `f` with what became of something the commit made: removed, or where it may remain.
 fn with_removal(f: Fail, h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
-    let note = match delete_now(h) {
-        Ok(()) => format!("; {what} was removed"),
-        Err(e) => format!("; {what} could not be removed ({e}); it may remain at {at}"),
-    };
-    Fail {
-        message: format!("{}{note}", f.message),
-        ..f
+    match delete_now(h) {
+        Ok(()) => Fail {
+            message: format!("{}; {what} was removed", f.message),
+            ..f
+        },
+        Err(e) => f.with_cleanup_failed(format!(
+            "; {what} could not be removed ({e}); it may remain at {at}"
+        )),
     }
 }
 
@@ -60,7 +60,10 @@ fn escaped_and_removed(h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
             "{what} landed outside the folder the commit is confined to ({at}); it was removed"
         )),
         Err(e) => escapes(format!(
-            "{what} landed outside the folder the commit is confined to and could not be removed ({e}); it may remain at {at}"
+            "{what} landed outside the folder the commit is confined to"
+        ))
+        .with_cleanup_failed(format!(
+            " and could not be removed ({e}); it may remain at {at}"
         )),
     }
 }
@@ -68,7 +71,7 @@ fn escaped_and_removed(h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
 /// Removes an empty folder newly created below `parent` strictly relative to `parent`'s handle
 /// (never by path).
 fn remove_made_rel(f: Fail, parent: &OwnedHandle, seg: &[u16]) -> Fail {
-    let note = match nt_create_rel(
+    match nt_create_rel(
         parent,
         seg,
         DELETE | FILE_READ_ATTRIBUTES,
@@ -78,16 +81,15 @@ fn remove_made_rel(f: Fail, parent: &OwnedHandle, seg: &[u16]) -> Fail {
     )
     .and_then(|h| delete_now(&h).map_err(Fail::io))
     {
-        Ok(()) => "; the folder made there was removed".to_owned(),
-        Err(e) => format!(
+        Ok(()) => Fail {
+            message: format!("{}; the folder made there was removed", f.message),
+            ..f
+        },
+        Err(e) => f.with_cleanup_failed(format!(
             "; the folder made there could not be removed ({}); it may remain at {}",
             e.message,
             shown(seg)
-        ),
-    };
-    Fail {
-        message: format!("{}{note}", f.message),
-        ..f
+        )),
     }
 }
 
@@ -105,9 +107,11 @@ fn backstop(file: &File, root: &[u16], to: &Path) -> Result<(), Fail> {
     }
 }
 
-/// The held folders, root first, with the root's and the last folder's final paths.
+/// The held folders, root first, with the root's and the last folder's final paths, and per
+/// folder below the root its name and whether the walk made it.
 struct Held {
     folders: Vec<OwnedHandle>,
+    walked: Vec<(Vec<u16>, bool)>,
     root_path: Vec<u16>,
     last_path: Vec<u16>,
 }
@@ -178,77 +182,110 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
     }
     let (root_h, root_path) = walk_root(root, root_id, DIR_TRAVERSE, DIR_HOLD_SHARE)?;
     let mut folders: Vec<OwnedHandle> = Vec::with_capacity(1 + segs.len());
+    // Per held folder below the root: its name and whether this walk made it.
+    let mut walked: Vec<(Vec<u16>, bool)> = Vec::with_capacity(segs.len());
     let mut prev = root_path.clone();
     folders.push(root_h);
+    crate::hooks::run_after_confined_hold(0);
     for seg in segs {
         let parent = folders
             .last()
             .ok_or_else(|| escapes("no parent folder was held"))?;
-        let (opened, made) = open_or_make_rel(parent, &seg)?;
-        let checked = (|| -> Result<Vec<u16>, Fail> {
-            match info(&opened)?.kind {
-                Kind::Dir => {}
-                Kind::Link => {
-                    return Err(escapes(format!(
-                        "the folder `{}` on the way to the destination is a reparse point",
-                        shown(&seg)
-                    )));
-                }
-                _ => {
-                    return Err(Fail::new(
-                        Reason::NotRegular,
-                        format!(
-                            "`{}` on the way to the destination is not a folder",
-                            shown(&seg)
-                        ),
-                    ));
-                }
-            }
-            let here = final_path(&opened)?;
-            if !same_path(&child_of(&prev, &seg), &here) {
-                return Err(escapes(format!(
-                    "the folder `{}` on the way to the destination is not where it was walked",
-                    shown(&here)
-                )));
-            }
-            Ok(here)
-        })();
-        let here = match checked {
-            Ok(here) => here,
-            Err(f) if made => {
-                drop(opened);
-                return Err(remove_made_rel(f, parent, &seg));
-            }
-            Err(f) => return Err(f),
+        let (opened, made) = match open_or_make_rel(parent, &seg) {
+            Ok(v) => v,
+            Err(f) => return Err(unwind(f, folders, walked)),
         };
-        prev = here;
+        match checked(&opened, &prev, &seg) {
+            Ok(here) => prev = here,
+            Err(f) => {
+                drop(opened);
+                let f = if made {
+                    remove_made_rel(f, parent, &seg)
+                } else {
+                    f
+                };
+                return Err(unwind(f, folders, walked));
+            }
+        }
         folders.push(opened);
+        walked.push((seg, made));
+        crate::hooks::run_after_confined_hold(folders.len() - 1);
     }
     Ok(Held {
         folders,
+        walked,
         root_path,
         last_path: prev,
     })
 }
 
-/// Moves the file behind `h` to `name` in the held folder `dir`, relative to its handle.
-fn move_into(h: &File, dir: &OwnedHandle, name: &[u16], replace: bool) -> Result<(), io::Error> {
-    super::rename_relative(h, dir.as_raw_handle() as HANDLE, name, replace)
+/// A held folder's checks: a folder, no reparse point, at the final path its walk expects (the
+/// child `seg` of `prev`). Answers its final path.
+fn checked(opened: &OwnedHandle, prev: &[u16], seg: &[u16]) -> Result<Vec<u16>, Fail> {
+    match info(opened)?.kind {
+        Kind::Dir => {}
+        Kind::Link => {
+            return Err(escapes(format!(
+                "the folder `{}` on the way to the destination is a reparse point",
+                shown(seg)
+            )));
+        }
+        _ => {
+            return Err(Fail::new(
+                Reason::NotRegular,
+                format!(
+                    "`{}` on the way to the destination is not a folder",
+                    shown(seg)
+                ),
+            ));
+        }
+    }
+    let here = final_path(opened)?;
+    if !same_path(&child_of(prev, seg), &here) {
+        return Err(escapes(format!(
+            "the folder `{}` on the way to the destination is not where it was walked",
+            shown(&here)
+        )));
+    }
+    Ok(here)
 }
 
-/// A refused move: `Exists` when the commit does not replace and a file is there, else the OS's.
+/// `f` after letting go of a refused walk's held folders, deepest first, removing each one the
+/// walk made relative to its parent's handle (a held folder shares no delete, so it is closed
+/// before its removal).
+fn unwind(mut f: Fail, mut folders: Vec<OwnedHandle>, mut walked: Vec<(Vec<u16>, bool)>) -> Fail {
+    while let Some((seg, made)) = walked.pop() {
+        drop(folders.pop());
+        if made && let Some(parent) = folders.last() {
+            f = remove_made_rel(f, parent, &seg);
+        }
+    }
+    f
+}
+
+/// Moves the file behind `h` to `name` in the held folder `dir`, relative to its handle, never
+/// replacing a file there.
+fn move_into(h: &File, dir: &OwnedHandle, name: &[u16]) -> Result<(), io::Error> {
+    super::rename_relative(h, dir.as_raw_handle() as HANDLE, name, false)
+}
+
+/// A refused move: `ReplaceUnsupported` when the commit was asked to replace and a file is there
+/// (fail closed until Batch G), `Exists` when it was not, else the OS's error.
 fn move_refusal(e: io::Error, plan: &Plan) -> Fail {
     let exists = matches!(
         e.raw_os_error(),
         Some(c) if c == ERROR_ALREADY_EXISTS as i32 || c == ERROR_FILE_EXISTS as i32
     );
-    if exists && !plan.replace {
-        Fail::new(
+    match (exists, plan.replace) {
+        (true, true) => Fail::new(
+            Reason::ReplaceUnsupported,
+            "an export does not replace a file on Windows yet; remove the existing file or export under a new name",
+        ),
+        (true, false) => Fail::new(
             Reason::Exists,
             "the destination exists and the commit does not replace it",
-        )
-    } else {
-        Fail::io(e)
+        ),
+        _ => Fail::io(e),
     }
 }
 
@@ -261,6 +298,12 @@ pub(super) fn commit(
 ) -> Result<(), Fail> {
     let held = hold(root, plan.confine_id, to)?;
     crate::hooks::run_after_confined_walk();
+    // A refused commit also removes the (empty) folders its walk made, so a refusal that says
+    // nothing was written is true; one it cannot remove is reported (`cleanup_failed`).
+    commit_held(src, &held, to, cap, plan).map_err(|f| unwind(f, held.folders, held.walked))
+}
+
+fn commit_held(src: &Opened, held: &Held, to: &Path, cap: u64, plan: &Plan) -> Result<(), Fail> {
     let dir = held
         .folders
         .last()
@@ -270,8 +313,8 @@ pub(super) fn commit(
         .ok_or_else(|| Fail::new(Reason::NotAbsolute, "the destination needs a name"))?
         .encode_wide()
         .collect();
-    if !plan.copy && !plan.replace {
-        match move_into(&src.file, dir, &name, false) {
+    if !plan.copy {
+        match move_into(&src.file, dir, &name) {
             Ok(()) => {
                 backstop(&src.file, &held.root_path, to)?;
                 let verdict = info(&src.file).and_then(|now| check_file(&now, cap));
@@ -318,9 +361,7 @@ pub(super) fn commit(
     }
     let done = copy_exact(&src.file, src.facts.size, &mut out, plan)
         .and_then(|()| crate::sync::sync_file(&out).map_err(Fail::io))
-        .and_then(|()| {
-            move_into(&out, dir, &name, plan.replace).map_err(|e| move_refusal(e, plan))
-        });
+        .and_then(|()| move_into(&out, dir, &name).map_err(|e| move_refusal(e, plan)));
     if let Err(f) = done {
         return Err(with_removal(
             f,

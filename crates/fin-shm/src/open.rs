@@ -232,6 +232,9 @@ pub(crate) fn io_refusal(path: &Path, e: &std::io::Error) -> CoreError {
 pub(crate) fn to_error(path: &Path, f: Fail) -> CoreError {
     let file = path.display().to_string();
     let mut details = json!({ "file": file, "reason": f.reason.as_str() });
+    if f.cleanup_failed {
+        details["cleanup"] = json!("failed");
+    }
     if let Some(e) = &f.cause {
         details["cause"] = json!(
             e.raw_os_error()

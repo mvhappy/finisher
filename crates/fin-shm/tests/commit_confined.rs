@@ -136,6 +136,20 @@ fn confined_commit_refuses_a_folder_swapped_for_a_link() {
     }
 }
 
+/// A walk refused after it made folders (here a `..` below two new ones) removes them again, so
+/// "nothing was written" holds, and reports no failed cleanup.
+#[test]
+fn a_refused_walk_removes_the_folders_it_made() {
+    let t = tree();
+    let from = output(&t, b"frames");
+    let to = t.root.join("new").join("sub").join("..").join("e.mp4");
+    let e = commit(&from, &to, Some(&t.root), false).unwrap_err();
+    assert_eq!(reason(&e), "escapes", "{e:?}");
+    assert!(e.details.get("cleanup").is_none(), "{e:?}");
+    assert!(names(&t.root).is_empty(), "{:?}", names(&t.root));
+    assert!(from.exists());
+}
+
 #[test]
 fn confined_commit_refuses_a_dangling_link_and_a_path_outside_the_root() {
     let t = tree();

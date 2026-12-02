@@ -40,7 +40,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-use super::{create_file, final_path, info, join, spelling, split};
+use super::{create_file, final_path, info, spelling, split};
 use crate::checks::{Fail, Kind, Reason};
 use crate::open::is_temp_name_for;
 
@@ -156,6 +156,7 @@ pub(super) fn nt_create_rel(
                 reason: Reason::Busy,
                 message: "another handle has the file or a directory on its path open".into(),
                 cause: Some(io::Error::from_raw_os_error(win)),
+                cleanup_failed: false,
             });
         }
         if win == ERROR_DIRECTORY as i32 {
@@ -516,6 +517,5 @@ pub(super) fn sweep_temps(
             removed.push(dir.join(&os_name));
         }
     }
-    let _ = join; // keep module symmetry clear if unused
     Ok(removed)
 }

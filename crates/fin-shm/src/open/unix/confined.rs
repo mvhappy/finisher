@@ -6,6 +6,8 @@
 //! - Each folder below `root` to the target's parent is opened with `DIR_FLAGS` (and created with
 //!   `mkdirat` on commit when missing), so commits, idempotence reads, existence probes and
 //!   restart temporary sweeps all operate strictly relative to the opened folder descriptor.
+//! - A walk refused part way (a link deeper down) removes the folders it made, each relative to
+//!   its parent's descriptor; one it cannot remove is reported (`cleanup_failed`).
 
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::File;
@@ -100,24 +102,69 @@ pub(super) fn open_dest_dir<'p>(
         escapes("the destination is not inside the folder the commit is confined to")
     })?;
     let mut cur = walk_root(root, root_id)?;
+    // The folders this walk made, each with its parent's descriptor, to remove on a refusal.
+    let mut made: Vec<(OwnedFd, CString)> = Vec::new();
     for c in rel.components() {
-        let Component::Normal(seg) = c else {
-            return Err(escapes(
+        let step = match c {
+            Component::Normal(seg) => {
+                cname(seg).and_then(|cn| open_or_make_dir(&cur, &cn, seg).map(|r| (r, cn)))
+            }
+            _ => Err(escapes(
                 "the destination's folder has a `.` or `..` segment",
-            ));
+            )),
         };
-        cur = open_or_make_dir(&cur, &cname(seg)?, seg)?;
+        match step {
+            Ok(((fd, was_made), cn)) => {
+                let parent = std::mem::replace(&mut cur, fd);
+                if was_made {
+                    made.push((parent, cn));
+                }
+            }
+            Err(f) => return Err(unmake(f, made)),
+        }
     }
-    Ok((cur, cname(name)?, name))
+    match cname(name) {
+        Ok(cn) => Ok((cur, cn, name)),
+        Err(f) => Err(unmake(f, made)),
+    }
+}
+
+/// `f` after removing the (empty) folders a refused walk made, deepest first, each relative to
+/// its parent's descriptor; one that cannot be removed is reported, never removed by path.
+fn unmake(f: Fail, made: Vec<(OwnedFd, CString)>) -> Fail {
+    if made.is_empty() {
+        return f;
+    }
+    let mut left: Vec<String> = Vec::new();
+    for (parent, name) in made.into_iter().rev() {
+        // SAFETY: a valid descriptor and C string; `AT_REMOVEDIR` removes only an empty folder
+        // and never follows a link at `name`.
+        if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) } < 0 {
+            let e = io::Error::last_os_error();
+            left.push(format!("`{}` ({e})", name.to_string_lossy()));
+        }
+    }
+    if left.is_empty() {
+        Fail {
+            message: format!("{}; the folders made there were removed", f.message),
+            ..f
+        }
+    } else {
+        f.with_cleanup_failed(format!(
+            "; folders made there could not be removed and may remain: {}",
+            left.join(", ")
+        ))
+    }
 }
 
 /// The folder `name` of `parent`, never through a link: opened with `DIR_FLAGS`, made with
-/// `mkdirat` (`0777 & !umask`) when missing.
-fn open_or_make_dir(parent: &OwnedFd, name: &CStr, shown: &OsStr) -> Result<OwnedFd, Fail> {
+/// `mkdirat` (`0777 & !umask`) when missing. Answers `(folder, whether this call made it)`.
+fn open_or_make_dir(parent: &OwnedFd, name: &CStr, shown: &OsStr) -> Result<(OwnedFd, bool), Fail> {
     let pfd = parent.as_raw_fd();
+    let mut made = false;
     for _ in 0..3 {
         let e = match openat(pfd, name, DIR_FLAGS, 0) {
-            Ok(fd) => return Ok(fd),
+            Ok(fd) => return Ok((fd, made)),
             Err(e) => e,
         };
         if e.raw_os_error() == Some(libc::ENOENT) {
@@ -128,6 +175,8 @@ fn open_or_make_dir(parent: &OwnedFd, name: &CStr, shown: &OsStr) -> Result<Owne
                 if m.raw_os_error() != Some(libc::EEXIST) {
                     return Err(Fail::io(m));
                 }
+            } else {
+                made = true;
             }
             continue;
         }

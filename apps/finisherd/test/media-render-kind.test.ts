@@ -1040,35 +1040,50 @@ describe("the commit (onSucceeded)", () => {
     expect(existsSync(out)).toBe(true);
   });
 
-  test("a confined export with --overwrite on Windows refuses existing and late-arriving files (Blockers 2, 3, 6)", { timeout: 600_000 }, async () => {
+  test("an export with --overwrite on Windows, an agent's or a person's, refuses existing and late-arriving files (#1057 ruling)", { timeout: 600_000 }, async () => {
     const f = await realExport();
     if (f === undefined) return;
-    // Pre-existing file: fails fast before copy.
-    const c = commitRig(f, { platform: "win32" });
-    mkdirSync(dirname(c.dest), { recursive: true });
-    writeFileSync(c.dest, "old");
-    const s = stage(f.serverData, f.file);
-    expect(await commit(c.k, ctxOf(s, { ...c.params, confine: "project", overwrite: true }, f.report, f.sizeCap))).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "exists" }, fix: "remove the existing file or export under a new name" } });
-    expect(readFileSync(c.dest, "utf8")).toBe("old");
-    expect(existsSync(s.out)).toBe(true);
-    // Late-arriving file after present() saw nothing: real commitJobOutput refuses atomically (noReplace: true).
-    let lateDest = "";
-    const cLate = commitRig(f, {
-      platform: "win32",
-      devOf: async (path) => {
-        if (path === dirname(lateDest) && !existsSync(lateDest)) { mkdirSync(dirname(lateDest), { recursive: true }); writeFileSync(lateDest, "late stranger"); }
-        return 1n;
-      },
-    });
-    lateDest = cLate.dest;
-    const sLate = stage(f.serverData, f.file);
-    expect(await commit(cLate.k, ctxOf(sLate, { ...cLate.params, confine: "project", overwrite: true }, f.report, f.sizeCap))).toMatchObject({ ok: false, error: { code: "EXPORT_DESTINATION", details: { reason: "exists" }, fix: "remove the existing file or export under a new name" } });
-    expect(readFileSync(lateDest, "utf8")).toBe("late stranger");
-    expect(existsSync(sLate.out)).toBe(true);
-    // Blocker 2: commitError does not claim "nothing was written" when native cleanup reports a removal failure.
-    const unconfirmed = commitError(finError("SHM_REFUSED", "escaped; the copy's temporary could not be removed (EACCES); it may remain at C:\\x", { file: "out.mp4", reason: "escapes" }), s.jobDir, { external: false, path: "cuts/x.mp4" }, false);
-    expect(unconfirmed.message).not.toContain("nothing was written");
-    expect(unconfirmed.message).not.toContain("C:\\x");
+    const refused = { ok: false, error: { code: "EXPORT_DESTINATION", message: "an export does not replace a file on Windows yet", details: { reason: "exists" }, fix: "remove the existing file or export under a new name" } };
+    for (const confine of ["project", undefined] as const) {
+      // A file already there: refused before a temporary is written.
+      const c = commitRig(f, { platform: "win32" });
+      mkdirSync(dirname(c.dest), { recursive: true });
+      writeFileSync(c.dest, "old");
+      const s = stage(f.serverData, f.file);
+      expect(await commit(c.k, ctxOf(s, { ...c.params, confine, overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
+      expect(readFileSync(c.dest, "utf8")).toBe("old");
+      expect(leftovers(dirname(c.dest))).toEqual([]);
+      expect(existsSync(s.out)).toBe(true);
+      // A file that arrives after that check: the commit is made with `noReplace`, so it is refused, not replaced.
+      let lateDest = "";
+      const cLate = commitRig(f, {
+        platform: "win32",
+        devOf: async (path) => {
+          if (path === dirname(lateDest) && !existsSync(lateDest)) {
+            mkdirSync(dirname(lateDest), { recursive: true });
+            writeFileSync(lateDest, "late stranger");
+          }
+          return 1n;
+        },
+      });
+      lateDest = cLate.dest;
+      const sLate = stage(f.serverData, f.file);
+      expect(await commit(cLate.k, ctxOf(sLate, { ...cLate.params, confine, overwrite: true }, f.report, f.sizeCap)), String(confine)).toMatchObject(refused);
+      expect(readFileSync(lateDest, "utf8")).toBe("late stranger");
+      expect(existsSync(sLate.out)).toBe(true);
+    }
+  });
+
+  test("an escape's wording follows fin-shm's structured cleanup detail, never the message text", () => {
+    const jobDir = join(work, "job-cleanup");
+    const at = { external: false, path: "cuts/x.mp4" } as const;
+    const failed = commitError(finError("SHM_REFUSED", "escaped; it was removed", { file: "out.mp4", reason: "escapes", cleanup: "failed" }), jobDir, at, false);
+    expect(failed.message).not.toContain("nothing was written");
+    expect(failed.message).toContain("may remain");
+    // The message alone (no detail) is not trusted to say a cleanup failed.
+    const clean = commitError(finError("SHM_REFUSED", "the copy's temporary could not be removed (EACCES); it may remain at C:\\x", { file: "out.mp4", reason: "escapes" }), jobDir, at, true);
+    expect(clean.message).toContain("nothing was written");
+    expect(clean.message).not.toContain("C:\\x");
   });
 
   test("render_commit_timeout_cancels_copy", { timeout: 600_000 }, async () => {

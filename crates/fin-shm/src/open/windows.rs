@@ -76,6 +76,7 @@ fn last_error() -> Fail {
             reason: Reason::Busy,
             message: "another handle has the file or a directory on its path open".into(),
             cause: Some(e),
+            cleanup_failed: false,
         };
     }
     Fail::io(e)
