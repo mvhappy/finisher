@@ -11,6 +11,9 @@
 // A plugin's own `settings` key (`@publisher/name:key`, §3.12) resolves from its default (at
 // `bundled` or `plugin`) through the layers its `scope` lists (`server`, `user`, `project`;
 // `local` with `project`); no profile sets one (validation refuses it in every pack's profiles).
+//
+// A project-layer value is never a path (§4.3, Task 8): a string in it that reads as one (`/`, `\`,
+// a leading `.` or `~`, a drive letter; a qualified id `@pub/name:x` is not) is listed `pathValue`.
 
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
@@ -111,6 +114,18 @@ function isCapabilityKey(key: string): boolean {
 }
 
 const EMPTY: ReadonlyArray<Ignored> = Object.freeze([]);
+
+/** Whether a string reads as a filesystem path (fin-plugin-api `looks_like_path`). */
+function pathLike(s: string): boolean {
+  return !s.startsWith("@") && (s.includes("/") || s.includes("\\") || s.startsWith(".") || s.startsWith("~") || /^[A-Za-z]:/.test(s));
+}
+
+/** Whether `v` holds a path anywhere: a project layer's value never may. */
+function holdsPath(v: unknown): boolean {
+  if (typeof v === "string") return pathLike(v);
+  if (Array.isArray(v)) return v.some(holdsPath);
+  return v !== null && typeof v === "object" && Object.values(v).some(holdsPath);
+}
 
 function docEmpty(d: CustomiseDoc | undefined): boolean {
   return d === undefined || (Object.keys(d.values ?? {}).length === 0 && d.profiles === undefined);
@@ -221,21 +236,23 @@ class Resolution {
     else list.push(c);
   }
 
-  /** Whether `key` may be set at `layer`, recording why not. */
-  private admits(key: string, layer: CustomiseLayer, profile: Applied | undefined): boolean {
+  /** Whether `key` may be set to `value` at `layer`, recording why not. */
+  private admits(key: string, layer: CustomiseLayer, profile: Applied | undefined, value: unknown): boolean {
     const spec = this.spec(key);
     const at = profile?.id === undefined ? {} : { profile: profile.id };
     if (spec === undefined) {
       this.ignored.push({ layer, key, ...at, reason: "unknownKey" });
       return false;
     }
-    if (spec.kind === "kernel") {
-      if (layer === "project" && !spec.row.projectSettable) {
-        this.ignored.push({ layer, key, ...at, reason: "notProjectSettable" });
-        return false;
-      }
-      return true;
+    if (spec.kind === "kernel" && layer === "project" && !spec.row.projectSettable) {
+      this.ignored.push({ layer, key, ...at, reason: "notProjectSettable" });
+      return false;
     }
+    if (layer === "project" && holdsPath(value)) {
+      this.ignored.push({ layer, key, ...at, reason: "pathValue" });
+      return false;
+    }
+    if (spec.kind === "kernel") return true;
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
     // validation refuses one in every pack's profiles, a person's own too).
     if (profile !== undefined) {
@@ -250,17 +267,17 @@ class Resolution {
 
   private docLayer(layer: CustomiseLayer, doc: CustomiseDoc | undefined): void {
     // `profiles.active` is a kernel value stored beside the others (Decided here 4).
-    if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined)) {
+    if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined, doc.profiles.active)) {
       this.offer(PROFILES_ACTIVE, { layer, value: doc.profiles.active });
     }
     for (const [key, value] of Object.entries(doc?.values ?? {})) {
-      if (this.admits(key, layer, undefined)) this.offer(key, { layer, value });
+      if (this.admits(key, layer, undefined, value)) this.offer(key, { layer, value });
     }
   }
 
   private profileLayer(p: Applied): void {
     for (const [key, value] of Object.entries(p.values)) {
-      if (this.admits(key, p.layer, p)) this.offer(key, { layer: p.layer, value, profile: p.id });
+      if (this.admits(key, p.layer, p, value)) this.offer(key, { layer: p.layer, value, profile: p.id });
     }
   }
 

@@ -390,7 +390,7 @@ describe("agent migration 0018 (#687 P2)", () => {
     db.prepare("INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES ('P', 'a', 'checkpoint', 'console:owner', 1)").run();
     expect(() => db.prepare("INSERT INTO agent_adoption_declined (projectId, ruleId, command, by, at) VALUES ('P', 'a', 'checkpoint', 'console:owner', 2)").run()).toThrow();
     // Readers from 22 since agent 0022 (8J Task 5).
-    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 22, minReaderVersion: 22 });
+    expect(CONTROL_CHAINS.get("agent")).toMatchObject({ formatVersion: 23, minReaderVersion: 22 });
     db.close();
   });
 });

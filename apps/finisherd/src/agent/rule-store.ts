@@ -23,8 +23,9 @@
 //   the file holds the line (`keepDeclined` drops the row once it does not).
 // - **Trust** records the hash of a project's `finisher.rules.json` a person trusted
 //   (`trust.ts`), so a changed file stops applying until it is trusted again; with it, that of
-//   its saved prompts (`promptsHash`) and its `finisher.hooks.json` (`hooksHash`, 7F), each
-//   recorded only when the person trusted it too.
+//   its saved prompts (`promptsHash`), its `finisher.hooks.json` (`hooksHash`, 7F) and its
+//   `finisher.customise.json` (`customiseHash`, 8I Task 8), each recorded only when the person
+//   trusted it too.
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { type Rule, RuleWhere } from "@finisher/contracts";
 import { Schema } from "effect";
@@ -87,6 +88,8 @@ export interface ProjectTrust {
   readonly hooksHash?: string;
   /** The trusted `prompts/*.json` as a whole (7B Task 10); absent: the project's prompt files are not trusted. */
   readonly promptsHash?: string;
+  /** The trusted `finisher.customise.json` and the profile it names (8I Task 8, agent 0023); absent: it applies not at all. */
+  readonly customiseHash?: string;
   readonly trustedAt: number;
   readonly by: string;
 }
@@ -128,9 +131,10 @@ const SQL = {
   get: `SELECT ${COLUMNS} FROM agent_rules WHERE id = ?`,
   all: `SELECT ${COLUMNS} FROM agent_rules ORDER BY createdAt, id`,
   applicable: `SELECT ${COLUMNS} FROM agent_rules WHERE (projectId IS NULL OR projectId = ?) AND (sessionId IS NULL OR sessionId = ?) ORDER BY createdAt, id`,
-  trustOf: "SELECT projectId, rulesHash, hooksHash, promptsHash, trustedAt, by FROM project_trust WHERE projectId = ?",
+  trustOf: "SELECT projectId, rulesHash, hooksHash, promptsHash, customiseHash, trustedAt, by FROM project_trust WHERE projectId = ?",
   trustPrompts: "UPDATE project_trust SET promptsHash = ? WHERE projectId = ?",
   trustHooks: "UPDATE project_trust SET hooksHash = ? WHERE projectId = ?",
+  trustCustomise: "UPDATE project_trust SET customiseHash = ? WHERE projectId = ?",
   trust: `INSERT INTO project_trust (projectId, rulesHash, trustedAt, by) VALUES (?, ?, ?, ?)
     ON CONFLICT (projectId) DO UPDATE SET rulesHash = excluded.rulesHash, trustedAt = excluded.trustedAt, by = excluded.by`,
 } as const;
@@ -390,9 +394,10 @@ export class RuleStore {
   }
 
   trustOf(projectId: string): ProjectTrust | undefined {
-    const r = this.#s.trustOf.get(projectId) as { projectId: string; rulesHash: string; hooksHash: string | null; promptsHash: string | null; trustedAt: number; by: string } | undefined;
+    const r = this.#s.trustOf.get(projectId) as { projectId: string; rulesHash: string; hooksHash: string | null; promptsHash: string | null; customiseHash: string | null; trustedAt: number; by: string } | undefined;
     if (r === undefined) return undefined;
-    return { projectId: r.projectId, rulesHash: r.rulesHash, ...(r.hooksHash === null ? {} : { hooksHash: r.hooksHash }), ...(r.promptsHash === null ? {} : { promptsHash: r.promptsHash }), trustedAt: r.trustedAt, by: r.by };
+    const optional = { ...(r.hooksHash === null ? {} : { hooksHash: r.hooksHash }), ...(r.promptsHash === null ? {} : { promptsHash: r.promptsHash }), ...(r.customiseHash === null ? {} : { customiseHash: r.customiseHash }) };
+    return { projectId: r.projectId, rulesHash: r.rulesHash, ...optional, trustedAt: r.trustedAt, by: r.by };
   }
 
   trust(projectId: string, rulesHash: string, by: string, at: number): ProjectTrust {
@@ -409,6 +414,12 @@ export class RuleStore {
   /** Records the trusted hooks file's hash on the project's trust record (made by `trust`; 7F). */
   trustHooks(projectId: string, hooksHash: string): ProjectTrust {
     this.#s.trustHooks.run(hooksHash, projectId);
+    return this.trustOf(projectId)!;
+  }
+
+  /** Records the trusted project file's hash on the project's trust record (made by `trust`; 8I Task 8). */
+  trustCustomise(projectId: string, customiseHash: string): ProjectTrust {
+    this.#s.trustCustomise.run(customiseHash, projectId);
     return this.trustOf(projectId)!;
   }
 }

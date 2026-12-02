@@ -144,6 +144,7 @@ export type IgnoredReason =
   | "notProjectSettable"
   | "notInScope"
   | "pluginKeyFromProfile"
+  | "pathValue"
   | "profileUnknown"
   | "profileChanged";
 

@@ -1,8 +1,9 @@
 // Customisation's place in the server (8I Task 7): the `customise` chain (registered by importing
 // `store.ts`, before the control store opens: `main.ts` imports this module), the layer sources over
 // this server data, and the person's two packs served beside installed ones (`plugin.content.get`).
-// `main.ts` makes one call here once the plugin registries are served; the RPCs that read the
-// snapshot (Task 10) and the project file's trust (Task 8) build on what it returns.
+// `main.ts` makes one call here once the plugin registries are served and provides what it returns
+// as `CustomiseTag` to the handlers: the RPCs that read the snapshot (Task 10), and the project
+// file's trust (Task 8: `agent.rules.list` and `agent.project.trust`, over `projectFiles`).
 
 import { join } from "node:path";
 import type { FormatTemplate, ValidationReport } from "@finisher/core-types";
@@ -21,8 +22,10 @@ import { realPathNative } from "../real-path.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
 import { layerFiles } from "./paths.ts";
+import { ProjectFiles } from "./project-file.ts";
 import { LayerSources, type PromptNames } from "./sources.ts";
 import { CustomiseStore } from "./store.ts";
+import type { Customise } from "./tag.ts";
 
 export interface CustomiseWiringDeps {
   readonly serverData: string;
@@ -33,11 +36,6 @@ export interface CustomiseWiringDeps {
   readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined } };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
   readonly log: (message: string) => void;
-}
-
-export interface Customise {
-  readonly store: CustomiseStore;
-  readonly sources: LayerSources;
 }
 
 /** fin-node's validation report of the package in `dir`, for `source`. */
@@ -60,6 +58,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   });
   const prompts = new SavedPrompts({ serverData: d.agent.rules.serverData, roles: d.agent.roles, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const { tables } = d.plugins;
+  const projectFiles = new ProjectFiles({ dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const sources = new LayerSources({
     files: layerFiles(d.serverData, { settings: settingsPath(d.serverData), managed: join(d.serverData, MANAGED_SETTINGS) }),
     store,
@@ -79,7 +78,8 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
       return factsOf(report.manifest, templateNames(dir, report.manifest));
     },
     prompts: (projectId): PromptNames => promptNames(prompts.list(projectId)),
+    project: (projectId) => projectFiles.layer(projectId),
   });
   d.plugins.content.useLocal(packs.content());
-  return { store, sources };
+  return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs };
 }

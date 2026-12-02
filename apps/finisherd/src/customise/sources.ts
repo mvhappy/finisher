@@ -17,10 +17,11 @@
 //   says each installed pack's `home` (`bundled` when the app installs it, else `plugin`) and
 //   whether a bare name reaches it (`shortName`); the person's packs are `home: server | user`,
 //   `person: true`.
-// - **The project layer** (`project.trusted`, `finisher.customise.json` under `customiseHash`) is
-//   Task 8's `project` input; without it a project's layer is `null`, so nothing of a project file
-//   applies. A project's own prompts follow their own trust (`promptsHash`), listed only when
-//   trusted.
+// - **The project layer** (`project.trusted`) is `finisher.customise.json` while the project is
+//   trusted for it under `customiseHash` (`project-file.ts`, the `project` input; the hash covers
+//   the profile it names, so it is decided over the packs built here); without the input a
+//   project's layer is `null`, so nothing of a project file applies. A project's own prompts follow
+//   their own trust (`promptsHash`), listed only when trusted.
 // - **Cached** per project by everything it was built from: the files' content hashes, the plugin
 //   rows, the `local` row, the person's packs' identities, the prompts and the project input. An
 //   unchanged input answers the same snapshot object; an installed pack's facts are kept by its
@@ -45,10 +46,14 @@ export interface PromptNames {
   readonly bundle: ReadonlyArray<string>;
 }
 
-/** The project file's layer (Task 8): the file when trusted, else `null`; `key` changes with the file and its trust. */
+/**
+ * The project file's layer (Task 8, `project-file.ts` `ProjectFiles.layer`): `key` changes with the
+ * file and its trust; `trusted` is the file when it applies over the snapshot's packs (the profile
+ * it names is hashed from them), else `null`.
+ */
 export interface ProjectLayer {
-  readonly trusted: ProjectCustomise | null;
   readonly key: string;
+  readonly trusted: (packs: ReadonlyArray<SnapshotPack>) => ProjectCustomise | null;
 }
 
 export interface SourcesDeps {
@@ -60,7 +65,7 @@ export interface SourcesDeps {
   /** An installed pack's facts from its store folder; a throw leaves it out (`packInvalid`). */
   readonly factsOfRow: (row: PackRow) => Promise<PackFacts>;
   readonly prompts?: (projectId?: string) => PromptNames;
-  /** Task 8 fills it; absent, a project's layer is `null`. */
+  /** The project file (`ProjectFiles.layer`); absent, a project's layer is `null`. */
   readonly project?: (projectId: string) => ProjectLayer;
   /** The kernel key table (`KERNEL_KEYS` unless a test passes another). */
   readonly kernel?: ReadonlyArray<KernelKey>;
@@ -205,7 +210,7 @@ export class LayerSources {
       server: docs.server,
       user: docs.user,
       ...(docs.local === undefined ? {} : { local: docs.local }),
-      ...(projectId === undefined ? {} : { project: { trusted: project?.trusted ?? null, ...(prompts === undefined ? {} : { prompts: [...prompts.project] }) } }),
+      ...(projectId === undefined ? {} : { project: { trusted: project?.trusted(packs) ?? null, ...(prompts === undefined ? {} : { prompts: [...prompts.project] }) } }),
       managed: managedDoc,
       ...(prompts === undefined ? {} : { savedPrompts: [...prompts.settings] }),
       kernelNames: { captionStyle: KERNEL_CAPTION_PRESETS, ...(prompts === undefined || prompts.bundle.length === 0 ? {} : { prompt: [...prompts.bundle] }) },
