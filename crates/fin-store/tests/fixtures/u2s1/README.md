@@ -17,7 +17,7 @@ branchIndex, quarantine, dropped, verify}`: `Store::snapshot` per branch,
 ## How it was made
 
 `write_u2s1_fixture` in `tests/fixtures_u2s1.rs` (ignored; run with `FIN_U2S1_WRITE=1 cargo
-test -p fin-store --test fixtures_u2s1 -- --ignored write`) on the checkout that added it,
+test -p fin-store --test all -- --ignored fixtures_u2s1::write`) on the checkout that added it,
 before any stage 2 change. Never rerun it on a later checkout: it would write the new layout.
 
 1. Server A (epoch 1) creates the project: an asset, an insert on `main`; `feature` (`br1`) with

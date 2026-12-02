@@ -5,8 +5,17 @@
 //   rows at each resolution (an enable, a disable, a crash loop, a revocation or an update shows at
 //   the next event: `digest` is one read of the plugin rows and their states, called at every
 //   dispatch). An enabled plugin that is not active (`crashLoop`, `revoked`) keeps its
-//   `blockingBefore` handlers, which fail closed (`hooks/plugin-closed.ts`): a crash loop an agent
-//   can cause never switches a guard off; only a person's disable or removal does. A plugin in a
+//   `blockingBefore` handlers, which answer `closed` (`hooks/plugin-closed.ts`): a crash loop an
+//   agent can cause never switches a guard off; only a person's disable or removal does. The
+//   engine lets an advisory one (`onTimeout: allow`, not `PreMerge`/`PreRender`) lapse with a
+//   notice (owner decision OD1); no job runs for either. A lapse rests on the manifest loaded for
+//   the plugin's install identity (version, folder, recorded tree hash; #980 review), never the
+//   engine's listing alone, and nothing is read from the package at the handler's turn: install
+//   verified the tree, and the store is trusted as installed, as the code it runs is (no re-hash
+//   before a start, Decision 16, `program.ts`). The row at the turn must still be that install
+//   and the manifest must declare the handler `onTimeout: allow`; a changed install or a handler
+//   no longer advisory blocks, no loaded manifest or any error while deciding blocks
+//   `unreadable`. A plugin in a
 //   crash loop in the event's project only (8J Task 1, `plugins/crash-loops.ts`) is active and
 //   listed; at the run its `blockingBefore` handlers for that project's events block
 //   `crashLoop` with the project named, its others lapse, and every other project's and the
@@ -60,6 +69,7 @@ import type { JobEngine } from "../../jobs/api.ts";
 import { HOOK_KIND } from "../../jobs/kinds/plugin.hook.ts";
 import type { ConfiguredHook, PluginHookRow } from "../../hooks/config.ts";
 import type { HookAt } from "../../hooks/engine.ts";
+import { LAPSES_WHEN_ADVISORY, PLUGIN_ALWAYS_CLOSED } from "../../hooks/plugin-closed.ts";
 import { checkReply, type HookFailure, type HookFailureKind, type HookRun } from "../../hooks/process.ts";
 import type { PluginHookSource } from "../../hooks/wiring.ts";
 import type { InstalledFull, PluginTables } from "../tables.ts";
@@ -179,7 +189,7 @@ export function forHandler(req: PluginHookRequest, memo: RedactionMemo, roots: r
 
 export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
   let engine: Pick<JobEngine, "submit" | "wait" | "cancel"> | undefined;
-  /** Each installed version's hooks (`<id>@<version>` and its folder), read once. */
+  /** Each install's hooks (`keyOf`), read once. */
   const manifests = new Map<string, readonly HookContribution[]>();
 
   /** Whether `r`'s guards stand: it is enabled, or a signed advisory disabled it (8I Decision 7). */
@@ -197,6 +207,8 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     if (row.state === "active") return hooks;
     return closedState(row.state) === undefined ? [] : hooks.filter((c) => HOOK_CLASSES[c.event as HookEvent] === "blockingBefore");
   };
+  /** An install's identity: an update commits a new one (version, folder, tree hash) before the old folder goes. */
+  const keyOf = (row: InstalledFull): string => `${row.id}\0${row.version}\0${row.dir}\0${row.treeHash}`;
   /** Versions (`<id>@<version>`) whose manifest could not be read at its last read. */
   const failed = new Set<string>();
   /** Whether `row`'s store folder is gone (a developer plugin's own folder is not the store's; a bad `dir` is `unreadable`'s). */
@@ -211,7 +223,7 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
 
   /** A version's hooks; `undefined` while its manifest cannot be read (read again at each digest). */
   const hooksOf = (row: InstalledFull): readonly HookContribution[] | undefined => {
-    const key = `${row.id}@${row.version}\0${row.dir}`;
+    const key = keyOf(row);
     const kept = manifests.get(key);
     if (kept !== undefined) return kept;
     let hooks: readonly HookContribution[] | undefined;
@@ -249,6 +261,39 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
     if (!agentVisible.toAgents(row) && actsForAgent(at.principal)) return "a developer plugin never gets an agent's events";
     if (at.projectId === undefined) return rights.projects === "all" ? undefined : "a server-scoped event reaches only rights over every project";
     return reaches(rights.projects, at.projectId) ? undefined : "the event's project is out of the invoker's reach";
+  };
+
+  /**
+   * Whether `row` may lapse an advisory handler: exactly the rows whose guards stand (`held`): an
+   * enabled one, or one a signed advisory revoked (`disabledBy: advisory`, `lifecycle.ts`
+   * `revoke`). A person's disable, also of a revoked plugin, holds nothing and lapses nothing:
+   * their choice wins (8I Decision 7).
+   */
+  const lapsable = (row: InstalledFull | undefined): row is InstalledFull => row !== undefined && held(row);
+
+  /**
+   * An inactive plugin's `closed` answer `r` for `h`, as a lapse is granted now (OD1, #980 review),
+   * `row` the install `run` decided on: `advisory` only when the engine listed `h` with
+   * `onTimeout: allow`, the plugin's row is still that install, and the manifest loaded for it
+   * declares `h` so; the folder gone is `storeMissing`; no loaded manifest, or any error here,
+   * `unreadable` (never a plain failure an advisory `allow` would let through); else `r` (it
+   * blocks). `queued`: `r` is a job's refusal, and a revocation the row records as an advisory's
+   * names itself.
+   */
+  const closedNow = (h: ConfiguredHook, r: HookFailure, row: InstalledFull, queued = false): HookFailure => {
+    try {
+      const advised = queued && r.closed === "revoked" && d.tables.installedFull(row.id)?.disabledBy === "advisory";
+      const named = advised ? { ...r, closedBy: "advisory" as const } : r;
+      if (named.closed === undefined || !LAPSES_WHEN_ADVISORY.has(named.closed) || h.onTimeout !== "allow" || PLUGIN_ALWAYS_CLOSED.has(h.event)) return named;
+      const now = d.tables.installedFull(row.id);
+      if (!lapsable(now) || keyOf(now) !== keyOf(row)) return named;
+      if (filesGone(now)) return { ...failure(r.kind, r.detail), closed: "storeMissing", closedInstall: installedBy.facts(now) };
+      const hooks = manifests.get(keyOf(now));
+      if (hooks === undefined) return { ...failure(r.kind, "the plugin's manifest is not loaded for its install"), closed: "unreadable" };
+      return hooks.some((c) => c.event === h.event && c.handler === h.id && c.onTimeout === "allow") ? { ...named, advisory: true } : named;
+    } catch {
+      return { ...failure(r.kind, "the plugin's lapse could not be decided"), closed: "unreadable" };
+    }
   };
 
   /** Each event payload's redacted JSON, shared by the event's handlers (#511). */
@@ -348,17 +393,19 @@ export function makePluginHooks(d: PluginHooksDeps): PluginHooks {
       // Not active: a handler that would receive the event blocks instead of running (fails closed).
       if (closed !== undefined) {
         const where = projectLoop && closed === "crashLoop" && at.projectId !== undefined ? { closedProject: at.projectId } : {};
-        return { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...by, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) };
+        return closedNow(h, { ...failure("unavailable", `the plugin is ${closed}`), closed, ...where, ...by, ...(gone ? { closedInstall: installedBy.facts(row) } : {}) }, row);
       }
       if (stale || entry === undefined) return failure("unavailable", "the plugin's files changed during this event");
       if (engine === undefined) return failure("unavailable", "the job engine is not running");
       const ran = await runJob(engine, h, row, timeoutOfEntry(entry), req, at, rights, signal);
       // A failure because the folder went after the check above (before or while the job ran) is
-      // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass.
-      if ("kind" in ran && ran.closed === undefined && filesGone(row)) return { ...ran, closed: "storeMissing", closedInstall: installedBy.facts(row) };
-      // Revoked while the job ran: an advisory's disable names itself, as at the check above.
-      if ("kind" in ran && ran.closed === "revoked" && d.tables.installedFull(row.id)?.disabledBy === "advisory") return { ...ran, closedBy: "advisory" };
-      return ran;
+      // the missing folder's, not a single failure an advisory `onTimeout: allow` would pass, nor a
+      // refusal (`PLUGIN_CRASH_LOOP`, `PLUGIN_REVOKED`) that would lapse (#980 review).
+      if ("kind" in ran && filesGone(row)) return { ...failure(ran.kind, ran.detail, ran.started === true), closed: "storeMissing", closedInstall: installedBy.facts(row) };
+      if (!("kind" in ran)) return ran;
+      // Revoked while the job ran: an advisory's disable names itself, as at the check above; a
+      // refusal queued while the job waited lapses only while the row is still the install it ran.
+      return closedNow(h, ran, row, true);
     },
   };
 }

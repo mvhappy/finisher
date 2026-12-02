@@ -23,6 +23,7 @@ import type { JobRights, JobSubmit, Recipe } from "@finisher/core-types";
 import { analysisArtifactRef } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { qualifiedAnalyzer } from "../../analysis/choose.ts";
+import { egressHost, egressOfJob } from "../../agent/egress-authorization.ts";
 import { finError } from "../../errors.ts";
 import type { SubmitSpec } from "../../jobs/api.ts";
 import { gated, offeredLanguages, PICKER_FIX, subsetRefusal, unsupported } from "../../analysis/model-choice.ts";
@@ -129,9 +130,13 @@ export function makeJobSubmits() {
       chains.set(root, chain);
       rootOf.set(job.id, root);
       const priority: Priority = RANK[job.priority] < RANK.normal ? job.priority : "normal";
+      // The calling job's decision of its plugin, for this analyzer (8J Task 4 review): a submit
+      // from inside a run the agent's call was decided for (`egress-authorization.ts`).
+      const decided = egressOfJob(job);
       const spec: SubmitSpec = {
         kind: p.kind,
         params: p.params,
+        ...egressHost(decided === undefined ? undefined : { ...decided, entry: `analyze:${own.id}` }),
         via: { plugin: via },
         rights: submittedRights(narrowed, deps.generation(narrowed.class)),
         priority,

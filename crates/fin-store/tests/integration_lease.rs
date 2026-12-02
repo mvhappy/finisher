@@ -1,7 +1,7 @@
 //! Store integration, lease side (plan Task 11): takeover, the ordering rule after an
 //! acquisition, a folder that vanishes and returns, confirmed takeover on sync folders.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

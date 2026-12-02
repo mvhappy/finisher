@@ -15,6 +15,7 @@ import { type FormatTemplate, type PreflightReport, type RenderParams, SCHEMA_VE
 import { Engine, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { renderMinutes } from "../src/agent/render-minutes.ts";
@@ -382,7 +383,7 @@ describe("the long-render rule's head (#20)", () => {
   test("render_renders_the_measured_rev: a commit between the policy and the render lengthens nothing rendered", async () => {
     const s = await setup();
     const projects: ChainProjects = { isOpen: () => true, dirOf: () => s.p.dir, resolveBranch: (_p, ref) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
-    const policy = commandRules({ layers: () => ({ rules: BUNDLED_ROLES.get("editor")!.rules, projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
+    const policy = commandRules({ layers: () => ({ rules: [...BUNDLED_ROLES.get("editor")!.rules, ...DEFAULT_RULES], projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
     const req = { projectId: s.p.id, template: "av1-web", wait: false };
     const decide = () => Effect.runPromise(policy({ tag: "media.render", rule: ruleOf("media.render"), principal: AGENT, payload: req, projects, projectIds: [s.p.id] }));
     // The policy measures the whole timeline at rev 1 (half a second): no ask, the read carried.

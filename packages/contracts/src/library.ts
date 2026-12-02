@@ -73,7 +73,8 @@ const KindsWire = wildcardList("all");
 
 /**
  * What a library shows: its settings, its state and counts, its warnings (`ROOT_UNMOUNTED
- * {dir}`, `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, …). `counts`:
+ * {dir}`, `DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD
+ * {stage, reason}`, …). `counts`:
  * files per state. `root` and `aliases` are paths on this server and its other machines; on
  * the wire `root` is `rootPath` (#571: `root` is an asset location's root object).
  */
@@ -107,7 +108,15 @@ export const LibraryViewSchema = Schema.Struct({
     Schema.Struct({
       code: Schema.String,
       message: Schema.String,
-      details: Schema.optionalKey(Schema.Struct({ dir: Schema.optionalKey(Schema.String), count: Schema.optionalKey(Schema.Number) })),
+      details: Schema.optionalKey(
+        Schema.Struct({
+          dir: Schema.optionalKey(Schema.String),
+          count: Schema.optionalKey(Schema.Number),
+          // `STAGE_HELD` (#877): the stage held and why (an open string: `needsPerson` today).
+          stage: Schema.optionalKey(Schema.String),
+          reason: Schema.optionalKey(Schema.String),
+        }),
+      ),
     }),
   ),
   createdAt: Schema.Number,

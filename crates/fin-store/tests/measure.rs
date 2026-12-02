@@ -4,7 +4,7 @@
 //! pinned bytes give equal layouts whatever provider holds them, and a newer catalog does not
 //! move a pinned layout.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

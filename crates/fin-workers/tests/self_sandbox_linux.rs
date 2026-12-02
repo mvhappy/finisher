@@ -6,8 +6,8 @@
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 
@@ -70,7 +70,6 @@ impl Server {
             tmp: job.path("tmp"),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: self.root.clone(),
             scope: WorkerScope::Cold {
                 job_dir: job.dir.path().to_path_buf(),

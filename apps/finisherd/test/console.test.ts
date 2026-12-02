@@ -583,6 +583,13 @@ describe("library commands (plan 5D Task 14)", () => {
     const [off] = await library();
     expect(off).toMatchObject({ hydrate: false, aliases: [] });
     expect(off).not.toHaveProperty("bandwidthMiBs");
+    // The stages a library runs, as the person's (`--stages` or `--default-stages`, not both): what turns a held stage on.
+    expect((await set("--stages", "probe", "--default-stages")).code).toBe(2);
+    const stages = person();
+    const defaults = await run(["library", "set", "Raw", "--default-stages"], stages);
+    expect(defaults.code, defaults.err).toBe(0);
+    expect(stages.shown.join("\n")).toContain("runs the default stages, as yours");
+    expect(await library()).toMatchObject([{ stages: [] }]);
     // Accepting: a directory that is no nested mount forgets nothing; an unknown one is refused; an
     // empty root is accepted harmlessly on a root that holds files.
     // Both can mark files missing, so they take the library's name typed back (as the server

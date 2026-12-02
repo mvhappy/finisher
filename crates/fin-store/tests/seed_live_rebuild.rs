@@ -2,9 +2,9 @@
 //! builds the replacement of a database whose seed differs off the store, and swaps it in
 //! under its own mutex only while the live database is unchanged since the build began.
 
-mod integration_support;
-mod seam_support;
-mod seed_support;
+use crate::integration_support;
+use crate::seam_support;
+use crate::seed_support;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

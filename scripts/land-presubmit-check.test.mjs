@@ -22,6 +22,7 @@ if (!process.argv.includes("--class")) process.exit(9);
 console.log(process.env.FAKE_CLASS);
 `;
 const CHECK = `printf 'base=%s head=%s target=%s linked=%s max=%s held=%s fd6=%s\\n' "$LAND_BASE" "$LAND_HEAD" "$LAND_CARGO_TARGET_DIR" "$(test -L node_modules && echo yes || echo no)" "$LAND_TARGET_MAX_GB" "\${HEAVY_HELD:-}" "$( { true >&6; } 2>/dev/null && echo open || echo closed)" > "$FAKE_LOG"
+echo "scope=\${LAND_CHECK_SCOPE:-unset}" >> "$FAKE_LOG"
 if [ -n "\${FAKE_FAIL:-}" ]; then
   printf '{"steps":["rust tests"],"rustCrates":["fin-a"],"vitestFiles":["apps/x/a.test.ts"],"other":false}' > "$LAND_FAILURES_OUT"
   echo "land-check: FAILED"; exit 1
@@ -97,7 +98,7 @@ test("a code range runs land-check under heavy in the host's warm target dir, ca
   const r = run(s, { CARGO_TARGET_DIR: "/lane/target" });
   assert.equal(r.status, 0, r.stderr);
   const dir = DIR(`${s.home}/.cache/fin-targets`);
-  assert.match(readFileSync(s.log, "utf8"), new RegExp(`^base=${s.head} head=${s.head} target=${dir} linked=no max=40 held=fake-\\d+ fd6=closed\n$`));
+  assert.match(readFileSync(s.log, "utf8"), new RegExp(`^base=${s.head} head=${s.head} target=${dir} linked=no max=40 held=fake-\\d+ fd6=closed\nscope=diff\n$`), "land-check runs with the presubmit's diff scope");
   assert.equal(heavyCalls(s), "heavy bash scripts/land-presubmit-check.sh held=\n");
   assert.match(r.stdout, /taking the host's heavy lock/);
   assert.equal(result(s), `Check: land-check green at ${s.head} (branch ${s.head} on ${s.head})\n`);

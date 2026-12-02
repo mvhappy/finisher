@@ -269,7 +269,7 @@
 
 **Failing tests first:** `remote_platforms_need_capability`, `desktop_loopback_imports_by_path`, `capability_name_is_an_rpc_tag` (`INGEST_CAPABILITY` is in `RPC_TAGS`, so it is in `CAPABILITIES`).
 
-- [ ] Tests → FAIL; implement; edit the two spec notes; `rtk pnpm test -- contracts` → PASS. **Commit** `feat(contracts): the remote import capability rule`.
+- [x] Tests → FAIL; implement; edit the two spec notes; `rtk pnpm test -- contracts` → PASS. **Commit** `feat(contracts): the remote import capability rule`. *Built:* `INGEST_CAPABILITY` and `canImportRemotely` in `contracts/ingest.ts`; `canImportRemotely(capabilities, platform, loopback)`: a desktop shell on loopback imports by path; every other client, a desktop shell connected to another machine included, needs the capability; the two spec notes record the rule. `ingest.begin` is in `RPC_TAGS` but still hidden from `CAPABILITIES` (`UNBUILT_RPCS`) until Task 6's route lands, so no client shows import before bytes can flow.
 
 ### Task 10: Reference client and the e2e scenario — tier: sonnet — C
 
