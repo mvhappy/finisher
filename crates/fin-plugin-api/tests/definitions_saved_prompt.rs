@@ -83,6 +83,8 @@ fn prompt_template_expansion_capped() {
         (p.field.as_str(), p.reason.as_str()),
         ("template", "expandsTooLong")
     );
+    // The words name the prompt, as the server's refusal did before the move.
+    assert!(p.message.contains("prompt make-shorts"), "{}", p.message);
 }
 
 #[test]

@@ -133,7 +133,7 @@ pub fn parse_saved_prompt(json: &str) -> Result<Parsed<SavedPrompt>, Problem> {
 
 fn check_prompt(v: &Value) -> Check<()> {
     let m = object(v, "", PROMPT_KEYS, &PROMPT_KEYS[..6])?;
-    slug(&m["name"], "name")?;
+    let name = slug(&m["name"], "name")?;
     string(&m["title"], "title", 1, 200)?;
     slug(&m["role"], "role")?;
     one_of(&m["mode"], "mode", MODES)?;
@@ -157,7 +157,7 @@ fn check_prompt(v: &Value) -> Check<()> {
     if let Some(b) = m.get("budget") {
         budget(b, "budget", 0)?;
     }
-    check_template(template, &widest)
+    check_template(name, template, &widest)
 }
 
 /// A parameter's name and the most characters a run can put in its slot.
@@ -296,7 +296,7 @@ fn is_digits(s: &str) -> bool {
 }
 
 /// Each `{{name}}` slot names a declared parameter, no other `{{` stands, and the expansion fits.
-fn check_template(template: &str, widest: &[(&str, usize)]) -> Check<()> {
+fn check_template(prompt: &str, template: &str, widest: &[(&str, usize)]) -> Check<()> {
     let chars: Vec<char> = template.chars().collect();
     let mut rest = String::new();
     let mut worst = 0usize;
@@ -329,7 +329,7 @@ fn check_template(template: &str, widest: &[(&str, usize)]) -> Check<()> {
             "template",
             "expandsTooLong",
             format!(
-                "could expand past {AGENT_TEXT_MAX} characters (the template's {} plus each slot's longest value)",
+                "prompt {prompt} could expand past {AGENT_TEXT_MAX} characters (the template's {} plus each slot's longest value)",
                 js_len(&rest)
             ),
         );
