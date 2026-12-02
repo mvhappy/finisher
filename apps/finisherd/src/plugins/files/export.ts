@@ -36,7 +36,10 @@
 //    `.finisher/`, `assets/` or the server's data, however it is spelled; `EXPORT_DESTINATION
 //    {reason: protected | name | notWritable}`). An agent's stays in its own session's folder or
 //    `workspace/shared/`, with no link below it (`PATH_NOT_ALLOWED {reason}`). The destination
-//    travels in the job's host-only state, never its params.
+//    travels in the job's host-only state, never its params: inside the project as the names of
+//    its folder from the project's own folder (`parts`), fixed by this check and never resolved
+//    again (the placement walks exactly those names, #939 review round 4); outside it (a person's,
+//    the owner's space) as asked, resolved again at the placement.
 // 2. The outputs (`pluginFileOutputs`, after exit): each declared file in `out/` by fin-shm's
 //    rule 1, the declared size and a declared type's extension, nothing else there
 //    (`FILE_OUTPUT_INVALID {file, reason}`); nothing is placed unless all pass. `out/` stays whole
@@ -106,6 +109,13 @@ export interface ExportTarget {
   readonly fallback: string;
   /** An agent's (`agent`, `mcp`): kept to its own session's folder (`session`) or `workspace/shared/`. */
   readonly agent?: { readonly session?: string };
+  /**
+   * A destination inside the project: its folder's names from the project's own folder, fixed by
+   * the run's check (#939 review round 4). The placement walks exactly these from the project's
+   * folder, never resolving the destination again; only one outside the project (the owner's
+   * space) is resolved again at the placement.
+   */
+  readonly parts?: ReadonlyArray<string>;
 }
 
 export interface ExportTargetRequest {
@@ -217,9 +227,24 @@ function agentWhere(t: ExportTarget, agent: { readonly session?: string }, prote
   });
 }
 
+/** A destination the run fixed inside the project (`ExportTarget.parts`): walked from the project's folder through those names only. */
+function pinnedWhere(t: ExportTarget, parts: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
+  return Effect.gen(function* () {
+    const root = yield* Effect.tryPromise({ try: () => ORIGINAL_FS.realpath(t.projectDir), catch: toFinError });
+    const rootId = yield* Effect.promise(() => idOf(root));
+    const dir = join(root, ...parts);
+    if (rootId === undefined) return yield* Effect.fail(destinationRefused("notWritable", reportedFile(dir, root)));
+    // The names walked are the protected names' and, for an agent, its workspace's (the walk follows no link).
+    const walked = yield* walkedNames(root, dir, reportedFile(dir, root), t.agent);
+    if (walked.length !== parts.length) return yield* Effect.fail(destinationRefused("protected", reportedFile(dir, root)));
+    return { root, walkRoot: root, walkRootId: rootId, dir, atRoot: walked.length === 0 };
+  });
+}
+
 /** `t` checked (module docs, step 1), with the folder every move walks from (step 3). */
 function where(t: ExportTarget, protect: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
   return Effect.gen(function* () {
+    if (t.parts !== undefined) return yield* pinnedWhere(t, t.parts);
     if (t.agent !== undefined) return yield* agentWhere(t, t.agent, protect);
     const f = yield* folderOf(t, protect);
     if (inside(f.dir, f.root)) {
@@ -238,8 +263,10 @@ export function exportTarget(r: ExportTargetRequest): Effect.Effect<ExportTarget
     const session = ownSession(r.principal);
     const agent = actsForAgent(r.principal) ? { agent: session === undefined ? {} : { session } } : {};
     const target: ExportTarget = { projectDir: r.projectDir, ...(r.out === undefined ? {} : { out: r.out }), fallback, ...agent };
-    yield* where(target, r.protect);
-    return target;
+    const w = yield* where(target, r.protect);
+    // Inside the project: its names fixed now, walked as they are at the placement.
+    if (w.walkRoot !== w.root) return target;
+    return { ...target, parts: relative(w.root, w.dir).split(sep).filter((p) => p !== "") };
   });
 }
 
@@ -250,7 +277,15 @@ export function targetOf(host: unknown): ExportTarget | undefined {
   if (t.out !== undefined && typeof t.out !== "string") return undefined;
   const session = t.agent?.session;
   if (t.agent !== undefined && (typeof t.agent !== "object" || t.agent === null || (session !== undefined && typeof session !== "string"))) return undefined;
-  return { projectDir: t.projectDir, fallback: t.fallback, ...(t.out === undefined ? {} : { out: t.out }), ...(t.agent === undefined ? {} : { agent: session === undefined ? {} : { session } }) };
+  const parts = t.parts as unknown;
+  if (parts !== undefined && !(Array.isArray(parts) && parts.every((p) => typeof p === "string" && p !== "" && !/[/\\]/u.test(p)))) return undefined;
+  return {
+    projectDir: t.projectDir,
+    fallback: t.fallback,
+    ...(t.out === undefined ? {} : { out: t.out }),
+    ...(t.agent === undefined ? {} : { agent: session === undefined ? {} : { session } }),
+    ...(parts === undefined ? {} : { parts: parts as string[] }),
+  };
 }
 
 /** `name`, or `<stem>-<n>.<ext>` (a name with no extension: `<name>-<n>`). */

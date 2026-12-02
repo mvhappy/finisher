@@ -12,7 +12,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use fin_core::CoreError;
-use fin_shm::{CommitOptions, Expect, commit_output_identified, remove_confined};
+use fin_shm::{
+    CommitOptions, Expect, commit_output_identified, remove_confined, remove_matching_confined,
+};
 
 const CAP: u64 = 1 << 20;
 
@@ -209,4 +211,55 @@ fn identified_copy_refuses_a_temporary_swapped_before_its_rename() {
     assert_eq!(reason(&e), "changed");
     // The source is kept, and nothing claims the published file as the copy.
     assert_eq!(std::fs::read(&from).unwrap(), b"WEBVTT\n");
+}
+
+#[test]
+fn remove_matching_confined_removes_only_through_the_folder_walked() {
+    let t = tree();
+    let dir = t.root.join("w").join("drop");
+    std::fs::create_dir_all(&dir).unwrap();
+    for n in [".a.tmp", ".b.tmp", "keep.txt"] {
+        std::fs::write(dir.join(n), b"x").unwrap();
+    }
+    std::fs::create_dir(dir.join(".c.tmp")).unwrap();
+    let tmp = |n: &std::ffi::OsStr| n.to_string_lossy().ends_with(".tmp");
+    let mut got = remove_matching_confined(&dir, &tmp).unwrap();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![std::ffi::OsString::from(".a.tmp"), ".b.tmp".into()]
+    );
+    assert!(dir.join("keep.txt").exists() && dir.join(".c.tmp").is_dir());
+    // A link on the way: refused, nothing removed where it leads.
+    std::fs::write(t.outside.join(".d.tmp"), b"owner").unwrap();
+    std::fs::rename(t.root.join("w"), t.root.join("w-moved")).unwrap();
+    std::fs::create_dir(t.root.join("w")).unwrap();
+    std::os::unix::fs::symlink(&t.outside, t.root.join("w").join("drop")).unwrap();
+    let e = remove_matching_confined(&dir, &tmp).unwrap_err();
+    assert_eq!(reason(&e), "escapes");
+    assert!(t.outside.join(".d.tmp").exists());
+    // Swapped for a link after the walk: the removals stay in the folder walked.
+    std::fs::remove_file(t.root.join("w").join("drop")).unwrap();
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join(".e.tmp"), b"x").unwrap();
+    let (moved, outside, d) = (
+        t.root.join("w").join("drop-moved"),
+        t.outside.clone(),
+        dir.clone(),
+    );
+    fin_shm::hooks::after_confined_walk(move || {
+        std::fs::rename(&d, &moved).unwrap();
+        std::os::unix::fs::symlink(&outside, &d).unwrap();
+    });
+    let got = remove_matching_confined(&dir, &tmp).unwrap();
+    assert_eq!(got, vec![std::ffi::OsString::from(".e.tmp")]);
+    assert!(t.outside.join(".d.tmp").exists());
+    assert!(!t.root.join("w").join("drop-moved").join(".e.tmp").exists());
+    // A folder that is gone removes nothing and is not made.
+    assert!(
+        remove_matching_confined(&t.root.join("gone"), &tmp)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!t.root.join("gone").exists());
 }

@@ -467,7 +467,7 @@ fn move_fail(e: io::Error) -> Fail {
     Fail::io(e)
 }
 
-pub(crate) use confined::remove as remove_confined;
+pub(crate) use confined::{remove as remove_confined, remove_matching};
 
 /// The move (`commit::commit`): answers the identity of the file now at `to`, from its handle.
 pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(u64, u64), Fail> {

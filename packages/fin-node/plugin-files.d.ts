@@ -71,6 +71,15 @@ export declare function pluginFileMove(from: string, to: string, cap: number, op
 export declare function pluginFileRemove(root: string, rootId: string, path: string, id: string): Promise<boolean>;
 
 /**
+ * The start-up sweep's removal in one recorded folder (#939 review round 4): the regular files of
+ * `dir` (absolute, canonical) named `.<name>.fin-shm-<pid>-<n>.tmp`, `dir` reached from the file
+ * system's root one component at a time without following a link or making anything, listed and
+ * unlinked relative to its handle. Resolves the names removed (none when `dir` is gone); rejects
+ * `SHM_REFUSED {reason: escapes}` when a link is on the way, removing nothing.
+ */
+export declare function pluginFileSweep(dir: string, name: string, pid: number): Promise<string[]>;
+
+/**
  * A `plugin.file` job's answer as fin-plugin-api's `FileResult::decode_checked` reads it against
  * its `run` and its command's `produces`: the `FileResult`, or throws `PLUGIN_OUTPUT_INVALID
  * {reason: schema, rule}` (`rule: decode` without the decoder's text) or `FILE_OUTPUT_INVALID

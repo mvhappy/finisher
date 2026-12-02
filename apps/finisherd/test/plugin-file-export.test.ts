@@ -499,6 +499,52 @@ describe("plugin.file export", () => {
   );
 
   test(
+    "sweep_removes_only_through_the_folder_it_walked",
+    async () => {
+      const r = await rig();
+      // The folder is real when the sweep checks it; the agent swaps it for a link to `assets/`
+      // right before the removals, where a file of the temporaries' form lies.
+      const dead = 2 ** 30 + 9;
+      const drop = join(r.dir, "workspace", "shared", "drop2");
+      mkdirSync(drop);
+      writeFileSync(join(drop, `.subs.vtt.fin-shm-${dead}-0.tmp`), "left");
+      await recordExport(r.cold.serverData, { job: "01jobsweep1000000000000000:place", path: join(drop, "subs.vtt"), host: hostname(), pid: dead });
+      const owners = join(r.dir, "assets", `.subs.vtt.fin-shm-${dead}-0.tmp`);
+      writeFileSync(owners, "the owner's");
+      const swept = await sweepExportTemporaries(r.cold.serverData, () => false, {
+        removing: () => {
+          renameSync(drop, `${drop}-moved`);
+          symlinkSync(join(r.dir, "assets"), drop);
+        },
+      });
+      expect(readFileSync(owners, "utf8")).toBe("the owner's");
+      expect(swept.every((p) => !p.includes(`${sep}assets${sep}`))).toBe(true);
+    },
+    LONG,
+  );
+
+  test(
+    "person_export_never_re_resolved_at_placement",
+    async () => {
+      const r = await rig();
+      // A person's export to the default folder; while the plugin runs, the agent makes
+      // `workspace/shared/exports` a link to a project folder outside agent-writable space.
+      const media = join(r.dir, "media");
+      mkdirSync(media);
+      const gate = "gate-reresolve-939";
+      const before = r.jobs().length;
+      const fiber = Effect.runFork(Effect.promise(() => r.run(subs({ gate }))));
+      await written(r, before);
+      symlinkSync(media, join(r.dir, "workspace", "shared", "exports"));
+      r.open(gate);
+      const e = errorOf(await Effect.runPromise(Fiber.join(fiber)));
+      expect(e).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      expect(readdirSync(media)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
     "concurrent_exports_never_share_a_name",
     async () => {
       const r = await rig();

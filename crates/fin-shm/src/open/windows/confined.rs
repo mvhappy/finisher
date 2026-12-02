@@ -61,6 +61,9 @@ use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use super::{Opened, Plan, copy_exact, create_file, final_path, info, join, split, temp_name};
 use crate::checks::{Fail, Kind, Reason, check_file};
 
+mod sweep;
+pub(crate) use sweep::remove_matching;
+
 const SEP: u16 = b'\\' as u16;
 
 fn escapes(m: impl Into<String>) -> Fail {
@@ -386,6 +389,8 @@ fn open_or_make_in(
     access: u32,
     share: u32,
 ) -> Result<(OwnedHandle, bool), Fail> {
+    // `FILE_OPEN_REPARSE_POINT` with `FILE_DIRECTORY_FILE` is undocumented for user mode: its
+    // runtime compatibility is unverified (never run here); the final-path check backstops it.
     match nt_open(parent, seg, access, share, FILE_OPEN, FILE_DIRECTORY_FILE) {
         Err(e) if may_make && not_found(&e) => {}
         other => return other.map(|h| (h, false)).map_err(Fail::io),

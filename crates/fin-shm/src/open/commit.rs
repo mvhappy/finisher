@@ -148,6 +148,19 @@ pub fn commit_output_identified(
     commit(from, to, cap, &plan, expect)
 }
 
+/// Removes the regular files in the folder `dir` whose names `matches`, reaching `dir` (absolute,
+/// canonical: no link on its path) from the file system's root one component at a time without
+/// following a link or making anything, and listing and unlinking relative to the folder's handle
+/// (#939 review round 4: the start-up sweep of commit temporaries). A link anywhere on the way is
+/// `escapes`, nothing is removed through it; a missing folder removes nothing. Answers the names
+/// removed.
+pub fn remove_matching_confined(
+    dir: &Path,
+    matches: &dyn Fn(&std::ffi::OsStr) -> bool,
+) -> Result<Vec<std::ffi::OsString>, CoreError> {
+    os::remove_matching(dir, matches).map_err(|f| to_error(dir, f))
+}
+
 /// Removes the file `path` (absolute, below `root`) if it is still the file of identity `id`,
 /// reaching its folder from `root`'s handle one component at a time without following a link (as
 /// a confined commit does, making nothing) and unlinking it relative to that folder's handle:

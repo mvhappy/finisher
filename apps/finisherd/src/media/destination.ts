@@ -16,13 +16,13 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
-import { testHooks } from "@finisher/fin-node";
+import { pluginFileSweep, testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
@@ -511,7 +511,10 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+/** Test seams of the sweep: `removing` runs before the removals in a recorded folder. */
+export interface SweepSeams {
+  removing?(dir: string): void | Promise<void>;
+}
 
 /**
  * Removes the commit temporaries of this host's recorded copies whose process no longer runs:
@@ -519,12 +522,13 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"
  * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), and answers the paths removed. A
  * temporary with another pid (another host copying into a shared folder, or another process) is
  * never touched. Run once at start, before any export commits; a folder that is gone is skipped.
- * Recorded destinations are canonical (their folders resolved through links when recorded): a
- * folder that no longer resolves to itself (a link on the way since, an agent's swap in its own
- * workspace, #939 review round 3) is skipped, and checked again right before each removal, so the
- * sweep never follows a link out of where the export went.
+ * Recorded destinations are canonical (their folders resolved through links when recorded), so
+ * each folder is reached from the file system's root without following a link and its temporaries
+ * are listed and removed relative to the folder's handle (`pluginFileSweep`, #939 review round 4):
+ * a link on the way since (an agent's swap in its own workspace) removes nothing, and no removal is
+ * by path.
  */
-export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
+export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive, seams: SweepSeams = {}): Promise<string[]> {
   const removed: string[] = [];
   const seen = new Set<string>();
   const here = hostname();
@@ -532,27 +536,17 @@ export async function sweepExportTemporaries(serverData: string, alive: (pid: nu
     const key = `${pid}:${path}`;
     if (host !== here || seen.has(key) || alive(pid)) continue;
     seen.add(key);
-    const temp = new RegExp(`^\\.${escapeRe(basename(path))}\\.fin-shm-${pid}-\\d+\\.tmp$`, "u");
     const dir = dirname(path);
-    const itself = (): Promise<boolean> => ORIGINAL_FS.realpath(dir).then((r) => r === dir, () => false);
-    if (!(await itself())) continue;
-    let names: string[];
     try {
-      // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
-      names = await ORIGINAL_FS.call(dir, () => readdir(dir));
+      await seams.removing?.(dir);
+      // Reached from the file system's root one component at a time without following a link
+      // (recorded folders are canonical), listed and removed relative to the folder's handle
+      // (fin-shm): a link anywhere on the way removes nothing. The destination's folder is the
+      // user's (a share, a NAS): under the shared limiter (#218).
+      const names = await ORIGINAL_FS.call(dir, () => pluginFileSweep(dir, basename(path), pid));
+      for (const n of names.sort()) removed.push(join(dir, n));
     } catch {
-      continue;
-    }
-    for (const n of names.sort()) {
-      if (!temp.test(n)) continue;
-      const p = join(dir, n);
-      try {
-        if (!(await ORIGINAL_FS.lstat(p)).isFile() || !(await itself())) continue;
-        await ORIGINAL_FS.call(p, () => unlink(p));
-        removed.push(p);
-      } catch {
-        // Gone meanwhile, or not ours to remove: left, and listed by Task 23's residual.
-      }
+      // Gone, refused (a link on the way), or not ours to remove: left, and listed by Task 23's residual.
     }
   }
   return removed;

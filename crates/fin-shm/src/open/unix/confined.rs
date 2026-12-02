@@ -175,3 +175,60 @@ fn open_or_make_dir(
     }
     Err(Fail::io(io::Error::from_raw_os_error(libc::ENOENT)))
 }
+
+/// `commit::remove_matching_confined`: `dir` (absolute, canonical) reached from `/` one component
+/// at a time without following a link or making anything (a link on the way is `Escapes`, a
+/// missing folder holds nothing), then listed and its matching regular files unlinked, all
+/// relative to the folder's handle. Answers the names removed.
+pub(crate) fn remove_matching(
+    dir: &Path,
+    matches: &dyn Fn(&OsStr) -> bool,
+) -> Result<Vec<std::ffi::OsString>, Fail> {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(dfd) = walk(Path::new("/"), None, dir, false)? else {
+        return Ok(Vec::new());
+    };
+    crate::hooks::run_after_confined_walk();
+    // A descriptor of the walked folder itself to list (`fdopendir` takes it).
+    let list = openat(
+        dfd.as_raw_fd(),
+        c".",
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        0,
+    )
+    .map_err(Fail::io)?;
+    let raw = std::os::fd::IntoRawFd::into_raw_fd(list);
+    // SAFETY: a valid directory descriptor, owned from here by the stream.
+    let stream = unsafe { libc::fdopendir(raw) };
+    if stream.is_null() {
+        let e = io::Error::last_os_error();
+        // SAFETY: the descriptor `fdopendir` did not take.
+        unsafe { libc::close(raw) };
+        return Err(Fail::io(e));
+    }
+    let mut names = Vec::new();
+    loop {
+        // SAFETY: a valid stream; the entry is read before the next call.
+        let entry = unsafe { libc::readdir(stream) };
+        if entry.is_null() {
+            break;
+        }
+        // SAFETY: `d_name` is NUL-terminated.
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+        if matches(OsStr::from_bytes(name.to_bytes())) {
+            names.push(name.to_owned());
+        }
+    }
+    // SAFETY: the stream opened above, closed once.
+    unsafe { libc::closedir(stream) };
+    let mut removed = Vec::new();
+    for name in names {
+        let regular =
+            stat_nofollow(dfd.as_raw_fd(), &name).is_ok_and(|st| facts_of(&st).kind == Kind::File);
+        // SAFETY: a valid descriptor and C string; `unlinkat` never follows a link at `name`.
+        if regular && unsafe { libc::unlinkat(dfd.as_raw_fd(), name.as_ptr(), 0) } == 0 {
+            removed.push(OsStr::from_bytes(name.to_bytes()).to_os_string());
+        }
+    }
+    Ok(removed)
+}
