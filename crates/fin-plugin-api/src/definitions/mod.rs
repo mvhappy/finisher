@@ -18,7 +18,6 @@
 //! what the server would refuse.
 
 mod check;
-#[path = "host_gen.rs"]
 mod host_gen;
 mod role;
 mod rule;

@@ -78,8 +78,10 @@ export interface StageSpec {
    * library that names stages runs those, default or not.
    */
   readonly default?: boolean;
-  /** A stage of a plugin the app installs (`provenance.ts` `installedBy.appAnalyzer`): as a default stage it is the system's (`stage-enablers.ts` `enablerOf`). */
+  /** A stage of a plugin the app installs (`provenance.ts` `installedBy.appAnalyzer`): as a default stage it is the system's (`stage-enablers.ts` `enablerOf`), and never held (`stage-hold.ts`). */
   readonly appInstalled?: boolean;
+  /** The plugin whose code the stage runs (its id): whether it can send data out now is asked of the pump's `egressOf` (`stage-hold.ts`). */
+  readonly plugin?: string;
   /**
    * Dependencies whose output for `fp` is gone though their rows say `done` (8C Task 18: a
    * `pcm16m` entry the media cache evicted). The pump sets those rows `stale`, so the dependency
@@ -126,11 +128,11 @@ export type FileEvent = {
 };
 
 /** A library warning in the one warning shape (#571): `details` `{dir}` for a directory's,
- * `{count}` for `NAME_COLLISION`. */
+ * `{count}` for `NAME_COLLISION`, `{stage, reason}` for `STAGE_HELD` (`stage-hold.ts`). */
 export interface LibraryWarning {
   readonly code: string;
   readonly message: string;
-  readonly details?: { readonly dir?: string; readonly count?: number };
+  readonly details?: { readonly dir?: string; readonly count?: number; readonly stage?: string; readonly reason?: string };
 }
 
 export interface LastScan {
