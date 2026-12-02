@@ -14,8 +14,10 @@ use crate::policy::is_normalised;
 /// The kernel's limit on the links one path resolution follows (Linux `MAXSYMLINKS`).
 pub const MAX_LINKS: usize = 40;
 
-/// Which kind of entry a deny path comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Which kind of entry a deny path comes from (`source` of napi `sandboxAgentDenyEntries`: the
+/// unconfined guard lifts only `cliHome` entries for the CLI's own home).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum DenySource {
     /// Finisher's server data.
     ServerData,
@@ -38,10 +40,12 @@ pub struct Deny {
     pub source: DenySource,
 }
 
-/// `entries` in both forms, as written and resolved; a path that cannot be resolved refuses.
+/// `entries` in both forms, as written and resolved; a path that is not absolute and normalised
+/// on this host, or that cannot be resolved, refuses.
 pub fn expand(entries: Vec<(PathBuf, DenySource)>) -> Result<Vec<Deny>, PolicyError> {
     let mut out = Vec::new();
     for (path, source) in entries {
+        crate::policy::check_path("denyRead", &path)?;
         let real = resolve(&path)?;
         let resolved = (real != path).then(|| Deny {
             path: real.clone(),
@@ -82,18 +86,18 @@ pub fn cli_home_only(entries: &[Deny]) -> Vec<PathBuf> {
 /// component that does not exist ends the resolution: the rest is taken as written (it can only
 /// be created as written). Refused: `..` after a missing component (its folder is not known),
 /// more than [`MAX_LINKS`] links, a link or folder that cannot be read, and a result that is not
-/// absolute and normalised. A path that is not absolute on this host (another OS's list, built
-/// for its guard or a golden) names nothing here and is returned as it is.
+/// absolute and normalised; so is a path that is not absolute on this host (a relative path,
+/// another OS's), which names nothing here.
 pub fn resolve(p: &Path) -> Result<PathBuf, PolicyError> {
-    if !p.is_absolute() {
-        return Ok(p.to_path_buf());
-    }
     let refuse = |why: String| {
         PolicyError::input(
             "denyRead",
             format!("{} cannot be resolved ({why})", p.display()),
         )
     };
+    if !p.is_absolute() {
+        return Err(refuse("not an absolute path on this host".into()));
+    }
     // Pending components, last first.
     let mut todo: Vec<Part> = parts(p);
     todo.reverse();

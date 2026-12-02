@@ -241,11 +241,46 @@ pub fn agent_deny_read(os: Os, i: &AgentInput) -> Result<Vec<PathBuf>, PolicyErr
     Ok(deny::paths_of(&deny_entries(os, i)?))
 }
 
+/// [`agent_deny_read`] with each path's kind of entry, each `(path, kind)` once (napi
+/// `sandboxAgentDenyEntries`): the unconfined guard leaves the CLI-home rule only `CliHome`
+/// entries, never a secret file or a sensitive path that lies in the CLI's home.
+pub fn agent_deny_entries(
+    os: Os,
+    i: &AgentInput,
+) -> Result<Vec<(PathBuf, DenySource)>, PolicyError> {
+    let mut out: Vec<(PathBuf, DenySource)> = Vec::new();
+    for d in deny_entries(os, i)? {
+        let e = (d.path, d.source);
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    Ok(out)
+}
+
+/// The deny entries of `os` as written, nothing checked against this host nor resolved: a test
+/// seam for another OS's list (a Windows list on a POSIX host), never a policy's.
+#[cfg(feature = "test-hooks")]
+pub fn agent_deny_entries_as_written(os: Os, i: &AgentInput) -> Vec<(PathBuf, DenySource)> {
+    let mut out: Vec<(PathBuf, DenySource)> = Vec::new();
+    for e in deny_sources(os, i) {
+        if !out.contains(&e) {
+            out.push(e);
+        }
+    }
+    out
+}
+
 /// The deny entries of [`agent_deny_read`], each with its kind, as written and resolved: a
 /// denied path that is a link (`~/.codex` to dotfiles elsewhere) is denied as its target too
 /// (grants arrive resolved, and Landlock's enumeration and the containment checks compare paths
 /// as written), and one whose end cannot be known refuses ([`deny::resolve`]).
 fn deny_entries(os: Os, i: &AgentInput) -> Result<Vec<Deny>, PolicyError> {
+    deny::expand(deny_sources(os, i))
+}
+
+/// The deny entries of `os` as written, each with its kind.
+fn deny_sources(os: Os, i: &AgentInput) -> Vec<(PathBuf, DenySource)> {
     let own: Vec<PathBuf> = cli_homes(i.harness)
         .iter()
         .map(|f| under(&i.home, f))
@@ -272,7 +307,7 @@ fn deny_entries(os: Os, i: &AgentInput) -> Result<Vec<Deny>, PolicyError> {
                 .map(|f| (under(&i.project_dir, f), DenySource::ClaudeProject)),
         );
     }
-    deny::expand(deny)
+    deny
 }
 
 /// The harness's own CLI reads (`data/<os>/toolchain-<harness>.txt`, plan 7D Task 14), as the

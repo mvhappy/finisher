@@ -38,6 +38,14 @@ export function sandboxAgentDenyRead(os, input) {
   return native.sandboxAgentDenyRead(os, JSON.stringify(input));
 }
 
+export function sandboxAgentDenyEntries(os, input) {
+  return JSON.parse(native.sandboxAgentDenyEntries(os, JSON.stringify(input)));
+}
+
+/** @internal `test-hooks` builds only: another OS's deny entries as written (see `sandbox.d.ts`). */
+export const sandboxAgentDenyEntriesAsWrittenForTest =
+  native.sandboxAgentDenyEntriesAsWrittenForTest === undefined ? undefined : (os, input) => JSON.parse(native.sandboxAgentDenyEntriesAsWrittenForTest(os, JSON.stringify(input)));
+
 export function sandboxAgentCheck(input) {
   return native.sandboxAgentCheck(JSON.stringify(input)) ?? null;
 }

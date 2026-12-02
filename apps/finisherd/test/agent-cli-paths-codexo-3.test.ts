@@ -146,7 +146,7 @@ test("S2 linked HOME, SSH and server-data roots are resolved; only the server-da
   const dataLink = join(root, "data-link"); dirLink(data, dataLink);
   const h = (await resolveCliHome("claudeCode", HOST, homeVar(linkedHome)))!;
   const input = { home: linkedHome, serverData: dataLink, sessionDir: join(dataLink, "agents", "s1") } as Parameters<typeof unconfinedGuard>[0];
-  const u = await unconfinedGuard(input, HOST === "darwin" ? "macos" : WIN ? "windows" : "linux", h, HOST, (_os, i) => [i.serverData, join(i.home, ".ssh")]);
+  const u = await unconfinedGuard(input, HOST === "darwin" ? "macos" : WIN ? "windows" : "linux", h, HOST, (_os, i) => [{ path: i.serverData, source: "serverData" as const }, { path: join(i.home, ".ssh"), source: "sensitive" as const }]);
   const r = ruleFor(cliHomeRule(h, ws, HOST, u), true);
   for (const file_path of [key, join(linkedHome, ".ssh", "id_ed25519"), localKey]) {
     expect(cliHomeVerdict(r, ws, "Read", { file_path })).toBe("protected");

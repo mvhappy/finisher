@@ -8,7 +8,7 @@ import { linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, sta
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rule, Session } from "@finisher/contracts";
-import { sandboxAgentDenyRead, sandboxStatus } from "@finisher/fin-node";
+import { sandboxAgentDenyEntries, sandboxAgentDenyEntriesAsWrittenForTest, sandboxAgentDenyRead, sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit, Scope } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { LineMapper } from "../src/agent/claude/map.ts";
@@ -18,6 +18,7 @@ import { cliEnv, cliHomeHarness, cliHomeRule, encodeProjectPath, resolveCliHome 
 import { chooseCliHome, withCliHome } from "../src/agent/cli-home-core.ts";
 import { cliHomeParent } from "../src/agent/cli-home-choice.ts";
 import { cliHomeDenied, cliResolve, homeLike, kernelPath } from "../src/agent/cli-paths.ts";
+import { unconfinedGuard } from "../src/agent/cli-unconfined.ts";
 import { CLI_HOME_RULE, providerPermissions } from "../src/agent/permissions.ts";
 import type { RuleSource } from "../src/agent/rules.ts";
 import { openSessionSandbox, type SessionSandboxDeps, unconfinedOf } from "../src/agent/sandbox.ts";
@@ -135,6 +136,8 @@ describe("which home, and how it is resolved (spec §8.6.1)", () => {
         parent: { USERPROFILE: join(tmp, "winhome"), Path: "C:\\Windows" },
         acl: { active: true, grant: async (g) => void grants.push(g), revoke: async () => 0, sweep: async () => 0 },
         agentGrants: (input) => (grants.push(input), []),
+        // The stubbed Windows's list as written (the runtime call takes this host's OS only).
+        agentDenyEntries: sandboxAgentDenyEntriesAsWrittenForTest!,
         allowPipe: () => undefined,
         containerSid: () => "S-1-15-2-1",
         hostRoot: join(tmp, "hosts"),
@@ -520,7 +523,7 @@ describe("the cliHome rule (spec §7.4)", () => {
       status: () => ({ ...status, agent: { kind: "disabled", reason: "profileNotReady" } }),
       platform: HOST,
       parent: homeVar(home),
-      agentDenyRead: (os, input) => (calls.push({ os, home: input.home!, serverData: input.serverData! }), sandboxAgentDenyRead(os, input)),
+      agentDenyEntries: (os, input) => (calls.push({ os, home: input.home!, serverData: input.serverData! }), sandboxAgentDenyEntries(os, input)),
     };
     const s = { id: "01S0000000000000000000000B", projectId: "P1", harness: "claudeCode", mode: "draft" } as unknown as Session;
     const scope = await Effect.runPromise(Scope.make());
@@ -577,6 +580,48 @@ describe("the cliHome rule (spec §7.4)", () => {
     }
   });
 
+  test.skipIf(WIN)("the deny list's refusals reach JS as InvalidArg: an unresolvable link, a relative path, another OS (#874, Codex re-check 4 of 8834d4c5a)", () => {
+    const home = join(tmp, "u");
+    mkdirSync(home, { recursive: true });
+    const status = sandboxStatus();
+    const serverData = join(tmp, "data");
+    const project = join(tmp, "P");
+    const input = { sessionId: "01S0000000000000000000000E", mode: "draft", harness: "codex", projectDir: project, workspaceDir: join(project, "workspace", "s"), sessionDir: join(serverData, "agents", "s"), serverData, home, libraryRoots: [], toolchains: [] } as const;
+    const code = (f: () => unknown): unknown => {
+      try {
+        f();
+        return "not refused";
+      } catch (e) {
+        return (e as { code?: unknown }).code;
+      }
+    };
+    expect(sandboxAgentDenyEntries(status.os, input as never).length).toBeGreaterThan(0);
+    for (const call of [sandboxAgentDenyRead, sandboxAgentDenyEntries]) {
+      expect(code(() => call(status.os, { ...input, secretFiles: ["keys/age.txt"] } as never))).toBe("InvalidArg");
+      expect(code(() => call(status.os === "windows" ? "linux" : "windows", input as never))).toBe("InvalidArg");
+    }
+    symlinkSync("gone/../elsewhere", join(home, ".ssh"));
+    for (const call of [sandboxAgentDenyRead, sandboxAgentDenyEntries]) expect(code(() => call(status.os, input as never))).toBe("InvalidArg");
+  });
+
+  test.skipIf(WIN)("a secret file inside the CLI's home stays on the unconfined guard (#874, Codex re-check 4 of 8834d4c5a)", async () => {
+    // The CLI's own home is the CLI-home rule's, but a secret file the environment names
+    // (`SOPS_AGE_KEY_FILE`) inside it is a deny of another kind: the guard keeps it.
+    const home = join(tmp, "u");
+    const secret = join(home, ".claude", "age.txt");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(secret, "k");
+    const status = sandboxStatus();
+    const cli = (await resolveCliHome("claudeCode", HOST, homeVar(home)))!;
+    const serverData = join(tmp, "data");
+    const project = join(tmp, "P");
+    const input = { sessionId: "01S0000000000000000000000D", mode: "draft", harness: "claudeCode", projectDir: project, workspaceDir: join(project, "workspace", "s"), sessionDir: join(serverData, "agents", "s"), serverData, home, libraryRoots: [], toolchains: [], secretFiles: [secret] } as const;
+    const guard = await unconfinedGuard(input as never, status.os, cli, HOST);
+    expect(guard.roots).toContain(secret);
+    // The CLI's own home root itself is still the CLI-home rule's, not the guard's.
+    expect(guard.roots).not.toContain(join(home, ".claude"));
+  });
+
   test.skipIf(WIN)("a deny list that cannot be built refuses the start, never an empty guard (#874, Codex re-check 3 of abf8f38f6)", async () => {
     // `~/.ssh` a link through a missing folder and `..`: where it ends is not known, so the
     // profile's list (`sandboxAgentDenyRead`, native) throws. Unconfined, that list is the only
@@ -597,7 +642,7 @@ describe("the cliHome rule (spec §7.4)", () => {
         status: () => ({ ...status, agent: { kind: "disabled", reason: "profileNotReady" } }),
         platform: HOST,
         parent: homeVar(home),
-        agentDenyRead: (os, input) => (calls.push(input.home!), sandboxAgentDenyRead(os, input)),
+        agentDenyEntries: (os, input) => (calls.push(input.home!), sandboxAgentDenyEntries(os, input)),
       };
       const s = { id: "01S0000000000000000000000C", projectId: "P1", harness, mode: "draft" } as unknown as Session;
       const scope = await Effect.runPromise(Scope.make());
