@@ -218,10 +218,13 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
     }
     return rows.flatMap((r) => folder(r) ?? []);
   };
-  /** The bare-name packs that are off and list `local` of `kind` (read now: an error path only, nothing cached or logged). */
+  /**
+   * The bare-name packs an owner disabled that list `local` of `kind` (read now: an error path only,
+   * nothing cached). An enabled pack that failed to load is not one: enabling it would not help.
+   */
   const heldOff = (kind: AgentKind, local: string): readonly string[] => {
     if (!ready) return [];
-    const off = d.rows().filter((r) => !(r.enabled && r.state === "active") && shortName.flag(r));
+    const off = d.rows().filter((r) => !r.enabled && shortName.flag(r));
     return off
       .filter((row) => {
         try {
