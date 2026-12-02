@@ -53,9 +53,9 @@ mod unix {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
-    use super::{SERIAL, Sessions};
     #[cfg(any(target_os = "linux", target_os = "android"))]
     use super::staging;
+    use super::{SERIAL, Sessions};
 
     /// Runs `f` under `mask`, the old umask restored after.
     fn with_umask<T>(mask: libc::mode_t, f: impl FnOnce() -> T) -> T {
