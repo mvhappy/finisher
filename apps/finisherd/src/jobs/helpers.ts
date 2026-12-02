@@ -145,6 +145,7 @@ export class Helpers {
         owner: row.owner,
         ...(row.via === undefined ? {} : { via: row.via }),
         ...(isJobRights(row.rights) ? { rights: row.rights } : {}),
+        ...(row.host === undefined ? {} : { host: row.host }),
       }),
       (msg) => (p.proc === undefined ? "gone" : env.host.send(p.proc, msg)),
       env.run,

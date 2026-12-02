@@ -87,6 +87,15 @@ describe("an mcp principal meets the command rules", () => {
     expect(reached).toHaveLength(0);
   });
 
+  test("mcp_egress_refusal_names_the_tick_command: the fix names what a person can do, not an app card that does not exist", async () => {
+    const h = chainHarness({ 1: mcp() }, { projects: PROJECTS, policies: [policy()], pluginCommands: { writes: () => Effect.succeed(false) } }, () => ({ "plugin.command.run": () => Effect.void }));
+    const out = await h.call(1, "plugin.command.run", fetchRun());
+    const err = Exit.isFailure(out) ? (Exit.findErrorOption(out) as { value: { code: string; fix: string } }).value : undefined;
+    expect(err?.code).toBe("APPROVAL_REQUIRED");
+    expect(err?.fix).toContain("finisherd plugin agents @acme/net allow");
+    expect(err?.fix).not.toContain("look at the request in the Finisher app");
+  });
+
   test("mcp_remembered_allow_lifts: a person's remembered allow for the command and project lets the MCP call run; another project stays asked", async () => {
     const records = pluginRecordsFor(control);
     const deps = { ruleStore: store, sessions: { get: () => SESSION }, dirOf: () => undefined, audit: { append: () => {} } as never, clock: manualClock(1) };

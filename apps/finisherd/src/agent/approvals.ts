@@ -7,7 +7,7 @@
 //   "wait, then repeat"). Every other principal keeps 5A's in-memory ask and
 //   `APPROVAL_REQUIRED` (exit 7). **An agent credential with no session** (one a person minted
 //   at the console) keeps 5A's too: there is no session to hold a card, wait on it or be
-//   answered for, so the request is not carried out and the answer says "do not retry". So does
+//   answered for, so the request is not carried out and nothing holds it: the answer's fix says so, and for `default.plugin-egress` names the plugin's tick (`chain/fixes.ts` `approvalRequired`). So does
 //   a session with no run to wait in (idle or interrupted: nothing of it is calling); the
 //   session machine would expire such a card at once.
 // - **Subject.** Written by the server from the request as stage 5 resolved it, never from the

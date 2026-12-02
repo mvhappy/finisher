@@ -167,7 +167,7 @@ export function egressRefusal(job: JobView, id: string, records: EgressRecordsOf
     return basisRefusal(job.id, decided, record);
   }
   if (record !== undefined && (record.unasked || !record.perms.some((p) => p === "net" || p === "secrets"))) return undefined;
-  return egressUnchecked(job.id, id, "it was queued before an agent's call into it was checked");
+  return egressUnchecked(job.id, id, "it was queued before the call of an agent or MCP client into it was checked");
 }
 
 /** Whether a library stage's enabler reaches its library now (`library/stage-enablers.ts`), bound once the server's auth is (`handler-ctx.ts`). */
