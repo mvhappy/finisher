@@ -202,3 +202,43 @@ test("client_gone_destroys_the_file_stream", async () => {
   expect(bodies).toHaveLength(1);
   expect(bodies[0]!.destroyed).toBe(true);
 });
+
+test("client_gone_before_the_answer_destroys_it", async () => {
+  // The lookup is still running when the client leaves: the stream it then returns is destroyed.
+  let release: () => void = () => {};
+  const ready = new Promise<void>((r) => (release = r));
+  const bodies: Readable[] = [];
+  let port = 0;
+  const server = createServer(
+    makePanelFront(async () => {
+      await ready;
+      const body = new Readable({ read() {} });
+      bodies.push(body);
+      return { status: 200, headers: { ...PANEL_HEADERS }, body };
+    }, loopbackPolicy(() => port, () => [])),
+  );
+  cleanup.push(() => new Promise<void>((r) => server.close(() => r())));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  port = (server.address() as AddressInfo).port;
+  await new Promise<void>((resolve) => {
+    const req = request({ host: "127.0.0.1", port, path: "/h/ui/app.js", headers: { Host: `127.0.0.1:${port}` } });
+    req.on("error", () => {});
+    req.on("close", () => resolve());
+    req.end();
+    setTimeout(() => req.destroy(), 50);
+  });
+  await new Promise((r) => setTimeout(r, 50));
+  release();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]!.destroyed).toBe(true);
+});
+
+test("file_reached_only_by_its_exact_name", async () => {
+  const dir = packageDir(A_FILES);
+  const { get } = await listen(() => [{ id: "@acme/storyboard", treeHash: HASH_A, dir }]);
+  const h = panelHost({ id: "@acme/storyboard", treeHash: HASH_A })!;
+  expect((await get(`/${h}/ui/app.js`)).status).toBe(200);
+  // Another spelling a case-insensitive volume would resolve to the same file is not served.
+  for (const alias of [`/${h}/UI/app.js`, `/${h}/ui/APP.js`]) expect((await get(alias)).status, alias).toBe(404);
+});

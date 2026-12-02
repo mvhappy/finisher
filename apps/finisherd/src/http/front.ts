@@ -250,8 +250,9 @@ export const refusalAudits = (audit: Audit) => ({
  * their own, never the API's (its port goes to the shell with plan 8K Task 17). `Host` must be one
  * `policy` serves (DNS rebinding); a request with an `Origin` is refused, since no page should
  * read this listener (the shell's `fin-panel:` handler fetches from the main process and passes
- * the answer on, headers unchanged). Not every browser load sends an `Origin`, so the `Host` check
- * is what keeps web pages out. Only `GET` and `HEAD`.
+ * the answer on, headers unchanged). The `Host` check stops DNS rebinding; a
+ * request without an `Origin` to the loopback address itself (a top-level `GET`, an image) still
+ * reaches it, and gets only installed packages' files. Only `GET` and `HEAD`.
  */
 export function makePanelFront(serve: (method: string, pathname: string) => Promise<PanelAnswer>, policy: ListenerPolicy): (req: IncomingMessage, res: ServerResponse) => void {
   return (req, res) => {
@@ -275,10 +276,10 @@ export function makePanelFront(serve: (method: string, pathname: string) => Prom
     serve(method, q < 0 ? target : target.slice(0, q)).then(
       (a) => {
         body = a.body;
+        body?.on("error", () => res.destroy());
         if (gone) return void body?.destroy();
         res.writeHead(a.status, { ...a.headers, Connection: "close" });
         if (body === undefined) return void res.end();
-        body.on("error", () => res.destroy());
         body.pipe(res);
       },
       () => (res.headersSent ? res.destroy() : deny(500)),

@@ -11,7 +11,7 @@
 // `/_finisher/base/v1.css` is 404 until sub-project 9 ships it). Every answer, a refusal included,
 // carries the panel headers.
 import { constants, type Stats } from "node:fs";
-import { type FileHandle, lstat, open } from "node:fs/promises";
+import { type FileHandle, lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { PANEL_TABLES, type PanelPackage, panelHost, plainPath } from "@finisher/contracts/panel";
@@ -51,12 +51,21 @@ const refused = (status: 404 | 405): PanelAnswer => ({
 
 const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
 
-/** Each component of `rel` under `dir`, by `lstat`: `undefined` at a link or a missing one. */
+/**
+ * Each component of `rel` under `dir`, by `lstat`: `undefined` at a link, a missing one, or one
+ * that is not spelled exactly as its folder lists it. The exact-name match refuses every alias a
+ * file system resolves (another case on a case-insensitive volume, a Windows 8.3 short name), so
+ * the decoded path's rules (the reserved prefix among them) hold for the file actually opened.
+ */
 async function walk(dir: string, rel: string): Promise<Stats[] | undefined> {
-  const out: Stats[] = [];
+  const top = await lstat(dir).catch(() => undefined);
+  if (top === undefined || top.isSymbolicLink()) return undefined;
+  const out: Stats[] = [top];
   let at = dir;
-  for (const part of ["", ...rel.split("/")]) {
-    at = part === "" ? at : join(at, part);
+  for (const part of rel.split("/")) {
+    const names = await readdir(at).catch(() => undefined);
+    if (names === undefined || !names.includes(part)) return undefined;
+    at = join(at, part);
     const st = await lstat(at).catch(() => undefined);
     if (st === undefined || st.isSymbolicLink()) return undefined;
     out.push(st);
@@ -66,7 +75,7 @@ async function walk(dir: string, rel: string): Promise<Stats[] | undefined> {
 
 /**
  * The package file `rel` (`/`-separated) inside `dir`, opened through no link: every component
- * (the package folder included) is checked to be no link before the open, the last to be a regular
+ * (the package folder included) is checked to be no link, and spelled exactly, before the open, the last to be a regular
  * file; the open follows no final link and never blocks (`O_NONBLOCK`: a FIFO swapped in does not
  * hang it); after it, every component must be the same one (device and inode) and the opened file
  * the last of them. Node has no `openat`, so a component swapped and swapped back between the two
