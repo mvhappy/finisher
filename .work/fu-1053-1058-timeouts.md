@@ -2,10 +2,10 @@
 
 Goal: fix flaky #1053 (warm-review gate test) and #1058 (console stop test) at their cause.
 
-Status: both fixes committed (one commit per issue); 10-round stress run under heavy in progress.
+Status: done; reported to L3. Not landed (L3 lands).
 
-Next step: read stress results; merge origin/sp4c-edit-breadth; run both test files and `pnpm gates` under heavy; push; report to L3.
+Next step: L3 reviews and lands; close #1053 and #1058 citing the merge commit.
 
 Blockers/questions: none.
 
-Last verification: both files pass alone (48/48); gate test 6137 -> 157 ms, stop test 5027 -> 1875 ms.
+Last verification: 10 rounds x 4 parallel copies + 6 CPU burners under heavy, FIN_STRICT_TIMING=1 (5 s): 40/40 each; both files 48/48; pnpm gates all 65 passed.
