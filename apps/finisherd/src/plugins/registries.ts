@@ -71,6 +71,8 @@ export interface PluginsShape {
   readonly bundled: () => BundledStatus;
   /** A person's listing showed these bundled plugins (#877): their grants are acknowledged, their notices end. */
   readonly bundledSeen: (ids: ReadonlyArray<string>) => void;
+  /** The signed `disable` advisories a previous process left unapplied, applied (at start; review, codex). */
+  readonly applyAdvisories: () => Effect.Effect<ReadonlyArray<RegistryRefreshResult["applied"]["revocations"][number]>>;
   /** Installs, updates and checks the plugins that come with the app (Task 10); runs at start. */
   readonly syncBundled: () => Effect.Effect<BundledStatus, FinError>;
   /**
@@ -170,6 +172,13 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     commandsOf,
     suggestions: options.suggestions ?? pluginSuggestions(new ReviewStore(tables.store, clock)),
     refreshOne: (id, by) => Effect.flatMap(refreshOne(id, by), (r) => (r.kind === "refreshed" ? Effect.void : Effect.fail(failed(r)!))),
+    // Revocations no request reports (at start, before a lifecycle step, after a failed refresh): the system's.
+    revokedUnasked: (revoked) => {
+      for (const r of revoked) {
+        const registryId = tables.installedOne(r.id)?.registryId;
+        (options.audit ?? NO_AUDIT).append({ kind: "plugin.revoke", principal: { kind: "system", id: "advisories" }, outcome: "ok", code: "PLUGIN_REVOKED", details: { pluginId: r.id, version: r.version, ...(registryId === undefined ? {} : { registryId }), code: "PLUGIN_REVOKED" } });
+      }
+    },
   });
 
   const bundled: Bundled = makeBundled({ native, tables, lifecycle, audit: options.audit ?? NO_AUDIT, root: options.bundledRoot ?? defaultBundledRoot() });
@@ -239,6 +248,7 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     content,
     bundled: bundled.status,
     bundledSeen: bundled.seen,
+    applyAdvisories: () => lifecycle.applyAdvisories(),
     syncBundled: () => bundled.sync(),
     reconcileStore: (options) =>
       Effect.flatMap(reconcileStore(native, tables, clock, options), (r) => {
@@ -323,6 +333,8 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       const audit = yield* AuditTag;
       const fonts = yield* Fonts;
       const plugins = makePlugins(serverData, native, tables, clock, { audit, fonts: fonts.setExtraCatalogs, ...(bundledRoot === undefined ? {} : { bundledRoot }), ...(host === undefined ? {} : { host }), ...(suggestions === undefined ? {} : { suggestions }) });
+      // The signed disables a previous process committed and did not apply, applied before anything runs.
+      yield* plugins.applyAdvisories();
       // Bundled rows without a folder wait for the bundled sync, which puts the folder back (#192).
       yield* plugins.reconcileStore({ bundled: "defer" });
       yield* plugins.recordCommandNames();

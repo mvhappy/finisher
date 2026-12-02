@@ -578,6 +578,71 @@ describe("L6: the lifecycle lock and its rollbacks", () => {
   });
 });
 
+// Review (codex): a refresh commits the registry's trusted metadata natively, then the host
+// applies its disable advisories. A disconnect between the two, or a failure after the commit,
+// left a signed disable unapplied and the plugin active. The advisories in the trusted metadata
+// are applied by one idempotent step: with the refresh, uninterruptibly; at start; and before
+// every approval and enable.
+describe("a signed disable is applied whatever interrupts its refresh", () => {
+  const revokedRows = (s: Setup) => s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => r.details.pluginId);
+
+  test("a_refresh_interrupted_after_its_native_commit_still_revokes", async () => {
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const refresh = Effect.runFork(Effect.andThen(Effect.promise(() => gate), s.plugins.refresh("team", CONSOLE)));
+    const native = s.native.registryRefresh.bind(s.native);
+    // The client goes as the native refresh returns: the metadata is committed, nothing after it ran.
+    s.native.registryRefresh = async (id: string, human: boolean) => {
+      const r = await native(id, human);
+      refresh.interruptUnsafe();
+      return r;
+    };
+    open();
+    await Effect.runPromiseExit(Fiber.join(refresh));
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
+  });
+
+  test("a_failure_after_the_native_commit_still_revokes", async () => {
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    const native = s.native.registryRefresh.bind(s.native);
+    // The trusted metadata is committed; writing the trust state after it fails.
+    s.native.registryRefresh = async (id: string, human: boolean) => {
+      await native(id, human);
+      throw new Error("the trust state could not be written");
+    };
+    expect(Exit.isFailure(await Effect.runPromiseExit(s.plugins.refresh("team", CONSOLE)))).toBe(true);
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
+    // The lock was given back: the next lifecycle step runs.
+    s.native.registryRefresh = native;
+    expect((await run(s.life.disable("@acme/pack"))).enabled).toBe(false);
+  });
+
+  test("a_missed_apply_is_repaired_before_the_next_lifecycle_step_and_at_start", async () => {
+    const s = await f.setup({ packages: ["@acme/alpha@1.0.0", "@acme/beta@1.0.0"] });
+    await install(s, "@acme/alpha");
+    await install(s, "@acme/beta");
+    // The metadata of a refresh whose apply never ran (a process that died in between).
+    f.publish(s.reg, { advisories: [advisory("@acme/alpha", "1.0.0")] });
+    await s.native.registryRefresh("team", true);
+    expect(s.tables.installedOne("@acme/alpha")?.state).toBe("active");
+    // The next lifecycle step applies it first, whatever it is for.
+    await run(s.life.enable("@acme/beta"));
+    expect(s.tables.installedOne("@acme/alpha")).toMatchObject({ state: "revoked", enabled: false });
+    expect(revokedRows(s)).toEqual(["@acme/alpha"]);
+    // At start: the same step runs before anything is served.
+    f.publish(s.reg, { advisories: [advisory("@acme/alpha", "1.0.0"), advisory("@acme/beta", "1.0.0")] });
+    await s.native.registryRefresh("team", true);
+    const restarted = f.service();
+    await run(restarted.plugins.applyAdvisories());
+    expect(restarted.tables.installedOne("@acme/beta")).toMatchObject({ state: "revoked", enabled: false });
+  });
+});
+
 function readdirOrEmpty(dir: string): string[] {
   return existsSync(dir) ? readdirSync(dir) : [];
 }
