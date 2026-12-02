@@ -164,12 +164,15 @@ test("prune keeps KEEP entries of each kind, the current key's landed builds fir
   make("next-k-L1", 1, { builtFrom: "L1" });
   ["R1", "R2", "R3"].forEach((b, i) => make(`next-k-${b}`, 2 + i, { builtFrom: b }));
   ["a", "b", "c", "d"].forEach((c, i) => make(`client-${c}`, 1 + i));
-  mkdirSync(join(cacheDir, "next-k-half")); // no stamp: never complete
+  mkdirSync(join(cacheDir, "next-k-half")); // no stamp, an hour old: garbage
+  const longAgo = new Date(Date.UTC(2025, 0, 1));
+  utimesSync(join(cacheDir, "next-k-half"), longAgo, longAgo);
+  mkdirSync(join(cacheDir, "next-k-fresh")); // no stamp, new: another writer may be removing it; left alone
   mkdirSync(join(cacheDir, "0395e48584d8")); // the old layout
   writeFileSync(join(cacheDir, "0395e48584d8", "stamp.json"), "{}");
   assert.equal(KEEP, 3);
   const removed = prune(cacheDir, { first: (name, st) => name.startsWith("next-k-") && st?.builtFrom === "L1" });
-  assert.deepEqual(readdirSync(cacheDir).sort(), ["client-b", "client-c", "client-d", "next-k-L1", "next-k-R2", "next-k-R3"]);
+  assert.deepEqual(readdirSync(cacheDir).sort(), ["client-b", "client-c", "client-d", "next-k-L1", "next-k-R2", "next-k-R3", "next-k-fresh"]);
   assert.deepEqual([...removed].sort(), ["0395e48584d8", "client-a", "next-k-R1", "next-k-half"]);
 });
 
@@ -362,4 +365,44 @@ test("pinnedToolchain reads the pinned commit's own rust-toolchain.toml, not the
   writeFileSync(join(repo, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.99.1"\n');
   const t = pinnedToolchain(repo, pin, { ...process.env, PATH: "" });
   assert.match(t, /^[0-9a-f]{64}\n1\.90\.0\n/, "the pinned commit's channel");
+});
+
+test("two writers publishing one name: the second rename fails, the first entry stays whole and serves (#1047 review: no lock)", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const t1 = fixtureRoot({});
+  builtNext(t1, "1");
+  const t2 = fixtureRoot({});
+  builtNext(t2, "2");
+  const key = skewKey(root);
+  const name = entryName("next", key, "H");
+  // Writer 2 checks the name (free), and writer 1 publishes before writer 2's rename.
+  const e = store(cacheDir, name, t2, nextParts(), { kind: "next", key, builtFrom: "H" }, { hooks: { beforeRename: () => store(cacheDir, name, t1, nextParts(), { kind: "next", key, builtFrom: "H" }) } });
+  assert.equal(problem(e, key, nextParts()), null, "the entry there is whole");
+  assert.equal(readFileSync(join(e, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 1", "writer 1's");
+  assert.deepEqual(readdirSync(cacheDir).filter((n) => n.startsWith(".tmp-")), [], "writer 2's copy is gone");
+});
+
+test("a prune that removes an entry while a reader copies it gives that reader a miss, and it rebuilds (#1047 review: no lock)", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const { r } = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  // Half removed (the writer's rmSync got through part of it): the copy no longer matches its stamp.
+  rmSync(join(r.entry, "skew-next/breaking"), { recursive: true });
+  const t = fixtureRoot({});
+  const again = run({ root, cacheDir, target: t, builtFrom: "P", tag: "2", write: false });
+  assert.deepEqual([again.r.hit, again.next], [false, 1]);
+  assert.equal(readFileSync(join(t, "skew-next/breaking/addon/f.bin"), "utf8"), "skew-next/breaking/addon 2");
+  // Removed whole: the same.
+  rmSync(r.entry, { recursive: true });
+  assert.match(copyVerified(r.entry, join(fixtureRoot({}), "c"), r.key, nextParts()), /could not be copied whole/);
+});
+
+test("registry tokens and other credentials are never part of a key (nor hashed)", () => {
+  const opts = (env) => ({ env, toolchain: () => "rustc", pinned: () => "p" });
+  const k = skewKey(tree(), opts({}));
+  for (const v of ["CARGO_REGISTRY_TOKEN", "CARGO_REGISTRIES_CRATES_IO_TOKEN", "CARGO_REGISTRIES_X_CREDENTIAL_PROVIDER", "RUST_SECRET"]) {
+    assert.equal(skewKey(tree(), opts({ [v]: "s3cr3t" })), k, v);
+    assert.equal(clientKey(tree(), COMMIT, opts({ [v]: "s3cr3t" })), clientKey(tree(), COMMIT, opts({})), v);
+  }
 });

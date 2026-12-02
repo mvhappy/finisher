@@ -11,7 +11,9 @@
 // (buildContext: the compiler it selects, every cargo config it reads, the CARGO_* and RUST*
 // environment) and the caller's `extra` (land-client-gates.mjs: the export surface of this tree's
 // addon and wasm bindings, so a landed export change is a new key, not a key whose entries this
-// tree's JS cannot load). Nothing else (the owner's choice, #317, over rebuilding on every Rust
+// tree's JS cannot load). Of the environment, every CARGO_* and RUST* variable counts but ENV_NOISE
+// (where cargo builds, how many jobs, how it prints and logs) and ENV_SECRET (tokens, credentials:
+// never hashed, never logged), and the C build variables. Nothing else (the owner's choice, #317, over rebuilding on every Rust
 // change): a Rust change that moves none of these is tested against the servers one step ahead of
 // the last key change. preview.yml's CI cache keys by the Rust sources instead.
 //
@@ -57,6 +59,8 @@ export const CLIENT_KEY_FILES = Object.freeze(["third_party/skew-client.json", "
 export const LOCK_FILES = Object.freeze(["Cargo.lock", "pnpm-lock.yaml"]);
 /** CARGO_* and RUST* variables that do not change what is built (where, how many jobs, how it prints). */
 export const ENV_NOISE = /^(CARGO_TARGET_DIR|CARGO_BUILD_JOBS|CARGO_TERM_.+|CARGO_HOME|CARGO_MAKEFLAGS|CARGO_LOG|RUST_LOG|RUST_BACKTRACE|RUST_LIB_BACKTRACE|RUST_TEST_THREADS|RUST_MIN_STACK|RUSTUP_HOME)$/;
+/** Variables never hashed nor logged: registry tokens and other credentials. */
+export const ENV_SECRET = /(TOKEN|SECRET|PASSWORD|CREDENTIAL)/i;
 /** Other variables the C builds of the codec crates read. */
 const C_ENV = /^(CC|CXX|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS|AR|NASM)$/;
 
@@ -95,7 +99,7 @@ export function cargoConfigs(dir, env = process.env) {
 
 /** What cargo builds with in `dir`: the compiler it selects, the configs it reads, the CARGO_ and RUST environment and the C build variables. */
 export function buildContext(dir, env = process.env, toolchain = rustcVersion) {
-  const vars = Object.keys(env).filter((k) => ((/^(CARGO_|RUST)/.test(k) && !ENV_NOISE.test(k)) || C_ENV.test(k))).sort().map((k) => `${k}=${env[k]}`);
+  const vars = Object.keys(env).filter((k) => !ENV_SECRET.test(k) && ((/^(CARGO_|RUST)/.test(k) && !ENV_NOISE.test(k)) || C_ENV.test(k))).sort().map((k) => `${k}=${env[k]}`);
   return `compiler\n${toolchain(dir, env)}\nconfigs\n${cargoConfigs(dir, env)}\nenv\n${vars.join("\n")}\n`;
 }
 
@@ -239,7 +243,7 @@ export const entryName = (kind, key, builtFrom = null) => (kind === "next" ? `ne
  * whole to a temporary dir, then renamed in; an entry of that name that does not `keep` (serve) is
  * removed first, so a rejected entry never comes back in place of the fresh output.
  */
-export function store(cacheDir, name, target, list, stampExtra = {}, { keep = () => false } = {}) {
+export function store(cacheDir, name, target, list, stampExtra = {}, { keep = () => false, hooks = {} } = {}) {
   return cacheOp(`storing ${name}`, () => {
     mkdirSync(cacheDir, { recursive: true });
     const tmp = mkdtempSync(join(cacheDir, ".tmp-"));
@@ -259,7 +263,14 @@ export function store(cacheDir, name, target, list, stampExtra = {}, { keep = ()
         }
         rmSync(entry, { recursive: true, force: true });
       }
-      renameSync(tmp, entry);
+      hooks.beforeRename?.(entry);
+      try {
+        renameSync(tmp, entry);
+      } catch (e) {
+        // Another writer published this name meanwhile: keep its entry, discard this one.
+        if (e.code !== "ENOTEMPTY" && e.code !== "EEXIST") throw e;
+        rmSync(tmp, { recursive: true, force: true });
+      }
       return entry;
     } catch (e) {
       rmSync(tmp, { recursive: true, force: true });
@@ -281,14 +292,14 @@ export function materialize(from, target, list) {
 
 /**
  * Copies the entry at `entry` into the fresh dir `into` and checks the copy against its own copied
- * stamp: null when the copy serves `key`, else why not. A copy that fails partway (the entry was
- * removed or replaced meanwhile) is a miss; a storage fault in `into` is a CacheFault.
+ * stamp: null when the copy serves `key`, else why not. Any failure is a miss (the entry removed or
+ * replaced meanwhile, a full disk): the reader's path never fails a check, it rebuilds.
  */
 export function copyVerified(entry, into, key, list) {
   try {
     cpSync(entry, into, { recursive: true, verbatimSymlinks: true });
   } catch (e) {
-    if (STORAGE.has(e?.code) && e.code !== "EACCES" && e.code !== "EPERM") throw cacheOp(`copying ${entry}`, () => { throw e; });
+    rmSync(into, { recursive: true, force: true });
     return `it could not be copied whole (${e.code ?? e.message})`;
   }
   return problem(into, key, list);
@@ -314,7 +325,11 @@ export function prune(cacheDir, { keep = KEEP, first = () => false, now = Date.n
         continue;
       }
       const kind = name.startsWith("next-") ? "next" : name.startsWith("client-") ? "client" : null;
-      if (kind === null || !existsSync(join(p, "stamp.json"))) drop(name);
+      // Without a stamp (another writer removing it, or a leftover): garbage once it is an hour old.
+      if (kind === null) drop(name);
+      else if (!existsSync(join(p, "stamp.json"))) {
+        if (now - statSync(p).mtimeMs > 3_600_000) drop(name);
+      }
       else if (name !== incoming?.name) kinds[kind].push({ name, used: statSync(join(p, "stamp.json")).mtimeMs, first: first(name, readStamp(p)) });
     }
     if (incoming) kinds[incoming.kind].push({ name: incoming.name, used: Infinity, first: incoming.first, incoming: true });
@@ -355,7 +370,12 @@ export function restoreOrBuild({ root, cacheDir, target, commit, buildNext, buil
   const stage = cacheOp("making a staging dir", () => (mkdirSync(target, { recursive: true }), mkdtempSync(join(target, ".skew-stage-"))));
   try {
     if (write) prune(cacheDir, { first });
-    const names = cacheOp("listing the cache", () => (existsSync(cacheDir) ? readdirSync(cacheDir) : []));
+    let names = [];
+    try {
+      names = existsSync(cacheDir) ? readdirSync(cacheDir) : [];
+    } catch (e) {
+      log(`land-skew-cache: the cache could not be listed (${e.code ?? e.message}): building`);
+    }
     const used = (n) => {
       try {
         return statSync(join(cacheDir, n, "stamp.json")).mtimeMs;
