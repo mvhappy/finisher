@@ -61,6 +61,6 @@ export function packPromptEntries(content: PackContent, roleOf: PromptRoleOf): P
   return content.prompts().map((d) => {
     const listed: ListedSavedPrompt = { ...d.definition, id: d.id, source: "pack", packSource: d.source };
     const problem = roleProblem(d.definition, d.id, roleOf(d.pack, d.definition.role));
-    return { listed, short: d.source === "bundled", ...(problem === undefined ? {} : { problem }) };
+    return { listed, short: d.shortName, ...(problem === undefined ? {} : { problem }) };
   });
 }

@@ -9,10 +9,11 @@
 import { createHash } from "node:crypto";
 import type { RoleDefinition, SavedPrompt } from "@finisher/core-types";
 import { parseRole, parseSavedPrompt } from "@finisher/fin-node";
+import { shortName } from "../../plugins/provenance.ts";
 
 /**
- * Where a pack comes from. `bundled` packs come with the app and may give a definition a short
- * name (§4.4 step 5); a `registry` or `dev` pack's definition is reached by its qualified id only.
+ * Where a pack comes from, for display. Host code never compares it (fc §2.3, `check-private-door`):
+ * whether a definition may take a short name is `shortName`, decided where the row is read.
  */
 export type PackSource = "bundled" | "registry" | "dev";
 
@@ -25,6 +26,12 @@ export interface PackDefinition<T> {
   /** The local name, `[a-z0-9][a-z0-9-]{0,63}`. */
   readonly local: string;
   readonly source: PackSource;
+  /**
+   * fc §2.3 "A short name without an alias" (§4.4 step 5): a bare name may reach this pack's
+   * definitions. True for a pack that comes with the app, false for a registry or developer
+   * pack's, which are reached by their qualified ids only (`provenance.ts` `shortName.flag`).
+   */
+  readonly shortName: boolean;
   /** The SHA-256 (hex) of the definition's RFC 8785 canonical JSON (a session records it, Task 12). */
   readonly sha256: string;
   readonly definition: T;
@@ -82,18 +89,19 @@ export function inMemoryPackContent(packs: readonly InMemoryPack[]): PackContent
   const roles: PackDefinition<RoleDefinition>[] = [];
   const skills: PackDefinition<PackSkill>[] = [];
   for (const p of packs) {
+    const named = shortName.flag(p);
     for (const raw of p.prompts ?? []) {
       const { definition, sha256 } = parsed<SavedPrompt>(parseSavedPrompt, raw, p.pack);
-      prompts.push({ id: idOf(p.pack, definition.name), pack: p.pack, local: definition.name, source: p.source, sha256, definition });
+      prompts.push({ id: idOf(p.pack, definition.name), pack: p.pack, local: definition.name, source: p.source, shortName: named, sha256, definition });
     }
     for (const raw of p.roles ?? []) {
       const { definition, sha256 } = parsed<RoleDefinition>(parseRole, raw, p.pack);
-      roles.push({ id: idOf(p.pack, definition.name), pack: p.pack, local: definition.name, source: p.source, sha256, definition });
+      roles.push({ id: idOf(p.pack, definition.name), pack: p.pack, local: definition.name, source: p.source, shortName: named, sha256, definition });
     }
     for (const s of p.skills ?? []) {
       // T8: the skill's hash is the crate's, once there is one.
       const sha256 = createHash("sha256").update(JSON.stringify(s)).digest("hex");
-      skills.push({ id: idOf(p.pack, s.slug), pack: p.pack, local: s.slug, source: p.source, sha256, definition: s });
+      skills.push({ id: idOf(p.pack, s.slug), pack: p.pack, local: s.slug, source: p.source, shortName: named, sha256, definition: s });
     }
   }
   return { prompts: () => prompts, roles: () => roles, skills: () => skills };
