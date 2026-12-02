@@ -26,6 +26,7 @@ const EMPTY = {
   version: VERSION,
   expr: { ops: [], maxNodes: 0, maxDepth: 0 },
   contextPaths: [],
+  contextIdPaths: [],
   liveSources: [],
   elements: [],
   reservedElements: [],
@@ -35,6 +36,15 @@ const EMPTY = {
   lockedTokens: [],
   dockZones: [],
   baseThemes: { dark: {}, light: {} },
+  commandCategories: [],
+  icons: [],
+  menuLocations: [],
+  toolbarZones: [],
+  chordModifiers: [],
+  chordKeys: [],
+  reservedChords: [],
+  panelEscapeChord: "",
+  trustActions: [],
   spaces: [],
   gestures: [],
   gestureOptions: [],
@@ -58,6 +68,33 @@ export function renderTs(t) {
 
 export const files = [{ path: TS, empty: renderTs(EMPTY), stage: "mirror" }];
 
+const ARRAY_FIELDS = [
+  "contextPaths",
+  "contextIdPaths",
+  "liveSources",
+  "elements",
+  "reservedElements",
+  "liveElements",
+  "fieldKinds",
+  "themeTokens",
+  "lockedTokens",
+  "dockZones",
+  "commandCategories",
+  "icons",
+  "menuLocations",
+  "toolbarZones",
+  "chordModifiers",
+  "chordKeys",
+  "reservedChords",
+  "trustActions",
+  "spaces",
+  "gestures",
+  "gestureOptions",
+  "handleShapes",
+  "markShapes",
+  "clipAs",
+];
+
 /** The export's tables, checked for the fields the output reads. */
 export function table(root) {
   const path = join(root, SCHEMA);
@@ -65,11 +102,11 @@ export function table(root) {
   const t = JSON.parse(readFileSync(path, "utf8"))["x-ui"];
   if (!t || typeof t !== "object") throw new Error(`${SCHEMA} has no x-ui (fin-store's export_schema writes it)`);
   if (t.version !== VERSION) throw new Error(`${SCHEMA}: x-ui version ${t.version}, this emitter reads version ${VERSION}`);
-  const lists = ["contextPaths", "liveSources", "elements", "reservedElements", "liveElements", "fieldKinds"];
-  lists.push("themeTokens", "lockedTokens", "dockZones");
-  lists.push("spaces", "gestures", "gestureOptions", "handleShapes", "markShapes", "clipAs");
-  for (const f of lists) {
+  for (const f of ARRAY_FIELDS) {
     if (!Array.isArray(t[f])) throw new Error(`${SCHEMA}: x-ui.${f} is not an array`);
+  }
+  if (typeof t.panelEscapeChord !== "string") {
+    throw new Error(`${SCHEMA}: x-ui.panelEscapeChord is not a string`);
   }
   const e = t.expr;
   if (!e || !Array.isArray(e.ops) || !Number.isInteger(e.maxNodes) || !Number.isInteger(e.maxDepth)) {
@@ -90,6 +127,7 @@ export function table(root) {
     version: t.version,
     expr: { ops: e.ops, maxNodes: e.maxNodes, maxDepth: e.maxDepth },
     contextPaths: t.contextPaths,
+    contextIdPaths: t.contextIdPaths,
     liveSources: t.liveSources,
     elements: t.elements,
     reservedElements: t.reservedElements,
@@ -99,6 +137,15 @@ export function table(root) {
     lockedTokens: t.lockedTokens,
     dockZones: t.dockZones,
     baseThemes: { dark: bt.dark, light: bt.light },
+    commandCategories: t.commandCategories,
+    icons: t.icons,
+    menuLocations: t.menuLocations,
+    toolbarZones: t.toolbarZones,
+    chordModifiers: t.chordModifiers,
+    chordKeys: t.chordKeys,
+    reservedChords: t.reservedChords,
+    panelEscapeChord: t.panelEscapeChord,
+    trustActions: t.trustActions,
     spaces: t.spaces.map((s) => ({ name: s.name, on: s.on })),
     gestures: t.gestures,
     gestureOptions: t.gestureOptions,
