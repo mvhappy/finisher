@@ -200,10 +200,31 @@ describe("finisher.customise.json", () => {
   });
 });
 
+describe("project aliases (Task 8 re-review)", () => {
+  test("project_alias_to_a_path_is_ignored: listed by the trust screen, resolution falls through", () => {
+    write({ names: { captionStyle: { bold: "@assets/theme.json", loud: "@a/b:x", fine: "@acme/brand:bold" } } });
+    const bundled: SnapshotPack = { id: "@finisher/captions", home: "bundled", shortName: true, settings: [], profiles: [], definitions: { captionStyle: ["bold", "loud"] } };
+    const packs = [bundled, brand()];
+    trustNow(packs);
+    const s = snapshotOf(packs);
+    expect(resolveName(s, "captionStyle", "bold")).toEqual({ id: "@finisher/captions:bold", step: 5, layer: "bundled" });
+    expect(resolveName(s, "captionStyle", "loud")).toEqual({ id: "@finisher/captions:loud", step: 5, layer: "bundled" });
+    expect(resolveName(s, "captionStyle", "fine")).toMatchObject({ id: "@acme/brand:bold", step: 4 });
+    const listing = files().listing(P, packs);
+    expect(listing.ignored).toEqual(
+      expect.arrayContaining([
+        { kind: "captionStyle", name: "bold", reason: "invalidValue" },
+        { kind: "captionStyle", name: "loud", reason: "invalidValue" },
+      ]),
+    );
+    expect(listing.ignored).not.toContainEqual(expect.objectContaining({ name: "fine" }));
+  });
+});
+
 describe("reading the file", () => {
   test("a link or a non-regular file is refused, never followed: no hash, nothing applies", () => {
     const real = join(tmp, "elsewhere.json");
-    writeFileSync(real, JSON.stringify({ values: { [STYLE]: "@a/b:c" } }));
+    writeFileSync(real, JSON.stringify({ values: { [STYLE]: "@aa/bb:c" } }));
     symlinkSync(real, join(dir, PROJECT_CUSTOMISE_FILE));
     const s = files().state(P, []);
     expect(s).toMatchObject({ status: "unreadable", reason: "notRegular", trusted: null });

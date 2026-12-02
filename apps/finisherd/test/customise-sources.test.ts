@@ -75,14 +75,14 @@ function sources(over: Partial<SourcesDeps> = {}, now?: () => number) {
 
 describe("layer sources", () => {
   test("user_layer_is_settings_customise_key", async () => {
-    writeJson(join(sd, "settings.json"), { agents: { rules: [] }, fonts: { autoFetch: true }, customise: { values: { "ui.theme": "@a/b:dark" }, names: { captionStyle: { bold: "@a/b:bold" } }, profiles: { active: ["@a/b:p"] } } });
+    writeJson(join(sd, "settings.json"), { agents: { rules: [] }, fonts: { autoFetch: true }, customise: { values: { "ui.theme": "@aa/bb:dark" }, names: { captionStyle: { bold: "@aa/bb:bold" } }, profiles: { active: ["@aa/bb:p"] } } });
     const { s } = sources();
     const { snapshot, problems } = await s.build();
     expect(problems).toEqual([]);
-    expect(snapshot.user).toEqual({ values: { "ui.theme": "@a/b:dark" }, names: { captionStyle: { bold: "@a/b:bold" } }, profiles: { active: ["@a/b:p"] } });
+    expect(snapshot.user).toEqual({ values: { "ui.theme": "@aa/bb:dark" }, names: { captionStyle: { bold: "@aa/bb:bold" } }, profiles: { active: ["@aa/bb:p"] } });
     expect(snapshot.server).toEqual({});
     // The person's `profiles.active` is what the resolvers switch on (pins are Task 13's).
-    expect(snapshot.activeProfiles.map((a) => [a.id, a.layer, a.current])).toEqual([["@a/b:p", "user", true]]);
+    expect(snapshot.activeProfiles.map((a) => [a.id, a.layer, a.current])).toEqual([["@aa/bb:p", "user", true]]);
     // No `customise` key: an empty layer, not a problem.
     writeJson(join(sd, "settings.json"), { fonts: { autoFetch: true } });
     expect((await s.build()).snapshot.user).toEqual({});
@@ -144,14 +144,14 @@ describe("layer sources", () => {
   });
 
   test("local_rows_per_project", async () => {
-    store.setLocal("p1", { values: { "ui.theme": "@a/b:dark" } }, "person:local");
+    store.setLocal("p1", { values: { "ui.theme": "@aa/bb:dark" } }, "person:local");
     const { s } = sources();
-    expect((await s.build("p1")).snapshot.local).toEqual({ values: { "ui.theme": "@a/b:dark" } });
+    expect((await s.build("p1")).snapshot.local).toEqual({ values: { "ui.theme": "@aa/bb:dark" } });
     expect((await s.build("p2")).snapshot.local).toBeUndefined();
     expect((await s.build()).snapshot.local).toBeUndefined();
-    store.setLocal("p1", { profiles: { active: ["@a/b:p"] } }, "person:local");
+    store.setLocal("p1", { profiles: { active: ["@aa/bb:p"] } }, "person:local");
     const again = (await s.build("p1")).snapshot;
-    expect(again.local).toEqual({ profiles: { active: ["@a/b:p"] } });
+    expect(again.local).toEqual({ profiles: { active: ["@aa/bb:p"] } });
     // `local` beats `user` for `profiles.active` as for any value.
     expect(again.activeProfiles.map((a) => a.layer)).toEqual(["local"]);
     store.setLocal("p1", {}, "person:local");
@@ -180,10 +180,10 @@ describe("layer sources", () => {
 
   test("unreadable_managed_fails_closed", async () => {
     const rows = [row("@finisher/captions", "bundled"), row("@acme/brand", "registry")];
-    writeJson(join(sd, "managed-settings.json"), { customise: { locks: { "ui.theme": "@a/b:dark" }, forbid: { plugins: ["@x/y"], kinds: ["profiles"], profiles: ["@acme/brand:loud"] } } });
+    writeJson(join(sd, "managed-settings.json"), { customise: { locks: { "ui.theme": "@aa/bb:dark" }, forbid: { plugins: ["@x/y"], kinds: ["profiles"], profiles: ["@acme/brand:loud"] } } });
     const { s } = sources({ rows: () => rows });
     const fine = await s.build();
-    expect(fine.snapshot.managed).toEqual({ values: { "ui.theme": "@a/b:dark" }, forbid: { plugins: ["@x/y"], kinds: ["profiles"], profiles: ["@acme/brand:loud"] } });
+    expect(fine.snapshot.managed).toEqual({ values: { "ui.theme": "@aa/bb:dark" }, forbid: { plugins: ["@x/y"], kinds: ["profiles"], profiles: ["@acme/brand:loud"] } });
     writeJson(join(sd, "managed-settings.json"), "{ not json");
     const broken = await s.build();
     // Locks nothing, forbids every plugin that did not come with the app until it is fixed.
@@ -344,5 +344,16 @@ describe("layer sources", () => {
     expect((await s.build()).snapshot.managed).toMatchObject({ unreadable: true });
     rmSync(join(sd, "managed-settings.json"));
     expect((await s.build()).snapshot.managed).toEqual({});
+  });
+});
+
+describe("profiles.active as the resolver admits it (Task 8 re-review)", () => {
+  test("an invalid list switches nothing on, and the next layer's applies", async () => {
+    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:a", "@acme/brand:a"] } } });
+    writeJson(serverCustomisePath(sd), { profiles: { active: ["@acme/brand:b"] } });
+    const { s } = sources();
+    const { snapshot } = await s.build();
+    expect(snapshot.activeProfiles.map((a) => [a.id, a.layer])).toEqual([["@acme/brand:b", "server"]]);
+    expect(resolveValues(snapshot, { audience: "person" }).values["profiles.active"]).toMatchObject({ value: ["@acme/brand:b"], layer: "server" });
   });
 });

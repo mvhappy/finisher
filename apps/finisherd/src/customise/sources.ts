@@ -36,6 +36,7 @@ import { parseDoc, parseManaged } from "./doc.ts";
 import { KERNEL_CAPTION_PRESETS } from "./kernel-names.ts";
 import { type LayerProblem, type LocalPacks, type PackFacts, type PackRead, type PackRow, PERSON_LAYERS } from "./local-packs.ts";
 import type { LayerFiles } from "./paths.ts";
+import { kernelValueProblem } from "./values.ts";
 import type { CustomiseStore } from "./store.ts";
 import type { ActiveProfile, CustomiseLayer, ManagedDoc, Snapshot, SnapshotPack } from "./types.ts";
 
@@ -122,7 +123,13 @@ function lockedProfiles(managed: ManagedDoc): ReadonlyArray<string> | undefined 
   const values = managed.values;
   if (values === undefined || !Object.hasOwn(values, PROFILES_ACTIVE)) return undefined;
   const v = values[PROFILES_ACTIVE];
-  return Array.isArray(v) && v.every((x) => typeof x === "string") ? v : [];
+  return activeListOk(v) ? (v as string[]) : [];
+}
+
+/** A `profiles.active` list as the resolver admits one (`values.ts`: refs, each once); another switches none on. */
+function activeListOk(v: unknown): boolean {
+  const row = KERNEL_KEYS.find((k) => k.name === PROFILES_ACTIVE);
+  return row !== undefined && kernelValueProblem(row, PROFILES_ACTIVE, v) === undefined;
 }
 
 const PROFILES_ACTIVE = "profiles.active";
@@ -258,7 +265,8 @@ function activeProfiles(docs: { readonly server: CustomiseDoc; readonly user: Cu
     ["user", docs.user],
     ["server", docs.server],
   ];
-  const strongest = layers.find(([, d]) => d?.profiles !== undefined);
+  // The strongest layer whose list the resolver admits, as it reports `profiles.active`.
+  const strongest = layers.find(([, d]) => d?.profiles !== undefined && activeListOk(d.profiles.active));
   if (strongest === undefined) return [];
   const [layer, doc] = strongest;
   return (doc?.profiles?.active ?? []).map((id) => ({ id, layer, sha256: "", current: true }));

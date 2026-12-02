@@ -51,78 +51,78 @@ describe("resolveValues", () => {
 
   test("local_beats_project_beats_user_beats_server", () => {
     const s = snapshot({
-      server: doc({ [TEMPLATE]: "@a/b:server", [STYLE]: "@a/b:s-server" }),
-      user: doc({ [TEMPLATE]: "@a/b:user", [STYLE]: "@a/b:s-user" }),
+      server: doc({ [TEMPLATE]: "@aa/bb:server", [STYLE]: "@aa/bb:s-server" }),
+      user: doc({ [TEMPLATE]: "@aa/bb:user", [STYLE]: "@aa/bb:s-user" }),
       project: { trusted: { values: { [TEMPLATE]: "@aa/bb:project" } } },
-      local: doc({ [TEMPLATE]: "@a/b:local" }),
+      local: doc({ [TEMPLATE]: "@aa/bb:local" }),
     });
     const r = resolveValues(s, person);
-    expect(r.values[TEMPLATE]).toMatchObject({ value: "@a/b:local", layer: "local" });
-    expect(r.values[STYLE]).toMatchObject({ value: "@a/b:s-user", layer: "user" });
+    expect(r.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:local", layer: "local" });
+    expect(r.values[STYLE]).toMatchObject({ value: "@aa/bb:s-user", layer: "user" });
     const { local: _l, ...noLocalSnap } = s;
     const noLocal = resolveValues(noLocalSnap, person);
     expect(noLocal.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:project", layer: "project" });
     const untrusted = resolveValues({ ...noLocalSnap, project: { trusted: null } }, person);
-    expect(untrusted.values[TEMPLATE]).toMatchObject({ value: "@a/b:user", layer: "user" });
+    expect(untrusted.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:user", layer: "user" });
   });
 
   test("folder_layer_never_read", () => {
-    const s = snapshot({ user: doc({ [TEMPLATE]: "@a/b:user" }), folder: doc({ [TEMPLATE]: "@a/b:folder", [STYLE]: "@a/b:folder" }) });
+    const s = snapshot({ user: doc({ [TEMPLATE]: "@aa/bb:user" }), folder: doc({ [TEMPLATE]: "@aa/bb:folder", [STYLE]: "@aa/bb:folder" }) });
     const r = resolveValues(s, person);
-    expect(r.values[TEMPLATE]).toMatchObject({ value: "@a/b:user", layer: "user", overrides: [] });
+    expect(r.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:user", layer: "user", overrides: [] });
     expect(r.values[STYLE]).toMatchObject({ value: null, layer: "kernel" });
     expect(r.ignored).toEqual([]);
   });
 
   test("explicit_value_beats_same_layer_profile", () => {
     const s = snapshot({
-      packs: [own("user", [profile("mine", { [TEMPLATE]: "@a/b:profile", [STYLE]: "@a/b:s-profile" })])],
-      user: doc({ [TEMPLATE]: "@a/b:explicit" }),
+      packs: [own("user", [profile("mine", { [TEMPLATE]: "@aa/bb:profile", [STYLE]: "@aa/bb:s-profile" })])],
+      user: doc({ [TEMPLATE]: "@aa/bb:explicit" }),
       activeProfiles: [on("@local/user:mine")],
     });
     const r = resolveValues(s, person);
     expect(r.values[TEMPLATE]).toEqual({
-      value: "@a/b:explicit",
+      value: "@aa/bb:explicit",
       layer: "user",
-      overrides: [{ layer: "user", value: "@a/b:profile" }],
+      overrides: [{ layer: "user", value: "@aa/bb:profile" }],
     });
-    expect(r.values[STYLE]).toMatchObject({ value: "@a/b:s-profile", layer: "user", profile: "@local/user:mine" });
+    expect(r.values[STYLE]).toMatchObject({ value: "@aa/bb:s-profile", layer: "user", profile: "@local/user:mine" });
   });
 
   test("later_profile_entry_wins", () => {
     const s = snapshot({
-      packs: [pack("@acme/brand", [], [profile("one", { [TEMPLATE]: "@a/b:one", [STYLE]: "@a/b:s-one" }), profile("two", { [TEMPLATE]: "@a/b:two" })])],
+      packs: [pack("@acme/brand", [], [profile("one", { [TEMPLATE]: "@aa/bb:one", [STYLE]: "@aa/bb:s-one" }), profile("two", { [TEMPLATE]: "@aa/bb:two" })])],
       activeProfiles: [on("@acme/brand:one"), on("@acme/brand:two", "local")],
     });
     const r = resolveValues(s, person);
-    expect(r.values[TEMPLATE]).toMatchObject({ value: "@a/b:two", layer: "plugin", profile: "@acme/brand:two" });
-    expect(r.values[TEMPLATE]?.overrides).toEqual([{ layer: "plugin", value: "@a/b:one" }]);
-    expect(r.values[STYLE]).toMatchObject({ value: "@a/b:s-one", profile: "@acme/brand:one" });
+    expect(r.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:two", layer: "plugin", profile: "@acme/brand:two" });
+    expect(r.values[TEMPLATE]?.overrides).toEqual([{ layer: "plugin", value: "@aa/bb:one" }]);
+    expect(r.values[STYLE]).toMatchObject({ value: "@aa/bb:s-one", profile: "@acme/brand:one" });
     const swapped = resolveValues({ ...s, activeProfiles: [on("@acme/brand:two"), on("@acme/brand:one")] }, person);
-    expect(swapped.values[TEMPLATE]).toMatchObject({ value: "@a/b:one", profile: "@acme/brand:one" });
+    expect(swapped.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:one", profile: "@acme/brand:one" });
   });
 
   test("stronger_layer_beats_any_profile", () => {
     const s = snapshot({
-      packs: [pack("@acme/brand", [], [profile("loud", { [TEMPLATE]: "@a/b:pack" })]), own("server", [profile("house", { [TEMPLATE]: "@a/b:house" })])],
-      user: doc({ [TEMPLATE]: "@a/b:user" }),
+      packs: [pack("@acme/brand", [], [profile("loud", { [TEMPLATE]: "@aa/bb:pack" })]), own("server", [profile("house", { [TEMPLATE]: "@aa/bb:house" })])],
+      user: doc({ [TEMPLATE]: "@aa/bb:user" }),
       activeProfiles: [on("@acme/brand:loud"), on("@local/server:house")],
     });
     const r = resolveValues(s, person);
-    expect(r.values[TEMPLATE]).toMatchObject({ value: "@a/b:user", layer: "user" });
+    expect(r.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:user", layer: "user" });
     expect(r.values[TEMPLATE]?.overrides).toEqual([
-      { layer: "server", value: "@a/b:house" },
-      { layer: "plugin", value: "@a/b:pack" },
+      { layer: "server", value: "@aa/bb:house" },
+      { layer: "plugin", value: "@aa/bb:pack" },
     ]);
     // Without the user's value the server's own profile (`@local/server`) beats the pack's.
     const r2 = resolveValues({ ...s, user: {} }, person);
-    expect(r2.values[TEMPLATE]).toMatchObject({ value: "@a/b:house", layer: "server", profile: "@local/server:house" });
+    expect(r2.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:house", layer: "server", profile: "@local/server:house" });
   });
 
   test("project_profile_applies_project_settable_only", () => {
     const s = snapshot({
-      packs: [pack("@acme/brand", [], [profile("client-x", { [TEMPLATE]: "@aa/bb:x", [QA]: "@a/b:lax", "ui.theme": "@aa/bb:dark" })])],
-      user: doc({ "ui.theme": "@a/b:light" }),
+      packs: [pack("@acme/brand", [], [profile("client-x", { [TEMPLATE]: "@aa/bb:x", [QA]: "@aa/bb:lax", "ui.theme": "@aa/bb:dark" })])],
+      user: doc({ "ui.theme": "@aa/bb:light" }),
       project: { trusted: { profile: "@acme/brand:client-x", values: { [STYLE]: "@aa/bb:s-project" } } },
     });
     const r = resolveValues(s, person);
@@ -132,14 +132,14 @@ describe("resolveValues", () => {
     expect(r.values[STYLE]).toMatchObject({ value: "@aa/bb:s-project", layer: "project" });
     expect(r.ignored).toContainEqual({ layer: "project", key: QA, profile: "@acme/brand:client-x", reason: "notProjectSettable" });
     // The project file itself is held to the same rule.
-    const own = resolveValues(snapshot({ project: { trusted: { values: { [QA]: "@a/b:lax" } } } }), person);
+    const own = resolveValues(snapshot({ project: { trusted: { values: { [QA]: "@aa/bb:lax" } } } }), person);
     expect(own.values[QA]).toMatchObject({ layer: "kernel" });
     expect(own.ignored).toEqual([{ layer: "project", key: QA, reason: "notProjectSettable" }]);
   });
 
   test("changed_pin_profile_does_not_apply", () => {
     const s = snapshot({
-      packs: [pack("@acme/brand", [], [profile("one", { [TEMPLATE]: "@a/b:one" })])],
+      packs: [pack("@acme/brand", [], [profile("one", { [TEMPLATE]: "@aa/bb:one" })])],
       activeProfiles: [on("@acme/brand:one", "user", false), on("@acme/none:gone")],
     });
     const r = resolveValues(s, person);
@@ -152,8 +152,8 @@ describe("resolveValues", () => {
 
   test("managed_lock_wins_and_marks_locked", () => {
     const s = snapshot({
-      user: doc({ [QA]: "@a/b:mine" }),
-      local: doc({ [QA]: "@a/b:here" }),
+      user: doc({ [QA]: "@aa/bb:mine" }),
+      local: doc({ [QA]: "@aa/bb:here" }),
       managed: { values: { [QA]: "@corp/qa:strict" } },
     });
     const r = resolveValues(s, person);
@@ -162,8 +162,8 @@ describe("resolveValues", () => {
       layer: "managed",
       locked: true,
       overrides: [
-        { layer: "local", value: "@a/b:here" },
-        { layer: "user", value: "@a/b:mine" },
+        { layer: "local", value: "@aa/bb:here" },
+        { layer: "user", value: "@aa/bb:mine" },
       ],
     });
   });
@@ -208,14 +208,14 @@ describe("resolveValues", () => {
   test("agent_view_filters_keys_and_provenance", () => {
     const s = snapshot({
       packs: [pack("@acme/tools", [setting("loud", false, ["user"], { agentVisible: true }), setting("secret", 1, ["user"])])],
-      user: doc({ [TEMPLATE]: "@a/b:user", "ui.theme": "@a/b:dark", "@acme/tools:loud": true }),
-      managed: { values: { [STYLE]: "@corp/s:house" } },
+      user: doc({ [TEMPLATE]: "@aa/bb:user", "ui.theme": "@aa/bb:dark", "@acme/tools:loud": true }),
+      managed: { values: { [STYLE]: "@corp/ss:house" } },
     });
     const r = resolveValues(s, agent);
     const visible = KERNEL_KEYS.filter((k) => k.agentVisible && k.param === undefined).map((k) => k.name);
     expect(Object.keys(r.values).sort()).toEqual([...visible, "@acme/tools:loud"].sort());
-    expect(r.values[TEMPLATE]).toEqual({ value: "@a/b:user", layer: "user" });
-    expect(r.values[STYLE]).toEqual({ value: "@corp/s:house", layer: "managed" });
+    expect(r.values[TEMPLATE]).toEqual({ value: "@aa/bb:user", layer: "user" });
+    expect(r.values[STYLE]).toEqual({ value: "@corp/ss:house", layer: "managed" });
     expect(r.values["@acme/tools:loud"]).toEqual({ value: true, layer: "user" });
     expect(r.ignored).toEqual([]);
     // Asking for a hidden key by name returns nothing for it.
@@ -224,11 +224,11 @@ describe("resolveValues", () => {
 
   test("overrides_listed_in_order", () => {
     const s = snapshot({
-      packs: [pack("@acme/brand", [], [profile("p", { [STYLE]: "@a/b:pack" })])],
-      server: doc({ [STYLE]: "@a/b:server" }),
-      user: doc({ [STYLE]: "@a/b:user" }),
+      packs: [pack("@acme/brand", [], [profile("p", { [STYLE]: "@aa/bb:pack" })])],
+      server: doc({ [STYLE]: "@aa/bb:server" }),
+      user: doc({ [STYLE]: "@aa/bb:user" }),
       project: { trusted: { values: { [STYLE]: "@aa/bb:project" } } },
-      local: doc({ [STYLE]: "@a/b:local" }),
+      local: doc({ [STYLE]: "@aa/bb:local" }),
       activeProfiles: [on("@acme/brand:p")],
     });
     const r = resolveValues(s, { ...person, keys: [STYLE, "defaults.provider.transcribe:en"] });
@@ -258,14 +258,14 @@ describe("resolveValues", () => {
 
   test("profiles_active_is_read_from_the_layer_documents", () => {
     const s = snapshot({
-      packs: [pack("@acme/brand", [], [profile("one", { [TEMPLATE]: "@a/b:one" })])],
+      packs: [pack("@acme/brand", [], [profile("one", { [TEMPLATE]: "@aa/bb:one" })])],
       user: doc({}, ["@acme/brand:one"]),
       local: doc({}, []),
       activeProfiles: [on("@acme/brand:one")],
     });
     const r = resolveValues(s, person);
     expect(r.values["profiles.active"]).toEqual({ value: [], layer: "local", overrides: [{ layer: "user", value: ["@acme/brand:one"] }, { layer: "kernel", value: [] }] });
-    expect(r.values[TEMPLATE]).toMatchObject({ value: "@a/b:one", profile: "@acme/brand:one" });
+    expect(r.values[TEMPLATE]).toMatchObject({ value: "@aa/bb:one", profile: "@acme/brand:one" });
     // Set alone, an empty list is still the user's choice, not the kernel's.
     const empty = resolveValues(snapshot({ user: doc({}, []) }), person);
     expect(empty.values["profiles.active"]).toMatchObject({ layer: "user" });
@@ -275,7 +275,7 @@ describe("resolveValues", () => {
     const fast = resolveValues(snapshot(), person).values["profiles.active"];
     expect(() => (fast?.value as unknown[]).push("@x/y:z")).toThrow();
     expect(() => (fast?.overrides as Overridden[]).push({ layer: "user", value: 1 })).toThrow();
-    const slow = resolveValues(snapshot({ user: doc({ [TEMPLATE]: "@a/b:u" }) }), person).values["profiles.active"];
+    const slow = resolveValues(snapshot({ user: doc({ [TEMPLATE]: "@aa/bb:u" }) }), person).values["profiles.active"];
     expect(() => (slow?.value as unknown[]).push("@x/y:z")).toThrow();
     expect(KERNEL_KEYS.find((k) => k.name === "profiles.active")?.default).toEqual([]);
   });
@@ -349,7 +349,7 @@ describe("values checked against what they are (Task 8 review)", () => {
     expect(r.values["@acme/tools:mode"]).toMatchObject({ value: "A/B", layer: "project" });
     expect(r.ignored).toEqual(
       expect.arrayContaining([
-        { layer: "project", key: STYLE, reason: "pathValue" },
+        { layer: "project", key: STYLE, reason: "invalidValue" },
         { layer: "project", key: "@acme/tools:label", reason: "pathValue" },
       ]),
     );
@@ -368,5 +368,69 @@ describe("values checked against what they are (Task 8 review)", () => {
         { layer: "user", key: "@acme/tools:label", reason: "invalidValue" },
       ]),
     );
+  });
+});
+
+describe("values as fin-plugin-api reads them (Task 8 re-review)", () => {
+  const typed = (key: string, extra: Partial<SettingContribution>, scope: SettingContribution["scope"] = ["user", "project"]): SettingContribution =>
+    ({ key, default: extra.default, title: `msg.${key}`, description: `msg.${key}.d`, scope, ...extra }) as SettingContribution;
+
+  test("managed_invalid_lock_still_locks: the default answers, nothing below overrides, the lock is listed", () => {
+    const tools = pack("@acme/tools", [typed("count", { type: "int", min: 0, max: 5, default: 1 })]);
+    const r = resolveValues(
+      snapshot({ packs: [tools], managed: { values: { "@acme/tools:count": 9, [STYLE]: "theme.json" } }, user: doc({ "@acme/tools:count": 3, [STYLE]: "@acme/brand:bold" }) }),
+      person,
+    );
+    expect(r.values["@acme/tools:count"]).toMatchObject({ value: 1, layer: "managed", locked: true });
+    expect(r.values[STYLE]).toMatchObject({ value: null, layer: "managed", locked: true });
+    expect(r.ignored).toEqual(
+      expect.arrayContaining([
+        { layer: "managed", key: "@acme/tools:count", reason: "invalidValue" },
+        { layer: "managed", key: STYLE, reason: "invalidValue" },
+      ]),
+    );
+    // A valid lock is the value, as before.
+    const ok = resolveValues(snapshot({ packs: [tools], managed: { values: { "@acme/tools:count": 4 } } }), person);
+    expect(ok.values["@acme/tools:count"]).toMatchObject({ value: 4, layer: "managed", locked: true });
+    expect(ok.ignored).toEqual([]);
+  });
+
+  test("project_malformed_ref_ignored: a bare non-name, an empty string or a malformed id never beats a valid layer", () => {
+    for (const bad of ["theme.json", "", "@a/b:x", "@con/looks:dark"]) {
+      const r = resolveValues(snapshot({ user: doc({ "ui.theme": "@acme/brand:dark" }), project: { trusted: { values: { "ui.theme": bad } } } }), person);
+      expect(r.values["ui.theme"], bad).toMatchObject({ value: "@acme/brand:dark", layer: "user" });
+      expect(r.ignored, bad).toContainEqual({ layer: "project", key: "ui.theme", reason: "invalidValue" });
+    }
+  });
+
+  test("person_layer_values_checked_too: an invalid kernel value at user is ignored", () => {
+    const r = resolveValues(snapshot({ server: doc({ "ui.theme": "@acme/brand:dark" }), user: doc({ "ui.theme": "theme.json", "profiles.active": ["@acme/brand:a", "@acme/brand:a"] }) }), person);
+    expect(r.values["ui.theme"]).toMatchObject({ value: "@acme/brand:dark", layer: "server" });
+    expect(r.ignored).toEqual(
+      expect.arrayContaining([
+        { layer: "user", key: "ui.theme", reason: "invalidValue" },
+        { layer: "user", key: "profiles.active", reason: "invalidValue" },
+      ]),
+    );
+  });
+
+  test("setting_bounds: safe-integer limits, min, number range, lone surrogates", () => {
+    const tools = pack("@acme/tools", [
+      typed("big", { type: "int", default: 0 }),
+      typed("count", { type: "int", min: 2, max: 5, default: 3 }),
+      typed("gain", { type: "number", min: -1, max: 1, default: 0 }),
+      typed("label", { type: "string", maxLength: 4, default: "x" }),
+    ]);
+    const at = (values: Record<string, unknown>) => resolveValues(snapshot({ packs: [tools], user: doc(values) }), person);
+    for (const v of [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER]) expect(at({ "@acme/tools:big": v }).values["@acme/tools:big"]).toMatchObject({ value: v, layer: "user" });
+    for (const v of [Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1]) expect(at({ "@acme/tools:big": v }).values["@acme/tools:big"]).toMatchObject({ value: 0, layer: "plugin" });
+    expect(at({ "@acme/tools:count": 1 }).values["@acme/tools:count"]).toMatchObject({ value: 3, layer: "plugin" });
+    expect(at({ "@acme/tools:count": 2 }).values["@acme/tools:count"]).toMatchObject({ value: 2, layer: "user" });
+    expect(at({ "@acme/tools:gain": 1.5 }).values["@acme/tools:gain"]).toMatchObject({ value: 0, layer: "plugin" });
+    expect(at({ "@acme/tools:gain": -1 }).values["@acme/tools:gain"]).toMatchObject({ value: -1, layer: "user" });
+    for (const lone of ["\ud800", "a\udc00", "\udfff\ud800"]) {
+      expect(at({ "@acme/tools:label": lone }).ignored, JSON.stringify(lone)).toContainEqual({ layer: "user", key: "@acme/tools:label", reason: "invalidValue" });
+    }
+    expect(at({ "@acme/tools:label": "😀ab" }).values["@acme/tools:label"]).toMatchObject({ value: "😀ab", layer: "user" });
   });
 });

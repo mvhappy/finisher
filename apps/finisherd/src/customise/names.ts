@@ -17,6 +17,7 @@ import { ALIAS_KINDS } from "@finisher/contracts/customise-keys";
 import type { AliasKind, CustomiseDoc } from "@finisher/core-types";
 import { finError } from "../errors.ts";
 import { findProfile, splitId } from "./packs.ts";
+import { aliasOk } from "./refs.ts";
 import { resolveValues } from "./resolve.ts";
 import type { Audience, CustomiseLayer, Snapshot, SnapshotPack } from "./types.ts";
 
@@ -114,7 +115,8 @@ export function resolveName(s: Snapshot, kind: AliasKind, short: string): NameHi
   // profile's), then the project's own definition (its prompts, under their own trust).
   for (const a of projectAliases(s, kind)) {
     const id = aliasIn(a.names, kind, short);
-    if (id !== undefined) return viaAlias(s, kind, short, { id, step: 4, layer: "project", ...(a.profile === undefined ? {} : { profile: a.profile }) });
+    // A target that is no ref of the kind (a path, a malformed id) is ignored: the next step answers.
+    if (id !== undefined && aliasOk(kind, short, id)) return viaAlias(s, kind, short, { id, step: 4, layer: "project", ...(a.profile === undefined ? {} : { profile: a.profile }) });
   }
   if (kind === "prompt" && s.project?.prompts?.includes(short) === true) return { id: short, step: 4, layer: "project" };
   // 5. The kernel's, or the one pack a bare name reaches.

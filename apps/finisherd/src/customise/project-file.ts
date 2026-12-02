@@ -28,6 +28,7 @@ import { CONFIG_FILE_MAX, readBytesOnce } from "../agent/file-cache.ts";
 import { finError } from "../errors.ts";
 import { parseDoc } from "./doc.ts";
 import { findProfile } from "./packs.ts";
+import { aliasOk, refLooksLikePath } from "./refs.ts";
 import { resolveValues } from "./resolve.ts";
 import type { Snapshot, SnapshotPack } from "./types.ts";
 
@@ -176,13 +177,15 @@ export interface ProjectCustomiseListing {
   readonly suggestions?: ReadonlyArray<ProjectSuggestion>;
 }
 
-/** Aliases of `names` that a project may not set: of a kind not project-settable, or unknown. */
+/** Aliases of `names` that a project may not set: of a kind not project-settable or unknown, or to a target that is no ref of the kind. */
 function ignoredAliases(names: ProjectCustomise["names"], profile?: string): ProjectIgnored[] {
   const out: ProjectIgnored[] = [];
   for (const [kind, map] of Object.entries(names ?? {})) {
     const row = ALIAS_KINDS.find((k) => k.kind === kind);
-    if (row?.projectSettable === true) continue;
-    for (const name of Object.keys(map)) out.push({ ...(profile === undefined ? {} : { fromProfile: profile }), kind, name, reason: row === undefined ? "unknownKind" : "notProjectSettable" });
+    for (const [name, target] of Object.entries(map)) {
+      const reason = row === undefined ? "unknownKind" : !row.projectSettable ? "notProjectSettable" : aliasOk(row.kind, name, target) ? undefined : typeof target === "string" && refLooksLikePath(target) ? "pathValue" : "invalidValue";
+      if (reason !== undefined) out.push({ ...(profile === undefined ? {} : { fromProfile: profile }), kind, name, reason });
+    }
   }
   return out;
 }

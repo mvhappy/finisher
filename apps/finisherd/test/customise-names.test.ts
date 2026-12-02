@@ -35,22 +35,22 @@ const STYLE: AliasKind = "captionStyle";
 const brand = pack("@acme/brand", { captionStyle: ["bold", "loud"] }, { profiles: [profileWith("client", STYLE, { bold: "@acme/brand:loud" })] });
 const basic = bundled("@finisher/captions-basic", { captionStyle: ["bold", "clean"] });
 /** Alias targets the precedence tests point at. */
-const targets = pack("@t/x", { captionStyle: ["server", "user", "project"] });
+const targets = pack("@tt/xx", { captionStyle: ["server", "user", "project"] });
 
 describe("resolveName", () => {
   test("person_alias_beats_everything", () => {
     const s = snapshot({
       packs: [basic, brand, targets, own("user", { captionStyle: ["bold"] })],
-      server: aliases(STYLE, { bold: "@t/x:server" }),
-      user: aliases(STYLE, { bold: "@t/x:user" }),
+      server: aliases(STYLE, { bold: "@tt/xx:server" }),
+      user: aliases(STYLE, { bold: "@tt/xx:user" }),
       local: aliases(STYLE, { bold: "@acme/brand:loud" }),
-      project: { trusted: aliases(STYLE, { bold: "@t/x:project" }) },
+      project: { trusted: aliases(STYLE, { bold: "@tt/xx:project" }) },
       activeProfiles: [on("@acme/brand:client")],
     });
     expect(hit(resolveName(s, STYLE, "bold"))).toEqual({ id: "@acme/brand:loud", step: 1, layer: "local" });
     const { local: _l, ...noLocal } = s;
-    expect(hit(resolveName(noLocal, STYLE, "bold"))).toEqual({ id: "@t/x:user", step: 1, layer: "user" });
-    expect(hit(resolveName({ ...noLocal, user: {} }, STYLE, "bold"))).toEqual({ id: "@t/x:server", step: 1, layer: "server" });
+    expect(hit(resolveName(noLocal, STYLE, "bold"))).toEqual({ id: "@tt/xx:user", step: 1, layer: "user" });
+    expect(hit(resolveName({ ...noLocal, user: {} }, STYLE, "bold"))).toEqual({ id: "@tt/xx:server", step: 1, layer: "server" });
   });
 
   test("person_definition_beats_profile_alias", () => {
@@ -66,11 +66,11 @@ describe("resolveName", () => {
     const other = pack("@other/pack", {}, { profiles: [profileWith("late", STYLE, { bold: "@acme/brand:bold" })] });
     const s = snapshot({
       packs: [basic, brand, other, targets],
-      project: { trusted: aliases(STYLE, { bold: "@t/x:project" }) },
+      project: { trusted: aliases(STYLE, { bold: "@tt/xx:project" }) },
       activeProfiles: [on("@acme/brand:client"), on("@other/pack:late")],
     });
     expect(hit(resolveName(s, STYLE, "bold"))).toEqual({ id: "@acme/brand:bold", step: 3, layer: "plugin", profile: "@other/pack:late" });
-    expect(hit(resolveName({ ...s, activeProfiles: [] }, STYLE, "bold"))).toEqual({ id: "@t/x:project", step: 4, layer: "project" });
+    expect(hit(resolveName({ ...s, activeProfiles: [] }, STYLE, "bold"))).toEqual({ id: "@tt/xx:project", step: 4, layer: "project" });
     // A changed pin stops the profile's aliases too.
     const changed = { ...s, activeProfiles: [{ ...on("@acme/brand:client"), current: false }] };
     expect(hit(resolveName(changed, STYLE, "bold"))).toMatchObject({ step: 4 });

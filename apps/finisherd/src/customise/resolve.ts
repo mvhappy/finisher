@@ -20,7 +20,7 @@
 import { CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { CustomiseDoc, KernelKey, SettingContribution } from "@finisher/core-types";
 import { findProfile } from "./packs.ts";
-import { kernelProjectProblem, settingProjectProblem, settingValueOk } from "./values.ts";
+import { kernelValueProblem, settingProjectProblem, settingValueOk } from "./values.ts";
 import type { CustomiseLayer, Ignored, Overridden, Resolved, ResolveAsk, ResolvedValues, Snapshot } from "./types.ts";
 
 /** The value layers, weakest first (`folder` is in the order and never read). */
@@ -150,6 +150,8 @@ class Resolution {
   private readonly providerRow: KernelKey | undefined;
   private readonly settings = new Map<string, { plugin: string; setting: SettingContribution; home: CustomiseLayer }>();
   private readonly ignored: Ignored[] = [];
+  /** `managed` locks whose value does not fit their key: they lock at the key's default. */
+  private readonly badLocks = new Set<string>();
   /** Every layer's candidates per key, in application order within the layer (weakest first). */
   private readonly candidates = new Map<string, Candidate[]>();
 
@@ -184,12 +186,25 @@ class Resolution {
     return { values, ignored: this.human ? this.ignored : EMPTY };
   }
 
-  /** The keys `managed` locks that the resolver knows; an unknown one is listed `ignored`. */
+  /**
+   * The keys `managed` locks that the resolver knows; an unknown one is listed `ignored`. A lock
+   * whose value is not what its key takes still locks (`managed` never fails open), at the key's
+   * default, and is listed `invalidValue`.
+   */
   private managedKeys(): string[] {
     const known: string[] = [];
-    for (const key of Object.keys(this.s.managed.values ?? {})) {
-      if (this.spec(key) === undefined) this.ignored.push({ layer: "managed", key, reason: "unknownKey" });
-      else known.push(key);
+    for (const [key, value] of Object.entries(this.s.managed.values ?? {})) {
+      const spec = this.spec(key);
+      if (spec === undefined) {
+        this.ignored.push({ layer: "managed", key, reason: "unknownKey" });
+        continue;
+      }
+      known.push(key);
+      const fits = spec.kind === "kernel" ? !checkedKernel(spec.row, "managed") || kernelValueProblem(spec.row, key, value) === undefined : settingValueOk(spec.setting, value);
+      if (!fits) {
+        this.badLocks.add(key);
+        this.ignored.push({ layer: "managed", key, reason: "invalidValue" });
+      }
     }
     return known;
   }
@@ -237,9 +252,8 @@ class Resolution {
     };
     if (spec === undefined) return refuse("unknownKey");
     if (spec.kind === "kernel") {
-      if (layer !== "project") return true;
-      if (!spec.row.projectSettable) return refuse("notProjectSettable");
-      const problem = kernelProjectProblem(spec.row, value);
+      if (layer === "project" && !spec.row.projectSettable) return refuse("notProjectSettable");
+      const problem = checkedKernel(spec.row, layer) ? kernelValueProblem(spec.row, key, value) : undefined;
       return problem === undefined ? true : refuse(problem);
     }
     // A plugin's own setting is set by its default and the layers, never by a profile (fc §4.7;
@@ -303,7 +317,8 @@ class Resolution {
     const kernelDefault: Candidate[] = kernelValue !== null ? [{ layer: "kernel", value: kernelValue }] : [];
     const chain = [...kernelDefault, ...ranked];
     const locked = this.s.managed.values !== undefined && Object.hasOwn(this.s.managed.values, key);
-    const winner: Candidate | undefined = locked ? { layer: "managed", value: this.s.managed.values?.[key] } : chain.at(-1);
+    const lockedValue = !this.badLocks.has(key) ? this.s.managed.values?.[key] : spec.kind === "setting" ? spec.setting.default : kernelValue;
+    const winner: Candidate | undefined = locked ? { layer: "managed", value: lockedValue } : chain.at(-1);
     if (winner === undefined) return this.view({ value: kernelValue, layer: "kernel", ...plugin, overrides: NO_OVERRIDES });
     const rest = locked ? chain : chain.slice(0, -1);
     const overrides: Overridden[] = rest.reverse().map((c) => ({ layer: c.layer, value: c.value }));
@@ -321,6 +336,17 @@ class Resolution {
   private view(r: Resolved): Resolved {
     return this.human ? r : { value: r.value, layer: r.layer };
   }
+}
+
+/**
+ * Whether a kernel value at `layer` is checked against its shape (`values.ts`). Every one is, but a
+ * provider default outside the project layer (where it is never settable): `check_value` reads it
+ * as a provider ref (`@pub/pack:name`) while `names.ts` `resolveProvider` (Task 6) compares it with
+ * provider plugin ids (`@pub/pack`), so checking it here would refuse every value that resolver
+ * answers. Which spelling is right is open (the branch's `.work` file).
+ */
+function checkedKernel(row: KernelKey, layer: CustomiseLayer): boolean {
+  return row.type.shape !== "provider" || layer === "project";
 }
 
 /** A candidate's place: its layer's, profiles before the layer's explicit value. */
