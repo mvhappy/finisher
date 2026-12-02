@@ -16,6 +16,7 @@ use std::path::PathBuf;
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
 
+use super::codex_install;
 use super::deny::{self, Deny, DenySource};
 use super::{component, exactly, finish, not_over, not_under, path, paths, sensitive_home};
 use crate::error::PolicyError;
@@ -97,15 +98,16 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     paths("libraryRoots", &i.library_roots)?;
     paths("program", &i.program)?;
     paths("helper", &i.helper)?;
-    // The helper is Codex's code-mode host (#831), started by a launched program: nothing else.
-    if let Some(h) = &i.helper {
-        let named = h
-            .file_name()
-            .is_some_and(|n| CODEX_HOSTS.iter().any(|c| n == *c));
-        if i.harness != Harness::Codex || i.program.is_none() || !named {
+    paths("packageManifest", &i.package_manifest)?;
+    // Codex's code-mode host and its package's manifest (#831) come with a launched Codex only.
+    for (field, f) in [
+        ("helper", &i.helper),
+        ("packageManifest", &i.package_manifest),
+    ] {
+        if f.is_some() && (i.harness != Harness::Codex || i.program.is_none()) {
             return Err(PolicyError::input(
-                "helper",
-                "only Codex's code-mode host, started by the launched program",
+                field,
+                "only Codex's own, beside the launched program",
             ));
         }
     }
@@ -135,9 +137,11 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     // session on another `CODEX_HOME`; #874) is granted as that one regular file (`files`:
     // Seatbelt's `literal`, Landlock's file rule, each refusing a missing, non-regular or
     // hard-linked file), never its folder, and only as the program this launch starts (the
-    // launcher holds `argv[0]` to it) or the one `helper` it starts itself (Codex's code-mode host
-    // beside it, #831): `auth.json` named as a toolchain is refused. Not on Windows, whose layer
-    // does not hold a file root to one file (owner O10).
+    // launcher holds `argv[0]` to it), the one `helper` it starts itself and its package's
+    // manifest, each only where that program's Codex looks for it (Codex's code-mode host and
+    // `codex-package.json`, #831; `codex_install`): `auth.json` named as a toolchain, or a host
+    // of another install, is refused. Not on Windows, whose layer does not hold a file root to one
+    // file (owner O10).
     let own_home: Vec<PathBuf> = if os == Os::Windows {
         vec![]
     } else {
@@ -145,9 +149,12 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
     };
     let (install, toolchains): (Vec<&PathBuf>, Vec<&PathBuf>) =
         i.toolchains.iter().partition(|t| {
-            let launched = [&i.program, &i.helper]
-                .iter()
-                .any(|f| f.as_ref() == Some(*t));
+            let launched = i.program.as_ref().is_some_and(|p| {
+                p == *t
+                    || i.helper.as_ref() == Some(*t) && codex_install::is_host_of(p, t)
+                    || i.package_manifest.as_ref() == Some(*t)
+                        && codex_install::is_manifest_of(p, t)
+            });
             launched && own_home.iter().any(|h| t.starts_with(h) && *t != h)
         });
     not_under("toolchains", toolchains, &deny)?;
@@ -249,9 +256,6 @@ pub fn agent_on(os: Os, i: &AgentInput) -> Result<SandboxPolicy, PolicyError> {
         limits: Limits::default(),
     })
 }
-
-/// The file names of Codex's code-mode host (`AgentInput::helper`, #831).
-const CODEX_HOSTS: [&str; 2] = ["codex-code-mode-host", "codex-code-mode-host.exe"];
 
 /// The `agent` profile's `deny_read` before a CLI process's own home is lifted: server data,
 /// the sensitive home paths of `os` and, for Claude Code, the project's `CLAUDE.md`,
@@ -382,6 +386,7 @@ mod tests {
             cli_tmp: None,
             program: None,
             helper: None,
+            package_manifest: None,
             toolchains: vec![],
             server_data: data,
             home: root.join("home"),

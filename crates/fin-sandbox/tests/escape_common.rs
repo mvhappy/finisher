@@ -314,6 +314,7 @@ mod unix {
             cli_tmp: None,
             program: None,
             helper: None,
+            package_manifest: None,
             toolchains: toolchains(),
             server_data: t.p("data"),
             home: t.p("home"),

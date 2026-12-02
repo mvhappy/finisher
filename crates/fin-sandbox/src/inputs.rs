@@ -65,12 +65,20 @@ pub struct AgentInput {
     /// denied CLI home (`toolchains`; Codex's standalone install in `~/.codex`, #874).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<PathBuf>,
-    /// The one program `program` starts itself, resolved (Codex's code-mode host, #831): the only
-    /// other file that may be granted inside the harness's own denied CLI home, on `program`'s
-    /// terms (in `toolchains`, a regular file with one link). The launcher never execs it;
-    /// finisherd checked its trust and identity first (`codex/host.ts`).
+    /// The one program `program` starts itself, resolved (Codex's code-mode host, #831): another
+    /// file that may be granted inside the harness's own denied CLI home, on `program`'s terms (in
+    /// `toolchains`, a regular file with one link), and only where `program`'s Codex looks for
+    /// its host (`profile/codex_install.rs`); anywhere else it is an ordinary toolchain. The
+    /// launcher never execs it; finisherd checked its trust and identity first (`codex/host.ts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<PathBuf>,
+    /// The launched program's package manifest, resolved (Codex's `codex-package.json`, #831):
+    /// Codex's resolver tests it to find its package, and so the `helper` it starts. Like
+    /// `helper`, a hole in the harness's own denied CLI home only where `program`'s Codex looks
+    /// for it (`<package>/codex-package.json`, the package by the program's folder), on
+    /// `program`'s terms; anywhere else it is an ordinary toolchain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_manifest: Option<PathBuf>,
     /// The base toolchain list plus the harness's own (files and directories, read-only).
     #[serde(default)]
     pub toolchains: Vec<PathBuf>,

@@ -999,6 +999,7 @@ fn the_real_grant_tables_pass_the_protect_rules() {
         cli_tmp: None,
         program: None,
         helper: None,
+        package_manifest: None,
         toolchains: toolchains.clone(),
         server_data: d.clone(),
         home: home.clone(),

@@ -23,6 +23,7 @@ fn input(root: &Path) -> AgentInput {
         cli_tmp: None,
         program: None,
         helper: None,
+        package_manifest: None,
         toolchains: vec![],
         server_data: data,
         home: root.join("home"),
@@ -221,14 +222,17 @@ fn only_the_named_helper_is_a_hole_and_only_codexs_host() {
                 "{os:?} {toolchains:?} {helper:?}: {e}"
             );
         }
-        // A helper that is not Codex's host (`auth.json`), another harness's, or one without a
-        // launched program: refused whatever the toolchains.
+        // A helper that is not Codex's host (`auth.json`): no hole, so denied as any toolchain.
         let mut i = input(&root);
         i.program = Some(bin.clone());
         i.helper = Some(auth.clone());
         i.toolchains = vec![bin.clone(), auth.clone()];
         let e = refusal(agent_on(os, &i));
-        assert!(e.contains("helper"), "{os:?} auth.json: {e}");
+        assert!(
+            e.contains("toolchains") && e.contains("auth.json is inside the denied path"),
+            "{os:?} auth.json: {e}"
+        );
+        // Another harness's, or one without a launched program: refused whatever the toolchains.
         i.helper = Some(host.clone());
         i.toolchains = vec![host.clone()];
         i.program = None;
@@ -238,6 +242,124 @@ fn only_the_named_helper_is_a_hole_and_only_codexs_host() {
         i.program = Some(bin.clone());
         let e = refusal(agent_on(os, &i));
         assert!(e.contains("helper"), "{os:?} Claude Code: {e}");
+    }
+}
+
+#[test]
+fn the_helper_is_a_hole_only_where_the_launched_codex_looks_for_it() {
+    // Codex review of 2e9457965: an unrelated program (`/bin/cat`) with a host-named file of the
+    // Codex home, or a host of another install, is no hole; `auth.json` stays denied.
+    let root = PathBuf::from("/r");
+    let home = root.join("home");
+    let (bin, host) = (standalone(&home), standalone_host(&home));
+    let other = under(
+        &home,
+        ".codex/packages/standalone/releases/0.166.0-aarch64-apple-darwin",
+    );
+    let loose = under(&home, ".codex/codex-code-mode-host");
+    for os in [Os::Macos, Os::Linux] {
+        for (program, helper) in [
+            (root.join("bin/cat"), host.clone()),
+            (root.join("usr/local/bin/codex"), host.clone()),
+            (other.join("bin/codex"), host.clone()),
+            (
+                bin.clone(),
+                under(&other, "codex-resources/codex-code-mode-host"),
+            ),
+            (bin.clone(), loose.clone()),
+        ] {
+            let mut i = input(&root);
+            i.cli_home = vec![root.join("codex-home")];
+            i.toolchains = vec![program.clone(), helper.clone()];
+            i.program = Some(program.clone());
+            i.helper = Some(helper.clone());
+            let e = refusal(agent_on(os, &i));
+            assert!(
+                e.contains(&format!(
+                    "toolchains: {} is inside the denied path",
+                    helper.display()
+                )),
+                "{os:?} {program:?} {helper:?}: {e}"
+            );
+        }
+        // Each place the launched Codex looks: its package's `codex-resources`, its `bin`.
+        for helper in [host.clone(), bin.with_file_name("codex-code-mode-host")] {
+            let mut i = input(&root);
+            i.cli_home = vec![root.join("codex-home")];
+            i.toolchains = vec![bin.clone(), helper.clone()];
+            i.program = Some(bin.clone());
+            i.helper = Some(helper.clone());
+            let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?} {helper:?}: {e}"));
+            assert!(p.files.contains(&helper), "{os:?}");
+        }
+    }
+}
+
+#[test]
+fn the_launched_codexs_package_manifest_is_a_hole_and_no_other_file() {
+    // Codex review of 2e9457965: Codex's resolver tests `<package>/codex-package.json` to find its
+    // package, and so the host in `codex-resources`; inside the denied `~/.codex` that one file is
+    // granted with the program, nothing beside it.
+    let root = PathBuf::from("/r");
+    let home = root.join("home");
+    let (bin, host) = (standalone(&home), standalone_host(&home));
+    let release = under(
+        &home,
+        ".codex/packages/standalone/releases/0.167.0-aarch64-apple-darwin",
+    );
+    let manifest = release.join("codex-package.json");
+    let other = under(
+        &home,
+        ".codex/packages/standalone/releases/0.166.0-aarch64-apple-darwin/codex-package.json",
+    );
+    for os in [Os::Macos, Os::Linux] {
+        let mut i = input(&root);
+        i.cli_home = vec![root.join("codex-home")];
+        i.toolchains = vec![bin.clone(), host.clone(), manifest.clone()];
+        i.program = Some(bin.clone());
+        i.helper = Some(host.clone());
+        i.package_manifest = Some(manifest.clone());
+        let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?}: {e}"));
+        let mut files = p.files.clone();
+        files.sort();
+        let mut want = vec![bin.clone(), host.clone(), manifest.clone()];
+        want.sort();
+        assert_eq!(files, want, "{os:?}");
+        assert_eq!(p.one_link, p.files, "{os:?}: each holds one link");
+        assert!(p.deny_read.contains(&home.join(".codex")), "{os:?}");
+        // Another release's manifest, `auth.json` named as one, or a manifest the program's
+        // Codex does not test: no hole.
+        for bad in [
+            other.clone(),
+            under(&home, ".codex/auth.json"),
+            bin.with_file_name("codex-package.json"),
+        ] {
+            i.toolchains = vec![bin.clone(), bad.clone()];
+            i.helper = None;
+            i.package_manifest = Some(bad.clone());
+            let e = refusal(agent_on(os, &i));
+            assert!(
+                e.contains(&format!(
+                    "toolchains: {} is inside the denied path",
+                    bad.display()
+                )),
+                "{os:?} {bad:?}: {e}"
+            );
+        }
+        // Only with a launched Codex.
+        i.toolchains = vec![manifest.clone()];
+        i.package_manifest = Some(manifest.clone());
+        i.program = None;
+        assert!(
+            refusal(agent_on(os, &i)).contains("packageManifest"),
+            "{os:?}"
+        );
+        i.program = Some(bin.clone());
+        i.harness = Harness::ClaudeCode;
+        assert!(
+            refusal(agent_on(os, &i)).contains("packageManifest"),
+            "{os:?}"
+        );
     }
 }
 

@@ -87,6 +87,7 @@ impl Setup {
             cli_tmp: None,
             program: None,
             helper: None,
+            package_manifest: None,
             toolchains: vec![t.p("tools")],
             server_data: t.p("data"),
             home: t.p("home"),

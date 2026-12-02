@@ -230,6 +230,7 @@ mod tests {
             cli_tmp: None,
             program: None,
             helper: None,
+            package_manifest: None,
             toolchains: vec![],
             server_data: r.join("data"),
             home: r.join("home"),

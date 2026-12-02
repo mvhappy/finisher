@@ -2,6 +2,7 @@
 //! returns a validated [`SandboxPolicy`]; nothing else builds one.
 
 mod agent;
+mod codex_install;
 mod deny;
 mod hook;
 mod plugin;

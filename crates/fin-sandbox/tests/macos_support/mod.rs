@@ -197,6 +197,7 @@ pub fn agent(t: &Path) -> fin_sandbox::launch::LaunchRequest {
         cli_tmp: None,
         program: None,
         helper: None,
+        package_manifest: None,
         toolchains: fin_sandbox::data::toolchain_base_resolved(fin_sandbox::Os::Macos),
         server_data: t.join("data"),
         home: t.join("home"),

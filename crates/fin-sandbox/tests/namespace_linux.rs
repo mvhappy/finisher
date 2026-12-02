@@ -95,6 +95,7 @@ impl Tree {
             cli_tmp: None,
             program: None,
             helper: None,
+            package_manifest: None,
             toolchains: self.toolchains(),
             server_data: self.p("data"),
             home: self.p("home"),
