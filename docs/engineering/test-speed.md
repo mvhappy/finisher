@@ -277,6 +277,11 @@ fin (68 binaries, measured after a fin-core change, as its tests run the fin bin
 453 CPU-s before, 201 s and 170 CPU-s after; the same 967 names; with `FIN_REQUIRE_SERVER=1`,
 nextest 967/967 and plain `cargo test` (every file's servers in one process) 5 of 5.
 
+fin-registry (19 binaries): 40 s and 197 CPU-s before, 17 s and 12 CPU-s after; the same 156
+names, plain `cargo test` 5 of 5. Not merged: fin-node, whose tests compile `src/` files into
+each binary (`#[path = "../src/..."]`) and reach them as `crate::<name>`, which one shared binary
+can't give each.
+
 ### 2026-12-02: feature unification between per-crate and workspace builds (#1048, not adopted)
 
 **Question.** Does the land check rebuild crates that its workspace build already built, because
