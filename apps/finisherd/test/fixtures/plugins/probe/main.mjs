@@ -16,6 +16,8 @@ import { createInterface } from "node:readline";
 
 const warm = process.argv.includes("--warm");
 let seq = 0;
+/** The `plugin.file` job that answers a cancel with a progress message (`progress`). */
+let progressOnCancel;
 const send = (m) => process.stdout.write(`${JSON.stringify({ v: 1, ...m, seq: ++seq })}\n`);
 let kinds = [
   { kind: "test.echo", version: 1 },
@@ -133,8 +135,11 @@ async function cold(job, v) {
  * into the key's temp with what `in/` holds, the staged input's length and SHA-256, its
  * context's `limits`, and each of `calls` (`{rev}` of an answer, or `{error: {code, details}}`;
  * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `gate` (a
- * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), by default an empty answer
- * of the run's direction.
+ * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), or the JSON of
+ * the file `answerFrom` beside the probe (read once the gate opened: an answer the test makes
+ * after the submit), by default an empty answer of the run's direction. `progress` sends one
+ * progress message before the gate (the test's sign that the worker runs); a cancel from the host
+ * is not heeded, so an answer opened after it is still sent.
  */
 async function file(job, v) {
   const fs = await import("node:fs");
@@ -156,11 +161,17 @@ async function file(job, v) {
     seen.calls.push(r.error === undefined ? { rev: r.value?.rev ?? null } : { error: { code: r.error.code, details: r.error.details } });
   }
   fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
+  // `progress`: one progress message, the test's sign that the worker runs (an event, not a file to poll).
+  if (v.progress) {
+    send({ t: "progress", job: job.id, done: 0, unit: "items" });
+    progressOnCancel = job.id;
+  }
   // A gate the test opens (a file beside the probe): the run is held until then, however slow the runner.
   if (v.gate) await held(600_000, v.gate);
   if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
   if (v.crash) process.exit(3);
   if (v.answer !== undefined) return v.answer;
+  if (v.answerFrom !== undefined) return JSON.parse(fs.readFileSync(new URL(`./${v.answerFrom}`, import.meta.url), "utf8"));
   const d = job.params.direction;
   return d === "import" ? { direction: d, tx: { ops: [] } } : d === "export" ? { direction: d, files: [] } : { direction: d, receipt: {} };
 }
@@ -312,6 +323,12 @@ rl.on("line", async (line) => {
   if (m.t === "reply") {
     replies.get(m.id)?.(m);
     replies.delete(m.id);
+    return;
+  }
+  // A cancel is not heeded; a `progress` job answers it with a progress message (the test's sign
+  // that the host asked it to cancel).
+  if (m.t === "cancel") {
+    if (m.job === progressOnCancel) send({ t: "progress", job: m.job, done: 1, unit: "items" });
     return;
   }
   if (m.t !== "start") return;

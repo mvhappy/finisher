@@ -54,11 +54,28 @@ export const FILE_KIND_VERSION = 1;
 export const FILE_TIMEOUT_S = 3600;
 /** A file command's `timeoutS` when its manifest names none (Decision 2). */
 export const FILE_DEFAULT_TIMEOUT_S = 600;
+/**
+ * The bounds of the kind's hooks (#938 review rounds 4-5). `onSucceeded`: none. An import's
+ * commit runs in it and no timer may interrupt it: it is bounded only by the store, as a
+ * command's commit is (`plugin.command.run` commits after its job with no deadline). The engine's
+ * cancel and pause return at once for a job in `phase: hooks`; a graceful shutdown awaits the
+ * hook; a forced stop leaves the row in `phase: hooks`, whose restart re-runs the handler
+ * read-only (`rerun`). `prepare` stages the input (at most 2 GiB copied and hashed) and can stall
+ * on a dead mount, in a native call no cancel reaches: 600 s, 2 GiB at about 3.5 MB/s.
+ */
+export const FILE_HOOK_TIMEOUT_S = { prepare: 600, onSucceeded: Number.POSITIVE_INFINITY } as const;
 
 /** What a direction's handler gets: the job, its checked answer, its `out/` and its command. */
 export interface FileOutputCtx {
   readonly job: JobView & { params: FileRun };
   readonly result: FileResult;
+  /**
+   * The answer as the plugin sent it: `result` is its typed decoding, which drops a key a type
+   * does not know, so an import's ops are read strictly from this (Task 5, #938 review).
+   */
+  readonly sent: unknown;
+  /** The submitter's state persisted with the job (`SubmitSpec.host`): its input's location, and what an import must find committed. */
+  readonly host?: unknown;
   readonly outDir: string;
   readonly command: FileCommandContribution;
   /**
@@ -128,7 +145,7 @@ function prepareFile(d: FileKindDeps, jobsRoot: string, job: JobView & { params:
 }
 
 /** The checked answer handed to its direction's handler (module docs). */
-function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string, rerun: boolean) {
+function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: unknown, outDir: string, rerun: boolean, host: unknown) {
   return Effect.gen(function* () {
     const command = commandOf(d, job, job.params.command);
     if (command === undefined) return yield* Effect.fail(finError("PLUGIN_NOT_FOUND", `${job.via?.plugin ?? "the plugin"} has no file command ${job.params.command}`, { plugin: job.via?.plugin ?? "", name: job.params.command }));
@@ -137,7 +154,7 @@ function outputOf(d: FileKindDeps, job: JobView & { params: FileRun }, result: u
     if (handler === undefined) {
       return yield* Effect.fail(finError("PLUGIN_RUNTIME_UNAVAILABLE", `this server does not ${checked.direction} through file commands yet`, { kind: FILE_KIND, reason: `${checked.direction}NotServed` }));
     }
-    return yield* handler({ job, result: checked, outDir, command, rerun });
+    return yield* handler({ job, result: checked, sent: result, outDir, command, rerun, ...(host === undefined ? {} : { host }) });
   });
 }
 
@@ -151,6 +168,7 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     // Decision 3: the command's own limit is the job's (its process is told it and stopped at it).
     timeoutOf: (p, job) => commandOf(d, job, p.command)?.timeoutS ?? FILE_DEFAULT_TIMEOUT_S,
     maxAttempts: 1,
+    hookTimeoutS: FILE_HOOK_TIMEOUT_S,
     defaultPriority: "normal",
     resources: ["cpu"],
     // No batch, not resumable (#937): a batch item outstanding would make the job resumable, and
@@ -159,7 +177,7 @@ export function fileKind(d: FileKindDeps): KindSpec<FileRun, unknown> {
     jobsRoot,
     contextOf: (job, o) => d.host.contextOf(job, o),
     prepareCold: (job, ctx) => prepareFile(d, jobsRoot, job, ctx.host),
-    onOutput: ({ job, result, outDir, rerun }) => outputOf(d, job, result, outDir, rerun),
+    onOutput: ({ job, result, outDir, rerun, host }) => outputOf(d, job, result, outDir, rerun, host),
   });
 }
 
