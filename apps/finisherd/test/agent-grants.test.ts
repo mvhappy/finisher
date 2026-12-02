@@ -360,6 +360,9 @@ describe("on a server", () => {
   /** The crash point of `grant_survives_no_crash_double`. */
   let crash: { at: (() => void) | null; hang: boolean } = { at: null, hang: false };
 
+  /** A test that starts its own server (two, for the crash test): ~3.5 s alone on a slow host, so 5 s is too close under load. */
+  const FRESH_SERVER_MS = 15_000;
+
   /** A started server over new data. */
   async function fresh(): Promise<AgentServer> {
     serverData = join(base, `server-data-${++n}`);
@@ -638,7 +641,7 @@ describe("on a server", () => {
     expect(code(await checkpoint(a2, projectId, root, "c1", crashedTx))).toBeUndefined();
     expect(await head(local2, projectId, root)).toBe(before + 1);
     void owner;
-  });
+  }, FRESH_SERVER_MS);
 
   test("wait_timeout_is_pending_exit_8: the RPC answers allow, APPROVAL_DENIED on deny or expiry, APPROVAL_PENDING on timeout (repeatable)", async () => {
     // Its own server: it moves the server's clock 31 minutes on.
@@ -670,7 +673,7 @@ describe("on a server", () => {
     expect(details(await a.call("agent.approval.wait", { id: id3, timeoutMs: 0 }))).toMatchObject({ approval: id3, decision: "expired" });
     // Past 90 s is refused by the schema.
     expect(code(await a.call("agent.approval.wait", { id: id3, timeoutMs: 90_001 }))).toBe("INVALID_REQUEST");
-  });
+  }, FRESH_SERVER_MS);
 
   test("a session waits on and lists its own cards only; other agent reads stay people's", async () => {
     const { local, owner, projectId, session, a } = await setUp();
