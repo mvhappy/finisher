@@ -2,7 +2,7 @@
 //! acquisition, renewal, takeover or probe touches `.finisher/`, and a lease held when the
 //! project turns newer is let go.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeMap;
 use std::fs;

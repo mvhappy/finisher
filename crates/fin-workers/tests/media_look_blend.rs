@@ -5,8 +5,8 @@
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use std::fs::File;
 

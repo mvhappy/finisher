@@ -2,7 +2,7 @@
 //! of a committed txId, or was rolled back as a plan, for each of its eight call sites; the
 //! note is read with `take_write_outcome`, which clears it.
 
-mod integration_support;
+use crate::integration_support;
 
 use fin_core::{SCHEMA_VERSION, Tx};
 use fin_store::{

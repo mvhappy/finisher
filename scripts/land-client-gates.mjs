@@ -12,8 +12,8 @@
 //   Electron's binary (its install.js, checked against its checksums.json; the zip is kept in
 //   <cache>/electron); the open-codecs ffmpeg (fetch-electron-ffmpeg.mjs, SHA-256 checked). Then the
 //   machine's part, which no script can fetch: lavapipe (FIN_GPU=software) and every shared library
-//   the two shells load (`ldd`). Either missing exits 2, the land check's "the machine lacks a tool"
-//   code, naming the packages to install: never a skip, and never this branch's fault.
+//   the two shells load (`ldd`). Either missing exits 75 (EX_TEMPFAIL), the land check's "the machine
+//   is not fit" code, naming the packages to install: never a skip, and never this branch's fault.
 // gates: beside the Rust tests and vitest (the plan's tests group), so its cargo work has its own
 //   target dir, `<CARGO_TARGET_DIR>/client-gates` (gatesTarget): the check's own never sees a
 //   lock or a rebuild from it, and its builds use LAND_CLIENT_GATES_JOBS (default 4) of the
@@ -25,7 +25,7 @@
 //   their recipe, so a batch that changes Rust reuses them, when they were built from a commit
 //   that landed and export what this tree's builds export (acceptEntry); a miss builds them (the old tree
 //   installed online, so this machine's pnpm can check its packages' age), below the skew builds'
-//   disk floor failing as the machine's problem. Then Playwright on both specs with CI's
+//   disk floor failing as the machine's problem (exit 75, as build-skew-next.mjs's own refusal does). Then Playwright on both specs with CI's
 //   FIN_REQUIRE_BROWSER=1 FIN_REQUIRE_BROWSER_GPU=1 (and the check's FIN_GPU=software
 //   FIN_REQUIRE_GPU=1), no display (as CI), no retries (the config's 0 holds: nothing here adds
 //   any), then `check-client-gates.mjs --report` on its JSON report, which fails on any skip,
@@ -37,6 +37,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { MACHINE_FAULT_EXIT } from "./build-skew-next.mjs";
 import { CLASSES as SKEW_CLASSES, jsSurface, restoreOrBuild } from "./land-skew-cache.mjs";
 import { pnpmSync } from "./run-pnpm.mjs";
 
@@ -58,7 +59,7 @@ export const LIB_PACKAGES = Object.freeze({
 });
 export const LAVAPIPE_DIRS = ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d", "/usr/local/share/vulkan/icd.d"];
 
-/** A problem of the machine, not of the branch: the land check exits 2 for it. */
+/** A problem of the machine, not of the branch: the step exits 75 (MACHINE_FAULT_EXIT) for it, and the land check requeues. */
 export class MachineLacks extends Error {}
 
 /** Whether a lavapipe ICD file is in one of `dirs` (Mesa's `lvp_icd*.json`). */
@@ -84,7 +85,8 @@ const took = (start) => {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 };
 
-function run(cmd, args, opts = {}) {
+/** Runs a step's command, inheriting its output; throws MachineLacks for a missing command or a child that exits 75, an Error for any other failure. */
+export function run(cmd, args, opts = {}) {
   console.log(`land-client-gates: ${cmd} ${args.join(" ")}`);
   const o = { cwd: ROOT, stdio: "inherit", ...opts };
   const start = Date.now();
@@ -92,6 +94,8 @@ function run(cmd, args, opts = {}) {
   console.log(`land-client-gates: took ${took(start)}: ${basename(cmd)} ${args.slice(0, 2).join(" ")}`);
   if (r.error?.code === "ENOENT") throw new MachineLacks(`land-check: ${cmd} not found on PATH: the queue machine's environment is broken, not this branch`);
   if (r.error) throw r.error;
+  // A child that says the machine is not fit (build-skew-next.mjs's disk floor) is still the machine's, not a failure of this step.
+  if (r.status === MACHINE_FAULT_EXIT) throw new MachineLacks(`land-check: ${basename(cmd)} ${args.slice(0, 2).join(" ")} reported the machine is not fit for it (exit ${MACHINE_FAULT_EXIT}; see its output above); not this branch's fault`);
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (${r.signal ?? `exit ${r.status}`})`);
 }
 
@@ -157,7 +161,7 @@ export function freeDisk(dir, env = process.env, statfs = statfsSync) {
   const s = statfs(at);
   const gb = Math.floor((Number(s.bavail) * Number(s.bsize)) / 2 ** 30);
   const floor = Number(env.FIN_SKEW_MIN_FREE_GB ?? 25);
-  if (gb < floor) throw new Error(`land-check: the queue machine has only ${gb} GB free at ${at} (the skew builds need ${floor}): free space on it; not this branch's fault`);
+  if (gb < floor) throw new MachineLacks(`land-check: the queue machine has only ${gb} GB free at ${at} (the skew builds need ${floor}): free space on it; not this branch's fault`);
 }
 
 /** The exported names of a napi addon (`name`, and `Class.member` of its classes), read in a child node. */
@@ -317,6 +321,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     } else throw new Error("usage: node scripts/land-client-gates.mjs tools|gates --cache <dir>");
   } catch (e) {
     console.error(e.message);
-    process.exitCode = e instanceof MachineLacks ? 2 : 1;
+    process.exitCode = e instanceof MachineLacks ? MACHINE_FAULT_EXIT : 1;
   }
 }
