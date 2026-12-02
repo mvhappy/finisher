@@ -30,6 +30,32 @@ pub(crate) struct Gauge {
     eof: AtomicBool,
     /// A second handle on the pipe, to see whether it holds bytes the reader has not read.
     probe: OnceLock<PipeReader>,
+    /// The same wait on the test's deadline clock (`HostOptions::deadline_clock_for_test`).
+    #[cfg(feature = "test-hooks")]
+    deadline: std::sync::OnceLock<DeadlineGauge>,
+}
+
+/// A [`Gauge`]'s wait on the test's deadline clock.
+#[cfg(feature = "test-hooks")]
+struct DeadlineGauge {
+    clock: crate::DeadlineClock,
+    base: Instant,
+    since: AtomicU64,
+}
+
+#[cfg(feature = "test-hooks")]
+impl DeadlineGauge {
+    fn mark(&self, waiting: bool) {
+        let us = if waiting {
+            (self.clock)()
+                .saturating_duration_since(self.base)
+                .as_micros() as u64
+                + 1
+        } else {
+            0
+        };
+        self.since.store(us, Ordering::Release);
+    }
 }
 
 impl Gauge {
@@ -38,8 +64,33 @@ impl Gauge {
             base,
             since: AtomicU64::new(0),
             eof: AtomicBool::new(false),
+            #[cfg(feature = "test-hooks")]
+            deadline: std::sync::OnceLock::new(),
             probe: OnceLock::new(),
         })
+    }
+
+    /// Records the waits on `clock` too, for the hung check (before the reader starts).
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn use_deadline_clock(&self, clock: crate::DeadlineClock) {
+        let base = clock();
+        let _ = self.deadline.set(DeadlineGauge {
+            clock,
+            base,
+            since: AtomicU64::new(0),
+        });
+    }
+
+    /// [`Gauge::waiting_since`] on the host's deadline clock (`Inner::deadline_now`).
+    pub fn waiting_since_deadline(&self) -> Option<Instant> {
+        #[cfg(feature = "test-hooks")]
+        if let Some(d) = self.deadline.get() {
+            return match d.since.load(Ordering::Acquire) {
+                0 => None,
+                us => Some(d.base + Duration::from_micros(us - 1)),
+            };
+        }
+        self.waiting_since()
     }
 
     /// Since when the reader has been waiting on its pipe, if it is.
@@ -89,11 +140,19 @@ impl Read for Gauged {
         let us = self.gauge.base.elapsed().as_micros() as u64 + 1;
         self.gauge.since.store(us, Ordering::Release);
         #[cfg(feature = "test-hooks")]
+        if let Some(d) = self.gauge.deadline.get() {
+            d.mark(true);
+        }
+        #[cfg(feature = "test-hooks")]
         if let Some(d) = self.stall {
             std::thread::sleep(d);
         }
         let r = self.pipe.read(buf);
         self.gauge.since.store(0, Ordering::Release);
+        #[cfg(feature = "test-hooks")]
+        if let Some(d) = self.gauge.deadline.get() {
+            d.mark(false);
+        }
         r
     }
 }
@@ -109,6 +168,7 @@ pub(crate) struct ProcState {
     pub qos: QosClass,
     /// The hung check's chain: a `promote` starts a new one at the shorter limit.
     pub hung_gen: u64,
+    /// The last `begin`, `item` or `progress`, on the stall clock (`Inner::deadline_now`).
     pub last_progress: Instant,
     /// The reason it will be reported with, once the host decided to kill it.
     pub kill: Option<ExitReason>,
@@ -287,7 +347,10 @@ pub(crate) fn read_stdout(p: Arc<Proc>, inner: Weak<Inner>, pipe: PipeReader, ex
                     msg,
                     WorkerMsg::Begin { .. } | WorkerMsg::Item { .. } | WorkerMsg::Progress(_)
                 ) {
-                    p.state().last_progress = Instant::now();
+                    let now = inner
+                        .upgrade()
+                        .map_or_else(Instant::now, |i| i.deadline_now());
+                    p.state().last_progress = now;
                 }
                 let memory = match msg {
                     WorkerMsg::Ready {} => inner.upgrade().and_then(|i| i.group_memory(p.group)),

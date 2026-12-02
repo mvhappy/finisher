@@ -52,6 +52,16 @@ impl Host {
         true
     }
 
+    /// Whether the process's stdout reader is waiting on its pipe, as the hung check sees it
+    /// (on the deadline clock when there is one). The reader marks itself waiting only after
+    /// it has handed an event on, so a test that moves the deadline clock right after an event
+    /// waits for this first: a mark that lands after the move starts the silence late.
+    pub fn reader_waiting_for_test(&self, proc: crate::ProcId) -> bool {
+        self.inner
+            .proc(proc)
+            .is_some_and(|p| p.out.waiting_since_deadline().is_some())
+    }
+
     /// The process's waiter holds its observed exit for `hold`: a kill of its group then
     /// seems not to end it, so it is abandoned after the kill wait and exits `hold` later.
     pub fn abandon_for_test(&self, proc: crate::ProcId, hold: std::time::Duration) {

@@ -339,7 +339,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
         if (durable !== undefined) return yield* Effect.fail(durable);
         const approvalId = ulid();
         keepApproval(approvals, approvalId, { tag, principal: `${principal.kind}:${principal.id}`, at: clock() });
-        return yield* Effect.fail(approvalRequired(tag, approvalId, outcome.ask.reason));
+        return yield* Effect.fail(approvalRequired(tag, approvalId, outcome.ask.reason, outcome.ask));
       }
       // Last, so that a challenge code is used up only by a call that goes ahead.
       // Every call that needs a human-only scope is confirmed, unless its rule opts out (L2).
