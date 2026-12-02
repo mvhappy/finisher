@@ -269,7 +269,7 @@ impl TrustStore {
     }
 
     /// The files of the generation `current` names, and its directory (none without one).
-    fn read_current(&self) -> Result<(BTreeMap<String, Vec<u8>>, Option<PathBuf>), TufError> {
+    fn read_current(&self) -> Result<Generation, TufError> {
         let mut out = BTreeMap::new();
         let Some(k) = self.current_gen()? else {
             return Ok((out, None));
@@ -447,6 +447,9 @@ fn read_tree(
     }
     Ok(())
 }
+
+/// A generation's files (name → bytes) and its directory (none when `current` names none).
+type Generation = (BTreeMap<String, Vec<u8>>, Option<PathBuf>);
 
 /// Whether `out` (the files of generation `dir`) is what `commit` writes: a refresh's whole
 /// set (timestamp, snapshot, targets, roles), or a fast-forward recovery's, the previous
