@@ -25,7 +25,7 @@ import { finError } from "../src/errors.ts";
 import { pluginHandlers } from "../src/plugins/rpc.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
 import { MAX_SUGGESTIONS, pluginSuggestions } from "../src/reviews/suggestions.ts";
-import { PluginTables } from "../src/plugins/tables.ts";
+import { PLUGINS_MIGRATIONS, PluginTables } from "../src/plugins/tables.ts";
 import { SAMPLE_PAYLOADS } from "./support/payloads.ts";
 import { currentSandboxStatus } from "../src/sandbox/status.ts";
 import type { Lineage } from "../src/agent/cli-lineage.ts";
@@ -872,7 +872,7 @@ describe("audit and suggestions", () => {
 
   test("fresh_control_db_has_no_plugin_suggestions_table", () => {
     expect(control.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'plugin_suggestions%'").all()).toEqual([]);
-    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }, { n: 5 }, { n: 6 }, { n: 7 }, { n: 8 }, { n: 9 }, { n: 10 }, { n: 11 }, { n: 12 }]);
+    expect(control.db.prepare("SELECT n FROM migrations WHERE chain = 'plugins' ORDER BY n").all()).toEqual(PLUGINS_MIGRATIONS.map((_, i) => ({ n: i + 1 })));
   });
 });
 

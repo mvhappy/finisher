@@ -345,9 +345,10 @@ describe("finisher.customise.json (8I Task 8)", () => {
   // the next read (`agent.rules.list`, or an enablement read) once its hash is no longer trusted.
   test("project_file_recommend_becomes_plugin_suggestion, superseded once the file changes", async () => {
     const { owner, projectId, dir } = await setUp();
-    type Item = { state: string; subject: { pluginId: string }; requestedBy: { principal: string } };
+    // On the wire `requestedBy.principal` is `principalId` (`RequestedBySchema`).
+    type Item = { state: string; subject: { pluginId: string }; requestedBy: { principalId: string } };
     const items = async () =>
-      ok<{ reviews: Item[] }>(await owner.call("review.list", { projectId, kind: "pluginSuggestion" })).reviews.map((i) => [i.subject.pluginId, i.state, i.requestedBy.principal]);
+      ok<{ reviews: Item[] }>(await owner.call("review.list", { projectId, kind: "pluginSuggestion" })).reviews.map((i) => [i.subject.pluginId, i.state, i.requestedBy.principalId]);
     const trustNow = async () => {
       const now = ok<Listed>(await owner.call("agent.rules.list", { projectId }));
       return ok(await confirmed(owner, "agent.project.trust", { projectId, expectedHash: now.rulesHash, expectedCustomiseHash: now.projectCustomise!.customiseHash }));
