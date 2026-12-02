@@ -307,14 +307,10 @@ export interface ErrorDetails {
   EXPORT_QUALITY_LOW: ExportQualityLow;
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupported;
   FILE_CHANGED: FileChanged;
-  FILE_CLOUD_ONLY: {
-    [k: string]: unknown;
-  };
+  FILE_CLOUD_ONLY: FileCloudOnly;
   FILE_INPUT_TOO_LARGE: FileInputTooLarge;
   FILE_NOT_FOUND: FileNotFound;
-  FILE_NOT_LISTED: {
-    [k: string]: unknown;
-  };
+  FILE_NOT_LISTED: FileNotListed;
   FILE_OUTPUT_INVALID: FileOutputInvalid;
   FILE_TOO_LARGE: FileTooLarge;
   FILE_TYPE_REFUSED: FileTypeRefused;
@@ -423,9 +419,7 @@ export interface ErrorDetails {
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefused;
   LEVEL_RAISED: LevelRaised;
   LIBRARY_BATCH_INVALID: LibraryBatchInvalid;
-  LIBRARY_BATCH_REFUSED: {
-    [k: string]: unknown;
-  };
+  LIBRARY_BATCH_REFUSED: LibraryBatchRefused;
   LIBRARY_ID_TAKEN: LibraryIdTaken;
   LIBRARY_METADATA_ONLY: LibraryMetadataOnly;
   LIBRARY_NAME_TAKEN: LibraryNameTaken;
@@ -2996,6 +2990,23 @@ export interface FileChanged {
   reason?: string | null;
 }
 /**
+ * `FILE_CLOUD_ONLY`: a placeholder whose data is not on this machine. A media job's opener names
+ * the file's `library` (`media/job_sources.rs` `open_library`); `asset.probe`'s own refusal
+ * sends none.
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileCloudOnly".
+ */
+export interface FileCloudOnly {
+  asset?: string | null;
+  fix?: string | null;
+  /**
+   * The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.
+   */
+  job?: string | null;
+  library?: string | null;
+}
+/**
  * `FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).
  *
  * This interface was referenced by `ErrorDetails`'s JSON-Schema
@@ -3024,6 +3035,18 @@ export interface FileNotFound {
   job?: string | null;
   library?: string | null;
   reason?: string | null;
+}
+/**
+ * `FILE_NOT_LISTED`: a library job's item has no line in the batch file. Raised with no details
+ * of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "FileNotListed".
+ */
+export interface FileNotListed {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
 }
 /**
  * `FILE_OUTPUT_INVALID` (8L Decision 6): an export's output in `out/` that the host refuses
@@ -4400,6 +4423,18 @@ export interface LibraryBatchInvalid {
   line?: number | null;
   reason: string;
   row?: number | null;
+}
+/**
+ * `LIBRARY_BATCH_REFUSED`: a library scan stopped because the host refused a batch. Raised with no
+ * details of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).
+ *
+ * This interface was referenced by `ErrorDetails`'s JSON-Schema
+ * via the `definition` "LibraryBatchRefused".
+ */
+export interface LibraryBatchRefused {
+  asset?: string | null;
+  fix?: string | null;
+  job?: string | null;
 }
 /**
  * `LIBRARY_ID_TAKEN` (arch D40): a library or linked-folder id this server already holds.
@@ -10221,6 +10256,13 @@ export const FileChangedSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileChangedMatches: Same<typeof FileChangedSchema.Type, FileChanged> = true;
+export const FileCloudOnlySchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  library: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileCloudOnlyMatches: Same<typeof FileCloudOnlySchema.Type, FileCloudOnly> = true;
 export const FileInputTooLargeSchema = Schema.Struct({
   max: Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 });
@@ -10235,6 +10277,12 @@ export const FileNotFoundSchema = Schema.Struct({
   reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export const fileNotFoundMatches: Same<typeof FileNotFoundSchema.Type, FileNotFound> = true;
+export const FileNotListedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const fileNotListedMatches: Same<typeof FileNotListedSchema.Type, FileNotListed> = true;
 export const FileOutputInvalidSchema = Schema.Struct({
   file: Schema.String,
   reason: Schema.String,
@@ -11017,6 +11065,12 @@ export const LibraryBatchInvalidSchema = Schema.Struct({
   row: Schema.optionalKey(Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))),
 });
 export const libraryBatchInvalidMatches: Same<typeof LibraryBatchInvalidSchema.Type, LibraryBatchInvalid> = true;
+export const LibraryBatchRefusedSchema = Schema.Struct({
+  asset: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  fix: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  job: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export const libraryBatchRefusedMatches: Same<typeof LibraryBatchRefusedSchema.Type, LibraryBatchRefused> = true;
 export const LibraryIdTakenSchema = Schema.Struct({
   id: Schema.String,
 });
@@ -13587,8 +13641,10 @@ export const ERROR_DETAILS_SCHEMA = {
   EXPORT_QUALITY_LOW: ExportQualityLowSchema,
   EXPORT_TEMPLATE_UNSUPPORTED: ExportTemplateUnsupportedSchema,
   FILE_CHANGED: FileChangedSchema,
+  FILE_CLOUD_ONLY: FileCloudOnlySchema,
   FILE_INPUT_TOO_LARGE: FileInputTooLargeSchema,
   FILE_NOT_FOUND: FileNotFoundSchema,
+  FILE_NOT_LISTED: FileNotListedSchema,
   FILE_OUTPUT_INVALID: FileOutputInvalidSchema,
   FILE_TOO_LARGE: FileTooLargeSchema,
   FILE_TYPE_REFUSED: FileTypeRefusedSchema,
@@ -13658,6 +13714,7 @@ export const ERROR_DETAILS_SCHEMA = {
   LEASE_TAKEOVER_REFUSED: LeaseTakeoverRefusedSchema,
   LEVEL_RAISED: LevelRaisedSchema,
   LIBRARY_BATCH_INVALID: LibraryBatchInvalidSchema,
+  LIBRARY_BATCH_REFUSED: LibraryBatchRefusedSchema,
   LIBRARY_ID_TAKEN: LibraryIdTakenSchema,
   LIBRARY_METADATA_ONLY: LibraryMetadataOnlySchema,
   LIBRARY_NAME_TAKEN: LibraryNameTakenSchema,

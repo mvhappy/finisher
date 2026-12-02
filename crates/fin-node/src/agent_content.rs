@@ -23,6 +23,9 @@
 
 use std::path::Path;
 
+// napi registers the exports; a `cargo test` build has no caller.
+#![cfg_attr(test, allow(dead_code))]
+
 use fin_plugin_api::definitions::{
     Parsed, Problem, parse_role as role, parse_saved_prompt as prompt,
 };
