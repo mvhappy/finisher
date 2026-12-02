@@ -11,11 +11,12 @@ Base: home/fu-874-followups (lane c's #874; lands first), merged at 8834d4c5a; h
 - The spawn's environment step is spawn-env.ts `spawnEnv`, tested for a simulated Windows host.
 
 ## Next step
-- Codex re-check (lane b), then land after #874.
+- Opus re-check of fb9170507: LAND, no blockers; its two optional items fixed in c907b75d1.
+- Merge lane c's final #874 head, full gates on pc-worker, submit after #874 lands.
 
 ## Blockers/questions
 - Full gates fail check-test-waits: agent-codex-detect.test.ts 5 waits against 4 (lane c's #874 commit 1e40f932c; lane c fixes it).
-- Unverified: full gates (lane b, on t3code); the rewritten confined standalone test on Linux; Windows-only AgentInput literals unbuilt.
+- Unverified: full gates (pc-worker unit lane-b-831-verify on fb9170507; c907b75d1 unbuilt); the rewritten confined standalone test on Linux; Windows-only AgentInput literals unbuilt.
 
 ## Last verification
 - Mac, f674cce2c's tree: cargo fmt; cargo clippy -p fin-sandbox -p fin-agent-fakes --all-targets -D warnings clean; cargo test -p fin-sandbox 196 pass; cargo check -p fin -p fin-node -p fin-agent-fakes --tests clean.
