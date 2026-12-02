@@ -827,6 +827,10 @@ fn hung_limit_scales_with_background_qos() {
         p
     };
     let (early, late) = (silent(), silent());
+    // Both readers wait on their pipes before the clock moves: a wait marked after a move
+    // starts the silence at the moved time (#1015).
+    h.until_reader_waits(early);
+    h.until_reader_waits(late);
     let stall = u32::try_from((limit - ms).as_millis()).unwrap();
     let w = Watch {
         job: "j1".into(),
@@ -857,6 +861,9 @@ fn promote_restores_the_utility_hung_limit() {
     assert!(matches!(h.message(p), WorkerMsg::Progress(_)));
     // `send` applies the utility limit before it returns.
     h.host.send(p, &HostMsg::Promote {}).unwrap();
+    // The silence starts on the test clock when the reader waits on the pipe again, after
+    // it has handed on the progress: the clock moves only once it does (#1015).
+    h.until_reader_waits(p);
     clock.advance(Duration::from_millis(300));
     let exit = h.exit(p);
     assert_eq!(exit.reason, ExitReason::Hung);

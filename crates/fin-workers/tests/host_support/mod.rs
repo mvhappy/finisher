@@ -261,6 +261,26 @@ impl TestHost {
         }
     }
 
+    /// Returns once `proc`'s stdout reader waits on its pipe again (`reader_waiting_for_test`).
+    /// A clocked test calls it after the worker's last event and before it moves the clock:
+    /// the reader marks the wait (on the test clock) only after it has handed the event on,
+    /// and a mark after the move starts the silence at the moved time, so the hung limit is
+    /// never reached (#1015). It yields, never sleeps; the backstop only turns a hang into a
+    /// failure.
+    #[track_caller]
+    pub fn until_reader_waits(&self, proc: ProcId) {
+        // wall-clock: the hang backstop (HANG_BACKSTOP), not a sync point.
+        let until = Instant::now() + HANG_BACKSTOP;
+        while !self.host.reader_waiting_for_test(proc) {
+            assert!(
+                Instant::now() < until,
+                "hang: the reader of {proc:?} did not wait on its pipe within the \
+                 {HANG_BACKSTOP:?} backstop"
+            );
+            std::thread::yield_now();
+        }
+    }
+
     /// The process's `Exit`, skipping its other events.
     #[track_caller]
     pub fn exit(&mut self, proc: ProcId) -> ExitInfo {
