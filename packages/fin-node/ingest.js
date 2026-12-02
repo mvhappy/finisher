@@ -47,6 +47,11 @@ export function ingestFinishFromTemp(request) {
   return call(native.ingestFinishFromTemp(request));
 }
 
+/** Removes a placement whose session ended during its finish; see `ingest.d.ts`. */
+export function ingestRemovePlaced(projectRoot, rootIdentity, name, placed) {
+  return call(native.ingestRemovePlaced(projectRoot, rootIdentity, name, placed));
+}
+
 /** The name an upload places under first; see `ingest.d.ts`. */
 export function ingestPlacedName(name, contentHash) {
   try {

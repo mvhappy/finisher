@@ -7,12 +7,12 @@
 // the file is unchanged. The sessions are `IngestApi`'s over a real control store and staging
 // root; the volumes and the device's roots are fakes; the bytes, the hashes and the placement are
 // fin-node's own.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, INGEST_DEFAULTS, type Principal, SCOPES } from "@finisher/contracts";
 import { LIMITS, maxBytes } from "@finisher/contracts/limits";
-import { ingestDiscard, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestResume, ingestWrite, probe } from "@finisher/fin-node";
+import { ingestDiscard, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestRemovePlaced, ingestResume, ingestWrite } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { ChainProjects } from "../../src/chain/resolve.ts";
@@ -44,6 +44,8 @@ let api: IngestApi;
 let audits: AuditInput[];
 let roots: string[];
 let open: Set<string>;
+let live: Set<string>;
+let known: boolean;
 let volumes: { staging: Volume; project: Volume };
 
 beforeEach(() => {
@@ -59,6 +61,8 @@ beforeEach(() => {
   audits = [];
   roots = [tmp];
   open = new Set([PROJECT]);
+  live = new Set([DEV.id]);
+  known = true;
   // One volume, with room, unless a test says otherwise.
   volumes = { staging: { free: 4096 * GIB, total: 8192 * GIB, dev: "1" }, project: { free: 4096 * GIB, total: 8192 * GIB, dev: "1" } };
   api = new IngestApi({
@@ -79,7 +83,7 @@ beforeEach(() => {
     },
     placedName: ingestPlacedName,
     staging: { open: ingestOpen, discard: ingestDiscard, resume: ingestResume },
-    deviceLive: () => true,
+    deviceLive: (id) => live.has(id),
     audit: { append: (e) => void audits.push(e) },
   });
 });
@@ -91,15 +95,17 @@ afterEach(async () => {
 
 afterAll(closeLiveRigs);
 
-/** The chain's view of the one project: its folder, and the device's roots as the test sets them. */
+/** The chain's view of the one project: its folder, and the device's roots as the test sets them and the open project's folder. */
 const projects = (): ChainProjects =>
   ({
     isOpen: (id: string) => open.has(id),
-    dirOf: (id: string) => (id === PROJECT ? projectDir : undefined),
-    allowedRoots: () => Effect.sync(() => roots),
+    dirOf: (id: string) => (id === PROJECT && known ? projectDir : undefined),
+    allowedRoots: () => Effect.sync(() => [...roots, ...(open.has(PROJECT) ? [projectDir] : [])]),
     resolveBranch: () => Effect.succeed("main"),
     branches: () => Effect.succeed([]),
   }) as ChainProjects;
+
+const NATIVE = { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard, removePlaced: ingestRemovePlaced };
 
 function finisher(over: Partial<IngestFinisherDeps> = {}): IngestFinisher {
   return new IngestFinisher({
@@ -110,7 +116,8 @@ function finisher(over: Partial<IngestFinisherDeps> = {}): IngestFinisher {
     volume: async (p) => (p.startsWith(stagingDir) ? volumes.staging : volumes.project),
     reach: reachOf(projects()),
     projectOpen: (id) => open.has(id),
-    native: { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard },
+    deviceLive: (id) => live.has(id),
+    native: NATIVE,
     ...over,
   });
 }
@@ -165,15 +172,15 @@ describe("the finish", () => {
     expect(store.placed(PROJECT, st.result.location.path)?.displayName).toBe(nfd.normalize("NFC"));
   });
 
-  test("reach_lost_before_finish_fails", async () => {
+  test("reach_lost_before_finish_fails (open, its folder is a root: only a project no longer known loses reach)", async () => {
     const c = inMemory(media(5000));
     const s = await uploaded(c);
-    roots = [join(tmp, "elsewhere")];
+    known = false;
     await finisher().placing(s);
-    expect(await status(s)).toMatchObject({ state: "failed", error: { code: "PATH_NOT_ALLOWED" } });
+    expect(await status(s)).toMatchObject({ state: "failed", error: { code: "PROJECT_NOT_FOUND" } });
     expect(existsSync(join(stagingDir, s))).toBe(false);
     expect(sources()).toEqual([]);
-    expect(audits.at(-1)).toMatchObject({ kind: "ingest.failed", code: "PATH_NOT_ALLOWED" });
+    expect(audits.at(-1)).toMatchObject({ kind: "ingest.failed", code: "PROJECT_NOT_FOUND" });
   });
 
   test("disk_full_at_destination_fails_and_discards", async () => {
@@ -227,6 +234,7 @@ describe("a restart while placing", () => {
         fromTemp: (r) => (calls.push("fromTemp"), ingestFinishFromTemp(r)),
         resume: (...a) => (calls.push("resume"), ingestResume(...a)),
         discard: ingestDiscard,
+        removePlaced: ingestRemovePlaced,
       },
     });
     await f.restart();
@@ -263,9 +271,11 @@ describe("a restart while placing", () => {
 });
 
 describe("a closed project", () => {
-  test("closed_project_finish_waits (until the project opens again)", async () => {
+  test("closed_project_finish_waits (a project outside the roots, until it opens again)", async () => {
     const c = inMemory(media(5000));
     const s = await uploaded(c);
+    // Outside the project and library roots: reachable only while open (its folder is a root then).
+    roots = [join(tmp, "elsewhere")];
     open.delete(PROJECT);
     const f = finisher();
     await f.placing(s);
@@ -276,6 +286,64 @@ describe("a closed project", () => {
     open.add(PROJECT);
     f.opened(PROJECT);
     await until(() => store.get(s)?.state === "done");
+    expect(sources()).toEqual([placedName(c)]);
+  });
+
+  test("a store error on open or restart is logged, never thrown into the registry's open", async () => {
+    const logs: string[] = [];
+    const broken = { get: (id: string) => store.get(id), setTempName: (id: string, t: string) => store.setTempName(id, t), placed: (p: string, path: string) => store.placed(p, path), live: () => { throw new Error("database is locked"); } };
+    const f = finisher({ store: broken, log: (m) => void logs.push(m) });
+    expect(() => f.opened(PROJECT)).not.toThrow();
+    await f.restart();
+    expect(logs).toHaveLength(2);
+  });
+
+  test("restart_closed_project_inside_roots_finishes (nobody opens it)", async () => {
+    const c = inMemory(media(200_000));
+    const s = await uploaded(c);
+    // After a restart no project is open; this one lies inside the device's roots.
+    open.delete(PROJECT);
+    await forget(s, Buffer.from(c.slice(0, c.size)));
+    await finisher().restart();
+    expect(await status(s)).toMatchObject({ state: "done", result: { contentHash: c.hash } });
+    expect(sources()).toEqual([placedName(c)]);
+  });
+});
+
+describe("a session that ends during its finish", () => {
+  /** fin-node's finish, then `meanwhile` before the finisher sees the answer. */
+  const racing = (meanwhile: () => Promise<unknown> | void) => finisher({ native: { ...NATIVE, finish: async (r) => {
+    const placed = await ingestFinish(r);
+    await meanwhile();
+    return placed;
+  } } });
+
+  test("revoked_device_finish_fails (before the placement, and during it: the file taken back)", async () => {
+    const c = inMemory(media(5000));
+    const s = await uploaded(c);
+    live.delete(DEV.id);
+    await finisher().placing(s);
+    expect(store.get(s)).toMatchObject({ state: "failed", error: { code: "CREDENTIAL_REVOKED" } });
+    expect([sources(), existsSync(join(stagingDir, s))]).toEqual([[], false]);
+    live.add(DEV.id);
+    const t = await uploaded(inMemory(media(6000)));
+    await racing(() => void live.delete(DEV.id)).placing(t);
+    expect(store.get(t)).toMatchObject({ state: "failed", error: { code: "CREDENTIAL_REVOKED" } });
+    expect(sources()).toEqual([]);
+  });
+
+  test("session_ended_during_finish_is_never_done (the file it created removed, a reused one kept)", async () => {
+    const c = inMemory(media(5000));
+    const s = await uploaded(c);
+    await racing(() => api.end(s, "expired")).placing(s);
+    expect(store.get(s)?.state).toBe("expired");
+    expect(sources()).toEqual([]);
+    expect(store.placed(PROJECT, `sources/${placedName(c)}`)).toBeUndefined();
+    // The same bytes already under the content name, not this finish's: reused, and left.
+    const t = await uploaded(c);
+    writeFileSync(join(projectDir, "sources", placedName(c)), c.slice(0, c.size));
+    await racing(() => api.end(t, "expired")).placing(t);
+    expect(store.get(t)?.state).toBe("expired");
     expect(sources()).toEqual([placedName(c)]);
   });
 });
@@ -302,30 +370,47 @@ describe("the probe of a placed file", () => {
   });
 
   test("probe_rehashes_if_file_changed (mtime, size, or dev/ino moved: no reuse)", async () => {
+    // Each case changes one stat field of the record and keeps the rest, the `fp2` passed being the
+    // record's: the stat compare alone refuses it (a real probe of a grown file gets another `fp2` too).
     const f = finisher();
-    const files = await Promise.all(
-      ["a.wav", "b.wav", "c.wav"].map(async (name) => {
-        const c = inMemory(wav(400_000));
-        await f.placing(await uploaded(c, name));
-        const path = join(projectDir, "sources", placedName(c, name));
-        const fp = (JSON.parse(await probe(path)) as { fingerprint: string }).fingerprint;
-        expect(await api.placedHash(PROJECT, path, fp)).toBe(c.hash);
-        return { c, path, fp };
-      }),
-    );
+    const T = 1_900_000_000; // a whole second: `utimes` restores it exactly
+    const statOf = (path: string) => {
+      const st = statSync(path, { bigint: true });
+      return { size: st.size, mtimeNs: st.mtimeNs, dev: st.dev, ino: st.ino };
+    };
+    const files = [];
+    for (const name of ["a.wav", "b.wav", "c.wav"]) {
+      const c = inMemory(wav(400_000));
+      await f.placing(await uploaded(c, name));
+      const path = join(projectDir, "sources", placedName(c, name));
+      const row = store.placed(PROJECT, `sources/${placedName(c, name)}`)!;
+      utimesSync(path, T, T);
+      store.putPlaced({ ...row, mtimeNs: String(statOf(path).mtimeNs) });
+      expect(await api.placedHash(PROJECT, path, row.fingerprint)).toBe(c.hash);
+      files.push({ path, fp: row.fingerprint, before: statOf(path) });
+    }
     const [touched, grown, copied] = files as [(typeof files)[0], (typeof files)[0], (typeof files)[0]];
-    // The mtime moved, the bytes did not (the samples still match).
-    utimesSync(touched.path, new Date(2_000_000_000_000), new Date(2_000_000_000_000));
+    // The mtime only.
+    utimesSync(touched.path, T + 1, T + 1);
+    expect(statOf(touched.path)).toEqual({ ...touched.before, mtimeNs: BigInt(T + 1) * 1_000_000_000n });
     expect(await api.placedHash(PROJECT, touched.path, touched.fp)).toBeUndefined();
-    // One more byte: another size (and another `fp2`).
-    writeFileSync(grown.path, Buffer.concat([grown.c.slice(0, grown.c.size), Buffer.from([1])]));
+    // The size only: a byte appended in place, the mtime put back.
+    appendFileSync(grown.path, Buffer.from([1]));
+    utimesSync(grown.path, T, T);
+    expect(statOf(grown.path)).toEqual({ ...grown.before, size: grown.before.size + 1n });
     expect(await api.placedHash(PROJECT, grown.path, grown.fp)).toBeUndefined();
-    // The same bytes, another file (a copy put in its place): another inode.
+    // The identity only: a copy of the same bytes, with the same mtime, put in its place.
     copyFileSync(copied.path, `${copied.path}.copy`);
+    utimesSync(`${copied.path}.copy`, T, T);
     renameSync(`${copied.path}.copy`, copied.path);
+    const now = statOf(copied.path);
+    expect({ ...now, ino: copied.before.ino }).toEqual(copied.before);
+    expect(now.ino).not.toBe(copied.before.ino);
     expect(await api.placedHash(PROJECT, copied.path, copied.fp)).toBeUndefined();
-    // A fingerprint the record does not hold, or another project: nothing.
-    expect(await api.placedHash("01otherproject000000000000", touched.path, touched.fp)).toBeUndefined();
+    // Another project, or a fingerprint no record holds: nothing.
+    const [, , kept] = files;
+    expect(await api.placedHash("01otherproject000000000000", kept!.path, kept!.fp)).toBeUndefined();
+    expect(await api.placedHash(PROJECT, kept!.path, `fp2:${"0".repeat(64)}`)).toBeUndefined();
   });
 });
 

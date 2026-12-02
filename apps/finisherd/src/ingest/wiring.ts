@@ -2,12 +2,13 @@
 // the staging root `<server-data>/ingest/` (owner-only, never through a link), the session store
 // over control.db, the sessions' tokens (dropped with a revoked device's tickets,
 // `Tickets.onDrop`) and the `ingest.*` sessions, served to the handlers as `IngestTag`; and the
-// chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both; and
+// chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both
+// (`server.hello` still hides `ingest.*` until Task 8's sweeper lands); and
 // the finish (Task 7, `finish.ts`): started by the last chunk, run again at start for the
 // `placing` rows a restart cut off, and for a project's waiting rows when it opens (`opened`).
 // Task 8 adds the sweeper here.
 import { stat } from "node:fs/promises";
-import { libraryCanonicalRoot, ingestDiscard, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
+import { libraryCanonicalRoot, ingestDiscard, ingestFinish, ingestFinishFromTemp, ingestOpen, ingestPlacedName, ingestRemovePlaced, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
@@ -125,7 +126,8 @@ function finisherOf(d: WireIngestDeps, api: IngestApi, store: IngestStore, stagi
     volume: volumeOf,
     reach: reachOf(projects),
     projectOpen,
-    native: { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard },
+    deviceLive: (id) => d.devices.get(id) !== undefined,
+    native: { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard, removePlaced: ingestRemovePlaced },
     log,
   });
 }

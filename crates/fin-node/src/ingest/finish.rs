@@ -154,3 +154,14 @@ pub fn recover(
         hash,
     })
 }
+
+/// Removes `name` from the project's `sources/` only while it is the file `id`
+/// ([`ingest_recover::remove_placed`]).
+pub fn remove_placed(
+    project_root: &Path,
+    expect: FolderId,
+    name: &str,
+    id: FolderId,
+) -> Result<bool, CoreError> {
+    ingest_recover::remove_placed(project_root, expect, name, id)
+}

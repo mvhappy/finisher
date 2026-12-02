@@ -453,3 +453,70 @@ fn recover_refuses_a_moved_root() {
     );
     assert_eq!(f.listed(), vec![TEMP.to_string()]);
 }
+
+#[test]
+fn placed_answer_carries_the_files_stat() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
+    let file = File::open(f.root.join("sources").join(&placed.name)).unwrap();
+    assert_eq!(placed.id, folder_id(&file).unwrap());
+    let mtime = fs::metadata(f.root.join("sources").join(&placed.name))
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    assert_eq!(placed.mtime_ns as u128, mtime);
+}
+
+#[test]
+fn remove_placed_takes_back_only_its_own_file() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
+    // Another file under the name now: it stays.
+    let path = f.root.join("sources").join(&placed.name);
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, &bytes).unwrap();
+    assert!(!finish::remove_placed(&f.root, f.expect, &placed.name, placed.id).unwrap());
+    assert!(path.exists());
+    // Its own file: removed.
+    let id = folder_id(&File::open(&path).unwrap()).unwrap();
+    assert!(finish::remove_placed(&f.root, f.expect, &placed.name, id).unwrap());
+    assert_eq!(f.listed(), Vec::<String>::new());
+    // Gone already, a bad name, a moved root.
+    assert!(!finish::remove_placed(&f.root, f.expect, &placed.name, id).unwrap());
+    assert_eq!(
+        finish::remove_placed(&f.root, f.expect, "../x", id)
+            .unwrap_err()
+            .code,
+        "INVALID_REQUEST"
+    );
+    let other = fixture();
+    assert_eq!(
+        finish::remove_placed(&f.root, other.expect, &placed.name, id)
+            .unwrap_err()
+            .code,
+        "INGEST_PLACE_REFUSED"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_placed_never_follows_a_swapped_sources_link() {
+    let f = fixture();
+    let bytes = media(5000);
+    f.upload("s1", &bytes);
+    let placed = f.finish("s1", &hash_of(&bytes), TEMP).unwrap();
+    // `sources` swapped for a link to a victim folder holding the same file.
+    let victim = f.root.join("victim");
+    fs::rename(f.root.join("sources"), &victim).unwrap();
+    std::os::unix::fs::symlink(&victim, f.root.join("sources")).unwrap();
+    let e = finish::remove_placed(&f.root, f.expect, &placed.name, placed.id).unwrap_err();
+    assert_eq!(e.details["reason"], "symlink");
+    assert!(victim.join(&placed.name).exists());
+}

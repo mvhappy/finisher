@@ -370,8 +370,10 @@ export class IngestApi {
     if (rows.length === 0) return undefined;
     const s = await lstat(path, { bigint: true }).catch(() => undefined);
     if (s === undefined || !s.isFile()) return undefined;
-    const now = { size: Number(s.size), mtimeNs: String(s.mtimeNs), dev: String(s.dev), ino: String(s.ino) };
-    return rows.find((r) => sameStat({ size: r.bytes, mtimeNs: r.mtimeNs, dev: r.dev, ino: r.ino }, now))?.contentHash;
+    // Windows: only the volume serial's low 32 bits count (fin-probe's `FolderId::same`): Node may report it 64 bits wide.
+    const dev = (d: string | bigint) => String(process.platform === "win32" ? BigInt(d) & 0xffff_ffffn : BigInt(d));
+    const now = { size: Number(s.size), mtimeNs: String(s.mtimeNs), dev: dev(s.dev), ino: String(s.ino) };
+    return rows.find((r) => sameStat({ size: r.bytes, mtimeNs: r.mtimeNs, dev: dev(r.dev), ino: r.ino }, now))?.contentHash;
   }
 
   /** Drops the tokens of revoked principals (`Tickets.onDrop`); their sessions end in the revoke path (Task 8). */

@@ -116,6 +116,10 @@ export interface IngestPlaced {
   bytes: number;
   /** The staging file was moved (same volume), not copied. */
   moved: boolean;
+  /** The placed file's mtime (ns since the epoch), device and file id, decimal: read from the handle it was placed through, never by path. */
+  mtimeNs: string;
+  dev: string;
+  ino: string;
 }
 
 /**
@@ -164,6 +168,16 @@ export interface IngestLeftRequest {
  * held or touched: the caller discards the staging folder after.
  */
 export declare function ingestFinishFromTemp(request: IngestLeftRequest): Promise<IngestPlaced>;
+
+/**
+ * Removes `name` from `<projectRoot>/sources/` (the root still `rootIdentity`, `sources` reached
+ * by handle, never through a link) only while it is the file `placed` (the identity
+ * `ingestFinish` answered): a finish whose session ended meanwhile takes back what it created.
+ * Resolves `false` when nothing of ours is there (gone, or another file now holds the name, which
+ * stays). Rejects `INVALID_REQUEST` (not one plain name), `INGEST_PLACE_REFUSED {reason}`,
+ * `IO_ERROR`.
+ */
+export declare function ingestRemovePlaced(projectRoot: string, rootIdentity: IngestRootIdentity, name: string, placed: IngestRootIdentity): Promise<boolean>;
 
 /**
  * The name a file of `contentHash` sent as `name` places under first, `<stem>-<blake3:16>.<ext>`:
