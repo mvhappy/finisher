@@ -26,6 +26,7 @@ mod font;
 mod gate;
 mod image;
 pub mod ingest_place;
+pub mod ingest_recover;
 pub mod lottie;
 mod lut;
 mod media;

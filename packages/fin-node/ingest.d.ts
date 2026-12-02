@@ -139,6 +139,32 @@ export interface IngestPlaced {
  */
 export declare function ingestFinish(request: IngestFinishRequest): Promise<IngestPlaced>;
 
+/** What `ingestFinishFromTemp` asks for: a `placing` session's row after a restart. */
+export interface IngestLeftRequest {
+  /** The project folder, canonical, and its identity recorded at begin. */
+  projectRoot: string;
+  rootIdentity: IngestRootIdentity;
+  /** The declared content hash, `blake3:` and 64 lower-case hex digits. */
+  expected: string;
+  /** The client's file name. */
+  name: string;
+  /** The `tempName` recorded in the session row before the finish moved the staging file. */
+  tempName: string;
+}
+
+/**
+ * Places what a finish cut off after its same-volume move left in `<projectRoot>/sources/` (plan
+ * 2026-11-28-remote-ingest Task 7): the temporary `tempName`, opened through the folder's handle
+ * (never through a link, `sources` never made), whose whole BLAKE3 must be `expected`
+ * (`INGEST_HASH_MISMATCH {expected, actual}`) and whose kind and size pass `ingestFinish`'s check
+ * (`ASSET_TYPE_UNSUPPORTED`, `ASSET_TOO_LARGE`), both refusals removing it; then placed as
+ * `ingestFinish` places. No temporary: a content name already holding the declared bytes answers
+ * (`created: false`), else `INGEST_NOT_FOUND`. Also rejects `INGEST_PLACE_REFUSED {reason:
+ * rootMoved | symlink | notAFolder | name}`, `INVALID_REQUEST`, `IO_ERROR`. No staging session is
+ * held or touched: the caller discards the staging folder after.
+ */
+export declare function ingestFinishFromTemp(request: IngestLeftRequest): Promise<IngestPlaced>;
+
 /**
  * The name a file of `contentHash` sent as `name` places under first, `<stem>-<blake3:16>.<ext>`:
  * the name in NFC, each character outside `[A-Za-z0-9._-]` replaced by `_`, a leading dot by `_`,

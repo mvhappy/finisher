@@ -188,7 +188,7 @@
 
 *Note (Task 5, as built):* the three `begin_over_{file,device,server}_cap` rows predate Owner decision 3 (no byte cap per file, device or server); they assert it instead: a 3 TB file is refused only by the headroom, and the caps per device and per server count open sessions (8, 64), not bytes. The `INGEST_QUOTA` reasons `file|device|server` stay in the catalogue unused.
 
-- [x] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `rtk pnpm gates` → PASS. **Commit** `feat(ingest): begin, resume, status, list and cancel`. *Built:* `ingest/{api,rpc,quota,tokens,wiring}.ts` (`tokens.ts`: `IngestTokens`), `IngestTag` in the handlers' context, one line in `main.ts`, `ingest.*` audit kinds in `contracts/audit.ts`; Task 1's stubs replaced, but `server.hello` still leaves the RPCs out (`UNBUILT_RPCS` in `ingest/rpc.ts`, hidden until Task 6's chunk route lands: a client would show import with no route for the bytes). The same device's begins of one file at once answer one session (the open-session lookup repeats inside the transaction).
+- [x] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `rtk pnpm gates` → PASS. **Commit** `feat(ingest): begin, resume, status, list and cancel`. *Built:* `ingest/{api,rpc,quota,tokens,wiring}.ts` (`tokens.ts`: `IngestTokens`), `IngestTag` in the handlers' context, one line in `main.ts`, `ingest.*` audit kinds in `contracts/audit.ts`; Task 1's stubs replaced, but `server.hello` left the RPCs out (`UNBUILT_RPCS` in `ingest/rpc.ts`, hidden until Task 7's placement landed, which removed it: a client would show import with no way to place the bytes). The same device's begins of one file at once answer one session (the open-session lookup repeats inside the transaction).
 
 ### Task 6: The chunk route `PUT`/`HEAD /ingest/<sessionId>` — tier: opus — B
 
@@ -220,7 +220,15 @@
 
 **Advertising:** Task 7 removes Task 5's `UNBUILT_RPCS` (`ingest/rpc.ts`) and its filter in `server-rpc.ts`, so `server.hello` lists `ingest.*` once a finished upload is placed; adds `capabilities_list_ingest_rpcs` (in `test/ingest/rpc.test.ts`) and flips `rules.test.ts`'s and `rpc-server.test.ts`'s hello checks to listed.
 
-- [ ] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `FIN_REQUIRE_SERVER=1 rtk cargo test -p fin-node` → PASS. **Commit** `feat(ingest): finish into sources and import by location`.
+- [x] Tests → FAIL; implement; `rtk pnpm test -- ingest`, `FIN_REQUIRE_SERVER=1 rtk cargo test -p fin-node` → PASS. **Commit** `feat(ingest): finish into sources and import by location`.
+
+*Note (Task 7, as built):* `ingest/finish.ts` (`IngestFinisher`: `placing` from the chunk route's `onPlacing`, `restart` at start, `opened` from the registry's `onOpened` through one `let` in `main.ts`), tests `test/ingest/finish.test.ts` (in process) and `finish-server.test.ts` (a paired device over a running server). Narrowest readings where the plan was open:
+- **Restart from the temporary** needed a native call: `ingestResume` cannot reopen a staged file the finish had moved, so fin-probe's `ingest_recover.rs` (`place_left_temp`) and fin-node's `ingestFinishFromTemp` place the row's `tempName` through the `sources` handle (never made, never through a link; whole hash and kind checked, a refused temporary removed), or answer the content-named file it already became (`created: false`); nothing left is `INGEST_NOT_FOUND` and the session fails. A restart whose staging is intact rebuilds the hash (`ingestResume(bytes)`) and finishes under a fresh `tempName`; a cut-off cross-volume copy's temporary is left to Task 8's sweep.
+- **The probe seam** is in `handlers-asset.ts` (`AssetProbeDeps.ingestHash` → `IngestApi.placedHash`), applied only when the probe answered no hash (over 256 MiB): an `ingest_placed` row of that project and `fp2` whose recorded stat passes `sameStat` against an `lstat` of the probed path. It keys on the fingerprint and the file's identity, not on the location, so it holds without the vetted ledger. `done` and the `ingest_placed` row are one control.db transaction (`IngestApi.end`).
+- **"Closed"** is the predicate Task 6 pauses chunks on (`projects.isOpen`), so an idle-closed project waits too, and after a restart every `placing` row waits until its project is opened again.
+- **Limits:** #869 landed the split (`limits.json` v2): ingest uses the `linked` column, so no `limits.json` change; `limits_one_source` checks finisherd's table, fin-probe's refusal of an SVG over it, and that fin-probe and `fin` compile in the same file. `import_over_2gib` uploads a 3 GiB WAV of silence (valid media the probe reads; its hash a recorded test vector) and asserts no `media.hash` job.
+- `asset_hash_missing_gate_passes` asserts `assets_without_hash`'s rule over the snapshot (no TS binding of it); `library_under_root_sees_placed_file_not_temp` scans through the library service rig, not a whole server.
+- `main.ts` grew by two lines (591).
 
 ### Task 8: Lifecycle: expiry, revocation, unknown projects, start sweep — tier: opus — B
 

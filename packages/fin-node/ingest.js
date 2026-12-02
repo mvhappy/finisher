@@ -42,6 +42,11 @@ export function ingestFinish(request) {
   return call(native.ingestFinish(request));
 }
 
+/** Places what a cut-off finish left in a project's `sources/`; see `ingest.d.ts`. */
+export function ingestFinishFromTemp(request) {
+  return call(native.ingestFinishFromTemp(request));
+}
+
 /** The name an upload places under first; see `ingest.d.ts`. */
 export function ingestPlacedName(name, contentHash) {
   try {

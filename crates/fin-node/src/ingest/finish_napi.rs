@@ -1,5 +1,6 @@
 //! The placement's bindings (plan 2026-11-28-remote-ingest Task 3): `ingestFinish`,
-//! `ingestPlacedName` and `ingestSweepTemps` over [`super::finish`], on the libuv pool.
+//! `ingestPlacedName`, `ingestSweepTemps` and `ingestFinishFromTemp` (Task 7) over
+//! [`super::finish`], on the libuv pool.
 
 use fin_core::CoreError;
 use fin_probe::create::FolderId;
@@ -44,6 +45,17 @@ pub struct IngestPlaced {
     pub moved: bool,
 }
 
+fn answer(placed: fin_probe::ingest_place::Placed) -> IngestPlaced {
+    IngestPlaced {
+        name: placed.name,
+        created: placed.created,
+        fingerprint: placed.fingerprint,
+        content_hash: placed.content_hash,
+        bytes: placed.bytes as f64,
+        moved: placed.moved,
+    }
+}
+
 /// A root identity from JS, checked on the pool (a bad one rejects the promise).
 fn identity(id: RootIdentity) -> impl FnOnce() -> std::result::Result<FolderId, CoreError> {
     let expect = folder_id(Some(id));
@@ -84,14 +96,44 @@ pub fn ingest_finish(request: IngestFinishRequest) -> AsyncTask<IngestFinishTask
                 temp: &temp_name,
             },
         )?;
-        Ok(IngestPlaced {
-            name: placed.name,
-            created: placed.created,
-            fingerprint: placed.fingerprint,
-            content_hash: placed.content_hash,
-            bytes: placed.bytes as f64,
-            moved: placed.moved,
-        })
+        Ok(answer(placed))
+    })
+}
+
+/// What `ingestFinishFromTemp` asks for: a placing session's row after a restart.
+#[napi(object)]
+pub struct IngestLeftRequest {
+    /// The project folder, canonical, and its identity recorded at begin.
+    pub project_root: String,
+    pub root_identity: RootIdentity,
+    /// The declared `blake3:` content hash.
+    pub expected: String,
+    /// The client's file name.
+    pub name: String,
+    /// The temporary's name recorded in the session row.
+    pub temp_name: String,
+}
+
+/// Places what a finish cut off after its same-volume move left in the project's `sources/`.
+#[napi(catch_unwind)]
+pub fn ingest_finish_from_temp(request: IngestLeftRequest) -> AsyncTask<IngestFinishTask> {
+    let IngestLeftRequest {
+        project_root,
+        root_identity,
+        expected,
+        name,
+        temp_name,
+    } = request;
+    let expect = identity(root_identity);
+    finish_task(move || {
+        let placed = finish::recover(
+            project_root.as_ref(),
+            expect()?,
+            &expected,
+            &name,
+            &temp_name,
+        )?;
+        Ok(answer(placed))
     })
 }
 

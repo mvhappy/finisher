@@ -105,7 +105,7 @@ pub struct Placed {
     pub moved: bool,
 }
 
-fn place_refused(reason: &str) -> CoreError {
+pub(crate) fn place_refused(reason: &str) -> CoreError {
     CoreError::new(
         "INGEST_PLACE_REFUSED",
         "the uploaded file cannot be placed in the project's sources folder",
@@ -113,7 +113,7 @@ fn place_refused(reason: &str) -> CoreError {
     .with_details(json!({ "reason": reason }))
 }
 
-fn refused(r: Refused, path: &Path) -> CoreError {
+pub(crate) fn refused(r: Refused, path: &Path) -> CoreError {
     match r {
         Refused::Outside("projectReplaced") => place_refused("rootMoved"),
         Refused::Outside(reason) => place_refused(reason),
@@ -211,7 +211,7 @@ pub fn placed_name(name: &str, hash: &blake3::Hash, full: bool) -> Result<String
 }
 
 /// The staged file's first bytes.
-fn head_of(file: &File) -> io::Result<Vec<u8>> {
+pub(crate) fn head_of(file: &File) -> io::Result<Vec<u8>> {
     let mut head = vec![0u8; HEAD];
     let mut got = 0;
     while got < HEAD {
@@ -365,7 +365,7 @@ fn is_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<bool> {
 
 /// Removes `name` in `dir` only while it is the file `ours` ([`remove_if`]: on Windows checked
 /// and deleted through one handle): another writer's file under that name stays.
-fn remove_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<()> {
+pub(crate) fn remove_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<()> {
     remove_if(dir, name, ours).map(drop)
 }
 
@@ -385,13 +385,13 @@ fn sync_dir(_dir: &File) -> io::Result<()> {
 }
 
 /// Why [`place_temp`] stopped.
-enum PlaceErr {
+pub(crate) enum PlaceErr {
     Refused(CoreError),
     Io(io::Error),
 }
 
 impl PlaceErr {
-    fn into_core(self, dir: &Path) -> CoreError {
+    pub(crate) fn into_core(self, dir: &Path) -> CoreError {
         match self {
             PlaceErr::Refused(e) => e,
             PlaceErr::Io(e) => io_error(dir, &e),
@@ -410,7 +410,7 @@ impl From<io::Error> for PlaceErr {
 /// still be `ours` before it is placed, and a published name must then be `ours` (review H3: an
 /// entry swapped in `sources` meanwhile is never answered as the upload); a name reused holds the
 /// whole hash of the upload, read through the handle answered.
-fn place_temp(
+pub(crate) fn place_temp(
     sources: &File,
     temp: &OsStr,
     ours: FolderId,
