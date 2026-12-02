@@ -248,6 +248,12 @@
 
 **Design point:** where a session that starts with the pack disabled fails: (a) at `agent.session.start`, before any provider is spawned (recommended: no half-started session to clean up); (b) at the first turn.
 
+*As built:* (a). The planner resolves the role before any spawn, so `agent.session.start` refuses with `NAME_UNQUALIFIED` and no session row exists. Departures:
+- The disabled-pack fix is read through `PackContent.heldOff(kind, name)` in `agent/definitions/pack-content.ts` (the bundled rows that are off and define the bare name, read from their installed folders), not through `plugins/provenance.ts`; gate 3 passes with no new entry. `unqualified()` in `definitions/names.ts` builds the error for roles, prompts (`SAVED_PROMPT_UNKNOWN`'s fix) and topics alike.
+- `fin guide` lists bundled topics by their qualified ids (`@finisher/agents:timeline-basics`; 8J Task 11's choice), and a bare slug still resolves. With the pack disabled the listing is empty; a bare `fin guide <slug>` is `NAME_UNQUALIFIED` whose fix names the pack. The listing gains no "held by" field, because `GuideList` denies unknown fields.
+- `checkRoleTopics` moved to `definitions/skills.ts` and runs over the bundled packs at start (`checkBundleTopics`); the host keeps no role, prompt or topic directory, so `bundle-native-plugins.mjs` checks bundled packs only. A fixed host role passed by a test overrides the pack role of the same id.
+- Some of Task 11 landed here because removing the host reads made them due now: the five content debts in `private-door-allow.json` are stale, so they are removed (gate 3 fails on a stale entry), and the deletion e2e gains the `@finisher/agents` return leg (`RETURN_LEGS` requires one per shipped bundled pack). Task 11 keeps the fork leg and the `agent.session.start` deletion step.
+
 ### Task 11: The agents fork and deletion legs; the debts cleared — tier: sonnet — F
 
 **Depends on:** Task 10, Tasks 4–5; 8J's `content` profile task if on integration. **Branch:** `p0-t11-agents-debt`.
