@@ -4,10 +4,11 @@
 //! `FIN_REQUIRE_PLATFORM_CODECS=1` fails them instead.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use fin_codecs::probe::{
-    self, AUDIO_ROWS, DECODE_DEADLINE, GAPS, Gap, MAX_SESSIONS, ROWS, guidance,
+    self, AUDIO_ROWS, DECODE_DEADLINE, Deadlines, GAPS, Gap, MAX_SESSIONS, ROWS, guidance,
 };
 use fin_codecs::testing::fake::{
     DecodeBehaviour, EncodeBehaviour, FakeDecoderBackend, FakeEncoderBackend,
@@ -34,6 +35,21 @@ fn names(row: &CodecCaps, direction: Direction) -> Vec<&str> {
         .filter(|b| b.direction == direction)
         .map(|b| b.name.as_str())
         .collect()
+}
+
+/// The guidance a software-only AV1 row may carry here: none, but on Windows without the AV1
+/// Video Extension (a hosted runner, #228) the platform's own gap, which
+/// `FIN_REQUIRE_PLATFORM_CODECS=1` makes a failure.
+fn av1_gaps_here() -> Vec<GuidanceCode> {
+    #[cfg(windows)]
+    if !fin_codecs::mf::decodes(Av1) {
+        assert!(
+            std::env::var("FIN_REQUIRE_PLATFORM_CODECS").as_deref() != Ok("1"),
+            "FIN_REQUIRE_PLATFORM_CODECS=1 but the AV1 Video Extension is not installed"
+        );
+        return vec![GuidanceCode::Av1Extension, GuidanceCode::LtscStoreCodecs];
+    }
+    Vec::new()
 }
 
 #[test]
@@ -64,11 +80,15 @@ fn report_lists_every_codec_row() {
             assert_eq!(level, want, "{row:?}");
         }
     }
+    let av1_gaps = av1_gaps_here();
     for row in rows(&r, Av1) {
         assert_eq!((row.decode, row.encode), (CapLevel::Sw, CapLevel::Sw));
         assert_eq!(names(row, Direction::Decode), ["dav1d"]);
         assert_eq!(names(row, Direction::Encode), ["svt-av1"]);
-        assert!(row.guidance.is_empty(), "{row:?}");
+        assert!(
+            row.guidance.iter().all(|g| av1_gaps.contains(&g.code)),
+            "{row:?}"
+        );
     }
     for c in [H264, Hevc, Vp9, ProRes] {
         for row in rows(&r, c) {
@@ -229,6 +249,7 @@ fn guidance_rows_name_their_direction() {
         | Gap::HeAacPluginLinux => Some(Decode),
         Gap::EncoderFailedClip
         | Gap::EncoderHungClip
+        | Gap::EncoderBusyOpen
         | Gap::HevcExportPlugin
         | Gap::H264ExportPluginLinux => Some(Encode),
         Gap::MediaFeaturePack | Gap::LtscStoreCodecs | Gap::OsAacLater => None,
@@ -244,17 +265,176 @@ fn guidance_rows_name_their_direction() {
 }
 
 fn probe_of(encoders: Vec<Arc<dyn EncoderBackend>>) -> probe::Report {
-    probe::probe(&ProbeResult::new(
-        Vec::<Arc<dyn DecoderBackend>>::new(),
-        encoders,
-    ))
+    // The retry of a hung clip waits a second here, not `RETRY_DEADLINE`'s twelve.
+    let retry = Duration::from_secs(1);
+    let d = Deadlines {
+        retry,
+        ..Deadlines::default()
+    };
+    probe::probe_within(&encoders_only(encoders), d)
+}
+
+fn encoders_only(encoders: Vec<Arc<dyn EncoderBackend>>) -> ProbeResult {
+    ProbeResult::new(Vec::<Arc<dyn DecoderBackend>>::new(), encoders)
+}
+
+/// A clip's deadline of a second (the fakes hang for good or answer at once), its retry's
+/// `retry`; the intra-only clip, which has no retry, a minute (it answers at once, and is not
+/// to miss its deadline on a loaded host).
+fn quick(retry: Duration) -> Deadlines {
+    Deadlines {
+        clip: Some(Duration::from_secs(1)),
+        intra: Some(Duration::from_secs(60)),
+        decode: DECODE_DEADLINE,
+        retry,
+        budget: probe::RETRY_BUDGET.max(retry),
+    }
+}
+
+#[test]
+fn a_clip_late_once_passes_on_its_retry() {
+    // #1018: a busy machine starves the encoder's first session past its deadline. A missed
+    // deadline is not evidence of no capability: the clip is tried again, more patiently, and
+    // passes; the first session, still wedged, counts towards the session limit.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .hanging_first(1)
+        .session_limit(3)
+        .arc();
+    let r = probe::probe_within(&encoders_only(vec![vt]), quick(Duration::from_secs(60)));
+    assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert!(!r.provisional);
+    assert_eq!(r.encoders[0].session_limit, Some(3));
+}
+
+#[test]
+fn a_passed_clip_counts_one_session_at_least() {
+    // Another process takes every session once the clip's has passed (a busy machine): the
+    // intra-only clip and the count open none, but the clip's own session proves one. The count
+    // measured nothing, so the report is provisional (review S1): the re-probe counts again.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .session_limit(1)
+        .opening_at_most(1)
+        .arc();
+    let r = probe_of(vec![vt]);
+    assert_eq!(r.encoders[0].session_limit, Some(1), "{:?}", r.encoders);
+    assert!(r.provisional && r.excluded.is_empty(), "{r:?}");
+}
+
+#[test]
+fn a_first_session_only_late_is_not_counted_once_it_ended() {
+    // Review S2: the clip's first session was late, not stuck: it went on once the retry
+    // opened, and ended (its slot free) before the count, which does not count it again.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .late_first()
+        .session_limit(3)
+        .arc();
+    let mut d = quick(Duration::from_secs(60));
+    d.clip = Some(Duration::from_millis(200));
+    let r = probe::probe_within(&encoders_only(vec![vt]), d);
+    assert!(r.excluded.is_empty() && !r.provisional, "{r:?}");
+    assert_eq!(r.encoders[0].session_limit, Some(3), "{:?}", r.encoders);
+}
+
+#[test]
+fn retries_stop_once_the_budget_is_spent() {
+    // Review B1: every backend misses both its deadlines (a host busy for the whole probe).
+    // Retrying adds at most the budget, however many miss: the product's 4 s, 12 s and 12 s
+    // scaled to 100, 300 and 300 ms here. The first hung retry takes its whole deadline, which
+    // is the whole budget, so one of the four backends is retried and the others are left out
+    // at once. Every row they serve says `unknown`, and the report is provisional.
+    let names = ["videotoolbox", "mf-ms", "mf-hw", "mf-dx12"];
+    let fakes: Vec<_> = (names.iter())
+        .map(|n| {
+            (FakeEncoderBackend::new(n, true, &[H264]))
+                .hanging_first(2)
+                .arc()
+        })
+        .collect();
+    let ms = Duration::from_millis;
+    let d = Deadlines {
+        clip: Some(ms(100)),
+        intra: None,
+        decode: ms(100),
+        retry: ms(300),
+        budget: ms(300),
+    };
+    let all = (fakes.iter()).map(|f| f.clone() as Arc<dyn EncoderBackend>);
+    let r = probe::probe_within(&encoders_only(all.collect()), d);
+    let retried: u32 = (fakes.iter())
+        .map(|f| f.opened.load(Ordering::SeqCst) - 1)
+        .sum();
+    assert_eq!(retried, 1, "retries");
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Unknown);
+    assert!(r.provisional && r.encoders.is_empty(), "{r:?}");
+    let hung = (r.excluded.iter()).filter(|x| x.reason == ExclusionReason::Hung);
+    assert_eq!(hung.count(), names.len(), "{:?}", r.excluded);
+}
+
+#[test]
+fn a_timeout_leaves_unknown_only_the_rows_its_backend_serves() {
+    // Review N1: an 8-bit-only platform AV1 decoder times out on its fixture. The 8-bit row it
+    // serves is `unknown`; the 10-bit row, which it never served, is `none`.
+    let vt = (FakeDecoderBackend::new("videotoolbox", true, &[Av1]))
+        .behaving(DecodeBehaviour::Hang)
+        .max_depth(8);
+    let backends = ProbeResult::new(vec![vt.arc()], vec![Arc::new(fin_codecs::av1::SvtBackend)]);
+    let ms = Duration::from_millis;
+    let d = Deadlines {
+        decode: ms(200),
+        retry: ms(200),
+        ..Deadlines::default()
+    };
+    let r = probe::probe_within(&backends, d);
+    let av1: Vec<_> = (rows(&r, Av1).iter())
+        .map(|row| (row.bit_depth, row.decode))
+        .collect();
+    assert_eq!(
+        av1,
+        [(Some(8), CapLevel::Unknown), (Some(10), CapLevel::None)]
+    );
+    assert!(r.provisional);
+}
+
+#[test]
+fn a_clip_late_twice_is_unknown_until_a_later_probe() {
+    // Late on its retry too: left out as hung, and the row says `unknown`, never `none`; the
+    // report is provisional (not kept), so the next probe asks again and finds the encoder.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .hanging_first(2)
+        .arc();
+    let backends = encoders_only(vec![vt]);
+    let r = probe::probe_within(&backends, quick(Duration::from_millis(500)));
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::Unknown, "{h264:?}");
+    assert!(r.provisional && r.encoders.is_empty());
+    let out: Vec<_> = (r.excluded.iter())
+        .map(|x| (x.backend.as_str(), x.reason, x.code.as_str()))
+        .collect();
+    assert_eq!(
+        out,
+        [("videotoolbox", ExclusionReason::Hung, "ENCODER_HUNG")]
+    );
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderHungClip).fix),
+        "{h264:?}"
+    );
+    assert!(
+        !fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix),
+        "{h264:?}"
+    );
+    assert_eq!(serde_json::to_value(h264.encode).unwrap(), "unknown");
+    let r = probe::probe_within(&backends, quick(Duration::from_secs(60)));
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert!(!r.provisional && r.excluded.is_empty());
 }
 
 #[test]
 fn failed_encoder_left_out() {
     let good = FakeEncoderBackend::new("videotoolbox", true, &[H264]).arc();
     let fails = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
-        .behaving(EncodeBehaviour::FailOpen)
+        .behaving(EncodeBehaviour::UnsupportedOpen)
         .arc();
     let hangs = (FakeEncoderBackend::new("mf-ms", true, &[H264]))
         .behaving(EncodeBehaviour::HangAfter(3))
@@ -268,7 +448,12 @@ fn failed_encoder_left_out() {
     assert_eq!(
         out,
         [
-            ("mf-hw", H264, ExclusionReason::OpenFailed, "ENCODE_FAILED"),
+            (
+                "mf-hw",
+                H264,
+                ExclusionReason::OpenFailed,
+                "CODEC_UNAVAILABLE"
+            ),
             ("mf-ms", H264, ExclusionReason::Hung, "ENCODER_HUNG"),
         ]
     );
@@ -299,7 +484,7 @@ fn failed_encoder_left_out() {
 
     // Alone, the failing ones leave the row without an encoder.
     let fails = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
-        .behaving(EncodeBehaviour::FailOpen)
+        .behaving(EncodeBehaviour::UnsupportedOpen)
         .arc();
     let r = probe_of(vec![fails]);
     assert!(r.encoders.is_empty());
@@ -312,6 +497,126 @@ fn failed_encoder_left_out() {
         (h264.guidance.iter()).all(|g| g.fix != guidance::row(Gap::EncoderHungClip).fix),
         "{h264:?}"
     );
+}
+
+/// The fake VideoToolbox H.264 encoder whose first `n` opens fail as under contention (#1018
+/// c16810: `quality` refused, -12900), with three sessions.
+fn busy_vt(n: u32) -> Arc<FakeEncoderBackend> {
+    (FakeEncoderBackend::new("videotoolbox", true, &[H264, Hevc]))
+        .failing_open_first(n)
+        .session_limit(3)
+        .arc()
+}
+
+#[test]
+fn an_encoder_that_did_not_open_once_passes_on_its_retry() {
+    // #1018 (orch decision 2026-12-01, c16833): an open failure that is not a definite one may
+    // be the machine's load. The clip is tried once more and passes: listed, `hw`, final.
+    let vt = busy_vt(1);
+    let r = probe_of(vec![vt.clone()]);
+    assert!(r.excluded.is_empty() && !r.provisional, "{r:?}");
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert_eq!(r.encoders[0].session_limit, Some(3), "{:?}", r.encoders);
+    assert_eq!(vt.fail_open_first.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_encoder_that_did_not_open_twice_is_unknown_until_a_later_probe() {
+    // Its retry fails too: left out as `openFailed`, its rows `unknown` (never `none`) with the
+    // busy guidance, and the report provisional, so the next probe asks again and finds it.
+    let vt = busy_vt(2);
+    let r = probe_of(vec![vt.clone()]);
+    assert!(r.provisional && r.encoders.is_empty(), "{r:?}");
+    let out: Vec<_> = (r.excluded.iter())
+        .map(|x| (x.backend.as_str(), x.codec, x.reason, x.code.as_str()))
+        .collect();
+    assert_eq!(
+        out,
+        [(
+            "videotoolbox",
+            H264,
+            ExclusionReason::OpenFailed,
+            "ENCODE_FAILED"
+        ),]
+    );
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 2, "one retry");
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::Unknown, "{h264:?}");
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    // The busy guidance is there; the platform may add its own (Linux: no built-in decoder).
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderBusyOpen).fix),
+        "{h264:?}"
+    );
+    // The policy makes no HEVC proxies on it: never tested, its rows `none` (review N1: only
+    // the rows the busy backend serves are `unknown`).
+    for row in rows(&r, Hevc) {
+        assert_eq!(row.encode, CapLevel::None, "{row:?}");
+    }
+    let r = probe_of(vec![vt]);
+    assert_eq!(rows(&r, H264)[0].encode, CapLevel::Hw);
+    assert!(!r.provisional && r.excluded.is_empty(), "{r:?}");
+}
+
+#[test]
+fn a_transient_open_failure_finds_the_budget_spent() {
+    // The budget went to another backend's hung retry: no retry, but the rows still say
+    // `unknown` and the report is provisional.
+    let hangs = (FakeEncoderBackend::new("mf-ms", true, &[H264]))
+        .hanging_first(2)
+        .arc();
+    let vt = busy_vt(1);
+    let ms = Duration::from_millis;
+    let d = Deadlines {
+        clip: Some(ms(100)),
+        intra: None,
+        decode: ms(100),
+        retry: ms(300),
+        budget: ms(300),
+    };
+    let r = probe::probe_within(&encoders_only(vec![hangs, vt.clone()]), d);
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 1, "no retry");
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::Unknown);
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderBusyOpen).fix),
+        "{h264:?}"
+    );
+    assert!(
+        !fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix),
+        "{h264:?}"
+    );
+    assert!(r.provisional && r.encoders.is_empty(), "{r:?}");
+}
+
+#[test]
+fn a_definite_open_failure_is_final_without_a_retry() {
+    // `CODEC_UNAVAILABLE` (`kVTCouldNotFindVideoEncoderErr`): the encoder is not here. Final
+    // `none`, no retry, not provisional; the guidance is the failed clip's.
+    let vt = (FakeEncoderBackend::new("videotoolbox", true, &[H264]))
+        .behaving(EncodeBehaviour::UnsupportedOpen)
+        .arc();
+    let r = probe_of(vec![vt.clone()]);
+    assert!(!r.provisional && r.encoders.is_empty(), "{r:?}");
+    let h264 = rows(&r, H264)[0];
+    assert_eq!(h264.encode, CapLevel::None, "{h264:?}");
+    let fixes: Vec<_> = h264.guidance.iter().map(|g| g.fix.as_str()).collect();
+    assert!(
+        fixes.contains(&guidance::row(Gap::EncoderFailedClip).fix),
+        "{h264:?}"
+    );
+    assert!(
+        !fixes.contains(&guidance::row(Gap::EncoderBusyOpen).fix),
+        "{h264:?}"
+    );
+    let out: Vec<_> = r
+        .excluded
+        .iter()
+        .map(|x| (x.reason, x.code.as_str()))
+        .collect();
+    assert_eq!(out, [(ExclusionReason::OpenFailed, "CODEC_UNAVAILABLE")]);
+    assert_eq!(vt.attempts.load(Ordering::SeqCst), 1, "no retry");
 }
 
 #[test]
@@ -390,6 +695,22 @@ fn failed_intra_clip_keeps_the_session_limit() {
     }
 }
 
+#[test]
+fn refused_intra_clip_leaves_the_report_final() {
+    // An intra-only clip whose session does not open (a refused property, a transient status
+    // to the open-failure rule) is the encoder's answer: listed without all-intra, and the
+    // report stays final (#1018 final review O1). Only a deadline miss makes it provisional.
+    let fake = (FakeEncoderBackend::new("mf-hw", true, &[H264]))
+        .honouring_intra()
+        .intra_behaving(EncodeBehaviour::FailOpen)
+        .session_limit(2);
+    let r = probe_of(vec![fake.arc()]);
+    assert!(r.excluded.is_empty(), "{:?}", r.excluded);
+    let e = &r.encoders[0];
+    assert_eq!((e.intra_only, e.intra_fps), (false, None), "{e:?}");
+    assert!(!r.provisional);
+}
+
 /// A fake AV1 platform decoder (VideoToolbox's name and class) beside dav1d, and SVT-AV1 to
 /// make the AV1 fixture.
 fn av1_platform(behaviour: DecodeBehaviour) -> ProbeResult {
@@ -462,18 +783,26 @@ fn failed_platform_decoder_dropped() {
 #[test]
 fn hung_platform_decoder_dropped_in_time() {
     // A wedged platform decoder cannot hold up `media.capabilities`: its fixture's decode is
-    // abandoned at the deadline, the decoder dropped, and the report provisional. The bound is
-    // what the same probe takes with a healthy decoder here (#588: under emulation, or beside a
-    // parallel suite, every probe is slower) plus less than two deadlines, so a decoder waited
-    // out once per row instead of dropped after the first still fails on any host.
+    // abandoned at the deadline and once more at the retry's (#1018), the decoder dropped, and
+    // the report provisional. The bound is what the same probe takes with a healthy decoder here
+    // (#588: under emulation, or beside a parallel suite, every probe is slower) plus less than
+    // two waits, so a decoder waited out once per row instead of dropped after the first still
+    // fails on any host. Deadlines of a second each here.
+    let second = Duration::from_secs(1);
+    let d = Deadlines {
+        decode: second,
+        retry: second,
+        ..Deadlines::default()
+    };
     let started = Instant::now();
-    probe::probe(&av1_platform(DecodeBehaviour::Correct));
+    probe::probe_within(&av1_platform(DecodeBehaviour::Correct), d);
     let healthy = started.elapsed();
     let started = Instant::now();
-    let r = probe::probe(&av1_platform(DecodeBehaviour::Hang));
+    let r = probe::probe_within(&av1_platform(DecodeBehaviour::Hang), d);
     let took = started.elapsed();
-    assert!(took >= DECODE_DEADLINE, "{took:?}");
-    let bound = DECODE_DEADLINE * 3 / 2 + healthy * 2;
+    let wait = d.decode + d.retry;
+    assert!(took >= wait, "{took:?}");
+    let bound = wait * 3 / 2 + healthy * 2;
     assert!(took < bound, "{took:?} (healthy probe {healthy:?})");
     for row in rows(&r, Av1) {
         assert_eq!(names(row, Direction::Decode), ["dav1d"], "{row:?}");

@@ -4,7 +4,7 @@
 //!
 //! Captions sit on a 1080×1920 timeline; the generic 9:16 zone is `[54, 96, 972, 1728]` there.
 
-mod eval_common;
+use crate::eval_common;
 
 use std::sync::Mutex;
 

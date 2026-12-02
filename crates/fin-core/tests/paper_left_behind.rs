@@ -4,8 +4,8 @@
 //! member of the edit is on, with those of its captions whose timing no longer matches (each
 //! ending after the first removed piece starts).
 
-mod common;
-mod transcript_support;
+use crate::common;
+use crate::transcript_support;
 
 use common::*;
 use fin_core::analysis::{ArtifactRef, Transcript, WordRange};

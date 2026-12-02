@@ -137,7 +137,7 @@ fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
         // Every row of the codec counts: the facts name a source's profile number but not its
         // depth or chroma, which pick a row (`Profile::of`); the worker refuses typed when the
         // source's own row does not decode.
-        CapsView::V2(c) => c.rows(codec).any(|r| r.decode != CapLevel::None),
+        CapsView::V2(c) => c.rows(codec).any(|r| r.decode.available()),
         CapsView::Static => BACKENDS
             .iter()
             .any(|b| b.serves_without_answer(os, Direction::Decode, codec)),
@@ -146,6 +146,15 @@ fn video_decodes(view: &CapsView, os: Os, codec: VideoCodec) -> bool {
 
 /// A v2 audio row when the answer has one (6C Task 17), else this build's decoders (the
 /// worker is the same build).
+/// Whether the answer is unsure of `codec`'s decode: a row of it `unknown` (the probe ran out of
+/// time on a busy machine, #1018: the answer is provisional and asked for again).
+fn video_unknown(view: &CapsView, codec: VideoCodec) -> bool {
+    match view {
+        CapsView::V2(c) => c.rows(codec).any(|r| r.decode == CapLevel::Unknown),
+        CapsView::Static => false,
+    }
+}
+
 fn audio_decodes(view: &CapsView, codec: AudioCodec) -> bool {
     let row = match view {
         // The codec's base row (AAC: AAC-LC), not a profile's (HE-AAC).
@@ -156,7 +165,7 @@ fn audio_decodes(view: &CapsView, codec: AudioCodec) -> bool {
         CapsView::Static => None,
     };
     match row {
-        Some(r) => r.decode != CapLevel::None,
+        Some(r) => r.decode.available(),
         None => audio_decoder_for(Some(codec)).is_some(),
     }
 }
@@ -173,8 +182,10 @@ pub(super) fn codecs(f: &PreflightFacts) -> Option<CoreError> {
             rows.push(json!({ "asset": o.asset, "reason": "probe", "probeError": code }));
         }
     }
+    let mut unsure = false;
     for c in &f.render.codecs {
         if let Some(v) = c.video.filter(|v| !video_decodes(&view, os, v.codec)) {
+            unsure |= video_unknown(&view, v.codec);
             rows.push(json!({ "asset": c.asset, "track": "video", "codec": v.codec, "direction": "decode" }));
         }
         if let Some(a) = c.audio.filter(|a| !audio_decodes(&view, a.codec)) {
@@ -201,10 +212,15 @@ pub(super) fn codecs(f: &PreflightFacts) -> Option<CoreError> {
             ),
         )
         .with_details(details)
-        .with_fix(
+        .with_fix(if unsure {
+            // Review N2: no decoder confirmed only because the probe ran out of time.
+            "the capability check ran out of time on a busy machine and runs again within \
+             minutes: run fin render again then; see fin media caps for what this machine \
+             decodes"
+        } else {
             "see fin media caps for what this machine decodes; the codec plugin adds more, or \
-             transcode the sources",
-        ),
+             transcode the sources"
+        }),
     )
 }
 

@@ -2,7 +2,7 @@
 //! each op's own diff (Decision 20), stale overwrites and splits mapped over intervening edits,
 //! and undos of carving edits that meet later edits as conflicts instead of carving (B4).
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

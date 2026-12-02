@@ -24,7 +24,7 @@ use fin_container::{AudioTrackConfig, CodecConfig, Mp4Options, Mp4Writer};
 use fin_core::eval::{AudioEffectPlan, AudioItem, GainSegment, PanSegment};
 use fin_core::{Interp, Rational};
 use fin_media::export::severity::{self, Severity};
-use fin_media::export::template::{FormatTemplate, LoudnessTarget, find};
+use fin_media::export::template::{FormatTemplate, LoudnessTarget, fixture};
 use fin_media::jobs::render::audio_sample_at;
 use fin_media::jobs::{
     BoundFile, InputName, MANIFEST_VERSION, ManifestAsset, ManifestFonts, ManifestPcm, PcmLayout,
@@ -308,7 +308,7 @@ fn rows(ctl: &mut Ctl, phase: RenderPhase) -> Vec<(u64, u64)> {
 }
 
 fn template(name: &str) -> FormatTemplate {
-    find(name).unwrap().clone()
+    fixture(name).unwrap().clone()
 }
 
 /// `t` with another loudness rule.

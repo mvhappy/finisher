@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use fin_audio::PcmSource;
 use fin_codecs::audio::{AudioLimits, AudioReader};
 use fin_codecs::av1::SvtBackend;
+use fin_codecs::testing::fake::gate::Gate;
 use fin_codecs::testing::fake::{EncodeBehaviour, FakeEncoderBackend, H264Script};
 use fin_codecs::{DecoderBackend, EncoderBackend, FrameReader};
 use fin_compositor::Nv12Frame;
@@ -22,7 +23,7 @@ use fin_core::eval::AudioPlan;
 use fin_jobs::JobError;
 use fin_media::VideoCodec;
 use fin_media::colour::{Matrix, Primaries, Range, Transfer};
-use fin_media::export::template::find;
+use fin_media::export::template::fixture;
 use fin_media::jobs::render::RenderRange;
 use fin_media::jobs::{QUALITY_CHECK_VERSION, QualifiedAdapter};
 use fin_media::testing::{pattern, read_id_y};
@@ -265,7 +266,7 @@ const SMALL: Size = Size {
 
 #[test]
 fn export_config_is_the_templates() {
-    let t = find("av1-web").unwrap();
+    let t = fixture("av1-web").unwrap();
     let c = export_config(t, SMALL, Rational::from_int(30), RenderPurpose::Export).unwrap();
     assert_eq!(c.codec, VideoCodec::Av1);
     assert_eq!(c.purpose, EncodePurpose::Export);
@@ -306,7 +307,7 @@ fn av1_export(
     secs: i64,
 ) -> (Vec<u8>, u64, u64) {
     let j = job();
-    let t = find(template).unwrap();
+    let t = fixture(template).unwrap();
     let rg = range(secs);
     let a = audio(&j.job, t, &rg);
     let mut cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
@@ -451,7 +452,7 @@ fn interleave_by_time() {
 #[test]
 fn hang_restarts_from_zero_with_next_candidate() {
     let j = job();
-    let t = find("av1-web").unwrap();
+    let t = fixture("av1-web").unwrap();
     let rg = range(1);
     let a = audio(&j.job, t, &rg);
     let cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
@@ -517,7 +518,7 @@ fn hang_restarts_from_zero_with_next_candidate() {
 #[test]
 fn hang_falls_back_within_h264() {
     let j = job();
-    let t = find("social-9x16-1080p").unwrap();
+    let t = fixture("social-9x16-1080p").unwrap();
     let rg = range(1);
     let size = Size::new(64, 64);
     let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
@@ -559,7 +560,7 @@ fn hang_falls_back_within_h264() {
 #[test]
 fn hang_without_candidate_fails_encoder_hung() {
     let j = job();
-    let t = find("av1-web").unwrap();
+    let t = fixture("av1-web").unwrap();
     let rg = range(1);
     let cfg = export_config(t, SMALL, rg.rate, RenderPurpose::Export).unwrap();
     let hung = FakeEncoderBackend::new("svt-av1", true, &[VideoCodec::Av1])
@@ -619,7 +620,7 @@ fn vt_hang_falls_back_none_left() {
         .collect();
     encoders.extend([hung.clone() as Arc<dyn EncoderBackend>, av1.clone()]);
     let j = job();
-    let t = find("social-9x16-1080p").unwrap();
+    let t = fixture("social-9x16-1080p").unwrap();
     let rg = range(1);
     let size = Size::new(64, 64);
     let cfg = export_config(t, size, rg.rate, RenderPurpose::Export).unwrap();
@@ -653,7 +654,7 @@ fn vt_hang_falls_back_none_left() {
 
 fn h264(size: Size, purpose: RenderPurpose) -> EncoderConfig {
     export_config(
-        find("social-9x16-1080p").unwrap(),
+        fixture("social-9x16-1080p").unwrap(),
         size,
         Rational::from_int(30),
         purpose,
@@ -1108,7 +1109,7 @@ fn export_backends_binds_the_gpu_before_choosing() {
         "timeline": "tl1",
         "from": "0",
         "to": "1",
-        "template": find("social-9x16-1080p").unwrap(),
+        "template": fixture("social-9x16-1080p").unwrap(),
         "purpose": "export",
         "outName": "export.mp4",
     }))
@@ -1259,6 +1260,7 @@ fn pipeline_memory_bounded() {
 
 #[test]
 fn cancel_within_2s() {
+    let gate = Arc::new(Gate::new());
     let j = job();
     let size = Size::new(64, 64);
     let rg = range(20);
@@ -1266,6 +1268,7 @@ fn cancel_within_2s() {
     let caps = probe(vec![
         FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
             .behaving(EncodeBehaviour::Slow(20))
+            .gated(gate.clone())
             .arc(),
     ]);
     let m = mux(&j.job, &rg, None);
@@ -1279,7 +1282,7 @@ fn cancel_within_2s() {
     let set = std::thread::spawn({
         let flag = flag.clone();
         move || {
-            std::thread::sleep(Duration::from_millis(400));
+            gate.wait_entered(5); // the encoder is at work, 6 of 600 frames in
             flag.store(true, Ordering::SeqCst);
             Instant::now()
         }
@@ -1297,13 +1300,15 @@ fn cancel_within_2s() {
     assert!((src.rendered.len() as u64) < rg.frames);
 }
 
-/// Cancels the export `after` it starts; the error, and how long after the cancel it came.
-fn cancelled_after(
+/// Cancels the export once `wait` returns (a condition on the encoder, not a timer), then
+/// runs `release`; the error, and how long after the cancel it came.
+fn cancelled_when(
     caps: &ProbeResult,
     cfg: &EncoderConfig,
     m: &ExportMux<'_>,
     src: &mut Pattern,
-    after: Duration,
+    wait: impl FnOnce() + Send + 'static,
+    release: impl FnOnce() + Send + 'static,
 ) -> (JobError, Duration) {
     let flag = Arc::new(AtomicBool::new(false));
     let mut ctl = Ctl {
@@ -1311,32 +1316,46 @@ fn cancelled_after(
         ..Ctl::default()
     };
     let set = std::thread::spawn(move || {
-        std::thread::sleep(after);
+        wait();
         flag.store(true, Ordering::SeqCst);
-        Instant::now()
+        let at = Instant::now();
+        release();
+        at
     });
     let e = export(caps, cfg, m, src, &mut ctl, None).unwrap_err();
     let ended = Instant::now();
     (e, ended.saturating_duration_since(set.join().unwrap()))
 }
 
-/// A cancel once every frame is queued, while the encoder still works through them (review
-/// finding 1): the encode thread would finish the file; the export removes it.
+/// A cancel once every frame has been sent, while the encoder is still inside the last one
+/// (review finding 1): the encode thread, let go after the cancel, would finish the file; the
+/// export removes it.
 #[test]
 fn cancel_after_the_last_frame_leaves_no_file() {
     let j = job();
     let size = Size::new(64, 64);
-    let rg = range(1); // 30 frames at 100 ms: the last is queued at about 2.6 s
+    let rg = range(1);
+    let last = (rg.frames - 1) as u32;
+    let gate = Arc::new(Gate::new());
     let cfg = h264(size, RenderPurpose::Export);
     let caps = probe(vec![
         FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
-            .behaving(EncodeBehaviour::Slow(100))
+            .behaving(EncodeBehaviour::GateAt(last))
+            .gated(gate.clone())
             .arc(),
     ]);
     let m = mux(&j.job, &rg, None);
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
-    let (e, took) = cancelled_after(&caps, &cfg, &m, &mut src, Duration::from_millis(2700));
+    let (g1, g2) = (gate.clone(), gate);
+    let (e, took) = cancelled_when(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        move || g1.wait_entered(last),
+        move || g2.open(),
+    );
     assert_eq!(e.code, "JOB_CANCELLED");
     assert_eq!(src.rendered.len() as u64, rg.frames, "every frame was sent");
     assert!(took < Duration::from_secs(2), "cancelled after {took:?}");
@@ -1347,6 +1366,7 @@ fn cancel_after_the_last_frame_leaves_no_file() {
 /// after the export's 30 s `ENCODER_HUNG` deadline; the stuck call's thread is left behind.
 #[test]
 fn cancel_during_a_hung_encoder_call_within_2s() {
+    let gate = Arc::new(Gate::new());
     let j = job();
     let size = Size::new(64, 64);
     let rg = range(1);
@@ -1355,12 +1375,21 @@ fn cancel_during_a_hung_encoder_call_within_2s() {
     let caps = probe(vec![
         FakeEncoderBackend::new("mf-ms", false, &[VideoCodec::H264])
             .behaving(EncodeBehaviour::HangAfter(5))
+            .gated(gate.clone())
             .arc(),
     ]);
     let m = mux(&j.job, &rg, None);
     let mut src = Pattern::new(size, rg.frames);
     src.flat = true;
-    let (e, took) = cancelled_after(&caps, &cfg, &m, &mut src, Duration::from_millis(400));
+    // Cancel once the hung frame's `send` has been entered.
+    let (e, took) = cancelled_when(
+        &caps,
+        &cfg,
+        &m,
+        &mut src,
+        move || gate.wait_entered(5),
+        || {},
+    );
     assert_eq!(e.code, "JOB_CANCELLED");
     assert!(took < Duration::from_secs(2), "cancelled after {took:?}");
     assert!(!m.path.exists(), "no export left in out/");

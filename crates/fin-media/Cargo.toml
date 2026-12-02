@@ -26,7 +26,7 @@ serde_json = "1"
 [dev-dependencies]
 # The preflight tests check each refusal against its catalogue row (#323 Task 4c review S1).
 fin-errors = { path = "../fin-errors" }
-# `captions::presets::with_catalogue`: a catalogue without a zone the compiled-in templates name.
+# `captions::presets::with_catalogue`: a catalogue without a zone the test fixtures' templates name.
 fin-core = { path = "../fin-core", features = ["test-work"] }
 fin-media = { path = ".", features = ["testing"] }
 # No `fork`/`timeout`, as in fin-core (the wasm32-wasip1 runs).

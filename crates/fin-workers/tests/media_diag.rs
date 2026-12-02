@@ -13,7 +13,9 @@ use fin_core::events::payloads::AdapterPinSource;
 use fin_core::events::{decode_payload, kind};
 use fin_jobs::HostMsg;
 use fin_media::jobs::{LookResult, MediaCapabilities};
-use media_support::{Fixture, av1_decoder, av1_hw_that_fails_to_open, gpu_or_skip, host_env, r};
+use media_support::{
+    Fixture, av1_decoder, av1_hw_that_fails_to_open, final_caps, gpu_or_skip, host_env, r,
+};
 use serde_json::json;
 use support::{Job, Proc, Run, no_calls, spawn_with};
 
@@ -215,7 +217,8 @@ fn capabilities_name_the_gpu_by_numbers_only() {
         return;
     }
     let mut p = warm_worker();
-    let run = caps(&mut p, &Job::new(), true);
+    // #1018: a final answer (a provisional one, under load, is asked for again).
+    let run = final_caps(|| caps(&mut p, &Job::new(), true), |r| r.result().clone());
     decodes(&run);
     let answer: MediaCapabilities = serde_json::from_value(run.result().clone()).unwrap();
     let sent = run.diags("media.capabilities");

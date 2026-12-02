@@ -21,6 +21,7 @@ import { CrashLoops } from "../src/plugins/crash-loops.ts";
 import type { ConfiguredHook } from "../src/hooks/config.ts";
 import { type HookAt, hookBlockedError } from "../src/hooks/engine.ts";
 import type { JobEngine } from "../src/jobs/engine.ts";
+import { RETIRE_GRACE_MS } from "../src/jobs/warm-worker.ts";
 import { JobEventSinkTag, memorySink } from "../src/jobs/events.ts";
 import { scopesOfJob } from "../src/jobs/job-scope.ts";
 import type { KindSpec } from "../src/jobs/kinds.ts";
@@ -33,6 +34,7 @@ import { crashLoopError, jobRow } from "../src/plugins/host/program.ts";
 import { libraryOnlyRights, rightsFor } from "../src/plugins/host/rights.ts";
 import { type InstalledFull, PluginTables } from "../src/plugins/tables.ts";
 import { CONSOLE as CONSOLE_P, LOCAL as LOCAL_P } from "../src/principal.ts";
+import { processGone, until } from "./support/jobs.ts";
 import { as, CONSOLE, code, failure, plugins, run } from "./support/plugins-fixture.ts";
 
 const PROBE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins", "probe", "main.mjs"), "utf8");
@@ -65,7 +67,11 @@ interface Rig {
   readonly s: Awaited<ReturnType<typeof f.setup>>;
   start(op: Record<string, unknown>, o?: RunOpts): Promise<JobView>;
   submit(op: Record<string, unknown>, o?: RunOpts): Promise<JobView>;
-  /** Three crashes in `o`'s scope, then waits for the loop's mark. */
+  /**
+   * Three crashes in `o`'s scope, then waits for the loop's mark. The mark is the synchronous gate
+   * (new jobs are refused at once); the scope's processes stop after it (`stopScope`: a retire grace
+   * of up to 2 s, then a kill), so a test that checks a process waits for it with `gone`.
+   */
   loop(o: RunOpts, done: () => boolean): Promise<void>;
 }
 
@@ -78,7 +84,7 @@ async function rig(): Promise<Rig> {
       testKinds: false,
       cgroups: "off",
       cores: 4,
-      timing: { killWaitMs: 2000, exitDrainMs: 100, hungMs: 1500 },
+      timing: { killWaitMs: 2000 },
       register: (r) => {
         host.register(r);
         r.registerKind(ECHO);
@@ -115,8 +121,7 @@ async function rig(): Promise<Rig> {
     },
     async loop(o, done) {
       for (let i = 0; i < 3; i++) expect((await r.submit({ op: "crash" }, { priority: "normal", ...o })).error?.code).toBe("PLUGIN_CRASHED");
-      for (let i = 0; i < 100 && !done(); i++) await new Promise((x) => setTimeout(x, 20));
-      expect(done()).toBe(true);
+      await until(done, 2_000);
     },
   };
   return r;
@@ -128,18 +133,13 @@ const pidOf = async (r: Rig, o: RunOpts): Promise<number> => {
   expect(v.state, JSON.stringify(v.error)).toBe("succeeded");
   return (v.result as { pid: number }).pid;
 };
-const exists = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0); // signal 0 only asks whether the process exists
-    return true;
-  } catch {
-    return false;
-  }
-};
-const alive = async (pid: number): Promise<boolean> => {
-  for (let i = 0; i < 100 && exists(pid); i++) await new Promise((x) => setTimeout(x, 20));
-  return exists(pid);
-};
+/**
+ * Waits until `pid` is gone: no such process, or one killed and not yet reaped (`processGone`). The
+ * stop gives a warm process `RETIRE_GRACE_MS` to exit and then kills it, and the probe lives until
+ * that kill (measured: gone 2.0 s after the loop's mark on a quiet host), so the strict bound is the
+ * grace plus 2 s, never the grace alone.
+ */
+const gone = (pid: number): Promise<true> => until(() => processGone(pid) || undefined, RETIRE_GRACE_MS + 2_000).then(() => true as const);
 
 describe("the key", () => {
   const crashed = (o: Partial<JobView>): JobView => ({ id: "j", family: "plugin", via: { plugin: `${ID}@1.0.0` }, error: { code: "PLUGIN_CRASHED", message: "m", details: {} }, ...o }) as unknown as JobView;
@@ -252,8 +252,9 @@ describe("runtime", () => {
     const keys = r.engine.workers().warm.filter((w) => w.family === "plugin").map((w) => bareKey(w.key).split("|")[1]);
     expect(keys).toEqual(["none", "none"]);
     await r.loop({ library: L1 }, () => looped(r, `library:${L1}`));
-    expect(await alive(lib)).toBe(false);
-    expect(exists(system)).toBe(true);
+    // The loop's mark comes before the stop: the library's process exits on the stop's own time.
+    expect(await gone(lib)).toBe(true);
+    expect(processGone(system)).toBe(false);
     expect(await pidOf(r, {})).toBe(system);
   });
 
@@ -326,7 +327,7 @@ describe("runtime", () => {
     await pidOf(r, { library: L1 });
     expect(r.host.scopedKeys().length).toBeGreaterThan(0);
     await run(r.s.h["plugin.disable"]({ id: ID }, as(CONSOLE)));
-    for (let i = 0; i < 100 && r.host.scopedKeys().length > 0; i++) await new Promise((x) => setTimeout(x, 20));
+    await until(() => r.host.scopedKeys().length === 0, 2_000);
     expect(r.host.scopedKeys()).toEqual([]);
   });
 

@@ -329,6 +329,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
         facts: resolved.facts,
         headers,
         reviews: deps.reviews,
+        origin,
         ...(host === undefined || tag !== "tx.commit" ? {} : { host }),
       };
       const outcome = yield* runPolicies(policies, input);

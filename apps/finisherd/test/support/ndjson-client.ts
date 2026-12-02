@@ -10,6 +10,7 @@ import { authDir, readKeyFile } from "../../src/auth/keys.ts";
 
 export { type Exit, type Frame, NdjsonClient, type Transcript } from "../../src/console/ndjson.ts";
 import { type Exit, NdjsonClient } from "../../src/console/ndjson.ts";
+import { deadline as waitUntil } from "./hang-guard.ts";
 
 export type CredentialName = "local" | "console";
 
@@ -140,8 +141,8 @@ export async function startServer(
   const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
   const file = join(serverData, "finisherd.json");
   // Loading the server takes a CPU-second or two and tens of seconds at load average 30: the callers' 5-20 s
-  // only guard against a hang, so on a loaded machine (not `FIN_STRICT_TIMING=1`) they get at least a minute.
-  const deadline = Date.now() + (process.env.FIN_STRICT_TIMING === "1" ? timeoutMs : Math.max(timeoutMs, 60_000));
+  // only guard against a hang (`hang-guard.ts`).
+  const deadline = waitUntil(timeoutMs);
   for (;;) {
     if (child.exitCode !== null) throw new Error(`finisherd exited ${child.exitCode}: ${stderr}`);
     if (existsSync(file)) {

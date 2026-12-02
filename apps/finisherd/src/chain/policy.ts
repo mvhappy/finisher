@@ -8,6 +8,7 @@ import type { WriteGuard } from "@finisher/core-types";
 import { Effect } from "effect";
 import type { PluginAuthorization, RunAuthorization } from "../agent/egress-authorization.ts";
 import type { EgressBinding } from "../agent/rules.ts";
+import type { AgentOrigin } from "../connections.ts";
 import { branchNotAllowed } from "./fixes.ts";
 import { protectedBranches } from "./protected.ts";
 import { type ChainProjects, type ChainReviews, resolveWrites } from "./resolve.ts";
@@ -71,6 +72,8 @@ export interface PolicyInput {
    * Task 9's channel, never a payload's): the plugin and command, and whether it is a dry run.
    */
   readonly host?: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly authorized?: RunAuthorization };
+  /** Where the connection's peer process comes from (`personPresent`): a person's principal from an agent's process is no person present (AM-Q6; the stage gate, #877). */
+  readonly origin?: () => AgentOrigin | undefined;
 }
 
 /** A rule's answer; `undefined`: no opinion. A `deny` or `ask` ends the stage. */
