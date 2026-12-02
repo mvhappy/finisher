@@ -8,4 +8,4 @@ Next step: lane C lands it; close #1027 citing the merge commit.
 
 Blockers/questions: none.
 
-Last verification: repro old 0/3 pass (2 fails each), new 3/3 (9/9); FIN_STRICT_TIMING=1 file 10/10; finisherd typecheck ok; gates 63/63.
+Last verification (review fixes): cargo test -p fin-workers 650 passed; repro old 0/3 pass, new 3/3 (9/9); FIN_STRICT_TIMING=1 file 10/10; typecheck ok; check-test-waits ok; gates 63/63.

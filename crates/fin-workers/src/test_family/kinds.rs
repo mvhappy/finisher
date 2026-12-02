@@ -207,8 +207,9 @@ fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     while current() != QosClass::Utility && Instant::now() < until && !released(ctx, gate) {
         sleep_or_cancel(&ctx.cancel_token(), 10)?;
     }
-    if current() == QosClass::Utility {
-        // Raised: a test that releases the gate only once the promote landed waits for this.
+    if gate.is_some() && current() == QosClass::Utility {
+        // Raised: a test that releases the gate only once the promote landed waits for this (an
+        // ungated run's events are unchanged).
         ctx.progress(Progress::new(1.0, ProgressUnit::Items));
     }
     wait_released(ctx, gate)?;

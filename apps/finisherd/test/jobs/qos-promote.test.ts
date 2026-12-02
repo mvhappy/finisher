@@ -36,8 +36,9 @@ function spawnQos(t: TestEngine, first: (job: string | undefined) => void = () =
 const GATE = "release";
 
 /**
- * A running `test.qos` job held until `release`: it ends once promoted or after `wait` (the
- * bound on a promote that never comes, not a window the test acts in), and released.
+ * A running `test.qos` job held until `release`: it stops waiting for a promote once promoted,
+ * released or after `wait` (the bound on a promote that never comes, not a window the test acts
+ * in), and ends only once released.
  */
 async function started(t: TestEngine, wait: number): Promise<string> {
   const v = await t.submit("test.qos", { waitMs: wait, releaseFile: GATE });
@@ -55,6 +56,18 @@ async function raised(t: TestEngine, id: string): Promise<void> {
   await until(() => t.events.some((e) => e.type === "progress" && e.job.id === id && e.job.progress?.done === 1));
 }
 
+/** The processes the host sends `promote` to, in order. */
+function promotes(t: TestEngine): number[] {
+  const host = hostOf(t.engine);
+  const send = host.send.bind(host);
+  const promoted: number[] = [];
+  host.send = (proc, msg) => {
+    if (msg.t === "promote") promoted.push(proc);
+    return send(proc, msg);
+  };
+  return promoted;
+}
+
 describe("promotion on join", () => {
   test("a_normal_request_joining_a_running_background_job_promotes_it", async () => {
     const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
@@ -70,11 +83,14 @@ describe("promotion on join", () => {
 
   test("a_background_resubmit_does_not_promote", async () => {
     const t = await testEngine({ testKinds: { overrides: BACKGROUND } });
+    const promoted = promotes(t);
     const id = await started(t, 0);
     expect((await t.submit("test.qos", { waitMs: 0, releaseFile: GATE })).id).toBe(id);
     release(t, id);
     const v = await t.wait(id);
     expect(v.result).toEqual({ before: LOWERED, class: LOWERED, encoderHangMs: 2000 * SCALE });
+    // The release could outrun a wrong `promote`: none went out at all.
+    expect(promoted).toEqual([]);
   });
 
   test("engine_promote_of_a_running_background_job_raises_it", async () => {
@@ -90,22 +106,18 @@ describe("promotion on join", () => {
 
   test("a_normal_job_is_never_promoted", async () => {
     const t = await testEngine();
+    const promoted = promotes(t);
     const id = await started(t, 0);
     t.engine.promote(id);
     release(t, id);
     const done = await t.wait(id);
     expect(done.result).toEqual({ before: "default", class: "default", encoderHangMs: 2000 });
+    expect(promoted).toEqual([]);
   });
 
   test("the_helpers_of_a_promoted_job_get_promote_too", async () => {
     const t = await testEngine({ testKinds: { overrides: { "test.helper": { defaultPriority: "background", qos: "background" } } } });
-    const host = hostOf(t.engine);
-    const send = host.send.bind(host);
-    const promoted: number[] = [];
-    host.send = (proc, msg) => {
-      if (msg.t === "promote") promoted.push(proc);
-      return send(proc, msg);
-    };
+    const promoted = promotes(t);
     const v = await t.submit("test.helper", { releaseFile: GATE });
     await until(() => t.engine.workers().processes.filter((p) => p.job === v.id && p.pid !== undefined).length === 2);
     t.engine.promote(v.id);

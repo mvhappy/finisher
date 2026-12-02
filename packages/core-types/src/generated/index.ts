@@ -16385,9 +16385,9 @@ export interface TestProgressFloodParams {
 }
 /**
  * `test.qos`: reports its QoS class at the start (`before`), sends a progress of 0, then
- * waits (checking cancel) until a `promote` raised it to utility (then sends a progress of
- * 1), `waitMs` passed or `releaseFile` exists in the job's `tmp/`, then until that file
- * (if given) exists.
+ * waits (checking cancel) until a `promote` raised it to utility (then, with `releaseFile`,
+ * sends a progress of 1), `waitMs` passed or `releaseFile` exists in the job's `tmp/`, then
+ * until that file (if given) exists.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestQosParams".

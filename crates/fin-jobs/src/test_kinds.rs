@@ -122,9 +122,9 @@ params! {
         pub fail_until: Option<u32>,
     }
     /// `test.qos`: reports its QoS class at the start (`before`), sends a progress of 0, then
-    /// waits (checking cancel) until a `promote` raised it to utility (then sends a progress of
-    /// 1), `waitMs` passed or `releaseFile` exists in the job's `tmp/`, then until that file
-    /// (if given) exists.
+    /// waits (checking cancel) until a `promote` raised it to utility (then, with `releaseFile`,
+    /// sends a progress of 1), `waitMs` passed or `releaseFile` exists in the job's `tmp/`, then
+    /// until that file (if given) exists.
     QosParams as "TestQosParams" {
         pub wait_ms: u64,
         /// A gate the test controls: the job cannot end before the test creates this file.
