@@ -4,7 +4,7 @@ Goal: `fin guide` topics from packs (`@pub/pack:slug`), a role's `prompt.skills`
 `kind:skills` in `HOST_FEATURES`. Seam: `agent/definitions/pack-content.ts`.
 
 Status:
-- Stacked on T10 (on T9: T8 2ca2be781, T4b 09e293351, final T7 2f12e1be2, final #877 9bd2cf958). The manifest-backed reader
+- Stacked on T10 (on T9: T8 1a88c71d3, T4b eb267b9ec, final T7 2f12e1be2, final #877 9bd2cf958). The manifest-backed reader
   lists skills (T8's `Skill`, `parseSkill`); `prompt.skills` takes T8's name rule (`name_ref`).
 - Review items fixed: 1 (production reader), 3 (start checks bare slugs against host topics and
   bundled packs' skills), 6 (`@a/cuts:rough-cut` refused), 7 (synthetic path); optional ones done.
