@@ -297,10 +297,12 @@ fn plan_refuses_incompatible_host_api_platform_and_node() {
 fn plan_refuses_unconsumable_kind() {
     let fx = Fx::new();
     let mut m = content("@acme/pack", "1.0.0");
-    m["contributes"]["skills"] = json!([{ "file": "styles/bold.json" }]);
+    // `rubrics` stays unconsumable until sub-project 10 (fc §8.1); `skills`, `roles` and
+    // `prompts` are typed manifest fields since 8J Task 8.
+    m["contributes"]["rubrics"] = json!([{ "file": "styles/bold.json" }]);
     let e = fx.plan_target(fx.target(&m, &default_files())).unwrap_err();
     assert_eq!(e.code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
-    assert_eq!(e.details["kind"], json!("skills"));
+    assert_eq!(e.details["kind"], json!("rubrics"));
 }
 
 #[test]
