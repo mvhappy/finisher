@@ -43,8 +43,8 @@ function env(): NodeJS.ProcessEnv {
   return rest;
 }
 
-async function start(): Promise<RunningServer> {
-  server = await startServer(serverData, 15_000, env());
+async function start(timeoutMs = 15_000): Promise<RunningServer> {
+  server = await startServer(serverData, timeoutMs, env());
   return server;
 }
 
@@ -340,24 +340,33 @@ describe("read-only, service and confirmed commands", () => {
     expect(nonsense!.code).toBe(2);
   });
 
-  // One `finisherd` process (#1058): each costs ~1 CPU-s to load, which a loaded machine stretches
-  // past the test's budget. The refusal is checked on the server the console then stops (not on a
-  // second one started after it), and `stop` runs in-process without a terminal (as a spawned
-  // `finisherd stop` with piped stdio does; the spawned console's exit codes are held by
-  // `read_only_commands_run_without_tty` and `console_without_server_is_server_unavailable`).
-  test("stop_shuts_down_gracefully", async () => {
-    const s = await start();
-    const exited = new Promise<number | null>((r) => (s.child.exitCode !== null ? r(s.child.exitCode) : s.child.once("exit", r)));
-    // `fin` is not the owner: `server.stop` is human-only for it, and the server keeps running.
-    const local = await connectProved(s, "local");
-    expect(codeOf(await local.call("server.stop", {}))).toBe("HUMAN_ONLY");
-    await local.close();
-    expect(s.child.exitCode).toBeNull();
-    const r = await run(["stop"], NOT_A_TERMINAL);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("stopped");
-    expect(await exited).toBe(0);
-    expect(existsSync(join(serverData, "finisherd.json"))).toBe(false);
+  // #1058: the test is the stop, not the server's start. A `finisherd` costs ~1 CPU-s to load,
+  // which a loaded machine stretches past vitest's 5 s, so the start is this block's fixture with
+  // its own budget (`SERVER_START_MS`), and the body loads no other `finisherd`: the refusal is
+  // checked on the server the console then stops (not on a second one), and `stop` runs in-process
+  // without a terminal, as a spawned `finisherd stop` with piped stdio does (the spawned console's
+  // exit codes are held by `read_only_commands_run_without_tty` and
+  // `console_without_server_is_server_unavailable`).
+  describe("stop", () => {
+    const SERVER_START_MS = 60_000;
+    let s: RunningServer;
+    beforeEach(async () => {
+      s = await start(SERVER_START_MS);
+    }, SERVER_START_MS + 10_000);
+
+    test("stop_shuts_down_gracefully", async () => {
+      const exited = new Promise<number | null>((r) => (s.child.exitCode !== null ? r(s.child.exitCode) : s.child.once("exit", r)));
+      // `fin` is not the owner: `server.stop` is human-only for it, and the server keeps running.
+      const local = await connectProved(s, "local");
+      expect(codeOf(await local.call("server.stop", {}))).toBe("HUMAN_ONLY");
+      await local.close();
+      expect(s.child.exitCode).toBeNull();
+      const r = await run(["stop"], NOT_A_TERMINAL);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("stopped");
+      expect(await exited).toBe(0);
+      expect(existsSync(join(serverData, "finisherd.json"))).toBe(false);
+    });
   });
 
   test("audit_purge_with_the_word_typed_is_audited", async () => {
