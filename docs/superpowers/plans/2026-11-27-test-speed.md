@@ -273,6 +273,68 @@ against `forks`, `isolate` on and off where tests allow it, and file parallelism
 suite and on the slow files of Task 9, and check that the same tests pass. Shard the slow analysis
 and media files only where their tests are independent.
 
+**Outcome 2026-12-02 (#1049): not adopted — keep defaults (`vitest 5.0.5`, `pool: forks`,
+`isolate: true`, `fileParallelism: true`, no sharding).**
+
+First measured on a shared, thermally limited 6-vCPU VM through `heavy` (3 workers, load 2-3.6),
+vitest 5.0.5, Task 9's six slow files together, 3 runs each (every run 98 passed and 5 skipped):
+
+| Config (6-vCPU VM, 5.0.5 slow6) | Median | Range |
+|---|---|---|
+| forks, isolate (default) | 20.9 s | 20.7-22.7 s |
+| forks, no isolate | 20.8 s | 20.6-21.1 s |
+| threads, isolate | 21.3 s | 21.2-21.8 s |
+| threads, no isolate | 21.2 s | 21.0-21.4 s |
+| forks, isolate, no file parallelism | 31.8 s | 31.8-31.9 s |
+
+Full suite (647 test files: 643 passed, 4 skipped; 9956 tests: 9891 passed, 1 expected fail, 63
+skipped, 1 todo) and vitest 5.1.1 measured on a low-memory 8-vCPU Linux VM through `heavy`
+(`--maxWorkers=3`, `TMPDIR=/tmp`, `CPUQuota=300%`, `MemoryMax=8G`):
+
+| Version & Config (8-vCPU VM, full suite) | Median | Range | Result |
+|---|---|---|---|
+| 5.0.5 — forks, isolate (default) | 2158.7 s | 2087.6-2229.8 s (load 2.5-7.4) | PASS 2/2 (643/4 files, 9891/1/63/1 tests; 95% tests, 5% import) |
+| 5.0.5 — forks, no isolate | — (OOM) | ~1178-1315 s to OOM | FAIL + OOM 2/2 (30 tests failed in 4 files, then systemd `oom-kill` at 8 GiB ~20 min in) |
+| 5.0.5 — threads, isolate | — (timeout) | ~3450 s aborted; 300 s cap | FAIL + TIMEOUT 2/2 (717+ failures across 63 files in 58 min; 187+ in 5 min cap) |
+| 5.0.5 — threads, no isolate | — (timeout) | 1200 s cap; 300 s cap | FAIL + TIMEOUT 2/2 (504+ failures in 20 min cap; 187+ in 5 min cap) |
+| 5.1.1 — forks, isolate | 2119.6 s | 2089.8-2149.4 s (load 5.9-9.4) | 1 flake / 1 PASS (r1: 1 fail in `binding.test.ts`; r2: full pass; 95% tests, 5% import) |
+
+Same-machine comparison on Task 9's six slow files (8-vCPU VM, `--maxWorkers=3`, interleaved,
+3 runs each, every run 6 files, 98 passed, 5 skipped; 5.1.1 passed `pnpm check:npm-age` with all
+251 locked packages ≥7 days old):
+
+| Version & Config (8-vCPU VM, slow6) | Median | Range | Result |
+|---|---|---|---|
+| 5.0.5 — forks, isolate | 31.3 s | 26.8-31.6 s (load 4.3-8.0) | PASS 3/3 |
+| 5.0.5 — threads, isolate | 30.3 s | 27.6-31.8 s (load 4.6-8.0) | PASS 3/3 |
+| 5.1.1 — forks, isolate | 27.5 s | 27.2-41.8 s (load 3.9-10.7) | PASS 3/3 |
+| 5.1.1 — threads, isolate | 28.8 s | 24.2-47.4 s (load 6.3-10.7) | PASS 3/3 |
+
+**Why nothing was adopted:**
+- **`pool: threads` breaks the full suite.** `finisherd` calls `process.umask()` during boot, which
+  Node.js forbids inside `worker_threads` (`TypeError: Setting process.umask() is not supported in
+  workers`, failing 42/43 tests in `agent-auto-merge.test.ts` and 717+ tests across the suite, plus
+  60 s hook timeouts and leaked `fin-workers watchdog` children pinned to the shared worker-thread
+  main PID). Task 9's six slow files only passed on `threads` because they did not hit that path.
+- **`isolate: false` corrupts state and OOMs.** Shared module state leaks finalized SQLite handles
+  (`Error: statement has been finalized` in `PluginTables.installed`, `apps/finisherd/src/plugins/tables.ts:298`),
+  deterministically failing 30 tests across `analysis-kind.test.ts` (16),
+  `plugins-calls-analysis.test.ts` (11), `agent-claude-account.test.ts` (2), and
+  `guard-run.test.ts` (1), and retained per-file state hits `heavy`'s 8 GiB `MemoryMax` cgroup
+  limit ~20 min into the suite.
+- **`fileParallelism: false` regresses** by +52 % on the slow-file slice (20.9 s -> 31.8 s).
+- **`vitest 5.1.1` gives no clear win.** Both 5.0.5 and 5.1.1 spend 95 % of wall time inside tests
+  and 5 % in imports; full-suite medians differ by <2 % within load noise (2158.7 s vs 2119.6 s,
+  overlapping ranges), slow-file ranges overlap under host load, and 5.1.1 hit a lease flake in
+  `packages/fin-node/test/binding.test.ts` on run 1.
+- **No sharding needed.** None of Task 9's six files are in the full suite's top 15 slowest files
+  (`analysis-stage` is ~18 s; the slowest file overall is `agent-claude-session.test.ts` at 166 s,
+  under 8 % of total wall time).
+
+**Pitfall:** run with a short `TMPDIR` (e.g. `/tmp`). Under a long agent-harness `TMPDIR`,
+finisherd refuses its socket path (`SOCKET_PATH_TOO_LONG`, 108 bytes), and the full suite fails
+878 tests and takes 68 min, mostly hooks waiting out their 60 s timeout.
+
 ### Task 15: incremental gates
 
 Skip a gate step whose inputs are unchanged since the last green run on the same tree state

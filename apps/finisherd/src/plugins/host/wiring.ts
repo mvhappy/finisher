@@ -1,6 +1,6 @@
 // The plugin host's wiring in the server (sp8b Tasks 4, 5, 7, 9; out of `main.ts`, 8C Task 15):
 // the plugin tables, developer mode's `@dev` row, the host with its roots, the plugin commands,
-// the kinds the host registers with the engine (8C's `plugin.analyze` among them), and what the transports serve. `main.ts` calls
+// the kinds the host registers with the engine (8C's `plugin.analyze` and 8L's `plugin.file` among them), and what the transports serve. `main.ts` calls
 // these in its own order: `pluginWiring` before the job engine, `register` with the engine's
 // kinds, `bind` once it started, `watch` and `serve` once credentials, devices and sessions exist,
 // `served` with the handlers' layers.
@@ -19,6 +19,7 @@ import type { Credentials } from "../../auth/credentials.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry, KindSpec } from "../../jobs/kinds.ts";
 import { analyzeKind, installedAnalyzers } from "../../jobs/kinds/analyze.ts";
+import { fileKind } from "../../jobs/kinds/plugin.file.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
 import { layerPlugins, type PluginsOptions } from "../registries.ts";
 import { pluginRecordsOf } from "../agent-access.ts";
@@ -73,6 +74,8 @@ export const pluginWiring = (d: PluginWiringDeps) =>
         // A test-hooks build may widen the bundled speech analyzer's languages (Decision 24).
         setAnalyzerSource(withTestLanguages(analyzerSourceOf({ serverData: d.serverData, tables })));
         r.registerKind(analyzeKind({ serverData: d.serverData, host, tables, analyses: () => d.analyses, ort: () => locateOrt(), modelDirs: readyModelDirs(d.serverData, d.control.db), chosen: chosenModels(d.control.db) }) as unknown as KindSpec);
+        // 8L Task 4: file commands run as cold `plugin.file` jobs; their directions' commits and placements come with Tasks 5-6.
+        r.registerKind(fileKind({ serverData: d.serverData, host, tables }) as unknown as KindSpec);
       },
       /** The started engine: stops go to it, its job ends feed the crash loop and `analysis.run` events (8C Task 21). */
       bind: (engine: JobEngine): void => {
