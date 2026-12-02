@@ -722,6 +722,93 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     expect(held(tables.installedFull("@acme/tool")!)).toBeUndefined();
   });
 
+  /**
+   * A start whose sweep cannot read `unreadable` (their trust stores held past the wait); after it
+   * only `still` stay unreadable, until `readable()`.
+   */
+  async function startWithout(s: Setup, unreadable: ReadonlyArray<string>, still: ReadonlyArray<string> = []) {
+    const lookup = s.native.revocations.bind(s.native);
+    let failing = unreadable;
+    s.native.revocations = async (id: string, json: string) => {
+      if (failing.includes(id)) throw Object.assign(new Error("lock: held for 30 s"), { code: "IO_ERROR", details: { op: "lock", reason: "timedOut" }, finNode: true });
+      return lookup(id, json);
+    };
+    const tables = new PluginTables(f.control);
+    await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
+    failing = still;
+    return { tables, held: advisoriesHold(tables), readable: () => (s.native.revocations = lookup) };
+  }
+
+  test("a_generation_missing_a_delegated_role_refuses_and_holds", async () => {
+    // Fable ruling on #877: a role file missing from the generation `current` names read as a
+    // publisher with no targets, so no advisories. It is an error: an enable is refused, and at
+    // start the root's jobs are held.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await run(s.life.disable("@acme/pack"));
+    const trust = join(f.serverData, "plugins", "trust", s.reg.rootSha256);
+    const gen = readdirOrEmpty(trust).find((n) => n.startsWith("gen-"))!;
+    const roles = readdirOrEmpty(join(trust, gen, "roles"));
+    expect(roles.length).toBeGreaterThan(0);
+    for (const r of roles) rmSync(join(trust, gen, "roles", r));
+    const e = await failure(s.life.enable("@acme/pack"));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["REGISTRY_INVALID", "trustStore"]);
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false });
+    const tables = new PluginTables(f.control);
+    await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
+    expect(advisoriesHold(tables)(tables.installedFull("@acme/pack")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
+  });
+
+  test("removing_a_held_registry_ends_its_hold", async () => {
+    // Review (codex): a hold outlived its registry and blocked its plugins' jobs for ever. It goes
+    // with the registry; the plugins installed from it then follow the removal rules: they stay
+    // installed and run, no registry's advisories apply to them (none trusts their root), and an
+    // update needs a person's plan naming a registry.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    const { tables, held } = await startWithout(s, ["team"]);
+    expect(held(tables.installedFull("@acme/pack")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
+    await run(s.plugins.remove("team"));
+    expect(held(tables.installedFull("@acme/pack")!)).toBeUndefined();
+  });
+
+  test("a_reused_id_on_another_root_never_clears_the_old_roots_hold", async () => {
+    // Holds are the root's, not the id's: re-adding `team` on another root and reading it says
+    // nothing of the old root's advisories, so the rows verified under it stay held while a
+    // registry still trusts that root (`mirror`), until a sweep reads that root.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await run(s.plugins.add({ cfg: { id: "mirror", path: s.reg.dir }, root: { kind: "sha256", sha256: s.reg.rootSha256 } }, CONSOLE));
+    await install(s, "@acme/pack", { registry: "team" });
+    const { tables, held, readable } = await startWithout(s, ["team", "mirror"], ["mirror"]);
+    await swapRegistry(s, f.registry({ packages: ["@acme/pack@2.0.0"] }));
+    await run(s.plugins.applyAdvisories());
+    expect(held(tables.installedFull("@acme/pack")!)?.code).toBe("PLUGIN_RUNTIME_UNAVAILABLE");
+    // The rule that ends it: a sweep that reads the old root (through `mirror`).
+    readable();
+    await run(s.plugins.refresh("mirror", CONSOLE));
+    expect(held(tables.installedFull("@acme/pack")!)).toBeUndefined();
+  });
+
+  test("a_failing_audit_insert_leaves_the_revocation_for_the_next_sweep", async () => {
+    // Review (codex): the audit swallowed a failed insert, so a revocation committed unaudited.
+    // The state change and its audit row commit together or not at all.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    const strict = s.audit.appendStrict.bind(s.audit);
+    s.audit.appendStrict = () => {
+      throw new Error("database or disk is full");
+    };
+    await Effect.runPromiseExit(s.plugins.refresh("team", CONSOLE));
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "active", enabled: true });
+    expect(s.rows().filter((r) => r.kind === "plugin.revoke")).toEqual([]);
+    // The next sweep applies it, audited.
+    s.audit.appendStrict = strict;
+    await run(s.plugins.applyAdvisories());
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
+    expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => r.details.pluginId)).toEqual(["@acme/pack"]);
+  });
+
   test("a_revocations_audit_row_is_written_with_it_before_its_processes_stop", async () => {
     // Review (codex): the state change and its audit row are one transaction, written before
     // the wait for the plugin's processes to stop.

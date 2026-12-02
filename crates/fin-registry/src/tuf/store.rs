@@ -263,20 +263,38 @@ impl TrustStore {
                 ),
             ));
         }
-        // Every committed generation holds all three (`commit` writes a refresh's whole set): one
-        // without them is damaged, never "no targets", which would read as no advisories (review,
-        // codex).
         for name in ["timestamp.json", "snapshot.json", "targets.json"] {
-            let Some(b) = read_opt(&dir.join(name))? else {
-                return Err(TufError::invalid(
-                    "trustStore",
-                    format!("{} is missing {name}", dir.display()),
-                ));
-            };
-            out.insert(name.to_string(), b);
+            if let Some(b) = read_opt(&dir.join(name))? {
+                out.insert(name.to_string(), b);
+            }
+        }
+        // What `commit` writes: a refresh's whole set (timestamp, snapshot, targets, roles), or a
+        // fast-forward recovery's, the previous generation less its timestamp and snapshot. So
+        // timestamp and snapshot come together, and a snapshot comes with the targets it names;
+        // anything else is damaged, never "no targets", which would read as no advisories
+        // (review, codex).
+        let has = |n: &str| out.contains_key(n);
+        let missing = match (has("timestamp.json"), has("snapshot.json"), has("targets.json")) {
+            (true, false, _) => Some("snapshot.json"),
+            (false, true, _) => Some("timestamp.json"),
+            (true, true, false) => Some("targets.json"),
+            _ => None,
+        };
+        if let Some(name) = missing {
+            return Err(TufError::invalid(
+                "trustStore",
+                format!("{} is missing {name}", dir.display()),
+            ));
         }
         let roles = dir.join("roles");
-        if let Ok(entries) = fs::read_dir(&roles) {
+        // No `roles/` is a generation without delegations; any other failure to list it is an
+        // error, never "no roles" (review, codex).
+        let entries = match fs::read_dir(&roles) {
+            Ok(entries) => Some(entries),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(TufError::io("list", &roles, e)),
+        };
+        if let Some(entries) = entries {
             for e in entries {
                 let e = e.map_err(|e| TufError::io("list", &roles, e))?;
                 let name = e.file_name().to_string_lossy().into_owned();

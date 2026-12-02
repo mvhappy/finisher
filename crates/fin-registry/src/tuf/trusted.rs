@@ -538,13 +538,52 @@ impl Trusted {
                 roles.insert(role.to_string(), parse(name, bytes)?);
             }
         }
-        Ok(Trusted {
+        let trusted = Trusted {
             root,
             timestamp: get(files, "timestamp.json")?,
             snapshot: get(files, "snapshot.json")?,
             targets: get(files, "targets.json")?,
             roles,
             kept,
-        })
+        };
+        trusted.roles_whole()?;
+        Ok(trusted)
+    }
+
+    /// Every role the trusted `targets` delegates and the snapshot lists is in the generation,
+    /// at the snapshot's version (`promoted_files` commits exactly those): one missing or of
+    /// another version is a damaged store, never a publisher with no targets, which would read
+    /// as no advisories (review, codex; Fable ruling on #877).
+    fn roles_whole(&self) -> Result<(), TufError> {
+        let (Some(targets), Some(snapshot)) = (&self.targets, &self.snapshot) else {
+            return Ok(());
+        };
+        let Some(d) = &targets.signed.delegations else {
+            return Ok(());
+        };
+        for role in &d.roles {
+            let Some(meta) = snapshot.signed.meta.get(&format!("{}.json", role.name)) else {
+                continue;
+            };
+            match self.roles.get(&role.name) {
+                Some(r) if r.signed.version == meta.version => {}
+                Some(r) => {
+                    return Err(TufError::invalid(
+                        "trustStore",
+                        format!(
+                            "the trusted role {} is version {}, not the {} the snapshot names",
+                            role.name, r.signed.version, meta.version
+                        ),
+                    ));
+                }
+                None => {
+                    return Err(TufError::invalid(
+                        "trustStore",
+                        format!("the trusted generation is missing the role {}", role.name),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }

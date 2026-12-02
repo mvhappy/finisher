@@ -26,14 +26,14 @@ export interface AdvisoryDeps {
   readonly clock: () => number;
   /** A code plugin's processes stop. */
   readonly stopCode: (id: string, opts?: Parameters<PluginHostHooks["stop"]>[1]) => Effect.Effect<void>;
-  /** The audit log (`plugin.revoke` rows). */
-  readonly audit: Pick<Audit, "append">;
+  /** The audit log (`plugin.revoke` rows, written with `appendStrict` in the revocation's transaction). */
+  readonly audit: Pick<Audit, "appendStrict">;
 }
 
 export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: AdvisoryDeps) {
-  /** A revocation's audit row, written with its state change. */
+  /** A revocation's audit row, written with its state change: if it cannot be, neither is (it throws). */
   const audit = (r: Revoked, registryId: string, by: AuditedBy): void =>
-    log.append({ kind: "plugin.revoke", principal: { kind: by.kind, id: by.id }, outcome: "ok", code: "PLUGIN_REVOKED", details: { pluginId: r.id, version: r.version, registryId, code: "PLUGIN_REVOKED" } });
+    log.appendStrict({ kind: "plugin.revoke", principal: { kind: by.kind, id: by.id }, outcome: "ok", code: "PLUGIN_REVOKED", details: { pluginId: r.id, version: r.version, registryId, code: "PLUGIN_REVOKED" } });
 
   /**
    * Revokes the versions of registry `id` a signed `disable` advisory names (any principal's
@@ -44,8 +44,12 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
    */
   const revoke = (id: string, by: AuditedBy): Effect.Effect<Revoked[], FinError> =>
     Effect.gen(function* () {
-      const rows = tables.installed().filter((p) => p.registryId === id && p.state !== "revoked" && tables.installedRootMatches(p.id));
-      if (rows.length === 0) return [];
+      // The rows verified under the root `id` has now, whichever registry id they were installed
+      // through (registries on one root share its metadata; an id reused on another root leaves
+      // its old rows to the old root's registries). Read even with none: a sweep that ends a
+      // root's hold must have read that root (review, codex).
+      const root = tables.rootOf(id);
+      const rows = root === undefined ? [] : tables.installed().filter((p) => p.state !== "revoked" && tables.installedFull(p.id)?.rootSha256 === root);
       const hits = yield* attemptJson<Revoked[]>(() => native.revocations(id, JSON.stringify(rows.map((p) => ({ id: p.id, version: p.version })))));
       yield* Effect.try({
         try: () =>
@@ -84,11 +88,12 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
         for (const r of tables.registries()) {
           const read = yield* Effect.exit(revoke(r.id, by));
           if (Exit.isFailure(read)) {
-            if (atStart) unread(tables, r.id, true);
+            if (atStart) unread(tables, r.rootSha256, true);
             if (r.id === required) return yield* Effect.failCause(read.cause);
             continue;
           }
-          unread(tables, r.id, false);
+          // This root's metadata was read: its hold (whichever registry id it was recorded through) ends.
+          unread(tables, r.rootSha256, false);
           out.push(...read.value);
         }
         return out;
@@ -116,23 +121,39 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
 
 const UNREAD = "plugins.advisoriesUnread.";
 
-/** Records (or clears) that registry `id`'s advisories could not be read at start: a `meta` row, no migration. */
-function unread(tables: PluginTables, id: string, on: boolean): void {
+/**
+ * Records (or clears) that the advisories of trust root `root` could not be read at start: a
+ * `meta` row, no migration. Keyed by the root, not the registry id (review, codex): only a read
+ * of that root's metadata ends it, never one of another root under a reused id.
+ */
+function unread(tables: PluginTables, root: string, on: boolean): void {
   const db = tables.store.db;
-  if (on) db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING").run(UNREAD + id);
-  else db.prepare("DELETE FROM meta WHERE key = ?").run(UNREAD + id);
+  if (on) db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING").run(UNREAD + root);
+  else db.prepare("DELETE FROM meta WHERE key = ?").run(UNREAD + root);
 }
 
 /**
- * The dispatch guard of a registry whose advisories could not be read at start (review, codex):
- * a disable nobody applied may stand there, so its plugins' jobs are refused (retryable) until a
- * sweep reads it: a refresh, an approval or an enable, or the next start. Other registries' run.
+ * Registry `id` (root `root`) was removed: the hold of its root ends with it unless another
+ * registry still trusts that root (review, codex). The plugins installed from it then follow the
+ * removal rules: they stay installed and run, no registry's advisories apply to them (none trusts
+ * their root), and an update needs a person's plan naming a registry. Called in the removal's step.
  */
-export function advisoriesHold(tables: PluginTables): (row: { readonly id: string; readonly registryId?: string | undefined }) => FinError | undefined {
+export function holdRemoved(tables: PluginTables, root: string): void {
+  if (!tables.registries().some((r) => r.rootSha256 === root)) unread(tables, root, false);
+}
+
+/**
+ * The dispatch guard of a trust root whose advisories could not be read at start (review, codex):
+ * a disable nobody applied may stand there, so the jobs of plugins verified under that root (the
+ * installed row's `rootSha256`, its provenance) are refused (retryable) until a sweep reads the
+ * root: a refresh, an approval or an enable, or the next start; or until no registry trusts the
+ * root any more (`holdRemoved`). Other roots' jobs run.
+ */
+export function advisoriesHold(tables: PluginTables): (row: { readonly id: string; readonly rootSha256?: string | null | undefined }) => FinError | undefined {
   return (row) => {
     const keys = tables.store.db.prepare("SELECT key FROM meta WHERE key LIKE ?").all(`${UNREAD}%`) as Array<{ key: string }>;
     const held = new Set(keys.map((k) => k.key.slice(UNREAD.length)));
-    if (!held.has(row.registryId as string)) return undefined;
+    if (!held.has(row.rootSha256 as string)) return undefined;
     return finError(
       "PLUGIN_RUNTIME_UNAVAILABLE",
       `${row.id}'s registry could not be checked for advisories at start, so its jobs wait`,

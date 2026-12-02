@@ -74,6 +74,41 @@ fn delegated_targets_resolve() {
     assert_eq!(e.code, "PUBLISHER_NOT_DELEGATED");
 }
 
+/// Review (codex; Fable ruling on #877): the generation `current` names without the role file it
+/// committed for a delegation read as a publisher with no targets, so no advisories. A role the
+/// trusted `targets` delegates and the snapshot lists must be there, at the snapshot's version.
+#[test]
+fn a_generation_missing_a_role_it_delegates_is_an_error() {
+    let mut r = Reg::new(None);
+    let acme = r.publisher("acme");
+    r.b.publish(&r.pkg("@acme/pack", "1.0.0"), &acme).unwrap();
+    let mut c = r.client();
+    r.refresh(&mut c).unwrap();
+    let sha = sha256_hex(&r.b.first_root_bytes().unwrap());
+    let dir = r.trust.join(&sha);
+    let generation = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("gen-"))
+        })
+        .unwrap();
+    let role = generation.join("roles").join("acme.json");
+    let kept = std::fs::read(&role).unwrap();
+    std::fs::remove_file(&role).unwrap();
+    let Err(e) = TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()) else {
+        panic!("a generation missing a role file opened");
+    };
+    assert_eq!(
+        (e.code, e.details["reason"].clone()),
+        ("REGISTRY_INVALID", json!("trustStore"))
+    );
+    std::fs::write(&role, &kept).unwrap();
+    assert!(TrustedRepo::open(TrustStore::new(&r.trust, &sha).unwrap()).is_ok());
+}
+
 #[test]
 fn custom_metadata_round_trips() {
     let mut r = Reg::new(Some(30));

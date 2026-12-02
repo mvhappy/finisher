@@ -9,6 +9,7 @@
 // - `control.db`'s `registries` rows and fin-registry's folders are reconciled at start (a
 //   crash between the two writes leaves one without the other).
 import { Registry } from "@finisher/fin-node";
+import { holdRemoved } from "./advisories.ts";
 import type { FinError, InstalledRow, PendingFound, PluginInfoResult, PluginSearchRequest, RefreshResult, RegistryAddRequest, RegistryEntry, RegistryListResult, RegistryRefreshResult } from "@finisher/contracts";
 import type { Listing, PluginInfo, RefreshReport, RegistryList, RegistryStatus } from "@finisher/core-types";
 import { Context, Effect, Layer } from "effect";
@@ -127,7 +128,7 @@ export interface MakePluginsOptions {
 }
 
 /** An audit log that records nothing, for services made without one. */
-const NO_AUDIT = { append: () => undefined } as unknown as Audit;
+const NO_AUDIT = { append: () => undefined, appendStrict: () => undefined } as unknown as Audit;
 
 /** The plugins of the server whose data is `serverData` (`native` is its `Registry`). */
 export function makePlugins(serverData: string, native: Registry, tables: PluginTables, clock: () => number = Date.now, options: MakePluginsOptions = {}): PluginsShape {
@@ -215,8 +216,11 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       }))),
     remove: (id) =>
       lifecycle.exclusive(Effect.uninterruptible(Effect.gen(function* () {
+        const root = tables.rootOf(id);
         yield* attempt(() => native.registryRemove(id));
         tables.removeRegistry(id);
+        // Its root's hold goes with it, unless another registry trusts that root (review, codex).
+        if (root !== undefined) holdRemoved(tables, root);
       }))),
     // A native step alone (no row), uninterruptible like the others.
     forget: (rootSha256) => lifecycle.exclusive(Effect.uninterruptible(attempt(() => native.registryForget(rootSha256)))),

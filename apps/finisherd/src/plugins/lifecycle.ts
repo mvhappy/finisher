@@ -69,7 +69,7 @@ export interface LifecycleDeps extends PlanDeps {
    */
   readonly changed?: Effect.Effect<void>;
   /** The audit log: revocations are audited in the step that applies them (`advisories.ts`). */
-  readonly audit?: Pick<Audit, "append">;
+  readonly audit?: Pick<Audit, "appendStrict">;
   /**
    * The code plugins' processes (sp8b Task 5): stopped on disable, revocation, removal and an
    * update; asked whether a code plugin can be enabled here. Without it (8A's tests), code
@@ -131,7 +131,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
   let madeHere: Set<string> | undefined;
   const stagedHere = (e: Effect.Effect<InstallPlan, FinError>) => Effect.tap(e, (p) => Effect.sync(() => madeHere?.add(p.planId)));
 
-  const { applyAdvisories, refreshAndRevoke } = makeAdvisories({ native, tables, clock, stopCode, audit: deps.audit ?? { append: () => undefined } });
+  const { applyAdvisories, refreshAndRevoke } = makeAdvisories({ native, tables, clock, stopCode, audit: deps.audit ?? { appendStrict: () => undefined } });
   /**
    * What runs first in an approval or an enable (`applyAdvisories`): `required` is the registry
    * of the plugin the step is for, read when the step runs; failing to read it fails the step.

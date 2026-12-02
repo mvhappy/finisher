@@ -30,10 +30,10 @@ fn the_wait_is_named_and_bounded() {
     assert_eq!(super::STORE_LOCK_WAIT, Duration::from_secs(30));
 }
 
-/// Review (codex): a committed generation without one of its role files read as "no targets",
-/// so a registry's advisories read as none. A generation `current` names must be whole.
+/// Review (codex): a committed generation without its targets read as "no targets", so a
+/// registry's advisories read as none. A generation `current` names must be one `commit` writes.
 #[test]
-fn a_committed_generation_missing_a_role_file_is_an_error() {
+fn a_committed_generation_missing_a_file_it_was_written_with_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let store = TrustStore::new(dir.path(), &"b".repeat(64)).unwrap();
     let files: std::collections::BTreeMap<String, Vec<u8>> =
@@ -55,6 +55,12 @@ fn a_committed_generation_missing_a_role_file_is_an_error() {
         assert_eq!(e.details["reason"], "trustStore");
         std::fs::write(&p, kept).unwrap();
     }
+    // A fast-forward recovery's generation (after an online-key rotation) has no timestamp and
+    // snapshot; that is whole.
+    for name in ["timestamp.json", "snapshot.json"] {
+        std::fs::remove_file(store.dir().join("gen-1").join(name)).unwrap();
+    }
+    assert_eq!(store.current().unwrap().len(), 1);
     // A store that never committed a generation has none to read, which is not an error.
     let fresh = TrustStore::new(dir.path(), &"c".repeat(64)).unwrap();
     assert!(fresh.current().unwrap().is_empty());
