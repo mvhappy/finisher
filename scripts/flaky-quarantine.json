@@ -20,11 +20,6 @@
     "added": "2026-12-01"
   },
   {
-    "id": "apps/finisherd/test/jobs/restart.test.ts > restart restart_reruns_on_succeeded",
-    "issue": 1045,
-    "added": "2026-12-01"
-  },
-  {
     "id": "apps/finisherd/test/plugins-crash-loop-project.test.ts > runtime library_loop_leaves_system_jobs_running: only the processes that served the library stop",
     "issue": 1040,
     "added": "2026-12-01"
@@ -32,11 +27,6 @@
   {
     "id": "apps/finisherd/test/reviews-rederive.test.ts > re-derivation rederive_makes_at_most_64_per_load",
     "issue": 1023,
-    "added": "2026-12-01"
-  },
-  {
-    "id": "apps/finisherd/test/template-size-check.test.ts > the backstop of a look's sized check (#569) an export's direct checkSized joining a look's queued sized job keeps the backstop off it",
-    "issue": 1037,
     "added": "2026-12-01"
   },
   {
