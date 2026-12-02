@@ -5,8 +5,8 @@
 //! fork source; reads go on, and other branches stay writable. A failed seed rebuild keeps
 //! it, with `fin project rebuild` as the fix.
 
-mod integration_support;
-mod seed_support;
+use crate::integration_support;
+use crate::seed_support;
 
 use fin_core::events::names::DETAIL_KEYS;
 use fin_core::{CommittedTx, CoreError, Op, SCHEMA_VERSION, Tx};

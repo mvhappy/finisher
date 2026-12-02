@@ -3,7 +3,7 @@
 //! `recovered-*` name. Import's "exported by this server" test compares device hashes, of
 //! every server id this database has known (`meta serverIds`), so a renewal keeps its own.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

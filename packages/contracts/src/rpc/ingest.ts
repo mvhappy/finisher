@@ -15,7 +15,7 @@ export const RPCS = [
   Rpc.make("ingest.status", { payload: IngestSessionPayload, success: IngestStatusSuccess, error: FinError }),
   /** The caller's own sessions only. */
   Rpc.make("ingest.list", { payload: IngestListPayload, success: IngestListSuccess, error: FinError }),
-  /** Deletes the staging at once and frees the reservation. */
+  /** An open session: deletes the staging at once and frees the reservation. A placing session is not cancelled; it finishes. */
   Rpc.make("ingest.cancel", { payload: IngestSessionPayload, success: IngestCancelSuccess, error: FinError }),
 ] as const;
 

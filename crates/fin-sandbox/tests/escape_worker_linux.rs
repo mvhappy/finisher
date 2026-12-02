@@ -62,7 +62,6 @@ impl Tree {
         WorkerInput {
             tmp: self.p("srv/jobs/j1/tmp"),
             caches: vec![self.p("srv/cache/fonts")],
-            gpu_caches: vec![],
             devices: vec![
                 // A read-write row must be a character device (tests cannot `mknod`).
                 DeviceRule {
@@ -87,7 +86,6 @@ impl Tree {
             tmp: self.p("srv/jobs/w1/tmp"),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: self.p("srv"),
             scope: WorkerScope::Warm {
                 worker_dir: self.p("srv/jobs/w1"),
@@ -102,7 +100,6 @@ impl Tree {
             tmp: self.p("srv/jobs/j1/helpers/h1/tmp"),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: self.p("srv"),
             scope: WorkerScope::Helper {
                 job_dir: self.p("srv/jobs/j1"),

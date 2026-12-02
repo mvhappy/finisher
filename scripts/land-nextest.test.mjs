@@ -169,7 +169,9 @@ test("LAND_RUST_RUNNER=nextest without nextest is the machine's fault: run exits
 test("build writes nextest's reuse metadata; run and rerun then pass it and build nothing", { skip: SKIP }, () => {
   const s = setup({ reports: [junit([["fin-a::t", "x", "failure"]]), junit([["fin-a::t", "x", "ok"]])], exits: [100, 0] });
   const meta = JSON.stringify({ packages: [], target_directory: s.target, workspace_root: "/w" });
-  // A fake cargo for the build: metadata, an empty `test --no-run`, a binaries list.
+  // A fake cargo for the build: metadata, a `test --no-run` that builds no test but the make_fixture example
+  // (land-rust-tests.mjs requires it, #1034), a binaries list.
+  const example = JSON.stringify({ reason: "compiler-artifact", manifest_path: "/w/Cargo.toml", profile: { test: false }, target: { name: "make_fixture", kind: ["example"], src_path: "/w/examples/make_fixture.rs" }, executable: "/t/release/examples/make_fixture" });
   const bin = fixtureRoot({});
   writeFileSync(join(bin, "cargo"), `#!/bin/sh
 case "$1 $2" in
@@ -177,6 +179,7 @@ case "$1 $2" in
   "nextest list") echo '{"rust-build-meta":{},"rust-binaries":{}}'; exit 0 ;;
 esac
 [ "$1" = metadata ] && { echo '${meta}'; exit 0; }
+[ "$1" = test ] && echo '${example}'
 exit 0
 `);
   chmodSync(join(bin, "cargo"), 0o755);

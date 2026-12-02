@@ -7,7 +7,7 @@
 //! sync storage, with an optional gap. The reference model resolves that tree directly, by
 //! segment, with the rules of spec §3.6 (line epoch = highest epoch in the line).
 
-mod chain_support;
+use crate::chain_support;
 
 use std::collections::BTreeSet;
 

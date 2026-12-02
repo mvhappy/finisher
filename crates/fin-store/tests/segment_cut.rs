@@ -6,7 +6,7 @@
 //! a batch of any kinds, on any branch, is one segment, and compaction packs across what used
 //! to be a raise. These are #59's cases re-blessed to that.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 

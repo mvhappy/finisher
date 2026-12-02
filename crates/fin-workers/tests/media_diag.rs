@@ -6,8 +6,8 @@
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use fin_core::events::payloads::AdapterPinSource;
 use fin_core::events::{decode_payload, kind};

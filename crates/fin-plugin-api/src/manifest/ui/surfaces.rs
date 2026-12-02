@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::expr::Expr;
 use super::vocab::{CommandCall, Element, FieldInput, Text};
+use super::zones::{DensitySize, DockZone};
 use crate::schema_subset::SchemaSubset;
 
 /// A status-bar entry: an icon, text and progress, and a command its click runs.
@@ -100,6 +101,18 @@ pub struct Pane {
     pub state: Option<SchemaSubset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depends_on: Option<Vec<String>>,
+    /// Dock zones this pane supports (fc §5.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zones: Option<Vec<DockZone>>,
+    /// Default dock zone for this pane (requires `zones` and must be in `zones`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_zone: Option<DockZone>,
+    /// Minimum size in the host's density units (fc §5.16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<DensitySize>,
+    /// Preferred size in the host's density units (fc §5.16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_size: Option<DensitySize>,
 }
 
 /// One entry of an inspector section: a param (kernel or the plugin's own effect's) or a slot
