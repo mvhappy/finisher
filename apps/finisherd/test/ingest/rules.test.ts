@@ -1,7 +1,7 @@
 // Remote ingest, Task 1 (plan 2026-11-28-remote-ingest, Decision 5): the chain refuses every
 // `ingest.*` call from a principal that is not a paired device with `SCOPE_DENIED`, whatever
 // scopes it holds (the console holds `project.ingest` too); and `server.hello` does not list
-// the RPCs until Task 6's chunk route lands (a client shows import once `ingest.begin` is listed).
+// the RPCs until Task 7's placement lands (a client shows import once `ingest.begin` is listed).
 import { type FinError, type FinRpcTag, type Principal, SCOPES } from "@finisher/contracts";
 import { Effect, Exit } from "effect";
 import { describe, expect, test } from "vitest";

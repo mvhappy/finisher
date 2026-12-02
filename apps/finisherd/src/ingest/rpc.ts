@@ -3,15 +3,16 @@
 // only a paired device (`only: "pairedDevices"`, Decision 5); `ingest.begin` checks the caller
 // is a live device, then the project's folder against the device's roots (`projectFolder`). A
 // server without the sessions wired (no server data) answers `SERVER_UNAVAILABLE`. The handlers
-// answer, but `server.hello` does not advertise them (`UNBUILT_RPCS`) until Task 6's chunk route
-// lands: a client turns import on when `ingest.begin` is listed, and it could not send a byte.
+// answer and Task 6's chunk route takes the bytes, but `server.hello` does not advertise them
+// (`UNBUILT_RPCS`) until Task 7's placement lands: a client turns import on when `ingest.begin`
+// is listed, and its uploads would never be placed.
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
 import { finError } from "../errors.ts";
 import { type HandlerCtx, handlersOf } from "../handler-ctx.ts";
 import { type IngestApi, projectFolder } from "./api.ts";
 
-/** The RPCs `server.hello` does not advertise: hidden until Task 6's chunk route lands (Task 6 deletes this set). */
+/** The RPCs `server.hello` does not advertise: hidden until Task 7's placement lands (Task 7 deletes this set). */
 export const UNBUILT_RPCS: ReadonlySet<string> = new Set(["ingest.begin", "ingest.resume", "ingest.status", "ingest.list", "ingest.cancel"]);
 
 const unavailable = (): FinError => finError("SERVER_UNAVAILABLE", "uploads are not served here", { feature: "ingest" });

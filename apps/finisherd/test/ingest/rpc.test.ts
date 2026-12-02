@@ -418,12 +418,12 @@ describe("the session's token", () => {
       wireIngest({ serverData: join(tmp, "sd"), control, audit: { append: () => undefined }, tickets: { onDrop: (h) => void hooks.push(h) }, devices: { get: (id) => (live.has(id) ? { id } : undefined) }, clock: () => now }, { volume, storageOf, rootIdentity, fingerprintAt }),
     );
     expect(hooks).toHaveLength(1);
-    const a = await run(wired.begin(DEV_A, req(), { id: PROJECT, dir: projectDir }));
-    const b = await run(wired.begin(DEV_B, req(), { id: PROJECT, dir: projectDir }));
+    const a = await run(wired.api.begin(DEV_A, req(), { id: PROJECT, dir: projectDir }));
+    const b = await run(wired.api.begin(DEV_B, req(), { id: PROJECT, dir: projectDir }));
     if (a.kind !== "session" || b.kind !== "session") throw new Error("expected sessions");
     hooks[0]!((p) => p.kind === "device" && p.id === DEV_A.id);
-    expect(wired.check(a.token, a.session)).toBeUndefined();
-    expect(wired.check(b.token, b.session)?.id).toBe(b.session);
+    expect(wired.api.check(a.token, a.session)).toBeUndefined();
+    expect(wired.api.check(b.token, b.session)?.id).toBe(b.session);
     // Its sessions stay for the revoke path to end (Task 8); a resume over a live connection mints again.
     expect(store.own(a.session, DEV_A.id)?.state).toBe("open");
   });

@@ -1,18 +1,22 @@
 // Remote ingest's wiring (plan 2026-11-28-remote-ingest; Task 5): one call from `main.ts`. Makes
 // the staging root `<server-data>/ingest/` (owner-only, never through a link), the session store
 // over control.db, the sessions' tokens (dropped with a revoked device's tickets,
-// `Tickets.onDrop`) and the `ingest.*` sessions, served to the handlers as `IngestTag`. Tasks 6–8
-// add the chunk route, the finish and the sweeper here.
+// `Tickets.onDrop`) and the `ingest.*` sessions, served to the handlers as `IngestTag`; and the
+// chunk route (Task 6, `http.ts`) for each listener, its requests in flight shared by both
+// (`server.hello` still hides `ingest.*` until Task 7). Tasks 7–8 add the finish and the sweeper
+// here.
 import { stat } from "node:fs/promises";
-import { libraryCanonicalRoot, ingestDiscard, ingestOpen, ingestPlacedName, probeBeneath } from "@finisher/fin-node";
+import { libraryCanonicalRoot, ingestDiscard, ingestOpen, ingestPlacedName, ingestResume, ingestWrite, probeBeneath } from "@finisher/fin-node";
 import { Context, Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { Tickets } from "../auth/tickets.ts";
 import { type ServerStartError, startFailure } from "../config.ts";
 import { mkdirSafe } from "../jobs/fsafe.ts";
+import type { ListenerPolicy } from "../http/policy.ts";
 import { readServerSettings } from "../net/server-settings.ts";
 import { IngestApi, type IngestApiDeps } from "./api.ts";
+import { IngestFlights, type IngestRequestHandler, makeIngestHttp } from "./http.ts";
 import { limitsOf, volumeOf } from "./quota.ts";
 import { IngestStore } from "./store.ts";
 import { IngestTokens } from "./tokens.ts";
@@ -28,6 +32,14 @@ export interface WireIngestDeps {
   /** The paired devices: a live one by id. */
   readonly devices: { readonly get: (id: string) => object | undefined };
   readonly clock?: (() => number) | undefined;
+  /** Whether a project is open here: a closed one pauses its sessions' chunks (owner question 8). */
+  readonly projectOpen?: (projectId: string) => boolean;
+}
+
+/** The sessions (the handlers' `IngestTag`) and the chunk route of a listener. */
+export interface IngestWiring {
+  readonly api: IngestApi;
+  readonly http: (policy: ListenerPolicy) => IngestRequestHandler;
 }
 
 /** The file-system probes the sessions use, as built (a test passes fakes). */
@@ -44,8 +56,8 @@ const probesOf = (serverData: string): Probes => ({
   fingerprintAt: async (root, path) => (JSON.parse(await probeBeneath(root, path)) as { fingerprint: string }).fingerprint,
 });
 
-/** The `ingest.*` sessions over this server's data and control store. */
-export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Effect.Effect<IngestApi, ServerStartError> {
+/** The `ingest.*` sessions over this server's data and control store, and their chunk route. */
+export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Effect.Effect<IngestWiring, ServerStartError> {
   return Effect.gen(function* () {
     const stagingDir = yield* Effect.tryPromise({ try: () => mkdirSafe(d.serverData, "ingest"), catch: startFailure });
     const now = d.clock ?? Date.now;
@@ -59,12 +71,15 @@ export function wireIngest(d: WireIngestDeps, probes: Partial<Probes> = {}): Eff
       ...probesOf(d.serverData),
       ...probes,
       placedName: ingestPlacedName,
-      staging: { open: ingestOpen, discard: ingestDiscard },
+      staging: { open: ingestOpen, discard: ingestDiscard, resume: ingestResume },
       deviceLive: (id) => d.devices.get(id) !== undefined,
       audit: d.audit,
       log: (m) => void process.stderr.write(`finisherd: ${m}\n`),
     });
     d.tickets.onDrop((pred) => api.dropWhere(pred));
-    return api;
+    const flights = new IngestFlights();
+    const log = (m: string) => void process.stderr.write(`finisherd: ${m}\n`);
+    const projectOpen = d.projectOpen ?? (() => true);
+    return { api, http: (policy) => makeIngestHttp({ sessions: api, write: ingestWrite, projectOpen, flights, log }, policy) };
   });
 }
