@@ -21,3 +21,8 @@ export function packRole(pack, json) {
 export function packAgentContent(dir) {
   return JSON.parse(sync(() => native.packAgentContent(dir)));
 }
+
+/** A skill file's text (8J Task 11): `parseRole`'s answer, its `sha256` the file's bytes'. */
+export function parseSkill(text) {
+  return JSON.parse(sync(() => native.parseSkill(text)));
+}

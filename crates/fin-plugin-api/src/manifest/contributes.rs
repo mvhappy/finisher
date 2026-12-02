@@ -357,6 +357,9 @@ struct ContributesSchema {
     /// Saved-prompt files (package paths), once the host announces `kind:prompts` (8J Task 10).
     #[serde(default)]
     prompts: Vec<String>,
+    /// Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).
+    #[serde(default)]
+    skills: Vec<String>,
 }
 
 impl JsonSchema for Contributes {

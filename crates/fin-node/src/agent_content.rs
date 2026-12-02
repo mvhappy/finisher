@@ -17,14 +17,17 @@
 //! `packAgentContent` (8J Tasks 9 to 11) is an installed plugin's agent-facing content, read from
 //! its folder (an absolute path: a store folder, or a developer plugin's own): each file its
 //! manifest lists under a kind the host consumes, parsed as install validation parses it, with
-//! its hash: `{ok: true, id, roles: [{definition, sha256}], prompts: [...]}`. A pack whose folder no longer
+//! its hash: `{ok: true, id, roles: [{definition, sha256}], prompts: [...], skills: [...]}`.
+//!
+//! `parseSkill` (8J Task 11) is a skill file's text (Markdown with its front matter), answered as
+//! `parseRole` answers, its `sha256` the file's bytes'. A pack whose folder no longer
 //! holds what was validated (a file missing, grown past the cap or no longer parsing) is refused
 //! whole, `{ok: false, file, reason, message, problem?}`, as `Registry.packContent` refuses one.
 
 use std::path::Path;
 
 use fin_plugin_api::definitions::{
-    Parsed, Problem, parse_role as role, parse_saved_prompt as prompt,
+    Parsed, Problem, parse_role as role, parse_saved_prompt as prompt, parse_skill as skill,
 };
 use fin_plugin_api::validate::MAX_AGENT_CONTENT_BYTES;
 use fin_plugin_api::{MANIFEST_FILE, Manifest, PackageFiles, PluginId};
@@ -78,6 +81,12 @@ pub fn parse_saved_prompt(json: String) -> Result<String> {
     Ok(answer(prompt(&json)))
 }
 
+/// A skill file's text, parsed and checked (module docs).
+#[napi(catch_unwind)]
+pub fn parse_skill(text: String) -> Result<String> {
+    Ok(answer(skill(&text)))
+}
+
 /// The agent-facing content of the installed plugin in `dir` (module docs).
 #[napi(catch_unwind)]
 pub fn pack_agent_content(dir: String) -> Result<String> {
@@ -112,7 +121,12 @@ fn read_pack(dir: &Path) -> std::result::Result<Value, Value> {
     let prompts = read_kind(&files, c.prompts.as_deref(), "prompt", |t| {
         prompt(t).map(|p| json!({ "definition": p.definition, "sha256": p.sha256 }))
     })?;
-    Ok(json!({ "ok": true, "id": m.id.to_string(), "roles": roles, "prompts": prompts }))
+    let skills = read_kind(&files, c.skills.as_deref(), "skill", |t| {
+        skill(t).map(|p| json!({ "definition": p.definition, "sha256": p.sha256 }))
+    })?;
+    Ok(
+        json!({ "ok": true, "id": m.id.to_string(), "roles": roles, "prompts": prompts, "skills": skills }),
+    )
 }
 
 /// Each file of one kind, in manifest order, through `parse`; the first that fails refuses the pack.

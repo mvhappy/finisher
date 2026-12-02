@@ -89,6 +89,7 @@ const EXPORT_NAMES = [
   "packRole",
   "parseRole",
   "parseSavedPrompt",
+  "parseSkill",
   "permissionRisks",
   "pipeClientOpenFlags",
   "placeContentOnce",

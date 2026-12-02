@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 
 /** The agent content kinds a bundled pack lists, by their `contributes` key. */
-export type BundledKind = "prompts" | "roles";
+export type BundledKind = "prompts" | "roles" | "skills";
 
 /** One agent content file of a bundled pack. */
 export interface BundledFile {

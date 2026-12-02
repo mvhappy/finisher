@@ -4884,6 +4884,14 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "skills": {
+          "default": [],
+          "description": "Skill files (package paths, `<slug>.md`), once the host announces `kind:skills` (8J Task 11).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -27513,6 +27521,41 @@
           "type": "object"
         }
       ]
+    },
+    "Skill": {
+      "description": "A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`:\na Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the\nwhole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.",
+      "properties": {
+        "slug": {
+          "description": "The local name, a lower-case slug; the file is named `<slug>.md`.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "One line, at most 120 characters: what `fin guide` lists and a role's prompt names.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The Markdown after the front matter, trimmed.",
+          "type": "string"
+        },
+        "title": {
+          "description": "The topic's title.",
+          "type": "string"
+        },
+        "version": {
+          "description": "The topic's revision, a positive integer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slug",
+        "title",
+        "summary",
+        "version",
+        "text"
+      ],
+      "type": "object"
     },
     "SkippedFile": {
       "additionalProperties": false,

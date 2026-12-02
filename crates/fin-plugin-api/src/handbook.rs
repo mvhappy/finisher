@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
-use crate::definitions::{RoleDefinition, SavedPrompt};
+use crate::definitions::{RoleDefinition, SavedPrompt, Skill};
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
@@ -41,24 +41,6 @@ pub struct HandbookRow {
     pub schema: Option<Value>,
 }
 
-/// A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`:
-/// a Markdown file whose front matter holds exactly these four keys, the whole file at most 1,200
-/// tokens. Agent-facing content: medium risk, never auto-updated, shown line by line in the plan.
-// T8: the manifest's entry is a package path (`contributes.skills`); retype this row to that item,
-// and drop this stand-in, once Task 8 adds `definitions/skill.rs`.
-#[derive(JsonSchema)]
-#[allow(dead_code)]
-struct SkillTopic {
-    /// The local name, a lower-case slug; the file is named `<slug>.md`.
-    slug: String,
-    /// The topic's title.
-    title: String,
-    /// One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
-    summary: String,
-    /// The topic's revision, a positive integer.
-    version: u32,
-}
-
 fn schema_of<T: JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null)
 }
@@ -75,8 +57,8 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Roles => schema_of::<RoleDefinition>(),
         // A `prompts` entry is a package path; what it contributes is the saved-prompt file (8J Task 10).
         ContributionKind::Prompts => schema_of::<SavedPrompt>(),
-        // 8J Task 11: a pack's `fin guide` topics.
-        ContributionKind::Skills => schema_of::<SkillTopic>(),
+        // A `skills` entry is a package path; what it contributes is the skill file (8J Task 11).
+        ContributionKind::Skills => schema_of::<Skill>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
         _ => return None,

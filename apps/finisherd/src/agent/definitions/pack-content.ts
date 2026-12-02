@@ -6,9 +6,8 @@
 //
 // A definition here has already passed install validation (Task 8), so a consumer checks only
 // what needs the rest of the server (a prompt's role, a skill's use), at use.
-import { createHash } from "node:crypto";
-import type { RoleDefinition, SavedPrompt } from "@finisher/core-types";
-import { packAgentContent, parseRole, parseSavedPrompt } from "@finisher/fin-node";
+import type { RoleDefinition, SavedPrompt, Skill } from "@finisher/core-types";
+import { packAgentContent, parseRole, parseSavedPrompt, parseSkill } from "@finisher/fin-node";
 import { diagnostics, shortName } from "../../plugins/provenance.ts";
 import type { InstalledFull } from "../../plugins/tables.ts";
 
@@ -47,24 +46,13 @@ export interface PackDefinition<T> {
   readonly definition: T;
 }
 
-/** A skill: a `fin guide` topic (Task 11). */
-// T8: replaced by the generated `SkillDefinition` once `definitions/skill.rs` exists.
-export interface PackSkill {
-  readonly slug: string;
-  readonly title: string;
-  readonly summary: string;
-  readonly version: number;
-  /** The topic's text. */
-  readonly text: string;
-}
-
 export interface PackContent {
   /** The saved prompts of every enabled pack. */
   prompts(): readonly PackDefinition<SavedPrompt>[];
   /** The roles of every enabled pack. */
   roles(): readonly PackDefinition<RoleDefinition>[];
   /** The skills of every enabled pack. */
-  skills(): readonly PackDefinition<PackSkill>[];
+  skills(): readonly PackDefinition<Skill>[];
 }
 
 const idOf = (pack: string, local: string) => `${pack}:${local}`;
@@ -95,7 +83,7 @@ export interface ManifestPackDeps {
 }
 
 /**
- * The enabled plugins' validated `contributes.roles` and `prompts` (8J Tasks 9, 10), read from each one's folder by
+ * The enabled plugins' validated `contributes.roles`, `prompts` and `skills` (8J Tasks 9 to 11), read from each one's folder by
  * fin-node's `packAgentContent` as install validation read them, each with the provenance its row
  * gives (`provenance.ts`). A plugin that is disabled, revoked or crash-looped lists nothing; one
  * whose folder no longer holds what was validated lists nothing and is logged once. Read again
@@ -107,6 +95,7 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
   let seen = "";
   let roles: PackDefinition<RoleDefinition>[] = [];
   let prompts: PackDefinition<SavedPrompt>[] = [];
+  let skills: PackDefinition<Skill>[] = [];
   const logged = new Set<string>();
   d.onChange(() => {
     stale = true;
@@ -114,6 +103,7 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
   const read = (): void => {
     roles = [];
     prompts = [];
+    skills = [];
     for (const row of d.rows()) {
       if (!row.enabled || row.state !== "active") continue;
       const who = diagnostics.inClear(row) ? row.id : "an installed plugin";
@@ -131,9 +121,10 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
       }
       const named = shortName.flag(row);
       const source = row.source as PackSource;
-      const entry = <T>(f: { readonly definition: T & { readonly name: string }; readonly sha256: string }): PackDefinition<T> => ({ id: idOf(row.id, f.definition.name), pack: row.id, local: f.definition.name, source, shortName: named, sha256: f.sha256, definition: f.definition });
-      roles.push(...got.roles.map(entry));
-      prompts.push(...got.prompts.map(entry));
+      const entry = <T>(local: string, f: { readonly definition: T; readonly sha256: string }): PackDefinition<T> => ({ id: idOf(row.id, local), pack: row.id, local, source, shortName: named, sha256: f.sha256, definition: f.definition });
+      roles.push(...got.roles.map((f) => entry(f.definition.name, f)));
+      prompts.push(...got.prompts.map((f) => entry(f.definition.name, f)));
+      skills.push(...got.skills.map((f) => entry(f.definition.slug, f)));
     }
   };
   const current = (): void => {
@@ -147,7 +138,7 @@ export function manifestPackContent(d: ManifestPackDeps): LivePackContent {
   return {
     prompts: () => (current(), prompts),
     roles: () => (current(), roles),
-    skills: () => [],
+    skills: () => (current(), skills),
     refresh: () => {
       ready = true;
       stale = true;
@@ -163,12 +154,12 @@ export interface InMemoryPack {
   readonly source: PackSource;
   readonly prompts?: readonly unknown[];
   readonly roles?: readonly unknown[];
-  readonly skills?: readonly PackSkill[];
+  readonly skills?: readonly Skill[];
 }
 
-/** A definition's text through fin-node's parser, as install validation reads it (a bad one throws: a test's mistake). */
+/** A definition's text (a file's, or its JSON value) through fin-node's parser, as install validation reads it (a bad one throws: a test's mistake). */
 function parsed<T>(read: (json: string) => { readonly ok: true; readonly definition: T; readonly sha256: string } | { readonly ok: false; readonly field: string; readonly message: string }, raw: unknown, pack: string): { definition: T; sha256: string } {
-  const r = read(JSON.stringify(raw));
+  const r = read(typeof raw === "string" ? raw : JSON.stringify(raw));
   if (!r.ok) throw new Error(`in-memory pack ${pack}: ${r.field}: ${r.message}`);
   return { definition: r.definition, sha256: r.sha256 };
 }
@@ -177,7 +168,7 @@ function parsed<T>(read: (json: string) => { readonly ok: true; readonly definit
 export function inMemoryPackContent(packs: readonly InMemoryPack[]): PackContent {
   const prompts: PackDefinition<SavedPrompt>[] = [];
   const roles: PackDefinition<RoleDefinition>[] = [];
-  const skills: PackDefinition<PackSkill>[] = [];
+  const skills: PackDefinition<Skill>[] = [];
   for (const p of packs) {
     const named = shortName.flag(p);
     for (const raw of p.prompts ?? []) {
@@ -189,9 +180,10 @@ export function inMemoryPackContent(packs: readonly InMemoryPack[]): PackContent
       roles.push({ id: idOf(p.pack, definition.name), pack: p.pack, local: definition.name, source: p.source, shortName: named, sha256, definition });
     }
     for (const s of p.skills ?? []) {
-      // T8: the skill's hash is the crate's, once there is one.
-      const sha256 = createHash("sha256").update(JSON.stringify(s)).digest("hex");
-      skills.push({ id: idOf(p.pack, s.slug), pack: p.pack, local: s.slug, source: p.source, shortName: named, sha256, definition: s });
+      // The skill as its file would hold it, through the crate's parser (its hash the file's).
+      const file = `---\nslug: ${s.slug}\ntitle: ${s.title}\nsummary: ${s.summary}\nversion: ${s.version}\n---\n\n${s.text}\n`;
+      const { definition, sha256 } = parsed<Skill>(parseSkill, file, p.pack);
+      skills.push({ id: idOf(p.pack, definition.slug), pack: p.pack, local: definition.slug, source: p.source, shortName: named, sha256, definition });
     }
   }
   return { prompts: () => prompts, roles: () => roles, skills: () => skills };

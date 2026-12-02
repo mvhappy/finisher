@@ -122,7 +122,7 @@ Entry fields:
 
 ### `kind:skills`
 
-A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`: a Markdown file whose front matter holds exactly these four keys, the whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated, shown line by line in the plan.
+A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`: a Markdown file whose front matter holds exactly `slug`, `title`, `summary` and `version`, the whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated.
 
 To rely on it, add `"requires": ["kind:skills"]` to the manifest.
 
@@ -130,6 +130,7 @@ Entry fields:
 
 - `slug` (required): The local name, a lower-case slug; the file is named `<slug>.md`.
 - `summary` (required): One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
+- `text` (required): The Markdown after the front matter, trimmed.
 - `title` (required): The topic's title.
 - `version` (required): The topic's revision, a positive integer.
 

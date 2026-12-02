@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { inMemoryPackContent, NO_PACK_CONTENT, type PackContent, type PackDefinition, type PackSkill, type PackSource } from "../src/agent/definitions/pack-content.ts";
+import type { Skill } from "@finisher/core-types";
+import { inMemoryPackContent, NO_PACK_CONTENT, type PackContent, type PackDefinition, type PackSource } from "../src/agent/definitions/pack-content.ts";
 import { checkBundleTopicNames, guideTopics } from "../src/agent/definitions/skills.ts";
 import { BLOCK_MAX_TOKENS, BUNDLED_TOPICS, checkRoleTopics, guide, rolePromptOf, tokensOf, TOPIC_MAX_TOKENS, type GuideAnswer } from "../src/agent/guide.ts";
 import { BUNDLED_ROLES, type Role } from "../src/agent/roles.ts";
@@ -17,7 +18,7 @@ import { AgentServer, code, open } from "./support/agent-server.ts";
 import { ok } from "./support/ndjson-client.ts";
 
 /** A registry pack's skill as the seam hands it (`shortName` false: only a bundled pack's takes a bare name). */
-const skill = (pack: string, slug: string, over: Partial<PackSkill> = {}, source: PackSource = "registry"): PackDefinition<PackSkill> => ({
+const skill = (pack: string, slug: string, over: Partial<Skill> = {}, source: PackSource = "registry"): PackDefinition<Skill> => ({
   id: `${pack}:${slug}`,
   pack,
   local: slug,
@@ -27,7 +28,7 @@ const skill = (pack: string, slug: string, over: Partial<PackSkill> = {}, source
   definition: { slug, title: `Title of ${slug}`, summary: `What ${slug} covers`, version: 1, text: `Steps for ${slug}.`, ...over },
 });
 /** A source whose skills are read afresh by each call (a test enables and disables packs). */
-const contentOf = (skills: () => readonly PackDefinition<PackSkill>[]): PackContent => ({ ...NO_PACK_CONTENT, skills });
+const contentOf = (skills: () => readonly PackDefinition<Skill>[]): PackContent => ({ ...NO_PACK_CONTENT, skills });
 const ROUGH = skill("@acme/cuts", "rough-cut");
 const NOTES = skill("@acme/cuts", "grade-notes");
 const OTHER = skill("@other/tools", "loudness");
@@ -120,7 +121,7 @@ describe("topics from packs", () => {
 
   test("missing_topic_problem_at_use", async () => {
     // The pack is enabled when the role is read, and gone (disabled, removed) at use.
-    let enabled: readonly PackDefinition<PackSkill>[] = [ROUGH, NOTES];
+    let enabled: readonly PackDefinition<Skill>[] = [ROUGH, NOTES];
     const content = contentOf(() => enabled);
     const role = roleNaming("colour-matching", "@acme/cuts:rough-cut", "@acme/cuts:grade-notes");
     expect(await listed(guideTopics(BUNDLED_TOPICS, content), role)).toEqual(["colour-matching", "@acme/cuts:rough-cut", "@acme/cuts:grade-notes"]);
@@ -144,12 +145,12 @@ describe("topics from packs", () => {
     const dirty = skill("@acme/cuts", "dirty", {
       title: "Cuts in /srv/My Data/p1",
       summary: "See C:\\Users\\me\\cut.mov",
-      text: "Open /home/runner/proj/cut.mov, then /srv/My Data/p1/render.mov and C:\\Users\\me\\a.mov.\nKeep ./rel/path and https://example.com/a/b, and `fin edit trim`.",
+      text: "Open /opt/example/proj/cut.mov, then /srv/My Data/p1/render.mov and C:\\Users\\me\\a.mov.\nKeep ./rel/path and https://example.com/a/b, and `fin edit trim`.",
     });
     const topics = guideTopics(BUNDLED_TOPICS, contentOf(() => [dirty]), undefined, rootStripper(["/srv/My Data"]));
     const t = topics.get("@acme/cuts:dirty")!;
     for (const s of [t.title, t.summary, t.text]) {
-      expect(s).not.toMatch(/\/home\/|\/srv\/|My Data|C:\\|Users/);
+      expect(s).not.toMatch(/\/opt\/|\/srv\/|My Data|C:\\|Users/);
     }
     expect(t.title).toBe("Cuts in <path>");
     expect(t.summary).toBe("See <path>");
@@ -160,8 +161,24 @@ describe("topics from packs", () => {
     for (const [slug, b] of BUNDLED_TOPICS) expect(topics.get(slug)).toBe(b);
   });
 
+  test("a scrubbed topic stays within the budget: one the scrub would grow past it is left out", async () => {
+    const raw = (t: { slug: string; title: string; summary: string; version: number; text: string }) => `---\nslug: ${t.slug}\ntitle: ${t.title}\nsummary: ${t.summary}\nversion: ${t.version}\n---\n${t.text}`;
+    // Short locations (`/a`) scrub to a longer `<path>`: a file at the budget grows past it.
+    const base = skill("@acme/cuts", "paths", { text: "" });
+    const room = TOPIC_MAX_TOKENS * 4 - raw(base.definition).length;
+    const grows = skill("@acme/cuts", "paths", { text: "/a, ".repeat(Math.floor(room / 4)) });
+    expect(tokensOf(raw(grows.definition))).toBeLessThanOrEqual(TOPIC_MAX_TOKENS);
+    const shrinks = skill("@acme/cuts", "shrinks", { text: "/srv/My Data/p1/a.mov ".repeat(40) });
+    const topics = guideTopics(BUNDLED_TOPICS, contentOf(() => [grows, shrinks]), undefined, rootStripper(["/srv/My Data"]));
+    expect(topics.has("@acme/cuts:paths")).toBe(false);
+    const kept = topics.get("@acme/cuts:shrinks")!;
+    expect(kept.text).toContain("<path>");
+    // What is served is the scrubbed topic, counted as its file would be.
+    for (const [id, t] of topics) if (id.startsWith("@")) expect(tokensOf(raw({ ...t, slug: id.slice(id.indexOf(":") + 1), version: t.version }))).toBeLessThanOrEqual(TOPIC_MAX_TOKENS);
+  });
+
   test("topic_budget_enforced", async () => {
-    const raw = (s: PackSkill) => `---\nslug: ${s.slug}\ntitle: ${s.title}\nsummary: ${s.summary}\nversion: ${s.version}\n---\n${s.text}`;
+    const raw = (s: Skill) => `---\nslug: ${s.slug}\ntitle: ${s.title}\nsummary: ${s.summary}\nversion: ${s.version}\n---\n${s.text}`;
     // The budget is the whole file's (front matter included), as `parseTopic` counts a bundled topic.
     const fit = skill("@acme/cuts", "fits", { text: "w".repeat(10) });
     const pad = TOPIC_MAX_TOKENS * 4 - raw(fit.definition).length;
@@ -184,8 +201,50 @@ describe("topics from packs", () => {
     const role = roleNaming(...many.map((s) => s.id));
     const block = rolePromptOf(role, big).slice(role.prompt.text.length);
     expect(tokensOf(block)).toBeLessThanOrEqual(BLOCK_MAX_TOKENS);
-    expect(block).toContain("`fin guide`");
+    // The topics that do not fit are counted in the block's last line.
+    const shown = block.split("\n").filter((l) => l.startsWith("- @acme/cuts:topic-")).length;
+    expect(shown).toBeGreaterThan(0);
+    expect(shown).toBeLessThan(40);
+    expect(block.trimEnd().split("\n").at(-1)).toBe(`- … and ${40 - shown} more: \`fin guide\` lists them`);
     expect(await listed(big, role)).toHaveLength(40);
+  });
+});
+
+describe("a role naming a bundled pack's topic", () => {
+  let tmp: string;
+  let server: AgentServer | undefined;
+  beforeEach(() => {
+    tmp = realpathSync(mkdtempSync(join(tmpdir(), "finisherd-guide-bundled-")));
+  });
+  afterEach(async () => {
+    await server?.stop();
+    server = undefined;
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  test("role_naming_bundled_pack_skill_starts: the start checks a bare slug against the host's topics and the bundled packs' skills", async () => {
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    const notes = { slug: "app-notes", title: "App notes", summary: "Notes from the app", version: 1, text: "Read the notes." };
+    const role = { ...roleNaming("colour-matching", "app-notes"), id: "@finisher/agents:noter", name: "noter" } as Role;
+    server = new AgentServer(serverData, { roles: new Map([...BUNDLED_ROLES, ["noter", role]]), packContent: inMemoryPackContent([{ pack: "@finisher/more", source: "bundled", skills: [notes] }]) });
+    await server.start();
+    const local = await server.local();
+    const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
+    const agent = await server.agent((await open(server.core, local, projectId, { role: "noter" })).credentialPath);
+    const list = ok<{ topics: Array<{ slug: string }> }>(await agent.call("agent.guide", { projectId }));
+    expect(list.topics.map((t) => t.slug)).toEqual(["colour-matching", "@finisher/more:app-notes"]);
+    expect(ok<{ topic: { text: string } }>(await agent.call("agent.guide", { projectId, topic: "app-notes" })).topic.text).toBe("Read the notes.");
+  });
+
+  test("a bare slug nothing that comes with the app defines still stops the start", async () => {
+    const serverData = join(tmp, "server-data");
+    mkdirSync(serverData, { recursive: true, mode: 0o700 });
+    const role = { ...roleNaming("app-notes"), id: "@finisher/agents:noter", name: "noter" } as Role;
+    // A registry pack's `app-notes` is reached by its id only: it does not satisfy a bare name.
+    server = new AgentServer(serverData, { roles: new Map([...BUNDLED_ROLES, ["noter", role]]), packContent: inMemoryPackContent([{ pack: "@acme/more", source: "registry", skills: [{ slug: "app-notes", title: "T", summary: "S", version: 1, text: "x" }] }]) });
+    await expect(server.start()).rejects.toThrow(/no fin guide topic named app-notes/);
+    server = undefined;
   });
 });
 

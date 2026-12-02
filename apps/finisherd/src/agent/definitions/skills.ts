@@ -19,29 +19,28 @@
 //   matter included, as `parseTopic` counts a bundled one) is at most `TOPIC_MAX_TOKENS`, the
 //   text is not empty; a topic that fails any is left out. Its title, summary and text then go
 //   through the path scrubber (fc §6.3 M2: pack-authored text reaches an agent with no location
-//   of this host in it), the host's own folders first.
+//   of this host in it), the host's own folders first, and the scrubbed topic is held to the same
+//   budget (a scrub can lengthen a short location): one past it is left out.
 // - **The bundle's build check** (§4.4 step 5): two bundled sources defining one slug, the host's
 //   files and the bundled packs' skills, is a build error at the server's start
-//   (`checkBundleTopicNames`).
+//   (`checkBundleTopicNames`); so is a role that comes with the app naming a bare slug neither
+//   defines (`checkBundleTopics`, once the packs are read).
 import { finError } from "../../errors.ts";
 import { hostRoots } from "../../plugins/host/log.ts";
 import { agentVisible } from "../../plugins/provenance.ts";
 import { rootStripper, stripDataPaths } from "../../plugins/scrub.ts";
-import { SLUG, SUMMARY_MAX, TOPIC_MAX_TOKENS, tokensOf, type Topic } from "../guide.ts";
-import type { PackContent, PackDefinition, PackSkill } from "./pack-content.ts";
+import { checkRoleTopics, SLUG, SUMMARY_MAX, TOPIC_MAX_TOKENS, tokensOf, type Topic } from "../guide.ts";
+import type { Role } from "../roles.ts";
+import type { Skill } from "@finisher/core-types";
+import type { PackContent, PackDefinition, Viewer } from "./pack-content.ts";
 
 const PACK = /^@[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/;
 
-/** Who is asking: an agent (a session, MCP, or a call from an agent's process) or a person. */
-export interface GuideViewer {
-  readonly agent: boolean;
-}
-
-/** The skill as its file reads, for the budget (the front matter counts, as for a bundled topic). */
-const fileOf = (s: PackSkill): string => `---\nslug: ${s.slug}\ntitle: ${s.title}\nsummary: ${s.summary}\nversion: ${s.version}\n---\n${s.text}`;
+/** A topic as its file reads, for the budget (the front matter counts, as for a bundled topic). */
+const fileOf = (s: Pick<Skill, "slug" | "title" | "summary" | "version" | "text">): string => `---\nslug: ${s.slug}\ntitle: ${s.title}\nsummary: ${s.summary}\nversion: ${s.version}\n---\n${s.text}`;
 
 /** Whether the host serves `d` (the checks above). */
-export function usable(d: PackDefinition<PackSkill>): boolean {
+export function usable(d: PackDefinition<Skill>): boolean {
   const s = d.definition;
   return (
     PACK.test(d.pack) &&
@@ -63,13 +62,16 @@ export function usable(d: PackDefinition<PackSkill>): boolean {
  * The enabled packs' usable topics `viewer` may see, by qualified id, each scrubbed; a bundled
  * pack's also by its bare slug (the same topic, listed once). The first of a key wins.
  */
-export function packTopics(content: PackContent, viewer: GuideViewer = { agent: false }, roots: (text: string) => string = rootStripper(hostRoots())): ReadonlyMap<string, Topic> {
+export function packTopics(content: PackContent, viewer: Viewer = {}, roots: (text: string) => string = rootStripper(hostRoots())): ReadonlyMap<string, Topic> {
   const scrub = (t: string) => stripDataPaths(t, roots);
   const topics = new Map<string, Topic>();
   for (const d of content.skills()) {
-    if (topics.has(d.id) || !usable(d) || (viewer.agent && !agentVisible.toAgents(d))) continue;
+    if (topics.has(d.id) || !usable(d) || (viewer.agent === true && !agentVisible.toAgents(d))) continue;
     const s = d.definition;
     const topic: Topic = { slug: d.id, title: scrub(s.title), summary: scrub(s.summary), version: s.version, text: scrub(s.text).trim() };
+    // The budget again after the scrub, which may lengthen a short location (`/a` is `<path>`).
+    const served = { slug: s.slug, title: topic.title, summary: topic.summary, version: s.version, text: topic.text };
+    if (topic.summary.length > SUMMARY_MAX || tokensOf(fileOf(served)) > TOPIC_MAX_TOKENS) continue;
     topics.set(d.id, topic);
     if (d.shortName && !topics.has(d.local)) topics.set(d.local, topic);
   }
@@ -77,7 +79,7 @@ export function packTopics(content: PackContent, viewer: GuideViewer = { agent: 
 }
 
 /** Every topic a caller may ask for: the bundled ones (as they are, and first), then the packs'. */
-export function guideTopics(bundled: ReadonlyMap<string, Topic>, content: PackContent, viewer?: GuideViewer, roots?: (text: string) => string): ReadonlyMap<string, Topic> {
+export function guideTopics(bundled: ReadonlyMap<string, Topic>, content: PackContent, viewer?: Viewer, roots?: (text: string) => string): ReadonlyMap<string, Topic> {
   const merged = new Map(bundled);
   for (const [k, t] of packTopics(content, viewer, roots)) if (!merged.has(k)) merged.set(k, t);
   return merged;
@@ -96,4 +98,16 @@ export function checkBundleTopicNames(host: Iterable<string>, content: PackConte
   for (const [slug, ids] of seen) {
     if (ids.length > 1) throw finError("INTERNAL", `fin guide topic ${slug} is defined more than once by what comes with the app (${ids.join(", ")}): a build error`, { kind: "skill", name: slug, ids });
   }
+}
+
+/**
+ * The start's topic checks, once the packs are read (§4.4 step 5): the bundle's slugs are unique,
+ * and every bare `prompt.skills` entry of a role that comes with the app (the host's files, a
+ * bundled pack's) names a topic that comes with it too: a host file or a bundled pack's skill.
+ * A registry pack's skill answers to its id only, so it never satisfies a bare slug.
+ */
+export function checkBundleTopics(bundled: ReadonlyMap<string, Topic>, roles: ReadonlyMap<string, Role>, content: PackContent): void {
+  checkBundleTopicNames(bundled.keys(), content);
+  const packRoles = content.roles().filter((r) => r.shortName).map((r) => [r.id, { ...r.definition, name: r.id } as unknown as Role] as const);
+  checkRoleTopics(new Map([...roles, ...packRoles]), guideTopics(bundled, content));
 }

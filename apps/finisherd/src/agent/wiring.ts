@@ -36,8 +36,8 @@ import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./p
 import { ProviderRequests } from "./provider-requests.ts";
 import { portableNowOf, remember } from "./remember.ts";
 import type { RootRegistry } from "./portable-roots.ts";
-import { checkBundleTopicNames, guideTopics } from "./definitions/skills.ts";
-import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
+import { checkBundleTopics, guideTopics } from "./definitions/skills.ts";
+import { BUNDLED_TOPICS } from "./guide.ts";
 import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
 import { finIndex } from "./builtin/fin-tool.ts";
@@ -276,7 +276,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
   Effect.gen(function* () {
     const { core, serverData, log } = d;
     const roles = d.options?.roles ?? BUNDLED_ROLES;
-    // The enabled plugins' validated `contributes.roles` and `prompts` (8J Tasks 9, 10), read once the plugins are settled (`checkPackContent`).
+    // The enabled plugins' validated `contributes.roles`, `prompts` and `skills` (8J Tasks 9 to 11), read once the plugins are settled (`checkPackContent`).
     const live = d.options?.packContent === undefined ? pluginPackContent(d.control, serverData, log) : undefined;
     const packContent = d.options?.packContent ?? live!;
     const roleCatalogue = new RoleCatalogue({ host: roles, packs: packContent, recordOf: (id) => core.store.roleRecords.of(id)?.id });
@@ -436,11 +436,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     adapters.set("claudeCode", ClaudeCodeAdapter({ attribution, sandbox: sandboxDeps, search: claudeLookup, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: claude.cache, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), chargePlanMoney: () => claudeCodeSettings(serverData).chargePlanMoney === true, heldRoots: heldFramesRoots(serverData), log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // Codex (plan 7E Task 10): the same, on `agents.codex.enabled`; its instances feed `codex.cache`.
     adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, search: codexLookup, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, probe: codexProbe, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), catalogue, chargePlanMoney: () => codexSettings(serverData).chargePlanMoney === true, providerTurns: core.store.providerTurns, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
-    // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
-    checkRoleTopics(roles, BUNDLED_TOPICS);
-    // The bundled topics and the bundled packs' share no slug (fc §4.4 step 5): a build error.
-    checkBundleTopicNames(BUNDLED_TOPICS.keys(), packContent);
-    // The prompt goes to an agent: the topics an agent may see, the packs' read at each use (8J Task 11, `definitions/skills.ts`).
+    // The role prompt with its topic list, the same for every harness (7G Task 8, OD7); it goes to an agent: the topics an agent may see, the packs' read at each use (8J Task 11, `definitions/skills.ts`).
     const environment: SessionEnvironment = sessionEnvironment({ roles: roleCatalogue, topics: () => guideTopics(BUNDLED_TOPICS, packContent, { agent: true }), finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
     const planner = sessionPlanner({
       roles: roleCatalogue,
@@ -544,11 +540,12 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    // Read once the plugins are settled; two roles or prompts a short name reaches are a build error (fc §4.4 step 5).
+    // Read once the plugins are settled; two definitions a short name reaches, or a bundled role's topic nothing bundled defines, are build errors (fc §4.4 step 5).
     const checkPackContent = (): void => {
       live?.refresh();
       roleCatalogue.check();
       checkBundleNames(loadBundled(roles).keys(), packContent);
+      checkBundleTopics(BUNDLED_TOPICS, roles, packContent);
     };
     return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, roleCatalogue, checkPackContent, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });

@@ -1,5 +1,5 @@
 // Types of `agent-content.js`: role and saved-prompt files checked by `fin-plugin-api`.
-import type { RoleDefinition, SavedPrompt } from "@finisher/core-types";
+import type { RoleDefinition, SavedPrompt, Skill } from "@finisher/core-types";
 
 /** Why a definition file is refused: the field (`rules[0].id`, `""` for the file), a stable reason, words. */
 export interface DefinitionRefused {
@@ -39,5 +39,8 @@ export interface PackFile<T> {
  * validated is refused whole, naming the file (`""` for the folder) and why.
  */
 export declare function packAgentContent(dir: string):
-  | { readonly ok: true; readonly id: string; readonly roles: readonly PackFile<RoleDefinition>[]; readonly prompts: readonly PackFile<SavedPrompt>[] }
+  | { readonly ok: true; readonly id: string; readonly roles: readonly PackFile<RoleDefinition>[]; readonly prompts: readonly PackFile<SavedPrompt>[]; readonly skills: readonly PackFile<Skill>[] }
   | { readonly ok: false; readonly file: string; readonly reason: string; readonly message: string; readonly problem?: Omit<DefinitionRefused, "ok"> };
+
+/** A skill file's text (Markdown with its front matter), parsed and checked in Rust (8J Task 11); `sha256` is the file's bytes'. */
+export declare function parseSkill(text: string): DefinitionParsed<Skill> | DefinitionRefused;

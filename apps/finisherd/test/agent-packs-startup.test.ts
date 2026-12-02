@@ -1,7 +1,7 @@
 // A pack's agent content reaches a normal server's sessions (8J Tasks 9 to 11; plugins-first-class
 // §3.2, §4.4): no test hands the server its `PackContent`. The pack is installed in the server's
 // own plugin store and `control.db`, disabled, then enabled through `plugin.enable`, and its role
-// and saved prompt are reached by their qualified ids as `wiring.ts`'s manifest-backed reader lists them.
+// saved prompt and skill are reached by their qualified ids as `wiring.ts`'s manifest-backed reader lists them.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -124,6 +124,19 @@ describe("a pack's agent content on a normal server", () => {
     // The prompt's local role is its own pack's (`@test/pack:scout`), never a short name's.
     expect(session).toMatchObject({ role: "scout", mode: "draft", title: "Cut" });
     expect(server!.core.store.roleRecords.of(session.id)?.id).toBe(`${PACK}:scout`);
+  });
+
+  test("pack_skill_fetched_after_enable: an installed pack's skill is a fin guide topic by its qualified id", async () => {
+    const skill = "---\nslug: rough-cut\ntitle: Rough cut\nsummary: How to make a rough cut\nversion: 2\n---\n\nKeep the takes in order.\n";
+    writePack({ skills: ["skills/rough-cut.md"] }, { "skills/rough-cut.md": skill });
+    installDisabled();
+    const b = await boot();
+    const fetch = () => b.local.call("agent.guide", { projectId: b.projectId, topic: `${PACK}:rough-cut` });
+    expect(failure(await fetch())).toMatchObject({ code: "GUIDE_TOPIC_UNKNOWN", details: { topic: `${PACK}:rough-cut` } });
+    ok(await confirmed(await server!.console(), "plugin.enable", { id: PACK }));
+    expect(ok<{ topic: unknown }>(await fetch()).topic).toMatchObject({ slug: `${PACK}:rough-cut`, title: "Rough cut", revision: 2, text: "Keep the takes in order." });
+    // A registry pack's topic never answers to its bare slug.
+    expect(failure(await b.local.call("agent.guide", { projectId: b.projectId, topic: "rough-cut" }))).toMatchObject({ code: "GUIDE_TOPIC_UNKNOWN" });
   });
 });
 

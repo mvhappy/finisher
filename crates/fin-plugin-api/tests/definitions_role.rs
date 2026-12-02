@@ -81,6 +81,8 @@ fn role_skill_may_name_a_pack_topic() {
         "@acme/cuts:",
         "@/cuts:a",
         "@acme/cuts:a:b",
+        // A publisher of one character is no plugin id (`ContentRef`, as `spawn.roles` reads it).
+        "@a/cuts:rough-cut",
     ] {
         let p = parse_role(&patch(serde_json::json!([bad]))).unwrap_err();
         assert_eq!(

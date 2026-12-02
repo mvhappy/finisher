@@ -14,8 +14,9 @@
 // - **The role prompt lists the role's topics, not their texts** (OD7): `rolePromptOf` appends one
 //   block naming each topic (slug and summary) and how to fetch one, the same block for every
 //   harness (`session-environment.ts` composes it; the CLIs receive it as their system text).
-//   A role naming a bare topic no file has fails the server's start (`checkRoleTopics`); one naming a
-//   pack's topic is checked at use: a pack gone leaves the topic unavailable, not the start failed.
+//   A role naming a bare topic nothing bundled defines (a host file, a bundled pack's skill) fails the
+//   server's start (`checkRoleTopics`, run by `definitions/skills.ts` once the packs are read); one
+//   naming a pack's topic is checked at use: a pack gone leaves the topic unavailable, not the start failed.
 import { readdirSync, readFileSync } from "node:fs";
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";

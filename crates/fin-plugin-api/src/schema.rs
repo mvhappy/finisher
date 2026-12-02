@@ -20,6 +20,8 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     // 8J Task 7: the role and saved-prompt definitions (`definitions`).
     g.subschema_for::<crate::definitions::RoleDefinition>();
     g.subschema_for::<crate::definitions::SavedPrompt>();
+    // 8J Task 11: a pack's skill (`definitions::skill`).
+    g.subschema_for::<crate::definitions::Skill>();
     g.subschema_for::<Manifest>();
     g.subschema_for::<Permission>();
     g.subschema_for::<PermissionDiff>();

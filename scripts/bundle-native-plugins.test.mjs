@@ -94,7 +94,28 @@ test("the assembly refuses a role name that two bundled packs share, or a pack a
   assert.deepEqual(assemble(opts(kinds)), ["one", "two"]);
 });
 
-test("the repository's own bundle and the host's prompts and roles share no name", () => {
+// 8J Task 11: and two skills (the host's topic files under `agent/skills`, a pack's `contributes.skills`).
+const skillFile = (slug) => `---\nslug: ${slug}\ntitle: T\nsummary: S\nversion: 1\n---\n\nText.\n`;
+const skillPack = (id, slugs) => ({
+  [`bundled/${id}/finisher-plugin.json`]: JSON.stringify({ id: `@finisher/${id}`, version: "1.0.0", kind: "content", contributes: { skills: slugs.map((n) => `skills/${n}.md`) } }),
+  ...Object.fromEntries(slugs.map((n) => [`bundled/${id}/skills/${n}.md`, skillFile(n)])),
+});
+
+test("the assembly refuses a skill slug that two bundled packs share, or a pack and a host topic", () => {
+  const out = (root) => join(root, "out");
+  const opts = (root) => ({ bundled: join(root, "bundled"), out: out(root), platform: P, hostPrompts: join(root, "none"), hostRoles: join(root, "none"), hostTopics: join(root, "topics") });
+  const twice = fixtureRoot({ ...skillPack("one", ["app-notes"]), ...skillPack("two", ["app-notes"]), "topics/timeline-basics.md": skillFile("timeline-basics") });
+  assert.throws(() => assemble(opts(twice)), /skill app-notes .*@finisher\/one:app-notes.*@finisher\/two:app-notes/s);
+  assert.equal(existsSync(out(twice)), false, "nothing is copied before the check");
+  const onHost = fixtureRoot({ ...skillPack("one", ["timeline-basics"]), "topics/timeline-basics.md": skillFile("timeline-basics") });
+  assert.throws(() => assemble(opts(onHost)), /skill timeline-basics .*host:timeline-basics.*@finisher\/one:timeline-basics/s);
+  const noSlug = fixtureRoot({ ...skillPack("one", ["x"]), "bundled/one/skills/x.md": "no front matter\n" });
+  assert.throws(() => assemble(opts(noSlug)), /one: skills\/x\.md names no skill/);
+  const fine = fixtureRoot({ ...skillPack("one", ["app-notes"]), ...skillPack("two", ["more-notes"]), "topics/timeline-basics.md": skillFile("timeline-basics") });
+  assert.deepEqual(assemble(opts(fine)), ["one", "two"]);
+});
+
+test("the repository's own bundle and the host's prompts, roles and topics share no name", () => {
   assert.doesNotThrow(() => checkBundleNames(join(import.meta.dirname, "..", "resources", "plugins", "bundled")));
 });
 
