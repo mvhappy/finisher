@@ -13,8 +13,8 @@
 //!   leases stay held;
 //! - a brand-new branch needs no pass.
 
-mod integration_support;
-mod ordering_support;
+use crate::integration_support;
+use crate::ordering_support;
 
 use std::sync::{Arc, Mutex};
 use std::thread;

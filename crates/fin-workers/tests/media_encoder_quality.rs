@@ -5,10 +5,10 @@
 // Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
+use crate::media_support;
 #[cfg(target_os = "macos")]
-mod render_support;
-mod support;
+use crate::render_support;
+use crate::support;
 
 use fin_jobs::HostMsg;
 use fin_media::jobs::{EncoderQualityResult, QUALITY_CHECK_VERSION};

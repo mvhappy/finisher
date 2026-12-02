@@ -4,7 +4,7 @@
 //! lower seq, built from an older basis read in part, is not: nothing state-derived (a fork
 //! snapshot, a `.fsnap`, a filled snapshot) is written of it unmarked.
 
-mod additive_support;
+use crate::additive_support;
 
 use std::fs;
 use std::path::PathBuf;

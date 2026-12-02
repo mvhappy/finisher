@@ -77,7 +77,7 @@ export class Runtime extends RuntimeEngine {
   readonly #limits: LiveLimits;
   readonly subagents: Subagents;
   readonly #rollbacks: Rollbacks | undefined;
-  readonly #contexts = new HookContexts({ session: (id) => this.store.get(id), activeRun: (id) => this.store.activeRun(id), live: (id) => this.lives.get(id), append: (n) => this.append(n), queued: (id, t, p) => this.#limits.hold(id, { text: t }, p), background: (id, what, f) => this.background(id, what, f), log: (m, d) => this.log(m, d) });
+  readonly #contexts = new HookContexts({ session: (id) => this.store.get(id), activeRun: (id) => this.store.activeRun(id), live: (id) => this.lives.get(id), append: (n) => this.append(n), queued: (id, t, p, item) => this.#limits.hold(id, { text: t }, p, item), background: (id, what, f) => this.background(id, what, f), log: (m, d) => this.log(m, d) });
   readonly #order = new CommandOrder();
   /** Each live writer session's binding of its root (U2 stage 3 Task 11, `session-bindings.ts`). */
   readonly bindings: SessionBindings;
@@ -102,6 +102,7 @@ export class Runtime extends RuntimeEngine {
         facts: (s) => this.facts(s),
         append: async (n) => (await this.append(n)).node,
         interrupt: async (id, reason) => void (await this.apply(id, { kind: "interrupted", reason })),
+        rehold: (id, nodeId, item) => this.#contexts.rehold(id, nodeId, item),
       },
     });
     const sub = { store: this.store, roles: deps.roles ?? BUNDLED_ROLES, limits, live: this.#limits, clock: this.clock, graceMs: deps.stopGraceMs ?? STOP_GRACE_MS };

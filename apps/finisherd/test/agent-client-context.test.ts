@@ -18,7 +18,7 @@ import type { ChainHooks } from "../src/chain/hooks.ts";
 import type { ChainProjects } from "../src/chain/resolve.ts";
 import { finError } from "../src/errors.ts";
 import { FakeAdapter, type FakeScript } from "../src/agent/fake.ts";
-import { hookContextBlock } from "../src/agent/hook-context.ts";
+import { hookContextBlock, STEER_NODE } from "../src/agent/hook-context.ts";
 import { AgentStore } from "../src/agent/store.ts";
 import { type ControlStore, openControlStore } from "../src/control/db.ts";
 import type { SessionHookPort } from "../src/hooks/session.ts";
@@ -497,7 +497,11 @@ describe("delivery to the provider and the node", () => {
 });
 
 describe("returnedSaid", () => {
-  test("a steer whose node cannot be read keeps its entry; the others are restored", async () => {
+  /** A returned steer as stored (the mark is a symbol key: JSON drops it) and its mark. */
+  const split = (x: unknown) => ({ stored: JSON.parse(JSON.stringify(x)) as unknown, mark: (x as Record<symbol, unknown>)[STEER_NODE] });
+  const steersOf = (out: { payload: unknown }) => (out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers.map(split);
+
+  test("a steer whose node cannot be read is marked unknown (dropped by `returned`, fail closed); the others are restored", async () => {
     const ctx: ClientContext = { selection: [{ kind: "item", id: "c1" }] };
     const notice = {
       sessionId: "s1",
@@ -508,29 +512,30 @@ describe("returnedSaid", () => {
       if (id === "bad") throw new Error("blob unreadable");
       return { kind: "userMessage", payload: { text: "b", trigger: "steer", clientContext: ctx } };
     });
-    const steers = (out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers;
-    expect(steers[0]).toEqual({ nodeId: "bad", text: "a + block" });
-    expect(steers[1]).toEqual({ nodeId: "good", text: "b", clientContext: ctx });
+    expect(steersOf(out)).toEqual([
+      { stored: { nodeId: "bad", text: "a + block" }, mark: { kind: "unknown", reason: "readFailed" } },
+      { stored: { nodeId: "good", text: "b", clientContext: ctx }, mark: { kind: "person" } },
+    ]);
   });
 
-  test("a stored context the contract refuses keeps that steer's entry, even when it renders; a null entry is dropped", async () => {
+  test("a stored context the contract refuses leaves the steer without one, its text the node's; a null entry is dropped", async () => {
     const notice = {
       sessionId: "s1",
       kind: "notice" as const,
       payload: { steerReturned: { steers: [{ nodeId: "odd", text: "a + block" }, null] } },
     };
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: { timeline: "tl", selection: "" } } }));
-    expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "odd", text: "a + block" }]);
+    expect(steersOf(out)).toEqual([{ stored: { nodeId: "odd", text: "a" }, mark: { kind: "person" } }]);
   });
 
-  test("a stored context of the wrong shape keeps that steer's entry", async () => {
+  test("a stored context of the wrong shape leaves the steer without one, its text the node's", async () => {
     const notice = {
       sessionId: "s1",
       kind: "notice" as const,
       payload: { steerReturned: { steers: [{ nodeId: "odd", text: "a + block" }] } },
     };
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: null } }));
-    expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "odd", text: "a + block" }]);
+    expect(steersOf(out)).toEqual([{ stored: { nodeId: "odd", text: "a" }, mark: { kind: "person" } }]);
   });
 
   test("a stored context's unknown fields are dropped on the restored entry (#606)", async () => {
@@ -541,7 +546,7 @@ describe("returnedSaid", () => {
       payload: { steerReturned: { steers: [{ nodeId: "n1", text: "a + block" }] } },
     };
     const out = await returnedSaid(notice, async () => ({ kind: "userMessage", payload: { text: "a", trigger: "steer", clientContext: { selection: sel, extra: "x", playhead: "1/2" } } }));
-    expect((out.payload as { steerReturned: { steers: unknown[] } }).steerReturned.steers).toEqual([{ nodeId: "n1", text: "a", clientContext: { selection: sel, playhead: "1/2" } }]);
+    expect(steersOf(out)).toEqual([{ stored: { nodeId: "n1", text: "a", clientContext: { selection: sel, playhead: "1/2" } }, mark: { kind: "person" } }]);
   });
 });
 

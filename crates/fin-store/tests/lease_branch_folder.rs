@@ -10,8 +10,7 @@
 //! moves only when a test advances it; the beat thread polls every 2 ms of real time, so a test
 //! waits for what it expects, never sleeps for it.
 
-#[path = "integration_support/move_folder.rs"]
-mod move_folder;
+use crate::integration_support::move_folder::move_folder;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +27,6 @@ use fin_store::lease::record::{self, BranchRecord};
 use fin_store::lease::scheduler::Handle;
 use fin_store::lease::{FakeClock, LostKind, Params, names};
 use fin_store::storage_kind::StorageKind;
-use move_folder::move_folder;
 use tempfile::TempDir;
 
 const PROJECT: &str = "01jprojectprojectprojectpr";

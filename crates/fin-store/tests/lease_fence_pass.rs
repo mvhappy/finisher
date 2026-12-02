@@ -8,7 +8,7 @@
 //! through the same traits. The beat's own pass (step 2) is the folder's: the double has no
 //! beat. Tests wait for a beat attempt through `Handle::wait_attempts`, never by sleeping.
 
-mod seam_support;
+use crate::seam_support;
 
 use std::fs;
 use std::io::ErrorKind;

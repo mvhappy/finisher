@@ -3,7 +3,7 @@
 //! parent's state at the fork as the child's snapshot, Decision 14), as Task 8's
 //! `create_branch` will make them.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::PathBuf;
 
