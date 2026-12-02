@@ -187,6 +187,14 @@ impl TrustedRepo {
         TrustedRepo::open_as(store, Layout::Finisher, true)
     }
 
+    /// [`TrustedRepo::open_for_refresh`] under `layout`'s rules (the conformance client's refresh).
+    pub fn open_for_refresh_with_layout(
+        store: TrustStore,
+        layout: Layout,
+    ) -> Result<Self, TufError> {
+        TrustedRepo::open_as(store, layout, true)
+    }
+
     fn open_as(store: TrustStore, layout: Layout, for_refresh: bool) -> Result<Self, TufError> {
         store.recover()?;
         let trusted = {

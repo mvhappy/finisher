@@ -796,6 +796,22 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     expect((await run(s.life.enable("@acme/pack"))).enabled).toBe(true);
   });
 
+  test("a_refresh_of_every_registry_repairs_an_empty_recovery_generation", async () => {
+    // Review (codex): the repair was reachable only by naming the registry; refresh-all built
+    // its list from the readable registries, and an empty generation is a listing problem.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await run(s.life.disable("@acme/pack"));
+    const trust = join(f.serverData, "plugins", "trust", s.reg.rootSha256);
+    mkdirSync(join(trust, "gen-99", "roles"), { recursive: true });
+    writeFileSync(join(trust, "current"), "99");
+    expect((await run(s.plugins.registries())).problems.map((p) => p.id)).toEqual(["team"]);
+    const r = await run(s.plugins.refresh(undefined, CONSOLE));
+    expect(r.results.map((x) => [x.id, x.kind])).toEqual([["team", "refreshed"]]);
+    expect((await run(s.plugins.registries())).problems).toEqual([]);
+    expect((await run(s.life.enable("@acme/pack"))).enabled).toBe(true);
+  });
+
   test("removing_a_held_registry_ends_its_hold", async () => {
     // Review (codex): a hold outlived its registry and blocked its plugins' jobs for ever. It goes
     // with the registry; the plugins installed from it then follow the removal rules: they stay

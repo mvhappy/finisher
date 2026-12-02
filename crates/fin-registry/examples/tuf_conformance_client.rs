@@ -113,8 +113,14 @@ fn run(a: Args) -> Result<(), String> {
             let url = a.metadata_url.ok_or("--metadata-url is required")?;
             let targets = a.target_base_url.clone().unwrap_or_else(|| url.clone());
             let t = Arc::new(HttpTransport::new(&url, &targets));
-            let mut repo =
-                TrustedRepo::open_with_layout(store(&dir)?, Layout::Generic).map_err(tuf)?;
+            // `refresh` may repair an empty generation an older build's recovery left (it reads
+            // as a fresh store); `download` reads the store strictly.
+            let mut repo = if cmd == "refresh" {
+                TrustedRepo::open_for_refresh_with_layout(store(&dir)?, Layout::Generic)
+            } else {
+                TrustedRepo::open_with_layout(store(&dir)?, Layout::Generic)
+            }
+            .map_err(tuf)?;
             let r = repo.refresh(t.clone(), &POLICY, clock()?.as_ref());
             mirror(&dir, &repo)?;
             r.map_err(tuf)?;

@@ -226,14 +226,21 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
     forget: (rootSha256) => lifecycle.exclusive(Effect.uninterruptible(attempt(() => native.registryForget(rootSha256)))),
     refresh: (id, by) =>
       Effect.gen(function* () {
-        const ids = id !== undefined ? [id] : (yield* list()).registries.map((r) => r.id);
+        const listed = id !== undefined ? undefined : yield* list();
+        const ids = id !== undefined ? [id] : listed!.registries.map((r) => r.id);
+        // A registry listed as a problem for its trust store (`REGISTRY_INVALID`) is tried too: a
+        // refresh opens it with `open_for_refresh`, which repairs an older build's empty recovery
+        // generation and nothing else, so only one that refreshes is reported; any other stays a
+        // problem, as before (review, codex).
+        const repairable = (listed?.problems ?? []).filter((p) => p.code === "REGISTRY_INVALID").map((p) => p.id);
         const results: RefreshResult[] = [];
         const revoked: Array<RegistryRefreshResult["applied"]["revocations"][number]> = [];
         const updates: Installed[] = [];
         const pending: PendingFound[] = [];
-        for (const rid of ids) {
+        for (const rid of [...ids, ...repairable]) {
           const one = yield* refreshApplying(rid, by);
           if (id !== undefined && one.result.kind === "failed") return yield* Effect.fail(failed(one.result)!);
+          if (one.result.kind === "failed" && repairable.includes(rid)) continue;
           results.push(one.result);
           revoked.push(...one.revoked);
           updates.push(...one.updates);
