@@ -1099,4 +1099,61 @@ describe("customise RPCs: fourth-review fixes", () => {
     expect(rs.fileOfRecord(P, r.rule.id)).toBeUndefined();
     adb.close();
   });
+
+  test("write_refuses_non_regular_entry_swapped_after_lstat_or_before_rename", () => {
+    const path = join(projects, P, "nonreg.json");
+    writeFileSync(path, "{}");
+    const before = `sha256:${createHash("sha256").update("{}").digest("hex")}`;
+    // Swapped to a directory right after lstatSync: hits seenAt's !st.isFile() branch.
+    let calls = 0;
+    const envDirFirst = {
+      ...hostEnv(),
+      around: <T>(p: string, f: () => T): T => {
+        const r = f();
+        if (p === path && ++calls === 1) {
+          rmSync(path);
+          mkdirSync(path);
+        }
+        return r;
+      },
+    };
+    expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, envDirFirst)).toEqual({ error: "not a regular file" });
+    rmSync(path, { recursive: true });
+    // Swapped to a directory right after staging: hits recheck's seenAt !st.isFile() branch -> changed.
+    writeFileSync(path, "{}");
+    calls = 0;
+    const envDirRecheck = {
+      ...hostEnv(),
+      around: <T>(p: string, f: () => T): T => {
+        const r = f();
+        if (p === path && ++calls === 3) {
+          rmSync(path);
+          mkdirSync(path);
+        }
+        return r;
+      },
+    };
+    expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, envDirRecheck)).toEqual({ changed: true });
+    expect(readdirSync(join(projects, P)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+    rmSync(path, { recursive: true });
+    // Swapped to a symlink right after staging: hits recheck's seenAt O_NOFOLLOW ELOOP -> changed.
+    const decoy = join(sd, "nonreg-decoy.json");
+    writeFileSync(decoy, "{}");
+    writeFileSync(path, "{}");
+    calls = 0;
+    const envLinkRecheck = {
+      ...hostEnv(),
+      around: <T>(p: string, f: () => T): T => {
+        const r = f();
+        if (p === path && ++calls === 3) {
+          rmSync(path);
+          symlinkSync(decoy, path);
+        }
+        return r;
+      },
+    };
+    expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, envLinkRecheck)).toEqual({ changed: true });
+    expect(readFileSync(decoy, "utf8")).toBe("{}");
+    expect(readdirSync(join(projects, P)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
 });
