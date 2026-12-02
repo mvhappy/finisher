@@ -29,7 +29,7 @@
 import type { CustomiseDoc, KernelKey, ProjectCustomise } from "@finisher/core-types";
 import { KERNEL_KEYS } from "@finisher/contracts/customise-keys";
 import { type Read, readCached } from "../agent/file-cache.ts";
-import { installedBy, shortName } from "../plugins/provenance.ts";
+import { installedBy, shortName, whatItIs } from "../plugins/provenance.ts";
 import { parseDoc, parseManaged } from "./doc.ts";
 import { type LayerProblem, type LocalPacks, type PackFacts, type PackRead, type PackRow, PERSON_LAYERS } from "./local-packs.ts";
 import type { LayerFiles } from "./paths.ts";
@@ -129,7 +129,9 @@ export class LayerSources {
     ]);
     const slot = projectId ?? "";
     const hit = this.#built.get(slot);
-    if (hit?.key === key) return hit.built;
+    // A developer plugin's files are read live: no snapshot holding one is reused.
+    const live = rows.some((r) => whatItIs.oneRun(r));
+    if (hit?.key === key && !live) return hit.built;
 
     const problems: LayerProblem[] = [];
     for (const l of [managed, server, user, local]) if (l.problem !== undefined) problems.push(l.problem);
@@ -163,14 +165,18 @@ export class LayerSources {
     return built;
   }
 
-  /** An installed pack's facts, kept by its store folder; one that does not read is left out and listed. */
+  /**
+   * An installed pack's facts, kept by its store folder (a developer plugin's folder is read live,
+   * never kept); one that does not read is left out and listed.
+   */
   async #factsOf(r: PackRow, home: CustomiseLayer, problems: LayerProblem[]): Promise<PackFacts | undefined> {
-    const kept = this.#facts.get(r.dir);
+    const keep = !whatItIs.oneRun(r);
+    const kept = keep ? this.#facts.get(r.dir) : undefined;
     if (kept !== undefined) return kept;
     try {
       const facts = await this.#d.factsOfRow(r);
       if (this.#facts.size >= SNAPSHOTS_MAX) this.#facts.clear();
-      this.#facts.set(r.dir, facts);
+      if (keep) this.#facts.set(r.dir, facts);
       return facts;
     } catch (e) {
       const err = e as { code?: unknown; message?: unknown };

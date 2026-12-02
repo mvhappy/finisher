@@ -5,7 +5,7 @@
 
 ## Status
 - Built: `customise/{paths,doc,store,local-packs,sources,wiring}.ts`, chain `customise` 0001, `content.ts` `useLocal`, `provenance.ts` `personPack`/`personClass`, one `main.ts` call.
-- Tests: `customise-sources.test.ts` (9), `customise-local-packs.test.ts` (4).
+- Tests: `customise-sources.test.ts` (9), `customise-local-packs.test.ts` (4); a dev row's facts are read live, never kept.
 
 ## Next step
 - Review; then Task 8 fills `SourcesDeps.project` (the project file under `customiseHash`).

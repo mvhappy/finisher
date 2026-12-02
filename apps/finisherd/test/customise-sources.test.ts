@@ -119,6 +119,12 @@ describe("layer sources", () => {
       ["@finisher/captions", "bundled", true],
     ]);
     expect(seen.sort()).toEqual(["@acme/brand", "@finisher/captions"]);
+    // Kept by store folder; a developer plugin's folder is read live, at every build.
+    rows.push(row("@dev/try", "dev"));
+    await s.build();
+    await s.build();
+    expect(seen.filter((id) => id === "@dev/try")).toHaveLength(2);
+    expect(seen.filter((id) => id === "@acme/brand")).toHaveLength(1);
   });
 
   test("saved_prompts_and_trusted_project_prompts", async () => {
