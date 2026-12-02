@@ -19,18 +19,19 @@ import { materialiseJobOf } from "./materialiser.ts";
 export const DEFAULT_HOOK_TIMEOUT_S = 60;
 
 /**
- * A kind's hook bound for a job of `params` (`KindSpec.hookTimeoutS`, a number or a function of
- * the params; 6E Task 13): what `prepare`, `onSucceeded` and `resourceHealthy` run under. A
- * function that throws or answers anything but a positive number gives the default; `Infinity`
- * is no bound (8L #938: a file import's commit, which no timer may interrupt).
+ * A kind's bound of `hook` for a job of `params` (`KindSpec.hookTimeoutS`, a number or a function
+ * of the params; 6E Task 13). Per hook (`{prepare, onSucceeded}`, 8L #938: a file job stages its
+ * input under a bound and commits under none), `resourceHealthy` takes `prepare`'s. A function
+ * that throws or answers anything but a positive number gives the default; `Infinity` is no bound.
  */
-export function hookTimeoutOf(kind: Pick<KindSpec, "hookTimeoutS">, params: unknown): number {
+export function hookTimeoutOf(kind: Pick<KindSpec, "hookTimeoutS">, params: unknown, hook: "prepare" | "onSucceeded" | "resourceHealthy"): number {
   let v: unknown;
   try {
     v = resolveOrFn(kind.hookTimeoutS ?? DEFAULT_HOOK_TIMEOUT_S, params as never);
   } catch {
     return DEFAULT_HOOK_TIMEOUT_S;
   }
+  if (v !== null && typeof v === "object") v = (v as Record<string, unknown>)[hook === "onSucceeded" ? "onSucceeded" : "prepare"];
   return typeof v === "number" && v > 0 ? v : DEFAULT_HOOK_TIMEOUT_S;
 }
 
@@ -126,11 +127,11 @@ export async function runOnSucceeded(
   const m = env.registry.family(kind.family)?.materialiser;
   if (m !== undefined) {
     const job = materialiseJobOf(row, kind, dirs);
-    const collected = await runHook(env, "onSucceeded", Effect.suspend(() => m.collect(job)), hookTimeoutOf(kind, row.params));
+    const collected = await runHook(env, "onSucceeded", Effect.suspend(() => m.collect(job)), hookTimeoutOf(kind, row.params, "onSucceeded"));
     if (!collected.ok) return collected;
   }
   const ctx = { ...hookCtx(row, dirs, files, row.attempts), result: result as never, items: env.store.items(row.id), rerun, extra: row.extra };
-  const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params));
+  const out = await runHook(env, "onSucceeded", Effect.suspend(() => hook(ctx)), hookTimeoutOf(kind, row.params, "onSucceeded"));
   if (!out.ok) return out;
   return { ok: true, result: out.value === undefined ? result : out.value };
 }

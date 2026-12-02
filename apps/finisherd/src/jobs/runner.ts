@@ -181,7 +181,7 @@ export async function attemptWith(
       // The family's materialiser binds the job's inputs (#327); its grants stay with the job.
       const bound = materialiseFor(env.registry.family(kind.family)?.materialiser, row, kind, dirs);
       const ctx = { ...hookCtx(row, dirs, files, row.attempts), materialise: bound.materialise };
-      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), hookTimeoutOf(kind, row.params), control);
+      const out = await runHook(env, "prepare", Effect.suspend(() => prepare(ctx)), hookTimeoutOf(kind, row.params, "prepare"), control);
       if (control.requested !== undefined) return finish({ ok: false, error: stopped(), cause: "stopped" });
       if (!out.ok) return finish({ ok: false, error: out.error, cause: "prepare" });
       const value = out.value as { extra?: unknown } | undefined;

@@ -169,6 +169,40 @@ describe("kind hooks", () => {
     await tc.close();
   });
 
+  // #938 round 5: bounds per hook. A file job's `prepare` (staging its input) stays bounded while
+  // its `onSucceeded` (its commit) has none.
+  test("per_hook_bounds_prepare_times_out_onsucceeded_does_not", async () => {
+    const tc = await testClock();
+    const gate = Effect.runSync(Deferred.make<void>());
+    let preparing = false;
+    let entered = false;
+    const stalls = (params: unknown) => (params as { value?: { stall?: boolean } }).value?.stall === true;
+    const t = await testEngine({
+      clock: tc.clock,
+      testKinds: {
+        overrides: {
+          "test.echo": {
+            hookTimeoutS: { prepare: 1, onSucceeded: Infinity },
+            prepare: (ctx) => (stalls(ctx.job.params) ? Effect.sync(() => void (preparing = true)).pipe(Effect.andThen(Effect.never)) : Effect.void),
+            onSucceeded: () => Effect.sync(() => void (entered = true)).pipe(Effect.andThen(Deferred.await(gate))),
+          },
+        },
+      },
+    });
+    const stuck = await t.submit("test.echo", { value: { stall: true } });
+    await until(() => preparing);
+    await tc.adjust(1000);
+    await until(() => t.jobs.get(stuck.id)?.finishedAt !== undefined);
+    expect(t.jobs.get(stuck.id)).toMatchObject({ state: "failed", error: { code: "JOB_TIMEOUT", details: { hook: "prepare" } } });
+    const v = await t.submit("test.echo", { value: 2 });
+    await until(() => entered);
+    await tc.adjust(DEFAULT_HOOK_TIMEOUT_S * 1000 * 1000);
+    expect((await run(t.engine.get(v.id))).state).toBe("running");
+    Effect.runSync(Deferred.succeed(gate, undefined));
+    expect(await t.wait(v.id)).toMatchObject({ state: "succeeded" });
+    await tc.close();
+  });
+
   test("cancel_during_hook_ends_succeeded", async () => {
     const gate = Effect.runSync(Deferred.make<void>());
     let entered = false;

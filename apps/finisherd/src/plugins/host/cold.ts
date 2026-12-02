@@ -59,8 +59,8 @@ export interface ColdKindSpec<P, R> {
   readonly crashRestarts?: boolean;
   readonly dedupe?: (params: P) => string | undefined;
   readonly memory?: MemoryRule | ((params: P, job: JobView) => MemoryRule);
-  /** The bound of the kind's hooks (`KindSpec.hookTimeoutS`; the engine's default when unset). */
-  readonly hookTimeoutS?: number;
+  /** The bound of the kind's hooks, or per hook (`KindSpec.hookTimeoutS`; the engine's default when unset). */
+  readonly hookTimeoutS?: number | { readonly prepare: number; readonly onSucceeded: number };
   /** `<server-data>/jobs` (the job's `in/` and `out/` are under `<jobsRoot>/<id>/`). */
   readonly jobsRoot: string;
   /** `PluginHost.contextOf`. */

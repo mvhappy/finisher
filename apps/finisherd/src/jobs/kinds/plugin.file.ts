@@ -55,14 +55,15 @@ export const FILE_TIMEOUT_S = 3600;
 /** A file command's `timeoutS` when its manifest names none (Decision 2). */
 export const FILE_DEFAULT_TIMEOUT_S = 600;
 /**
- * The bound of the kind's hooks: none (#938 review round 4). An import's commit runs in
- * `onSucceeded` and no timer may interrupt it: it is bounded only by the store, as a command's
- * commit is (`plugin.command.run` commits after its job with no deadline). The engine's cancel
- * and pause return at once for a job in `phase: hooks`; a graceful shutdown awaits the hook; a
- * forced stop leaves the row in `phase: hooks`, whose restart re-runs the handler read-only
- * (`rerun`). `prepare` (staging the input) is unbounded too and ends on a stop request.
+ * The bounds of the kind's hooks (#938 review rounds 4-5). `onSucceeded`: none. An import's
+ * commit runs in it and no timer may interrupt it: it is bounded only by the store, as a
+ * command's commit is (`plugin.command.run` commits after its job with no deadline). The engine's
+ * cancel and pause return at once for a job in `phase: hooks`; a graceful shutdown awaits the
+ * hook; a forced stop leaves the row in `phase: hooks`, whose restart re-runs the handler
+ * read-only (`rerun`). `prepare` stages the input (at most 2 GiB copied and hashed) and can stall
+ * on a dead mount, in a native call no cancel reaches: 600 s, 2 GiB at about 3.5 MB/s.
  */
-export const FILE_HOOK_TIMEOUT_S = Number.POSITIVE_INFINITY;
+export const FILE_HOOK_TIMEOUT_S = { prepare: 600, onSucceeded: Number.POSITIVE_INFINITY } as const;
 
 /** What a direction's handler gets: the job, its checked answer, its `out/` and its command. */
 export interface FileOutputCtx {

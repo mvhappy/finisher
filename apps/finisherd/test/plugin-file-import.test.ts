@@ -66,6 +66,8 @@ interface Rig {
   commit(t: Record<string, unknown>): Promise<CommittedTx>;
   /** The import jobs, newest last. */
   jobs(): JobView[];
+  /** Resolves with the job of the run's next submit, once the engine took it (its snapshot is then held). */
+  nextSubmit(): Promise<JobView>;
   /** Opens the probe's gate `name`. */
   open(name: string): void;
   /** Writes the answer the probe reads from `name` once its gate opened. */
@@ -83,6 +85,8 @@ interface RigOptions {
   readonly commit?: (c: CommitAsInvoker) => CommitAsInvoker;
   /** The engine's clock (a `TestClock` drives its hook bounds and the import's pre-write bound). */
   readonly clock?: Clock.Clock;
+  /** Holds the store call once it started, inside an uninterruptible part (a native write in flight). */
+  readonly stall?: () => Promise<void>;
   /** Fails `tx.commit` after the store wrote (a kept invoker's read cursor that did not move). */
   readonly afterWrite?: () => FinError;
   /** The registry's commit gate (`RegistryOptions.commitGate`): asked by every commit before its branch lock. */
@@ -135,7 +139,8 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
       return Effect.flatMap(writeGuardOf(options), (guard): Effect.Effect<unknown, FinError> => {
         if ("dryRun" in sent) return Effect.succeed(sent);
         const write = projects.commit(p, sent.tx, generation, { ...actorFor(chainOf(options)!.principal, {}), guard, ...sent.meta }, undefined, sent.plan);
-        return o.afterWrite === undefined || sent.plan ? write : Effect.andThen(write, () => Effect.fail(o.afterWrite!()));
+        const held = o.stall === undefined || sent.plan ? write : Effect.uninterruptible(Effect.andThen(Effect.promise(o.stall), write));
+        return o.afterWrite === undefined || sent.plan ? held : Effect.andThen(held, () => Effect.fail(o.afterWrite!()));
       });
     },
   };
@@ -152,7 +157,17 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
     chained["tx.commit"]!({ projectId: p, tx: t, ...(generation === undefined ? {} : { generation }) }, withHostCommit({ client: { id: 1 }, headers: {} }, opts)) as Effect.Effect<never, FinError>;
   const commit = o.commit?.(own) ?? own;
   const lookups = o.txGetFails === true ? { ...projects, txGet: () => Effect.fail(finError("INTERNAL", "the record lookup failed", {})) } : projects;
-  files = makeFileRun({ host: cold.host, engine: o.engine?.(cold.engine) ?? cold.engine, projects: lookups, authorOf: o.authorOf ?? authorOf });
+  // Each submit the run makes signals the test (`nextSubmit`) once the engine took it.
+  const submitted: Array<(job: JobView) => void> = [];
+  const base = o.engine?.(cold.engine) ?? cold.engine;
+  // The engine is a class: its methods are bound one by one (a spread would drop them).
+  const engine: Pick<ColdRig["engine"], "submit" | "wait" | "get" | "cancel"> = {
+    submit: (owner, spec) => Effect.tap(base.submit(owner, spec), (job) => Effect.sync(() => submitted.splice(0).forEach((f) => f(job)))),
+    wait: (ids, opts) => base.wait(ids, opts),
+    get: (id) => base.get(id),
+    cancel: (id) => base.cancel(id),
+  };
+  files = makeFileRun({ host: cold.host, engine, projects: lookups, authorOf: o.authorOf ?? authorOf });
 
   const src = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-import-")));
   cleanups.push(() => rmSync(src, { recursive: true, force: true }));
@@ -182,6 +197,7 @@ async function rig(o: RigOptions = {}): Promise<Rig> {
       ),
     head: async () => (await Effect.runPromise(projects.snapshot(projectId, "main"))).rev,
     commit: (t) => Effect.runPromise(projects.commit(projectId, t)) as Promise<CommittedTx>,
+    nextSubmit: () => new Promise<JobView>((resolve) => submitted.push(resolve)),
     jobs: () => cold.engine.list({ limit: 50 }).jobs.filter((j) => j.kind === FILE_KIND).sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1)),
     open: (name) => writeFileSync(join(probeDir(cold.serverData), name), ""),
     answer: (name, ops) => writeFileSync(join(probeDir(cold.serverData), name), JSON.stringify({ direction: "import", tx: { ops } })),
@@ -208,10 +224,11 @@ const latch = () => {
   return { p, open };
 };
 
-/** Forks `r.run(probe)` held on gate `gate`, and resolves once its snapshot is held. */
+/** Forks `r.run(probe)` held on gate `gate`, and resolves once its job is submitted (its snapshot held). */
 async function heldRun(r: Rig, probe: Record<string, unknown>, o: { dryRun?: boolean } = {}): Promise<Fiber.Fiber<Exit.Exit<PluginCommandRunResult, FinError>>> {
+  const submitted = r.nextSubmit();
   const fiber = Effect.runFork(Effect.promise(() => r.run(probe, o)));
-  await expect.poll(() => r.cold.host.calls.heldSnapshots(), { timeout: LONG / 2, interval: 20 }).toBe(1);
+  await submitted;
   return fiber;
 }
 
@@ -409,7 +426,6 @@ describe("plugin.file import", () => {
       const r = await rig();
       const base = await r.head();
       const fiber = await heldRun(r, { gate: "gate-idem-938", ...answer([insert(5, 5, r.ids["$a"])]) });
-      await expect.poll(() => r.jobs().length, { timeout: LONG / 2, interval: 20 }).toBe(1);
       const job = r.jobs()[0]!;
       await r.commit({ ...tx(job.id, base, [insert(9, 1, r.ids["$a"])]), author: "local:local" });
       r.open("gate-idem-938");
@@ -580,7 +596,6 @@ describe("plugin.file import", () => {
       const r = await rig({ protectedBranches: ["main"] });
       r.as(mcp());
       const fiber = await heldRun(r, { gate: "gate-refused-938", ...answer([insert(5, 5, r.ids["$a"])]) });
-      await expect.poll(() => r.jobs().length, { timeout: LONG / 2, interval: 20 }).toBe(1);
       const job = r.jobs()[0]!;
       // Another writer's record under the job's id, before the import's refused commit.
       await r.commit({ ...tx(job.id, await r.head(), [insert(9, 1, r.ids["$a"])]), author: "test" });
@@ -620,7 +635,6 @@ describe("plugin.file import", () => {
       const r = await rig();
       const base = await r.head();
       const fiber = await heldRun(r, { gate: "gate-dry-idem-938", ...answer([insert(5, 5, r.ids["$a"])]) }, { dryRun: true });
-      await expect.poll(() => r.jobs().length, { timeout: LONG / 2, interval: 20 }).toBe(1);
       const job = r.jobs()[0]!;
       await r.commit({ ...tx(job.id, base, [insert(9, 1, r.ids["$a"])]), author: "local:local" });
       r.open("gate-dry-idem-938");
@@ -630,13 +644,103 @@ describe("plugin.file import", () => {
       // Round 3: a record with the import's own author, branch and provenance under its id is
       // still not its plan: the store answered it `deduped`.
       const again = await heldRun(r, { gate: "gate-dry-own-938", ...answer([insert(5, 5, r.ids["$a"])]) }, { dryRun: true });
-      await expect.poll(() => r.jobs().length, { timeout: LONG / 2, interval: 20 }).toBe(2);
       const second = r.jobs()[1]!;
       await r.commit({ ...tx(second.id, base + 1, [insert(11, 1, r.ids["$a"])]), author: "local:local", via: { plugin: PLUGIN, command: "srt" } });
       r.open("gate-dry-own-938");
       const own = errorOf(await Effect.runPromise(Fiber.join(again)));
       expect(own, JSON.stringify(own)).toMatchObject({ code: "IDEM_KEY_REUSED", details: { txId: second.id } });
       expect(await r.head()).toBe(base + 2);
+    },
+    LONG,
+  );
+
+  // Review of #938 round 5, 1: past the deadline the run waits again for a job in its hooks; that
+  // second wait failing for another reason still re-reads the job, which committed.
+  test(
+    "import_answers_its_commit_when_the_second_wait_fails",
+    async () => {
+      const [inCommit, release, cancelled] = [latch(), latch(), latch()];
+      let waits = 0;
+      const r = await rig({
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          get: (id) => e.get(id),
+          // The deadline once the commit is in flight; then the second wait sees the end, and fails.
+          wait: (ids, opts) =>
+            waits++ === 0
+              ? Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {}))))
+              : e.wait(ids, opts).pipe(Effect.andThen(Effect.fail(finError("INTERNAL", "the wait failed", {})))),
+          cancel: (id) => Effect.sync(() => cancelled.open()).pipe(Effect.andThen(e.cancel(id))),
+        }),
+        commit: (c) => (p, t, g, opts) => Effect.promise(async () => (inCommit.open(), await release.p)).pipe(Effect.andThen(c(p, t, g, opts))),
+      });
+      const base = await r.head();
+      const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
+      await cancelled.p;
+      release.open();
+      const done = value(await Effect.runPromise(Fiber.join(fiber)));
+      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: job.id });
+      expect(job.result).toEqual(done);
+      expect(await r.head()).toBe(base + 1);
+    },
+    LONG,
+  );
+
+  // Round 5, 5: the store's write is in flight (held inside its uninterruptible call) when the
+  // caller's deadline falls due: the run waits for the job, whose end is the commit.
+  test(
+    "import_answers_its_in_flight_write_past_the_caller_deadline",
+    async () => {
+      const [inWrite, release, cancelled] = [latch(), latch(), latch()];
+      let waits = 0;
+      const r = await rig({
+        stall: async () => (inWrite.open(), await release.p),
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          get: (id) => e.get(id),
+          wait: (ids, opts) => (waits++ === 0 ? Effect.promise(() => inWrite.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})))) : e.wait(ids, opts)),
+          cancel: (id) => Effect.sync(() => cancelled.open()).pipe(Effect.andThen(e.cancel(id))),
+        }),
+      });
+      const base = await r.head();
+      const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
+      await cancelled.p;
+      release.open();
+      const done = value(await Effect.runPromise(Fiber.join(fiber)));
+      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: job.id });
+      expect(job.state).toBe("succeeded");
+      expect(job.result).toEqual(done);
+      expect(await r.head()).toBe(base + 1);
+      expect(((await Effect.runPromise(r.projects.txGet(r.projectId, job.id))) as CommittedTx).tx).toMatchObject({ txId: job.id, via: { plugin: PLUGIN, command: "srt" } });
+      expect(r.commits).toHaveLength(1);
+    },
+    LONG,
+  );
+
+  // Round 5, 5: the deadline falls due while the plugin still runs (held on a gate never opened):
+  // the job is cancelled, nothing is committed, and the snapshot hold goes.
+  test(
+    "import_deadline_before_hooks_cancels_and_releases",
+    async () => {
+      let waits = 0;
+      const r = await rig({
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          get: (id) => e.get(id),
+          wait: (ids, opts) => (waits++ === 0 ? Effect.fail(finError("WAIT_TIMEOUT", "timed out", {})) : e.wait(ids, opts)),
+          cancel: (id) => e.cancel(id),
+        }),
+      });
+      const base = await r.head();
+      const e = errorOf(await r.run({ gate: "gate-never-938", ...answer([insert(5, 5, r.ids["$a"])]) }));
+      expect(e?.code, JSON.stringify(e)).toBe("PLUGIN_TIMEOUT");
+      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      expect(job.state).toBe("cancelled");
+      expect(await r.head()).toBe(base);
+      expect(r.commits).toHaveLength(0);
+      expect(r.cold.host.calls.heldSnapshots()).toBe(0);
     },
     LONG,
   );

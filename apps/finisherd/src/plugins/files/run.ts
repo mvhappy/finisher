@@ -138,13 +138,25 @@ const lostHold = (): FinError => finError("JOB_PARAMS_INVALID", "params.snapshot
 export function makeFileRun(d: FileRunDeps) {
   const live = new Map<string, Live>();
 
-  /** `id`'s end, however long it takes (a write in flight is finite). */
-  const ending = (id: string): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
-    d.engine.wait([id], { timeoutMs: NO_DEADLINE_MS }).pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => ending(id)));
-
   /** `id` once it ended, when it did (a terminal view), else `undefined`. */
   const endedView = (id: string): Effect.Effect<JobView | undefined, never> =>
     Effect.map(Effect.exit(d.engine.get(id)), (x) => (Exit.isSuccess(x) && x.value.finishedAt !== undefined ? x.value : undefined));
+
+  /**
+   * A wait for `id` that fails for another reason than its deadline re-reads the job: one that
+   * ended is the answer, else the wait's error (both of `runJob`'s waits).
+   */
+  const waitFor = (id: string, timeoutMs: number): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
+    d.engine.wait([id], { timeoutMs }).pipe(
+      Effect.catchIf(
+        (e) => e.code !== "WAIT_TIMEOUT",
+        (e) => Effect.flatMap(endedView(id), (v) => (v === undefined ? Effect.fail(e) : Effect.succeed([v]))),
+      ),
+    );
+
+  /** `id`'s end, however long it takes (a write in flight is finite). */
+  const ending = (id: string): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
+    waitFor(id, NO_DEADLINE_MS).pipe(Effect.catchIf((e) => e.code === "WAIT_TIMEOUT", () => ending(id)));
 
   /**
    * The job's answer: run once (module docs, step 3). At the deadline the job is cancelled; one
@@ -157,11 +169,7 @@ export function makeFileRun(d: FileRunDeps) {
       d.engine.submit({ kind: principal.kind as JobView["owner"]["kind"], id: principal.id }, submit),
       (job) =>
         Effect.gen(function* () {
-          const ended = yield* d.engine.wait([job.id], { timeoutMs: timeoutS * 1000 }).pipe(
-            Effect.catchIf(
-              (e) => e.code !== "WAIT_TIMEOUT",
-              (e) => Effect.flatMap(endedView(job.id), (v) => (v === undefined ? Effect.fail(e) : Effect.succeed([v]))),
-            ),
+          const ended = yield* waitFor(job.id, timeoutS * 1000).pipe(
             Effect.catchIf(
               (e) => e.code === "WAIT_TIMEOUT",
               () =>
