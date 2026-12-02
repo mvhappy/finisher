@@ -51,6 +51,7 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use agent_content::MAX_AGENT_CONTENT_BYTES;
 pub use files::is_package_path;
 
 /// The largest manifest accepted (8A Decision 1).

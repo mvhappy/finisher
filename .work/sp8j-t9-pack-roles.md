@@ -5,20 +5,19 @@ Roles from packs by qualified id; §4.4 steps 5 and 6 for roles; the `role` laye
 session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
 
 ## Status
-- Implemented and verified on macOS; base `p8j-t7-role-schemas` (4e14c73f4) merged in.
-- Review fixed: an agent's spawn refusal lists only targets that resolve for it (fc §2.3).
-- Pack content seam `agent/definitions/pack-content.ts`: identical to Task 10's (sp8j-t10-pack-prompts).
-- `kind:roles` is a post-freeze kind: no legacy row; its handbook row comes from `RoleDefinition`.
+- Stacked on T8 (`p8j-t8-manifest-content`, with T4b); T8's `spawn_name()` takes spawn.roles.
+- Manifest-backed `PackContent` (`manifestPackContent`, `plugin-pack-content.ts`) wired at start;
+  fin-node `packAgentContent(dir)` reads a plugin's listed roles; `main.ts` runs `checkPackContent`.
+- `roles` in `ContributesSchema`.
 
 ## Next step
-- Blocker 2 (manifest-backed `PackContent` at startup) waits for Task 8 (#882); then re-review and land.
+- Re-review; land after #877, #878, #881 and #882 (merge each in as it lands).
 
 ## Blockers/questions
-- Lands after #877, #878, #881 and #882; rebase onto each as it merges.
-- T8 (#882): the manifest-backed `PackContent` replaces `NO_PACK_CONTENT` in wiring.
-- On merge with Task 10: wire `prompts.ts` `PromptRoleOf` to `RoleCatalogue.promptRoleOf`.
+- None.
 
 ## Last verification
-- macOS: agent-roles-packs 10/10 (9/10 fail on base with the new modules unwired); agent rpc,
-  tools, roles, session, rules, saved-prompts, critic, subagents, guide: 357 pass, 3 skipped.
-- cargo test -p fin-plugin-api and -p fin-node pass; finisherd typecheck, regen clean, gates 62/62.
+- macOS: agent-packs-startup 2/2 (fails ROLE_UNKNOWN with no reader wired); agent role, session,
+  rule, saved-prompt, critic, rpc, tools, subagent, guide suites 360 pass, 3 skipped (maxWorkers 4).
+- fin-node agent-content + exports-pin pass; cargo test -p fin-plugin-api pass; typecheck, regen
+  clean, gates 62/62.

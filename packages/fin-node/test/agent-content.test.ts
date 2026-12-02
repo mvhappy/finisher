@@ -1,9 +1,12 @@
 // `parseRole` and `parseSavedPrompt` (8J Task 7) through the built binding: a file is answered as
 // its definition and the crate's RFC 8785 hash, or refused as the crate's first problem (field,
 // stable reason, words), never thrown.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { canonicalSha256, parseRole, parseSavedPrompt } from "../index.js";
+import { canonicalSha256, packAgentContent, parseRole, parseSavedPrompt } from "../index.js";
 
 const ROLE = {
   name: "editor",
@@ -34,4 +37,27 @@ test("agent_content_binding_answers_both_ways", () => {
   expect(reserved).toMatchObject({ ok: false, field: "rules[0].id", reason: "reservedId" });
   expect(reserved.ok === false && reserved.message.length > 0).toBe(true);
   expect(parseSavedPrompt(JSON.stringify({ ...PROMPT, template: "{{m}}" }))).toMatchObject({ ok: false, field: "template", reason: "unknownSlot" });
+});
+
+test("pack_agent_content_reads_a_packs_roles: each listed file parsed as install validation parses it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fin-node-pack-"));
+  try {
+    const role = JSON.stringify({ ...ROLE, name: "scout" });
+    mkdirSync(join(dir, "roles"));
+    writeFileSync(join(dir, "roles", "scout.json"), role);
+    const manifest = { manifestVersion: 1, id: "@test/pack", version: "1.0.0", kind: "content", hostApi: "^1.6", license: "MIT", publisher: { name: "Test" }, contributes: { roles: ["roles/scout.json"] } };
+    writeFileSync(join(dir, "finisher-plugin.json"), JSON.stringify(manifest));
+    expect(packAgentContent(dir)).toEqual({ ok: true, id: "@test/pack", roles: [{ definition: { ...ROLE, name: "scout" }, sha256: canonicalSha256(role) }] });
+    // A file that no longer parses: the pack is refused whole, naming the file and the problem.
+    writeFileSync(join(dir, "roles", "scout.json"), "{");
+    expect(packAgentContent(dir)).toMatchObject({ ok: false, file: "roles/scout.json", reason: "role", problem: { reason: "notJson" } });
+    // A listed file that is missing, and a folder with no manifest.
+    rmSync(join(dir, "roles", "scout.json"));
+    expect(packAgentContent(dir)).toMatchObject({ ok: false, file: "roles/scout.json", reason: "missing" });
+    rmSync(join(dir, "finisher-plugin.json"));
+    expect(packAgentContent(dir)).toMatchObject({ ok: false, file: "finisher-plugin.json", reason: "manifest" });
+    expect(packAgentContent("relative/dir")).toMatchObject({ ok: false, reason: "notAbsolute" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

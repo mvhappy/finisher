@@ -351,6 +351,9 @@ struct ContributesSchema {
     /// File commands, once the host announces `kind:fileCommands`.
     #[serde(default)]
     file_commands: Vec<FileCommandContribution>,
+    /// Role files (package paths), once the host announces `kind:roles` (8J Task 9).
+    #[serde(default)]
+    roles: Vec<String>,
 }
 
 impl JsonSchema for Contributes {

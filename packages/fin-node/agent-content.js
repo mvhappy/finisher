@@ -16,3 +16,8 @@ export function parseSavedPrompt(json) {
 export function packRole(pack, json) {
   return JSON.parse(sync(() => native.packRole(pack, json)));
 }
+
+/** An installed plugin's agent-facing content, read from its folder (8J Tasks 9 to 11; types in `agent-content.d.ts`). */
+export function packAgentContent(dir) {
+  return JSON.parse(sync(() => native.packAgentContent(dir)));
+}

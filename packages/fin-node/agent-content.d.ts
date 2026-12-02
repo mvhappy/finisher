@@ -25,3 +25,19 @@ export declare function parseSavedPrompt(json: string): DefinitionParsed<SavedPr
 
 /** A pack's role file, checked as `parseRole` does, with its qualified id `<pack>:<name>`; `{field: "pack", reason: "notPack"}` for a `pack` that is no plugin id (8J Task 9). */
 export declare function packRole(pack: string, json: string): (DefinitionParsed<RoleDefinition> & { readonly id: string }) | DefinitionRefused;
+
+/** One definition of a pack and its hash, as `parseRole` answers it. */
+export interface PackFile<T> {
+  readonly definition: T;
+  readonly sha256: string;
+}
+
+/**
+ * An installed plugin's agent-facing content, read from its folder (absolute: a store folder or a
+ * developer plugin's own): each file its manifest lists under a kind the host consumes, parsed as
+ * install validation parses it (8J Tasks 9 to 11). A folder that no longer holds what was
+ * validated is refused whole, naming the file (`""` for the folder) and why.
+ */
+export declare function packAgentContent(dir: string):
+  | { readonly ok: true; readonly id: string; readonly roles: readonly PackFile<RoleDefinition>[] }
+  | { readonly ok: false; readonly file: string; readonly reason: string; readonly message: string; readonly problem?: Omit<DefinitionRefused, "ok"> };

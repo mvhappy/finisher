@@ -85,6 +85,7 @@ const EXPORT_NAMES = [
   "mkdirBeneath",
   "mountPoints",
   "originalMatches",
+  "packAgentContent",
   "packRole",
   "parseRole",
   "parseSavedPrompt",

@@ -72,6 +72,11 @@ export class RoleCatalogue {
     this.#d = d;
     this.#packs = d.packs ?? NO_PACK_CONTENT;
     // The build error: checked now, not at the first start.
+    this.check();
+  }
+
+  /** Two roles one short name reaches are a build error (`ROLE_INVALID {reason: bundledClash}`): throws. */
+  check(): void {
     shortIndex(this.#entries(), clash);
   }
 
