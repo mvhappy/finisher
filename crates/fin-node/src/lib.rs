@@ -46,6 +46,7 @@ use napi_derive::napi;
 use serde_json::json;
 
 mod acl_broker;
+mod agent_content;
 mod analysis;
 mod asset_place;
 mod auto;

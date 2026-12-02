@@ -301,3 +301,227 @@ fn validate_refuses_an_unserved_method() {
     assert_eq!(p["code"], "PLUGIN_HOST_API", "{doc}");
     assert_eq!(p["details"]["missing"], json!(["call:media.frames"]));
 }
+
+#[test]
+fn theme_font_families_from_installed_plugins_or_declared_catalog() {
+    let tmp = tempfile::tempdir().unwrap();
+    let custom_cat = catalog("acme-custom", Some(11));
+    let custom_family = "Acme acme-custom";
+
+    // A theme pack referencing a non-built-in font family.
+    let make_theme_pack = |name: &str| {
+        let dir = scaffold(tmp.path(), name);
+        let mut m = manifest(&dir);
+        m["contributes"]["ui"] = json!({
+            "themes": [{
+                "name": "brand",
+                "base": "dark",
+                "tokens": { "font-ui": custom_family }
+            }]
+        });
+        m["preview"] = json!(["ui.themes"]);
+        m["requires"] = json!(["kind:captionStyles", "kind:ui.themes", "field:preview"]);
+        write_json(&dir, "finisher-plugin.json", &m);
+        dir
+    };
+
+    let has_font_unknown = |doc: &Value| {
+        doc["details"]["problems"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| p["details"]["reason"] == "fontFamilyUnknown")
+    };
+
+    // Without `--plugins` and without declaring the catalog: `fontFamilyUnknown` is reported.
+    let bare = make_theme_pack("theme-bare");
+    let (_, doc) = validate(&bare);
+    assert!(has_font_unknown(&doc), "expected fontFamilyUnknown: {doc}");
+
+    // Declaring the font catalog in the same pack satisfies the font check.
+    let declared = make_theme_pack("theme-declared");
+    let mut m = manifest(&declared);
+    m["contributes"]["fontCatalogs"] = json!([{ "file": "fonts/0.json" }]);
+    m["requires"] = json!([
+        "kind:captionStyles",
+        "kind:fontCatalogs",
+        "kind:ui.themes",
+        "field:preview"
+    ]);
+    write_json(&declared, "finisher-plugin.json", &m);
+    write_json(&declared, "fonts/0.json", &custom_cat);
+    let (_, doc) = validate(&declared);
+    assert!(
+        !has_font_unknown(&doc),
+        "declared font catalog should satisfy font check: {doc}"
+    );
+
+    // Passing `--plugins <plugins-dir>` with an installed content pack that provides the catalog
+    // satisfies the font check too (matching `plan()`'s StoreChecks rule).
+    let plugins_dir = tmp.path().join("server/plugins");
+    let installed_pkg = plugins_dir.join("store/@acme/fonts/1.0.0-000000000000");
+    let font_pack = scaffold(tmp.path(), "installed-fonts");
+    with_catalogs(&font_pack, &[custom_cat]);
+    let mut fm = manifest(&font_pack);
+    fm["id"] = json!("@acme/fonts");
+    write_json(&font_pack, "finisher-plugin.json", &fm);
+    std::fs::create_dir_all(installed_pkg.parent().unwrap()).unwrap();
+    std::fs::rename(&font_pack, &installed_pkg).unwrap();
+
+    let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+        .args(["validate"])
+        .arg(&bare)
+        .args(["--plugins"])
+        .arg(&plugins_dir)
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    let text = if o.status.success() {
+        o.stdout
+    } else {
+        o.stderr
+    };
+    let doc: Value = serde_json::from_slice(&text).unwrap();
+    assert_ne!(
+        doc["code"], "USAGE",
+        "--plugins must be accepted by validate: {doc}"
+    );
+    assert!(
+        !has_font_unknown(&doc),
+        "installed pack in --plugins should satisfy font check: {doc}"
+    );
+}
+
+#[test]
+fn validate_emits_ui_only_sole_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("ui-sole");
+    let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+        .args(["new", "code"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+
+    // Sole read-only `ui`-only command -> `fin-plugin validate` succeeds and emits `uiOnlySole`.
+    let mut m = manifest(&dir);
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    m["requires"] = json!(["kind:commands", "field:commands[].audience"]);
+    m["contributes"]["commands"] = json!([{
+        "name": "inspect-ui",
+        "title": "cmd.inspect",
+        "args": { "type": "object", "additionalProperties": false },
+        "writes": false,
+        "audience": ["ui"]
+    }]);
+    write_json(&dir, "finisher-plugin.json", &m);
+    write_json(&dir, "i18n/en.json", &json!({ "cmd.inspect": "Inspect" }));
+
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 0, "{doc}");
+    assert_eq!(doc["ok"], true);
+    let warns = doc["warnings"].as_array().expect("warnings array");
+    assert_eq!(warns.len(), 1, "{doc}");
+    assert_eq!(warns[0]["code"], "uiOnlySole");
+    assert_eq!(warns[0]["details"]["command"], "inspect-ui");
+
+    // Adding an agent-callable read command suppresses the warning.
+    m["contributes"]["commands"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name": "inspect-data",
+            "title": "cmd.inspect",
+            "args": { "type": "object", "additionalProperties": false },
+            "writes": false
+        }));
+    write_json(&dir, "finisher-plugin.json", &m);
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 0, "{doc}");
+    assert!(doc.get("warnings").is_none(), "{doc}");
+}
+
+/// A code plugin scaffold in `root/name`.
+fn scaffold_code(root: &Path, name: &str) -> std::path::PathBuf {
+    let dir = root.join(name);
+    let o = Command::new(env!("CARGO_BIN_EXE_fin-plugin"))
+        .args(["new", "code"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    dir
+}
+
+#[test]
+fn fin_plugin_validate_prints_parity() {
+    // U7 and the accessibility lint (plan 8K Task 6; fc §5.1, §5.16): a pane's button reaching a
+    // writer hidden from agents, and a tool without a label, are printed with their details.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scaffold_code(tmp.path(), "glue");
+    let mut m = manifest(&dir);
+    let args = json!({ "type": "object", "additionalProperties": false, "properties": {
+        "rect": { "type": "object", "additionalProperties": false, "properties": {
+            "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" }
+        } }
+    } });
+    m["contributes"] = json!({
+        "commands": [{ "name": "paint", "title": "cmd.paint", "writes": true, "audience": ["ui"], "args": args }],
+        "ui": { "surfaces": { "panes": [{ "id": "main", "title": "pane.main", "tree": [
+            { "type": "button", "label": "btn.paint", "command": { "name": "paint" } }
+        ] }] } }
+    });
+    m["messages"] = json!("i18n");
+    m["locales"] = json!(["en"]);
+    write_json(
+        &dir,
+        "i18n/en.json",
+        &json!({ "cmd.paint": "Paint", "pane.main": "Main", "btn.paint": "Paint" }),
+    );
+    write_json(&dir, "finisher-plugin.json", &m);
+    let (code, doc) = validate(&dir);
+    assert_ne!(code, 0, "{doc}");
+    let problems = doc["details"]["problems"].as_array().unwrap();
+    let parity = problems
+        .iter()
+        .find(|p| p["code"] == "UI_AGENT_PARITY")
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert_eq!(parity["details"]["surface"], "main", "{doc}");
+    assert_eq!(parity["details"]["command"], "paint", "{doc}");
+    assert_eq!(
+        parity["details"]["path"],
+        "/contributes/ui/surfaces/panes/0/tree/0/command/name"
+    );
+    assert!(
+        parity["message"].as_str().unwrap().contains("agent"),
+        "{parity}"
+    );
+    // The summary names every code, so a refusal by U7 is not hidden behind the first problem.
+    let summary = doc["message"].as_str().unwrap();
+    assert!(summary.contains("UI_AGENT_PARITY"), "{summary}");
+
+    // A tool without a label: `UI_LABEL_MISSING {surface}`.
+    m["contributes"]["ui"] = json!({ "tools": [{
+        "id": "paint", "title": "cmd.paint", "icon": "crop", "on": "preview", "gesture": "rect",
+        "space": "canvas", "commit": { "command": "paint" }, "cursor": "crosshair"
+    }] });
+    write_json(&dir, "finisher-plugin.json", &m);
+    let (code, doc) = validate(&dir);
+    assert_ne!(code, 0, "{doc}");
+    let p = &doc["details"]["problems"][0];
+    assert_eq!(p["code"], "UI_LABEL_MISSING", "{doc}");
+    assert_eq!(p["details"]["surface"], "paint", "{doc}");
+    assert_eq!(p["details"]["path"], "/contributes/ui/tools/0", "{doc}");
+}
+
+#[test]
+fn fin_plugin_validate_prints_lint_warnings() {
+    // A valid pack carries the install lints' warnings beside `ok`; with none, `warnings` is
+    // left out (as for `uiOnlySole`).
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = scaffold(tmp.path(), "pack");
+    let (code, doc) = validate(&dir);
+    assert_eq!(code, 0, "{doc}");
+    assert!(doc.get("warnings").is_none(), "{doc}");
+}

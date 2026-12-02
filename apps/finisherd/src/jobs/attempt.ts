@@ -143,6 +143,7 @@ export abstract class AttemptBase {
         owner: row.owner,
         ...(row.via === undefined ? {} : { via: row.via }),
         ...(isJobRights(row.rights) ? { rights: row.rights } : {}),
+        ...(row.host === undefined ? {} : { host: row.host }),
         ...(this.workerKey() === undefined ? {} : { workerKey: this.workerKey() as string }),
         jobDir: a.dirs.job,
       }),
@@ -368,5 +369,14 @@ export abstract class AttemptBase {
   /** The verdict's exit, as a `worker.exit` of this attempt's worker. */
   protected workerExit(info: JobHostExitInfo, verdict: ExitVerdict, jobsServed: number): void {
     sendWorkerExit(this.a.env, this.a.family, info, verdict.reason, jobsServed, `job ${this.a.row.id}`, exitPluginId(this.a.family, this.a.row.via));
+  }
+}
+
+/** The family's refusal of `row` now (`FamilySpec.usable`), a throw included; undefined: it may run. */
+export function usableNow(family: Pick<FamilySpec, "usable">, row: JobRow): FinError | undefined {
+  try {
+    return family.usable?.(row);
+  } catch (e) {
+    return toFinError(e);
   }
 }

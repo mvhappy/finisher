@@ -332,6 +332,14 @@ impl StoredName {
         }
     }
 
+    /// Replaces a name outside the table with `other`, the wire form's mapping (arch D51): the
+    /// typed write boundary calls it so nothing unscrubbed leaves the tolerant stored read.
+    pub fn scrub(&mut self) {
+        if matches!(self.0, Stored::Unknown(_)) {
+            self.0 = Stored::Known(Name::OTHER);
+        }
+    }
+
     /// `raw` read from a stored payload with `table`: its name, else (inside the stored read)
     /// the raw value if it matches [`NAME_PATTERN`] or an error, else (outside it) `other`.
     pub(crate) fn read(raw: &str, table: &super::names::NameTable) -> Result<StoredName, String> {

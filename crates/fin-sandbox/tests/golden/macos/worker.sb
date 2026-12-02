@@ -7,36 +7,27 @@
 (deny file-read* file-write* process-exec* (subpath (param "P2")))
 (allow file-read* (subpath (param "P3")))
 (allow file-read* (subpath (param "P4")))
-(allow file-read* file-write* (subpath (param "P5")))
+(allow file-read* (subpath (param "P5")))
 (allow file-read* file-write* (subpath (param "P6")))
 (allow file-read* file-write* (subpath (param "P7")))
-(allow file-read* (subpath (param "P8")))
-(allow file-read* file-write* (subpath (param "P9")))
-(allow file-read* file-write* (subpath (param "P10")))
 (deny file-write-unlink file-write-create
-    (literal (param "P5"))
     (literal (param "P6"))
-    (literal (param "P7"))
-    (literal (param "P9"))
-    (literal (param "P10")))
+    (literal (param "P7")))
 (allow file-read-metadata
+    (literal (param "P8"))
+    (literal (param "P9"))
+    (literal (param "P10"))
     (literal (param "P11"))
+    (literal (param "P2"))
     (literal (param "P12"))
     (literal (param "P13"))
     (literal (param "P14"))
     (literal (param "P15"))
-    (literal (param "P16"))
-    (literal (param "P2"))
-    (literal (param "P17"))
-    (literal (param "P18"))
-    (literal (param "P19"))
-    (literal (param "P20"))
-    (literal (param "P21")))
+    (literal (param "P16")))
 (deny file-write-create (vnode-type FIFO))
 (allow mach-lookup
     (global-name "com.apple.MTLCompilerService")
     (global-name "com.apple.audio.AudioComponentRegistrar")
-    (global-name "com.apple.bsd.dirhelper")
     (global-name "com.apple.coremedia.videodecoder")
     (global-name "com.apple.coremedia.videoencoder")
     (global-name "com.apple.trustd.agent"))
@@ -45,6 +36,11 @@
     (iokit-user-client-class "AGXDeviceUserClient")
     (iokit-user-client-class "IOSurfaceRootUserClient"))
 (deny process-exec*
+    (literal (param "P17"))
+    (literal (param "P18"))
+    (literal (param "P19"))
+    (literal (param "P20"))
+    (literal (param "P21"))
     (literal (param "P22"))
     (literal (param "P23"))
     (literal (param "P24"))
@@ -53,46 +49,36 @@
     (literal (param "P27"))
     (literal (param "P28"))
     (literal (param "P29"))
-    (literal (param "P30"))
-    (literal (param "P31"))
-    (literal (param "P32"))
-    (literal (param "P33"))
-    (literal (param "P34"))
-    (literal (param "P35")))
+    (literal (param "P30")))
 ;; parameters
 ;; P0 = /
 ;; P1 = /System/Library
 ;; P2 = /u/data
 ;; P3 = /u/data/fonts
 ;; P4 = /u/proj/sources/a.mov
-;; P5 = /u/cache/C/com.apple.gpuarchiver
-;; P6 = /u/cache/C/com.apple.metal
-;; P7 = /u/cache/C/com.apple.metalfe
-;; P8 = /u/data/jobs/j1/in
-;; P9 = /u/data/jobs/j1/out
-;; P10 = /u/data/jobs/j1/tmp
-;; P11 = /System
-;; P12 = /etc
-;; P13 = /tmp
-;; P14 = /u
-;; P15 = /u/cache
-;; P16 = /u/cache/C
-;; P17 = /u/data/jobs
-;; P18 = /u/data/jobs/j1
-;; P19 = /u/proj
-;; P20 = /u/proj/sources
-;; P21 = /var
-;; P22 = /usr/bin/open
-;; P23 = /usr/bin/osascript
-;; P24 = /usr/bin/osacompile
-;; P25 = /bin/launchctl
-;; P26 = /usr/bin/security
-;; P27 = /usr/bin/sudo
-;; P28 = /usr/bin/su
-;; P29 = /usr/bin/login
-;; P30 = /usr/bin/newgrp
-;; P31 = /usr/bin/at
-;; P32 = /usr/bin/batch
-;; P33 = /usr/bin/crontab
-;; P34 = /usr/libexec/authopen
-;; P35 = /usr/libexec/security_authtrampoline
+;; P5 = /u/data/jobs/j1/in
+;; P6 = /u/data/jobs/j1/out
+;; P7 = /u/data/jobs/j1/tmp
+;; P8 = /System
+;; P9 = /etc
+;; P10 = /tmp
+;; P11 = /u
+;; P12 = /u/data/jobs
+;; P13 = /u/data/jobs/j1
+;; P14 = /u/proj
+;; P15 = /u/proj/sources
+;; P16 = /var
+;; P17 = /usr/bin/open
+;; P18 = /usr/bin/osascript
+;; P19 = /usr/bin/osacompile
+;; P20 = /bin/launchctl
+;; P21 = /usr/bin/security
+;; P22 = /usr/bin/sudo
+;; P23 = /usr/bin/su
+;; P24 = /usr/bin/login
+;; P25 = /usr/bin/newgrp
+;; P26 = /usr/bin/at
+;; P27 = /usr/bin/batch
+;; P28 = /usr/bin/crontab
+;; P29 = /usr/libexec/authopen
+;; P30 = /usr/libexec/security_authtrampoline

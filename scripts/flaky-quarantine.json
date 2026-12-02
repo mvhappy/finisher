@@ -38,10 +38,5 @@
     "id": "packages/eval/src/check.test.ts > the oracle and the null solution, on the fake harness oracle_must_pass and null_must_fail: a sound task passes; a task whose oracle fails, or whose null passes, is refused",
     "issue": 1051,
     "added": "2026-12-02"
-  },
-  {
-    "id": "packages/fin-node/test/history.test.ts > history a dry run on a follower plans and keeps nothing; a real write is refused",
-    "issue": 1052,
-    "added": "2026-12-02"
   }
 ]
