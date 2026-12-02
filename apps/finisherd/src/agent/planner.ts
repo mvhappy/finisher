@@ -25,7 +25,7 @@
 //   plan's provider: `INVALID_REQUEST {reason: childHarness|childProvider}`); a person present
 //   at the call (`options.personPresent`, #624) may name any. Its budget here is the role's,
 //   lowered by the request; the runtime carves it from the parent's (Task 7, `carve.ts`).
-import type { Harness, Mode, Principal, Session, Weights } from "@finisher/contracts";
+import { actsForAgent, type Harness, type Mode, type Principal, type Session, type Weights } from "@finisher/contracts";
 import { finError, finErrorRaw } from "../errors.ts";
 import type { Catalogue } from "./catalogue/catalogue.ts";
 import { OPENROUTER_ID } from "./catalogue/prices.ts";
@@ -33,7 +33,7 @@ import { accountChanged } from "./cli/account.ts";
 import { type ClaudeAccess, claudeModelOffered } from "./claude/models.ts";
 import { type CodexAccess, codexListDefault, codexModelListed, unsupportedAccount } from "./codex/models.ts";
 import { BUNDLED_DEFAULT_ROLE } from "../plugins/bundled-packs.ts";
-import { RoleCatalogue } from "./definitions/roles.ts";
+import { RoleCatalogue, type RoleViewer } from "./definitions/roles.ts";
 import { budgetFor, MODE_RANK, type Role, roleModel } from "./roles.ts";
 import { harnessUnknown, pricingUnknown, type SessionPlan, type SessionPlanner, type StartRequest } from "./runtime-deps.ts";
 import type { LocalEndpoint } from "./settings.ts";
@@ -73,9 +73,11 @@ function modelUnknown(model: string | undefined, reason: string, fix: string): n
 export function sessionPlanner(deps: PlannerDeps): SessionPlanner {
   const roles = RoleCatalogue.of(deps.roles);
   return {
-    async plan(req: StartRequest, _by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
+    async plan(req: StartRequest, by: Principal, parent?: Session, options?: { readonly personPresent?: boolean }): Promise<SessionPlan> {
+      // fc §2.3: an agent or MCP caller sees no developer pack's role (`definitions/roles.ts`).
+      const viewer = { agent: actsForAgent(by) };
       const roleName = req.role ?? (parent === undefined ? BUNDLED_DEFAULT_ROLE : "");
-      const role = parent === undefined ? roles.resolve(roleName) : childRole(roles, parent, roleName);
+      const role = parent === undefined ? roles.resolve(roleName, viewer) : childRole(roles, parent, roleName, viewer);
       const mode = req.mode ?? (parent === undefined ? role.defaultMode : lower(role.defaultMode, parent.mode));
       if (parent !== undefined && MODE_RANK[mode] > MODE_RANK[parent.mode]) {
         throw finError("MODE_INVALID", `a child works in its parent's ${parent.mode} mode at most`, { mode, parentMode: parent.mode, role: role.name }, `spawn it in ${parent.mode} mode or below`);
@@ -137,9 +139,9 @@ function childReach(parent: Session, harness: Harness, provider: string): void {
 const lower = (a: Mode, b: Mode): Mode => (MODE_RANK[a] <= MODE_RANK[b] ? a : b);
 
 /** The role `name` of `parent`'s child: `ROLE_UNKNOWN` unless `parent`'s role may spawn it and it is here (7B Decision 17). */
-function childRole(roles: RoleCatalogue, parent: Session, name: string): Role {
+function childRole(roles: RoleCatalogue, parent: Session, name: string, viewer: RoleViewer): Role {
   const { role } = roles.ofSession(parent);
-  if (role !== undefined) return roles.child(role, name);
+  if (role !== undefined) return roles.child(role, name, viewer);
   // The parent's own role is not here any more (its pack removed or disabled): it spawns nothing.
   throw finError("ROLE_UNKNOWN", `a ${parent.role} session's role is not available, so it spawns no children`, { role: name, parentRole: parent.role, roles: [] }, "ask a person to start the child");
 }

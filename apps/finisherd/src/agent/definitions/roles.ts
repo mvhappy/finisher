@@ -15,18 +15,27 @@
 //   one child unavailable (`ROLE_UNKNOWN`), and nothing else.
 // - **A saved prompt's role** (`promptRoleOf`, Task 10's `PromptRoleOf`): a pack prompt's local
 //   role name is its own pack's role, else the short name's; a qualified one is that id.
+// - **Visibility** (fc §2.3 "Visible to `agent` and `mcp` principals", `provenance.ts`
+//   `agentVisible`): a developer pack's roles do not exist for an agent caller (`{agent: true}`):
+//   it cannot start, spawn, list or be offered one as a candidate; a person can.
 // - **Short names**: the host's files (which take `@finisher/agents`'s ids, plan Decision 7) and
 //   the roles of packs whose provenance gives them one; two of one local name are a build error
 //   (`ROLE_INVALID {field: name, reason: bundledClash}`), thrown when the catalogue is built.
 import type { RoleDefinition } from "@finisher/core-types";
 import type { Rule, Session } from "@finisher/contracts";
 import { finError } from "../../errors.ts";
+import { agentVisible } from "../../plugins/provenance.ts";
 import type { Role } from "../roles.ts";
 import { isQualified, type Named, packOf, resolveShort, shortIndex } from "./names.ts";
 import { NO_PACK_CONTENT, type PackContent, type PackDefinition } from "./pack-content.ts";
 
 interface Entry extends Named {
   readonly role: Role;
+}
+
+/** Who asks (module docs, Visibility): an agent or MCP caller sees no developer pack's role. */
+export interface RoleViewer {
+  readonly agent?: boolean;
 }
 
 /** The role a session runs: what it recorded (`id`), and that role if it is here now. */
@@ -71,23 +80,24 @@ export class RoleCatalogue {
     return roles instanceof RoleCatalogue ? roles : new RoleCatalogue({ host: roles });
   }
 
-  /** The host's files (short names), then every enabled pack's roles. */
-  #entries(): Entry[] {
+  /** The host's files (short names), then every enabled pack's roles `v` may see. */
+  #entries(v: RoleViewer = {}): Entry[] {
     const host = [...this.#d.host.values()].map((role) => ({ id: role.id, local: role.name, shortName: true, role }));
-    const packs = this.#packs.roles().map((p) => ({ id: p.id, local: p.local, shortName: p.shortName, role: fromPack(p) }));
+    const seen = this.#packs.roles().filter((p) => v.agent !== true || agentVisible.toAgents(p));
+    const packs = seen.map((p) => ({ id: p.id, local: p.local, shortName: p.shortName, role: fromPack(p) }));
     return [...host, ...packs];
   }
 
   /** The role a starter named: a qualified id, else §4.4 steps 5 and 6 (module docs). */
-  resolve(ref: string): Role {
-    const entries = this.#entries();
+  resolve(ref: string, v: RoleViewer = {}): Role {
+    const entries = this.#entries(v);
     if (!isQualified(ref)) return resolveShort("role", ref, shortIndex(entries, clash), entries).role;
     return entries.find((e) => e.id === ref)?.role ?? this.#unknown(ref, entries);
   }
 
-  /** The role of qualified id `id`, if its pack is enabled. */
-  byId(id: string): Role | undefined {
-    return this.#entries().find((x) => x.id === id)?.role;
+  /** The role of qualified id `id`, if its pack is enabled (and `v` may see it). */
+  byId(id: string, v: RoleViewer = {}): Role | undefined {
+    return this.#entries(v).find((x) => x.id === id)?.role;
   }
 
   /** The role `s` runs (module docs): by its recorded id; one recorded before agent 0022, the host's of its name. */
@@ -105,7 +115,7 @@ export class RoleCatalogue {
    * The child role `ref` a session of `parent` starts (7B Decision 17): one its `spawn.roles`
    * names, resolved now; `ROLE_UNKNOWN` when the list does not name it or its target is not here.
    */
-  child(parent: Role, ref: string): Role {
+  child(parent: Role, ref: string, v: RoleViewer = {}): Role {
     const listed = parent.spawn?.roles ?? [];
     const home = packOf(parent.id);
     const qualify = (e: string) => (isQualified(e) || home === undefined ? e : `${home}:${e}`);
@@ -121,7 +131,7 @@ export class RoleCatalogue {
     if (ref === "") return refuse("a child needs a role");
     if (match.length !== 1) return refuse(`a ${parent.name} session may not spawn a ${ref} child`);
     const target = qualify(match[0]!);
-    return this.byId(target) ?? refuse(`no role ${target} is here for a ${parent.name} session's child`, enableFix(target));
+    return this.byId(target, v) ?? refuse(`no role ${target} is here for a ${parent.name} session's child`, enableFix(target));
   }
 
   /**
@@ -130,15 +140,15 @@ export class RoleCatalogue {
    * role, else the role its short name reaches; none when nothing is here (the prompt is then
    * unavailable with its problem).
    */
-  promptRoleOf(pack: string | undefined, name: string): Role | undefined {
-    if (isQualified(name)) return this.byId(name);
-    const own = pack === undefined ? undefined : this.byId(`${pack}:${name}`);
-    return own ?? shortIndex(this.#entries(), clash).get(name)?.role;
+  promptRoleOf(pack: string | undefined, name: string, v: RoleViewer = {}): Role | undefined {
+    if (isQualified(name)) return this.byId(name, v);
+    const own = pack === undefined ? undefined : this.byId(`${pack}:${name}`, v);
+    return own ?? shortIndex(this.#entries(v), clash).get(name)?.role;
   }
 
-  /** The qualified ids of every role here. */
-  ids(): readonly string[] {
-    return this.#entries().map((e) => e.id);
+  /** The qualified ids of every role `v` may see: the catalogue's listing. */
+  ids(v: RoleViewer = {}): readonly string[] {
+    return this.#entries(v).map((e) => e.id);
   }
 
   #unknown(ref: string, entries: readonly Entry[]): never {

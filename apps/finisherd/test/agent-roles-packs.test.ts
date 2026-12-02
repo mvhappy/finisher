@@ -5,7 +5,7 @@
 // layer, found by the id the session recorded. References between packs are checked at use.
 // Pack content comes through the `PackContent` seam (`agent/definitions/pack-content.ts`), its
 // in-memory form here until Task 8's manifest-backed one; a disabled pack is not listed. Against a real server on the `fake`
-// harness, as `agent-critic-identity.test.ts`.
+// harness, as `agent-critic-identity.test.ts`. A developer pack's role is a person's only (fc §2.3).
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -196,6 +196,32 @@ describe("starting a session of a pack's role", () => {
     // A registry or developer pack's same name is no clash: it never gets the short name.
     const fine = new RoleCatalogue({ host: BUNDLED_ROLES, packs: content([a([role("scout")]), pack(REGISTRY, [role("scout")]), pack("@dev/pack", [role("scout")], "dev")]) });
     expect(fine.resolve("scout").id).toBe("@finisher/extra:scout");
+  });
+});
+
+describe("who sees a developer pack's role", () => {
+  test("dev_pack_role_hidden_from_agents: an agent cannot list, start or spawn one; a person can", async () => {
+    const dev = pack("@dev/pack", [role("scout")], "dev");
+    const lead = pack(REGISTRY, [role("lead", { spawn: { roles: ["@dev/pack:scout", "helper"] } }), role("helper")]);
+    const packs = content([dev, lead]);
+    const catalogue = new RoleCatalogue({ host: BUNDLED_ROLES, packs });
+    // The listing (fc §2.3 "Visible to agent and mcp principals").
+    expect(catalogue.ids()).toContain("@dev/pack:scout");
+    expect(catalogue.ids({ agent: true })).not.toContain("@dev/pack:scout");
+    expect(catalogue.ids({ agent: true })).toContain("@test/pack:lead");
+    expect(() => catalogue.resolve("@dev/pack:scout", { agent: true })).toThrow(expect.objectContaining({ code: "ROLE_UNKNOWN" }));
+    expect(catalogue.promptRoleOf("@dev/pack", "scout", { agent: true })).toBeUndefined();
+    // Nor is it a candidate an agent is told of.
+    expect(() => catalogue.resolve("scout", { agent: true })).toThrow(expect.objectContaining({ code: "NAME_UNQUALIFIED", details: expect.objectContaining({ candidates: [] }) }));
+    const b = await boot(packs);
+    // A person starts it.
+    const person = await start(b.local, b.projectId, { role: "@dev/pack:scout", mode: "draft" });
+    expect(row(person.session.id)).toMatchObject({ roleId: "@dev/pack:scout" });
+    // An agent's spawn of it is refused, though its role lists it; its other child starts.
+    const parent = await start(b.local, b.projectId, { role: "@test/pack:lead", mode: "draft" });
+    const spawn = (r: string) => parent.client.call("agent.session.start", { projectId: b.projectId, role: r, prompt: `a ${r}`, harness: "fake" });
+    expect(failure(await spawn("@dev/pack:scout"))).toMatchObject({ code: "ROLE_UNKNOWN", details: { role: "@dev/pack:scout" } });
+    ok(await spawn("helper"));
   });
 });
 
