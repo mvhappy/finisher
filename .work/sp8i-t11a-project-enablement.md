@@ -6,7 +6,7 @@
 ## Status
 - Implemented; review points 1-8 fixed. Pure and contracts tests green on the Mac.
 - Migration is plugins 0013 here; integration already has 0013 (8J): renumber at merge (and bump `formatVersion`).
-- Unowned in 8I (plan As built note): `managed` `forbid.plugins` without a project, `forbid.kinds`.
+- `managed` forbids: plan now gives `forbid.plugins` without a project to Task 11b and `forbid.kinds` to new Task 11c (judge ruling); after this entry lands, `tasks add --plan` the 11c heading.
 
 ## Next step
 - Linux run: `rtk pnpm test` (native: `plugins-project-offer.test.ts`, `media-templates.test.ts`, `agent-trust.test.ts`), `rtk pnpm gates`, `FIN_REQUIRE_SERVER=1 rtk cargo test --workspace`.
