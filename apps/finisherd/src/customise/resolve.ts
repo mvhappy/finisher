@@ -130,12 +130,21 @@ function uncustomised(s: Snapshot): boolean {
 }
 
 /** Resolve every value in reach (or `ask.keys`) with its provenance and what did not apply. */
-export function resolveValues(s: Snapshot, ask: ResolveAsk): ResolvedValues {
+export function resolveValues(snapshot: Snapshot, ask: ResolveAsk): ResolvedValues {
   const human = ask.audience === "person";
+  // The project layer is read only for a request that names a project (a server-wide read never
+  // sees a project file, its named profile included).
+  const s = ask.projectId === undefined ? withoutProject(snapshot) : snapshot;
   if (uncustomised(s)) {
     return { values: ask.keys === undefined ? KERNEL_VALUES(s.kernel, human) : kernelPick(s.kernel, human, ask.keys), ignored: EMPTY };
   }
   return new Resolution(s, human).run(ask.keys);
+}
+
+function withoutProject(s: Snapshot): Snapshot {
+  if (s.project === undefined) return s;
+  const { project: _project, ...rest } = s;
+  return rest;
 }
 
 class Resolution {

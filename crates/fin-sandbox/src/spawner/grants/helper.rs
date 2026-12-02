@@ -106,7 +106,6 @@ pub fn helper_input(req: &SpawnRequest, server_data: &Path) -> Result<WorkerInpu
         tmp,
         caches: vec![],
         devices: vec![],
-        gpu_caches: vec![],
         server_data: server_data.to_owned(),
         scope: WorkerScope::Helper {
             job_dir,

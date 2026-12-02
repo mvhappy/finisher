@@ -3,7 +3,7 @@
 // Tests build and inspect trees by path; never a library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 #[cfg(target_os = "linux")]

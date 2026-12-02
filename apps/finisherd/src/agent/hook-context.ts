@@ -15,16 +15,22 @@
 // - **Notices** go into the active run, else are held for the next. An ended session's are
 //   logged and dropped; at most `HELD_MAX` items wait per session (the rest are logged).
 // - **A run waiting for a live slot** (`live-limits.ts`) takes context with its steers: its
-//   `userMessage {trigger: "hook"}` is recorded in that run and the block steered in at admission.
+//   `userMessage {trigger: "hook"}` is recorded in that run and the block steered in at admission;
+//   a provider that does not take it then gives it back to `rehold` (held as hook context for the
+//   next run, never joined into a person's steer).
 // - **Handed back** (7D Decision 13): a steered block keeps its `userMessage` node's id with the
 //   provider (as every steer does). A `steerReturned` notice, a provider's (in the run or its
 //   tail) or a queued run's that never started (`live-limits.ts`), passes `returned` as it is
-//   written: hook context, known by its node id (never by its text), is held again for the next
+//   written: hook context, known by its node (never by its text), is held again for the next
 //   run and named in `hookContextHeld {nodeIds}`; only the person's steers stay in
-//   `steerReturned`, so `resendReturned` never resends a block as a prompt. An id is known while
-//   its provider may still hand it back: through its run and the session's next one (a late
-//   tail), and at most `HELD_MAX` per session (the oldest evicted). An id no longer known comes
-//   back as a person's steer (its block's text), as a steer the runtime never sent.
+//   `steerReturned`, so `resendReturned` never resends a block as a prompt (first-class plugins
+//   spec §6.3 M1a point 5). `returnedSaid` (`client-context.ts`) first marks each steer with its
+//   stored node (`STEER_NODE`, read by its node id); `returned` decides on that mark and on
+//   `#sent`, the items this process steered (memory only: through a run and the session's next,
+//   at most `HELD_MAX`, empty after a restart and after `forget`; an id still in it is held even
+//   when its store read failed). A hook block it no longer
+//   holds is re-framed from its stored node (`replayedHookSteer`); a steer with no node id, no
+//   such node, an unreadable one or a node that is no steer is dropped and logged, never resent.
 // - **Command order** (`CommandOrder`): a session's commands run one after another in the order
 //   they came, each with its `UserPrompt` hook inside its turn, so a slow hook never lets a later
 //   command (a steer, an end) overtake it. The order is its own queue, in front of the session's
@@ -83,34 +89,91 @@ const ANGLE = new RegExp(ANGLES.source, "u");
 const UNSEEN_ONE = new RegExp(UNSEEN.source, "u");
 const inert = (t: string): boolean => !ANGLE.test(t) && !UNSEEN_ONE.test(t);
 
-/** Whether `text` is a block as `hookContextBlock` writes it: the host note, then labelled entries whose text cannot close the frame. */
-function wellFormed(text: string): boolean {
+/** The entries of `text` as written (attributes still escaped) when it is a block as `hookContextBlock` writes it: the host note, then labelled entries whose text cannot close the frame; else undefined. */
+function rawEntries(text: string): Array<{ readonly source: string; readonly event: string; readonly text: string }> | undefined {
   const head = `${OPEN}${HOOK_CONTEXT_NOTE}\n`;
-  if (!text.startsWith(head) || !text.endsWith(CLOSE) || text.length < head.length + CLOSE.length) return false;
+  if (!text.startsWith(head) || !text.endsWith(CLOSE) || text.length < head.length + CLOSE.length) return undefined;
   const body = text.slice(head.length, text.length - CLOSE.length);
+  const out: Array<{ source: string; event: string; text: string }> = [];
   for (let at = 0; ; at += 1) {
     ENTRY.lastIndex = at;
     const m = ENTRY.exec(body);
-    if (m === null || !inert(m[1]!) || !inert(m[2]!) || !inert(m[3]!)) return false;
+    if (m === null || !inert(m[1]!) || !inert(m[2]!) || !inert(m[3]!)) return undefined;
+    out.push({ source: m[1]!, event: m[2]!, text: m[3]! });
     at = ENTRY.lastIndex;
-    if (at === body.length) return true;
-    if (body[at] !== "\n") return false;
+    if (at === body.length) return out;
+    if (body[at] !== "\n") return undefined;
   }
+}
+
+/** A stored hook steer's metadata (`hookContext {event, hooks}`), each field only when it has the right type. */
+function metadataOf(hookContext: unknown): { readonly event: string; readonly hooks: string[] } {
+  const h = hookContext as { event?: unknown; hooks?: unknown } | null | undefined;
+  return { event: typeof h?.event === "string" ? h.event : "", hooks: Array.isArray(h?.hooks) ? h.hooks.filter((x): x is string => typeof x === "string") : [] };
+}
+
+/**
+ * Whether `text` is a well-formed block whose every label is one its node's metadata names: the
+ * node's event, and one of its hooks (or all of them joined, as `entriesOf` writes a text it cannot
+ * split), compared as `hookContextBlock` escapes them. A block whose labels disagree (raw hook text
+ * stored before the escaping fix, which could read as any block) is not trusted: its labels are not
+ * the host's.
+ */
+function trusted(text: string, meta: { readonly event: string; readonly hooks: readonly string[] }): boolean {
+  const entries = rawEntries(text);
+  if (entries === undefined) return false;
+  const sources = new Set([...meta.hooks, meta.hooks.join(", ")].map(escapeAttribute));
+  const event = escapeAttribute(meta.event);
+  return entries.every((e) => e.event === event && sources.has(e.source));
 }
 
 /**
  * A stored hook steer's text (`userMessage {trigger: "hook"}`) as it is replayed to a model: as
- * stored when it is a well-formed labelled block; otherwise (a block written before the escaping
- * fix of 2026-11-15, whose text was not escaped) its text, without the old frame, as one entry
- * labelled with the node's hooks and event, escaped like any hook text (#192; first-class
- * plugins spec §6.3 M1a). So no stored text can close the frame or pass as the person.
+ * stored when it is a well-formed labelled block whose labels its node's metadata names
+ * (`trusted`); otherwise (a block written before the escaping fix of 2026-11-15, whose text was not
+ * escaped, or one whose labels disagree with its node) its text, without the old frame, as one
+ * entry labelled with the node's hooks and event, escaped like any hook text (#192; first-class
+ * plugins spec §6.3 M1a). So no stored text can close the frame, forge a label or pass as the
+ * person.
  */
 export function replayedHookSteer(text: string, hookContext: unknown): string {
-  if (wellFormed(text)) return text;
-  const h = hookContext as { event?: unknown; hooks?: unknown } | null | undefined;
-  const hooks = Array.isArray(h?.hooks) ? h.hooks.filter((x): x is string => typeof x === "string") : [];
+  const meta = metadataOf(hookContext);
+  if (trusted(text, meta)) return text;
   const inner = text.startsWith(OPEN) && text.endsWith(CLOSE) && text.length >= OPEN.length + CLOSE.length ? text.slice(OPEN.length, text.length - CLOSE.length) : text;
-  return hookContextBlock([{ event: (typeof h?.event === "string" ? h.event : "") as HookContextItem["event"], hooks, text: inner }]);
+  return hookContextBlock([{ event: meta.event as HookContextItem["event"], hooks: meta.hooks, text: inner }]);
+}
+
+/** What `returnedSaid` read for a handed-back steer from its stored node (a symbol key: no adapter can write it, and it is never stored). */
+export const STEER_NODE: unique symbol = Symbol("steerNode");
+export type SteerNode =
+  | { readonly kind: "hook"; readonly text: string; readonly hookContext: unknown }
+  | { readonly kind: "person" }
+  | { readonly kind: "unknown"; readonly reason: "noNodeId" | "noNode" | "readFailed" | "notASteer" };
+
+const ATTRIBUTE_ENTITY = /&(amp|quot|lt|gt|#x[0-9a-f]+);/g;
+/** An attribute value as `escapeAttribute` wrote it (it escapes every `&`, so one pass undoes it); a code point out of range stays as written (never thrown). */
+const unescapeAttribute = (v: string): string =>
+  v.replace(ATTRIBUTE_ENTITY, (whole, e: string) => {
+    if (e === "amp" || e === "quot" || e === "lt" || e === "gt") return e === "amp" ? "&" : e === "quot" ? '"' : e === "lt" ? "<" : ">";
+    const cp = Number.parseInt(e.slice(2), 16);
+    return cp <= 0x10ffff ? String.fromCodePoint(cp) : whole;
+  });
+
+/**
+ * A stored hook steer as items to hold again: its text re-framed (`replayedHookSteer`, so its
+ * labels are its node's), each run of entries of one event one item. An entry's text is already
+ * inert (escaping it again changes nothing) and its attributes are unescaped once, so
+ * `hookContextBlock` of the items is that framed block.
+ */
+export function storedHookItems(text: string, hookContext: unknown): HookContextItem[] {
+  const out: Array<{ event: string; hooks: string[]; texts: string[] }> = [];
+  for (const e of rawEntries(replayedHookSteer(text, hookContext)) ?? []) {
+    const [source, event] = [unescapeAttribute(e.source), unescapeAttribute(e.event)];
+    const last = out.at(-1);
+    if (last?.event === event) last.hooks.push(source), last.texts.push(e.text);
+    else out.push({ event, hooks: [source], texts: [e.text] });
+  }
+  return out.map((x) => ({ event: x.event as HookContextItem["event"], hooks: x.hooks, text: x.texts.join("\n\n"), texts: x.texts }));
 }
 
 type Held = { readonly notice: Readonly<Record<string, unknown>> } | { readonly context: HookContextItem };
@@ -121,8 +184,8 @@ export interface ContextInternals {
   activeRun(sessionId: string): string | null;
   live(sessionId: string): Live | undefined;
   append(n: { sessionId: string; runId: string; kind: KnownNodeKind; payload: unknown }): Promise<{ readonly node: { readonly id: string; readonly createdAt: number } }>;
-  /** Queues `text` (recorded as `payload`) with the session's run waiting for a live slot: its node's id; undefined when it has none. */
-  queued(sessionId: string, text: string, payload: Readonly<Record<string, unknown>>): Promise<{ readonly nodeId?: string; readonly runId: string } | undefined>;
+  /** Queues `text` (recorded as `payload`, hook context `item`) with the session's run waiting for a live slot: its node's id; undefined when it has none. */
+  queued(sessionId: string, text: string, payload: Readonly<Record<string, unknown>>, item: HookContextItem): Promise<{ readonly nodeId?: string; readonly runId: string } | undefined>;
   /** In the session's queue (`RuntimeEngine.background`). */
   background(sessionId: string, what: string, f: () => Promise<void>): void;
   log(message: string, details: Record<string, unknown>): void;
@@ -177,7 +240,7 @@ export class HookContexts {
     const live = this.#d.live(sessionId);
     const text = hookContextBlock([item]);
     const payload = { text, trigger: "hook", hookContext: { event: item.event, hooks: item.hooks } };
-    const queued = s?.status === "running" ? await this.#d.queued(sessionId, text, payload) : undefined;
+    const queued = s?.status === "running" ? await this.#d.queued(sessionId, text, payload, item) : undefined;
     if (queued !== undefined) return void (queued.nodeId === undefined || this.#remember(sessionId, queued.nodeId, queued.runId, item));
     if ((s?.status === "running" || s?.status === "waitingApproval") && live?.runId != null && live.caps.steer) {
       const runId = live.runId;
@@ -196,24 +259,48 @@ export class HookContexts {
     return a;
   }
 
-  /** A node about to be written: a `steerReturned` notice without its hook context, which is held again (module docs). */
+  /** A node about to be written: a `steerReturned` notice without its hook context, which is held again, and without any steer that is not the person's (module docs). */
   returned<N extends { readonly sessionId: string; readonly kind: KnownNodeKind; readonly payload: unknown }>(n: N): N {
     const p = n.payload as { steerReturned?: { steers?: unknown } } | null;
     const steers = n.kind === "notice" ? p?.steerReturned?.steers : undefined;
     if (!Array.isArray(steers)) return n;
     const sent = this.#sent.get(n.sessionId);
-    // Each sent hook steer once, whatever the adapter hands back (a repeated id, a null entry).
-    const ids = [
-      ...new Set(steers.flatMap((x: { nodeId?: unknown } | null) => (typeof x?.nodeId === "string" && sent?.has(x.nodeId) ? [x.nodeId] : []))),
-    ];
-    if (ids.length === 0) return n;
-    for (const id of ids) {
-      this.#hold(n.sessionId, { context: sent!.get(id)!.item });
-      sent!.delete(id);
+    const held: string[] = [];
+    const person: unknown[] = [];
+    const dropped: Array<{ nodeId: string | null; reason: string }> = [];
+    for (const x of steers as Array<({ nodeId?: unknown; [STEER_NODE]?: SteerNode } & Record<string, unknown>) | null>) {
+      if (typeof x !== "object" || x === null) continue;
+      const id = typeof x.nodeId === "string" ? x.nodeId : undefined;
+      const mark = x[STEER_NODE];
+      const known = id === undefined ? undefined : sent?.get(id);
+      // An id still in `#sent` is this process's hook steer, so it is held even when its store
+      // read failed (`mark` unknown, `readFailed`): memory knows what the store could not say.
+      if (id !== undefined && (known !== undefined || mark?.kind === "hook")) {
+        // Each hook steer once, whatever the adapter hands back (a repeated id).
+        if (held.includes(id)) continue;
+        held.push(id);
+        sent?.delete(id);
+        const items = known !== undefined ? [known.item] : mark?.kind === "hook" ? storedHookItems(mark.text, mark.hookContext) : [];
+        for (const item of items) this.#hold(n.sessionId, { context: item });
+      } else if (mark?.kind === "person") {
+        const { [STEER_NODE]: _, ...steer } = x;
+        person.push(steer);
+      }
+      else dropped.push({ nodeId: id ?? null, reason: mark?.kind === "unknown" ? mark.reason : id === undefined ? "noNodeId" : "noNode" });
     }
-    const person = steers.filter((x: { nodeId?: unknown } | null) => !ids.includes(x?.nodeId as string));
+    if (dropped.length > 0) this.#d.log("agent runtime: dropped a returned steer that is not the person's", { sessionId: n.sessionId, steers: dropped });
     const { steerReturned, ...rest } = p as { steerReturned: Record<string, unknown> };
-    return { ...n, payload: { ...rest, ...(person.length === 0 ? {} : { steerReturned: { ...steerReturned, steers: person } }), hookContextHeld: { nodeIds: ids } } };
+    // A batch with a dropped entry stays, empty when nothing in it is the person's: it is still the
+    // run's latest hand-back, so `resendReturned` never falls back to an earlier batch. One that held
+    // only hook context is no hand-back of the person's and leaves the earlier batch to resend.
+    const keep = person.length > 0 || dropped.length > 0 || held.length === 0;
+    return { ...n, payload: { ...rest, ...(keep ? { steerReturned: { ...steerReturned, steers: person } } : {}), ...(held.length === 0 ? {} : { hookContextHeld: { nodeIds: held } }) } };
+  }
+
+  /** A hook steer recorded as `nodeId` that its provider could not take (a queued run's, at admission): held again for the next run as hook context, never as a person's steer. */
+  rehold(sessionId: string, nodeId: string | undefined, item: HookContextItem): void {
+    if (nodeId !== undefined) this.#sent.get(sessionId)?.delete(nodeId);
+    this.#hold(sessionId, { context: item });
   }
 
   /** The session ended: what it held is dropped, and what it sent forgotten. */

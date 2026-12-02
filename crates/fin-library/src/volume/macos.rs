@@ -61,8 +61,14 @@ fn c_chars(v: &[libc::c_char]) -> Vec<u8> {
 }
 
 /// `ATTR_VOL_UUID` of the volume mounted at `mnton` (`None` when the volume has none).
-fn volume_uuid(mnton: &[u8]) -> Option<[u8; 16]> {
-    let path = std::ffi::CString::new(mnton).ok()?;
+///
+/// A refused read (`EPERM`, `EACCES`: a sandbox without metadata of the mount point) is an
+/// error, never `None`: the fallback would be another key for the same volume, and the
+/// library's pools would move between the processes that measure it (#104).
+fn volume_uuid(mnton: &[u8]) -> io::Result<Option<[u8; 16]>> {
+    let Ok(path) = std::ffi::CString::new(mnton) else {
+        return Ok(None);
+    };
     // SAFETY: plain data, all-zero valid.
     let mut al: libc::attrlist = unsafe { MaybeUninit::zeroed().assume_init() };
     al.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
@@ -87,7 +93,23 @@ fn volume_uuid(mnton: &[u8]) -> Option<[u8; 16]> {
             libc::FSOPT_NOFOLLOW,
         )
     };
-    (r == 0 && buf.uuid != [0; 16]).then_some(buf.uuid)
+    uuid_outcome(r, io::Error::last_os_error(), buf.uuid)
+}
+
+/// What `getattrlist`'s return `r` (and `err`, read right after it) says of the UUID.
+fn uuid_outcome(r: libc::c_int, err: io::Error, uuid: [u8; 16]) -> io::Result<Option<[u8; 16]>> {
+    if r == 0 {
+        return Ok((uuid != [0; 16]).then_some(uuid));
+    }
+    match err.raw_os_error() {
+        Some(libc::EPERM | libc::EACCES) => Err(io::Error::new(
+            err.kind(),
+            format!(
+                "the volume's UUID cannot be read ({err}): its mount point's metadata is not readable"
+            ),
+        )),
+        _ => Ok(None),
+    }
 }
 
 /// The identity fields of an open directory.
@@ -105,7 +127,7 @@ pub(crate) fn fields(fd: &OwnedFd) -> io::Result<Fields> {
     let fsid: [u8; 8] = unsafe { std::ptr::read((&raw const sfs.f_fsid).cast::<[u8; 8]>()) };
     // SAFETY: a plain libc call on our descriptor.
     let cs = unsafe { libc::fpathconf(fd.as_raw_fd(), libc::_PC_CASE_SENSITIVE) };
-    let uuid = if local { volume_uuid(&mnton) } else { None };
+    let uuid = if local { volume_uuid(&mnton)? } else { None };
     Ok(Fields {
         fstype,
         mntfrom,
@@ -121,4 +143,34 @@ pub(crate) fn fields(fd: &OwnedFd) -> io::Result<Fields> {
 pub fn fields_of(root: &std::path::Path) -> io::Result<Fields> {
     let fd = crate::source::unix::open_root(root)?;
     fields(&fd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_uuid_read_is_an_error_not_the_fsid_key() {
+        for errno in [libc::EPERM, libc::EACCES] {
+            let e = uuid_outcome(-1, io::Error::from_raw_os_error(errno), [0; 16]).unwrap_err();
+            assert_eq!(e.raw_os_error(), None, "a message of its own");
+            assert!(e.to_string().contains("mount point"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_volume_without_a_uuid_falls_back() {
+        assert_eq!(
+            uuid_outcome(0, io::Error::from_raw_os_error(0), [0; 16]).unwrap(),
+            None
+        );
+        assert_eq!(
+            uuid_outcome(-1, io::Error::from_raw_os_error(libc::EINVAL), [0; 16]).unwrap(),
+            None
+        );
+        assert_eq!(
+            uuid_outcome(0, io::Error::from_raw_os_error(0), [7; 16]).unwrap(),
+            Some([7; 16])
+        );
+    }
 }

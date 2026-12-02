@@ -390,7 +390,7 @@ Test-first. Both tasks touch the plugin layer the security fixes built (`sp7f-fa
 
 ## Owner decisions (2026-11-17)
 
-- **OD1 — a crash-looping plugin: option (a).** Advisory handlers (`onTimeout: allow`) honour `allow` while the plugin is `crashLoop` or `revoked`; guard handlers still fail closed, `PreMerge` and `PreRender` included whatever they declare, and `unreadable` keeps blocking. Why: an agent that crash-loops a plugin must not switch a guard off, but a handler its author marked advisory should not stop every command while the plugin is down. Not built: Task 14.
+- **OD1 — a crash-looping plugin: option (a).** Advisory handlers (`onTimeout: allow`) honour `allow` while the plugin is `crashLoop` or `revoked`; guard handlers still fail closed, `PreMerge` and `PreRender` included whatever they declare, and `unreadable` keeps blocking. Why: an agent that crash-loops a plugin must not switch a guard off, but a handler its author marked advisory should not stop every command while the plugin is down. Built: Task 14 (#980), server-wide and per project (8J Task 1).
 - **OD2 — a missing plugin store folder: option (a).** A plugin with blocking hooks keeps failing closed and shows "plugin files missing: reinstall"; it is never silently disabled. Why: deleting a store folder must not be a way to lift a guard. Not built (start-time `store-sync` disables it today): Task 15.
 
 ---

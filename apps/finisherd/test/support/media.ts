@@ -3,22 +3,26 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { type AssetLocation, SCHEMA_VERSION } from "@finisher/core-types";
 import { blake3Hex, Engine } from "@finisher/fin-node";
 import type { Roots } from "../../src/media/roots.ts";
+import { debugBin } from "./debug-bin.ts";
 import { Tag } from "./tagged-ids.ts";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+/** The built `make_fixture` example (`support/fresh-bins.ts` builds it before the run; land-check and CI build it up front). */
+export const fixtureWriter = (): string => debugBin("examples/make_fixture");
 
-/** Writes a 160×90 AV1 pattern clip of `frames` frames at 30 fps to `out` (built on first use). */
+/**
+ * Writes a 160×90 AV1 pattern clip of `frames` frames at 30 fps to `out`, with the prebuilt
+ * `make_fixture` example: a test never runs cargo (its lock can be held past any timeout, #1034).
+ */
 export function makeAv1Fixture(out: string, frames = 12, size = "160x90"): void {
+  const writer = fixtureWriter();
+  if (!existsSync(writer)) {
+    throw new Error(`${writer} is missing: vitest's global setup (support/fresh-bins.ts) builds it, and CI=true runs build it first: cargo build -p fin-codecs --features testing --example make_fixture`);
+  }
   mkdirSync(dirname(out), { recursive: true });
-  execFileSync("cargo", ["run", "-q", "-p", "fin-codecs", "--features", "testing", "--example", "make_fixture", "--", out, "--frames", String(frames), "--size", size, "--rate", "30"], {
-    cwd: ROOT,
-    stdio: ["ignore", "ignore", "inherit"],
-    timeout: 600_000,
-  });
+  execFileSync(writer, [out, "--frames", String(frames), "--size", size, "--rate", "30"], { stdio: ["ignore", "ignore", "inherit"], timeout: 600_000 });
 }
 
 /**
