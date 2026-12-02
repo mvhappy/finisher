@@ -20,12 +20,11 @@ export interface HostFilter {
 
 /** Why `hostFilterFor` refused an origin. */
 export class HostOriginRefused extends Error {
-  constructor(
-    readonly reason: "shape" | "name" | "unspecified",
-    origin: string,
-  ) {
+  readonly reason: "shape" | "name" | "unspecified";
+  constructor(reason: "shape" | "name" | "unspecified", origin: string) {
     super(`a finisherd origin for the host filter is http(s)://<IP literal or localhost>[:port] (${reason}): ${JSON.stringify(origin)}`);
     this.name = "HostOriginRefused";
+    this.reason = reason;
   }
 }
 
