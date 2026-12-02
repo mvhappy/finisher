@@ -762,7 +762,9 @@ describe("Windows grants (Decision 12)", () => {
     const f = fixture();
     const marker = `hook-sleeper-${process.pid}-${Math.random().toString(36).slice(2)}`;
     const h = userHook(f, ["--fork-sleeper", marker, "--sleep", "60000"], { timeoutS: 2 });
-    expect(await run(h, request(f), await contained(f))).toMatchObject({ kind: "timeout" });
+    const r = await run(h, request(f), await contained(f));
+    // The whole result on a mismatch: an early `exit` carries the hook's stderr (its cause).
+    expect(r, JSON.stringify(r)).toMatchObject({ kind: "timeout" });
     // The forked sleeper went with the tree (the container's job), found by the marker in its
     // command line.
     const alive = () =>
