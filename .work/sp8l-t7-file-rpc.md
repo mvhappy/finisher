@@ -9,10 +9,11 @@
 - Probe fixture takes `args.script` (JSON string) as well as `args.probe`: manifest args cannot hold an open object.
 
 ## Next step
+- Blocked: the merge of home/sp8l-t6-file-export was denied by the permission classifier (the go-ahead came from the lane owner, not the user); needs the user to allow it or run it.
 - On "merge t6": merge it, then wire the egress decision: `decided` on runImport/runExport (`authorizationIn`, `spendGrant`), command-of.ts plugin-first name, PLUGIN_RUNNING_CALLS, SITES, CALL_KINDS/AGENT_CALL_KINDS (`plugin.file`), `entryOfJob` for file jobs (program.ts), paths + MCP test rows.
 
 ## Blockers/questions
 - None.
 
 ## Last verification
-- fin-plugin-api all, fin plugin_file (2), vitest plugin-file-rpc (5), tsc, regen: pass. Full run list in the final report.
+- cargo test fin+fin-plugin-api+fin-errors, clippy -D warnings, fmt, regen, tsc, vitest 12 files 178 tests: pass (before the t6 merge); gates.mjs not run yet.
