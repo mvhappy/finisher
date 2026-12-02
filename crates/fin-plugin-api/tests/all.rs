@@ -58,10 +58,16 @@ mod support;
 mod ui_expr;
 #[path = "ui_handles_tools.rs"]
 mod ui_handles_tools;
+#[path = "ui_layouts.rs"]
+mod ui_layouts;
 #[path = "ui_manifest.rs"]
 mod ui_manifest;
 #[path = "ui_overlays.rs"]
 mod ui_overlays;
+#[path = "ui_selection.rs"]
+mod ui_selection;
+#[path = "ui_themes.rs"]
+mod ui_themes;
 #[path = "ui_vocab.rs"]
 mod ui_vocab;
 #[path = "validate.rs"]

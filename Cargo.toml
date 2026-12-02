@@ -103,6 +103,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 # features, `log` without release_max_level_debug (6B-2 Task 2; third_party/cros-codecs/UPSTREAM.md).
 [patch.crates-io]
 cros-codecs = { path = "third_party/cros-codecs" }
+wgpu-hal = { path = "third_party/wgpu-hal" }
 
 [workspace.package]
 edition = "2024"

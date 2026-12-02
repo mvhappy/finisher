@@ -7,11 +7,50 @@
 //! `fin_media::export::template::parse`'s (6E Task 2b). Another installed pack is the
 //! server's to check when the pack is planned.
 
+use std::path::Path;
+
 use fin_fonts::FontCatalog;
-use fin_plugin_api::{ContentChecks, Invalid, Manifest, PackageFiles};
+use fin_plugin_api::{ContentChecks, Invalid, Manifest, PackageFiles, PluginId, PluginKind};
+use fin_registry::{Store, package::DirFiles};
 use serde_json::{Map, json};
 
-pub struct HostChecks;
+pub struct HostChecks {
+    families: Vec<String>,
+}
+
+impl HostChecks {
+    pub fn builtin() -> Self {
+        Self {
+            families: FontCatalog::builtin().families(),
+        }
+    }
+
+    /// Built-in font catalog merged with any installed content packs under `plugins_dir`
+    /// (`<server-data>/plugins`), matching `fin-node`'s `StoreChecks`.
+    pub fn from_plugins_dir(plugins_dir: &Path) -> Self {
+        let mut packs: Vec<(PluginId, Vec<FontCatalog>)> =
+            Store::installed_manifests_in(plugins_dir)
+                .into_iter()
+                .filter(|(_, m)| m.kind == PluginKind::Content)
+                .map(|(dir, m)| {
+                    let files = DirFiles(&dir);
+                    let cats = m
+                        .contributes
+                        .font_catalogs
+                        .iter()
+                        .filter_map(|c| files.read(&c.file))
+                        .filter_map(|b| parse_catalog(&b).ok())
+                        .collect();
+                    (m.id.clone(), cats)
+                })
+                .collect();
+        packs.sort_by_key(|p| p.0.to_string());
+        let ordered: Vec<Vec<FontCatalog>> = packs.into_iter().map(|(_, c)| c).collect();
+        Self {
+            families: FontCatalog::builtin().merged_packs(&ordered).families(),
+        }
+    }
+}
 
 fn parse_catalog(bytes: &[u8]) -> Result<FontCatalog, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
@@ -31,6 +70,10 @@ impl ContentChecks for HostChecks {
         fin_media::export::template::parse_bytes(bytes)
             .map(|_| ())
             .map_err(|e| format!("{}: {}", e.code, e.message))
+    }
+
+    fn font_families(&self) -> Vec<String> {
+        self.families.clone()
     }
 }
 
