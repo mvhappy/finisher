@@ -3,9 +3,9 @@
   "commands.slow": "Take longer than the timeout",
   "commands.crash": "Exit in the middle of a command",
   "commands.leaky": "Log a path and a cookie",
-  "commands.badTx": "Propose a transaction fin-core refuses",
-  "commands.readonlyTx": "Return a transaction from a read-only command",
-  "commands.farFetch": "Fetch an origin the manifest does not name",
-  "commands.oddCalls": "Call methods host API 1.1 lacks, with bad params",
-  "commands.noReady": "Skip ready after the job"
+  "commands.badtx": "Propose a transaction fin-core refuses",
+  "commands.readonlytx": "Return a transaction from a read-only command",
+  "commands.farfetch": "Fetch an origin the manifest does not name",
+  "commands.oddcalls": "Call methods host API 1.1 lacks, with bad params",
+  "commands.noready": "Skip ready after the job"
 }

@@ -108,3 +108,34 @@ fn usage_line_from_schema() {
          [--args-json '{\"a_b\": …, \"box\": …, \"branch\": …, \"dry_run\": …}']"
     );
 }
+
+/// What `fin help @<id>` prints names only properties that are tokens (`[A-Za-z][A-Za-z0-9_]{0,63}`,
+/// 8J Task 13): a manifest an older host accepted (or a cached list) may hold a name with a
+/// terminal sequence in it, and that name reaches no line of the help.
+#[test]
+fn fin_help_prints_token_names_only() {
+    let hostile = json!({
+        "type": "object",
+        "properties": {
+            "ok": { "type": "string" },
+            "\u{1b}[31mred": { "type": "string" },
+            "two words": { "type": "boolean" },
+            "dir\u{202e}": { "type": "object", "properties": {}, "additionalProperties": false },
+            "bell\u{7}": { "type": "array", "items": { "type": "object" } },
+            "box": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        "required": ["ok"],
+        "additionalProperties": false,
+    });
+    let usage = usage_args(&hostile);
+    assert_eq!(usage, "--ok <string> [--args-json '{\"box\": …}']");
+    assert!(
+        !usage.chars().any(char::is_control) && !usage.contains('\u{202e}'),
+        "{usage:?}"
+    );
+    // Nor can it be given on the line: the flag is unknown, and the answer names only tokens.
+    let tokens = vec!["--two-words".to_string()];
+    let err = map_args("plugin:@a/b/c", &hostile, &tokens).unwrap_err();
+    assert_eq!(err.code, "USAGE", "{err:?}");
+    assert!(!err.message.chars().any(char::is_control), "{err:?}");
+}

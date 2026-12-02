@@ -68,11 +68,20 @@ fn type_of(prop: &Value) -> &'static str {
     }
 }
 
+/// The schema's properties whose names are tokens (`fin_plugin_api::property_name_ok`, 8J Task
+/// 13). Validation refuses any other name; one that an older host accepted, or a cached list
+/// holds, has no flag and appears in no line of `fin help`, so no terminal sequence in a manifest
+/// reaches the screen.
 fn properties(schema: &Value) -> Vec<(&str, &Value)> {
     schema
         .get("properties")
         .and_then(Value::as_object)
-        .map(|m| m.iter().map(|(k, v)| (k.as_str(), v)).collect())
+        .map(|m| {
+            m.iter()
+                .filter(|(k, _)| fin_plugin_api::property_name_ok(k))
+                .map(|(k, v)| (k.as_str(), v))
+                .collect()
+        })
         .unwrap_or_default()
 }
 

@@ -66,5 +66,5 @@ pub use validate::compat::{
 };
 pub use validate::{
     ContentChecks, Invalid, MAX_MANIFEST_BYTES, MAX_SETTINGS, MAX_SETTINGS_BYTES, PackageFiles,
-    SourceClass, StructuralChecks, ValidateCtx, settings_worst_case, validate,
+    SourceClass, StructuralChecks, ValidateCtx, property_name_ok, settings_worst_case, validate,
 };

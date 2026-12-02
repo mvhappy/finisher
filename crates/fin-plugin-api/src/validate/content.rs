@@ -64,6 +64,7 @@ pub(super) fn check(
     }
     if eaten.contains(&ContributionKind::Commands) {
         commands(m, out);
+        super::command_text::check(m, files, out);
     }
     if eaten.contains(&ContributionKind::Hooks) {
         hooks(m, out);
