@@ -3,7 +3,7 @@
 //! injected [`ContentChecks`]; commands' names, timeouts and argument schemas here (8B
 //! Task 2) with their aliases (#550); hooks' handler names, timeouts, duplicates and `hooks:observe` (7F Task 9); format
 //! templates' size cap, the injected check and unique names (6E Task 2b); file commands in
-//! `file_commands` (plan 8L Task 1).
+//! `file_commands` (plan 8L Task 1); roles, prompts and skills in `agent_content` (8J Task 8).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,6 +78,7 @@ pub(super) fn check(
     if eaten.contains(&ContributionKind::FileCommands) {
         super::file_commands::check(m, out);
     }
+    super::agent_content::check(m, files, &eaten, out);
 }
 
 /// Each format template file: at most [`MAX_FORMAT_TEMPLATE_BYTES`], through the injected
