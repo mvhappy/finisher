@@ -28,6 +28,10 @@
 //   delete only what the agent put in its own folder). The start-up sweep of commit temporaries
 //   never follows a link out of a recorded folder (`sweepExportTemporaries`), and every name it
 //   removes has the temporaries' form with this server's dead pid.
+// - Not protected places (round 7): a folder named `.finisher` an agent makes inside its own
+//   workspace is agent-writable space; the protected places are the project's own `.finisher/`,
+//   `assets/`, state files and the server's data, none of which an agent can rename into. The
+//   lexical refusal of any `.finisher` name on a destination stays, as a guard on spellings.
 //
 // 1. The destination (`exportTarget` at the run, before any job; `where` again at the placement):
 //    a person's `out` (absolute, or relative to the project folder) or
@@ -86,7 +90,7 @@
 // checked size and hash (the volume's copy fallback, not yet recorded). A stage is continued only
 // while it holds its recorded identity, never adopted by its bytes. Anything else is placed again
 // from `out/` (`EXPORT_DESTINATION {reason: changed}` if `out/` lost it).
-import { lstat, readFile, readlink, rename, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, readlink, rename, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
@@ -291,16 +295,43 @@ function outsideWhere(t: ExportTarget, abs: string, protect: ReadonlyArray<strin
   });
 }
 
+/** A path's separators: `/` on POSIX (a backslash is part of a name there), `/` and `\\` on Windows. */
+const SEPARATORS = process.platform === "win32" ? /[/\\]/u : /\//u;
+
+/**
+ * The agent-writable folders of the project whose real folder is `root` (agent §5.6): each folder
+ * of its workspace (the sessions' and `shared/`), as spelled below `<root>/workspace` and as
+ * resolved (the owner may keep the workspace, or a session's folder, elsewhere through a link,
+ * as the sandbox allows: agents are granted the resolved folders).
+ */
+async function agentSpaces(root: string): Promise<string[]> {
+  const spaces: string[] = [];
+  const lexical = join(root, "workspace");
+  const real = await ORIGINAL_FS.realpath(lexical).catch(() => undefined);
+  for (const ws of new Set([lexical, ...(real === undefined ? [] : [real])])) {
+    for (const n of await readdir(ws).catch(() => [] as string[])) {
+      const at = join(ws, n);
+      spaces.push(at);
+      const resolved = await ORIGINAL_FS.realpath(at).catch(() => undefined);
+      if (resolved !== undefined && resolved !== at) spaces.push(resolved);
+    }
+  }
+  return spaces;
+}
+
 /**
  * `asked` (absolute) resolved one component at a time with `lstat`: a link is followed (its target
- * walked the same way) unless it lies in agent-writable space (`workspace/<session>/…` or
- * `workspace/shared/…` of the project whose real folder is `root`): then `{linked}` (an agent can
- * rewrite it at any time). What does not exist yet is taken as spelled.
+ * walked the same way) unless it lies in agent-writable space (`agentSpaces`: below a session's
+ * folder or `shared/`, wherever the owner keeps them): then `{linked}` (an agent can rewrite it at
+ * any time). What does not exist yet is taken as spelled. On Windows each existing folder takes
+ * the file system's own spelling (`realpath`, its final path), which the native walk compares
+ * exactly.
  */
 async function canonicalOf(asked: string, root: string): Promise<{ readonly dir: string } | { readonly linked: string }> {
-  const workspace = join(root, "workspace");
+  const spaces = await agentSpaces(root);
+  const agents = (at: string): boolean => spaces.some((space) => relative(space, at) !== "" && inside(at, space));
   let cur = parse(asked).root;
-  const rest = asked.slice(cur.length).split(/[/\\]/u).filter((p) => p !== "");
+  const rest = asked.slice(cur.length).split(SEPARATORS).filter((p) => p !== "");
   for (let hops = 0; rest.length > 0; ) {
     const c = rest.shift()!;
     if (c === ".") continue;
@@ -312,15 +343,14 @@ async function canonicalOf(asked: string, root: string): Promise<{ readonly dir:
     const st = await ORIGINAL_FS.lstat(next).catch(() => undefined);
     if (st === undefined) return { dir: resolve(next, ...rest) };
     if (!st.isSymbolicLink()) {
-      cur = next;
+      cur = process.platform === "win32" ? await ORIGINAL_FS.realpath(next).catch(() => next) : next;
       continue;
     }
-    const where = relative(workspace, next).split(sep);
-    if (inside(next, workspace) && where.length >= 2) return { linked: next };
-    if (++hops > 40) return { linked: next };
+    if (agents(next) || ++hops > 40) return { linked: next };
     const target = await readlink(next);
-    if (isAbsolute(target)) cur = parse(target).root;
-    rest.unshift(...target.slice(isAbsolute(target) ? parse(target).root.length : 0).split(/[/\\]/u).filter((p) => p !== ""));
+    const absolute = isAbsolute(target);
+    if (absolute) cur = parse(target).root;
+    rest.unshift(...target.slice(absolute ? parse(target).root.length : 0).split(SEPARATORS).filter((p) => p !== ""));
   }
   return { dir: cur };
 }

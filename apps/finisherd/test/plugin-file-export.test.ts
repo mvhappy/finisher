@@ -637,6 +637,44 @@ describe("plugin.file export", () => {
   );
 
   test(
+    "relocated_workspace_agent_link_refused",
+    async () => {
+      const r = await rig();
+      // The owner keeps the workspace elsewhere (`<project>/workspace` a link to it, as the sandbox
+      // allows); a link the agent puts in the relocated `shared/` is still never trusted.
+      const moved = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-ws-")));
+      const external = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-ext-")));
+      cleanups.push(() => rmSync(moved, { recursive: true, force: true }));
+      cleanups.push(() => rmSync(external, { recursive: true, force: true }));
+      renameSync(join(r.dir, "workspace"), join(moved, "workspace"));
+      symlinkSync(join(moved, "workspace"), join(r.dir, "workspace"));
+      symlinkSync(external, join(moved, "workspace", "shared", "drop"));
+      expect(errorOf(await r.run(subs(), "workspace/shared/drop"))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "linkedFolder" } });
+      expect(readdirSync(external)).toEqual([]);
+      expect(r.jobs()).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "link_target_named_with_a_backslash_kept_on_posix",
+    async () => {
+      if (process.platform === "win32") return;
+      const r = await rig();
+      // An owner's link (outside agent space) to a folder literally named `a\b`: on POSIX a
+      // backslash is part of a name, never a separator.
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-bs-")));
+      cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+      mkdirSync(join(home, "a\\b"));
+      symlinkSync("a\\b", join(home, "link"));
+      expect(value(await r.run(subs(), join(home, "link"))).files[0]?.placed).toEqual({ external: true, name: "subs.vtt" });
+      expect(readFileSync(join(home, "a\\b", "subs.vtt"), "utf8")).toBe(VTT);
+      expect(existsSync(join(home, "a"))).toBe(false);
+    },
+    LONG,
+  );
+
+  test(
     "nested_finisher_never_written",
     async () => {
       const r = await rig();
