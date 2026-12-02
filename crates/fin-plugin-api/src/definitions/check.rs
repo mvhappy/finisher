@@ -95,7 +95,8 @@ pub fn is_slug(s: &str) -> bool {
         && b[0].is_ascii_lowercase()
         && !s.ends_with('-')
         && !s.contains("--")
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
 pub const SLUG_PATTERN: &str = "^[a-z][a-z0-9]*(-[a-z0-9]+)*$";
@@ -104,7 +105,11 @@ pub const SLUG_PATTERN: &str = "^[a-z][a-z0-9]*(-[a-z0-9]+)*$";
 pub fn slug<'a>(v: &'a Value, at: &str) -> Check<&'a str> {
     let s = string(v, at, 1, 64)?;
     if !is_slug(s) {
-        return fail(at, "pattern", format!("{s:?} is not a lower-case name ({SLUG_PATTERN})"));
+        return fail(
+            at,
+            "pattern",
+            format!("{s:?} is not a lower-case name ({SLUG_PATTERN})"),
+        );
     }
     Ok(s)
 }
@@ -130,7 +135,11 @@ pub fn int(v: &Value, at: &str, min: i64, max: i64) -> Check<i64> {
 pub fn one_of(v: &Value, at: &str, values: &[&'static str]) -> Check<&'static str> {
     match v.as_str().and_then(|s| values.iter().find(|x| **x == s)) {
         Some(x) => Ok(x),
-        None => fail(at, "notOneOf", format!("must be one of {}", values.join(", "))),
+        None => fail(
+            at,
+            "notOneOf",
+            format!("must be one of {}", values.join(", ")),
+        ),
     }
 }
 
@@ -164,7 +173,13 @@ pub fn budget(v: &Value, at: &str, min: i64) -> Check<()> {
     Ok(())
 }
 
-pub const BUDGET_KEYS: &[&str] = &["tokens", "moneyMicros", "wallMs", "modelCallsPerRun", "toolCallsPerRun"];
+pub const BUDGET_KEYS: &[&str] = &[
+    "tokens",
+    "moneyMicros",
+    "wallMs",
+    "modelCallsPerRun",
+    "toolCallsPerRun",
+];
 
 #[cfg(test)]
 mod tests {

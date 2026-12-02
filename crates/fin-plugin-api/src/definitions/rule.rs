@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::NEVER_SESSION_SCOPES;
-use super::check::{
-    Check, MODES, SAFE_INT, array, fail, index, int, join, object, one_of, string,
-};
+use super::check::{Check, MODES, SAFE_INT, array, fail, index, int, join, object, one_of, string};
 
 /// The server's own rules (the `default` layer, `agent/default-rules.ts`) take ids with this
 /// prefix; every role inherits them, so a role may neither drop nor redefine one (`reservedId`).
@@ -63,7 +61,10 @@ pub struct RoleRule {
     pub id: String,
     pub effect: RuleEffect,
     /// A command glob (`render`, `asset.*`, `plugin:@acme/*`, `tool:Bash(curl *)`).
-    #[schemars(length(min = 1, max = 200), regex(pattern = r"^[A-Za-z0-9_.:@/*() -]+$"))]
+    #[schemars(
+        length(min = 1, max = 200),
+        regex(pattern = r"^[A-Za-z0-9_.:@/*() -]+$")
+    )]
     pub command: String,
     #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
     pub where_: Option<RuleWhere>,
@@ -82,7 +83,8 @@ const WHERE_KEYS: &[&str] = &[
 
 /// `RuleCommand`'s charset, lower-case outside a `tool:` rule.
 fn command_ok(c: &str) -> bool {
-    c.chars().all(|ch| ch.is_ascii_alphanumeric() || "_.:@/*() -".contains(ch))
+    c.chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || "_.:@/*() -".contains(ch))
         && (c.starts_with("tool:") || !c.chars().any(|ch| ch.is_ascii_uppercase()))
 }
 
@@ -105,7 +107,9 @@ pub(super) fn check_rule(v: &Value, at: &str, seen: &mut Vec<String>) -> Check<(
         return fail(
             &at_id,
             "reservedId",
-            format!("{id} is a server default rule's id: every role inherits the default layer, and no role may hold a default.* rule"),
+            format!(
+                "{id} is a server default rule's id: every role inherits the default layer, and no role may hold a default.* rule"
+            ),
         );
     }
     seen.push(id.to_owned());
@@ -116,7 +120,9 @@ pub(super) fn check_rule(v: &Value, at: &str, seen: &mut Vec<String>) -> Check<(
         return fail(
             &at_cmd,
             "pattern",
-            format!("{command:?} is not a command pattern (letters, digits and _.:@/*() -; lower-case outside a tool: rule)"),
+            format!(
+                "{command:?} is not a command pattern (letters, digits and _.:@/*() -; lower-case outside a tool: rule)"
+            ),
         );
     }
     if effect == "allow" && never_session(command) {
@@ -152,7 +158,11 @@ fn check_where(v: &Value, at: &str, id: &str) -> Check<()> {
                 for (i, p) in a.iter().enumerate() {
                     let p = one_of(p, &index(&f, i), &["net", "secrets"])?;
                     if held.contains(&p) {
-                        return fail(&index(&f, i), "duplicate", "pluginHolds names each permission once");
+                        return fail(
+                            &index(&f, i),
+                            "duplicate",
+                            "pluginHolds names each permission once",
+                        );
                     }
                     held.push(p);
                 }
@@ -166,7 +176,9 @@ fn check_where(v: &Value, at: &str, id: &str) -> Check<()> {
         return fail(
             &join(at, "costOver"),
             "notSupported",
-            format!("rule {id:?} names where.costOver, and Finisher has no per-call cost estimate yet; leave it out"),
+            format!(
+                "rule {id:?} names where.costOver, and Finisher has no per-call cost estimate yet; leave it out"
+            ),
         );
     }
     Ok(())
@@ -178,7 +190,13 @@ mod tests {
 
     #[test]
     fn commands() {
-        for ok in ["render", "asset.*", "plugin:@acme/*", "tool:Bash(curl *)", "**"] {
+        for ok in [
+            "render",
+            "asset.*",
+            "plugin:@acme/*",
+            "tool:Bash(curl *)",
+            "**",
+        ] {
             assert!(command_ok(ok), "{ok}");
         }
         for bad in ["Render", "a;b", "plugin:@Acme/*"] {
