@@ -77,6 +77,14 @@ export declare class Registry {
    */
   static parseContentRef(text: string): string;
   /**
+   * A caption style file's bytes (a person's own pack's, 8I Task 7) as an installed pack's style
+   * is served: parsed and validated by fin-core, the `CaptionStyle` JSON without `id`; throws
+   * `PLUGIN_MANIFEST_INVALID {reason: contentInvalid}` when it does not parse.
+   */
+  static canonicalStyle(bytes: Uint8Array): string;
+  /** A format template file's bytes as an installed pack's template is served: the `FormatTemplate` JSON; throws as `canonicalStyle`. */
+  static canonicalTemplate(bytes: Uint8Array): string;
+  /**
    * The bundled plugins compiled into this binary: `[{ id, version, treeHash?, restHash? }]`
    * JSON (a native package has `restHash`, its platform-free hash, and `treeHash` only when the
    * build covered its executables; 8C Decision 18).

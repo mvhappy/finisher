@@ -75,6 +75,29 @@ fn open_pack(
     Ok((m, dir))
 }
 
+/// A caption style file's bytes as a pack serves them: parsed and validated by
+/// `fin_core::captions::parse_style_file` (so `"gap": "2/4"` is `"1/2"`, a positional `text` an
+/// object), serialised, without its `id`. Installed packs (`style_entry`) and a person's own
+/// (`Registry.canonicalStyle`, 8I Task 7) both serve this.
+fn canonical_style_value(bytes: &[u8]) -> std::result::Result<Value, String> {
+    let style = fin_core::captions::parse_style_file(bytes)?;
+    let mut style = serde_json::to_value(&style).map_err(|e| e.to_string())?;
+    if let Some(o) = style.as_object_mut() {
+        o.remove("id");
+    }
+    Ok(style)
+}
+
+/// A format template file's bytes as a pack serves them: at most the install cap, through
+/// `template::parse_bytes`, serialised.
+fn canonical_template_value(bytes: &[u8]) -> std::result::Result<FormatTemplate, String> {
+    if bytes.len() > fin_plugin_api::validate::MAX_FORMAT_TEMPLATE_BYTES {
+        return Err("larger than 64 KiB".into());
+    }
+    fin_media::export::template::parse_bytes(bytes)
+        .map_err(|e| format!("{}: {}", e.code, e.message))
+}
+
 /// One caption style of the pack, its file parsed and validated as at install.
 fn style_entry(
     m: &Manifest,
@@ -84,11 +107,7 @@ fn style_entry(
     let bytes = files
         .read(&s.file)
         .ok_or_else(|| damaged(&s.file, "missing"))?;
-    let style = fin_core::captions::parse_style_file(&bytes).map_err(|e| damaged(&s.file, e))?;
-    let mut style = serde_json::to_value(&style).map_err(|e| damaged(&s.file, e))?;
-    if let Some(o) = style.as_object_mut() {
-        o.remove("id");
-    }
+    let style = canonical_style_value(&bytes).map_err(|e| damaged(&s.file, e))?;
     Ok(StyleEntry {
         name: s.name.clone(),
         title: s.title.as_deref().map(|k| title(m, files, k)),
@@ -178,12 +197,7 @@ fn read_templates(
     for file in m.contributes.format_templates.iter().flatten() {
         let bytes = files.read(file).ok_or_else(|| damaged(file, "missing"))?;
         // The install cap again: a store file that grew after install is not parsed.
-        if bytes.len() > fin_plugin_api::validate::MAX_FORMAT_TEMPLATE_BYTES {
-            return Err(damaged(file, "larger than 64 KiB"));
-        }
-        let t = fin_media::export::template::parse_bytes(&bytes)
-            .map_err(|e| damaged(file, format!("{}: {}", e.code, e.message)))?;
-        templates.push(t);
+        templates.push(canonical_template_value(&bytes).map_err(|e| damaged(file, e))?);
     }
     Ok(PackTemplates {
         id: m.id.to_string(),
@@ -232,6 +246,24 @@ impl Registry {
                     .with_fix("name a pack's content as @publisher/pack:name"),
             )),
         }
+    }
+
+    /// A caption style file's bytes (a person's own pack's, validated by `validateManifest(dir,
+    /// "local")`, 8I Task 7) as an installed pack's style is served: the `CaptionStyle` JSON
+    /// without `id`; `PLUGIN_MANIFEST_INVALID {reason: contentInvalid}` when it does not parse.
+    #[napi(catch_unwind)]
+    pub fn canonical_style(bytes: Buffer) -> Result<String> {
+        let v = canonical_style_value(&bytes).map_err(|e| reject(damaged("style", e)))?;
+        encode(&v)
+    }
+
+    /// A format template file's bytes as an installed pack's template is served: the
+    /// `FormatTemplate` JSON; `PLUGIN_MANIFEST_INVALID {reason: contentInvalid}` when it does not
+    /// parse.
+    #[napi(catch_unwind)]
+    pub fn canonical_template(bytes: Buffer) -> Result<String> {
+        let t = canonical_template_value(&bytes).map_err(|e| reject(damaged("template", e)))?;
+        encode(&t)
     }
 
     /// The format templates of the installed content pack in `dir`: `{id, version, templates:
@@ -285,5 +317,36 @@ impl Registry {
         on_worker(env, &self.worker, move || {
             encode(&read_style(&inner.base, &dir, &name).map_err(reject)?)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_style_is_the_decoded_model() {
+        // The bundled bold style, its `gap` written non-canonically.
+        let bold =
+            include_str!("../../../../resources/plugins/bundled/captions-basic/styles/bold.json");
+        assert!(bold.contains(r#""gap": "1/2""#));
+        let raw = bold.replace(r#""gap": "1/2""#, r#""gap": "2/4""#);
+        let v = canonical_style_value(raw.as_bytes()).expect("a style");
+        assert_eq!(v["gap"], json!("1/2"));
+        assert!(v.get("id").is_none());
+        assert!(v["text"].is_object());
+        // A style file with an `id` is refused, as validation refuses it.
+        assert!(canonical_style_value(br#"{"id": "x", "name": "Bold"}"#).is_err());
+        assert!(canonical_style_value(b"[]").is_err());
+    }
+
+    #[test]
+    fn canonical_template_round_trips_a_bundled_template() {
+        let raw =
+            include_bytes!("../../../../resources/plugins/bundled/formats/templates/av1-web.json");
+        let t = canonical_template_value(raw).expect("a template");
+        assert_eq!(t.name, "av1-web");
+        assert!(canonical_template_value(b"{}").is_err());
+        assert!(canonical_template_value(" ".repeat(64 * 1024 + 1).as_bytes()).is_err());
     }
 }
