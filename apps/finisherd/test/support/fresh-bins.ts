@@ -9,7 +9,8 @@
 // checkout (#762, AGENTS.md); its copy there is searched first, so the checkout's is not run. A
 // `vitest run` therefore compiles whatever is stale or missing. One cargo call per package, with the arguments e2e uses: a
 // combined `-p` selection would unify features and rebuild shared crates. Not under `CI`: CI builds
-// the binaries itself, with the workspace's features, just before the run. Runs after fin-node's
+// the binaries itself, with the workspace's features, just before the run (land-check's `rust build`
+// step and CI's Rust tests step also build the example), so a test never runs cargo, never waits on its lock (#1034). Runs after fin-node's
 // setup (they share the cargo lock); bounded at 10 minutes each.
 import { execFileSync } from "node:child_process";
 import { existsSync, writeSync } from "node:fs";
@@ -24,6 +25,8 @@ export const FRESH_BINS: Readonly<Record<string, readonly string[]>> = {
   "fin-eval": ["-p", "fin-eval"],
   "fake-claude": ["-p", "fin-agent-fakes", "--bin", "fake-claude"],
   "fake-codex": ["-p", "fin-agent-fakes", "--bin", "fake-codex"],
+  // An example, not a binary (`<profile>/examples/`): media.ts's `makeAv1Fixture` runs it, so no test runs cargo (#1034).
+  "examples/make_fixture": ["-p", "fin-codecs", "--features", "testing", "--example", "make_fixture"],
 };
 
 export interface FreshBuild {

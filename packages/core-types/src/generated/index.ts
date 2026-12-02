@@ -17805,13 +17805,6 @@ export interface WorkerInput {
    * GPU device nodes and driver files (sub-project 6 adds them, 6B-1).
    */
   devices?: DeviceRule[];
-  /**
-   * macOS only: the user's Metal shader cache folders a media worker reads and writes
-   * (`com.apple.metal`, `com.apple.metalfe`, `com.apple.gpuarchiver` under
-   * `$DARWIN_USER_CACHE_DIR`; owner option (b), 2026-11-29, #189), so it does not compile every
-   * pipeline from scratch. Residual: it can write the caches the user's other apps read.
-   */
-  gpuCaches?: string[];
   scope: WorkerScope;
   serverData: string;
   /**
