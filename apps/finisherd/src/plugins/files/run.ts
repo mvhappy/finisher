@@ -19,10 +19,12 @@
 //    (`PLUGIN_TIMEOUT` at the deadline), so an error is always safe to retry. The job's cancel is
 //    fired, never awaited (a worker that ignores it cannot hold the run or its snapshot). A
 //    cancel the engine asked before the hooks refuses the import too (`cancelRequested`: a
-//    worker that answers in its cancel's grace). The store
-//    write runs inside the job's `onSucceeded` hook, which no timer bounds (`FILE_HOOK_TIMEOUT_S`),
-//    so the job's end is always the write's outcome. The held snapshot and the run's entry go
-//    only once the job ended (`runJob`'s release), so nothing runs untracked;
+//    worker that answers in its cancel's grace). A wait that dies (a defect) is a failed wait.
+//    The store write runs inside the job's `onSucceeded` hook, which no timer bounds
+//    (`FILE_HOOK_TIMEOUT_S`), so the job's end is always the write's outcome. The held snapshot
+//    and the run's entry go when the run answers (`runJob`'s release): with a write started that
+//    is once the job ended; a disarmed run lets them go while its job may still run (a worker in
+//    its cancel's grace, a job its failed cancel left queued), which can then never commit;
 // 4. the kind's import handler (`directions.import`, after the process exited) commits the
 //    answer's `Import.tx` exactly as a command's `CommandOut::Tx` (`commit-tx.ts`): read from the
 //    answer as the plugin sent it (`FileOutputCtx.sent`), so an op key fin-core does not know is
@@ -180,7 +182,13 @@ export function makeFileRun(d: FileRunDeps) {
 
   /** `id`'s end, with no bound: only for a job whose write started (finite). A failed wait is waited again after a pause. */
   const ending = (id: string): Effect.Effect<ReadonlyArray<JobView>, FinError> =>
-    Effect.suspend(() => waitFor(id, NO_DEADLINE_MS).pipe(Effect.catch(() => Effect.andThen(pause(), ending(id)))));
+    Effect.suspend(() =>
+      waitFor(id, NO_DEADLINE_MS).pipe(
+        // A wait that failed or died (the job store's read threw inside it) alike: the write is still finite.
+        Effect.catch(() => Effect.andThen(pause(), ending(id))),
+        Effect.catchDefect(() => Effect.andThen(pause(), ending(id))),
+      ),
+    );
 
   /** Fires `id`'s cancel without waiting for it (a worker that ignores it must not hold the run). */
   const fireCancel = (id: string): Effect.Effect<void> => Effect.sync(() => void Effect.runFork(Effect.ignore(d.engine.cancel(id))));
@@ -215,6 +223,8 @@ export function makeFileRun(d: FileRunDeps) {
                 ? Effect.andThen(fireCancel(job.id), Effect.suspend(() => ((late = true), giveUp(job.id, arm, Effect.fail(fileTimeout(name, timeoutS))))))
                 : giveUp(job.id, arm, Effect.fail(e)),
             ),
+            // A wait that died gives up as one that failed (a started write is then waited for).
+            Effect.catchDefect((defect) => giveUp(job.id, arm, Effect.fail(toFinError(defect)))),
           );
           const done = ended[0];
           if (done === undefined) return yield* Effect.fail(finError("INTERNAL", "the file command's job vanished", { job: job.id }));

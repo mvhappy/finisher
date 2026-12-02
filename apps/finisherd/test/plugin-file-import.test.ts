@@ -949,4 +949,54 @@ describe("plugin.file import", () => {
     },
     LONG,
   );
+
+  // Review of #938 round 9, 1: the first wait after the deadline dies (the job store's read
+  // throws inside it, a defect, not a typed failure) while the commit is held, its write started:
+  // the run waits again, and its answer is the commit.
+  test(
+    "import_answers_its_commit_when_a_wait_dies_mid_write",
+    async () => {
+      const [inCommit, release, threw, go] = [latch(), latch(), latch(), latch()];
+      let waits = 0;
+      let throwOnce = false;
+      const r = await rig({
+        engine: (e) => ({
+          submit: (o, s) => e.submit(o, s),
+          get: (id) => e.get(id),
+          wait: (ids, opts) => {
+            const n = waits++;
+            if (n === 0) return Effect.promise(() => inCommit.p).pipe(Effect.andThen(Effect.fail(finError("WAIT_TIMEOUT", "timed out", {}))));
+            // The next store read (the engine's own, inside this wait) throws once.
+            if (n === 1) throwOnce = true;
+            return e.wait(ids, opts);
+          },
+          cancel: (id) => e.cancel(id),
+        }),
+        waitAgainAfter: () => Effect.promise(() => go.p),
+        commit: (c) => (p, t, g, opts) => Effect.promise(async () => (inCommit.open(), await release.p)).pipe(Effect.andThen(c(p, t, g, opts))),
+      });
+      const store = (r.cold.engine as unknown as Engine).d.store;
+      const get = store.get.bind(store);
+      store.get = (id) => {
+        if (throwOnce) {
+          throwOnce = false;
+          threw.open();
+          throw new Error("the job store's read failed");
+        }
+        return get(id);
+      };
+      cleanups.push(() => void (store.get = get));
+      const base = await r.head();
+      const fiber = Effect.runFork(Effect.promise(() => r.run(answer([insert(5, 5, r.ids["$a"])]))));
+      await threw.p;
+      release.open();
+      go.open();
+      const done = value(await Effect.runPromise(Fiber.join(fiber)));
+      const job = await Effect.runPromise(r.cold.engine.get(r.jobs()[0]!.id));
+      expect(done).toMatchObject({ outcome: "accepted", rev: base + 1, txId: job.id });
+      expect(job.result).toEqual(done);
+      expect(await r.head()).toBe(base + 1);
+    },
+    LONG,
+  );
 });
