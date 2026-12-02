@@ -143,6 +143,7 @@ export abstract class AttemptBase {
         owner: row.owner,
         ...(row.via === undefined ? {} : { via: row.via }),
         ...(isJobRights(row.rights) ? { rights: row.rights } : {}),
+        ...(row.host === undefined ? {} : { host: row.host }),
         ...(this.workerKey() === undefined ? {} : { workerKey: this.workerKey() as string }),
         jobDir: a.dirs.job,
       }),

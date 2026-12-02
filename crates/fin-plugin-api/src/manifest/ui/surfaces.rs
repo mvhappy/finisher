@@ -113,6 +113,22 @@ pub struct Pane {
     /// Preferred size in the host's density units (fc §5.16).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_size: Option<DensitySize>,
+    /// Whether an agent or command may ask clients to show this pane via `ui.reveal` (fc §5.15).
+    /// Absent defaults to `false`. Host feature `field:ui.surfaces[].revealable`.
+    #[serde(
+        default,
+        deserialize_with = "super::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "bool")]
+    pub revealable: Option<bool>,
+}
+
+impl Pane {
+    /// Whether this pane may be targeted by `ui.reveal` (`false` when `revealable` is absent).
+    pub fn is_revealable(&self) -> bool {
+        self.revealable.unwrap_or(false)
+    }
 }
 
 /// One entry of an inspector section: a param (kernel or the plugin's own effect's) or a slot

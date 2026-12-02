@@ -1313,6 +1313,16 @@ export const ProjectStatusViewSchema = Schema.Struct({
   warnings: Schema.mutable(Schema.Array(StatusWarningSchema)),
 });
 export const projectStatusViewMatches: Same<typeof ProjectStatusViewSchema.Type, T.ProjectStatusView> = true;
+export const PromptBudgetSchema = Schema.Struct({
+  modelCallsPerRun: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  moneyMicros: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  tokens: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  toolCallsPerRun: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  wallMs: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+});
+export const promptBudgetMatches: Same<typeof PromptBudgetSchema.Type, T.PromptBudget> = true;
+export const PromptDefaultSchema = Schema.Union([Schema.Number.check(Schema.isInt()), Schema.String.check(Schema.isMaxLength(2000))]);
+export const promptDefaultMatches: Same<typeof PromptDefaultSchema.Type, T.PromptDefault> = true;
 export const ProxyAudioCodecSchema = Schema.Literal("opus");
 export const proxyAudioCodecMatches: Same<typeof ProxyAudioCodecSchema.Type, T.ProxyAudioCodec> = true;
 export const ProxyAudioSchema = Schema.Struct({
@@ -1519,6 +1529,27 @@ export const ReviewPlanSchema = Schema.Struct({
   truncated: Schema.Boolean,
 });
 export const reviewPlanMatches: Same<typeof ReviewPlanSchema.Type, T.ReviewPlan> = true;
+export const SavedPromptParamTypeSchema = Schema.Literals(["int", "string", "enum"]);
+export const savedPromptParamTypeMatches: Same<typeof SavedPromptParamTypeSchema.Type, T.SavedPromptParamType> = true;
+export const SavedPromptParamSchema = Schema.Struct({
+  default: Schema.optionalKey(PromptDefaultSchema),
+  max: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
+  min: Schema.optionalKey(Schema.Number.check(Schema.isInt())),
+  name: Schema.String.check(Schema.isPattern(new RegExp("^[a-z][A-Za-z0-9]{0,31}$", "u"))),
+  type: SavedPromptParamTypeSchema,
+  values: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64))))),
+});
+export const savedPromptParamMatches: Same<typeof SavedPromptParamSchema.Type, T.SavedPromptParam> = true;
+export const SavedPromptSchema = Schema.Struct({
+  budget: Schema.optionalKey(PromptBudgetSchema),
+  mode: AgentModeSchema,
+  name: Schema.String.check(Schema.isPattern(new RegExp("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "u")), Schema.isMinLength(1), Schema.isMaxLength(64)),
+  params: Schema.mutable(Schema.Array(SavedPromptParamSchema)),
+  role: Schema.String.check(Schema.isPattern(new RegExp("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "u")), Schema.isMinLength(1), Schema.isMaxLength(64)),
+  template: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20000)),
+  title: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+});
+export const savedPromptMatches: Same<typeof SavedPromptSchema.Type, T.SavedPrompt> = true;
 export const WaveFromSchema = Schema.Union([Schema.Literal("pcm48"), Schema.Literal("decode")], { mode: "oneOf" });
 export const waveFromMatches: Same<typeof WaveFromSchema.Type, T.WaveFrom> = true;
 export const WaveResultSchema = Schema.Struct({

@@ -61,8 +61,8 @@ function refusal(session: Session | undefined, kind: string): FinError | undefin
 }
 
 /**
- * [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every `agent` owner's
- * job): the mode's refusal, then an agent's plugin job without its egress check
+ * [`JobAdmission`] over the agent sessions (`jobs/submit.ts` asks it for every owner's
+ * job): the mode's refusal, then a plugin job of an agent's or an MCP client's without its egress check
  * (`egress-authorization.ts` `egressAdmission`, 8J Task 4 review).
  */
 export function agentJobPolicy(sessions: { get(id: string): Session | undefined }): JobAdmission {
