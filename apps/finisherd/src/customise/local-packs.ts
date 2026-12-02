@@ -2,41 +2,49 @@
 // `<server-data>/server/pack/` and `@local/user` in `<server-data>/user/pack/`, ordinary unpacked
 // content packs with no install, plan, switch or grants (8I Decision 3: not `plugins` rows).
 //
-// - **No link anywhere.** The folder and every entry under it are `lstat`ed: a symbolic link (or
-//   anything but a file or a folder) leaves the pack out whole, reported, since the native
-//   validator follows a linked folder and a file opened under one would come from outside the pack.
+// - **No link anywhere.** Every component from server data down to the pack (`user`, `user/pack`)
+//   and every entry under the pack is `lstat`ed (`confined.ts`): a symbolic link, or anything but
+//   a file or a folder, leaves the pack out whole, reported. The native validator follows a linked
+//   folder, and an open checks only a path's last component.
 // - **What is validated is what is served.** The pack's files are read once into memory (each
-//   never through a link, the folder walked again after to see it did not change meanwhile), a
-//   staged copy of exactly those bytes is validated as the `local` source class (fin-node
-//   `validateManifest(dir, "local")`, passed in), and styles, templates and titles are served from
-//   those bytes; the folder is never opened again for them. The class admits exactly the two ids
-//   and content only; the host checks both again (a code pack is refused, a folder holding the
-//   other layer's id is left out), so a validator that ever answered otherwise changes nothing.
+//   never through a link); the components above it and the folder are checked again after (each
+//   entry's device and inode unchanged), so the bytes are the folder that was checked. A staged
+//   copy of exactly those bytes, under `<server-data>/tmp/local-packs` (reached without a link),
+//   is validated as the `local` source class (fin-node `validateManifest(dir, "local")`, passed
+//   in). Styles and templates are then decoded from those bytes by the same native code installed
+//   packs are served through (`Registry.canonicalStyle`, `canonicalTemplate`, passed in), so a
+//   person's pack serves the same model (`"gap": "2/4"` is `"1/2"`); the folder is never opened
+//   again for them. The class admits exactly the two ids and content only; the host checks both
+//   again (a code pack is refused, a folder holding the other layer's id is left out).
 // - **Re-read on change by file identity**, as hook and rule files are (`agent/file-cache.ts`): the
-//   key is every entry's `(path, ino, size, mtime, ctime)` under the folder, so editing a style,
-//   not only the manifest, validates the pack again. A folder with an entry changed within
-//   `RACY_MS` of the read is read and validated at every read until it settles, and its read is
-//   marked `racy` (the snapshot is then not kept either). `digest` is the content of what was
-//   validated: what a snapshot keys on.
+//   key is every entry's `(path, dev, ino, size, mtime, ctime)` under the folder, so editing a
+//   style, not only the manifest, validates the pack again. A folder changed within `RACY_MS` of
+//   the read, or while read, is read again at every read until it settles (`unsettled`: the
+//   snapshot is not kept either). `digest` is the content validated: what a snapshot keys on.
 // - **A pack that does not validate is left out whole** and reported (`packInvalid`, with the
-//   validator's first refusal); no folder is no pack, not a problem.
-// - **Served beside installed packs** (`content()`, for `plugin.content.get`): native `packStyle`
-//   reads only the plugin store, so `local-content.ts` serves the validated bytes.
+//   validator's first refusal); no folder is no pack, not a problem. A failure that is not the
+//   pack's (staging, the disk, the validator failing to run) is reported but never kept: the
+//   next read tries again. A staged copy that cannot be removed is logged, never the result.
+// - **Served beside installed packs** (`content()`, for `plugin.content.get`, `local-content.ts`).
 
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AliasKind, Manifest, ProfileContribution, SettingContribution, ValidationReport } from "@finisher/core-types";
+import type { AliasKind, FormatTemplate, Manifest, ProfileContribution, SettingContribution, ValidationReport } from "@finisher/core-types";
 import { firstLine, RACY_MS, readBytesOnce } from "../agent/file-cache.ts";
 import type { LocalContent } from "../plugins/content.ts";
 import type { InstalledFull } from "../plugins/tables.ts";
 import { publisherScopes } from "../plugins/provenance.ts";
-import { jsonOf, localContent } from "./local-content.ts";
+import { chainOf, stagingDir } from "./confined.ts";
+import { jsonOf, localContent, messagesPath } from "./local-content.ts";
+import { PACK_DIR, SERVER_LAYER_DIR, USER_LAYER_DIR } from "./paths.ts";
 import type { CustomiseLayer, DefinitionsByKind } from "./types.ts";
 
 /** The two layers a person's pack sits at. */
 export type PersonLayer = "server" | "user";
 export const PERSON_LAYERS: ReadonlyArray<PersonLayer> = ["server", "user"];
+/** Each layer's pack folder, as components under server data. */
+const PACK_PARTS: Readonly<Record<PersonLayer, ReadonlyArray<string>>> = { server: [SERVER_LAYER_DIR, PACK_DIR], user: [USER_LAYER_DIR, PACK_DIR] };
 
 /** An installed plugin as the snapshot reads it (a `plugins` row; `dir` as `control.db` records it). */
 export interface PackRow {
@@ -70,17 +78,25 @@ export interface LoadedPack {
   readonly version: string;
   readonly manifest: Manifest;
   readonly facts: PackFacts;
-  /** The bytes validated, by package path (`styles/bold.json`): all that is ever served. */
-  readonly files: ReadonlyMap<string, Buffer>;
+  /** Its caption styles by name, as installed packs serve theirs (the canonical model, no `id`). */
+  readonly styles: ReadonlyMap<string, unknown>;
+  /** Its format templates, in manifest order, canonical as installed packs serve theirs. */
+  readonly templates: ReadonlyArray<FormatTemplate>;
+  /** Its `en` messages, from the bytes validated. */
+  readonly messages: Readonly<Record<string, unknown>>;
   /** The content validated: every package path and its bytes' hash. */
   readonly digest: string;
 }
 
-/** A person's pack as read now; `racy`: its folder changed within the racy window (nothing kept). */
+/**
+ * A person's pack as read now. `unsettled`: neither kept here nor in a snapshot, so the next read
+ * tries again (a folder changed within the racy window or while read, or a failure that was not
+ * the pack's: staging, the disk).
+ */
 export type PackRead =
   | { readonly absent: true }
-  | { readonly pack: LoadedPack; readonly racy?: true }
-  | { readonly problem: LayerProblem; readonly racy?: true };
+  | { readonly pack: LoadedPack; readonly unsettled?: true }
+  | { readonly problem: LayerProblem; readonly unsettled?: true };
 
 /** The kinds `settings` and `profiles`, which the generated `Contributes` lists once a host consumes them (Tasks 12, 13). */
 interface CustomiseContributes {
@@ -127,7 +143,7 @@ function walk(dir: string, now: number): Walked {
     const what = rel === "" ? "the folder" : rel;
     if (st.isSymbolicLink()) return `${what} is a link: a person's pack holds files and folders only`;
     if (!st.isDirectory() && !st.isFile()) return `${what} is not a file or a folder`;
-    parts.push(`${rel}\0${st.isDirectory() ? "d" : "f"}\0${st.ino}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}`);
+    parts.push(`${rel}\0${st.isDirectory() ? "d" : "f"}\0${st.dev}\0${st.ino}\0${st.size}\0${st.mtimeMs}\0${st.ctimeMs}`);
     newest = Math.max(newest, st.mtimeMs, st.ctimeMs);
     if (parts.length > PACK_ENTRIES_MAX) return `more than ${PACK_ENTRIES_MAX} entries`;
     if (st.isFile()) {
@@ -180,12 +196,20 @@ export function templateNames(dir: string, m: Manifest): string[] {
   });
 }
 
+/** The native decoders installed packs are served through (fin-node `Registry.canonicalStyle`, `canonicalTemplate`): each throws on bytes that do not parse. */
+export interface Canonical {
+  readonly style: (bytes: Buffer) => unknown;
+  readonly template: (bytes: Buffer) => FormatTemplate;
+}
+
 export interface LocalPacksDeps {
-  readonly dirs: Readonly<Record<PersonLayer, string>>;
+  /** The server data the packs and the staging folder sit in (canonical). */
+  readonly serverData: string;
   /** fin-node's `validateManifest(dir, "local")`, its report parsed. */
   readonly validate: (dir: string) => Promise<ValidationReport>;
-  /** A private folder the read bytes are staged in for the validator (each stage is removed after). */
-  readonly stage: string;
+  readonly canonical: Canonical;
+  /** A staged copy that could not be removed, and the like: never the read's result. */
+  readonly log?: (message: string) => void;
   /** The clock the racy window is judged by. */
   readonly now?: () => number;
 }
@@ -200,10 +224,24 @@ export class LocalPacks {
     this.#now = d.now ?? Date.now;
   }
 
+  /** The pack folder of `layer`. */
+  dirOf(layer: PersonLayer): string {
+    return join(this.#d.serverData, ...PACK_PARTS[layer]);
+  }
+
   /** The person's pack at `layer`: read and validated again only when its files changed. */
   async read(layer: PersonLayer): Promise<PackRead> {
-    const dir = this.#d.dirs[layer];
-    const refused = (message: string, racy = false): PackRead => ({ problem: { layer, reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message }, ...(racy ? { racy: true as const } : {}) });
+    const dir = this.dirOf(layer);
+    const refused = (message: string, unsettled = false): PackRead => ({ problem: { layer, reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message }, ...(unsettled ? { unsettled: true as const } : {}) });
+    const above = chainOf(this.#d.serverData, PACK_PARTS[layer].slice(0, -1));
+    if ("error" in above) {
+      this.#kept.delete(layer);
+      return refused(`${dir}: ${above.error}`);
+    }
+    if ("absent" in above) {
+      this.#kept.delete(layer);
+      return above;
+    }
     const walked = walk(dir, this.#now());
     if ("absent" in walked) {
       this.#kept.delete(layer);
@@ -213,57 +251,76 @@ export class LocalPacks {
       this.#kept.delete(layer);
       return refused(`${dir}: ${walked.error}`);
     }
+    const key = `${above.ids}\n${walked.key}`;
     const hit = this.#kept.get(layer);
-    if (hit?.key === walked.key && !walked.racy) return hit.read;
+    if (hit?.key === key && !walked.racy) return hit.read;
     const files = readAll(dir, walked.files);
+    // The same folders after the read (each component's and entry's device and inode): else the
+    // bytes may not be the folder that was checked. Nothing is kept; the next read tries again.
+    const aboveAfter = chainOf(this.#d.serverData, PACK_PARTS[layer].slice(0, -1));
     const after = walk(dir, this.#now());
-    // Changed while read: nothing is kept, the next read tries again.
-    if (typeof files === "string" || !("key" in after) || after.key !== walked.key) {
+    if (typeof files === "string" || !("ids" in aboveAfter) || aboveAfter.ids !== above.ids || !("key" in after) || after.key !== walked.key) {
       this.#kept.delete(layer);
       return refused(`${dir}: ${typeof files === "string" ? files : "changed while it was read"}`, true);
     }
     const read = await this.#load(layer, files);
-    if (walked.racy) {
+    if (walked.racy || "unsettled" in read) {
       this.#kept.delete(layer);
-      return { ...read, racy: true } as PackRead;
+      return { ...read, unsettled: true } as PackRead;
     }
-    this.#kept.set(layer, { key: walked.key, read });
+    this.#kept.set(layer, { key, read });
     return read;
   }
 
   /** `files` validated as a staged copy (exactly those bytes), and what they contribute. */
   async #load(layer: PersonLayer, files: ReadonlyMap<string, Buffer>): Promise<PackRead> {
     const refused = (code: string, message: string): PackRead => ({ problem: { layer, reason: "packInvalid", code, message } });
+    // Not the pack's fault: reported, never kept.
+    const failed = (message: string): PackRead => ({ problem: { layer, reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message }, unsettled: true });
+    const stage = stagingDir(this.#d.serverData);
+    if ("error" in stage) return failed(`${this.dirOf(layer)} cannot be checked: ${stage.error}`);
     let report: ValidationReport;
     let staged: string | undefined;
     try {
-      mkdirSync(this.#d.stage, { recursive: true, mode: 0o700 });
-      staged = mkdtempSync(join(this.#d.stage, `${layer}-`));
+      staged = mkdtempSync(join(stage.dir, `${layer}-`));
       for (const [rel, bytes] of files) {
         mkdirSync(dirname(join(staged, rel)), { recursive: true });
-        writeFileSync(join(staged, rel), bytes, { mode: 0o600 });
+        writeFileSync(join(staged, rel), bytes, { mode: 0o600, flag: "wx" });
       }
       report = await this.#d.validate(staged);
     } catch (e) {
-      const err = e as { code?: unknown };
-      return refused(typeof err.code === "string" ? err.code : "PLUGIN_MANIFEST_INVALID", firstLine(e));
+      return failed(`${this.dirOf(layer)} cannot be checked: ${firstLine(e)}`);
     } finally {
-      if (staged !== undefined) rmSync(staged, { recursive: true, force: true });
+      if (staged !== undefined) {
+        try {
+          rmSync(staged, { recursive: true, force: true });
+        } catch (e) {
+          this.#d.log?.(`finisherd: a staged copy of ${publisherScopes.personPack(layer)} could not be removed (${staged}): ${firstLine(e)}`);
+        }
+      }
     }
     const errors = report.errors ?? [];
     if (!report.ok || report.manifest == null) {
       const first = errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ?? errors[0];
-      return refused(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? `${this.#d.dirs[layer]}: the pack does not validate`);
+      return refused(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? `${this.dirOf(layer)}: the pack does not validate`);
     }
     const m = report.manifest;
     const expected = publisherScopes.personPack(layer);
     if (m.kind !== "content") return refused("PLUGIN_MANIFEST_INVALID", `${expected} is content only; code needs developer mode (--plugin-dir)`);
-    if (String(m.id) !== expected) return refused("PLUGIN_MANIFEST_INVALID", `${this.#d.dirs[layer]} holds ${String(m.id)}; this folder holds ${expected} only`);
+    if (String(m.id) !== expected) return refused("PLUGIN_MANIFEST_INVALID", `${this.dirOf(layer)} holds ${String(m.id)}; this folder holds ${expected} only`);
     try {
-      const names = (m.contributes?.formatTemplates ?? []).map((file) => String((jsonOf(files, file) as { name?: unknown }).name));
-      return { pack: { id: expected, version: String(m.version), manifest: m, facts: factsOf(m, names), files, digest: digestOf(files) } };
+      const bytesOf = (rel: string): Buffer => {
+        const b = files.get(rel);
+        if (b === undefined) throw new Error(`${rel}: not in the pack`);
+        return b;
+      };
+      const styles = new Map((m.contributes?.captionStyles ?? []).map((s) => [s.name, this.#d.canonical.style(bytesOf(s.file))] as const));
+      const templates = (m.contributes?.formatTemplates ?? []).map((file) => this.#d.canonical.template(bytesOf(file)));
+      const catalogue = m.messages === undefined || !files.has(messagesPath(m.messages)) ? {} : jsonOf(files, messagesPath(m.messages));
+      const messages = typeof catalogue === "object" && catalogue !== null && !Array.isArray(catalogue) ? (catalogue as Record<string, unknown>) : {};
+      return { pack: { id: expected, version: String(m.version), manifest: m, facts: factsOf(m, templates.map((t) => t.name)), styles, templates, messages, digest: digestOf(files) } };
     } catch (e) {
-      return refused("PLUGIN_MANIFEST_INVALID", firstLine(e));
+      return refused("PLUGIN_MANIFEST_INVALID", `${expected}: ${firstLine(e)}`);
     }
   }
 

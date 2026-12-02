@@ -3,10 +3,9 @@
 // tested in Rust): these tests are about which files are read, how they are cached and what a
 // file that does not read does.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -48,6 +47,8 @@ function manifest(id: string, contributes: Record<string, unknown> = {}, kind: "
 /** Writes a person's pack and answers it valid as the fake validator's report. */
 function writePack(dir: string, id: string, contributes: Record<string, unknown> = {}) {
   writeJson(join(dir, "finisher-plugin.json"), manifest(id, contributes));
+  // Each style it names, so the pack's files are whole (their content is the decoder's, faked here).
+  for (const st of (contributes.captionStyles ?? []) as Array<{ file: string }>) writeJson(join(dir, st.file), { name: "Style" });
 }
 
 /** A validator that answers each pack folder's `plugin.json`, counting its calls. */
@@ -66,7 +67,8 @@ const facts = (over: Partial<PackFacts> = {}): PackFacts => ({ settings: [], pro
 
 function sources(over: Partial<SourcesDeps> = {}, now?: () => number) {
   const v = fakeValidate();
-  const packs = new LocalPacks({ dirs: { server: serverPackDir(sd), user: userPackDir(sd) }, validate: v.validate, stage: join(sd, "tmp", "local-packs"), ...(now === undefined ? {} : { now }) });
+  const canonical = { style: (b: Buffer) => JSON.parse(b.toString("utf8")) as unknown, template: (b: Buffer) => JSON.parse(b.toString("utf8")) as never };
+  const packs = new LocalPacks({ serverData: sd, validate: v.validate, canonical, ...(now === undefined ? {} : { now }) });
   const deps: SourcesDeps = { files: files(), store, packs, rows: () => [], factsOfRow: async () => facts(), ...over };
   return { s: new LayerSources(deps), calls: v.calls };
 }
@@ -250,14 +252,14 @@ describe("layer sources", () => {
     // A person's pack whose folder looks the same (an edit within one timestamp tick) but whose
     // bytes, read again in the racy window, are another pack: the snapshot follows what was read.
     let definitions: string[] = ["bold"];
-    let racy = true;
+    let unsettled = true;
     const packs = {
       read: async (layer: "server" | "user"): Promise<PackRead> =>
         layer === "server"
           ? { absent: true }
           : ({
               pack: { id: "@local/user", version: "1.0.0", key: "same-identity", digest: `sha256:${definitions.join()}`, files: new Map(), manifest: manifest("@local/user"), facts: facts({ definitions: { captionStyle: definitions } }) },
-              ...(racy ? { racy: true } : {}),
+              ...(unsettled ? { unsettled: true } : {}),
             } as unknown as PackRead),
     };
     const { s } = sources({ packs: packs as unknown as SourcesDeps["packs"] });
@@ -268,7 +270,7 @@ describe("layer sources", () => {
     definitions = ["calm"];
     expect((await s.build()).snapshot.packs[0]?.definitions).toEqual({ captionStyle: ["calm"] });
     // Settled: kept, and a later edit (another digest) is a new snapshot.
-    racy = false;
+    unsettled = false;
     const settled = await s.build();
     expect((await s.build()).snapshot).toBe(settled.snapshot);
     definitions = ["loud"];
@@ -295,7 +297,14 @@ describe("layer sources", () => {
 
   test("kernel_caption_presets_pinned_to_fin_core", async () => {
     const rust = readFileSync(new URL("../../../crates/fin-core/src/captions/presets.rs", import.meta.url), "utf8");
-    const ids = [...rust.slice(rust.indexOf("fn built_in_presets")).matchAll(/\bid: "(preset:[a-z0-9-]+)"\.into\(\)/g)].map((m) => m[1]);
+    // Every `"preset:…"` literal of the built-in list, however it is turned into a `String`.
+    const presetIds = (text: string) => {
+      const start = text.indexOf("fn built_in_presets");
+      const end = text.indexOf("\nfn ", start + 1) === -1 ? text.indexOf("\npub fn ", start + 1) : Math.min(...[text.indexOf("\nfn ", start + 1), text.indexOf("\npub fn ", start + 1)].filter((i) => i !== -1));
+      return [...text.slice(start, end === -1 ? undefined : end).matchAll(/"(preset:[^"\\]+)"/g)].map((m) => m[1]);
+    };
+    expect(presetIds('fn built_in_presets() { a("preset:a".into()); b("preset:b".to_owned()); c(String::from("preset:c")) }\nfn other() { "preset:z" }')).toEqual(["preset:a", "preset:b", "preset:c"]);
+    const ids = presetIds(rust);
     expect(ids.length).toBeGreaterThan(0);
     expect([...KERNEL_CAPTION_PRESETS]).toEqual(ids);
     // An alias to a kernel preset resolves (it was `NAME_UNQUALIFIED` with no kernel names).
@@ -320,5 +329,20 @@ describe("layer sources", () => {
     const second = await s.build();
     expect(second.snapshot.packs.map((p) => p.id)).toEqual(["@acme/brand"]);
     expect(second.problems).toEqual([]);
+  });
+  test("dangling_managed_link_fails_closed", async () => {
+    const rows = [row("@finisher/captions", "bundled"), row("@acme/brand", "registry")];
+    symlinkSync(join(sd, "nowhere.json"), join(sd, "managed-settings.json"));
+    const { s } = sources({ rows: () => rows });
+    const { snapshot, problems } = await s.build();
+    expect(snapshot.managed).toEqual({ forbid: { plugins: ["@acme/brand"] }, unreadable: true });
+    expect(problems.map((p) => [p.layer, p.reason])).toEqual([["managed", "unreadable"]]);
+    // A link to a folder likewise; none at all is no policy.
+    rmSync(join(sd, "managed-settings.json"));
+    mkdirSync(join(sd, "elsewhere"));
+    symlinkSync(join(sd, "elsewhere"), join(sd, "managed-settings.json"));
+    expect((await s.build()).snapshot.managed).toMatchObject({ unreadable: true });
+    rmSync(join(sd, "managed-settings.json"));
+    expect((await s.build()).snapshot.managed).toEqual({});
   });
 });

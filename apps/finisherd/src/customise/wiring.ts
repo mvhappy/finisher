@@ -4,14 +4,13 @@
 // `main.ts` makes one call here once the plugin registries are served; the RPCs that read the
 // snapshot (Task 10) and the project file's trust (Task 8) build on what it returns.
 
-import { rmSync } from "node:fs";
 import { join } from "node:path";
-import type { ValidationReport } from "@finisher/core-types";
-import { validateManifest } from "@finisher/fin-node";
+import type { FormatTemplate, ValidationReport } from "@finisher/core-types";
+import { Registry, validateManifest } from "@finisher/fin-node";
 import { MANAGED_SETTINGS } from "../agent/trust.ts";
 import type { ProjectTrust } from "../agent/rule-store.ts";
 import type { Role } from "../agent/roles.ts";
-import { SavedPrompts } from "../agent/saved-prompts.ts";
+import { promptNames, SavedPrompts } from "../agent/saved-prompts.ts";
 import { settingsPath } from "../config.ts";
 import type { ControlStore } from "../control/db.ts";
 import type { Content } from "../plugins/content.ts";
@@ -19,8 +18,9 @@ import { storeDirOf } from "../plugins/host/program.ts";
 import { whatItIs } from "../plugins/provenance.ts";
 import type { PluginTables } from "../plugins/tables.ts";
 import { realPathNative } from "../real-path.ts";
+import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
-import { layerFiles, serverPackDir, userPackDir } from "./paths.ts";
+import { layerFiles } from "./paths.ts";
 import { LayerSources, type PromptNames } from "./sources.ts";
 import { CustomiseStore } from "./store.ts";
 
@@ -32,6 +32,7 @@ export interface CustomiseWiringDeps {
   /** The agent runtime's roles and project trust (saved prompts, `agent/saved-prompts.ts`). */
   readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined } };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
+  readonly log: (message: string) => void;
 }
 
 export interface Customise {
@@ -47,10 +48,16 @@ async function validated(dir: string, source: Parameters<typeof validateManifest
 export function customiseWiring(d: CustomiseWiringDeps): Customise {
   const real = realPathNative(d.serverData);
   const store = new CustomiseStore(d.control);
-  // The person's packs are validated as staged copies (`local-packs.ts`); a crashed server's go first.
-  const stage = join(d.serverData, "tmp", "local-packs");
-  rmSync(stage, { recursive: true, force: true });
-  const packs = new LocalPacks({ dirs: { server: serverPackDir(d.serverData), user: userPackDir(d.serverData) }, validate: (dir) => validated(dir, whatItIs.personClass), stage });
+  // The person's packs are validated as staged copies (`local-packs.ts`); a crashed server's go
+  // first, never through a link (`confined.ts`: refused and reported, nothing deleted).
+  const stage = stagingDir(d.serverData, true);
+  if ("error" in stage) d.log(`finisherd: a person's packs are not checked until it is fixed: ${stage.error}`);
+  const packs = new LocalPacks({
+    serverData: d.serverData,
+    validate: (dir) => validated(dir, whatItIs.personClass),
+    canonical: { style: (b) => JSON.parse(Registry.canonicalStyle(b)) as unknown, template: (b) => JSON.parse(Registry.canonicalTemplate(b)) as FormatTemplate },
+    log: d.log,
+  });
   const prompts = new SavedPrompts({ serverData: d.agent.rules.serverData, roles: d.agent.roles, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const { tables } = d.plugins;
   const sources = new LayerSources({
@@ -71,11 +78,7 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
       }
       return factsOf(report.manifest, templateNames(dir, report.manifest));
     },
-    prompts: (projectId): PromptNames => {
-      const listed = prompts.list(projectId);
-      const from = (source: string) => listed.prompts.filter((p) => p.source === source).map((p) => p.name);
-      return { settings: from("settings"), project: [...from("project"), ...(listed.shadowed ?? []).filter((s) => s.source === "project").map((s) => s.name)], bundle: from("bundle") };
-    },
+    prompts: (projectId): PromptNames => promptNames(prompts.list(projectId)),
   });
   d.plugins.content.useLocal(packs.content());
   return { store, sources };

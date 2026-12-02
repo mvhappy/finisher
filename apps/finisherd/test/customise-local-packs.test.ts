@@ -5,20 +5,25 @@
 // real format template). Where fin-node's native binary loads, the real `validateManifest(dir,
 // "local")` validates them; elsewhere a fake that holds the same rules for what these tests use.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { LocalPacks } from "../src/customise/local-packs.ts";
+import { stagingDir } from "../src/customise/confined.ts";
+import { type Canonical, LocalPacks } from "../src/customise/local-packs.ts";
 import { serverPackDir, userPackDir } from "../src/customise/paths.ts";
 
 let sd: string;
 beforeEach(() => {
   sd = mkdtempSync(join(tmpdir(), "fin-local-packs-"));
 });
-afterEach(() => rmSync(sd, { recursive: true, force: true }));
+afterEach(() => {
+  // A test that made the staging folder read-only gives it back first.
+  if (existsSync(join(sd, "tmp", "local-packs"))) chmodSync(join(sd, "tmp", "local-packs"), 0o700);
+  rmSync(sd, { recursive: true, force: true });
+});
 
 const MANIFEST = "finisher-plugin.json";
 const put = (path: string, value: unknown) => {
@@ -76,6 +81,20 @@ async function productionValidate(): Promise<(dir: string) => Promise<Validation
   }
 }
 
+/** fin-node's own decoders when its binary loads (`undefined` elsewhere). */
+async function nativeCanonical(): Promise<Canonical | undefined> {
+  try {
+    const { Registry } = await import("@finisher/fin-node");
+    if (typeof Registry?.canonicalStyle !== "function") return undefined;
+    return { style: (b) => JSON.parse(Registry.canonicalStyle(b)) as unknown, template: (b) => JSON.parse(Registry.canonicalTemplate(b)) as never };
+  } catch {
+    return undefined;
+  }
+}
+const NATIVE = await nativeCanonical();
+/** The decoders: native where they load, else JSON as written (what the canonical tests below cannot check). */
+const CANONICAL: Canonical = NATIVE ?? { style: (b) => JSON.parse(b.toString("utf8")) as unknown, template: (b) => JSON.parse(b.toString("utf8")) as never };
+
 /** A validator counting its calls: `base` (production by default), or `refuse`'s report over the fake. */
 async function validator(refuse?: (m: Manifest) => ValidationReport | undefined, after?: () => void) {
   const base = await productionValidate();
@@ -92,8 +111,8 @@ async function validator(refuse?: (m: Manifest) => ValidationReport | undefined,
 
 /** A test clock past every file's racy window: what the packs read is kept. */
 const later = () => 8.64e15;
-const packsWith = (v: { validate: (dir: string) => Promise<ValidationReport> }, now: () => number = later) =>
-  new LocalPacks({ dirs: { server: serverPackDir(sd), user: userPackDir(sd) }, validate: v.validate, stage: join(sd, "tmp", "local-packs"), now });
+const packsWith = (v: { validate: (dir: string) => Promise<ValidationReport> }, now: () => number = later, extra: { canonical?: Canonical; log?: (m: string) => void } = {}) =>
+  new LocalPacks({ serverData: sd, validate: v.validate, canonical: extra.canonical ?? CANONICAL, now, ...(extra.log === undefined ? {} : { log: extra.log }) });
 
 describe("the person's packs", () => {
   test("local_pack_revalidated_on_change", async () => {
@@ -114,8 +133,9 @@ describe("the person's packs", () => {
     const changed = await packs.read("user");
     expect("pack" in changed && changed.pack.facts.definitions).toEqual({ captionStyle: ["bold", "calm"], formatTemplate: [TEMPLATE.name] });
     expect(v.calls).toHaveLength(3);
-    // The validator is given a staged copy, never the person's folder, and the copy is removed.
-    expect(v.calls.every((d) => !d.startsWith(userPackDir(sd)))).toBe(true);
+    // The validator is given a staged copy under server data's staging folder, never the person's folder, and the copy is removed.
+    expect(v.calls.every((d) => d.startsWith(join(sd, "tmp", "local-packs")))).toBe(true);
+    expect(readdirSync(join(sd, "tmp", "local-packs"))).toEqual([]);
     // No folder: absent, not a problem.
     expect(await packs.read("server")).toEqual({ absent: true });
   });
@@ -210,5 +230,92 @@ describe("the person's packs", () => {
     // A person's pack that is not there is not installed, as before.
     const absent = await Effect.runPromise(Effect.flip(content.get({ id: "@local/server", kind: "captionStyle", name: "bold" })));
     expect(absent.code).toBe("PLUGIN_NOT_INSTALLED");
+  });
+  test("staging_never_through_a_link", async () => {
+    // `<server-data>/tmp` linked elsewhere: nothing there is touched, at start or at a read.
+    const outside = join(sd, "outside");
+    put(join(outside, "local-packs", "keep.json"), { keep: true });
+    symlinkSync(outside, join(sd, "tmp"));
+    expect(stagingDir(sd, true)).toEqual({ error: expect.stringContaining("tmp is a link") });
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] });
+    put(join(userPackDir(sd), "styles", "bold.json"), STYLE);
+    const v = await validator();
+    const packs = packsWith(v);
+    expect(await packs.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("tmp is a link") }, unsettled: true });
+    expect(v.calls).toEqual([]);
+    expect(readdirSync(outside)).toEqual(["local-packs"]);
+    expect(readdirSync(join(outside, "local-packs"))).toEqual(["keep.json"]);
+    // Fixed: the next read checks the pack (the refusal was not kept).
+    rmSync(join(sd, "tmp"));
+    expect(await packs.read("user")).toMatchObject({ pack: { id: "@local/user" } });
+    // A linked staging folder itself, likewise.
+    rmSync(join(sd, "tmp", "local-packs"), { recursive: true });
+    symlinkSync(join(outside, "local-packs"), join(sd, "tmp", "local-packs"));
+    expect(stagingDir(sd, true)).toEqual({ error: expect.stringContaining("tmp/local-packs is a link") });
+    expect(readdirSync(join(outside, "local-packs"))).toEqual(["keep.json"]);
+  });
+
+  test("link_above_the_pack_refused", async () => {
+    const elsewhere = join(sd, "elsewhere");
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] }, "content", join(elsewhere, "pack"));
+    put(join(elsewhere, "pack", "styles", "bold.json"), STYLE);
+    symlinkSync(elsewhere, join(sd, "user"));
+    const v = await validator();
+    const packs = packsWith(v);
+    expect(await packs.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("user is a link") } });
+    expect(await Effect.runPromise(Effect.flip(packs.content().get({ id: "@local/user", kind: "captionStyle", name: "bold" })))).toMatchObject({ code: "PLUGIN_MANIFEST_INVALID" });
+    expect(v.calls).toEqual([]);
+  });
+
+  test("local_pack_serves_the_decoded_model", async () => {
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }], formatTemplates: ["templates/web.json"] });
+    put(join(userPackDir(sd), "styles", "bold.json"), STYLE);
+    put(join(userPackDir(sd), "templates", "web.json"), TEMPLATE);
+    // What the decoders make of the bytes is served, never the bytes as written.
+    const canonical: Canonical = { style: (b) => ({ ...(JSON.parse(b.toString("utf8")) as object), decoded: true }), template: (b) => ({ ...(JSON.parse(b.toString("utf8")) as object), decoded: true }) as never };
+    const local = packsWith(await validator(), later, { canonical }).content();
+    expect(await Effect.runPromise(local.get({ id: "@local/user", kind: "captionStyle", name: "bold" }))).toMatchObject({ style: { decoded: true } });
+    expect(await Effect.runPromise(local.get({ id: "@local/user", kind: "formatTemplate", name: TEMPLATE.name }))).toMatchObject({ template: { decoded: true } });
+    // A file the decoder refuses leaves the pack out, named.
+    const refusing: Canonical = { style: () => { throw new Error("not a caption style: gap"); }, template: CANONICAL.template };
+    expect(await packsWith(await validator(), later, { canonical: refusing }).read("user")).toMatchObject({ problem: { message: expect.stringContaining("not a caption style") } });
+  });
+
+  // Needs fin-node's native binary (skipped where it does not load): the real decoder.
+  test.skipIf(NATIVE === undefined)("local_pack_style_is_canonical_as_installed", async () => {
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] });
+    put(join(userPackDir(sd), "styles", "bold.json"), { ...STYLE, gap: "2/4" });
+    const got = await Effect.runPromise(packsWith(await validator()).content().get({ id: "@local/user", kind: "captionStyle", name: "bold" }));
+    expect(got).toMatchObject({ style: { gap: "1/2" } });
+  });
+
+  test("transient_failures_not_kept", async () => {
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] });
+    put(join(userPackDir(sd), "styles", "bold.json"), STYLE);
+    // The validator failing to run (the disk full while it reads, say): reported, not kept.
+    let fail = true;
+    const base = await validator();
+    const flaky = { validate: async (dir: string) => (fail ? Promise.reject(Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })) : base.validate(dir)) };
+    const packs = packsWith(flaky);
+    expect(await packs.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("ENOSPC") }, unsettled: true });
+    fail = false;
+    expect(await packs.read("user")).toMatchObject({ pack: { id: "@local/user" } });
+    // A staged copy that cannot be removed is logged; the read's result stands.
+    const logged: string[] = [];
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }, { name: "calm", file: "styles/bold.json" }] });
+    const locking = await validator(undefined, () => chmodSync(join(sd, "tmp", "local-packs"), 0o500));
+    const read = await packsWith(locking, later, { log: (m) => logged.push(m) }).read("user");
+    expect(read).toMatchObject({ pack: { facts: { definitions: { captionStyle: ["bold", "calm"] } } } });
+    expect(logged).toEqual([expect.stringContaining("could not be removed")]);
+  });
+
+  test("messages_path_with_trailing_slash", async () => {
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json", title: "style.bold" }] });
+    const manifest = JSON.parse(readFileSync(join(userPackDir(sd), MANIFEST), "utf8")) as Record<string, unknown>;
+    put(join(userPackDir(sd), MANIFEST), { ...manifest, messages: "messages/" });
+    put(join(userPackDir(sd), "styles", "bold.json"), STYLE);
+    put(join(userPackDir(sd), "messages", "en.json"), { "style.bold": "Bold" });
+    const got = await Effect.runPromise(packsWith(await validator()).content().get({ id: "@local/user", kind: "captionStyle", name: "bold" }));
+    expect(got).toMatchObject({ title: "Bold" });
   });
 });

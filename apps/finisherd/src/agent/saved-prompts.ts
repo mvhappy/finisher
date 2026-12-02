@@ -252,6 +252,12 @@ export function projectPrompts(dir: string | undefined, trust: ProjectTrust | un
   return { status, promptsHash: hash, files: read.files };
 }
 
+/** A listing's prompt names by where they come from: the owner's settings, a trusted project's (shadowed ones included), the bundle's (8I Task 7). */
+export function promptNames(listed: PromptListing): { readonly settings: string[]; readonly project: string[]; readonly bundle: string[] } {
+  const from = (source: SavedPromptSource) => listed.prompts.filter((p) => p.source === source).map((p) => p.name);
+  return { settings: from("settings"), project: [...from("project"), ...(listed.shadowed ?? []).filter((x) => x.source === "project").map((x) => x.name)], bundle: from("bundle") };
+}
+
 export class SavedPrompts {
   readonly #d: SavedPromptsDeps;
   readonly #bundled: ReadonlyMap<string, SavedPrompt>;

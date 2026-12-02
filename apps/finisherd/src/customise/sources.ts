@@ -26,6 +26,7 @@
 //   unchanged input answers the same snapshot object; an installed pack's facts are kept by its
 //   store folder (which names its version and tree hash).
 
+import { lstatSync } from "node:fs";
 import type { CustomiseDoc, KernelKey, ProjectCustomise } from "@finisher/core-types";
 import { KERNEL_KEYS } from "@finisher/contracts/customise-keys";
 import { type Read, readCached } from "../agent/file-cache.ts";
@@ -94,6 +95,20 @@ function customiseKey(json: unknown, file: string): unknown {
   return (json as { customise?: unknown }).customise;
 }
 
+/**
+ * `managed` fails closed: a path that reads as absent but is there (a dangling link: `open` says
+ * `ENOENT`) does not read. Only for `managed`; the other layers' readers are unchanged.
+ */
+function managedOf(read: LayerRead<ManagedDoc>, path: string): LayerRead<ManagedDoc> {
+  if (read.key !== "absent") return read;
+  try {
+    lstatSync(path);
+  } catch {
+    return read;
+  }
+  return { key: "present-unreadable", problem: { layer: "managed", reason: "unreadable", message: `${path}: not a regular file that can be read` } };
+}
+
 /** What a person's pack read produced: its validated content's digest, not its files' identity. */
 const packKey = (r: PackRead): string => ("absent" in r ? "absent" : "problem" in r ? `problem:${r.problem.message}` : r.pack.digest);
 
@@ -121,12 +136,15 @@ export class LayerSources {
   /** The snapshot for `projectId` (server-wide without one), and what did not apply. */
   async build(projectId?: string): Promise<Built> {
     const { files } = this.#d;
-    const managed = layerOf(
-      readCached(files.managed, "customise.managed", (j) => {
-        const c = customiseKey(j, "managed-settings.json");
-        return c === undefined ? undefined : parseManaged(c);
-      }),
-      "managed",
+    const managed = managedOf(
+      layerOf(
+        readCached(files.managed, "customise.managed", (j) => {
+          const c = customiseKey(j, "managed-settings.json");
+          return c === undefined ? undefined : parseManaged(c);
+        }),
+        "managed",
+        files.managed,
+      ),
       files.managed,
     );
     const server = layerOf(readCached(files.server, "customise.server", (j) => parseDoc(j, "server")), "server", files.server);
@@ -159,8 +177,8 @@ export class LayerSources {
     const slot = projectId ?? "";
     const hit = this.#built.get(slot);
     // Not kept, and never reused: a snapshot holding a developer plugin (its files are read live)
-    // or a person's pack read within the racy window.
-    const unsettled = rows.some((r) => whatItIs.oneRun(r)) || personal.some((r) => "racy" in r && r.racy === true);
+    // or a person's pack read that is not settled (racy, changed while read, a transient failure).
+    const unsettled = rows.some((r) => whatItIs.oneRun(r)) || personal.some((r) => "unsettled" in r && r.unsettled === true);
     if (hit?.key === key && !unsettled) return hit.built;
 
     const problems: LayerProblem[] = [];

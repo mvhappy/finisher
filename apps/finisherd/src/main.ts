@@ -518,7 +518,7 @@ export const serve = ({
           Layer.succeed(ReviewsTag, started.reviews),
         ),
       );
-      customiseWiring({ serverData, control: controlStore, plugins: Context.get(served, PluginsTag), agent: agentRuntime, projects }); // 8I Task 7: layer sources; the person's packs served
+      customiseWiring({ serverData, control: controlStore, plugins: Context.get(served, PluginsTag), agent: agentRuntime, projects, log: (m) => logSink("warning", m) }); // 8I Task 7: layer sources; the person's packs served
       yield* Layer.build(
         Layer.mergeAll(serveRpc(local, connections.local), serveRpc(ws, connections.ws), serveRpc(remote.socketServer(), connections.wss)).pipe(
           Layer.provide(Layer.succeedContext(served)),
