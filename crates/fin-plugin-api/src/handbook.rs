@@ -14,7 +14,11 @@ use crate::contribution::ContributionKind;
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
 use crate::manifest::{
     AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, UiOverlays, UiSurfaces,
+};
+use crate::manifest::ui::{
+    Card, ClipOverlay, Editor, Handle, Inspector, Keybinding, Keymap, LayoutContribution,
+    MenuEntry, Panel, RailItem, ThemeContribution, Tool,
 };
 use crate::protocol::HostMethod;
 use crate::protocol::calls::{Log, NetFetch, NetRead, ProjectSnapshot, ProjectView};
@@ -52,8 +56,25 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Hooks => schema_of::<HookContribution>(),
         ContributionKind::FormatTemplates => schema_of::<FormatTemplateContribution>(),
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
-        // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
+        // The UI kinds (8K): an entry's type, or for `ui.surfaces` and `ui.overlays` the object
+        // of their targets.
+        ContributionKind::UiSurfaces => schema_of::<UiSurfaces>(),
+        ContributionKind::UiInspectors => schema_of::<Inspector>(),
+        ContributionKind::UiOverlays => schema_of::<UiOverlays>(),
+        ContributionKind::UiRailItems => schema_of::<RailItem>(),
+        ContributionKind::UiMenus => schema_of::<MenuEntry>(),
+        ContributionKind::UiKeybindings => schema_of::<Keybinding>(),
+        ContributionKind::UiKeymaps => schema_of::<Keymap>(),
+        ContributionKind::UiThemes => schema_of::<ThemeContribution>(),
+        ContributionKind::UiLayouts => schema_of::<LayoutContribution>(),
+        ContributionKind::UiHandles => schema_of::<Handle>(),
+        ContributionKind::UiTools => schema_of::<Tool>(),
+        ContributionKind::UiOverlaysClip => schema_of::<ClipOverlay>(),
+        ContributionKind::UiEditors => schema_of::<Editor>(),
+        ContributionKind::UiSurfacesCards => schema_of::<Card>(),
+        // Typed, not served yet (`PENDING_FEATURES`): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),
+        ContributionKind::UiPanels => schema_of::<Panel>(),
         _ => return None,
     })
 }

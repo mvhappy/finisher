@@ -260,7 +260,7 @@ describe("the stored manifest", () => {
       contributes: { ui },
     };
     writeFileSync(join(at, "finisher-plugin.json"), JSON.stringify(manifest));
-    return row(id, { dir, source: "local" } as Partial<InstalledFull>);
+    return row(id, { dir });
   }
 
   test("each version's ui is read from its validated manifest, once", async () => {

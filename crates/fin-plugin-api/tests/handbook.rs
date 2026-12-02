@@ -21,7 +21,7 @@ fn one_row_per_host_feature_in_order() {
 fn every_consumed_kind_has_a_summary() {
     let kinds: Vec<_> = rows().into_iter().filter(|r| r.area == "kind").collect();
     let served = kinds.iter().filter(|r| r.reserved.is_none()).count();
-    assert_eq!(served, 6, "the six consumed kinds");
+    assert_eq!(served, 20, "the six consumed kinds and 8K's fourteen UI kinds");
     // A kind typed before it is served (`PENDING_FEATURES`) carries its text all the same.
     for r in kinds {
         assert!(
