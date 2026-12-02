@@ -48,6 +48,7 @@ use windows_sys::Win32::Foundation::{
     ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND, GENERIC_WRITE, HANDLE,
     OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, RtlNtStatusToDosError, UNICODE_STRING,
 };
+use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
@@ -71,6 +72,18 @@ fn escapes(m: impl Into<String>) -> Fail {
 }
 
 /// `parent`'s final path plus `\` and `name`, exactly (no folding, no lossy conversion).
+/// Whether two final paths are the same name on NTFS: compared ordinally, ignoring case
+/// (`CompareStringOrdinal`, as the file system compares names), so a name requested in another
+/// case than the folder's own still matches without a lookup that could follow a junction
+/// (#939 review round 8).
+fn same_path(a: &[u16], b: &[u16]) -> bool {
+    let (Ok(la), Ok(lb)) = (i32::try_from(a.len()), i32::try_from(b.len())) else {
+        return false;
+    };
+    // SAFETY: two valid buffers of the lengths given.
+    unsafe { CompareStringOrdinal(a.as_ptr(), la, b.as_ptr(), lb, 1) == CSTR_EQUAL }
+}
+
 fn child_of(parent: &[u16], name: &[u16]) -> Vec<u16> {
     let mut v = parent.strip_suffix(&[SEP]).unwrap_or(parent).to_vec();
     v.push(SEP);
@@ -322,7 +335,7 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path, make: bool) -> Resu
             }
             let here = final_path(&opened)?;
             if let (Some(p), Some(seg)) = (&prev, &step)
-                && here != child_of(p, seg)
+                && !same_path(&here, &child_of(p, seg))
             {
                 return Err(escapes(format!(
                     "the folder `{}` on the way to the destination is not where it was walked",
@@ -489,7 +502,7 @@ pub(super) fn commit(
         .map_err(Fail::io)?,
     );
     match final_path(&out) {
-        Ok(p) if p == child_of(&held.last_path, &tmp_name) => {}
+        Ok(p) if same_path(&p, &child_of(&held.last_path, &tmp_name)) => {}
         Ok(p) => {
             return Err(escaped_and_removed(
                 &out,
@@ -570,7 +583,7 @@ pub(crate) fn remove(
         Err(e) if not_found(&e) => return Ok(false),
         Err(e) => return Err(Fail::io(e)),
     };
-    if final_path(&h).ok() != Some(child_of(&held.last_path, &name)) {
+    if !final_path(&h).is_ok_and(|p| same_path(&p, &child_of(&held.last_path, &name))) {
         return Ok(false);
     }
     let f = info(&h)?;

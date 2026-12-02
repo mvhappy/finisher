@@ -90,7 +90,7 @@
 // checked size and hash (the volume's copy fallback, not yet recorded). A stage is continued only
 // while it holds its recorded identity, never adopted by its bytes. Anything else is placed again
 // from `out/` (`EXPORT_DESTINATION {reason: changed}` if `out/` lost it).
-import { lstat, readdir, readFile, readlink, rename, writeFile } from "node:fs/promises";
+import { lstat, readFile, readlink, rename, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
@@ -299,37 +299,26 @@ function outsideWhere(t: ExportTarget, abs: string, protect: ReadonlyArray<strin
 const SEPARATORS = process.platform === "win32" ? /[/\\]/u : /\//u;
 
 /**
- * The agent-writable folders of the project whose real folder is `root` (agent §5.6): each folder
- * of its workspace (the sessions' and `shared/`), as spelled below `<root>/workspace` and as
- * resolved (the owner may keep the workspace, or a session's folder, elsewhere through a link,
- * as the sandbox allows: agents are granted the resolved folders).
+ * The project's workspace (agent §5.6), as spelled (`<root>/workspace`) and as resolved (the owner
+ * may keep it elsewhere through a link, as the sandbox allows): the whole subtree below either is
+ * agent space (#939 review round 8: nothing is listed, so a folder that may only be searched is no
+ * blind spot).
  */
-async function agentSpaces(root: string): Promise<string[]> {
-  const spaces: string[] = [];
+async function workspaceRoots(root: string): Promise<string[]> {
   const lexical = join(root, "workspace");
   const real = await ORIGINAL_FS.realpath(lexical).catch(() => undefined);
-  for (const ws of new Set([lexical, ...(real === undefined ? [] : [real])])) {
-    for (const n of await readdir(ws).catch(() => [] as string[])) {
-      const at = join(ws, n);
-      spaces.push(at);
-      const resolved = await ORIGINAL_FS.realpath(at).catch(() => undefined);
-      if (resolved !== undefined && resolved !== at) spaces.push(resolved);
-    }
-  }
-  return spaces;
+  return real === undefined || real === lexical ? [lexical] : [lexical, real];
 }
 
 /**
  * `asked` (absolute) resolved one component at a time with `lstat`: a link is followed (its target
- * walked the same way) unless it lies in agent-writable space (`agentSpaces`: below a session's
- * folder or `shared/`, wherever the owner keeps them): then `{linked}` (an agent can rewrite it at
- * any time). What does not exist yet is taken as spelled. On Windows each existing folder takes
- * the file system's own spelling (`realpath`, its final path), which the native walk compares
- * exactly.
+ * walked the same way) unless the folder holding it is in the workspace (`workspaceRoots`, either
+ * form): then `{linked}` (an agent can rewrite it at any time). What does not exist yet is taken as
+ * spelled; names keep the requested case (the Windows walk compares them case-insensitively).
  */
 async function canonicalOf(asked: string, root: string): Promise<{ readonly dir: string } | { readonly linked: string }> {
-  const spaces = await agentSpaces(root);
-  const agents = (at: string): boolean => spaces.some((space) => relative(space, at) !== "" && inside(at, space));
+  const workspaces = await workspaceRoots(root);
+  const agents = (folder: string): boolean => workspaces.some((ws) => inside(folder, ws));
   let cur = parse(asked).root;
   const rest = asked.slice(cur.length).split(SEPARATORS).filter((p) => p !== "");
   for (let hops = 0; rest.length > 0; ) {
@@ -343,10 +332,10 @@ async function canonicalOf(asked: string, root: string): Promise<{ readonly dir:
     const st = await ORIGINAL_FS.lstat(next).catch(() => undefined);
     if (st === undefined) return { dir: resolve(next, ...rest) };
     if (!st.isSymbolicLink()) {
-      cur = process.platform === "win32" ? await ORIGINAL_FS.realpath(next).catch(() => next) : next;
+      cur = next;
       continue;
     }
-    if (agents(next) || ++hops > 40) return { linked: next };
+    if (agents(cur) || ++hops > 40) return { linked: next };
     const target = await readlink(next);
     const absolute = isAbsolute(target);
     if (absolute) cur = parse(target).root;
@@ -369,6 +358,9 @@ export function exportTarget(r: ExportTargetRequest): Effect.Effect<ExportTarget
   });
 }
 
+/** A folder name `parts` may hold: not empty, `.` or `..`, no NUL, no separator (`/`; on Windows `\\` too). */
+const nameOk = (p: unknown): boolean => typeof p === "string" && p !== "" && p !== "." && p !== ".." && !p.includes("\0") && !SEPARATORS.test(p);
+
 /** The export's destination in a job's `host` state (`fileSubmit`), when it holds one. */
 export function targetOf(host: unknown): ExportTarget | undefined {
   const t = (host as { out?: unknown } | null | undefined)?.out as Partial<ExportTarget> | undefined;
@@ -378,7 +370,7 @@ export function targetOf(host: unknown): ExportTarget | undefined {
   if (t.agent !== undefined && (typeof t.agent !== "object" || t.agent === null || (session !== undefined && typeof session !== "string"))) return undefined;
   const parts = t.parts as unknown;
   if (t.abs !== undefined && (typeof t.abs !== "string" || !isAbsolute(t.abs))) return undefined;
-  if (parts !== undefined && !(Array.isArray(parts) && parts.every((p) => typeof p === "string" && p !== "" && !/[/\\]/u.test(p)))) return undefined;
+  if (parts !== undefined && !(Array.isArray(parts) && parts.every(nameOk))) return undefined;
   return {
     projectDir: t.projectDir,
     fallback: t.fallback,

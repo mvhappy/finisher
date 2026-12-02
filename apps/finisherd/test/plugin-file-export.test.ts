@@ -10,7 +10,7 @@
 // fixture plugin (the 8B probe) is installed straight into the control tables through the cold rig
 // (`fileCommands` is not consumable until Task 7), under the real plugin host, job engine and
 // project registry. Every wait is on a gate the test opens or a state it polls, never on the clock.
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { defaultScopes, type FinError, type JobView, type Principal } from "@finisher/contracts";
@@ -652,6 +652,57 @@ describe("plugin.file export", () => {
       expect(errorOf(await r.run(subs(), "workspace/shared/drop"))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "linkedFolder" } });
       expect(readdirSync(external)).toEqual([]);
       expect(r.jobs()).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "agent_link_named_with_leading_dots_refused",
+    async () => {
+      const r = await rig();
+      // `..drop` is a name inside `shared/`, not its parent: the agent's link there is never trusted.
+      const external = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-dots-")));
+      cleanups.push(() => rmSync(external, { recursive: true, force: true }));
+      symlinkSync(external, join(r.dir, "workspace", "shared", "..drop"));
+      expect(errorOf(await r.run(subs(), "workspace/shared/..drop"))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "linkedFolder" } });
+      expect(readdirSync(external)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "relocated_search_only_workspace_agent_link_refused",
+    async () => {
+      if (process.platform === "win32") return;
+      const r = await rig();
+      // The owner keeps the workspace elsewhere and it may be searched but not listed: every link
+      // below it is still the agent's, no listing needed.
+      const moved = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-ws3-")));
+      const external = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-ext3-")));
+      cleanups.push(() => rmSync(moved, { recursive: true, force: true }));
+      cleanups.push(() => rmSync(external, { recursive: true, force: true }));
+      const ws = join(moved, "workspace");
+      renameSync(join(r.dir, "workspace"), ws);
+      symlinkSync(ws, join(r.dir, "workspace"));
+      symlinkSync(external, join(ws, "shared", "drop"));
+      chmodSync(ws, 0o311);
+      cleanups.push(() => chmodSync(ws, 0o755));
+      expect(errorOf(await r.run(subs(), "workspace/shared/drop"))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "linkedFolder" } });
+      expect(readdirSync(external)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "in_project_folder_named_with_a_backslash_on_posix",
+    async () => {
+      if (process.platform === "win32") return;
+      const r = await rig();
+      // An owner's link in the project to a project folder literally named `a\b`: fixed as that name.
+      mkdirSync(join(r.dir, "a\\b"));
+      symlinkSync("a\\b", join(r.dir, "deliver"));
+      expect(value(await r.run(subs(), "deliver")).files[0]?.placed).toEqual(placedAt("a\\b/subs.vtt"));
+      expect(readFileSync(join(r.dir, "a\\b", "subs.vtt"), "utf8")).toBe(VTT);
     },
     LONG,
   );

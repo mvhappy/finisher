@@ -53,7 +53,8 @@ const fold = (p: string): string => (FOLD ? p.toLowerCase() : p);
 /** Whether `path` is `dir` or below it (both absolute, the same spelling of the volume). */
 export function inside(path: string, dir: string): boolean {
   const rel = relative(fold(dir), fold(path));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  // `..drop` is a name below `dir`, not its parent (#939 review round 8).
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
