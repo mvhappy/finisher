@@ -251,7 +251,20 @@ Own binaries: `align_memory` (its global allocator counts the whole process), `e
 | one binary + 4 | 117 s | about 75 s |
 
 The same 1861 test names before and after (`cargo nextest list`); nextest 1861/1861 and plain
-`cargo test` 5 of 5 green. Next: fin-store (117 binaries), then the other crates with many.
+`cargo test` 5 of 5 green.
+
+fin-store the same way (117 binaries; own binary: `backup_job`, which runs itself again with
+`--exact <name>`, a filter a shared binary's module prefix would make match nothing; the gate
+refuses a `current_exe` test in a shared binary): 180 s wall and 1197 CPU-s before, 72 s and 94
+CPU-s after; the same 1584 names with and without `test-hooks`, nextest 1584/1584, plain
+`cargo test` 5 of 5 green.
+
+fin-workers (58 binaries; its tests run the worker binary, so they rebuild when a crate they link
+changes, measured after `touch crates/fin-core/src/lib.rs`): 167 s wall and 592 CPU-s before,
+104 s and 49 CPU-s after; the same 644 names, nextest 644/644, plain `cargo test` 5 of 5. Own
+binaries: the host tests that run themselves again, install a global allocator or set the
+environment (the gate refuses all three in a shared binary). Next: the other crates with many
+binaries.
 
 ### 2026-12-02: feature unification between per-crate and workspace builds (#1048, not adopted)
 

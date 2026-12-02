@@ -2,8 +2,8 @@
 //! store reaches the project folder only through the `SegmentStore` it is given
 //! (`OpenOptions::backends`).
 
-mod integration_support;
-mod seam_support;
+use crate::integration_support;
+use crate::seam_support;
 
 use std::collections::BTreeMap;
 use std::fs;

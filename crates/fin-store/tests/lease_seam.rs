@@ -3,8 +3,8 @@
 //! on the authority, and an acquisition's segment floor that cannot be read in full refuses
 //! the claim.
 
-mod integration_support;
-mod seam_support;
+use crate::integration_support;
+use crate::seam_support;
 
 use std::fs;
 use std::path::Path;

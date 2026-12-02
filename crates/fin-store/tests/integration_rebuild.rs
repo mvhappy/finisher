@@ -2,7 +2,7 @@
 //! missing database from the folder, refusing copied folders (plan Decision 6), and the
 //! project-file read retry.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::PathBuf;

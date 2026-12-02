@@ -4,7 +4,7 @@
 //! unmarks it, leaving it an empty plain folder, as a Linux `/srv/nas` or a mount point in the
 //! home folder stays behind.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 

@@ -1,7 +1,7 @@
 //! `fin project recover --import` reading a directory of segments (plan 4B Task 16, S1): the
 //! scanner's limits. The rest of `--import` is `recover.rs`'s.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 
