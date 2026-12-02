@@ -3,6 +3,7 @@
 // path worker's own read and write (`path-files.ts`, called in this thread); the installed packs'
 // facts are given (their validation is fin-plugin-api's and Task 7's).
 
+import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,7 +70,10 @@ const SETTINGS = [
   setting("loud", "bool", false, ["user"]),
 ];
 
-function harness(over: { packs?: boolean } = {}) {
+/** A pack installed but switched off: its settings are still its own to edit or remove. */
+const OFF_ROW = { id: "@acme/off", version: "1.0.0", dir: join("store", "off"), kind: "content", enabled: false, state: "active", source: "registry" } as const;
+
+function harness(over: { packs?: boolean; beforeWrite?: () => void } = {}) {
   const store = new CustomiseStore({ db, tx: (f) => f() }, () => 1000);
   const local = new LocalPacks({ serverData: sd, validate: async () => ({ ok: false, errors: [] }), canonical: { style: (b) => b, template: (b) => b as never } });
   const dirOf = (id: string) => (id === P || id === Q ? join(projects, id) : undefined);
@@ -78,8 +82,8 @@ function harness(over: { packs?: boolean } = {}) {
     files: layerFiles(sd, { settings: join(sd, "settings.json"), managed: join(sd, "managed-settings.json") }),
     store,
     packs: local,
-    rows: () => (over.packs === false ? [] : [{ id: "@acme/brand", version: "1.0.0", dir: join(sd, "store", "brand"), kind: "content", enabled: true, state: "active", source: "registry" }]),
-    factsOfRow: async () => ({ settings: SETTINGS, profiles: [profile("client", { "ui.theme": "@acme/brand:night" })], definitions: { captionStyle: ["bold", "thin"] }, titles: { captionStyle: { bold: "msg.bold" } } }),
+    rows: () => (over.packs === false ? [] : [{ id: "@acme/brand", version: "1.0.0", dir: join(sd, "store", "brand"), kind: "content", enabled: true, state: "active", source: "registry" }, { ...OFF_ROW, dir: join(sd, OFF_ROW.dir) }]),
+    factsOfRow: async (r) => ({ settings: r.id === OFF_ROW.id ? [setting("level", "int", 1, ["user"], { min: 0, max: 9 })] : SETTINGS, profiles: [profile("client", { "ui.theme": "@acme/brand:night" })], definitions: { captionStyle: ["bold", "thin"] }, titles: { captionStyle: { bold: "msg.bold" } } }),
     project: (id) => projectFiles.layer(id),
   });
   const env = hostEnv();
@@ -88,20 +92,36 @@ function harness(over: { packs?: boolean } = {}) {
     store,
     patchSection,
     dirOf,
-    trust: { trustOf: (id) => trust.get(id), trustCustomise: (id, h) => void trust.set(id, { ...trust.get(id), customiseHash: h }) },
-    files: { read: async (path, max) => readFileAsk({ path, regular: true, max }, env, 0), write: async (w) => writeFileAsk(w, env) },
+    trust: {
+      trustOf: (id) => trust.get(id),
+      // A compare-and-set, as `RuleStore.moveCustomiseTrust` is.
+      moveCustomiseTrust: (id, from, to) => {
+        if (trust.get(id)?.customiseHash !== from) return false;
+        trust.set(id, { ...trust.get(id), customiseHash: to });
+        return true;
+      },
+    },
+    files: {
+      read: async (path, max) => readFileAsk({ path, regular: true, max }, env, 0),
+      write: async (w) => {
+        over.beforeWrite?.();
+        return writeFileAsk(w, env);
+      },
+    },
   });
   const h = customiseHandlers({
     guard: (_tag, self) => self,
     sources,
     writer,
     principalOf: (o) => (o as { principal: Principal }).principal,
+    // The chain's question (`principal.ts` `personPresent`): a person's key from a person's process.
+    presentOf: (o) => (o as { present?: boolean }).present === true,
     audit: { append: (r) => void rows.push({ kind: r.kind, details: (r.details ?? {}) as Record<string, unknown> }) },
   });
   return { h, sources, projectFiles };
 }
 
-const person = { principal: { kind: "console", id: "c1", subject: "owner", scopes: [], projects: "*" } as unknown as Principal };
+const person = { principal: { kind: "console", id: "c1", subject: "owner", human: true, scopes: [], projects: "*" } as unknown as Principal, present: true };
 const agent = { principal: { kind: "agent", id: "01eeeeeeeeeeeeeeeeeeeeeeee", scopes: [], projects: [P] } as unknown as Principal };
 
 const run = <A>(e: Effect.Effect<A, FinError>) => Effect.runPromise(e);
@@ -354,5 +374,165 @@ describe("customise.set", () => {
       expect(r.kind).toBe("customise.set");
       expect(auditDetailsValid("customise.set", r.details), JSON.stringify(r.details)).toBe(true);
     }
+  });
+});
+
+// The T10 review's findings (Codex, 2026-12-02), one test each.
+describe("customise RPCs: review fixes", () => {
+  test("a_subject_without_a_person_present_gets_the_agent_view", async () => {
+    writeJson(join(sd, "settings.json"), { customise: { values: { "ui.theme": "@acme/brand:night" } } });
+    const { h } = harness();
+    // `fin` on `local.key` carries the owner's subject but is no person; a person's key from an agent's process is not present.
+    const local = { principal: { kind: "local", id: "local", subject: "owner", human: false, scopes: [], projects: "*" } as unknown as Principal, present: false };
+    const fromAgent = { principal: { ...person.principal }, present: false };
+    for (const who of [local, fromAgent]) {
+      const got = await run(h["customise.get"]({ projectId: P }, who));
+      expect(got.values.map((v) => v.key)).not.toContain("ui.theme");
+      for (const v of got.values) expect(Object.keys(v).sort()).toEqual(["key", "layer", "valueJson"]);
+      expect((await run(h["customise.names"]({ kind: "role", projectId: P }, who))).definitions).toEqual([]);
+      const e = await fail(set(h, { layer: "user", key: "ui.theme", value: null }, who));
+      expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["SCOPE_DENIED", "humanOnly"]);
+    }
+  });
+
+  test("interleaved_project_sets_both_land", async () => {
+    const { h } = harness();
+    writeJson(projectFile(P), { values: {} });
+    await Promise.all([
+      run(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" })),
+      run(set(h, { layer: "project", projectId: P, key: "defaults.captions.style", value: "@acme/brand:bold" })),
+      run(set(h, { layer: "local", projectId: P, key: "ui.theme", value: "@acme/brand:night" })),
+      run(set(h, { layer: "local", projectId: P, key: "ui.layout", value: "@acme/brand:wide" })),
+    ]);
+    expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:night", "defaults.captions.style": "@acme/brand:bold" } });
+  });
+
+  test("trust_moves_only_from_the_hash_it_had", async () => {
+    let newer: string | undefined;
+    const { h, sources, projectFiles } = harness({ beforeWrite: () => newer !== undefined && trust.set(P, { customiseHash: newer }) });
+    writeJson(projectFile(P), { values: {} });
+    trust.set(P, { customiseHash: projectFiles.state(P, (await sources.build(P)).snapshot.packs).customiseHash! });
+    // A person's trust decision lands while the write is in flight: the write never overwrites it.
+    newer = `sha256:${"9".repeat(64)}`;
+    const got = await run(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    expect(got.trustMoved).toBe(false);
+    expect(trust.get(P)).toEqual({ customiseHash: newer });
+  });
+
+  test("rule_store_moves_customise_trust_by_compare_and_set", async () => {
+    const { AGENT_MIGRATIONS } = await import("../src/control/migrations/agent/index.ts");
+    const { RuleStore } = await import("../src/agent/rule-store.ts");
+    const adb = new DatabaseSync(":memory:");
+    for (const m of AGENT_MIGRATIONS) m.up(adb);
+    const rs = new RuleStore(adb);
+    const [a, b, c] = ["1", "2", "3"].map((x) => `sha256:${x.repeat(64)}`) as [string, string, string];
+    rs.trust(P, "none", "person:me", 1);
+    rs.trustCustomise(P, a);
+    expect(rs.moveCustomiseTrust(P, b, c)).toBe(false);
+    expect(rs.trustOf(P)?.customiseHash).toBe(a);
+    expect(rs.moveCustomiseTrust(P, a, b)).toBe(true);
+    expect(rs.trustOf(P)?.customiseHash).toBe(b);
+    expect(rs.moveCustomiseTrust(Q, a, b)).toBe(false);
+    adb.close();
+  });
+
+  test("write_compares_without_following_a_link", async () => {
+    const path = join(projects, P, "f.json");
+    const decoy = join(sd, "decoy.json");
+    writeFileSync(path, "{}");
+    writeFileSync(decoy, "{}");
+    let calls = 0;
+    const base = hostEnv();
+    // After the first call on the path (its `lstat`), a link to a file of the same bytes takes its place.
+    const env = {
+      ...base,
+      around: <T>(_p: string, f: () => T): T => {
+        const r = f();
+        if (++calls === 1) {
+          rmSync(path);
+          symlinkSync(decoy, path);
+        }
+        return r;
+      },
+    };
+    const before = `sha256:${createHash("sha256").update("{}").digest("hex")}`;
+    expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, env)).toEqual({ error: "not a regular file" });
+    expect(readFileSync(decoy, "utf8")).toBe("{}");
+  });
+
+  test("a_write_past_the_readers_cap_is_refused_before_anything_changes", async () => {
+    const { h } = harness();
+    // A project file just under the reader's 256 KiB cap: a valid set would push it past.
+    const pad = "x".repeat(256 * 1024 - 60);
+    writeJson(projectFile(P), { pad, values: {} });
+    const before = readFileSync(projectFile(P), "utf8");
+    const e = await fail(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "fileFull"]);
+    expect(readFileSync(projectFile(P), "utf8")).toBe(before);
+    writeJson(serverCustomisePath(sd), { pad, values: {} });
+    expect((await fail(set(h, { layer: "server", key: "ui.theme", value: "@acme/brand:night" }))).details).toMatchObject({ reason: "fileFull" });
+    writeJson(join(sd, "settings.json"), { pad });
+    expect((await fail(set(h, { layer: "user", key: "ui.theme", value: "@acme/brand:night" }))).details).toMatchObject({ reason: "fileFull" });
+    expect(readJson(join(sd, "settings.json"))).toEqual({ pad });
+  });
+
+  test("a_value_get_could_not_return_is_refused", async () => {
+    const { h } = harness();
+    const model = "m".repeat(70_000);
+    const e = await fail(set(h, { layer: "user", key: "defaults.provider.generate:image", value: { provider: "@acme/brand:gen", model } }));
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "tooLarge"]);
+    // One written by hand is left out of `get` and listed for the person, never a broken answer.
+    writeJson(join(sd, "settings.json"), { customise: { values: { "defaults.provider.generate:image": { provider: "@acme/brand:gen", model } } } });
+    const got = await run(h["customise.get"]({ keys: ["defaults.provider.generate:image"] }, person));
+    expect(got.values).toEqual([]);
+    expect(got.ignored).toContainEqual({ layer: "user", key: "defaults.provider.generate:image", reason: "tooLarge" });
+  });
+
+  test("read_only_project_rpcs_never_reopen", async () => {
+    const { ruleOf } = await import("@finisher/contracts");
+    const { resolve } = await import("../src/chain/resolve.ts");
+    const deps = { isOpen: () => false, dirOf: () => undefined, indexedDirOf: () => join(projects, P), resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]) };
+    for (const tag of ["customise.get", "customise.names"] as const) {
+      const r = await Effect.runPromise(resolve(ruleOf(tag), { projectId: P, kind: "captionStyle" }, deps));
+      expect(r.facts.reopens, tag).toBeUndefined();
+      expect(r.projects, tag).toEqual([P]);
+    }
+  });
+
+  test("a_disabled_plugins_settings_can_be_set_and_removed", async () => {
+    const { h } = harness();
+    await run(set(h, { layer: "user", key: "@acme/off:level", value: 3 }));
+    expect(await run(set(h, { layer: "user", key: "@acme/off:level", value: null }))).toMatchObject({ removed: true });
+    expect((await fail(set(h, { layer: "user", key: "@acme/off:level", value: 10 }))).details).toMatchObject({ reason: "invalidValue" });
+    // Only a plugin that is not installed is unknown.
+    expect((await fail(set(h, { layer: "user", key: "@acme/gone:level", value: null }))).code).toBe("CUSTOMISE_KEY_UNKNOWN");
+  });
+
+  test("an_alias_write_keeps_its_audit_details", async () => {
+    const { h } = harness();
+    await run(set(h, { layer: "user", key: "names.formatTemplate.9x16", value: "@acme/brand:tall" }));
+    expect(rows.at(-1)?.details).toEqual({ rpc: "customise.set", layer: "user", key: "names.formatTemplate.9x16", value: "@acme/brand:tall" });
+    expect(auditDetailsValid("customise.set", rows.at(-1)?.details)).toBe(true);
+  });
+
+  test("an_edit_changes_only_its_field", async () => {
+    const { h } = harness();
+    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:client"], note: "kept" }, futureKey: null, values: { "ui.theme": "@acme/brand:night" } } });
+    await run(set(h, { layer: "user", key: "profiles.active", value: null }));
+    expect(readJson(join(sd, "settings.json"))).toEqual({ customise: { profiles: { note: "kept" }, futureKey: null, values: { "ui.theme": "@acme/brand:night" } } });
+    await run(set(h, { layer: "user", key: "ui.theme", value: null }));
+    expect(readJson(join(sd, "settings.json"))).toEqual({ customise: { profiles: { note: "kept" }, futureKey: null } });
+  });
+
+  test("profiles_active_is_a_user_or_local_choice", async () => {
+    const { h, sources } = harness();
+    const e = await fail(set(h, { layer: "server", key: "profiles.active", value: ["@acme/brand:client"] }));
+    expect([e.code, e.details]).toEqual(["INVALID_REQUEST", { field: "layer", reason: "outsideScope", key: "profiles.active" }]);
+    // A server file's list switches nothing on, and the resolver says why.
+    writeJson(serverCustomisePath(sd), { profiles: { active: ["@acme/brand:client"] } });
+    expect((await sources.build()).snapshot.activeProfiles).toEqual([]);
+    const got = await run(h["customise.get"]({ keys: ["profiles.active"] }, person));
+    expect(got.values[0]).toMatchObject({ layer: "kernel" });
+    expect(got.ignored).toContainEqual({ layer: "server", key: "profiles.active", reason: "notInScope" });
   });
 });

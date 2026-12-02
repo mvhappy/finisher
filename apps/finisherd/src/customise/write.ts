@@ -11,8 +11,15 @@
 //   (`agent/path-files.ts` `readFileAsk`/`writeFileAsk`, as `agent/remember.ts` writes
 //   `finisher.remembered.json`): never through a link (`notRegular`), only while the file is still
 //   what was read (`changed`), the mode kept. Its trust moves to the new `customiseHash` only if the
-//   project was trusted with the old one (fc §4.8, as `remember: project` does, agent §7.3);
+//   project was trusted with the old one (fc §4.8, as `remember: project` does, agent §7.3), by a
+//   compare-and-set (`RuleStore.moveCustomiseTrust`), so a trust decision made meanwhile stands;
 //   otherwise it stays where it was, so the written file applies once a person trusts it.
+//
+// Review fixes (T10): writes to one target (a project's file, its `local` row, the server file,
+// the user layer) run one after another in this process, so two edits never both read the same
+// old document; an edit changes only its own field and keeps everything else as read; and a write
+// whose output its layer's reader could not read back (`CONFIG_FILE_MAX`) is refused
+// `INVALID_REQUEST {field: value, reason: fileFull}` before anything changes.
 
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -31,8 +38,8 @@ import type { SnapshotPack } from "./types.ts";
 
 type Raw = Record<string, unknown>;
 
-/** `settings-write.ts` `patchSection` with a function patch (passed in: it loads the native module through `config.ts`). */
-export type PatchSection = (serverData: string, section: string, patch: (current: Readonly<Raw>) => Readonly<Raw>, check?: (merged: Raw | undefined, file: string) => void) => unknown;
+/** `settings-write.ts` `patchSection` with a function patch and a size cap (passed in: it loads the native module through `config.ts`). */
+export type PatchSection = (serverData: string, section: string, patch: (current: Readonly<Raw>) => Readonly<Raw>, check?: (merged: Raw | undefined, file: string) => void, maxBytes?: number) => unknown;
 
 /** The path worker's read and write of the project file (tests call `path-files.ts` directly). */
 export interface ProjectFileIo {
@@ -46,7 +53,8 @@ export interface WriterDeps {
   readonly patchSection: PatchSection;
   /** The folder of a project (open, else indexed). */
   readonly dirOf: (projectId: string) => string | undefined;
-  readonly trust: { trustOf(projectId: string): { readonly customiseHash?: string } | undefined; trustCustomise(projectId: string, customiseHash: string): unknown };
+  /** The project's trust: read, and moved by compare-and-set (`RuleStore.moveCustomiseTrust`). */
+  readonly trust: { trustOf(projectId: string): { readonly customiseHash?: string } | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean };
   readonly files?: ProjectFileIo;
 }
 
@@ -75,10 +83,8 @@ export function edited(raw: Readonly<Raw>, target: Target, value: unknown): Raw 
     else out[key] = obj;
   };
   if (target.where === "values") setOrDrop("values", put(isObject(raw.values) ? raw.values : {}, target.key, value));
-  else if (target.where === "profiles") {
-    if (value === null) delete out.profiles;
-    else out.profiles = { ...(isObject(raw.profiles) ? raw.profiles : {}), active: value };
-  } else {
+  else if (target.where === "profiles") setOrDrop("profiles", put(isObject(raw.profiles) ? raw.profiles : {}, "active", value));
+  else {
     const names = isObject(raw.names) ? raw.names : {};
     const kind = put(isObject(names[target.kind]) ? (names[target.kind] as Raw) : {}, target.short, value);
     setOrDrop("names", Object.keys(kind).length === 0 ? put(names, target.kind, null) : { ...names, [target.kind]: kind });
@@ -87,6 +93,10 @@ export function edited(raw: Readonly<Raw>, target: Target, value: unknown): Raw 
 }
 
 const settingsInvalid = (file: string, why: string) => finError("SETTINGS_INVALID", `${file} cannot be updated: ${why}`, { file, reason: why }, `fix or remove ${file} by hand, then retry`);
+/** The output would be larger than its layer's reader reads (`CONFIG_FILE_MAX`): refused, nothing written. */
+const fileFull = (layer: string, size: number, projectId?: string) =>
+  finError("INVALID_REQUEST", `customise.set: the ${layer} layer would be ${size} bytes, more than the ${CONFIG_FILE_MAX} its reader reads`, { field: "value", reason: "fileFull", layer, max: CONFIG_FILE_MAX, ...(projectId === undefined ? {} : { projectId }) }, "remove other entries of that layer first");
+
 const projectRefused = (projectId: string, reason: string, why: string) =>
   finError("INVALID_REQUEST", `${PROJECT_CUSTOMISE_FILE} cannot be written: ${why}`, { field: "layer", reason, projectId }, reason === "changed" || reason === "late" ? "retry" : `fix or remove ${PROJECT_CUSTOMISE_FILE}, then retry`);
 
@@ -135,13 +145,26 @@ const workerIo: ProjectFileIo = {
 
 export class LayerWriter {
   readonly #d: WriterDeps;
+  /** Each target's last write: the next waits for it (one server process: no two edits read the same old document). */
+  readonly #turns = new Map<string, Promise<unknown>>();
 
   constructor(d: WriterDeps) {
     this.#d = d;
   }
 
   /** Writes `c` (checked by `set-check.ts`); `packs` are the snapshot's, for the profile a project file names. */
-  async write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string): Promise<Written> {
+  write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string): Promise<Written> {
+    const target = c.layer === "server" || c.layer === "user" ? c.layer : `${c.layer}:${projectId}`;
+    const turn = (this.#turns.get(target) ?? Promise.resolve()).then(() => this.#write(c, projectId, packs, by));
+    const tail = turn.catch(() => undefined);
+    this.#turns.set(target, tail);
+    void tail.then(() => {
+      if (this.#turns.get(target) === tail) this.#turns.delete(target);
+    });
+    return turn;
+  }
+
+  async #write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string): Promise<Written> {
     switch (c.layer) {
       case "server":
         this.#server(c);
@@ -167,7 +190,10 @@ export class LayerWriter {
       if (code !== "ENOENT") throw settingsInvalid(file, e instanceof SyntaxError ? `it is not valid JSON (${e.message})` : String(code ?? e));
     }
     const next = edited(this.#readable(raw, file), c.target, c.value);
-    replacePrivate(file, `${JSON.stringify(next, null, 2)}\n`);
+    const text = `${JSON.stringify(next, null, 2)}\n`;
+    const size = Buffer.byteLength(text);
+    if (size > CONFIG_FILE_MAX) throw fileFull("server", size);
+    replacePrivate(file, text);
   }
 
   #user(c: Checked): void {
@@ -176,10 +202,12 @@ export class LayerWriter {
       "customise",
       (current) => {
         const next = edited(this.#readable(current, "settings.json customise"), c.target, c.value);
-        // Every key of the section: the new value, or `null` for one the edit removed.
-        return Object.fromEntries([...new Set([...Object.keys(current), ...Object.keys(next)])].map((k) => [k, next[k] ?? null]));
+        // Only the field the edit touched (`null`: it removed it); every other one stays as read.
+        const field = c.target.where;
+        return { [field]: next[field] ?? null };
       },
       (merged, file) => void this.#readable(merged ?? {}, file),
+      CONFIG_FILE_MAX,
     );
   }
 
@@ -218,6 +246,7 @@ export class LayerWriter {
     const old = projectFileState(before, trusted, packs);
     const next = edited(raw, c.target, c.value);
     const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
+    if (bytes.length > CONFIG_FILE_MAX) throw fileFull("project", bytes.length, projectId);
     const doc = parseProjectFile(next);
     const wrote = await io.write({ path, bytes, mode, before: before.kind === "file" ? hashOf(before.bytes) : null });
     if (wrote === "late") throw projectRefused(projectId, "late", "its folder does not answer");
@@ -225,8 +254,8 @@ export class LayerWriter {
     if ("error" in wrote) throw projectRefused(projectId, wrote.error === "not a regular file" ? "notRegular" : "unreadable", wrote.error);
     const customiseHash = projectFileState({ kind: "file", bytes, doc }, undefined, packs).customiseHash!;
     // Trusted with the old file (its hash, `none` for none): the trust follows the person's own write.
-    const trustMoved = trusted !== undefined && trusted === old.customiseHash;
-    if (trustMoved) this.#d.trust.trustCustomise(projectId, customiseHash);
+    // A compare-and-set: a trust decision made while the write ran stands.
+    const trustMoved = trusted !== undefined && old.customiseHash !== undefined && trusted === old.customiseHash && this.#d.trust.moveCustomiseTrust(projectId, trusted, customiseHash);
     return { customiseHash, trustMoved };
   }
 

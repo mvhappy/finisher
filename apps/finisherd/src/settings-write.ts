@@ -71,13 +71,16 @@ export function mergeSettings(
  * the merged section (throw) before anything is written. The agent settings (`agents.local`,
  * `training.closedModelTargets`; 7A Task 12) are written through it, by the owner only. `patch`
  * may be a function of the section as read (a copy), for a change that depends on it (8I Task 10:
- * one key of `customise.values`), so the read and the write are one call.
+ * one key of `customise.values`), so the read and the write are one call. With `maxBytes`, a file
+ * that would come out larger (one its readers would not read back) is refused `INVALID_REQUEST
+ * {field: value, reason: fileFull}` before anything is written.
  */
 export function patchSection(
   serverData: string,
   section: string,
   patch: Readonly<Record<string, unknown>> | ((current: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>),
   check: (merged: Record<string, unknown> | undefined, file: string) => void = () => {},
+  maxBytes?: number,
 ): Record<string, unknown> | undefined {
   const file = settingsPath(serverData);
   let raw: unknown = {};
@@ -110,12 +113,17 @@ export function patchSection(
   else settings[section] = merged;
   check(settings[section] as Record<string, unknown> | undefined, file);
 
+  const out = `${JSON.stringify(settings, null, 2)}\n`;
+  const size = Buffer.byteLength(out);
+  if (maxBytes !== undefined && size > maxBytes) {
+    throw finError("INVALID_REQUEST", `${file} would be ${size} bytes, more than the ${maxBytes} its readers read`, { field: "value", reason: "fileFull", section, max: maxBytes }, `remove other entries of ${section} first`);
+  }
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     rmSync(tmp, { force: true });
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      writeSync(fd, `${JSON.stringify(settings, null, 2)}\n`);
+      writeSync(fd, out);
       fsyncSync(fd);
     } finally {
       closeSync(fd);

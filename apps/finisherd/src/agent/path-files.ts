@@ -73,7 +73,9 @@ export function readFileAsk(ask: FileAsk, env: PathEnv, racyMs: number): FileGot
  * A rules file written in the path worker (`remember.ts`, #530 re-check): `bytes` over `path`
  * (null: the file removed) with `mode`, atomically (a temporary file beside it, then a rename),
  * only while the file is still what the main thread read (`before`: its `sha256:` hash, null for
- * none), never through a link.
+ * none), never through a link: the comparison reads the file through one descriptor opened
+ * `O_NOFOLLOW` (`fstat` and read on it), so a link swapped in after the `lstat` is refused, never
+ * compared by its target's bytes (8I Task 10 review).
  */
 export interface WriteAsk {
   readonly path: string;
@@ -92,9 +94,18 @@ export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
   try {
     // Every call on the path through the job's file system (`at`): traced, a dead mount blocks there.
     if (!at(env, path, () => lstatSync(path)).isFile()) return { error: "not a regular file" };
-    now = `sha256:${createHash("sha256").update(at(env, path, () => readFileSync(path))).digest("hex")}`;
+    now = at(env, path, () => {
+      const fd = openSync(path, constants.O_RDONLY | NONBLOCK | NOFOLLOW);
+      try {
+        if (!fstatSync(fd).isFile()) throw Object.assign(new Error("not a regular file"), { code: "ELOOP" });
+        return `sha256:${createHash("sha256").update(readFileSync(fd)).digest("hex")}`;
+      } finally {
+        closeSync(fd);
+      }
+    });
   } catch (e) {
     const code = codeOf(e);
+    if (code === "ELOOP") return { error: "not a regular file" };
     if (code !== "ENOENT" && code !== "ENOTDIR") return { error: String(code ?? "error") };
     now = null;
   }

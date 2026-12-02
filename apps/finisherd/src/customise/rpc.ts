@@ -3,8 +3,10 @@
 // (`CustomiseTag`, `wiring.ts`). A server that does not wire it (a test server) answers each call
 // `INTERNAL {reason: customiseNotWired}`.
 import { Effect } from "effect";
+import { chainOf } from "../chain/chain.ts";
 import { finError } from "../errors.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
+import { personPresent } from "../principal.ts";
 import { customiseHandlers } from "./handlers.ts";
 
 const notWired = (tag: string) => () => Effect.fail(finError("INTERNAL", `${tag}: customisation is not available on this server`, { reason: "customiseNotWired" }));
@@ -12,5 +14,11 @@ const notWired = (tag: string) => () => Effect.fail(finError("INTERNAL", `${tag}
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const c = ctx.customise;
   if (c === undefined) return { "customise.get": notWired("customise.get"), "customise.names": notWired("customise.names"), "customise.set": notWired("customise.set") };
-  return customiseHandlers({ guard: ctx.guard, sources: c.sources, writer: c.writer, principalOf: ctx.principalOf, audit: ctx.audit });
+  // Whether a person is present: the chain's origin, as its human-only rules ask (#242); no chain
+  // origin (a call outside the chain) is not present, failing closed.
+  const presentOf = (options: object) => {
+    const chain = chainOf(options);
+    return chain?.origin !== undefined && personPresent(ctx.principalOf(options), chain.origin);
+  };
+  return customiseHandlers({ guard: ctx.guard, sources: c.sources, writer: c.writer, principalOf: ctx.principalOf, presentOf, audit: ctx.audit });
 };

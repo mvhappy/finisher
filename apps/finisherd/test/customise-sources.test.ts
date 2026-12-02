@@ -349,12 +349,23 @@ describe("layer sources", () => {
 
 describe("profiles.active as the resolver admits it (Task 8 re-review)", () => {
   test("an invalid list switches nothing on, and the next layer's applies", async () => {
-    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:a", "@acme/brand:a"] } } });
+    store.setLocal("p1", { profiles: { active: ["@acme/brand:b", "@acme/brand:b"] } }, "person:me");
+    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:a"] } } });
+    const { s } = sources();
+    // `local`'s list repeats an id: it switches nothing on, and `user`'s applies.
+    const { snapshot } = await s.build("p1");
+    expect(snapshot.activeProfiles.map((a) => [a.id, a.layer])).toEqual([["@acme/brand:a", "user"]]);
+    expect(resolveValues(snapshot, { audience: "person" }).values["profiles.active"]).toMatchObject({ value: ["@acme/brand:a"], layer: "user" });
+  });
+
+  test("a server file's list switches nothing on (fc §4.7: user and local only; T10 review)", async () => {
     writeJson(serverCustomisePath(sd), { profiles: { active: ["@acme/brand:b"] } });
     const { s } = sources();
     const { snapshot } = await s.build();
-    expect(snapshot.activeProfiles.map((a) => [a.id, a.layer])).toEqual([["@acme/brand:b", "server"]]);
-    expect(resolveValues(snapshot, { audience: "person" }).values["profiles.active"]).toMatchObject({ value: ["@acme/brand:b"], layer: "server" });
+    expect(snapshot.activeProfiles).toEqual([]);
+    const r = resolveValues(snapshot, { audience: "person" });
+    expect(r.values["profiles.active"]).toMatchObject({ value: [], layer: "kernel" });
+    expect(r.ignored).toContainEqual({ layer: "server", key: "profiles.active", reason: "notInScope" });
   });
 });
 

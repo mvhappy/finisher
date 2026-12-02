@@ -149,7 +149,9 @@ export type IgnoredReason =
   /** `profiles.active` under a layer's `values`: it lives only in its `profiles` key (`managed` locks it under `locks`). */
   | "misplacedKey"
   | "profileUnknown"
-  | "profileChanged";
+  | "profileChanged"
+  /** Its JSON is longer than an answer carries (`CUSTOMISE_VALUE_JSON_MAX`): `customise.get` leaves it out. */
+  | "tooLarge";
 
 export interface Ignored {
   readonly layer: CustomiseLayer;

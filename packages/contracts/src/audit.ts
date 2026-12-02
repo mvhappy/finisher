@@ -262,7 +262,7 @@ const RULE_FIELDS = {
  */
 const CUSTOMISE_FIELDS = {
   layer: Schema.optional(Schema.Literals(["server", "user", "local", "project"])),
-  key: Schema.optional(Schema.String.check(Schema.isMaxLength(200), Schema.isPattern(/^(?:@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*|[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9:-]*)+)$/))),
+  key: Schema.optional(Schema.String.check(Schema.isMaxLength(200), Schema.isPattern(/^(?:@[a-z0-9][a-z0-9-]{1,38}\/[a-z0-9][a-z0-9-]{1,63}:[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9]*)*|names\.[a-z][A-Za-z0-9]*\.[a-z0-9][a-z0-9-]{0,63}|[a-z][A-Za-z0-9]*(?:\.[a-z][A-Za-z0-9:-]*)+)$/))),
   value: Schema.optional(
     Schema.Union([
       Schema.Boolean,

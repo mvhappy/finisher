@@ -36,7 +36,7 @@ export interface CustomiseWiringDeps {
   /** The plugin registries' service (`PluginsTag`): its rows and its content packs. */
   readonly plugins: { readonly tables: PluginTables; readonly content: Content };
   /** The agent runtime's roles and project trust (saved prompts, `agent/saved-prompts.ts`). */
-  readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; trustCustomise(projectId: string, customiseHash: string): unknown } };
+  readonly agent: { readonly rules: { readonly serverData: string }; readonly roles: ReadonlyMap<string, Role>; readonly ruleStore: { trustOf(projectId: string): ProjectTrust | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean } };
   readonly projects: { dirOf(projectId: string): string | undefined; indexedDirOf(projectId: string): string | undefined };
   readonly log: (message: string) => void;
 }

@@ -231,6 +231,20 @@ export class LayerSources {
   }
 
   /**
+   * The settings every installed plugin declares, a switched-off or revoked one's too (`customise.set`,
+   * Task 10 review: a person edits or removes the keys of a plugin still installed whatever its
+   * switch); one whose facts do not read declares none. The snapshot's packs are only the enabled.
+   */
+  async declared(): Promise<ReadonlyArray<Pick<SnapshotPack, "id" | "settings">>> {
+    const out: Array<Pick<SnapshotPack, "id" | "settings">> = [];
+    for (const r of this.#d.rows()) {
+      const facts = await this.#factsOf(r, installedBy.byApp(r) ? "bundled" : "plugin", []);
+      if (facts !== undefined) out.push({ id: r.id, settings: facts.settings });
+    }
+    return out;
+  }
+
+  /**
    * An installed pack's facts, kept by its store folder (a developer plugin's folder is read live,
    * never kept); one that does not read is left out and listed.
    */
@@ -260,10 +274,10 @@ export class LayerSources {
 function activeProfiles(docs: { readonly server: CustomiseDoc; readonly user: CustomiseDoc; readonly local: CustomiseDoc | undefined }, managed: ManagedDoc): ActiveProfile[] {
   const locked = lockedProfiles(managed);
   if (locked !== undefined) return locked.map((id) => ({ id, layer: "managed", sha256: "", current: true }));
+  // `user` and `local` only (fc §4.7): a `server` file's list switches nothing on (the resolver lists it `notInScope`).
   const layers: ReadonlyArray<readonly [CustomiseLayer, CustomiseDoc | undefined]> = [
     ["local", docs.local],
     ["user", docs.user],
-    ["server", docs.server],
   ];
   // The strongest layer whose list the resolver admits, as it reports `profiles.active`.
   const strongest = layers.find(([, d]) => d?.profiles !== undefined && activeListOk(d.profiles.active));

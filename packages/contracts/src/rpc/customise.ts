@@ -15,11 +15,13 @@ export const RPCS = [
   Rpc.make("customise.set", { payload: CustomiseSetPayload, success: CustomiseSetSuccess, error: FinError }),
 ] as const;
 
+// A closed project is served from what is indexed, never reopened (`projectReach`): reading needs no `project.write`.
+const PROJECT_REACH: ReadonlyArray<ResolverName> = ["projectReach"];
 const PROJECT: ReadonlyArray<ResolverName> = ["project"];
 
 export const RULES: RulesFor<typeof RPCS> = {
-  "customise.get": { scopes: ["project.read"], resolve: PROJECT, escalate: (p) => (p.projectId === undefined ? ["server.read"] : []) },
-  "customise.names": { scopes: ["project.read"], resolve: PROJECT, escalate: (p) => (p.projectId === undefined ? ["server.read"] : []) },
+  "customise.get": { scopes: ["project.read"], resolve: PROJECT_REACH, escalate: (p) => (p.projectId === undefined ? ["server.read"] : []) },
+  "customise.names": { scopes: ["project.read"], resolve: PROJECT_REACH, escalate: (p) => (p.projectId === undefined ? ["server.read"] : []) },
   "customise.set": { scopes: ["settings.admin"], resolve: PROJECT },
 };
 

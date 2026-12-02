@@ -22,6 +22,9 @@ import type { Scope } from "../scope-names.ts";
  * - `branch`: the payload's branch references (a name, an id or `name#id`), as ids through
  *   the store, when a policy reads them (5A: the write targets of `agent`/`mcp` principals
  *   with branch limits; 5E: protected branches);
+ * - `projectReach`: the payload's `projectId`, checked for reach as `project` checks it, but it
+ *   never reopens (no `reopens`, so no `project.write`): for a read that serves a closed project
+ *   from what is indexed without opening it (`customise.get`, `customise.names`; 8I Task 10 review);
  * - `jobProject`: the payload's `project` (a job's, 5C-2), checked for reach; unlike `project` it
  *   opens nothing, so it adds no reopen rule;
  * - `jobKind`: the payload's `kind` as that kind's own scopes (`RuleFacts.kindScopes`) and the
@@ -34,7 +37,7 @@ import type { Scope } from "../scope-names.ts";
  *   `protectedNeeds` also gets `RuleFacts.protectedTarget` from the project's policy;
  * - `pluginCommand`: `plugin.command.run`'s `name` as whether it writes (`RuleFacts.commandWrites`).
  */
-export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "folderRoot" | "registryPaths" | "txPaths" | "branch" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
+export type ResolverName = "project" | "openDir" | "createDir" | "probePath" | "importDir" | "outDir" | "outFile" | "libraryRoot" | "folderRoot" | "registryPaths" | "txPaths" | "branch" | "projectReach" | "jobProject" | "jobKind" | "job" | "review" | "pluginCommand";
 
 /**
  * A payload field naming a branch the call acts on, read for command rules' `where.branch` only

@@ -5,8 +5,13 @@
 //
 // - `folder` is reserved (owner answer 3): `INVALID_REQUEST {field: layer, reason: reserved}`.
 // - A key is a kernel key (a `defaults.provider.<capability>` key included), `profiles.active`, an
-//   installed plugin's own setting `@pub/name:<key>`, or an alias `names.<kind>.<short>`; anything
-//   else, a plugin not installed included, is `CUSTOMISE_KEY_UNKNOWN`.
+//   installed plugin's own setting `@pub/name:<key>` (a switched-off plugin's too: `declared`), or
+//   an alias `names.<kind>.<short>`; anything else, a plugin not installed included, is
+//   `CUSTOMISE_KEY_UNKNOWN`.
+// - `profiles.active` is a person's `user` or `local` choice (fc §4.7): at `server` it is
+//   `INVALID_REQUEST {field: layer, reason: outsideScope}`, as the readers ignore it there.
+// - A value whose JSON is longer than an answer carries (`CUSTOMISE_VALUE_JSON_MAX`) is
+//   `INVALID_REQUEST {field: value, reason: tooLarge}`: `customise.get` must be able to return it.
 // - A key `managed` locks is `CUSTOMISE_LOCKED`; removing it is allowed (it changes nothing that applies).
 // - The `project` layer takes only project-settable kernel keys and alias kinds
 //   (`CUSTOMISE_NOT_PROJECT_SETTABLE`); `local` takes any (a stricter QA profile is the person's,
@@ -17,13 +22,13 @@
 //   reason: invalidValue | pathValue}`); `profiles.active` names only profiles in reach
 //   (`PROFILE_UNKNOWN`). `null` removes the key.
 
-import type { FinError } from "@finisher/contracts";
+import { CUSTOMISE_VALUE_JSON_MAX, type FinError } from "@finisher/contracts";
 import { ALIAS_KINDS, CAPABILITY_PATTERN } from "@finisher/contracts/customise-keys";
 import type { AliasKind, KernelKey } from "@finisher/core-types";
 import { finError } from "../errors.ts";
 import { findProfile, splitId } from "./packs.ts";
 import { aliasOk, isContentName, refLooksLikePath } from "./refs.ts";
-import type { Snapshot } from "./types.ts";
+import type { Snapshot, SnapshotPack } from "./types.ts";
 import { kernelValueProblem, settingProjectProblem, settingValueOk } from "./values.ts";
 
 /** The layers `customise.set` names. */
@@ -67,8 +72,11 @@ function kernelRow(kernel: ReadonlyArray<KernelKey>, key: string): KernelKey | u
   return kernel.find((r) => r.param === "capability");
 }
 
-/** Checks `ask` against snapshot `s` (the project's for `local` and `project`); throws the refusal. */
-export function checkSet(s: Snapshot, ask: SetAsk): Checked {
+/**
+ * Checks `ask` against snapshot `s` (the project's for `local` and `project`) and the settings every
+ * installed plugin declares (`declared`, `LayerSources.declared`); throws the refusal.
+ */
+export function checkSet(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<SnapshotPack, "id" | "settings">> = []): Checked {
   const { key, value } = ask;
   if (ask.layer === "folder") throw invalid("layer", "reserved");
   const layer = ask.layer;
@@ -77,6 +85,7 @@ export function checkSet(s: Snapshot, ask: SetAsk): Checked {
   if (!forProject && ask.projectId !== undefined) throw invalid("projectId", "notForLayer");
   if (value === undefined) throw invalid("value", "invalidValue", key);
   const removing = value === null;
+  if (!removing && JSON.stringify(value).length > CUSTOMISE_VALUE_JSON_MAX) throw finError("INVALID_REQUEST", `customise.set: the value of ${key} is longer than ${CUSTOMISE_VALUE_JSON_MAX} characters as JSON`, { field: "value", reason: "tooLarge", key, max: CUSTOMISE_VALUE_JSON_MAX });
 
   if (key.startsWith(NAMES_PREFIX)) {
     const [, kind, short, ...rest] = key.split(".");
@@ -92,7 +101,8 @@ export function checkSet(s: Snapshot, ask: SetAsk): Checked {
 
   if (key.startsWith("@")) {
     const parts = splitId(key);
-    const setting = parts === undefined ? undefined : s.packs.find((p) => p.id === parts.owner)?.settings.find((x) => x.key === parts.local);
+    const owner = parts === undefined ? undefined : (s.packs.find((p) => p.id === parts.owner) ?? declared.find((p) => p.id === parts.owner));
+    const setting = owner?.settings.find((x) => x.key === parts?.local);
     if (setting === undefined) throw unknownKey(key);
     if (locked) throw lockedBy(key);
     const scope = setting.scope;
@@ -116,6 +126,7 @@ export function checkSet(s: Snapshot, ask: SetAsk): Checked {
     if (problem !== undefined) throw invalid("value", problem, key);
   }
   if (key === PROFILES_ACTIVE) {
+    if (layer === "server") throw invalid("layer", "outsideScope", key);
     if (!removing) for (const id of value as string[]) if (findProfile(s.packs, id) === undefined) throw finError("PROFILE_UNKNOWN", `no pack in reach defines the profile ${id}`, { id }, "install the pack that defines it, or name another profile");
     return { layer, target: { where: "profiles" }, value, guarded: row.guarded, auditable: false };
   }

@@ -15,7 +15,9 @@ describe("customise rules", () => {
       expect(requiredScopes(tag, { projectId: "p", kind: "captionStyle" }), tag).toEqual(["project.read"]);
       expect(requiredScopes(tag, { kind: "captionStyle" }), tag).toEqual(["project.read", "server.read"]);
       expect(needsConfirmation(tag, { kind: "captionStyle" }), tag).toBe(false);
-      expect(ruleOf(tag).resolve, tag).toEqual(["project"]);
+      // Reach only: a closed project is read from what is indexed, never reopened (no `project.write`).
+      expect(ruleOf(tag).resolve, tag).toEqual(["projectReach"]);
+      expect(requiredScopes(tag, { projectId: "p", kind: "captionStyle" }), tag).not.toContain("project.write");
     }
   });
 

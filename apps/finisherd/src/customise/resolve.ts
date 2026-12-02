@@ -268,8 +268,10 @@ class Resolution {
   }
 
   private docLayer(layer: CustomiseLayer, doc: CustomiseDoc | undefined): void {
-    // `profiles.active` is a kernel value stored beside the others (Decided here 4).
-    if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined, doc.profiles.active)) {
+    // `profiles.active` is a kernel value stored beside the others (Decided here 4), set by a person
+    // in `user` or `local` only (fc §4.7): a `server` file's list is listed `notInScope`.
+    if (doc?.profiles !== undefined && layer === "server") this.ignored.push({ layer, key: PROFILES_ACTIVE, reason: "notInScope" });
+    else if (doc?.profiles !== undefined && this.admits(PROFILES_ACTIVE, layer, undefined, doc.profiles.active)) {
       this.offer(PROFILES_ACTIVE, { layer, value: doc.profiles.active });
     }
     for (const [key, value] of Object.entries(doc?.values ?? {})) {
