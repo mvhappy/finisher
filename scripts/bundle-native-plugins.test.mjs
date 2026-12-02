@@ -102,3 +102,17 @@ test("the assembly refuses a symbolic link in a bundled package, before any copy
   symlinkSync(join(folder, "bundled/one"), join(folder, "bundled/two"));
   assert.throws(() => assemble({ bundled: join(folder, "bundled"), out: out(folder), platform: P, hostPrompts: join(folder, "none") }), /two is a symbolic link/);
 });
+
+test("a linked bundle root is resolved, not refused: clean packs assemble, a linked pack inside still fails", () => {
+  const real = fixtureRoot({ ...promptPack("one", ["outro"]) });
+  const holder = fixtureRoot({});
+  const root = join(holder, "bundled-link");
+  symlinkSync(join(real, "bundled"), root);
+  assert.deepEqual(assemble({ bundled: root, out: join(holder, "out"), platform: P, hostPrompts: join(holder, "none") }), ["one"]);
+  assert.equal(readFileSync(join(holder, "out/one/prompts/outro.json"), "utf8"), JSON.stringify({ name: "outro" }));
+  const bad = fixtureRoot({ ...promptPack("one", ["outro"]) });
+  symlinkSync(join(bad, "bundled/one"), join(bad, "bundled/two"));
+  const badRoot = join(holder, "bad-link");
+  symlinkSync(join(bad, "bundled"), badRoot);
+  assert.throws(() => assemble({ bundled: badRoot, out: join(holder, "out2"), platform: P, hostPrompts: join(holder, "none") }), /two is a symbolic link/);
+});

@@ -130,4 +130,23 @@ describe("the shipped bundle's prompt names", () => {
     const c = root({ "@a/one": ["outro"] });
     if (link(join(c, "-a-one"), join(c, "linked-pack"))) expect(() => bundledPackContent(c)).toThrow(/linked-pack is a symbolic link/);
   });
+
+  test("a linked bundle root is resolved, not refused: its clean packs read, a linked pack inside still fails", () => {
+    const real = root({ "@a/one": ["outro"] });
+    const holder = mkdtempSync(join(tmpdir(), "fin-bp-root-"));
+    try {
+      try {
+        symlinkSync(real, join(holder, "bundle"));
+      } catch (e) {
+        if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return;
+        throw e;
+      }
+      expect(bundledPacks(join(holder, "bundle"))).toEqual(["-a-one"]);
+      expect(bundledPackContent(join(holder, "bundle")).prompts().map((p) => p.id)).toEqual(["@a/one:outro"]);
+      symlinkSync(join(real, "-a-one"), join(real, "linked-pack"));
+      expect(() => bundledPackContent(join(holder, "bundle"))).toThrow(/linked-pack is a symbolic link/);
+    } finally {
+      rmSync(holder, { recursive: true, force: true });
+    }
+  });
 });

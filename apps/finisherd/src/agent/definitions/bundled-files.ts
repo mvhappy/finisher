@@ -36,9 +36,12 @@ function within(base: string, path: string, what: string): string {
  * Refuses a symbolic link anywhere in the bundled packs under `root`: a pack folder, a manifest, a
  * prompt file or anything else the assembly copies (`lstat`, never followed). Bundled packs are
  * the app's own tracked files and need none, and a copy would point a link back into the source
- * tree. Throws naming the path under `root`.
+ * tree. The bundle's own root is resolved, not refused. Throws naming the path under the root.
  */
-export function refuseBundledLinks(root: string): void {
+export function refuseBundledLinks(bundleRoot: string): void {
+  // The root itself is configuration (`FIN_BUNDLED_PLUGINS_DIR`, an install's resources folder a
+  // package may link): resolved once, never refused. Everything beneath it is pack content.
+  const root = realpathSync(bundleRoot);
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, e.name);
@@ -50,7 +53,8 @@ export function refuseBundledLinks(root: string): void {
 }
 
 /** The folders of `root` that hold a bundled pack's manifest, sorted. */
-export function bundledPacks(root: string): string[] {
+export function bundledPacks(bundleRoot: string): string[] {
+  const root = realpathSync(bundleRoot);
   return readdirSync(root, { withFileTypes: true })
     .filter((e) => e.isDirectory() && existsSync(join(root, e.name, MANIFEST)))
     .map((e) => e.name)
@@ -58,7 +62,8 @@ export function bundledPacks(root: string): string[] {
 }
 
 /** Every prompt file the bundled packs under `root` list, in pack then manifest order; a bad manifest or file throws, naming it. */
-export function bundledPromptFiles(root: string): BundledPromptFile[] {
+export function bundledPromptFiles(bundleRoot: string): BundledPromptFile[] {
+  const root = realpathSync(bundleRoot);
   refuseBundledLinks(root);
   const out: BundledPromptFile[] = [];
   for (const folder of bundledPacks(root)) {

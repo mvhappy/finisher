@@ -12,7 +12,7 @@
 // and every pack's `contributes.prompts`, fc §4.4 step 5), with the check the server's start runs,
 // and any symbolic link in a bundled package (a copy would point it back into the source tree).
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 // Node strips these files' types; they import nothing of the server (8J Task 10).
@@ -76,7 +76,9 @@ export function checkPromptNames(bundled, hostPrompts = HOST_PROMPTS) {
 }
 
 /** Assembles `bundled` into `out` for `platform` with `exec` (see the header). */
-export function assemble({ bundled, out, exec, platform, hostPrompts }) {
+export function assemble({ bundled: bundleRoot, out, exec, platform, hostPrompts }) {
+  // The bundle's root is configuration (`FIN_BUNDLED_PLUGINS_DIR`, a linked resources folder): resolved, not refused.
+  const bundled = realpathSync(bundleRoot);
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty: assemble into a new folder`);
   // Before any copy or rewrite: a link would be copied pointing back into the source tree, and a
   // manifest rewrite would write through it.
