@@ -4,7 +4,7 @@
 //! log's; a rejection survives a move and a recovery; and, as properties, no merge ever copies a
 //! dropped origin, and a writer and a follower that imported in another order agree.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

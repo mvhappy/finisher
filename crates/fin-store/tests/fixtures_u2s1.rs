@@ -8,7 +8,7 @@
 //! commit that added this file) writes this layout, so never regenerate the committed fixture
 //! from a newer checkout. See `tests/fixtures/u2s1/README.md`.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

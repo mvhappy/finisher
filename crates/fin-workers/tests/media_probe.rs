@@ -8,7 +8,7 @@
 // Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 

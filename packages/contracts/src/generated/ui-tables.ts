@@ -68,6 +68,348 @@ export const UI_TABLES: UiTables = {
     "string",
     "enum"
   ],
+  "themeTokens": [
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "bg-canvas"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "bg-surface"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "bg-elevated"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "bg-sunken"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "bg-hover"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "bg-selected"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "fg-primary"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "fg-secondary"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "fg-muted"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "fg-heading"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "fg-on-accent"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "border-subtle"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "border-default"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "border-strong"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "accent-primary"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "accent-hover"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "status-info"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "status-success"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "status-warning"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "timeline-playhead"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "timeline-clip-video"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "timeline-clip-audio"
+    },
+    {
+      "category": "color",
+      "kind": "color",
+      "name": "timeline-clip-caption"
+    },
+    {
+      "category": "typography",
+      "kind": "fontFamily",
+      "name": "font-ui"
+    },
+    {
+      "category": "typography",
+      "kind": "fontFamily",
+      "name": "font-mono"
+    },
+    {
+      "category": "typography",
+      "kind": "dimension",
+      "name": "font-size-xs"
+    },
+    {
+      "category": "typography",
+      "kind": "dimension",
+      "name": "font-size-sm"
+    },
+    {
+      "category": "typography",
+      "kind": "dimension",
+      "name": "font-size-md"
+    },
+    {
+      "category": "typography",
+      "kind": "dimension",
+      "name": "font-size-lg"
+    },
+    {
+      "category": "typography",
+      "kind": "dimension",
+      "name": "font-size-xl"
+    },
+    {
+      "category": "typography",
+      "kind": "ratio",
+      "name": "font-line-height"
+    },
+    {
+      "category": "radius",
+      "kind": "dimension",
+      "name": "radius-sm"
+    },
+    {
+      "category": "radius",
+      "kind": "dimension",
+      "name": "radius-md"
+    },
+    {
+      "category": "radius",
+      "kind": "dimension",
+      "name": "radius-lg"
+    },
+    {
+      "category": "density",
+      "kind": "ratio",
+      "name": "density-scale"
+    },
+    {
+      "category": "density",
+      "kind": "dimension",
+      "name": "density-gap"
+    },
+    {
+      "category": "density",
+      "kind": "dimension",
+      "name": "density-padding"
+    },
+    {
+      "category": "motion",
+      "kind": "durationMs",
+      "name": "motion-duration-fast-ms"
+    },
+    {
+      "category": "motion",
+      "kind": "durationMs",
+      "name": "motion-duration-normal-ms"
+    },
+    {
+      "category": "motion",
+      "kind": "bool",
+      "name": "motion-reduced"
+    }
+  ],
+  "lockedTokens": [
+    {
+      "category": "trustDialog",
+      "name": "trust-dialog-bg"
+    },
+    {
+      "category": "trustDialog",
+      "name": "trust-dialog-fg"
+    },
+    {
+      "category": "trustDialog",
+      "name": "trust-dialog-border"
+    },
+    {
+      "category": "attributionChrome",
+      "name": "attribution-bg"
+    },
+    {
+      "category": "attributionChrome",
+      "name": "attribution-fg"
+    },
+    {
+      "category": "attributionChrome",
+      "name": "attribution-border"
+    },
+    {
+      "category": "destructive",
+      "name": "destructive-bg"
+    },
+    {
+      "category": "destructive",
+      "name": "destructive-fg"
+    },
+    {
+      "category": "destructive",
+      "name": "destructive-border"
+    },
+    {
+      "category": "focusRing",
+      "name": "focus-ring"
+    },
+    {
+      "category": "focusRing",
+      "name": "focus-ring-offset"
+    }
+  ],
+  "dockZones": [
+    "left",
+    "right",
+    "bottom",
+    "top",
+    "floating",
+    "window:secondary"
+  ],
+  "baseThemes": {
+    "dark": {
+      "accent-hover": "#6ca0f8",
+      "accent-primary": "#4c8bf5",
+      "bg-canvas": "#111318",
+      "bg-elevated": "#222630",
+      "bg-hover": "#2a2f3b",
+      "bg-selected": "#1f3352",
+      "bg-sunken": "#0d0f13",
+      "bg-surface": "#181b22",
+      "border-default": "#687285",
+      "border-strong": "#8c96ab",
+      "border-subtle": "#2d323e",
+      "density-gap": 8,
+      "density-padding": 12,
+      "density-scale": 1,
+      "fg-heading": "#ffffff",
+      "fg-muted": "#8f99ad",
+      "fg-on-accent": "#0b0d12",
+      "fg-primary": "#f0f2f7",
+      "fg-secondary": "#b6becd",
+      "font-line-height": 1.4,
+      "font-mono": "Noto Sans Mono CJK SC",
+      "font-size-lg": 16,
+      "font-size-md": 14,
+      "font-size-sm": 12,
+      "font-size-xl": 20,
+      "font-size-xs": 11,
+      "font-ui": "Inter",
+      "motion-duration-fast-ms": 120,
+      "motion-duration-normal-ms": 200,
+      "motion-reduced": false,
+      "radius-lg": 10,
+      "radius-md": 6,
+      "radius-sm": 4,
+      "status-info": "#5aa0f8",
+      "status-success": "#3cc27a",
+      "status-warning": "#e5a93c",
+      "timeline-clip-audio": "#2e8b6e",
+      "timeline-clip-caption": "#8b5fbf",
+      "timeline-clip-video": "#3a6ea5",
+      "timeline-playhead": "#f25f5c"
+    },
+    "light": {
+      "accent-hover": "#174999",
+      "accent-primary": "#1d5bbf",
+      "bg-canvas": "#f7f8fa",
+      "bg-elevated": "#f0f2f6",
+      "bg-hover": "#e3e7ef",
+      "bg-selected": "#dbe8fd",
+      "bg-sunken": "#e7eaf0",
+      "bg-surface": "#ffffff",
+      "border-default": "#7c8596",
+      "border-strong": "#4b5363",
+      "border-subtle": "#d8dde6",
+      "density-gap": 8,
+      "density-padding": 12,
+      "density-scale": 1,
+      "fg-heading": "#0b0d12",
+      "fg-muted": "#596273",
+      "fg-on-accent": "#ffffff",
+      "fg-primary": "#12151c",
+      "fg-secondary": "#3f4756",
+      "font-line-height": 1.4,
+      "font-mono": "Noto Sans Mono CJK SC",
+      "font-size-lg": 16,
+      "font-size-md": 14,
+      "font-size-sm": 12,
+      "font-size-xl": 20,
+      "font-size-xs": 11,
+      "font-ui": "Inter",
+      "motion-duration-fast-ms": 120,
+      "motion-duration-normal-ms": 200,
+      "motion-reduced": false,
+      "radius-lg": 10,
+      "radius-md": 6,
+      "radius-sm": 4,
+      "status-info": "#1864ab",
+      "status-success": "#1b7a46",
+      "status-warning": "#995c00",
+      "timeline-clip-audio": "#276749",
+      "timeline-clip-caption": "#6b46c1",
+      "timeline-clip-video": "#2b6cb0",
+      "timeline-playhead": "#c92a2a"
+    }
+  },
   "spaces": [
     {
       "name": "canvas",

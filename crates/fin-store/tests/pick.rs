@@ -3,7 +3,7 @@
 //! group's inverses newest first and rebase over later edits, and `merged` is derived from
 //! the log alike on the leader, on followers in any arrival order, and after a rebuild.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

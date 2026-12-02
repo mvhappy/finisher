@@ -370,3 +370,12 @@ export abstract class AttemptBase {
     sendWorkerExit(this.a.env, this.a.family, info, verdict.reason, jobsServed, `job ${this.a.row.id}`, exitPluginId(this.a.family, this.a.row.via));
   }
 }
+
+/** The family's refusal of `row` now (`FamilySpec.usable`), a throw included; undefined: it may run. */
+export function usableNow(family: Pick<FamilySpec, "usable">, row: JobRow): FinError | undefined {
+  try {
+    return family.usable?.(row);
+  } catch (e) {
+    return toFinError(e);
+  }
+}

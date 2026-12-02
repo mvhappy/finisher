@@ -72,36 +72,6 @@ pub fn worker_on(os: Os, i: &WorkerInput) -> Result<SandboxPolicy, PolicyError> 
 
     let mut read: Vec<PathBuf> = i.caches.clone();
     let mut write = vec![i.tmp.clone()];
-    // macOS: the user's Metal shader caches, read and written (owner option (b), #189;
-    // `macos::gpu_cache`): only those three folders, under one parent; never elsewhere.
-    paths("gpuCaches", &i.gpu_caches)?;
-    if !i.gpu_caches.is_empty() {
-        if os != Os::Macos {
-            return Err(PolicyError::input(
-                "gpuCaches",
-                "Metal's caches exist on macOS only",
-            ));
-        }
-        let parent = i.gpu_caches[0].parent();
-        for c in &i.gpu_caches {
-            let named = c
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| crate::macos::gpu_cache::METAL_CACHE_DIRS.contains(&n));
-            if !named || c.parent() != parent {
-                return Err(PolicyError::input(
-                    "gpuCaches",
-                    format!("{} is not one of Metal's cache folders", c.display()),
-                ));
-            }
-        }
-        not_under(
-            "gpuCaches",
-            &i.gpu_caches,
-            std::slice::from_ref(&i.server_data),
-        )?;
-        write.extend(i.gpu_caches.iter().cloned());
-    }
     let mut files = Vec::new();
     match &i.scope {
         WorkerScope::Cold { job_dir, sources } => {
@@ -216,7 +186,6 @@ mod tests {
             tmp: format!("{job}/helpers/h1/tmp").into(),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: "/srv/fin".into(),
             scope: WorkerScope::Helper {
                 job_dir: job.into(),
@@ -358,7 +327,6 @@ mod tests {
             tmp: "/srv/fin/jobs/j1/tmp".into(),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: "/srv/fin".into(),
             scope: WorkerScope::Cold {
                 job_dir: "/srv/fin/jobs/j1".into(),

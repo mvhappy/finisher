@@ -12,7 +12,7 @@ use fin_store::{At, BranchCreate, BranchCreated, BranchSet, MAIN, Store, StoreEr
 use rusqlite::{Connection, params};
 use tempfile::TempDir;
 
-mod integration_support;
+use crate::integration_support;
 use integration_support::{tag, tg};
 
 fn secs(n: i64) -> Rational {

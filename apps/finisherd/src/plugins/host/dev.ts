@@ -124,7 +124,7 @@ export async function loadDevPlugin(dir: string, serverData: string, status: San
   if (real.includes("*") || real.includes(",")) {
     throw finError("PLUGIN_RUNTIME_UNAVAILABLE", "the plugin folder's path holds a character Node's permission flags cannot take", { path: real, reason: "pathCharacter" }, "Move the folder to a path without * or ,.");
   }
-  const report = JSON.parse(await validateManifest(real, "dev")) as ValidationReport;
+  const report = JSON.parse(await validateManifest(real, "dev", serverData)) as ValidationReport;
   const errors = report.errors ?? [];
   if (!report.ok || report.manifest == null) {
     // The host-dependent refusals first (platform, host API, Node), as `plugin.enable` does.

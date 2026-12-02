@@ -734,7 +734,7 @@ The numbers are the **plan's** Decision numbers. Decisions 24 and 25 (devices an
 - **Owner decision 5:** nothing changes for `local`; a device is the owner.
 - **Owner decision 6:** human-only is advisory against raw-shell agents until 7C; `fin` has no pairing command (§5.10, README).
 - **2026-11-08 (owner):** from a device only `server.stop` needs a confirmation, through the app's dialog (§5.4). The console asks y/N or the target's name and sends the challenge itself; `revoke` types the device's name, `tls rotate` and `env reset` the environment's name (§5.9).
-- **2026-11-08 (owner, mobile):** 5B leaves room for a later device-scoped branch sync RPC and media upload; the 16 KiB body cap applies to the pairing and token endpoints only.
+- **2026-11-08 (owner, mobile):** 5B leaves room for a later device-scoped branch sync RPC and media upload; the 16 KiB body cap applies to the pairing and token endpoints only. **Designed since (remote ingest, `docs/superpowers/plans/2026-11-28-remote-ingest.md`):** the device-scoped media upload is `ingest.*` RPCs plus a chunked `PUT|HEAD /ingest/<sessionId>` route on the media path, outside the HTTP front and its 16 KiB cap, with a session-bound capability token; clients show import only when `server.hello` lists `ingest.begin` (`canImportRemotely`, `packages/contracts/src/ingest.ts`). The branch sync RPC is still open.
 - **2026-11-08 (coordinator):** Decisions 9, 21 and 29 as written.
 
 **Review fixes, by task** (each landed with tests):

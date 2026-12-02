@@ -3,7 +3,7 @@
 //! mark, copy judgement, historical reads and patch pages all take the same snapshot a cold
 //! read takes, and a cached state is kept exactly while that basis is unchanged.
 
-mod additive_support;
+use crate::additive_support;
 
 use additive_support::*;
 use fin_core::CoreError;

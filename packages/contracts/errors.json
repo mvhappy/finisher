@@ -3314,6 +3314,14 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/SkipOfFrame"
@@ -3452,6 +3460,13 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tier": {
+          "description": "The browser preview names the proxy `tier` and the frame `index` too.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -4354,8 +4369,24 @@
     },
     "DecodeFailed": {
       "additionalProperties": false,
-      "description": "`DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality\ncheck could not read its stream back. Each backend names its own facts: the `backend`; the\npacket (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;\n`status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;\n`hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,\n`maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,\n`missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the\n`buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's\n(`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,\n`direction`, `during`, `channels` and `rate`. Some sites send no details. An export's\nrefusal, and an export's audio mix (`asset`), add the module's frame keys.",
+      "description": "`DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality\ncheck could not read its stream back. Each backend names its own facts: the `backend`; the\npacket (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;\n`status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;\n`hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,\n`maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,\n`missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the\n`buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's\n(`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,\n`direction`, `during`, `channels` and `rate`. D3D11VA's guards add the texture array's\n(`count`, `max`, `arrayWidth`, `arrayHeight`) and its decoder configs' (`config`, `configs`),\nthe staging texture's (`staging`, `extent`, `lumaRows`, `chromaRows`, `row`) and a VP9\nframe's `headers`; the browser preview its `tier`, `index` and `where: client`. Some sites\nsend no details. An export's refusal, and an export's audio mix (`asset`), add the module's\nframe keys.",
       "properties": {
+        "arrayHeight": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "arrayWidth": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "asked": {
           "format": "uint64",
           "minimum": 0,
@@ -4418,9 +4449,33 @@
             "null"
           ]
         },
+        "chromaRows": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "codec": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "config": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "configs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4457,6 +4512,15 @@
             "null"
           ]
         },
+        "extent": {
+          "description": "A mapped staging texture's bytes (`extent`: what its layout needs; `bytes`: what it holds), and its rows: `lumaRows` and `chromaRows` held, each `row` bytes long (the first luma row's).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -4486,6 +4550,15 @@
             "null"
           ]
         },
+        "headers": {
+          "description": "A VP9 frame's headers' declared bytes, past the frame's own `bytes`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "height": {
           "format": "uint64",
           "minimum": 0,
@@ -4507,6 +4580,14 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/SkipOfFrame"
@@ -4519,6 +4600,23 @@
         "job": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "lumaRows": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "D3D11VA's texture-array guards: the most slices a texture array has (`max`), the coded size the array holds (`arrayWidth`, `arrayHeight`; `width` and `height` are the picture's), and a decoder config's index (`config`) past the `configs` the device listed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4580,6 +4678,14 @@
             "null"
           ]
         },
+        "row": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "rows": {
           "format": "uint64",
           "minimum": 0,
@@ -4604,6 +4710,13 @@
             "null"
           ]
         },
+        "staging": {
+          "description": "The staging texture's state (`Empty`, `Copying(n)`, `Copied(n)`), when a read of a surface found no completed copy of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "format": "int64",
           "type": [
@@ -4616,6 +4729,19 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tier": {
+          "description": "The browser preview's (`where: client`): the proxy's `tier` and the frame's `index`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "where": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -7888,8 +8014,27 @@
         "actual": {
           "type": "string"
         },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "expected": {
           "type": "string"
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7902,6 +8047,25 @@
       "additionalProperties": false,
       "description": "`INGEST_NOT_FOUND`: the session the caller named (as sent, whatever the reason).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' keys (`job_codes.rs`): fin-probe, which a worker links, names this code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "type": "string"
         }
@@ -20314,6 +20478,25 @@
       ],
       "type": "object"
     },
+    "StageHeld": {
+      "additionalProperties": false,
+      "description": "`STAGE_HELD`: the library stage held and why (an open string: `needsPerson` today).",
+      "properties": {
+        "reason": {
+          "description": "Why it is held: `needsPerson` (no person who reaches the library turned it on).",
+          "type": "string"
+        },
+        "stage": {
+          "description": "The stage's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "reason"
+      ],
+      "type": "object"
+    },
     "StyleInUse": {
       "additionalProperties": false,
       "description": "`STYLE_IN_USE` (`style.remove`): the captions that use the style.",
@@ -26842,6 +27025,14 @@
         "$ref": "#/$defs/SrtShortCue"
       },
       "feature": "core"
+    },
+    {
+      "class": "unavailable",
+      "code": "STAGE_HELD",
+      "details": {
+        "$ref": "#/$defs/StageHeld"
+      },
+      "feature": "library"
     },
     {
       "class": "internal",
