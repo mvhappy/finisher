@@ -3,6 +3,7 @@
 // `<scheme>://<authority><rest>` with the authority ending at the first `/`, `?` or `#`, never
 // through WHATWG `URL` (whose normalisation differs from Rust's and between schemes), so the
 // Rust and TypeScript twins agree byte for byte on the golden cases.
+import type { InstancePackage } from "@finisher/core-types";
 import { PANEL_TABLES } from "../generated/panel-tables.ts";
 
 export interface SplitUrl {
@@ -82,10 +83,7 @@ export function base32Lower(bytes: Uint8Array): string {
 }
 
 /** An installed package as an instance names it: its id and tree hash (64 lowercase hex). */
-export interface PanelPackage {
-  readonly id: string;
-  readonly treeHash: string;
-}
+export type PanelPackage = Readonly<InstancePackage>;
 
 /** The host of a package's panel origin, `<hash>.<name>.<publisher>`, or `undefined`. */
 export function panelHost(pkg: PanelPackage): string | undefined {

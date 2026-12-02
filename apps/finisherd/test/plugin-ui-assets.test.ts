@@ -175,63 +175,65 @@ test.skipIf(process.platform === "win32")("special_file_refused_without_blocking
   expect((await get(`/${panelHost({ id: "@acme/storyboard", treeHash: HASH_A })}/ui/pipe.js`)).status).toBe(404);
 });
 
-test("client_gone_destroys_the_file_stream", async () => {
-  // A body that never ends: the client leaves mid-answer, and the stream must not stay open.
-  const bodies: Readable[] = [];
+/** A body that never ends, whose teardown fails (an unhandled stream error fails the run). */
+function endlessBody(): { body: Readable; closed: Promise<void> } {
+  const body = new Readable({
+    read() {},
+    destroy(_e, cb) {
+      cb(new Error("teardown"));
+    },
+  });
+  const closed = new Promise<void>((r) => body.once("close", () => r()));
+  return { body, closed };
+}
+
+async function panelServer(serve: Parameters<typeof makePanelFront>[0]) {
   let port = 0;
-  const server = createServer(
-    makePanelFront(async () => {
-      const body = new Readable({ read() {} });
-      body.push("x".repeat(64 * 1024));
-      bodies.push(body);
-      return { status: 200, headers: { ...PANEL_HEADERS, "Content-Type": "text/javascript; charset=utf-8" }, body };
-    }, loopbackPolicy(() => port, () => [])),
-  );
+  let responseClosed: () => void = () => {};
+  const closed = new Promise<void>((r) => (responseClosed = r));
+  const server = createServer(makePanelFront(serve, loopbackPolicy(() => port, () => [])));
+  server.on("request", (_q, res) => res.once("close", () => responseClosed()));
   cleanup.push(() => new Promise<void>((r) => server.close(() => r())));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => {
-    const req = request({ host: "127.0.0.1", port, path: "/h/ui/app.js", headers: { Host: `127.0.0.1:${port}` } }, (res) => {
-      res.once("data", () => req.destroy());
-    });
-    req.on("error", () => {});
-    req.on("close", () => resolve());
-    req.end();
+  return { port, responseClosed: closed };
+}
+
+test("client_gone_destroys_the_file_stream", async () => {
+  // The client leaves mid-answer: the stream must not stay open.
+  const made = endlessBody();
+  made.body.push("x".repeat(64 * 1024));
+  const { port } = await panelServer(async () => ({ status: 200, headers: { ...PANEL_HEADERS }, body: made.body }));
+  const req = request({ host: "127.0.0.1", port, path: "/h/ui/app.js", headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+    res.once("data", () => req.destroy());
   });
-  await new Promise((r) => setTimeout(r, 100));
-  expect(bodies).toHaveLength(1);
-  expect(bodies[0]!.destroyed).toBe(true);
+  req.on("error", () => {});
+  req.end();
+  await made.closed;
+  expect(made.body.destroyed).toBe(true);
 });
 
 test("client_gone_before_the_answer_destroys_it", async () => {
   // The lookup is still running when the client leaves: the stream it then returns is destroyed.
   let release: () => void = () => {};
   const ready = new Promise<void>((r) => (release = r));
-  const bodies: Readable[] = [];
-  let port = 0;
-  const server = createServer(
-    makePanelFront(async () => {
-      await ready;
-      const body = new Readable({ read() {} });
-      bodies.push(body);
-      return { status: 200, headers: { ...PANEL_HEADERS }, body };
-    }, loopbackPolicy(() => port, () => [])),
-  );
-  cleanup.push(() => new Promise<void>((r) => server.close(() => r())));
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  port = (server.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => {
-    const req = request({ host: "127.0.0.1", port, path: "/h/ui/app.js", headers: { Host: `127.0.0.1:${port}` } });
-    req.on("error", () => {});
-    req.on("close", () => resolve());
-    req.end();
-    setTimeout(() => req.destroy(), 50);
+  let entered: () => void = () => {};
+  const lookup = new Promise<void>((r) => (entered = r));
+  const made = endlessBody();
+  const { port, responseClosed } = await panelServer(async () => {
+    entered();
+    await ready;
+    return { status: 200, headers: { ...PANEL_HEADERS }, body: made.body };
   });
-  await new Promise((r) => setTimeout(r, 50));
+  const req = request({ host: "127.0.0.1", port, path: "/h/ui/app.js", headers: { Host: `127.0.0.1:${port}` } });
+  req.on("error", () => {});
+  req.end();
+  await lookup;
+  req.destroy();
+  await responseClosed;
   release();
-  await new Promise((r) => setTimeout(r, 50));
-  expect(bodies).toHaveLength(1);
-  expect(bodies[0]!.destroyed).toBe(true);
+  await made.closed;
+  expect(made.body.destroyed).toBe(true);
 });
 
 test("file_reached_only_by_its_exact_name", async () => {
