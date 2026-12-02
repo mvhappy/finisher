@@ -55,3 +55,39 @@ export function rulesAddRefusal(tag: FinRpcTag, payload: unknown): FinError | un
 
 /** The console's refusal of `--cost-over` (module docs). */
 export const COST_OVER_FLAG = `--cost-over is not supported: ${FIX}`;
+
+/** The log line of one rule naming an unknown condition (module docs). */
+export function unknownWhereLine(r: Rule, projectId?: string): string {
+  const of = projectId === undefined ? "" : ` of project ${projectId}`;
+  return `agent rules: ${r.layer} rule ${JSON.stringify(r.id)} (${r.source}${of}) names where.costOver: ${unknownWhereEffect(r.effect)}`;
+}
+
+/** The most rules an `UnknownWhereLog` remembers having said before it forgets them all (and may say them again). */
+const SAID_MAX = 4096;
+
+/**
+ * Says each rule naming an unknown condition once per load (module docs): a rule is said again only
+ * when its file or row brings it back in another form (its effect, command or `where` changed).
+ */
+export class UnknownWhereLog {
+  readonly #log: (line: string) => void;
+  readonly #said = new Map<string, string>();
+
+  constructor(log: (line: string) => void) {
+    this.#log = log;
+  }
+
+  /** Logs the rules of `rules` naming an unknown condition not yet said in this form; `projectOf`: a project rule's project. */
+  note(rules: Iterable<Rule>, projectOf?: ReadonlyMap<Rule, string>): void {
+    for (const r of rules) {
+      if (unknownWhereOf(r.where) === undefined) continue;
+      const projectId = r.layer === "project" ? projectOf?.get(r) : undefined;
+      const key = `${r.layer}\0${r.source}\0${projectId ?? ""}\0${r.id}`;
+      const form = JSON.stringify([r.effect, r.command, r.where]);
+      if (this.#said.get(key) === form) continue;
+      if (this.#said.size >= SAID_MAX) this.#said.clear();
+      this.#said.set(key, form);
+      this.#log(unknownWhereLine(r, projectId));
+    }
+  }
+}
