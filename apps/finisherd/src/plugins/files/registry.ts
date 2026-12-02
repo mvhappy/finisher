@@ -41,7 +41,7 @@ export interface FileRegistryDeps {
 
 /** `PLUGIN_NOT_FOUND` for a name that is no file command this caller may run. */
 export const fileNotFound = (name: string): FinError =>
-  finError("PLUGIN_NOT_FOUND", `there is no file command ${name}`, { name }, "List the file commands with `fin plugin file ls` or `plugin.file.list`.");
+  finError("PLUGIN_NOT_FOUND", `there is no file command ${name}`, { name }, "List the file commands with `fin plugin files` or `plugin.file.list`.");
 
 const byName = (a: FileEntry, b: FileEntry): number => (a.info.name < b.info.name ? -1 : a.info.name > b.info.name ? 1 : 0);
 

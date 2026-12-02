@@ -22630,6 +22630,7 @@
       "description": "What a file command's run answered, by direction.",
       "oneOf": [
         {
+          "additionalProperties": false,
           "description": "An import's commit.",
           "properties": {
             "direction": {
@@ -22647,6 +22648,7 @@
           "type": "object"
         },
         {
+          "additionalProperties": false,
           "description": "An export's files as placed, in the plugin's order.",
           "properties": {
             "direction": {

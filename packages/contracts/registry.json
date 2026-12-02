@@ -3062,16 +3062,16 @@
       "argKinds": {},
       "composable": false,
       "group": "plugin",
-      "id": "plugin.file.ls",
+      "id": "plugin.files",
       "identity": [],
       "mutates": false,
-      "name": "plugin.file.ls",
+      "name": "plugin.files",
       "rpcs": [
         {
           "method": "plugin.file.list"
         }
       ],
-      "toolName": "plugin_file_ls",
+      "toolName": "plugin_files",
       "write": false
     },
     {
@@ -3081,18 +3081,18 @@
       },
       "composable": false,
       "group": "plugin",
-      "id": "plugin.file.run",
+      "id": "plugin.file",
       "identity": [
         "name"
       ],
       "mutates": true,
-      "name": "plugin.file.run",
+      "name": "plugin.file",
       "rpcs": [
         {
-          "method": "plugin.file.run"
+          "method": "plugin.file"
         }
       ],
-      "toolName": "plugin_file_run",
+      "toolName": "plugin_file",
       "write": false
     },
     {

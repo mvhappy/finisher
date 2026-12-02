@@ -60015,141 +60015,7 @@
       "title": "plugin.enable",
       "type": "object"
     },
-    "plugin.file.ls": {
-      "$defs": {
-        "Entry": {
-          "description": "One file command as `fin` shows it: fin-plugin-api's `PluginFileInfo` and its usage line.",
-          "properties": {
-            "accepts": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "args": {
-              "$ref": "#/$defs/SchemaSubset"
-            },
-            "command": {
-              "type": "string"
-            },
-            "direction": {
-              "$ref": "#/$defs/FileDirection"
-            },
-            "name": {
-              "description": "The registry name, `plugin:<id>/<command>`.",
-              "type": "string"
-            },
-            "plugin": {
-              "description": "The id of the enabled plugin that serves it (`@<pub>/<name>`), and its `version`.",
-              "type": "string"
-            },
-            "produces": {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "synopsis": {
-              "type": "string"
-            },
-            "timeoutS": {
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "title": {
-              "description": "A message key in the plugin's `en` catalogue.",
-              "type": "string"
-            },
-            "version": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "name",
-            "plugin",
-            "version",
-            "command",
-            "synopsis",
-            "title",
-            "direction",
-            "timeoutS",
-            "args"
-          ],
-          "type": "object"
-        },
-        "FileDirection": {
-          "description": "Which way the file goes.",
-          "oneOf": [
-            {
-              "const": "import",
-              "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:read` and `project:write`; lists `accepts`.",
-              "type": "string"
-            },
-            {
-              "const": "export",
-              "description": "The plugin reads a snapshot and writes files to `out/`, placed under the shared exports\nfolder. Needs `project:read`; lists `produces`.",
-              "type": "string"
-            },
-            {
-              "const": "publish",
-              "description": "A finished export is placed in `in/` and the plugin sends it through brokered egress;\nfor an agent it always asks. Needs `net`; lists `accepts`.",
-              "type": "string"
-            }
-          ]
-        },
-        "SchemaSubset": {
-          "additionalProperties": true,
-          "description": "A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).",
-          "type": "object"
-        }
-      },
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`plugin file ls [<id>]`: the list as the server answers it, each with its usage line.",
-      "properties": {
-        "commands": {
-          "items": {
-            "$ref": "#/$defs/Entry"
-          },
-          "type": "array"
-        },
-        "deprecated": {
-          "description": "Present when the command ran through a live alias (arch D54).",
-          "properties": {
-            "command": {
-              "description": "The alias the command was run as.",
-              "type": "string"
-            },
-            "use": {
-              "description": "The command's current name.",
-              "type": "string"
-            }
-          },
-          "required": [
-            "command",
-            "use"
-          ],
-          "type": "object"
-        },
-        "digest": {
-          "type": "string"
-        },
-        "plugin": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "digest",
-        "commands"
-      ],
-      "title": "plugin.file.ls",
-      "type": "object"
-    },
-    "plugin.file.run": {
+    "plugin.file": {
       "$defs": {
         "AssetAdd": {
           "description": "`asset.add`: what probing found, by kind (plan 4C Task 7). Each kind carries its own\nfields and none of the others': `media` a positive `duration` and its `video`/`audio`\nstreams; `image` and `svg` an `image`; `lottieTemplate` a positive `duration` and `lottie`;\n`font` a `font` (with its whole-file SHA-256); `lut` a `lut`. The file is named by\n`location`, `fingerprint` and, when hashed at probe, `contentHash` (schema 9, arch D40).",
@@ -64365,7 +64231,141 @@
           "type": "object"
         }
       ],
-      "title": "plugin.file.run"
+      "title": "plugin.file"
+    },
+    "plugin.files": {
+      "$defs": {
+        "Entry": {
+          "description": "One file command as `fin` shows it: fin-plugin-api's `PluginFileInfo` and its usage line.",
+          "properties": {
+            "accepts": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "args": {
+              "$ref": "#/$defs/SchemaSubset"
+            },
+            "command": {
+              "type": "string"
+            },
+            "direction": {
+              "$ref": "#/$defs/FileDirection"
+            },
+            "name": {
+              "description": "The registry name, `plugin:<id>/<command>`.",
+              "type": "string"
+            },
+            "plugin": {
+              "description": "The id of the enabled plugin that serves it (`@<pub>/<name>`), and its `version`.",
+              "type": "string"
+            },
+            "produces": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "synopsis": {
+              "type": "string"
+            },
+            "timeoutS": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "title": {
+              "description": "A message key in the plugin's `en` catalogue.",
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "plugin",
+            "version",
+            "command",
+            "synopsis",
+            "title",
+            "direction",
+            "timeoutS",
+            "args"
+          ],
+          "type": "object"
+        },
+        "FileDirection": {
+          "description": "Which way the file goes.",
+          "oneOf": [
+            {
+              "const": "import",
+              "description": "A chosen file is placed in `in/`; the plugin returns a transaction, committed as a\ncommand's is. Needs `project:read` and `project:write`; lists `accepts`.",
+              "type": "string"
+            },
+            {
+              "const": "export",
+              "description": "The plugin reads a snapshot and writes files to `out/`, placed under the shared exports\nfolder. Needs `project:read`; lists `produces`.",
+              "type": "string"
+            },
+            {
+              "const": "publish",
+              "description": "A finished export is placed in `in/` and the plugin sends it through brokered egress;\nfor an agent it always asks. Needs `net`; lists `accepts`.",
+              "type": "string"
+            }
+          ]
+        },
+        "SchemaSubset": {
+          "additionalProperties": true,
+          "description": "A command's argument schema: the JSON Schema subset of 8B Decision 13 (an object schema with `additionalProperties: false` at every object).",
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`plugin files [<id>]`: the list as the server answers it, each with its usage line.",
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/Entry"
+          },
+          "type": "array"
+        },
+        "deprecated": {
+          "description": "Present when the command ran through a live alias (arch D54).",
+          "properties": {
+            "command": {
+              "description": "The alias the command was run as.",
+              "type": "string"
+            },
+            "use": {
+              "description": "The command's current name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "use"
+          ],
+          "type": "object"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "digest",
+        "commands"
+      ],
+      "title": "plugin.files",
+      "type": "object"
     },
     "plugin.info": {
       "$defs": {

@@ -72,7 +72,7 @@ export function fileHandlers(d: FileHandlerDeps) {
     Effect.gen(function* () {
       const entry = yield* s.registry.resolve(p, req.name, viewOf(p));
       const checked = entry.args.validate(req.args ?? {});
-      if (!checked.ok) return yield* Effect.fail(finError("PLUGIN_COMMAND_ARGS", `the arguments of ${entry.info.name} do not match its schema`, { name: entry.info.name, problems: checked.problems }, "Check the command's arguments with `fin plugin file ls`."));
+      if (!checked.ok) return yield* Effect.fail(finError("PLUGIN_COMMAND_ARGS", `the arguments of ${entry.info.name} do not match its schema`, { name: entry.info.name, problems: checked.problems }, "Check the command's arguments with `fin plugin files`."));
       const [id, version] = [entry.row.id, entry.row.version];
       const plugin = { id, version, grants: entry.grants as Permission[] };
       const base = { projectId: req.projectId, ...(req.branch === undefined || req.branch === null ? {} : { branch: req.branch }), plugin, command: entry.command, args: req.args ?? {} };

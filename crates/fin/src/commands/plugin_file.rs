@@ -1,4 +1,4 @@
-//! `fin plugin file ls [<id>]` and `fin plugin file run <name> …` (plan 8L Task 7, fc §3.11): the
+//! `fin plugin files [<id>]` and `fin plugin file <name> …` (plan 8L Task 7, fc §3.11): the
 //! file commands of enabled plugins. A file command is a registry command (`plugin:<id>/<name>`,
 //! the namespace of the plugin's `commands`) served by `plugin.file.list` and `plugin.file.run`:
 //! - an import reads a file on the server (`--from`, relative to the project folder or absolute)
@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use clap::{Args, Subcommand};
+use clap::Args;
 use fin_core::CoreError;
 use fin_plugin_api::manifest::FileDirection;
 use fin_plugin_api::protocol::{PluginFileInfo, PluginFileList, PluginFileRunRequest};
@@ -27,12 +27,6 @@ use super::{Globals, target_branch};
 use crate::backend::Backend;
 use crate::output::{internal, usage};
 
-#[derive(Debug, Clone, Subcommand)]
-pub enum FileCmd {
-    Ls(LsArgs),
-    Run(RunArgs),
-}
-
 /// The file commands this principal can run, of one plugin or all.
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -45,8 +39,8 @@ pub struct LsArgs {
 /// Runs a file command on the project and branch (`main` by default).
 #[derive(Debug, Clone, Args, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RunArgs {
-    /// The registry name, `plugin:<id>/<command>`, as `plugin file ls` lists it.
+pub struct FileArgs {
+    /// The registry name, `plugin:<id>/<command>`, as `plugin files` lists it.
     #[arg(value_name = "name")]
     pub name: String,
     /// An import's file: a path on the server, relative to the project folder or absolute
@@ -64,12 +58,12 @@ pub struct RunArgs {
     pub args: Vec<String>,
 }
 
-/// What `plugin file ls` and `plugin file run` print.
+/// What `plugin files` and `plugin file` print.
 pub mod out {
     use super::*;
     use crate::commands::plugin::out::ArgsSchema;
 
-    /// `plugin file ls [<id>]`: the list as the server answers it, each with its usage line.
+    /// `plugin files [<id>]`: the list as the server answers it, each with its usage line.
     #[derive(Debug, Serialize, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct LsOutput {
@@ -118,7 +112,7 @@ fn fetch(backend: &dyn Backend) -> Result<PluginFileList, CoreError> {
 }
 
 fn synopsis(c: &PluginFileInfo) -> String {
-    let words = format!("fin plugin file run {}", c.name);
+    let words = format!("fin plugin file {}", c.name);
     let io = match c.direction {
         FileDirection::Export => " [--out <dir>]",
         _ => " --from <path>",
@@ -148,7 +142,7 @@ fn entry(c: &PluginFileInfo) -> Value {
     v
 }
 
-/// `fin plugin file ls [<id>]`.
+/// `fin plugin files [<id>]`.
 pub fn ls(backend: &dyn Backend, a: &LsArgs) -> Result<Value, CoreError> {
     let list = fetch(backend)?;
     let chosen: Vec<Value> = list
@@ -165,7 +159,7 @@ pub fn ls(backend: &dyn Backend, a: &LsArgs) -> Result<Value, CoreError> {
             format!("no enabled plugin {i} serves file commands"),
         )
         .with_details(json!({ "id": i }))
-        .with_fix("run fin plugin file ls for every file command you can run"));
+        .with_fix("run fin plugin files for every file command you can run"));
     }
     let mut doc = json!({ "digest": list.digest, "commands": chosen });
     if let Some(i) = &a.id {
@@ -178,8 +172,8 @@ fn misuse(message: String, flag: &str, fix: &str) -> CoreError {
     usage(message, json!({ "flag": flag }), fix)
 }
 
-/// `fin plugin file run <name> …`.
-pub fn run(backend: &dyn Backend, g: &Globals, a: &RunArgs) -> Result<Value, CoreError> {
+/// `fin plugin file <name> …`.
+pub fn run(backend: &dyn Backend, g: &Globals, a: &FileArgs) -> Result<Value, CoreError> {
     let list = fetch(backend)?;
     let Some(info) = list.commands.iter().find(|c| c.name == a.name) else {
         let names: Vec<&str> = list.commands.iter().map(|c| c.name.as_str()).collect();
@@ -188,7 +182,7 @@ pub fn run(backend: &dyn Backend, g: &Globals, a: &RunArgs) -> Result<Value, Cor
             format!("there is no file command {}", a.name),
         )
         .with_details(json!({ "name": a.name, "available": names }))
-        .with_fix("run fin plugin file ls for every file command you can run"));
+        .with_fix("run fin plugin files for every file command you can run"));
     };
     let import = info.direction == FileDirection::Import;
     match (import, &a.from, &a.out) {

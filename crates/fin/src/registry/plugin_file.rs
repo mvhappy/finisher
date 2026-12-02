@@ -12,14 +12,14 @@ pub const ORDER: u32 = 1272;
 pub const COMMANDS: &[Command] = &[
     Command {
         output: output_of::<pf::out::LsOutput>(),
-        sample: "plugin file ls @acme/tools",
+        sample: "plugin files @acme/tools",
         ..read(
             1272,
-            "plugin.file.ls",
+            "plugin.files",
             "plugin",
             "[<id>]",
-            "file commands you can run: fin plugin file run <name> --from <path> | --out <dir> -- <flags>",
-            || schema_of::<pf::LsArgs>("plugin.file.ls"),
+            "file commands you can run: fin plugin file <name> --from <path> | --out <dir> -- <flags>",
+            || schema_of::<pf::LsArgs>("plugin.files"),
         )
     },
     Command {
@@ -29,19 +29,19 @@ pub const COMMANDS: &[Command] = &[
             Mark::ProjectPath("out"),
             Mark::PlansDryRun,
         ],
-        sample: "plugin file run plugin:@acme/tools/import-srt --from subs.srt",
+        sample: "plugin file plugin:@acme/tools/import-srt --from subs.srt",
         ..act(
             1274,
-            "plugin.file.run",
+            "plugin.file",
             "plugin",
             "<name> [--from <path>] [--out <dir>] [-- <flags>]",
             "run a file command: an import commits what the plugin returns, an export writes files into the exports folder",
-            || schema_of::<pf::RunArgs>("plugin.file.run"),
+            || schema_of::<pf::FileArgs>("plugin.file"),
         )
     },
 ];
 
 pub const ROWS: &[Row] = &[
-    row!("plugin.file.ls", rpc!("plugin.file.list"), &[]),
-    row!("plugin.file.run", rpc!("plugin.file.run"), &["name"]),
+    row!("plugin.files", rpc!("plugin.file.list"), &[]),
+    row!("plugin.file", rpc!("plugin.file"), &["name"]),
 ];

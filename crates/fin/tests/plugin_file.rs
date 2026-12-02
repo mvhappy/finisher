@@ -1,4 +1,4 @@
-//! `fin plugin file ls` and `fin plugin file run` (plan 8L Task 7) against a real `finisherd`: a
+//! `fin plugin files` and `fin plugin file` (plan 8L Task 7) against a real `finisherd`: a
 //! registry built by the test-hooks fin-node publishes `@acme/tools`, a code plugin whose program
 //! is the test probe (`apps/finisherd/test/fixtures/plugins/probe`) with an import and an export
 //! file command; the console installs it (now through real manifest validation) and `fin` (a
@@ -122,7 +122,7 @@ fn fin_plugin_file_import_export_round_trip() {
         return;
     };
     // The list: both commands with their direction and types, sorted, with a usage line.
-    let list = ok(rig.fin(&["plugin", "file", "ls"]));
+    let list = ok(rig.fin(&["plugin", "files"]));
     let names: Vec<&str> = list["commands"]
         .as_array()
         .unwrap()
@@ -144,7 +144,7 @@ fn fin_plugin_file_import_export_round_trip() {
         "{import}"
     );
     assert_eq!(list["commands"][0]["produces"], json!(["text/x-edl"]));
-    let one = ok(rig.fin(&["plugin", "file", "ls", ID]));
+    let one = ok(rig.fin(&["plugin", "files", ID]));
     assert_eq!(one["plugin"], ID);
     assert_eq!(one["commands"].as_array().unwrap().len(), 2);
 
@@ -154,7 +154,7 @@ fn fin_plugin_file_import_export_round_trip() {
     ] } } }).to_string() })
     .to_string();
     let run_import = |extra: &[&str]| {
-        let mut args = vec!["plugin", "file", "run", IMPORT, "--from", "subs.srt"];
+        let mut args = vec!["plugin", "file", IMPORT, "--from", "subs.srt"];
         args.extend_from_slice(extra);
         args.extend(["--", "--args-json", &tx]);
         rig.fin(&args)
@@ -182,15 +182,7 @@ fn fin_plugin_file_import_export_round_trip() {
         "answer": { "direction": "export", "files": [{ "name": "cut.edl", "mediaType": "text/x-edl", "bytes": 5 }] }
     }).to_string() })
     .to_string();
-    let exported = ok(rig.fin(&[
-        "plugin",
-        "file",
-        "run",
-        EXPORT,
-        "--",
-        "--args-json",
-        &export,
-    ]));
+    let exported = ok(rig.fin(&["plugin", "file", EXPORT, "--", "--args-json", &export]));
     assert_eq!(exported["direction"], "export", "{exported}");
     assert_eq!(
         exported["files"][0]["placed"]["path"], "workspace/shared/exports/tools/cut.edl",
@@ -204,21 +196,17 @@ fn fin_plugin_file_import_export_round_trip() {
 
     // The command line is fin's to refuse (2) before any run; the server's refusals keep theirs.
     assert_eq!(
-        rig.fin(&["plugin", "file", "run", IMPORT]).code,
+        rig.fin(&["plugin", "file", IMPORT]).code,
         2,
         "an import needs --from"
     );
     assert_eq!(
-        rig.fin(&["plugin", "file", "run", EXPORT, "--from", "subs.srt"])
+        rig.fin(&["plugin", "file", EXPORT, "--from", "subs.srt"])
             .code,
         2
     );
-    assert_eq!(
-        rig.fin(&["plugin", "file", "run", EXPORT, "--dry-run"])
-            .code,
-        2
-    );
-    let unknown = rig.fin(&["plugin", "file", "run", "plugin:@acme/tools/nope"]);
+    assert_eq!(rig.fin(&["plugin", "file", EXPORT, "--dry-run"]).code, 2);
+    let unknown = rig.fin(&["plugin", "file", "plugin:@acme/tools/nope"]);
     assert_eq!(
         (unknown.code, error_code(&unknown)),
         (3, "PLUGIN_NOT_FOUND")
@@ -226,7 +214,6 @@ fn fin_plugin_file_import_export_round_trip() {
     let bad = rig.fin(&[
         "plugin",
         "file",
-        "run",
         IMPORT,
         "--from",
         "subs.srt",
@@ -241,7 +228,7 @@ fn fin_plugin_file_import_export_round_trip() {
         bad.stdout
     );
     std::fs::write(rig.project.join("notes.txt"), "x").unwrap();
-    let refused = rig.fin(&["plugin", "file", "run", IMPORT, "--from", "notes.txt"]);
+    let refused = rig.fin(&["plugin", "file", IMPORT, "--from", "notes.txt"]);
     assert_eq!(
         (refused.code, error_code(&refused)),
         (3, "FILE_TYPE_REFUSED")
@@ -292,7 +279,7 @@ fn exit_codes_parity() {
             other => support::scripted::basics(other)
                 .unwrap_or_else(|| Reply::fail("INTERNAL", json!({}))),
         });
-        let run = fake.run(&["plugin", "file", "run", IMPORT, "--from", "subs.srt"]);
+        let run = fake.run(&["plugin", "file", IMPORT, "--from", "subs.srt"]);
         let want = fin_errors::find(code).unwrap().class.exit();
         assert_eq!((run.code, error_code(&run)), (want, code), "{}", run.stdout);
     }
