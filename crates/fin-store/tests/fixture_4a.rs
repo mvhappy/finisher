@@ -1,7 +1,7 @@
 //! The scrubbed 4A fixture opens read-only `OLD_LAYOUT` (spec §4.9.5) and holds the state it
 //! was generated with.
 
-mod integration_support;
+use crate::integration_support;
 
 use fin_store::{MAIN, OpenOptions, ReadOnlyReason, Store};
 use integration_support::fixture_4a;

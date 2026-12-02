@@ -6,8 +6,8 @@
 //! Real-lease setup as `tests/cascade.rs`: A (epoch 1) writes, pauses, B takes over
 //! (epoch 2); A's late files reach the follower F before B's.
 
-mod integration_support;
-mod tagged_recover;
+use crate::integration_support;
+use crate::tagged_recover;
 
 use std::collections::BTreeSet;
 use std::fs;

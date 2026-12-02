@@ -3,7 +3,7 @@
 //! and warns `SEGMENTS_MISSING`; a server that cannot restore one warns once its waiting
 //! persists.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::PathBuf;

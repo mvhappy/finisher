@@ -14,6 +14,8 @@
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
+//! - [`customise`]: `settings`, `profiles` and `suggestions` once consumed (8I Task 2): the
+//!   settings' types, bounds, scopes and worst-case size, the fragments' kernel keys and aliases;
 //! - `ui`: the UI contributions and the `preview` key (plan 8K);
 //! - licences (here): `nonCommercial` refused; `unknown`, `copyleft` and `weakCopyleft`
 //!   refused for bundled plugins (installed with no one to accept them); a model off the
@@ -28,6 +30,7 @@
 mod analyzers;
 pub mod compat;
 mod content;
+mod customise;
 mod file_commands;
 mod files;
 pub(crate) mod host_api;
@@ -35,7 +38,7 @@ mod kind;
 mod messages;
 pub mod models;
 mod permissions;
-mod ui;
+pub mod ui;
 
 use std::collections::BTreeSet;
 
@@ -49,6 +52,8 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use content::{UiOnlySoleWarning, ui_only_sole_warnings};
+pub use customise::{MAX_SETTING_STRING, MAX_SETTINGS, MAX_SETTINGS_BYTES, settings_worst_case};
 pub use files::is_package_path;
 
 /// The largest manifest accepted (8A Decision 1).
@@ -73,6 +78,14 @@ pub trait ContentChecks {
     /// the template parser.
     fn format_template(&self, bytes: &[u8]) -> Result<(), String> {
         json_object(bytes)
+    }
+    /// Font family names available in the host's installed font catalogs (built-in plus
+    /// installed packs), for checking theme font tokens (fc §5.6; plan 8K Task 4).
+    fn font_families(&self) -> Vec<String> {
+        crate::manifest::ui::tokens::BUILTIN_FONT_FAMILIES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
     }
 }
 
@@ -204,11 +217,14 @@ pub fn validate(
     // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
     // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
     let manifest: Manifest = serde_json::from_str(text).map_err(|e| {
-        vec![host_api::pre_read(text, ctx).unwrap_or_else(|| {
-            let message = e.to_string();
-            let path = ui::schema_path(text, &message).unwrap_or_default();
-            Invalid::manifest(&path, "schema", message)
-        })]
+        host_api::pre_read(text, ctx)
+            .map(|i| vec![i])
+            .or_else(|| ui::labels::pre_read(text))
+            .unwrap_or_else(|| {
+                let message = e.to_string();
+                let path = ui::schema_path(text, &message).unwrap_or_default();
+                vec![Invalid::manifest(&path, "schema", message)]
+            })
     })?;
     if manifest.manifest_version != 1 {
         return Err(vec![Invalid::manifest(
@@ -228,8 +244,9 @@ pub fn validate(
     files::check(&manifest, files, &mut out);
     messages::check(&manifest, files, &mut out);
     content::check(&manifest, files, ctx, &mut out);
+    customise::check(&manifest, ctx, &mut out);
     analyzers::check(&manifest, &mut out);
-    ui::check(&manifest, ctx, &mut out);
+    ui::check(&manifest, files, ctx, &mut out);
     if out.is_empty() {
         Ok(manifest)
     } else {

@@ -4,7 +4,7 @@
 //! `copy_of` is the copy half alone (`fin style add`); a pack style keeps its own area;
 //! `apply_zone` sets the v1 name, then the area. No builder emits a `preset:` reference.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

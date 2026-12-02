@@ -3,7 +3,7 @@
 // `plugin` family, and serves `test.echo` jobs whose `params.value.op` says what to report or
 // try (`command`: a `plugin.command` run's answer). `kinds.json` beside it, when present, replaces the kinds its `hello` names.
 // `plugin.hook` jobs (7F Task 10) are served when `hooks.json` is beside it (its `hello` then
-// names `plugin.hook` v1): `{handlers: {<handler>: {reply?, sleepMs?, fail?, calls?, crashOn?,
+// names `plugin.hook` v1): `{handlers: {<handler>: {reply?, sleepMs?, fail?, calls?, fullErrors?, crashOn?,
 // lineHolds?}}}`, read at each job (the package is readable to the process; a test sees what a
 // handler got in its job). `crashOn`: the process exits (a crash) when the request's JSON holds
 // that text, as a handler an agent's crafted input breaks would. `lineHolds`: a context of
@@ -75,7 +75,7 @@ async function hook(job) {
     const out = [];
     for (const c of h.calls) {
       const r = await call(c.method, c.params ?? {});
-      out.push(r.error === undefined ? { value: r.value === undefined ? null : "ok" } : { error: r.error.code });
+      out.push(r.error === undefined ? { value: r.value === undefined ? null : "ok" } : h.fullErrors ? { error: r.error.code, message: r.error.message } : { error: r.error.code });
     }
     return { reply: "context", text: JSON.stringify(out) };
   }

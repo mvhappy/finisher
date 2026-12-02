@@ -32,8 +32,8 @@
     "reason": "Opens the server lock file in the server data directory."
   },
   {
-    "path": "src/registry/mod.rs",
-    "reason": "Reads a plugin source directory's manifest in validateManifest; plugin sources are never library paths."
+    "path": "tests/registry_host.rs",
+    "reason": "Builds temporary plugin store trees to test StoreChecks and validate_dir; never reads a library path."
   },
   {
     "path": "src/svg_stage.rs",
@@ -202,5 +202,9 @@
   {
     "path": "tests/ingest_staging_serial.rs",
     "reason": "Builds and inspects temporary ingest staging trees by path; none is a library reader."
+  },
+  {
+    "path": "tests/ingest_finish.rs",
+    "reason": "Builds and inspects temporary ingest staging and project trees by path; none is a library reader."
   }
 ]

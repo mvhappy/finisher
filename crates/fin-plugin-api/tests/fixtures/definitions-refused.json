@@ -1,0 +1,77 @@
+{
+  "about": "Role and saved-prompt files the definitions refuse (8J Task 7): each case is `base` with `patch` applied at the top level (a key set, `null` removes it), or `text` as written. `fin-plugin-api` (tests/definitions_*.rs) and finisherd (test/agent-roles-rust.test.ts) read this one table, so both refuse each case with the same field and reason.",
+  "base": {
+    "role": {
+      "name": "editor",
+      "title": "Editor",
+      "prompt": { "text": "Edit.", "skills": ["timeline-basics"] },
+      "modeCeiling": "auto",
+      "defaultMode": "draft",
+      "models": { "builtin": "a/b" },
+      "rules": [{ "id": "ask-render", "effect": "ask", "command": "render", "where": { "minutesOver": 10, "mode": "draft" } }],
+      "tools": { "allow": ["fin", "Read"] },
+      "budget": { "tokens": 1000 },
+      "spawn": { "roles": ["editor"], "maxChildren": 2 }
+    },
+    "prompt": {
+      "name": "make-shorts",
+      "title": "Make short clips",
+      "role": "clip-finder",
+      "mode": "draft",
+      "template": "Find {{count}} clips about {{topic}}.",
+      "params": [
+        { "name": "count", "type": "int", "min": 1, "max": 20, "default": 5 },
+        { "name": "topic", "type": "string" }
+      ]
+    }
+  },
+  "cases": [
+    { "kind": "role", "text": "{", "field": "", "reason": "notJson" },
+    { "kind": "role", "text": "{\"name\":\"a\",\"name\":\"b\"}", "field": "", "reason": "duplicateKey" },
+    { "kind": "role", "text": "[]", "field": "", "reason": "type" },
+    { "kind": "role", "patch": { "name": "Editor" }, "field": "name", "reason": "pattern" },
+    { "kind": "role", "patch": { "title": null }, "field": "title", "reason": "missing" },
+    { "kind": "role", "patch": { "prompt": { "text": "", "skills": [] } }, "field": "prompt.text", "reason": "empty" },
+    { "kind": "role", "patch": { "prompt": { "text": "x", "skills": ["Not A Topic"] } }, "field": "prompt.skills[0]", "reason": "pattern" },
+    { "kind": "role", "patch": { "modeCeiling": "root" }, "field": "modeCeiling", "reason": "notOneOf" },
+    { "kind": "role", "patch": { "modeCeiling": "draft", "defaultMode": "auto" }, "field": "defaultMode", "reason": "aboveCeiling" },
+    { "kind": "role", "patch": { "models": { "builtin": 4 } }, "field": "models.builtin", "reason": "type" },
+    { "kind": "role", "patch": { "budget": { "tokens": 0 } }, "field": "budget.tokens", "reason": "range" },
+    { "kind": "role", "patch": { "budget": { "gold": 1 } }, "field": "budget.gold", "reason": "unknownField" },
+    { "kind": "role", "patch": { "spawn": { "roles": [], "maxChildren": 0 } }, "field": "spawn.maxChildren", "reason": "range" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "maybe", "command": "render" }] }, "field": "rules[0].effect", "reason": "notOneOf" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "ask", "command": "render" }, { "id": "a", "effect": "ask", "command": "asset.add" }] }, "field": "rules[1].id", "reason": "duplicate" },
+    { "kind": "role", "patch": { "rules": [{ "id": "default.plugin-install", "effect": "deny", "command": "plugin.install" }] }, "field": "rules[0].id", "reason": "reservedId" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "allow", "command": "agent.approve" }] }, "field": "rules[0].command", "reason": "neverSessionScope" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "allow", "command": "review.decide.x" }] }, "field": "rules[0].command", "reason": "neverSessionScope" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "ask", "command": "Render" }] }, "field": "rules[0].command", "reason": "pattern" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "ask", "command": "render", "layer": "managed" }] }, "field": "rules[0].layer", "reason": "unknownField" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "ask", "command": "render", "where": { "unlicensedDownload": true } }] }, "field": "rules[0].where.unlicensedDownload", "reason": "unknownField" },
+    { "kind": "role", "patch": { "rules": [{ "id": "pricey", "effect": "deny", "command": "render", "where": { "mode": "draft", "costOver": 5 } }] }, "field": "rules[0].where.costOver", "reason": "notSupported" },
+    { "kind": "role", "patch": { "rules": [{ "id": "a", "effect": "ask", "command": "plugin:*/x", "where": { "pluginHolds": ["net", "net"] } }] }, "field": "rules[0].where.pluginHolds[1]", "reason": "duplicate" },
+    { "kind": "role", "patch": { "tools": { "allow": [] } }, "field": "tools.allow", "reason": "empty" },
+    { "kind": "role", "patch": { "tools": { "allow": ["fin", "agent.approve"] } }, "field": "tools.allow[1]", "reason": "unknownTool" },
+    { "kind": "role", "patch": { "critic": false }, "field": "critic", "reason": "notOneOf" },
+    { "kind": "role", "patch": { "extra": 1 }, "field": "extra", "reason": "unknownField" },
+    { "kind": "role", "patch": { "budget": { "tokens": 1.5 } }, "field": "budget.tokens", "reason": "notInt" },
+
+    { "kind": "prompt", "text": "{", "field": "", "reason": "notJson" },
+    { "kind": "prompt", "patch": { "name": "Make Shorts" }, "field": "name", "reason": "pattern" },
+    { "kind": "prompt", "patch": { "title": "" }, "field": "title", "reason": "empty" },
+    { "kind": "prompt", "patch": { "mode": "root" }, "field": "mode", "reason": "notOneOf" },
+    { "kind": "prompt", "patch": { "extra": true }, "field": "extra", "reason": "unknownField" },
+    { "kind": "prompt", "patch": { "template": "Find {{count}} clips about {{subject}}." }, "field": "template", "reason": "unknownSlot" },
+    { "kind": "prompt", "patch": { "template": "Find {{ count }} clips." }, "field": "template", "reason": "strayBraces" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "count", "type": "int" }, { "name": "count", "type": "string" }] , "template": "{{count}}" }, "field": "params[1].name", "reason": "duplicate" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "constructor", "type": "string" }], "template": "{{constructor}}" }, "field": "params[0].name", "reason": "prototypeName" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "pick", "type": "enum" }], "template": "{{pick}}" }, "field": "params[0].values", "reason": "missing" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "pick", "type": "enum", "values": ["a", "a"] }], "template": "{{pick}}" }, "field": "params[0].values[1]", "reason": "duplicate" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "n", "type": "string", "min": 1 }], "template": "{{n}}" }, "field": "params[0].min", "reason": "notForType" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "n", "type": "int", "values": ["1"] }], "template": "{{n}}" }, "field": "params[0].values", "reason": "notForType" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "n", "type": "int", "min": 5, "max": 1 }], "template": "{{n}}" }, "field": "params[0].max", "reason": "minAboveMax" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "n", "type": "int", "max": 3, "default": 9 }], "template": "{{n}}" }, "field": "params[0].default", "reason": "badDefault" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "pick", "type": "enum", "values": ["a"], "default": "b" }], "template": "{{pick}}" }, "field": "params[0].default", "reason": "badDefault" },
+    { "kind": "prompt", "patch": { "params": [{ "name": "n", "type": "float" }], "template": "{{n}}" }, "field": "params[0].type", "reason": "notOneOf" },
+    { "kind": "prompt", "patch": { "budget": { "tokens": -1 } }, "field": "budget.tokens", "reason": "range" }
+  ]
+}

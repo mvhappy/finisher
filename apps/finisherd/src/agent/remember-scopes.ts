@@ -4,6 +4,7 @@ import { type Approval, type FinError, portableRootOf, type RememberScope } from
 import { finError } from "../errors.ts";
 import { hostPathOf, hostPathsIn, inSessionWorkspace } from "./host-paths.ts";
 import { cardPortable } from "./portable-names.ts";
+import { UNRESOLVED_PLUGIN } from "./rules-plugin-holds.ts";
 import { exactlyRememberable } from "./remembered-file.ts";
 import { SHELL_TOOLS } from "./shell-tools.ts";
 
@@ -13,11 +14,26 @@ import { SHELL_TOOLS } from "./shell-tools.ts";
  */
 export const NEVER_REMEMBERED: ReadonlySet<string> = new Set(["workspace.gc"]);
 
-/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs), nor for a command in `NEVER_REMEMBERED` (a card stored before that rule too). */
+/**
+ * Whether a command or RPC name is never remembered: one of `NEVER_REMEMBERED`, or a call whose
+ * plugin cannot be resolved (`plugin:?/…`, 8J Task 4: an allow of it would lift whatever plugin
+ * the name later stands for).
+ */
+export const neverRemembered = (name: string): boolean => NEVER_REMEMBERED.has(name) || name.startsWith(UNRESOLVED_PLUGIN);
+
+/** Whether a card offers "remember": not when its server-written subject says `remember: false` (module docs), nor for a command or RPC `neverRemembered` names (a card stored before that rule too). */
 export const rememberable = (a: Pick<Approval, "subject">): boolean => {
-  const s = a.subject as { remember?: unknown; rpc?: unknown } | null;
-  return s?.remember !== false && !(typeof s?.rpc === "string" && NEVER_REMEMBERED.has(s.rpc));
+  const s = a.subject as { remember?: unknown; rpc?: unknown; command?: unknown } | null;
+  const never = (v: unknown) => typeof v === "string" && neverRemembered(v);
+  return s?.remember !== false && !never(s?.rpc) && !never(s?.command);
 };
+
+/** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
+export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown }): FinError {
+  const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
+  const why = typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
+  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
+}
 
 /** Every scope a card may offer, in the order a client shows them. */
 export const REMEMBER_SCOPES: readonly RememberScope[] = ["session", "projectLocal", "project"];

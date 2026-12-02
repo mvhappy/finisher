@@ -1,6 +1,6 @@
 //! Chain resolution (sub-project 4 spec §3.6 steps 4–8, §3.5, §3.9): unit cases.
 
-mod chain_support;
+use crate::chain_support;
 
 use chain_support::*;
 

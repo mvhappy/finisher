@@ -1,7 +1,7 @@
 //! Store integration, lease side (plan Task 11): takeover, the ordering rule after an
 //! acquisition, a folder that vanishes and returns, confirmed takeover on sync folders.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,12 @@ fn takeover_after_writer_stops() {
     let mut b = e.open("b");
     // B's first attempt (a write's) starts its observations of A's beat.
     b.acquire_for_test(MAIN);
-    drop(a); // the writer stops without a clean close (a crash): nothing is released
+    // The writer stops without a clean close (a crash) with a row not yet exported: its lease
+    // is left unreleased by design (Task 5a). With nothing unexported, a dropped lease is
+    // released by its table's beat thread, which races the table's stop in the same drop: a
+    // loaded host let the release land and B took the lease at once (#1043).
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
+    drop(a);
     e.advance(44);
     poll_try(&e, &mut b);
     assert_eq!(
@@ -296,6 +301,9 @@ fn takeover_on_a_sync_folder_needs_confirmation() {
     let a1 = commit(&mut a, "t1", vec![asset("/m/a.mov")]).bindings["$a"].clone();
     e.flush(&mut a);
     let mut b = e.open("b");
+    // A crash with a row not yet exported: left unreleased, not released by the beat thread
+    // racing this drop (see `takeover_after_writer_stops`).
+    commit(&mut a, "t2", vec![insert(0, &a1)]);
     drop(a);
     // Never automatic on a sync folder, however long the holder is gone. It looks stale
     // only after 300 s there (SYNC-8: a 60 s heartbeat, a 240 s self-fence).

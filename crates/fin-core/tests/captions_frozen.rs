@@ -3,8 +3,8 @@
 //! mean the frozen v1 values forever, whatever the catalogue (`captions::presets`) offers.
 //! Animation kinds are code, pinned by a golden.
 
-mod common;
-mod eval_common;
+use crate::common;
+use crate::eval_common;
 
 use std::collections::BTreeMap;
 

@@ -4,6 +4,7 @@
 // no catalogue: the live check was the run's evidence); an agent's job carries its session's
 // branch; an analyzer's models are registered with the manager before `need`; the source lists
 // only enabled, active code plugins and marks the bundled ones.
+import { analyzerAuthorization, type CallDecision } from "../src/agent/egress-authorization.ts";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type FinError, type Mode, type Principal, SCOPES, type Session } from "@finisher/contracts";
@@ -11,7 +12,7 @@ import type { JobRights } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { agentJobPolicy } from "../src/agent/job-policy.ts";
-import { setAnalyzerSource } from "../src/analysis/choose.ts";
+import { chooseAnalyzer, setAnalyzerSource } from "../src/analysis/choose.ts";
 import type { MakingModels, ModelManager } from "../src/analysis/models.ts";
 import { analysisRunsOf } from "../src/analysis/run-wiring.ts";
 import { analyzerSourceOf } from "../src/analysis/run-wiring.ts";
@@ -77,7 +78,7 @@ async function wired(o: { models?: boolean; ready?: boolean; mode?: Mode } = {})
     sessionOf: (p) => (p.id === AGENT.id ? ({ rootBranch: "main", mode: o.mode ?? "draft", base: { branch: "main" } } as unknown as Session) : undefined),
     ort: () => ({ dir: r.cold.ortDir, version: "1.31.0" }),
   });
-  const run = (req: Partial<AnalysisRunRequest>, principal: Principal = LOCAL) => Effect.runPromise(Effect.result(runs.run(principal, { projectId: P1, asset: "a1", kind: "transcript", analyzer: `${ID}:transcribe`, ...req })));
+  const run = (req: Partial<AnalysisRunRequest>, principal: Principal = LOCAL, decided: CallDecision = {}) => Effect.runPromise(Effect.result(runs.run(principal, { projectId: P1, asset: "a1", kind: "transcript", analyzer: `${ID}:transcribe`, ...req }, decided)));
   return { r, run, calls };
 }
 
@@ -149,7 +150,11 @@ describe("a plan session's analysis", () => {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     const plan = { id: AGENT.id, mode: "plan" } as unknown as Session;
     r.cold.engine.admit(agentJobPolicy({ get: (id) => (id === AGENT.id ? plan : undefined) }));
-    const got = await run({ params: reads }, agent);
+    // As the command rules decided it (8J Task 4 review): the admission refuses an agent's analysis
+    // without it, and dispatch refuses one with no basis. The probe can send data out, so the
+    // person's yes on its egress card let it through (an `approval` basis stands at dispatch).
+    const row = await Effect.runPromise(chooseAnalyzer("transcript", undefined, P1, `${ID}:transcribe`));
+    const got = await run({ params: reads }, agent, { authorization: { ...analyzerAuthorization(row), basis: { kind: "approval" } } });
     if (got._tag === "Failure") throw new Error(JSON.stringify(got.failure));
     expect(got.success).toMatchObject({ state: "ready", cached: false });
     const job = await Effect.runPromise(r.cold.engine.get(got.success.job!));

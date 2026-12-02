@@ -12,9 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FinError, type JobView, type Principal, requiredScopes, ruleOf, type Session } from "@finisher/contracts";
 import { type FormatTemplate, type PreflightReport, type RenderParams, SCHEMA_VERSION } from "@finisher/core-types";
-import { Engine, probe, templateFind } from "@finisher/fin-node";
+import { Engine, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { renderMinutes } from "../src/agent/render-minutes.ts";
@@ -30,6 +31,7 @@ import { exportScopes } from "../src/media/destination.ts";
 import { type PackTemplate, render, type RenderRpcDeps } from "../src/media/render.ts";
 import { closeTestEngines, failure, OWNER, run, testEngine } from "./support/jobs.ts";
 import { makeAv1Fixture } from "./support/media.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const GPU_REQUIRED = process.env.FIN_REQUIRE_GPU === "1";
 const LOCAL = { kind: "local", id: "local", human: true, scopes: [] } as unknown as Principal;
@@ -61,8 +63,8 @@ const CLIP_FOLDER = "01jf000000000000000000c1p1";
 const FORMATS = "@finisher/formats";
 const FORMAT_NAMES = ["social-9x16-1080p", "master-16x9-1080p", "master-16x9-2160p", "av1-web"];
 const first = (name: string): FormatTemplate => {
-  const t = templateFind(name);
-  if (t === null) throw new Error(`${name} is first-party`);
+  const t = packTemplate(name);
+  if (t === null) throw new Error(`${name} is in the formats pack`);
   return t;
 };
 
@@ -381,7 +383,7 @@ describe("the long-render rule's head (#20)", () => {
   test("render_renders_the_measured_rev: a commit between the policy and the render lengthens nothing rendered", async () => {
     const s = await setup();
     const projects: ChainProjects = { isOpen: () => true, dirOf: () => s.p.dir, resolveBranch: (_p, ref) => Effect.succeed(ref), branches: () => Effect.succeed([]) };
-    const policy = commandRules({ layers: () => ({ rules: BUNDLED_ROLES.get("editor")!.rules, projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
+    const policy = commandRules({ layers: () => ({ rules: [...BUNDLED_ROLES.get("editor")!.rules, ...DEFAULT_RULES], projects: new Map() }) }, { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps.registry) });
     const req = { projectId: s.p.id, template: "av1-web", wait: false };
     const decide = () => Effect.runPromise(policy({ tag: "media.render", rule: ruleOf("media.render"), principal: AGENT, payload: req, projects, projectIds: [s.p.id] }));
     // The policy measures the whole timeline at rev 1 (half a second): no ask, the read carried.

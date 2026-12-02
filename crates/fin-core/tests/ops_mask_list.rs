@@ -4,7 +4,7 @@
 //! track of its timeline, no cycle; checked on the final graph) and a source kind this build
 //! does not know kept verbatim. Ops are built from JSON, as a client or a record carries them.
 
-mod common;
+use crate::common;
 
 use common::ids_json::ids_cover_every_id_in_json;
 use common::*;

@@ -79,6 +79,10 @@ pub const CODES: &[Entry] = &[
     // validation; a tool whose gesture the client does not draw (it skips the tool).
     Entry::typed::<UiSpaceUnknown>(F, Validation),
     Entry::typed::<UiToolGestureUnsupported>(F, Validation),
+    // U7 and the accessibility lint (8K Task 6, fc §5.1, §5.16): a surface reaching a writer an
+    // agent cannot call; a button, tool, handle or rail item without a label.
+    Entry::typed::<UiAgentParity>(F, Validation),
+    Entry::typed::<UiLabelMissing>(F, Validation),
     // The lifecycle (8A Task 9b): a plan gone or expired, or no longer what is installed;
     // nothing installed under that id; that version already installed; an older version
     // without `--allow-downgrade`; a bundled plugin (it updates with the app).

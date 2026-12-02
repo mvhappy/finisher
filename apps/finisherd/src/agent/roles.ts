@@ -7,7 +7,7 @@
 //
 // - **Identity** (8J Task 5, plugins-first-class §3.2, §4.1): a role is its qualified id,
 //   `<pack>:<name>` (the bundled files take `@finisher/agents`'s, Decision 7), and the SHA-256
-//   of its file's RFC 8785 canonical JSON (`canonicalSha256`, fin-node). A session records both.
+//   of its file's RFC 8785 canonical JSON (fin-plugin-api's, through `parseRole`). A session records both.
 // - **Critic** is what a role declares (`critic: true`), never its name: it brings the critic's
 //   branch rule and the `by: critic` attribution; which critics the `auto` merge gate accepts is
 //   the person's record (`reviews/policy.ts`, `agent/critics.ts`).
@@ -19,9 +19,12 @@
 //   say (a file that names them is `ROLE_INVALID`), the loader fills them: layer `role`,
 //   source `role:<name>`, `createdAt` 0 (bundled data has no creation time). A role `allow`
 //   never overrides another layer's `ask` or `deny` (evaluation, `rules.ts`), so it cannot widen;
-//   a literal `allow` naming a human-only scope is refused here as an obvious authoring mistake
+//   a literal `allow` naming a scope no session may hold is refused as an obvious authoring mistake
 //   (scopes gate on their own). A rule naming `where.costOver` is refused (`notSupported`, #185:
 //   no per-call cost estimate yet, `rules-unknown-where.ts`): a shipped role never holds one.
+//   The server's own rules are the `default` layer (`default-rules.ts`, 8J Task 4), which every
+//   role inherits: a rule id starting `default.` is refused (`reservedId`), so a role can neither
+//   drop nor redefine one.
 // - **Tools.** `tools.allow` is the allow-set of tool names: the built-in agent's (`fin`,
 //   `workspace_*`) and the Claude Code vocabulary 7D builds `--tools` from (the CLI enables
 //   exactly the named tools it maps, plan 7D Decision 2; a tool a newer CLI adds stays off). A
@@ -29,15 +32,20 @@
 // - **Skills** are `fin guide` topics (7G): slugs the server resolves; the prompt only names them.
 // - **Spawn.** `spawn.roles` are the roles a session of this one may start as children
 //   (Decision 17); every name must be another file in the directory (itself included).
-// - **A bad file** fails the server's start: `ROLE_INVALID {file, field, reason}`.
+// - **Where the schema lives** (8J Task 7, plugins-first-class §3.2): in Rust,
+//   `fin_plugin_api::definitions` (`RoleDefinition`, generated into `@finisher/core-types`),
+//   reached through fin-node's `parseRole`, so a pack's role is refused at install validation for
+//   what refuses it here, with the same field and reason. The scopes a role may not allow are
+//   the contracts' `NEVER_SESSION_SCOPES`, which the crate mirrors. Here stay only the checks
+//   that need the directory: the file is named for its role, and `spawn.roles` name roles in it.
+// - **A bad file** fails the server's start: `ROLE_INVALID {file, field, reason}`, `reason` the
+//   crate's stable word (`reservedId`, `neverSessionScope`, `notSupported`, ...) or this
+//   reader's (`nameMismatch`, `unknownRole`, `notPack`).
 import { readdirSync, readFileSync } from "node:fs";
-import { Mode, type Harness, ROLE_ID_PATTERN, Rule, RuleCommand, RuleEffect, RuleWhere, type BudgetSpec } from "@finisher/contracts";
-import { canonicalSha256 } from "@finisher/fin-node";
-import { Schema } from "effect";
+import { type Harness, type Mode, ROLE_ID_PATTERN, type Rule, type BudgetSpec } from "@finisher/contracts";
+import { parseRole } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { bundledAgentsPack } from "../plugins/bundled-packs.ts";
-import { NEVER_SESSION_SCOPES } from "./credentials.ts";
-import { roleCostOverReason, unknownWhereOf } from "./rules-unknown-where.ts";
 
 export interface Role {
   /** The qualified id, `<pack>:<name>` (§4.4). */
@@ -65,117 +73,43 @@ export interface Role {
 /** `plan` < `draft` < `auto`. */
 export const MODE_RANK: Readonly<Record<Mode, number>> = { plan: 0, draft: 1, auto: 2 };
 
-/** The tool names a role may allow: the built-in agent's, and Claude Code's (spec §4.5). */
+/** The tool names a role may allow: the built-in agent's, and Claude Code's (spec §4.5); `fin_plugin_api`'s `ROLE_TOOLS`, which checks them. */
 export const KNOWN_TOOLS: ReadonlySet<string> = new Set([
   "fin", "workspace_read", "workspace_write", "workspace_list",
   "Read", "Edit", "Write", "Grep", "Glob", "Bash", "WebFetch", "WebSearch",
 ]);
 
-const Slug = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/), Schema.isMaxLength(64));
-const Text = Schema.String.check(Schema.isMinLength(1));
-const Positive = Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1));
-const Model = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200));
-
-/** A rule as a role file writes it. */
-const RoleRule = Schema.Struct({
-  id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
-  effect: RuleEffect,
-  command: RuleCommand,
-  where: Schema.optionalKey(RuleWhere),
-});
-
-const RoleFile = Schema.Struct({
-  name: Slug,
-  title: Text,
-  prompt: Schema.Struct({ text: Text, skills: Schema.Array(Slug) }),
-  modeCeiling: Mode,
-  defaultMode: Mode,
-  models: Schema.Struct({
-    builtin: Schema.optionalKey(Model),
-    claudeCode: Schema.optionalKey(Model),
-    codex: Schema.optionalKey(Model),
-    local: Schema.optionalKey(Model),
-  }),
-  rules: Schema.Array(RoleRule),
-  tools: Schema.Struct({ allow: Schema.Array(Schema.String).check(Schema.isMinLength(1)) }),
-  budget: Schema.Struct({
-    tokens: Schema.optionalKey(Positive),
-    moneyMicros: Schema.optionalKey(Positive),
-    wallMs: Schema.optionalKey(Positive),
-    modelCallsPerRun: Schema.optionalKey(Positive),
-    toolCallsPerRun: Schema.optionalKey(Positive),
-  }),
-  spawn: Schema.optionalKey(Schema.Struct({ roles: Schema.Array(Slug), maxChildren: Schema.optionalKey(Schema.Number.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 8 }))) })),
-  critic: Schema.optionalKey(Schema.Literal(true)),
-});
-
-type Path = ReadonlyArray<PropertyKey>;
-
-/** The first failing path of a schema issue. */
-function issuePath(issue: unknown, at: Path = []): Path {
-  const i = issue as { _tag?: string; path?: Path; issue?: unknown; issues?: readonly unknown[] };
-  if (i._tag === "Pointer") return issuePath(i.issue, [...at, ...(i.path ?? [])]);
-  if (i.issues !== undefined && i.issues.length > 0) return issuePath(i.issues[0], at);
-  if (i.issue !== undefined) return issuePath(i.issue, at);
-  return at;
+function invalid(file: string, field: string, reason: string, words: string = reason): never {
+  throw finError("ROLE_INVALID", `role file ${file}: ${field === "" ? "" : `${field}: `}${words}`, { file, field, reason }, `fix ${file} (role schema v1, fin_plugin_api::definitions)`);
 }
 
-const fieldOf = (p: Path): string => p.reduce<string>((s, k) => (typeof k === "number" ? `${s}[${k}]` : s === "" ? String(k) : `${s}.${String(k)}`), "");
-
-function invalid(file: string, field: string, reason: string): never {
-  throw finError("ROLE_INVALID", `role file ${file}: ${field === "" ? "" : `${field}: `}${reason}`, { file, field, reason }, `fix ${file} (role schema v1, agent/roles.ts)`);
-}
-
-/** The first line of a schema error, without the path lines. */
-const firstLine = (m: string): string => m.split("\n")[0] ?? m;
-
-function decodeRole(raw: unknown, file: string, pack: string, sha256: string): Role {
-  let r: typeof RoleFile.Type;
-  try {
-    r = Schema.decodeUnknownSync(RoleFile)(raw, { onExcessProperty: "error" });
-  } catch (e) {
-    const err = e as { issue?: unknown; message?: string };
-    return invalid(file, fieldOf(issuePath(err.issue)), firstLine(err.message ?? "invalid"));
-  }
-  if (file !== `${r.name}.json`) invalid(file, "name", `must match the file name (${r.name}.json)`);
-  if (MODE_RANK[r.defaultMode] > MODE_RANK[r.modeCeiling]) invalid(file, "defaultMode", `above the role's modeCeiling (${r.modeCeiling})`);
-  r.tools.allow.forEach((t, i) => {
-    if (!KNOWN_TOOLS.has(t)) invalid(file, `tools.allow[${i}]`, `${t} is not a tool name (allowed: ${[...KNOWN_TOOLS].join(", ")})`);
-  });
-  const seen = new Set<string>();
-  r.rules.forEach((x, i) => {
-    if (seen.has(x.id)) invalid(file, `rules[${i}].id`, `${x.id} is used twice`);
-    seen.add(x.id);
-    if (x.effect === "allow" && [...NEVER_SESSION_SCOPES].some((s) => x.command === s || x.command.startsWith(`${s}.`))) {
-      invalid(file, `rules[${i}].command`, `a role cannot allow ${x.command}: no session may hold it`);
-    }
-    if (unknownWhereOf(x.where) !== undefined) invalid(file, `rules[${i}].where.costOver`, roleCostOverReason(x.id));
-  });
-  const rules: Rule[] = r.rules.map((x) => ({ ...x, layer: "role", source: `role:${r.name}`, createdAt: 0 }));
-  return { ...r, id: `${pack}:${r.name}`, sha256, rules } as Role;
+function decodeRole(text: string, file: string, pack: string): Role {
+  const parsed = parseRole(text);
+  if (!parsed.ok) return invalid(file, parsed.field, parsed.reason, parsed.message);
+  const r = parsed.definition;
+  if (file !== `${r.name}.json`) invalid(file, "name", "nameMismatch", `must match the file name (${r.name}.json)`);
+  const rules: Rule[] = r.rules.map((x) => ({ ...x, layer: "role", source: `role:${r.name}`, createdAt: 0 }) as Rule);
+  return { ...r, id: `${pack}:${r.name}`, sha256: parsed.sha256, rules } as Role;
 }
 
 /** The roles in `dir` (the bundled `roles/` by default), by name; their ids are `<pack>:<name>`. */
 export function loadRoles(dir: URL = new URL("./roles/", import.meta.url), pack: string = bundledAgentsPack()): ReadonlyMap<string, Role> {
   // A qualified id is `@publisher/name:<local>` (§4.4); any local name fits after a valid pack.
-  if (!ROLE_ID_PATTERN.test(`${pack}:x`) || !pack.startsWith("@")) invalid("", "pack", `${JSON.stringify(pack)} is not a pack id (@publisher/name)`);
+  if (!ROLE_ID_PATTERN.test(`${pack}:x`) || !pack.startsWith("@")) invalid("", "pack", "notPack", `${JSON.stringify(pack)} is not a pack id (@publisher/name)`);
   const roles = new Map<string, Role>();
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
-    let raw: unknown;
-    let sha256 = "";
+    let text = "";
     try {
-      const text = readFileSync(new URL(f, dir), "utf8");
-      raw = JSON.parse(text);
-      sha256 = canonicalSha256(text);
+      text = readFileSync(new URL(f, dir), "utf8");
     } catch (e) {
-      invalid(f, "", `not JSON: ${(e as Error).message}`);
+      invalid(f, "", "unreadable", `cannot be read (${String((e as { code?: unknown }).code ?? "error")})`);
     }
-    const role = decodeRole(raw, f, pack, sha256);
+    const role = decodeRole(text, f, pack);
     roles.set(role.name, role);
   }
   for (const role of roles.values()) {
     role.spawn?.roles.forEach((n, i) => {
-      if (!roles.has(n)) invalid(`${role.name}.json`, `spawn.roles[${i}]`, `${n} is not a role in this directory`);
+      if (!roles.has(n)) invalid(`${role.name}.json`, `spawn.roles[${i}]`, "unknownRole", `${n} is not a role in this directory`);
     });
   }
   return roles;

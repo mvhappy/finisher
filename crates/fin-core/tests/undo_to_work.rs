@@ -3,7 +3,7 @@
 //! decoded once per plan and each step's map and footprints are prepared once, not once per
 //! unit (which made `undo --to` of 400 units quadratic). Counted, not timed.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

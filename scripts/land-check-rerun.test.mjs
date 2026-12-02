@@ -6,6 +6,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { failedFiles, rerunVerdict, unpinned } from "./land-vitest.mjs";
+import { fileURLToPath } from "node:url";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
 // setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
@@ -304,21 +305,22 @@ function onlyTools(tools) {
   }
   return dir;
 }
-const BASH = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout.trim();
+// At load, so it must not throw where there is no `sh` (Windows, whose tests skip: SKIP).
+const BASH = spawnSync("sh", ["-c", "command -v bash"], { encoding: "utf8" }).stdout?.trim() ?? "bash";
 const broken = (path, env = {}) => {
   const s = setup();
   return spawnSync(BASH, ["-e", "-o", "pipefail", "scripts/land-check.sh"], { cwd: s.root, encoding: "utf8", env: { HOME: process.env.HOME, PATH: path, LAND_BASE: "HEAD", LAND_HEAD: "HEAD", ...env } });
 };
 const MACHINE = (t) => new RegExp(`^land-check: ${t} not found on PATH \\(.*\\): the queue machine's environment is broken, not this branch$`, "m");
 
-test("a tool missing from PATH fails at once, exit 2, before any step, blaming the machine, not the branch", { skip: SKIP }, () => {
+test("a tool missing from PATH fails at once, exit 75, before any step, blaming the machine, not the branch", { skip: SKIP }, () => {
   const r = broken(onlyTools(["git"]));
-  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
   for (const t of ["node", "cargo", "rustc", "pnpm", "cargo-deny"]) assert.match(r.stderr, MACHINE(t), t);
   assert.doesNotMatch(r.stdout, /===/, "no step ran");
   // The plan alone needs node and cargo only.
   const p = broken(onlyTools(["git", "node"]), { LAND_CHECK_PLAN: "1" });
-  assert.equal(p.status, 2);
+  assert.equal(p.status, 75);
   assert.match(p.stderr, MACHINE("cargo"));
   assert.doesNotMatch(p.stderr, /pnpm not found/);
 });
@@ -330,17 +332,92 @@ test("cargo-deny is not needed with FIN_SKIP_DENY=1; cargo-nextest only with LAN
   const skip = broken(onlyTools(base), { ...env, FIN_SKIP_DENY: "1" });
   assert.doesNotMatch(skip.stderr, /not found on PATH/, skip.stderr);
   const deny = broken(onlyTools(base), env);
-  assert.equal(deny.status, 2);
+  assert.equal(deny.status, 75);
   assert.match(deny.stderr, MACHINE("cargo-deny"));
   const nx = broken(onlyTools([...base, "cargo-deny"]), { ...env, LAND_RUST_RUNNER: "nextest" });
-  assert.equal(nx.status, 2);
+  assert.equal(nx.status, 75);
   assert.match(nx.stderr, MACHINE("cargo-nextest"));
   const auto = broken(onlyTools([...base, "cargo-deny"]), env);
   assert.doesNotMatch(auto.stderr, /cargo-nextest not found/, "without the demand a missing nextest falls back");
 });
 
-test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", () => {
-  const r = spawnSync(process.execPath, [new URL("./land-plan.mjs", import.meta.url).pathname, "--changed", "/dev/null"], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", env: { PATH: onlyTools([]) } });
+test("too little free disk fails the disk step first with exit 75, naming the machine, not the branch", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["x", "-", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_MIN_FREE_GB: "99999999" });
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(r.stderr, /^land-check: the machine has only \d+ GB free where \. is \(need 99999999\): .*the landing itself is not at fault$/m);
+  assert.match(r.stdout, /disk +FAILED \(exit 75\)/);
+  assert.match(r.stdout, /^land-check: FAILED \(exit 75\)/m);
+  assert.doesNotMatch(r.stdout, /=== land-check: x:/, "no later step ran");
+  // With room, the same check goes on past the disk step.
+  const ok = check(s, [["x", "-", "true", "-"]], { LAND_CHECK_SKIP_SETUP: "0", LAND_CACHE_DIR: join(fixtureRoot({}), "cache"), LAND_MIN_FREE_GB: "0" });
+  assert.match(ok.stdout, /--- land-check: disk ok/, ok.stdout + ok.stderr);
+});
+
+test("a step that exits 75 with the others passing exits the check 75, naming the step: the machine, not the branch", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["first", "-", "true"], ["skew builds", "-", "echo no room; exit 75"], ["last", "-", "true"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(summary(r), /skew builds +FAILED \(exit 75\)/);
+  assert.match(summary(r), /last +ok/, "the other steps still ran");
+  assert.match(r.stdout, /^land-check: FAILED \(exit 75\)/m);
+  assert.match(r.stdout, /^land-check: the machine is not fit for a check: skew builds \(/m);
+});
+
+test("a 75 step beside a step that exits 1 fails the check 1: the branch is at fault too", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["skew builds", "-", "exit 75"], ["gates", "-", "exit 1"]]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /the machine is not fit/);
+  // Whatever the order, and for any other non-zero status.
+  for (const steps of [[["gates", "-", "exit 1"], ["skew builds", "-", "exit 75"]], [["skew builds", "-", "exit 75"], ["other", "-", "exit 2"]]]) {
+    assert.equal(check(s, steps).status, 1, JSON.stringify(steps));
+  }
+});
+
+test("a step killed by a signal is not a machine fault, even beside a 75 step", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["skew builds", "-", "exit 75"], ["killed", "-", 'kill -KILL "$BASHPID"']]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(summary(r), /killed +FAILED \(exit 137\)/);
+  assert.doesNotMatch(r.stdout, /the machine is not fit/);
+});
+
+test("a parallel group where one member exits 75 and the rest pass exits the check 75; with a failing member, 1", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "true", "-"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(summary(r), /client gates +FAILED \(exit 75\)/);
+  assert.match(summary(r), /vitest +ok/);
+  assert.match(r.stdout, /^land-check: the machine is not fit for a check: client gates \(/m);
+  const mixed = check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "exit 1", "-"]]);
+  assert.equal(mixed.status, 1, mixed.stdout + mixed.stderr);
+  // Serial, as CI runs a group: the same verdicts.
+  assert.equal(check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "true", "-"]], { LAND_CHECK_SERIAL: "1" }).status, 75);
+});
+
+test("a 75 step is never rerun (a machine fault is not a flake); a flaky one beside it still passes its rerun", { skip: SKIP }, () => {
+  const s = setup();
+  const count = join(s.target, "count");
+  const r = check(s, [["rust tests", "tests", `echo x >> ${count}; exit 75`, `echo rerun >> ${count}`], ["other", "tests", "true", "-"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.equal(readFileSync(count, "utf8"), "x\n", "ran once, no rerun");
+  assert.doesNotMatch(r.stdout, /rerun of what failed/);
+  // Beside a test step that fails then passes alone, the verdict is still the 75.
+  testsList(s.root, s.target, [["t", binary(s.target, "flaky", 1, s.log)]]);
+  const both = check(s, [RUST, ["skew builds", "tests", "exit 75", "-"]]);
+  assert.equal(both.status, 75, both.stdout + both.stderr);
+  assert.match(summary(both), /rust tests +ok \(1 failed then passed on rerun/);
+});
+
+test("LAND_CHECK_FAIL_FAST=1: the first failing step ends the check with its own verdict, 75 or 1", { skip: SKIP }, () => {
+  const s = setup();
+  assert.equal(check(s, [["a", "-", "exit 75"], ["b", "-", "true"]], { LAND_CHECK_FAIL_FAST: "1" }).status, 75);
+  assert.equal(check(s, [["a", "-", "exit 1"], ["b", "-", "true"]], { LAND_CHECK_FAIL_FAST: "1" }).status, 1);
+});
+
+test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", { skip: process.platform === "win32" && "/dev/null and a PATH-only environment (land runs on POSIX queue machines)" }, () => {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL("./land-plan.mjs", import.meta.url)), "--changed", "/dev/null"], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", env: { PATH: onlyTools([]) } });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /^land-check: cargo not found on PATH \(.*\): the queue machine's environment is broken, not this branch$/m);
 });
@@ -365,8 +442,8 @@ test("FIN_NODE_TEST_PREBUILT=1 reaches the test group only, and only after a fin
 });
 
 test("packages/fin-node/test/build.ts under FIN_NODE_TEST_PREBUILT=1: no build, the sweep still runs, missing files fail", { skip: SKIP }, () => {
-  const build = new URL("../packages/fin-node/test/build.ts", import.meta.url).pathname;
-  const native = new URL("../packages/fin-node/test/native/", import.meta.url).pathname;
+  const build = fileURLToPath(new URL("../packages/fin-node/test/build.ts", import.meta.url));
+  const native = fileURLToPath(new URL("../packages/fin-node/test/native/", import.meta.url));
   const run = (env, code = "m.default();") => {
     const bin = fixtureRoot({});
     const log = join(bin, "pnpm.log");

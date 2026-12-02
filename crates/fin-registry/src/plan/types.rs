@@ -123,7 +123,10 @@ pub struct PlanModel {
 /// runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
 /// {names}` (one the planned version lists as a retired alias: it stops running), `previewApi
 /// {kinds}` (the preview contribution kinds it contributes, which the host may change in a
-/// minor, fc §3.14).
+/// minor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall
+/// below WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),
+/// `uiOnlySole {command}` (a `ui`-only command when the manifest exposes no
+/// analyzer, slot or agent-callable read command, fc §5.15).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanWarning {

@@ -5,7 +5,7 @@
 //! migration 0004 adds the `drops` index; and a project the 4C store wrote opens, migrates and
 //! rebuilds to identical state.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
