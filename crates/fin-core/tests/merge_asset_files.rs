@@ -8,7 +8,7 @@
 //!   hashed or converted the same file on both branches) is already present: left out, no
 //!   conflict, nothing committed. Different values still conflict (`SAME_PARAM`).
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

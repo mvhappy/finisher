@@ -4,7 +4,7 @@
 //! reads records only, then sees nothing left; later merges read the marked records as present.
 //! A branch stuck before the mark existed recovers on its next merge.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

@@ -234,6 +234,26 @@ whole run, with as many dirs as build slots (each a full warm build, tens of GB)
 **Limit.** Since 2026-12-01 the limit starts when the slot is granted, and the wait has its own
 4 h cap, so a busy machine no longer fails a check that never ran.
 
+### 2026-12-01: fin-core's integration tests as one binary (#1047, f-1047-fincore-tests)
+
+**Problem.** A change to `fin-core` rebuilt its 149 integration-test binaries in release. Linking
+was not the cost (the smallest binaries took 0.4-1.5 s in all): each binary recompiled the same
+fin-core generics and test helpers at opt-level 3.
+**Change.** `autotests = false`; `tests/all.rs` holds a `#[path]` mod line per test file and each
+support module once (the files reach them as `crate::<name>`); the files stay where they were.
+Own binaries: `align_memory` (its global allocator counts the whole process), `eval_corpus` and
+`eval_range` (built for wasm32-wasip1 in CI), `seen_rev_props`. `check-test-binaries` fails a
+`tests/*.rs` that no binary compiles.
+**Measured** (pc-worker, 8 jobs, `touch src/lib.rs`, `cargo test --release -p fin-core --no-run`):
+
+| | wall | CPU in test units |
+|---|---|---|
+| 149 binaries | 320 s | 2150 s |
+| one binary + 4 | 117 s | about 75 s |
+
+The same 1861 test names before and after (`cargo nextest list`); nextest 1861/1861 and plain
+`cargo test` 5 of 5 green. Next: fin-store (117 binaries), then the other crates with many.
+
 ### 2026-12-02: incremental gates (#1050)
 
 **Problem.** A warm `pnpm gates` took 41-52 s even when nothing it reads had changed: a rerun
@@ -289,7 +309,7 @@ seen.
 
 - The land check: a persistent tree for the check before queueing (2026-12-01 entry); the
   build-slot wait.
-- Rust: mold against rust-lld; splitting the slowest integration-test binaries; feature
+- Rust: mold against rust-lld; one test binary for fin-store and the other crates (#1047); feature
   unification (cargo-hakari) between `cargo test -p` and workspace builds.
 - TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
   files (plan Task 9), caching the addon by source hash.

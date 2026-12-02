@@ -13,7 +13,8 @@
 //      NAME_UNQUALIFIED naming `@finisher/formats` to enable (P0 Task 8: no kernel template);
 //   4. each feature returns, no restart: captions-basic enabled, the same `style add` succeeds
 //      and the frame is the same; formats enabled, `fin render --check --template av1-web`
-//      checks `@finisher/formats:av1-web`; speech's return is `speech.mjs` step 8 (analysis refused while
+//      checks `@finisher/formats:av1-web` and, with a GPU adapter, a second of the clip renders
+//      through it; speech's return is `speech.mjs` step 8 (analysis refused while
 //      it is off, a cache hit once it is on again), named here and not repeated;
 //   5. the server's pid is the same from step 2's restart onward.
 // Every bundled row needs a return leg in `deletion-lib.mjs` (`RETURN_LEGS`): a new bundled pack
@@ -156,8 +157,14 @@ export async function run() {
     if (before !== undefined) assertEqual(after.sha256, before.sha256, "the frame with captions-basic on is the one drawn with it off");
     log(`${FORMATS}: ${RETURN_LEGS[FORMATS].text}`);
     assertEqual((await consoleCall(server, "plugin.enable", { id: FORMATS })).installed.enabled, true, "formats enabled");
-    const checked = f(["render", "--check", "--template", "av1-web"]);
+    // A second of the clip clear of the captions (no font cache is needed to measure them).
+    const checked = f(["render", "--check", "--template", "av1-web", "--from", "1.5s", "--to", "2.5s"]);
     assertEqual(checked.kind, "checked", "fin render --check --template av1-web with formats on");
+    if (before === undefined) log("SKIP the render: no GPU adapter (the check ran)");
+    else {
+      const done = f(["render", "--template", "av1-web", "--from", "1.5s", "--to", "2.5s", "--out", "formats-back.mp4", "--json"]);
+      assertEqual([done.kind, done.templateRef.name === `${FORMATS}:av1-web`], ["report", true], "fin render with formats on");
+    }
     for (const r of plan.rows.filter((r) => r.id !== CAPTIONS && r.id !== FORMATS)) {
       const leg = RETURN_LEGS[r.id];
       log(`${r.id}: its return is the ${leg.scenario} scenario${leg.step === undefined ? "" : `'s step ${leg.step}`} (${leg.scenario}.mjs), not repeated here`);

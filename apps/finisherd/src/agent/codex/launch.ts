@@ -44,6 +44,7 @@ import { finError } from "../../errors.ts";
 import type { SessionSpec } from "../adapter.ts";
 import { withFramesNote } from "../cli/frames.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra } from "../sandbox-env.ts";
+import { featuresFor } from "./features-os.ts";
 import type { Closed, ThreadResumeParams, ThreadStartParams } from "./generated/protocol.ts";
 import { devCodexBinary } from "./pin.ts";
 import type { CodexMode, CodexProbe, FinServerKind } from "./probe-types.ts";
@@ -219,6 +220,24 @@ export const FEATURE_POLICY: Readonly<Record<string, FeaturePolicy>> = {
   content_item_kinds: "default",
 };
 
+/**
+ * The rows only Codex's Windows build turns on (`features.win32.txt`), classified for Windows
+ * alone (#861, judge ruling on #832): Linux and macOS keep `FEATURE_POLICY` as their whole table,
+ * so the row on any other OS, or any other new Windows row, still fails the launch.
+ */
+export const FEATURE_POLICY_WIN32: Readonly<Record<string, FeaturePolicy>> = {
+  // The CLI keeps its own sign-in secret in the OS credential store (Windows Credential Manager).
+  // Finisher never handles it: sessions run on the user's own CLI home (spec §8.6.3), so the
+  // CLI's own default stays, as the other rows that leave sign-in to the user.
+  secret_auth_storage: "default",
+};
+
+/** The class of feature `name` on `os` (`FEATURE_POLICY`, with `FEATURE_POLICY_WIN32` added on Windows), `undefined` when unclassified. */
+export function featurePolicy(name: string, os: NodeJS.Platform = process.platform): FeaturePolicy | undefined {
+  if (Object.hasOwn(FEATURE_POLICY, name)) return FEATURE_POLICY[name];
+  return os === "win32" && Object.hasOwn(FEATURE_POLICY_WIN32, name) ? FEATURE_POLICY_WIN32[name] : undefined;
+}
+
 /** The role tool names that map to a Codex tool. */
 const SHELL_NAMES: ReadonlySet<string> = new Set(["fin", "Bash"]);
 const PATCH_NAMES: ReadonlySet<string> = new Set(["Edit", "Write", "MultiEdit"]);
@@ -244,6 +263,8 @@ export interface FeatureContext {
   readonly mode: CodexMode;
   /** Frames withheld (#365): `view_image` is disabled whatever its row says. */
   readonly framesWithheld?: boolean;
+  /** The OS whose list this is (default the host's): a row only that OS turns on is classified by `FEATURE_POLICY_WIN32`. */
+  readonly os?: NodeJS.Platform;
 }
 
 /** Codex's tool that shows the model a local image (#365). */
@@ -283,7 +304,7 @@ export function disabledFeatures(text: string, c: FeatureContext): string[] {
       if (frames) out.push(name);
       continue;
     }
-    const policy = Object.hasOwn(FEATURE_POLICY, name) ? FEATURE_POLICY[name] : undefined;
+    const policy = featurePolicy(name, c.os ?? process.platform);
     if (policy === undefined) throw finError("INTERNAL", `the pinned Codex turns on ${name}, which Finisher has not classified`, { feature: name.slice(0, 80) });
     if (frames || featureOffFor(policy, c)) out.push(name);
   }
@@ -314,8 +335,8 @@ export function codexPinFacts(): CodexPinFacts {
   return { version: pin.version };
 }
 
-/** The committed `features list` output of `version` (`vendor/codex/<version>/features.txt`). */
-export const pinnedFeatures = (version: string): string => readFileSync(new URL(`${version}/features.txt`, VENDOR), "utf8");
+/** The committed `features list` output of `version` for `os` (`vendor/codex/<version>/features.txt`, plus `features.win32.txt` on Windows: `features-os.ts`). */
+export const pinnedFeatures = (version: string, os: NodeJS.Platform = process.platform): string => featuresFor(new URL(`${version}/`, VENDOR), os);
 
 /**
  * The `-c` overrides of every Codex app server Finisher starts that do not depend on a session
@@ -372,6 +393,16 @@ export function threadPolicy(mode: CodexMode, probe: Pick<CodexProbe, "codexSand
   if (fallback) return { sandbox: "danger-full-access", approvalPolicy: "untrusted", approvalsReviewer };
   return mode === "auto" ? { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer } : { sandbox: "read-only", approvalPolicy: "untrusted", approvalsReviewer };
 }
+
+/**
+ * The probe's Windows sandbox level (#861, judge ruling (a) on #832; measured on Codex 0.167.0
+ * with a limited logon, so tied to the pinned version): Codex's Windows build answers a
+ * `workspace-write` thread as `readOnly` until its Windows sandbox is set up, and the setup lives
+ * in the Codex home, which the probe's throwaway one never has. `unelevated` needs no admin
+ * rights and, as a `-c`, writes nothing. **The probe's argument builder only, on Windows only:**
+ * a real session runs on the user's own configuration and sets none (`windowsSandboxRefusal`).
+ */
+export const PROBE_WINDOWS_SANDBOX = 'windows.sandbox="unelevated"';
 
 /** Codex's keys that keep `/tmp` and `$TMPDIR` out of `workspace-write`'s writable roots. */
 export const EXCLUDE_SLASH_TMP = "sandbox_workspace_write.exclude_slash_tmp=true";
@@ -466,7 +497,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
   assertSpawnEnv(env, s, os);
   assertSessionEnv({ ...spec.env, ...env }, s, { extra: harnessExtra("codex"), platform: os, ...(o.host === true ? { host: true } : {}) });
   const withheld = o.framesWithheld === true;
-  const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned), { commands: tools.commands, mode: o.mode, ...(withheld ? { framesWithheld: true } : {}) });
+  const disabled = disabledFeatures(o.features ?? pinnedFeatures(pinned, os), { commands: tools.commands, mode: o.mode, os, ...(withheld ? { framesWithheld: true } : {}) });
   const enabled = forcedFeatures({ commands: tools.commands, mode: o.mode });
   const config = [
     ...FIXED_CONFIG,
@@ -479,6 +510,7 @@ export function codexLaunch(s: Session, spec: SessionSpec, probe: CodexProbe, os
     SUBAGENTS_OFF,
     ...enabled.map((f) => `features.${f}=true`),
     ...(o.host === true ? [] : tmpExclusions(thread.sandbox, spec.env, os)),
+    ...(o.host === true && os === "win32" ? [PROBE_WINDOWS_SANDBOX] : []),
   ];
   const binary = o.binary ?? devCodexBinary();
   if (binary === undefined) throw finError("INTERNAL", "a Codex launch plan needs the detected binary", { harness: "codex" });

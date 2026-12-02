@@ -22,6 +22,8 @@ export const steps = [
   ["node", ["scripts/check-ci-tests.mjs"]],
   // Every fuzz target has its nightly step, lockfile fetch and crash printout (6B-2 Task 8).
   ro("scripts/check-fuzz-targets.mjs"),
+  // A crate with one shared test binary (autotests = false) leaves no tests/*.rs out of it (#1047).
+  ro("scripts/check-test-binaries.mjs"),
   ro("scripts/check-js-licenses.mjs"),
   ro("scripts/check-font-catalog.mjs"),
   ro("scripts/check-eval-floats.mjs"),
@@ -68,6 +70,8 @@ export const steps = [
   ["node", ["scripts/check-test-secrets.mjs"]],
   // No new wall-clock waits in tests: a per-file ratchet (owner 2026-11-30, no flaky tests).
   ro("scripts/check-test-waits.mjs"),
+  // The flaky-test quarantine list is well formed and each entry's issue is open and titled `Flaky:` (offline: warns, passes).
+  ro("scripts/check-flaky-quarantine.mjs"),
   ro("scripts/check-agent-spawn.mjs"),
   // The pinned Codex keeps only Apache-2.0 files (never bwrap) and its committed schema is the pin's (7E Task 2).
   ro("scripts/check-codex-pin.mjs"),

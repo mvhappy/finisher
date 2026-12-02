@@ -4,6 +4,9 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# The integration tests are one binary, tests/all.rs (#1047); scripts/check-test-binaries.mjs
+# fails a tests/*.rs that no [[test]] below compiles.
+autotests = false
 
 [features]
 # `layout::testing` measurers (fake, panicking, counting) for tests; never in a shipped build.
@@ -36,3 +39,26 @@ unicode-script = "0.5"
 fin-core = { path = ".", features = ["test-hooks", "test-measurer", "test-work"] }
 # No `fork`/`timeout` (wait-timeout does not build for wasm32-wasip1, where the eval corpus runs).
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# Its own binary: its #[global_allocator] counts every allocation of the process.
+[[test]]
+name = "align_memory"
+path = "tests/align_memory.rs"
+
+# Their own binaries: CI builds them for wasm32-wasip1 (`--test eval_corpus --test eval_range`).
+[[test]]
+name = "eval_corpus"
+path = "tests/eval_corpus.rs"
+
+[[test]]
+name = "eval_range"
+path = "tests/eval_range.rs"
+
+# Its own binary: seen_oracle reaches its harness as crate::seen_support.
+[[test]]
+name = "seen_rev_props"
+path = "tests/seen_rev_props.rs"
