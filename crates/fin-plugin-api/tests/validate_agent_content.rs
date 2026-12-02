@@ -435,7 +435,7 @@ fn skill_reads_as_guide_ts_does() {
     use fin_plugin_api::definitions::{parse_skill, skill_tokens};
     // Every bundled topic parses, with the slug its file name gives.
     let dir = format!(
-        "{}/../../apps/finisherd/src/agent/skills",
+        "{}/../../resources/plugins/bundled/agents/skills",
         env!("CARGO_MANIFEST_DIR")
     );
     let mut n = 0;

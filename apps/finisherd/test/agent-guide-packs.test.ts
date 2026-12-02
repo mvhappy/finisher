@@ -3,19 +3,30 @@
 // bundled topic only; a role's `prompt.skills` may name either; a reference to a pack topic that
 // is gone is a problem at use (the topic is unavailable), never a failed start; a pack topic is
 // path-scrubbed and held to the topic budget when served.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Skill } from "@finisher/core-types";
 import { inMemoryPackContent, NO_PACK_CONTENT, type PackContent, type PackDefinition, type PackSource } from "../src/agent/definitions/pack-content.ts";
-import { checkBundleTopicNames, guideTopics } from "../src/agent/definitions/skills.ts";
-import { BLOCK_MAX_TOKENS, BUNDLED_TOPICS, checkRoleTopics, guide, rolePromptOf, tokensOf, TOPIC_MAX_TOKENS, type GuideAnswer } from "../src/agent/guide.ts";
-import { BUNDLED_ROLES, type Role } from "../src/agent/roles.ts";
+import { checkBundleTopicNames, checkRoleTopics, guideTopics } from "../src/agent/definitions/skills.ts";
+import { BLOCK_MAX_TOKENS, guide, rolePromptOf, tokensOf, TOPIC_MAX_TOKENS, type GuideAnswer } from "../src/agent/guide.ts";
+import { type Role } from "../src/agent/roles.ts";
 import { rootStripper } from "../src/plugins/scrub.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { ok } from "./support/ndjson-client.ts";
+import { AGENTS_PACK, agentsPack, BUNDLED_ROLES, BUNDLED_TOPICS, ROLES_DIR } from "./support/agents-pack.ts";
+
+/** The app's topics are `@finisher/agents`'s skills (P0 Task 10): each by its qualified id. */
+const qid = (slug: string) => `${AGENTS_PACK}:${slug}`;
+const APP_SKILLS = inMemoryPackContent([agentsPack()]).skills();
+/** `content` beside the agents pack, as a server with the pack enabled serves them. */
+const withApp = (content: PackContent): PackContent => ({ ...content, skills: () => [...APP_SKILLS, ...content.skills()] });
+/** The topics a caller may ask for: the agents pack's and `content`'s. */
+const topicsWith = (content: PackContent, viewer?: { agent?: boolean }, roots?: (t: string) => string) => guideTopics(withApp(content), viewer, roots);
+/** `checkRoleTopics` over one role, as the bundle's check reads a bundled pack's role. */
+const roleCheck = (role: Role, topics: ReturnType<typeof guideTopics>) => checkRoleTopics([{ pack: AGENTS_PACK, definition: role }], topics);
 
 /** A registry pack's skill as the seam hands it (`shortName` false: only a bundled pack's takes a bare name). */
 const skill = (pack: string, slug: string, over: Partial<Skill> = {}, source: PackSource = "registry"): PackDefinition<Skill> => ({
@@ -35,6 +46,11 @@ const OTHER = skill("@other/tools", "loudness");
 const DEV = skill("@dev/scratch", "wip-notes", {}, "dev");
 const AGENT = { agent: true };
 
+/** The colourist's file as a pack's role `noter`, naming `skills` (no spawn list). */
+const noterFile = (...skills: string[]) => {
+  const { spawn: _spawn, ...colourist } = JSON.parse(readFileSync(new URL("colourist.json", ROLES_DIR), "utf8")) as Record<string, unknown>;
+  return { ...colourist, name: "noter", title: "Noter", prompt: { text: "Take notes.", skills } };
+};
 /** The bundled colourist, naming `skills` instead of its own. */
 const roleNaming = (...skills: string[]): Role => ({ ...BUNDLED_ROLES.get("colourist")!, prompt: { text: "Do the colour work.", skills } });
 const run = (topics: ReturnType<typeof guideTopics>, role: Role | undefined, topic?: string) => Effect.runPromise(Effect.result(guide(topics, role, topic)));
@@ -47,13 +63,13 @@ const listed = async (topics: ReturnType<typeof guideTopics>, role: Role | undef
 describe("topics from packs", () => {
   test("guide_lists_pack_topics_for_role_naming_them", async () => {
     const content = contentOf(() => [ROUGH, NOTES, OTHER]);
-    const topics = guideTopics(BUNDLED_TOPICS, content);
+    const topics = topicsWith(content);
     const role = roleNaming("@acme/cuts:grade-notes", "colour-matching", "@acme/cuts:rough-cut");
     // In the role's order, a pack topic under its qualified id; the pack's other topics are not the role's.
-    expect(await listed(topics, role)).toEqual(["@acme/cuts:grade-notes", "colour-matching", "@acme/cuts:rough-cut"]);
+    expect(await listed(topics, role)).toEqual(["@acme/cuts:grade-notes", qid("colour-matching"), "@acme/cuts:rough-cut"]);
     // A person lists every topic: the bundled ones, then each enabled pack's, by qualified id.
     const all = await listed(topics, undefined);
-    expect(all.slice(0, BUNDLED_TOPICS.size)).toEqual([...BUNDLED_TOPICS.keys()]);
+    expect(all.slice(0, BUNDLED_TOPICS.size)).toEqual([...BUNDLED_TOPICS.keys()].map(qid));
     expect(all.slice(BUNDLED_TOPICS.size)).toEqual(["@acme/cuts:rough-cut", "@acme/cuts:grade-notes", "@other/tools:loudness"]);
     // A topic's text, whoever asks, the role's or not.
     const one = await run(topics, role, "@other/tools:loudness");
@@ -65,14 +81,14 @@ describe("topics from packs", () => {
     expect(prompt).not.toContain("Steps for rough-cut.");
     expect(prompt).not.toContain("loudness");
     // The start accepts a role that names a pack topic (a pack's are checked at use).
-    expect(() => checkRoleTopics(new Map([["x", role]]), topics)).not.toThrow();
+    expect(() => roleCheck(role, topics)).not.toThrow();
   });
 
   test("bare_slug_is_bundled_only", async () => {
     // A pack's `timeline-basics` neither shadows the bundled one nor answers to a bare name; a pack's own slug is reached by its id only.
     const clash = skill("@acme/cuts", "timeline-basics", { text: "A pack's own take." });
     const custom = skill("@acme/cuts", "custom-notes");
-    const topics = guideTopics(BUNDLED_TOPICS, contentOf(() => [clash, custom]));
+    const topics = topicsWith(contentOf(() => [clash, custom]));
     const bundled = await run(topics, undefined, "timeline-basics");
     expect(bundled._tag === "Success" ? bundled.success : bundled).toMatchObject({ topic: { text: BUNDLED_TOPICS.get("timeline-basics")!.text } });
     const bare = await run(topics, undefined, "custom-notes");
@@ -87,21 +103,21 @@ describe("topics from packs", () => {
     expect(topics.get("custom-notes")).toBeUndefined();
     // A role naming the bare slug gets nothing from the pack, and a bare name no bundled file has still fails the start.
     expect(await listed(topics, roleNaming("custom-notes"))).toEqual([]);
-    expect(() => checkRoleTopics(new Map([["x", roleNaming("custom-notes")]]), topics)).toThrow(/no fin guide topic named custom-notes/);
+    expect(() => roleCheck(roleNaming("custom-notes"), topics)).toThrow(/no fin guide topic named custom-notes/);
     // What comes with the app is reachable by its bare slug: a bundled pack's skill (`shortName`), and also by its id, listed once.
-    const withApp = guideTopics(BUNDLED_TOPICS, inMemoryPackContent([{ pack: "@finisher/agents", source: "bundled", skills: [{ slug: "app-notes", title: "App notes", summary: "From the app", version: 1, text: "Text." }] }]));
-    expect((await run(withApp, undefined, "app-notes"))._tag).toBe("Success");
-    expect((await run(withApp, undefined, "@finisher/agents:app-notes"))._tag).toBe("Success");
-    expect((await listed(withApp, undefined)).filter((s) => s.endsWith("app-notes"))).toEqual(["@finisher/agents:app-notes"]);
+    const appNotes = topicsWith(inMemoryPackContent([{ pack: "@finisher/agents", source: "bundled", skills: [{ slug: "app-notes", title: "App notes", summary: "From the app", version: 1, text: "Text." }] }]));
+    expect((await run(appNotes, undefined, "app-notes"))._tag).toBe("Success");
+    expect((await run(appNotes, undefined, "@finisher/agents:app-notes"))._tag).toBe("Success");
+    expect((await listed(appNotes, undefined)).filter((s) => s.endsWith("app-notes"))).toEqual(["@finisher/agents:app-notes"]);
   });
 
   test("an agent neither sees nor opens a developer pack's topic", async () => {
     // fc §2.3 "Visible to agent and mcp principals": every source but developer plugins (`provenance.ts` `agentVisible`).
     const content = contentOf(() => [ROUGH, DEV]);
     const role = roleNaming("colour-matching", "@dev/scratch:wip-notes", "@acme/cuts:rough-cut");
-    const forAgent = guideTopics(BUNDLED_TOPICS, content, AGENT);
+    const forAgent = topicsWith(content, AGENT);
     expect(await listed(forAgent, undefined)).not.toContain("@dev/scratch:wip-notes");
-    expect(await listed(forAgent, role)).toEqual(["colour-matching", "@acme/cuts:rough-cut"]);
+    expect(await listed(forAgent, role)).toEqual([qid("colour-matching"), "@acme/cuts:rough-cut"]);
     const hidden = await run(forAgent, role, "@dev/scratch:wip-notes");
     expect(hidden._tag === "Failure" ? hidden.failure.code : hidden._tag).toBe("GUIDE_TOPIC_UNKNOWN");
     // Its bare slug, where the developer pack is the only definer: still unknown to an agent, no candidate named.
@@ -109,11 +125,11 @@ describe("topics from packs", () => {
     expect(bareHidden._tag === "Failure" ? bareHidden.failure.code : bareHidden._tag).toBe("GUIDE_TOPIC_UNKNOWN");
     expect(JSON.stringify(bareHidden)).not.toContain("@dev/scratch");
     // A person is told of the developer pack's id.
-    const barePerson = await run(guideTopics(BUNDLED_TOPICS, content), undefined, "wip-notes");
+    const barePerson = await run(topicsWith(content), undefined, "wip-notes");
     expect(barePerson._tag === "Failure" ? barePerson.failure : barePerson).toMatchObject({ code: "NAME_UNQUALIFIED", details: { candidates: ["@dev/scratch:wip-notes"] } });
     expect(rolePromptOf(role, forAgent)).not.toContain("wip-notes");
     // A person sees it and opens it.
-    const forPerson = guideTopics(BUNDLED_TOPICS, content);
+    const forPerson = topicsWith(content);
     expect(await listed(forPerson, undefined)).toContain("@dev/scratch:wip-notes");
     expect((await run(forPerson, undefined, "@dev/scratch:wip-notes"))._tag).toBe("Success");
     expect(rolePromptOf(role, forPerson)).toContain("- @dev/scratch:wip-notes:");
@@ -123,12 +139,12 @@ describe("topics from packs", () => {
     // fc §4.4 step 5: the host's files and the bundled packs' skills share one short-name space; a registry pack's do not.
     const bundled = (pack: string, slug: string) => inMemoryPackContent([{ pack, source: "bundled", skills: [{ slug, title: "T", summary: "S", version: 1, text: "x" }] }]).skills();
     const two = contentOf(() => [...bundled("@finisher/agents", "shared-topic"), ...bundled("@finisher/more", "shared-topic")]);
-    expect(() => checkBundleTopicNames(BUNDLED_TOPICS.keys(), two)).toThrow(/shared-topic is defined more than once.*@finisher\/agents:shared-topic, @finisher\/more:shared-topic/);
+    expect(() => checkBundleTopicNames(withApp(two))).toThrow(/shared-topic is defined more than once.*@finisher\/agents:shared-topic, @finisher\/more:shared-topic/);
     // A bundled pack redefining a host file's topic.
-    expect(() => checkBundleTopicNames(BUNDLED_TOPICS.keys(), contentOf(() => bundled("@finisher/agents", "timeline-basics")))).toThrow(/timeline-basics is defined more than once/);
+    expect(() => checkBundleTopicNames(withApp(contentOf(() => bundled("@finisher/agents", "timeline-basics"))))).toThrow(/timeline-basics is defined more than once/);
     // Distinct slugs, and a registry pack's clash (reached by its id only), are fine.
-    expect(() => checkBundleTopicNames(BUNDLED_TOPICS.keys(), contentOf(() => [...bundled("@finisher/agents", "own-topic"), skill("@acme/cuts", "timeline-basics")]))).not.toThrow();
-    expect(() => checkBundleTopicNames(BUNDLED_TOPICS.keys(), NO_PACK_CONTENT)).not.toThrow();
+    expect(() => checkBundleTopicNames(withApp(contentOf(() => [...bundled("@finisher/agents", "own-topic"), skill("@acme/cuts", "timeline-basics")])))).not.toThrow();
+    expect(() => checkBundleTopicNames(withApp(NO_PACK_CONTENT))).not.toThrow();
   });
 
   test("missing_topic_problem_at_use", async () => {
@@ -136,17 +152,17 @@ describe("topics from packs", () => {
     let enabled: readonly PackDefinition<Skill>[] = [ROUGH, NOTES];
     const content = contentOf(() => enabled);
     const role = roleNaming("colour-matching", "@acme/cuts:rough-cut", "@acme/cuts:grade-notes");
-    expect(await listed(guideTopics(BUNDLED_TOPICS, content), role)).toEqual(["colour-matching", "@acme/cuts:rough-cut", "@acme/cuts:grade-notes"]);
+    expect(await listed(topicsWith(content), role)).toEqual([qid("colour-matching"), "@acme/cuts:rough-cut", "@acme/cuts:grade-notes"]);
     enabled = [NOTES];
-    const topics = guideTopics(BUNDLED_TOPICS, content);
+    const topics = topicsWith(content);
     // The start is unharmed; the unavailable topic is out of the list and the prompt, and asking for it is the problem.
-    expect(() => checkRoleTopics(new Map([["x", role]]), topics)).not.toThrow();
-    expect(await listed(topics, role)).toEqual(["colour-matching", "@acme/cuts:grade-notes"]);
+    expect(() => roleCheck(role, topics)).not.toThrow();
+    expect(await listed(topics, role)).toEqual([qid("colour-matching"), "@acme/cuts:grade-notes"]);
     expect(rolePromptOf(role, topics)).not.toContain("@acme/cuts:rough-cut");
     const missing = await run(topics, role, "@acme/cuts:rough-cut");
     expect(missing._tag === "Failure" ? missing.failure : missing).toMatchObject({
       code: "GUIDE_TOPIC_UNKNOWN",
-      details: { topic: "@acme/cuts:rough-cut", topics: ["colour-matching", "@acme/cuts:grade-notes"] },
+      details: { topic: "@acme/cuts:rough-cut", topics: [qid("colour-matching"), "@acme/cuts:grade-notes"] },
     });
     // Everything else still answers.
     expect((await run(topics, role, "@acme/cuts:grade-notes"))._tag).toBe("Success");
@@ -159,7 +175,7 @@ describe("topics from packs", () => {
       summary: "See C:\\Users\\me\\cut.mov",
       text: "Open /opt/example/proj/cut.mov, then /srv/My Data/p1/render.mov and C:\\Users\\me\\a.mov.\nKeep ./rel/path and https://example.com/a/b, and `fin edit trim`.",
     });
-    const topics = guideTopics(BUNDLED_TOPICS, contentOf(() => [dirty]), undefined, rootStripper(["/srv/My Data"]));
+    const topics = topicsWith(contentOf(() => [dirty]), undefined, rootStripper(["/srv/My Data"]));
     const t = topics.get("@acme/cuts:dirty")!;
     for (const s of [t.title, t.summary, t.text]) {
       expect(s).not.toMatch(/\/opt\/|\/srv\/|My Data|C:\\|Users/);
@@ -170,7 +186,7 @@ describe("topics from packs", () => {
     // What is not a location stays: a relative path, a URL, a command.
     expect(t.text).toContain("./rel/path and https://example.com/a/b, and `fin edit trim`");
     // Bundled topics are served as they are.
-    for (const [slug, b] of BUNDLED_TOPICS) expect(topics.get(slug)).toBe(b);
+    for (const [slug, b] of BUNDLED_TOPICS) expect(topics.get(slug)?.text).toBe(b.text);
   });
 
   test("a scrubbed topic stays within the budget: one the scrub would grow past it is left out", async () => {
@@ -181,7 +197,7 @@ describe("topics from packs", () => {
     const grows = skill("@acme/cuts", "paths", { text: "/a, ".repeat(Math.floor(room / 4)) });
     expect(tokensOf(raw(grows.definition))).toBeLessThanOrEqual(TOPIC_MAX_TOKENS);
     const shrinks = skill("@acme/cuts", "shrinks", { text: "/srv/My Data/p1/a.mov ".repeat(40) });
-    const topics = guideTopics(BUNDLED_TOPICS, contentOf(() => [grows, shrinks]), undefined, rootStripper(["/srv/My Data"]));
+    const topics = topicsWith(contentOf(() => [grows, shrinks]), undefined, rootStripper(["/srv/My Data"]));
     expect(topics.has("@acme/cuts:paths")).toBe(false);
     const kept = topics.get("@acme/cuts:shrinks")!;
     expect(kept.text).toContain("<path>");
@@ -201,7 +217,7 @@ describe("topics from packs", () => {
     const longSummary = skill("@acme/cuts", "wordy", { summary: "s".repeat(121) });
     const badSlug = skill("@acme/cuts", "Not_A_Slug");
     const wrongId = { ...skill("@acme/cuts", "mismatch"), id: "@acme/cuts:other" };
-    const topics = guideTopics(BUNDLED_TOPICS, contentOf(() => [exact, over, longSummary, badSlug, wrongId]));
+    const topics = topicsWith(contentOf(() => [exact, over, longSummary, badSlug, wrongId]));
     expect([...topics.keys()].filter((k) => k.startsWith("@"))).toEqual(["@acme/cuts:fits"]);
     for (const id of ["too-long", "wordy", "Not_A_Slug", "mismatch"]) {
       const r = await run(topics, undefined, `@acme/cuts:${id}`);
@@ -209,7 +225,7 @@ describe("topics from packs", () => {
     }
     // The role's prompt block keeps its budget however many pack topics the role names; the guide's list still has them all.
     const many = Array.from({ length: 40 }, (_, i) => skill("@acme/cuts", `topic-${i}`, { summary: "x".repeat(110) }));
-    const big = guideTopics(BUNDLED_TOPICS, contentOf(() => many));
+    const big = topicsWith(contentOf(() => many));
     const role = roleNaming(...many.map((s) => s.id));
     const block = rolePromptOf(role, big).slice(role.prompt.text.length);
     expect(tokensOf(block)).toBeLessThanOrEqual(BLOCK_MAX_TOKENS);
@@ -238,23 +254,22 @@ describe("a role naming a bundled pack's topic", () => {
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
     const notes = { slug: "app-notes", title: "App notes", summary: "Notes from the app", version: 1, text: "Read the notes." };
-    const role = { ...roleNaming("colour-matching", "app-notes"), id: "@finisher/agents:noter", name: "noter" } as Role;
-    server = new AgentServer(serverData, { roles: new Map([...BUNDLED_ROLES, ["noter", role]]), packContent: inMemoryPackContent([{ pack: "@finisher/more", source: "bundled", skills: [notes] }]) });
+    // A bundled pack's role (the start checks the bundled packs' roles, P0 Task 10).
+    server = new AgentServer(serverData, { packContent: withApp(inMemoryPackContent([agentsPack(), { pack: "@finisher/more", source: "bundled", roles: [noterFile("colour-matching", "app-notes")], skills: [notes] }])) });
     await server.start();
     const local = await server.local();
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
     const agent = await server.agent((await open(server.core, local, projectId, { role: "noter" })).credentialPath);
     const list = ok<{ topics: Array<{ slug: string }> }>(await agent.call("agent.guide", { projectId }));
-    expect(list.topics.map((t) => t.slug)).toEqual(["colour-matching", "@finisher/more:app-notes"]);
+    expect(list.topics.map((t) => t.slug)).toEqual([qid("colour-matching"), "@finisher/more:app-notes"]);
     expect(ok<{ topic: { text: string } }>(await agent.call("agent.guide", { projectId, topic: "app-notes" })).topic.text).toBe("Read the notes.");
   });
 
   test("a bare slug nothing that comes with the app defines still stops the start", async () => {
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
-    const role = { ...roleNaming("app-notes"), id: "@finisher/agents:noter", name: "noter" } as Role;
-    // A registry pack's `app-notes` is reached by its id only: it does not satisfy a bare name.
-    server = new AgentServer(serverData, { roles: new Map([...BUNDLED_ROLES, ["noter", role]]), packContent: inMemoryPackContent([{ pack: "@acme/more", source: "registry", skills: [{ slug: "app-notes", title: "T", summary: "S", version: 1, text: "x" }] }]) });
+    // A registry pack's `app-notes` is reached by its id only: it does not satisfy a bundled role's bare name.
+    server = new AgentServer(serverData, { packContent: withApp(inMemoryPackContent([agentsPack(), { pack: "@finisher/more", source: "bundled", roles: [noterFile("app-notes")] }, { pack: "@acme/more", source: "registry", skills: [{ slug: "app-notes", title: "T", summary: "S", version: 1, text: "x" }] }])) });
     await expect(server.start()).rejects.toThrow(/no fin guide topic named app-notes/);
     server = undefined;
   });
@@ -268,7 +283,7 @@ describe("agent.guide with packs", () => {
     const serverData = join(tmp, "server-data");
     mkdirSync(serverData, { recursive: true, mode: 0o700 });
     const role = { ...roleNaming("colour-matching", "@acme/cuts:rough-cut", "@acme/cuts:gone", "@dev/scratch:wip-notes"), id: "@acme/roles:grader", name: "grader" } as Role;
-    server = new AgentServer(serverData, { roles: new Map([...BUNDLED_ROLES, ["grader", role]]), packContent: contentOf(() => [ROUGH, DEV]) });
+    server = new AgentServer(serverData, { roles: new Map([...BUNDLED_ROLES, ["grader", role]]), packContent: withApp(contentOf(() => [ROUGH, DEV])) });
   });
   afterEach(async () => {
     await server.stop();
@@ -281,7 +296,7 @@ describe("agent.guide with packs", () => {
     const projectId = ok<{ projectId: string }>(await local.call("project.create", { dir: join(tmp, "P"), name: "P", rate: "30" })).projectId;
     const agent = await server.agent((await open(server.core, local, projectId, { role: "grader" })).credentialPath);
     const list = ok<{ topics: Array<{ slug: string }> }>(await agent.call("agent.guide", { projectId }));
-    expect(list.topics.map((t) => t.slug)).toEqual(["colour-matching", "@acme/cuts:rough-cut"]);
+    expect(list.topics.map((t) => t.slug)).toEqual([qid("colour-matching"), "@acme/cuts:rough-cut"]);
     const one = ok<{ topic: { text: string } }>(await agent.call("agent.guide", { projectId, topic: "@acme/cuts:rough-cut" }));
     expect(one.topic.text).toBe("Steps for rough-cut.");
     expect(code(await agent.call("agent.guide", { projectId, topic: "@acme/cuts:gone" }))).toBe("GUIDE_TOPIC_UNKNOWN");

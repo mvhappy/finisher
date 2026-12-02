@@ -11,11 +11,13 @@ Status:
   checkRoleTopics moved to definitions/skills.ts, bundled-packs.ts holds only BUNDLED_DEFAULT_ROLE.
 - Design point (a): refusal at agent.session.start (planner resolves the role before any spawn).
 
+- Test sweep written (support/agents-pack.ts, imports, guide/prompt/role suites), new
+  test/agent-pack-agents.test.ts (8 TS tests), scripts (bundle-native-plugins, private-door-allow,
+  deletion leg), Rust test paths. Nothing run yet.
+
 Next step:
-- Tests: test/support/agents-pack.ts (BUNDLED_ROLES/BUNDLED_TOPICS from the pack folder); rewrite ~40
-  test imports; new agent-pack-*.test.ts (the plan's 8 TS tests); Rust paths in fin-plugin-api, fin tests.
-- scripts: bundle-native-plugins.mjs host dirs, private-door-allow.json stale entries, deletion RETURN_LEGS.
-- Verify on pc-worker (t3code has no RAM): typecheck, the agent suites, Rust tests, gates.
+- Verify on pc-worker (t3code has no RAM): typecheck, the agent suites, Rust tests, gates; fix.
+- Then: review subagent, plan as-built note, final commit `feat(agent): bundled @finisher/agents ...`.
 
 Blockers/questions: none. Rust failing-first runs not done (t3code OOM).
 

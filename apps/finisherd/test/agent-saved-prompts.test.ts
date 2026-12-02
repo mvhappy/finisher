@@ -12,13 +12,15 @@ import { AGENT_TEXT_MAX } from "@finisher/contracts";
 import { RPC_ONLY } from "../src/agent/command-of.ts";
 import type { FakeScript } from "../src/agent/fake.ts";
 import type { AgentStore } from "../src/agent/store.ts";
-import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { expand, loadPrompt } from "../src/agent/saved-prompts.ts";
 import { runConsole } from "../src/console/main.ts";
 import { AgentServer, code, open } from "./support/agent-server.ts";
 import { person } from "./support/person.ts";
 import { addAsset, commit, confirmed, type Exit, type NdjsonClient, ok, tx } from "./support/ndjson-client.ts";
 import { DIR_LINK } from "./support/link-or-skip.ts";
+import { BUNDLED_ROLES } from "./support/agents-pack.ts";
+
+const roleOf = (_pack: string | undefined, name: string) => BUNDLED_ROLES.get(name);
 
 let tmp: string;
 let server: AgentServer;
@@ -95,7 +97,7 @@ describe("saved prompts", () => {
     // A session started any other way has none.
     const plain = ok<{ sessionInfo: Session }>(await local.call("agent.session.start", { projectId, harness: "fake" }));
     expect(plain.sessionInfo.trigger).toBeUndefined();
-    expect((await list(local)).prompts.find((p) => p.name === "make-shorts")).toMatchObject({ source: "bundle", role: "clip-finder", parameters: [{ name: "count", type: "int", min: 1, max: 20, defaultInt: 5 }] });
+    expect((await list(local)).prompts.find((p) => p.name === "make-shorts")).toMatchObject({ id: "@finisher/agents:make-shorts", source: "pack", packSource: "bundled", role: "clip-finder", parameters: [{ name: "count", type: "int", min: 1, max: 20, defaultInt: 5 }] });
   });
 
   test("params_validated: a bad value is AGENT_ARGS naming the field", async () => {
@@ -113,7 +115,7 @@ describe("saved prompts", () => {
     // Digits are an int (the console sends text).
     expect(ok<{ sessionInfo: Session }>(await run(local, projectId, "make-shorts", { count: "7" })).sessionInfo.id).toBeTruthy();
     // Unit: required, enum and string.
-    const p = loadPrompt(prompt("t", { params: [{ name: "scope", type: "enum", values: ["a", "b"] }, { name: "notes", type: "string" }], template: "{{scope}}/{{notes}}" }), "test", BUNDLED_ROLES);
+    const p = loadPrompt(prompt("t", { params: [{ name: "scope", type: "enum", values: ["a", "b"] }, { name: "notes", type: "string" }], template: "{{scope}}/{{notes}}" }), "test", roleOf);
     expect(() => expand(p, { notes: "x" })).toThrow(expect.objectContaining({ code: "AGENT_ARGS", details: expect.objectContaining({ field: "scope", reason: "required" }) }));
     expect(() => expand(p, { scope: "c", notes: "x" })).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "scope", reason: "notInValues" }) }));
     expect(() => expand(p, { scope: "a", notes: "x".repeat(2001) })).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "notes", reason: "tooLong" }) }));
@@ -122,13 +124,13 @@ describe("saved prompts", () => {
   });
 
   test("template_has_no_expressions: a {{ that is not a declared name is refused at load", () => {
-    const load = (template: string, params = [{ name: "count", type: "int" }]) => () => loadPrompt(prompt("t", { template, params }), "test", BUNDLED_ROLES);
+    const load = (template: string, params = [{ name: "count", type: "int" }]) => () => loadPrompt(prompt("t", { template, params }), "test", roleOf);
     expect(load("Find {{count}} clips")).not.toThrow();
     for (const bad of ["{{count + 1}}", "{{other}}", "{{ count }}", "{{count|upper}}", "{{#if count}}x{{/if}}", "{{count", "a {{ b"]) {
       expect(load(bad), bad).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "template" }) }));
     }
     // The other load checks: role, mode, parameter shapes.
-    const bad = (more: Record<string, unknown>) => () => loadPrompt(prompt("t", { template: "x", params: [], ...more }), "test", BUNDLED_ROLES);
+    const bad = (more: Record<string, unknown>) => () => loadPrompt(prompt("t", { template: "x", params: [], ...more }), "test", roleOf);
     expect(bad({ role: "nobody" })).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "role" }) }));
     expect(bad({ role: "critic", mode: "auto" })).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "mode" }) }));
     expect(bad({ params: [{ name: "n", type: "int", min: 5, max: 1 }] })).toThrow();
@@ -264,8 +266,8 @@ describe("saved prompts", () => {
   test("expansion_capped: a template that could pass AGENT_TEXT_MAX is refused at load, an expansion that does at run", () => {
     const slots = (n: number) => "{{notes}} ".repeat(n);
     const notes = [{ name: "notes", type: "string" }];
-    expect(() => loadPrompt(prompt("fits", { template: slots(99), params: notes }), "test", BUNDLED_ROLES)).not.toThrow();
-    const over = () => loadPrompt(prompt("big", { template: slots(101), params: notes }), "test bundle", BUNDLED_ROLES);
+    expect(() => loadPrompt(prompt("fits", { template: slots(99), params: notes }), "test", roleOf)).not.toThrow();
+    const over = () => loadPrompt(prompt("big", { template: slots(101), params: notes }), "test bundle", roleOf);
     expect(over).toThrow(expect.objectContaining({ code: "INVALID_REQUEST", details: expect.objectContaining({ field: "template", reason: expect.stringContaining(String(AGENT_TEXT_MAX)) }) }));
     expect(over).toThrow(/big/);
     // Defence in depth: expand refuses on its own too (a prompt that skipped the load check).
@@ -275,9 +277,9 @@ describe("saved prompts", () => {
 
   test("param names are not Object.prototype members; inherited values are not given", () => {
     for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
-      expect(() => loadPrompt(prompt("t", { template: `{{${name}}}`, params: [{ name, type: "string" }] }), "test", BUNDLED_ROLES), name).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "params[0].name", problem: "prototypeName" }) }));
+      expect(() => loadPrompt(prompt("t", { template: `{{${name}}}`, params: [{ name, type: "string" }] }), "test", roleOf), name).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "params[0].name", problem: "prototypeName" }) }));
     }
-    const p = loadPrompt(prompt("t", { template: "{{count}}", params: [{ name: "count", type: "int" }] }), "test", BUNDLED_ROLES);
+    const p = loadPrompt(prompt("t", { template: "{{count}}", params: [{ name: "count", type: "int" }] }), "test", roleOf);
     expect(() => expand(p, Object.create({ count: 3 }))).toThrow(expect.objectContaining({ details: expect.objectContaining({ field: "count", reason: "required" }) }));
   });
 

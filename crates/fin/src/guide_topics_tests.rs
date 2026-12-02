@@ -9,7 +9,7 @@ use super::*;
 
 const SKILLS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../apps/finisherd/src/agent/skills"
+    "/../../resources/plugins/bundled/agents/skills"
 );
 const EVAL_TASKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../evals/tasks");
 

@@ -11,7 +11,7 @@ use serde_json::Value;
 use support::agent_host::AgentHost;
 use support::{assert_error, fin, ok, real_tempdir, repo_root};
 
-const SKILLS: &str = "apps/finisherd/src/agent/skills";
+const SKILLS: &str = "resources/plugins/bundled/agents/skills";
 
 /// Every topic file: its name and text.
 fn topics() -> Vec<(String, String)> {
@@ -219,7 +219,8 @@ fn guide_lists_and_serves_topics() {
         return;
     };
     let (dir, project) = host.project();
-    // A person: every topic, in name order.
+    // A person: every topic, in name order, each by its qualified id (the topics are the bundled
+    // `@finisher/agents` pack's skills, P0 Task 10).
     let all = ok(host.fin(&dir, &["guide"]));
     let slugs: Vec<&str> = all["topics"]
         .as_array()
@@ -229,7 +230,7 @@ fn guide_lists_and_serves_topics() {
         .collect();
     let files: Vec<String> = topics()
         .into_iter()
-        .map(|(f, _)| f.trim_end_matches(".md").to_string())
+        .map(|(f, _)| format!("@finisher/agents:{}", f.trim_end_matches(".md")))
         .collect();
     assert_eq!(slugs, files);
     assert!(all["serverVersion"].is_string(), "{all}");
@@ -238,12 +239,12 @@ fn guide_lists_and_serves_topics() {
     let ws = host.workspace(&dir, &s);
     let own = ok(host.agent(&s, &ws, &["guide"]));
     let first = &own["topics"][0];
-    assert_eq!(first["slug"], "timeline-basics", "{own}");
+    assert_eq!(first["slug"], "@finisher/agents:timeline-basics", "{own}");
     assert!(first["summary"].as_str().is_some_and(|x| !x.is_empty()));
     assert!(own["topics"].as_array().unwrap().len() < files.len());
-    // One topic's text.
+    // One topic's text, by its bare slug (a bundled pack's topic answers to it).
     let one = ok(host.agent(&s, &ws, &["guide", "trim-and-ripple"]));
-    assert_eq!(one["topic"]["slug"], "trim-and-ripple");
+    assert_eq!(one["topic"]["slug"], "@finisher/agents:trim-and-ripple");
     assert_eq!(one["topic"]["revision"], 1);
     assert!(
         one["topic"]["text"]
@@ -256,7 +257,7 @@ fn guide_lists_and_serves_topics() {
     assert_error(&run, 3, "GUIDE_TOPIC_UNKNOWN");
     assert_eq!(run.json["error"]["details"]["topic"], "no-such-topic");
     assert_eq!(
-        run.json["error"]["details"]["topics"][0], "timeline-basics",
+        run.json["error"]["details"]["topics"][0], "@finisher/agents:timeline-basics",
         "{}",
         run.stdout
     );

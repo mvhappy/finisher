@@ -87,7 +87,9 @@ export class RoleCatalogue {
   /** The fixed roles (short names), then every enabled pack's roles `v` may see. */
   #entries(v: Viewer = {}): Entry[] {
     const host = [...(this.#d.host ?? new Map<string, Role>()).values()].map((role) => ({ id: role.id, local: role.name, shortName: true, role }));
-    const seen = this.#packs.roles().filter((p) => v.agent !== true || agentVisible.toAgents(p));
+    // A fixed role replaces a pack's of the same id (a test's edited copy of a bundled role).
+    const fixed = new Set(host.map((h) => h.id));
+    const seen = this.#packs.roles().filter((p) => !fixed.has(p.id) && (v.agent !== true || agentVisible.toAgents(p)));
     const packs = seen.map((p) => ({ id: p.id, local: p.local, shortName: p.shortName, role: fromPack(p) }));
     return [...host, ...packs];
   }
