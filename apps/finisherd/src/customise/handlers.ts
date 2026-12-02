@@ -123,31 +123,38 @@ export function customiseHandlers(d: CustomiseHandlerDeps) {
             return yield* Effect.fail(finError("SCOPE_DENIED", "only a person changes customisation", { tag: "customise.set", scopes: ["settings.admin"], principal: p.kind, reason: "humanOnly" }, "ask a person to set it (`finisherd customise set`)"));
           }
           const forProject = ask.layer === "local" || ask.layer === "project";
-          const { snapshot } = yield* build(forProject ? ask.projectId : undefined);
+          // The project's folder as the chain captured it: the snapshot and the queued write both use it.
+          const dir = forProject && ask.projectId !== undefined ? d.authorizedDir?.(options, ask.projectId) : undefined;
+          const { snapshot } = yield* Effect.tryPromise({ try: () => d.sources.build(forProject ? ask.projectId : undefined, dir === undefined ? {} : { dir }), catch: toFinError });
           // Declarations of every installed plugin, a switched-off one's too: its keys stay its own to edit or remove.
           const declared = yield* Effect.tryPromise({ try: () => d.sources.declared(), catch: toFinError });
           const checked = yield* Effect.try({ try: () => checkSet(snapshot, ask, declared), catch: toFinError });
           const removed = checked.value === null;
-          // The write's audit (and Task 13's pins) run in the write's own turn (`write.ts` `WriteRun`):
-          // a write that started is audited even if its caller has left; one still queued when the
-          // caller leaves (`signal`, aborted by the interruption) never starts.
-          const commit = (written: Written) => {
-            if (PINNED_KEYS.has(ask.key)) d.pinned?.({ layer: checked.layer, ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }), key: ask.key, value: checked.value });
+          const details = (written: Written) => {
             const base = {
-            rpc: "customise.set",
-            layer: checked.layer,
-            key: ask.key,
-            ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }),
-            ...(removed ? { removed: true as const } : {}),
-            ...(written.customiseHash === undefined ? {} : { customiseHash: written.customiseHash }),
-            ...(written.trustMoved === undefined ? {} : { trustMoved: written.trustMoved }),
-          };
+              rpc: "customise.set",
+              layer: checked.layer,
+              key: ask.key,
+              ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }),
+              ...(removed ? { removed: true as const } : {}),
+              ...(written.customiseHash === undefined ? {} : { customiseHash: written.customiseHash }),
+              ...(written.trustMoved === undefined ? {} : { trustMoved: written.trustMoved }),
+            };
             const withValue = !removed && !checked.guarded && checked.auditable ? { ...base, value: checked.value } : base;
             // A value the row's schema does not take (an enum word outside the ref grammar) is left out, never the row.
-            const details = withValue !== base && auditDetailsValid("customise.set", withValue) ? withValue : base;
-            d.audit.append({ kind: "customise.set", principal: { kind: p.kind, id: p.id }, outcome: "ok", details });
+            return withValue !== base && auditDetailsValid("customise.set", withValue) ? withValue : base;
           };
-          const written = yield* Effect.tryPromise({ try: (signal) => d.writer.write(checked, ask.projectId, snapshot.packs, p.id, { signal, commit }), catch: toFinError });
+          const principal = { kind: p.kind, id: p.id };
+          // The write's audit (and Task 13's pins) run in the write's own turn (`write.ts` `WriteRun`):
+          // a write that started is audited even if its caller has left; one still queued when the
+          // caller leaves (`signal`, aborted by the interruption) never starts. A write whose outcome
+          // cannot be known (`late`: it may still land) is audited `unknown`, never `ok`.
+          const commit = (written: Written) => {
+            if (PINNED_KEYS.has(ask.key)) d.pinned?.({ layer: checked.layer, ...(ask.projectId === undefined ? {} : { projectId: ask.projectId }), key: ask.key, value: checked.value });
+            d.audit.append({ kind: "customise.set", principal, outcome: "ok", details: details(written) });
+          };
+          const unknown = () => d.audit.append({ kind: "customise.set", principal, outcome: "unknown", details: details({}) });
+          const written = yield* Effect.tryPromise({ try: (signal) => d.writer.write(checked, ask.projectId, snapshot.packs, p.id, { signal, commit, unknown, ...(dir === undefined ? {} : { dir }) }), catch: toFinError });
           return {
             layer: checked.layer,
             key: ask.key,

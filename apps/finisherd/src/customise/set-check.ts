@@ -77,6 +77,15 @@ function kernelRow(kernel: ReadonlyArray<KernelKey>, key: string): KernelKey | u
  * installed plugin declares (`declared`, `LayerSources.declared`); throws the refusal.
  */
 export function checkSet(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<SnapshotPack, "id" | "settings">> = []): Checked {
+  const checked = checkShape(s, ask, declared);
+  // The size after the shape, as the readers ask it: a wrong type is `invalidValue` whatever its length.
+  if (checked.value !== null && valueTooLarge(checked.value)) {
+    throw finError("INVALID_REQUEST", `customise.set: the value of ${ask.key} is longer than ${CUSTOMISE_VALUE_JSON_MAX} characters as JSON`, { field: "value", reason: "tooLarge", key: ask.key, max: CUSTOMISE_VALUE_JSON_MAX });
+  }
+  return checked;
+}
+
+function checkShape(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<SnapshotPack, "id" | "settings">>): Checked {
   const { key, value } = ask;
   if (ask.layer === "folder") throw invalid("layer", "reserved");
   const layer = ask.layer;
@@ -85,7 +94,6 @@ export function checkSet(s: Snapshot, ask: SetAsk, declared: ReadonlyArray<Pick<
   if (!forProject && ask.projectId !== undefined) throw invalid("projectId", "notForLayer");
   if (value === undefined) throw invalid("value", "invalidValue", key);
   const removing = value === null;
-  if (!removing && valueTooLarge(value)) throw finError("INVALID_REQUEST", `customise.set: the value of ${key} is longer than ${CUSTOMISE_VALUE_JSON_MAX} characters as JSON`, { field: "value", reason: "tooLarge", key, max: CUSTOMISE_VALUE_JSON_MAX });
 
   if (key.startsWith(NAMES_PREFIX)) {
     const [, kind, short, ...rest] = key.split(".");

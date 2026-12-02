@@ -17,12 +17,12 @@ export const RPCS = [
 
 // A closed project is served from what is indexed, never reopened (`projectReach`): reading needs no `project.write`.
 const PROJECT_REACH: ReadonlyArray<ResolverName> = ["projectReach"];
-const PROJECT: ReadonlyArray<ResolverName> = ["project"];
 
 export const RULES: RulesFor<typeof RPCS> = {
   "customise.get": { scopes: ["project.read"], resolve: PROJECT_REACH, escalate: (p) => (p.projectId === undefined ? ["server.read"] : []) },
   "customise.names": { scopes: ["project.read"], resolve: PROJECT_REACH, escalate: (p) => (p.projectId === undefined ? ["server.read"] : []) },
-  "customise.set": { scopes: ["settings.admin"], resolve: PROJECT },
+  // The project's folder is captured at resolution and checked as a read's is: the write lands there.
+  "customise.set": { scopes: ["settings.admin"], resolve: PROJECT_REACH },
 };
 
 export const STREAMS: ReadonlyArray<(typeof RPCS)[number]["_tag"]> = [];

@@ -32,10 +32,11 @@ export function parseDoc(json: unknown, at: string): CustomiseDoc {
     }
     out.names = names;
   }
-  // `profiles` without `active` sets nothing (the next layer's list applies); `active: []` is a real empty choice.
+  // `profiles` without `active`, or with `active: null`, sets nothing (the next layer's list
+  // applies); `active: []` is a real empty choice.
   if (o.profiles !== undefined) {
     const p = object(o.profiles, `${at}.profiles`);
-    if (p.active !== undefined) out.profiles = { active: [...strings(p.active, `${at}.profiles.active`)] };
+    if (p.active !== undefined && p.active !== null) out.profiles = { active: [...strings(p.active, `${at}.profiles.active`)] };
   }
   return out;
 }

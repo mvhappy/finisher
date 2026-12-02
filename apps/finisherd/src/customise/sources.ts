@@ -57,7 +57,11 @@ export interface ProjectLayer {
   readonly trusted: (packs: ReadonlyArray<SnapshotPack>) => ProjectCustomise | null;
 }
 
-/** Where a project is read from: the folder the chain authorized (`RuleFacts.indexedDirs`), never looked up again. */
+/**
+ * Where a project is read from: the folder the chain captured and authorized
+ * (`RuleFacts.projectDirs`), never looked up again. Without one, no project file and no project
+ * prompts are read: the project layer is empty (fail closed).
+ */
 export interface BuildAt {
   readonly dir?: string;
 }
@@ -181,8 +185,10 @@ export class LayerSources {
       localRow === undefined ? { key: "absent" } : "invalid" in localRow ? { key: localRow.text, problem: { layer: "local", reason: "unreadable", message: `local: ${localRow.invalid}` } } : { key: localRow.text, value: localRow.doc };
     const rows = [...this.#d.rows()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const personal = await Promise.all(PERSON_LAYERS.map((l) => this.#d.packs.read(l)));
-    const prompts = this.#d.prompts?.(projectId, at.dir);
-    const project = projectId === undefined ? undefined : this.#d.project?.(projectId, at.dir);
+    // No captured folder: no project read at all (its prompts and its file), never a lookup.
+    const folder = projectId === undefined ? undefined : at.dir;
+    const prompts = this.#d.prompts?.(folder === undefined ? undefined : projectId, folder);
+    const project = projectId === undefined || folder === undefined ? undefined : this.#d.project?.(projectId, folder);
 
     const key = JSON.stringify([
       managed.key,

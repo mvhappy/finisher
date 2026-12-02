@@ -133,14 +133,17 @@ describe("layer sources", () => {
   });
 
   test("saved_prompts_and_trusted_project_prompts", async () => {
-    const { s } = sources({ prompts: (projectId) => ({ settings: ["mine"], project: projectId === "p1" ? ["theirs"] : [], bundle: ["rough-cut"] }) });
+    const { s } = sources({ prompts: (projectId, dir) => ({ settings: ["mine"], project: projectId === "p1" && dir === "/p1" ? ["theirs"] : [], bundle: ["rough-cut"] }) });
     const plain = (await s.build()).snapshot;
     expect(plain.savedPrompts).toEqual(["mine"]);
     expect(plain.kernelNames).toEqual({ captionStyle: KERNEL_CAPTION_PRESETS, prompt: ["rough-cut"] });
     expect(plain.project).toBeUndefined();
-    const p1 = (await s.build("p1")).snapshot;
+    // A project is read from the folder the chain captured, never looked up (T10 fourth review).
+    const p1 = (await s.build("p1", { dir: "/p1" })).snapshot;
     // The project file's own trust is Task 8's: until then its layer is `null`.
     expect(p1.project).toEqual({ trusted: null, prompts: ["theirs"] });
+    // No captured folder: no project prompts (and no project file), fail closed.
+    expect((await s.build("p1")).snapshot.project).toEqual({ trusted: null, prompts: [] });
   });
 
   test("local_rows_per_project", async () => {

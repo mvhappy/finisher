@@ -14,7 +14,8 @@ import { Effect, Fiber } from "effect";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // `settings-write.ts` reaches the native module through `config.ts`; nothing here calls into it.
-vi.mock("@finisher/fin-node", () => ({}));
+// `kindNames` is read when `diagnostics.ts` loads (the prompt reader and `remember` reach it).
+vi.mock("@finisher/fin-node", () => ({ kindNames: () => [] }));
 
 const { hostEnv } = await import("../src/agent/cli-kernel.ts");
 const { readFileAsk, writeFileAsk } = await import("../src/agent/path-files.ts");
@@ -35,7 +36,7 @@ let sd: string;
 let projects: string;
 let db: DatabaseSync;
 let trust: Map<string, { customiseHash?: string }>;
-let rows: Array<{ kind: string; details: Record<string, unknown> }>;
+let rows: Array<{ kind: string; outcome?: string; details: Record<string, unknown> }>;
 
 beforeEach(() => {
   sd = mkdtempSync(join(tmpdir(), "fin-customise-rpc-"));
@@ -74,7 +75,7 @@ const SETTINGS = [
 /** A pack installed but switched off: its settings are still its own to edit or remove. */
 const OFF_ROW = { id: "@acme/off", version: "1.0.0", dir: join("store", "off"), kind: "content", enabled: false, state: "active", source: "registry" } as const;
 
-function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () => Promise<void>; index?: (id: string) => string | undefined; late?: "landed" | "lost" } = {}) {
+function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () => Promise<void>; index?: (id: string) => string | undefined; late?: "landed" | "lost" | "other"; around?: <T>(p: string, f: () => T) => T; prompts?: (projectId?: string, dir?: string) => { settings: string[]; project: string[]; bundle: string[] } } = {}) {
   const store = new CustomiseStore({ db, tx: (f) => f() }, () => 1000);
   const local = new LocalPacks({ serverData: sd, validate: async () => ({ ok: false, errors: [] }), canonical: { style: (b) => b, template: (b) => b as never } });
   // The project index (`over.index` changes it under a call).
@@ -87,13 +88,13 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
     rows: () => (over.packs === false ? [] : [{ id: "@acme/brand", version: "1.0.0", dir: join(sd, "store", "brand"), kind: "content", enabled: true, state: "active", source: "registry" }, { ...OFF_ROW, dir: join(sd, OFF_ROW.dir) }]),
     factsOfRow: async (r) => ({ settings: r.id === OFF_ROW.id ? [setting("level", "int", 1, ["user"], { min: 0, max: 9 })] : SETTINGS, profiles: [profile("client", { "ui.theme": "@acme/brand:night" })], definitions: { captionStyle: ["bold", "thin"] }, titles: { captionStyle: { bold: "msg.bold" } } }),
     project: (id, dir) => projectFiles.layer(id, dir),
+    ...(over.prompts === undefined ? {} : { prompts: over.prompts }),
   });
-  const env = hostEnv();
+  const env = over.around === undefined ? hostEnv() : { ...hostEnv(), around: over.around };
   const writer = new LayerWriter({
     serverData: sd,
     store,
     patchSection,
-    dirOf,
     trust: {
       trustOf: (id) => trust.get(id),
       // A compare-and-set, as `RuleStore.moveCustomiseTrust` is.
@@ -110,6 +111,11 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
         await over.gate?.();
         // A reply past the worker's deadline (`LATE`): after the write landed, or with nothing written.
         if (over.late === "lost") return "late";
+        // Someone else writes the very same bytes; this job never ran.
+        if (over.late === "other") {
+          writeFileSync(w.path, w.bytes ?? new Uint8Array());
+          return "late";
+        }
         const wrote = writeFileAsk(w, env);
         return over.late === "landed" ? "late" : wrote;
       },
@@ -122,7 +128,10 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
     principalOf: (o) => (o as { principal: Principal }).principal,
     // The chain's question (`principal.ts` `personPresent`): a person's key from a person's process.
     presentOf: (o) => (o as { present?: boolean }).present === true,
-    audit: { append: (r) => void rows.push({ kind: r.kind, details: (r.details ?? {}) as Record<string, unknown> }) },
+    // The folder the chain captured at resolution (`RuleFacts.projectDirs`); these direct calls stand
+    // for a chain that captured the index's folder (the chained tests use the real one).
+    authorizedDir: (o, id) => (o as { facts?: { projectDirs?: Record<string, string> } }).facts?.projectDirs?.[id] ?? dirOf(id),
+    audit: { append: (r) => void rows.push({ kind: r.kind, outcome: r.outcome, details: (r.details ?? {}) as Record<string, unknown> }) },
   });
   return { h, sources, projectFiles, writer };
 }
@@ -749,25 +758,6 @@ describe("customise RPCs: third-review fixes", () => {
     expect(rows).toEqual([]);
   });
 
-  test("a_late_reply_after_the_write_landed_is_a_success", async () => {
-    const { h, projectFiles, sources } = harness({ late: "landed" });
-    writeJson(projectFile(P), { values: {} });
-    trust.set(P, { customiseHash: projectFiles.state(P, (await sources.build(P)).snapshot.packs).customiseHash! });
-    const got = await run(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
-    expect(got.trustMoved).toBe(true);
-    expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:night" } });
-    expect(rows.map((r) => r.details.key)).toEqual(["ui.theme"]);
-    expect(trust.get(P)?.customiseHash).toBe(got.customiseHash);
-  });
-
-  test("a_late_reply_with_nothing_written_is_a_failure", async () => {
-    const { h } = harness({ late: "lost" });
-    writeJson(projectFile(P), { values: {} });
-    const e = await fail(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
-    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "late"]);
-    expect(rows).toEqual([]);
-  });
-
   test("removing_local_profiles_active_lets_the_next_layer_apply", async () => {
     const { h } = harness();
     writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:client"] } } });
@@ -843,5 +833,204 @@ describe("customise RPCs: third-review fixes", () => {
     };
     expect(writeFileAsk({ path, bytes: Buffer.from('{"a":1}'), mode: 0o644, before }, env)).toEqual({ error: "EACCES" });
     expect(readFileSync(path, "utf8")).toBe("{}");
+  });
+});
+
+// The T10 fourth review's findings (Codex, 2026-12-02), one test each.
+describe("customise RPCs: fourth-review fixes", () => {
+  const OUT = () => mkdtempSync(join(tmpdir(), "fin-customise-out-"));
+  const device = { kind: "device", id: "d1", subject: "owner", human: true, scopes: ["project.read", "server.read", "settings.admin"], projects: "*", branches: "*" } as unknown as Principal;
+
+  /** A chained call: real resolution and authorization over `index`, then the wired handler with the chain's facts. */
+  async function chained(tag: "customise.get" | "customise.names" | "customise.set", payload: Record<string, unknown>, index: () => string | undefined, h: ReturnType<typeof harness>) {
+    const { ruleOf } = await import("@finisher/contracts");
+    const { resolve } = await import("../src/chain/resolve.ts");
+    const { authorize } = await import("../src/chain/authorize.ts");
+    const { rpcHandlers } = await import("../src/customise/rpc.ts");
+    const deps = { isOpen: () => false, dirOf: () => undefined, indexedDirOf: () => index(), resolveBranch: () => Effect.succeed("b"), branches: () => Effect.succeed([]), allowedRoots: () => Effect.succeed([projects]) };
+    const r = await Effect.runPromise(resolve(ruleOf(tag), payload, deps));
+    await Effect.runPromise(authorize(tag, device, payload, r, deps));
+    const handlers = rpcHandlers({ customise: { sources: h.sources, writer: h.writer }, guard: (_t: string, e: unknown) => e, principalOf: (o: object) => (o as { principal: Principal }).principal, audit: { append: (x: { kind: string; outcome: string; details?: unknown }) => void rows.push({ kind: x.kind, outcome: x.outcome, details: (x.details ?? {}) as Record<string, unknown> }) } } as never);
+    return (handlers[tag] as (p: unknown, o: unknown) => Effect.Effect<unknown, FinError>)(payload, { guard: {}, principal: device, origin: () => undefined, facts: r.facts });
+  }
+
+  test("a_set_writes_the_folder_it_was_authorized_for", async () => {
+    const b = OUT();
+    try {
+      writeJson(join(b, "finisher.project.json"), { id: P });
+      writeJson(join(b, PROJECT_CUSTOMISE_FILE), { values: {} });
+      writeJson(projectFile(P), { values: {} });
+      let index = join(projects, P);
+      const h = harness({ index: (id) => (id === P ? index : undefined) });
+      // The index moves to B (outside the device's roots, naming the same project) once authorized.
+      const call = await chained("customise.set", { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }, () => index, h);
+      index = b;
+      await Effect.runPromise(call);
+      expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:night" } });
+      expect(readJson(join(b, PROJECT_CUSTOMISE_FILE))).toEqual({ values: {} });
+    } finally {
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
+  test("a_queued_set_writes_the_folder_it_was_authorized_for", async () => {
+    const b = OUT();
+    try {
+      writeJson(join(b, "finisher.project.json"), { id: P });
+      writeJson(join(b, PROJECT_CUSTOMISE_FILE), { values: {} });
+      writeJson(projectFile(P), { values: {} });
+      let index = join(projects, P);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let gated = true;
+      let entered = false;
+      const h = harness({ index: (id) => (id === P ? index : undefined), gate: () => (gated ? ((gated = false), (entered = true), gate) : Promise.resolve()) });
+      const first = Effect.runPromise(await chained("customise.set", { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }, () => index, h));
+      await expect.poll(() => entered).toBe(true);
+      const second = Effect.runPromise(await chained("customise.set", { layer: "project", projectId: P, key: "ui.layout", value: "@acme/brand:wide" }, () => index, h));
+      await expect.poll(() => h.writer.queued("project", P)).toBe(2);
+      // The index moves while the second write is queued.
+      index = b;
+      release();
+      await first;
+      await second;
+      expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:night", "ui.layout": "@acme/brand:wide" } });
+      expect(readJson(join(b, PROJECT_CUSTOMISE_FILE))).toEqual({ values: {} });
+    } finally {
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
+  test("a_read_with_no_captured_folder_reads_no_project", async () => {
+    const { customiseHashOf } = await import("../src/customise/project-file.ts");
+    const b = OUT();
+    try {
+      // B (outside the device's roots) names P, with a trusted file and a prompt.
+      writeJson(join(b, "finisher.project.json"), { id: P });
+      writeJson(join(b, PROJECT_CUSTOMISE_FILE), { values: { "ui.theme": "@acme/brand:b" } });
+      trust.set(P, { customiseHash: customiseHashOf(readFileSync(join(b, PROJECT_CUSTOMISE_FILE))) });
+      let index: string | undefined;
+      // The prompt reader as wired (`SavedPrompts.list(projectId, dir)`, which falls back to the
+      // index without a folder): a stand-in that reads the index the same way, recording its asks.
+      // (`saved-prompts.ts` itself loads the native module through its imports: Linux runs it.)
+      const asked: Array<[string | undefined, string | undefined]> = [];
+      const prompts = (id?: string, dir?: string) => {
+        asked.push([id, dir]);
+        const at = dir ?? (id === undefined ? undefined : index);
+        return { settings: [], project: at === undefined ? [] : ["outside"], bundle: [] };
+      };
+      const h = harness({ index: (id) => (id === P ? index : undefined), prompts });
+      // No index entry at resolution; one outside the roots appears before the handler reads.
+      const get = await chained("customise.get", { projectId: P, keys: ["ui.theme"] }, () => index, h);
+      const names = await chained("customise.names", { projectId: P, kind: "prompt" }, () => index, h);
+      index = b;
+      expect(((await Effect.runPromise(get)) as { values: Array<{ layer: string }> }).values[0]?.layer).toBe("kernel");
+      const listed = (await Effect.runPromise(names)) as { definitions: Array<{ id: string }> };
+      expect(listed.definitions.map((d) => d.id)).not.toContain("outside");
+      // The reader was never asked for the project.
+      expect(asked.every(([id]) => id === undefined)).toBe(true);
+    } finally {
+      rmSync(b, { recursive: true, force: true });
+    }
+  });
+
+  for (const late of ["landed", "lost", "other"] as const) {
+    test(`a_late_reply_is_never_a_success: ${late}`, async () => {
+      const { h, projectFiles, sources } = harness({ late });
+      writeJson(projectFile(P), { values: {} });
+      const trusted = projectFiles.state(P, (await sources.build(P, { dir: join(projects, P) })).snapshot.packs).customiseHash!;
+      trust.set(P, { customiseHash: trusted });
+      const e = await fail(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+      expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "late"]);
+      // Never moved; audited as an unknown outcome, so a write that landed is never unaudited.
+      expect(trust.get(P)).toEqual({ customiseHash: trusted });
+      expect(rows.map((r) => [r.kind, r.outcome, r.details.key])).toEqual([["customise.set", "unknown", "ui.theme"]]);
+    });
+  }
+
+  test("aborted_waiters_leave_the_queue", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let gated = true;
+    let entered = false;
+    const { h, writer } = harness({ gate: () => (gated ? ((gated = false), (entered = true), gate) : Promise.resolve()) });
+    writeJson(projectFile(P), { values: {} });
+    const held = Effect.runPromise(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    await expect.poll(() => entered).toBe(true);
+    for (let i = 0; i < 10; i++) {
+      const w = Effect.runFork(set(h, { layer: "project", projectId: P, key: "ui.layout", value: "@acme/brand:wide" }));
+      await expect.poll(() => writer.waiting("project", P)).toBe(1);
+      await Effect.runPromise(Fiber.interrupt(w));
+      expect(writer.waiting("project", P)).toBe(0);
+    }
+    // A signal aborted before the call takes no slot at all.
+    const ac = new AbortController();
+    ac.abort();
+    await expect(writer.write({ layer: "project", target: { where: "values", key: "ui.theme" }, value: null, guarded: false, auditable: false }, P, [], "person:me", { signal: ac.signal, dir: join(projects, P) })).rejects.toMatchObject({ details: { reason: "cancelled" } });
+    expect(writer.waiting("project", P)).toBe(0);
+    release();
+    await held;
+  }, 30_000);
+
+  test("profiles_active_null_is_not_set", async () => {
+    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:client"] } } });
+    db.prepare("INSERT INTO customise_local (projectId, doc, updatedBy, updatedAt) VALUES (?, ?, ?, ?)").run(P, JSON.stringify({ profiles: { active: null }, values: { "ui.theme": "@acme/brand:night" } }), "person:me", 1);
+    const { h } = harness();
+    const got = await run(h["customise.get"]({ projectId: P, keys: ["profiles.active", "ui.theme"] }, person));
+    const by = Object.fromEntries(got.values.map((v) => [v.key, v]));
+    expect(by["profiles.active"]).toMatchObject({ layer: "user" });
+    expect(by["ui.theme"]).toMatchObject({ layer: "local", valueJson: '"@acme/brand:night"' });
+    expect(got.problems).toBeUndefined();
+    // Writes to that document still go through.
+    await run(set(h, { layer: "local", projectId: P, key: "ui.layout", value: "@acme/brand:wide" }));
+  });
+
+  test("set_checks_the_shape_before_the_size", async () => {
+    const { h } = harness();
+    const e = await fail(set(h, { layer: "user", key: "@acme/brand:loud", value: "x".repeat(70_000) }));
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "invalidValue"]);
+  });
+
+  test("a_folder_swapped_during_staging_is_refused_by_the_last_check", async () => {
+    let calls = 0;
+    const path = projectFile(P);
+    // The calls on the customise file: its lstat, the comparison, the staging; Q takes the folder then.
+    const { h } = harness({
+      around: (p, f) => {
+        const r = f();
+        if (p === path && ++calls === 3) writeJson(join(projects, P, "finisher.project.json"), { id: Q });
+        return r;
+      },
+    });
+    writeJson(path, { values: {} });
+    const e = await fail(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }));
+    expect([e.code, (e.details as { reason?: string }).reason]).toEqual(["INVALID_REQUEST", "anotherProject"]);
+    expect(readJson(path)).toEqual({ values: {} });
+  });
+
+  test("remember_maps_a_failed_last_check_to_unreadable_and_takes_the_record_back", async () => {
+    const { AGENT_MIGRATIONS } = await import("../src/control/migrations/agent/index.ts");
+    const { RuleStore } = await import("../src/agent/rule-store.ts");
+    const { remember } = await import("../src/agent/remember.ts");
+    const { scopesOf } = await import("../src/agent/approvals.ts");
+    const { REMEMBERED_FILE } = await import("../src/agent/remembered-file.ts");
+    const adb = new DatabaseSync(":memory:");
+    for (const m of AGENT_MIGRATIONS) m.up(adb);
+    const rs = new RuleStore(adb);
+    const dir = join(projects, P);
+    const path = join(dir, REMEMBERED_FILE);
+    writeFileSync(path, JSON.stringify({ version: 1, rules: [] }));
+    let calls = 0;
+    // The calls on the file: its lstat, the comparison, the staging; the last check then fails.
+    const env = { ...hostEnv(), around: <T>(p: string, f: () => T): T => { if (p === path && ++calls === 4) throw Object.assign(new Error("denied"), { code: "EACCES" }); return f(); } };
+    const paths = { run: async (job: { writeFile?: Parameters<typeof writeFileAsk>[0] }) => ({ wrote: writeFileAsk(job.writeFile!, env) }) };
+    const command = "render";
+    expect(scopesOf({ subject: { command }, sessionId: "S1" })).toContain("project");
+    const a = { id: "01aaaaaaaaaaaaaaaaaaaaaaab", sessionId: "S1", kind: "provider", status: "open", subject: { command }, argsHash: "h", requestedAt: 0, expiresAt: 1 } as never;
+    const looked = { file: readFileAsk({ path, regular: true, max: 256 * 1024 }, hostEnv(), 0) };
+    const r = remember({ ruleStore: rs, sessions: { get: () => ({ id: "S1", projectId: P }) as never }, dirOf: () => dir, audit: { append: () => {} } as never, clock: { now: () => 1 } as never, paths: paths as never }, a, "allow", "project", person.principal, looked);
+    await expect(r.write?.()).rejects.toMatchObject({ code: "INVALID_REQUEST", details: { field: "remember", reason: "unreadable" } });
+    expect(rs.fileOfRecord(P, r.rule.id)).toBeUndefined();
+    adb.close();
   });
 });

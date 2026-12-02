@@ -84,6 +84,6 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     project: (projectId, dir) => projectFiles.layer(projectId, dir),
   });
   d.plugins.content.useLocal(packs.content());
-  const writer = new LayerWriter({ serverData: d.serverData, store, patchSection, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trust: d.agent.ruleStore });
+  const writer = new LayerWriter({ serverData: d.serverData, store, patchSection, trust: d.agent.ruleStore });
   return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs, writer };
 }

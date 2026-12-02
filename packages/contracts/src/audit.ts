@@ -93,7 +93,8 @@ export const AuditKindSchema = Schema.Literals(AUDIT_KINDS);
 export type AuditKind = typeof AuditKindSchema.Type;
 
 /** `pending`: a request waits for a person's answer on a durable card (7B's `APPROVAL_PENDING`), not denied. */
-export const AuditOutcomeSchema = Schema.Literals(["ok", "denied", "failed", "pending"]);
+/** `unknown`: a write whose outcome could not be known (8I Task 10: `customise.set` past the path worker's deadline; it may still land). */
+export const AuditOutcomeSchema = Schema.Literals(["ok", "denied", "failed", "pending", "unknown"]);
 export type AuditOutcome = typeof AuditOutcomeSchema.Type;
 
 /**

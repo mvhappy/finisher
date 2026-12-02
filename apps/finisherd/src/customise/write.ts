@@ -20,13 +20,15 @@
 // old document. At most `QUEUE_MAX` wait per target (past it `INVALID_REQUEST {field: layer,
 // reason: busy}`); one whose caller left before its turn (`signal`) never starts, and one that
 // started finishes with its `commit` (the audit) inside the same turn, so nothing is written
-// unaudited; a waiter whose caller leaves frees its slot at once. A project's write checks that
+// unaudited; a waiter whose caller leaves is taken out of its target's FIFO at once (one already
+// gone when it calls takes no slot). A project's write checks that
 // its folder still holds that project (`finisher.project.json`'s id) inside the write's own job,
 // right before the comparison and again before the rename (`path-files.ts`; the window from that
 // last check to the rename stays, as for the file itself): a stale index entry never sends it into
-// another project. A reply past the worker's deadline is an unknown outcome: the file holding the
-// new bytes means it landed (trust moved, audited), anything else is `late`; an edit changes only its own field and keeps everything else as read; and a write
-// whose output its layer's reader could not read back (`CONFIG_FILE_MAX`) is refused
+// another project. A reply past the worker's deadline (or a job refused before it ran) is an
+// unknown outcome: never a success, never a trust move, audited `unknown`, refused `late`. A
+// project's folder is the one the chain captured at resolution (`WriteRun.dir`), never looked up
+// again. And a write whose output its layer's reader could not read back (`CONFIG_FILE_MAX`) is refused
 // `INVALID_REQUEST {field: value, reason: fileFull}` before anything changes.
 
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
@@ -59,8 +61,6 @@ export interface WriterDeps {
   readonly serverData: string;
   readonly store: Pick<CustomiseStore, "local" | "setLocal">;
   readonly patchSection: PatchSection;
-  /** The folder of a project (open, else indexed). */
-  readonly dirOf: (projectId: string) => string | undefined;
   /** The project's trust: read, and moved by compare-and-set (`RuleStore.moveCustomiseTrust`). */
   readonly trust: { trustOf(projectId: string): { readonly customiseHash?: string } | undefined; moveCustomiseTrust(projectId: string, from: string, to: string): boolean };
   readonly files?: ProjectFileIo;
@@ -78,14 +78,43 @@ export const QUEUE_MAX = 16;
 const PROJECT_JSON = "finisher.project.json";
 const PROJECT_JSON_MAX = 64 * 1024;
 
-/** How a write is run: dropped if `signal` aborted before its turn; `commit` runs in its turn once it wrote. */
+/**
+ * How a write is run: dropped if `signal` aborted before its turn (it leaves the queue at once);
+ * `commit` runs in its turn once it wrote, `unknown` once its outcome cannot be known (a reply
+ * past the worker's deadline: it may land later, so it is audited, never reported a success).
+ */
 export interface WriteRun {
   readonly signal?: AbortSignal;
   readonly commit?: (w: Written) => void;
+  readonly unknown?: () => void;
+  /** The project's folder as the chain captured it (`RuleFacts.projectDirs`); without one a project write is refused. */
+  readonly dir?: string;
+}
+
+/** A write waiting for its turn. */
+interface Waiting {
+  readonly start: () => Promise<void>;
+  readonly detach: () => void;
+}
+
+/** One target's queue: the write running, and the ones waiting, in order. */
+interface Queue {
+  running: boolean;
+  readonly waiting: Waiting[];
 }
 
 /** How long the project file's read and write may take in the path worker (ms), as `remember`'s. */
 const PROJECT_FILE_MS = 10_000;
+
+/** The layer target a write queues on: the server file, the user layer, or a project's row or file. */
+const targetOf = (layer: Checked["layer"], projectId: string | undefined): string => (layer === "server" || layer === "user" ? layer : `${layer}:${projectId}`);
+
+const cancelled = () => finError("INVALID_REQUEST", "customise.set: the caller left before the write started", { field: "layer", reason: "cancelled" });
+
+/** Refusals whose write may still land (`late`): audited as an unknown outcome. */
+const UNKNOWN = new WeakSet<object>();
+const unknownOutcome = <E extends object>(e: E): E => (UNKNOWN.add(e), e);
+const isUnknown = (e: unknown): boolean => typeof e === "object" && e !== null && UNKNOWN.has(e);
 
 const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -166,9 +195,8 @@ const workerIo: ProjectFileIo = {
 export class LayerWriter {
   readonly #d: WriterDeps;
   /** Each target's last write: the next waits for it (one server process: no two edits read the same old document). */
-  readonly #turns = new Map<string, Promise<unknown>>();
-  /** Writes waiting or running per target. */
-  readonly #pending = new Map<string, number>();
+  /** Each target's FIFO: an aborted waiter is taken out at once, so nothing of it stays allocated. */
+  readonly #queues = new Map<string, Queue>();
 
   constructor(d: WriterDeps) {
     this.#d = d;
@@ -176,46 +204,79 @@ export class LayerWriter {
 
   /** How many writes wait for (or run on) `layer`'s target (`projectId` for `local` and `project`). */
   queued(layer: Checked["layer"], projectId?: string): number {
-    return this.#pending.get(layer === "server" || layer === "user" ? layer : `${layer}:${projectId}`) ?? 0;
+    const q = this.#queues.get(targetOf(layer, projectId));
+    return q === undefined ? 0 : q.waiting.length + (q.running ? 1 : 0);
+  }
+
+  /** How many writes wait (not yet started) for `layer`'s target: the queue's own length. */
+  waiting(layer: Checked["layer"], projectId?: string): number {
+    return this.#queues.get(targetOf(layer, projectId))?.waiting.length ?? 0;
   }
 
   /** Writes `c` (checked by `set-check.ts`); `packs` are the snapshot's, for the profile a project file names. */
   write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string, run: WriteRun = {}): Promise<Written> {
-    const target = c.layer === "server" || c.layer === "user" ? c.layer : `${c.layer}:${projectId}`;
-    const pending = this.#pending.get(target) ?? 0;
-    if (pending >= QUEUE_MAX) {
+    const target = targetOf(c.layer, projectId);
+    // A caller that already left takes no slot.
+    if (run.signal?.aborted === true) return Promise.reject(cancelled());
+    const q = this.#queues.get(target) ?? { running: false, waiting: [] };
+    if (q.waiting.length + (q.running ? 1 : 0) >= QUEUE_MAX) {
       return Promise.reject(finError("INVALID_REQUEST", `customise.set: ${QUEUE_MAX} writes already wait for this layer`, { field: "layer", reason: "busy", layer: c.layer, max: QUEUE_MAX, ...(projectId === undefined ? {} : { projectId }) }, "retry in a moment"));
     }
-    this.#pending.set(target, pending + 1);
-    // Its slot is freed once: when it ends, or as soon as its caller leaves before its turn.
-    let held = true;
-    let started = false;
-    const free = () => {
-      if (!held) return;
-      held = false;
-      const left = (this.#pending.get(target) ?? 1) - 1;
-      if (left <= 0) this.#pending.delete(target);
-      else this.#pending.set(target, left);
-    };
-    run.signal?.addEventListener("abort", () => (started ? undefined : free()), { once: true });
-    const turn = (this.#turns.get(target) ?? Promise.resolve()).then(async () => {
-      // The caller left before this write's turn: it never starts.
-      if (run.signal?.aborted === true) throw finError("INVALID_REQUEST", "customise.set: the caller left before the write started", { field: "layer", reason: "cancelled" });
-      started = true;
-      const written = await this.#write(c, projectId, packs, by);
-      run.commit?.(written);
-      return written;
+    this.#queues.set(target, q);
+    return new Promise<Written>((resolve, reject) => {
+      const onAbort = () => {
+        const i = q.waiting.indexOf(entry);
+        if (i < 0) return;
+        q.waiting.splice(i, 1);
+        if (!q.running && q.waiting.length === 0) this.#queues.delete(target);
+        reject(cancelled());
+      };
+      const entry: Waiting = {
+        detach: () => run.signal?.removeEventListener("abort", onAbort),
+        start: async () => {
+          try {
+            resolve(await this.#run(c, projectId, packs, by, run));
+          } catch (e) {
+            reject(e);
+          }
+        },
+      };
+      run.signal?.addEventListener("abort", onAbort, { once: true });
+      q.waiting.push(entry);
+      this.#pump(target, q);
     });
-    const tail = turn.catch(() => undefined);
-    this.#turns.set(target, tail);
-    void tail.then(() => {
-      free();
-      if (this.#turns.get(target) === tail) this.#turns.delete(target);
-    });
-    return turn;
   }
 
-  async #write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string): Promise<Written> {
+  /** Starts `q`'s next write when none runs; an empty, idle queue is dropped. */
+  #pump(target: string, q: Queue): void {
+    if (q.running) return;
+    const next = q.waiting.shift();
+    if (next === undefined) {
+      if (this.#queues.get(target) === q) this.#queues.delete(target);
+      return;
+    }
+    next.detach();
+    q.running = true;
+    void next.start().finally(() => {
+      q.running = false;
+      this.#pump(target, q);
+    });
+  }
+
+  /** One write in its turn: written then committed (audited), or its unknown outcome recorded. */
+  async #run(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string, run: WriteRun): Promise<Written> {
+    let written: Written;
+    try {
+      written = await this.#write(c, projectId, packs, by, run.dir);
+    } catch (e) {
+      if (isUnknown(e)) run.unknown?.();
+      throw e;
+    }
+    run.commit?.(written);
+    return written;
+  }
+
+  async #write(c: Checked, projectId: string | undefined, packs: ReadonlyArray<SnapshotPack>, by: string, dir: string | undefined): Promise<Written> {
     switch (c.layer) {
       case "server":
         this.#server(c);
@@ -227,7 +288,7 @@ export class LayerWriter {
         this.#local(c, projectId!, by);
         return {};
       case "project":
-        return this.#project(c, projectId!, packs);
+        return this.#project(c, projectId!, packs, dir);
     }
   }
 
@@ -271,9 +332,9 @@ export class LayerWriter {
     this.#d.store.setLocal(projectId, next, by);
   }
 
-  async #project(c: Checked, projectId: string, packs: ReadonlyArray<SnapshotPack>): Promise<Written> {
-    const dir = this.#d.dirOf(projectId);
-    if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
+  async #project(c: Checked, projectId: string, packs: ReadonlyArray<SnapshotPack>, dir: string | undefined): Promise<Written> {
+    // Only the folder the chain captured (and authorized) at resolution: never looked up again.
+    if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no folder of this project was known when the call was checked", { projectId }, "open the project, then retry");
     const path = join(dir, PROJECT_CUSTOMISE_FILE);
     const io = this.#d.files ?? workerIo;
     const got = await io.read(path, CONFIG_FILE_MAX);
@@ -305,11 +366,12 @@ export class LayerWriter {
     // before the rename (`path-files.ts` `writeFileAsk`): a stale index entry, or another project
     // taking the folder after this read, is refused there (`anotherProject`).
     const project = { file: join(dir, PROJECT_JSON), id: projectId, max: PROJECT_JSON_MAX };
-    let wrote = await io.write({ path, bytes, mode, before: before.kind === "file" ? hashOf(before.bytes) : null, project });
-    // A reply past the worker's deadline says nothing of the outcome: the file decides. Holding the
-    // new bytes, the write landed (moved and audited as any); else it is refused `late`.
-    if (wrote === "late") wrote = (await this.#landed(io, path, bytes)) ? { ok: true } : "late";
-    if (wrote === "late") throw projectRefused(projectId, "late", "its folder does not answer");
+    const wrote = await io.write({ path, bytes, mode, before: before.kind === "file" ? hashOf(before.bytes) : null, project });
+    // A reply past the worker's deadline (or a job refused before it ran) says nothing of the
+    // outcome: the rename may land later. Never a success and never a trust move; audited as
+    // `unknown` (`WriteRun.unknown`), and the caller told it failed (`late`). If it did land, the
+    // file reads `changed` until a person trusts it again: the safe side.
+    if (wrote === "late") throw unknownOutcome(projectRefused(projectId, "late", "its folder did not answer in time; the write may still land"));
     if ("anotherProject" in wrote) {
       throw finError("INVALID_REQUEST", `the folder recorded for project ${projectId} holds another project now (or none)`, { field: "projectId", reason: "anotherProject", projectId }, "open the project from where it is now, then retry");
     }
@@ -320,12 +382,6 @@ export class LayerWriter {
     // A compare-and-set: a trust decision made while the write ran stands.
     const trustMoved = trusted !== undefined && old.customiseHash !== undefined && trusted === old.customiseHash && this.#d.trust.moveCustomiseTrust(projectId, trusted, customiseHash);
     return { customiseHash, trustMoved };
-  }
-
-  /** Whether `path` holds exactly `bytes` now (read in the path worker, never through a link). */
-  async #landed(io: ProjectFileIo, path: string, bytes: Buffer): Promise<boolean> {
-    const got = await io.read(path, CONFIG_FILE_MAX);
-    return got !== "late" && "bytes" in got && got.bytes !== undefined && hashOf(Buffer.from(got.bytes)) === hashOf(bytes);
   }
 
   /** `raw` as a layer document that reads (`doc.ts`), else `SETTINGS_INVALID`: it is never overwritten. */
