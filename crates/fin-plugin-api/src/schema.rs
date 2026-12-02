@@ -6,9 +6,11 @@ use schemars::SchemaGenerator;
 use crate::contribution::{ContributionKind, Stability};
 use crate::customise;
 use crate::licence::LicenceClass;
+use crate::manifest::ui::{Keybinding, Keymap, MenuEntry};
 use crate::manifest::{
-    AnalyzerContribution, CommandContribution, FileCommandContribution, FileDirection,
-    HookContribution, Manifest, ModelFile, UiContributions, UiOverlays, UiSurfaces,
+    AnalyzerContribution, CommandAudience, CommandContribution, CommandInput,
+    FileCommandContribution, FileDirection, HookContribution, Manifest, ModelFile, UiContributions,
+    UiOverlays, UiSurfaces,
 };
 use crate::permission::{Permission, PermissionDiff};
 use crate::protocol::{self, calls, calls_analysis};
@@ -153,4 +155,14 @@ pub fn register_schemas(g: &mut SchemaGenerator) {
     g.subschema_for::<crate::manifest::ui::selection::UiSelection>();
     g.subschema_for::<crate::validate::ui::contrast::ContrastIssue>();
     g.subschema_for::<crate::validate::ui::contrast::LowContrastWarning>();
+    // 8K Task 5: command placement/audience enums and menus, keybindings, keymaps.
+    g.subschema_for::<CommandAudience>();
+    g.subschema_for::<CommandInput>();
+    g.subschema_for::<MenuEntry>();
+    g.subschema_for::<Keybinding>();
+    g.subschema_for::<Keymap>();
+    // 8K Task 6: editors, cards and panels (panels typed, still unconsumed).
+    g.subschema_for::<crate::manifest::ui::Editor>();
+    g.subschema_for::<crate::manifest::ui::Card>();
+    g.subschema_for::<crate::manifest::ui::Panel>();
 }
