@@ -52,6 +52,8 @@ import { type RollbackRegistry, Rollbacks } from "./rollback.ts";
 import { FakeAdapter, type FakeScript } from "./fake.ts";
 import { fakeAllowed, fakeScriptsOf } from "./fake-scripts.ts";
 import { sessionPlanner } from "./planner.ts";
+import type { PackContent } from "./definitions/pack-content.ts";
+import { RoleCatalogue } from "./definitions/roles.ts";
 import { BUNDLED_ROLES, type Role } from "./roles.ts";
 import { Runtime } from "./runtime.ts";
 import { cataloguePricing, type Pricing, type SessionEnvironment, type ToolExecutor } from "./runtime-deps.ts";
@@ -105,6 +107,8 @@ export interface AgentServeOptions {
    */
   readonly fetch?: typeof fetch;
   readonly roles?: ReadonlyMap<string, Role>;
+  /** Installed packs' agent content (8J Task 9); none: no pack roles. T8: the plugin host's. */
+  readonly packs?: PackContent;
   /** The runtime's hourly sweep and budget check (default on). */
   readonly timers?: boolean;
   /** A test's crash point: runs after a one-time grant was consumed, before the handler (7B Task 5). */
@@ -140,6 +144,8 @@ export interface AgentRuntimeParts {
   /** The hook engine (7F Task 4) and what the chain takes from it; closed on shutdown. */
   readonly hookWiring: HooksWiring;
   readonly roles: ReadonlyMap<string, Role>;
+  /** The host's roles and every pack's, by qualified id (8J Task 9). */
+  readonly roleCatalogue: RoleCatalogue;
   /** Durable approvals for agents' asks (7B Task 4) and the key of their `argsHash`. */
   readonly approvals: AgentApprovals;
   readonly approvalKey: Buffer;
@@ -262,6 +268,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
   Effect.gen(function* () {
     const { core, serverData, log } = d;
     const roles = d.options?.roles ?? BUNDLED_ROLES;
+    const roleCatalogue = new RoleCatalogue({ host: roles, ...(d.options?.packs === undefined ? {} : { packs: d.options.packs }), recordOf: (id) => core.store.roleRecords.of(id)?.id });
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
@@ -377,7 +384,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const ruleStore = new RuleStore(d.db);
     const dirOf = (projectId: string) => d.registry.dirOf(projectId) ?? d.registry.indexedDirOf?.(projectId);
     const roots = d.roots === undefined ? {} : { roots: d.roots };
-    const rules = new LayeredRules({ serverData, store: ruleStore, roles, dirOf, ...roots, log });
+    const rules = new LayeredRules({ serverData, store: ruleStore, roles: roleCatalogue, dirOf, ...roots, log });
     // A rule naming `where.costOver` is said at start, and once per load after (#185): it fails closed, never silently.
     rules.sayUnknownWhere();
     // The provider permissions before the adapters: the built-in frame reader is decided by them too (#570).
@@ -420,9 +427,9 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, search: codexLookup, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, probe: codexProbe, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), catalogue, chargePlanMoney: () => codexSettings(serverData).chargePlanMoney === true, providerTurns: core.store.providerTurns, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
     checkRoleTopics(roles, BUNDLED_TOPICS);
-    const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
+    const environment: SessionEnvironment = sessionEnvironment({ roles: roleCatalogue, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
     const planner = sessionPlanner({
-      roles,
+      roles: roleCatalogue,
       catalogue,
       harnesses: () => new Set(adapters.keys()),
       hasKey: (projectId) => gateway.status(projectId).ready,
@@ -499,7 +506,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
       journal: attribution.journal(core.journal),
       pricing: codex.pricing(claude.pricing(cataloguePricing(catalogue))),
       // Children's roles and limits, live limits (7B Task 6).
-      roles,
+      roles: roleCatalogue,
       ...(settings.limits === undefined ? {} : { limits: settings.limits }),
       ...(settings.retentionDays === undefined ? {} : { retentionDays: settings.retentionDays }),
       ...(d.options?.timers === undefined ? {} : { timers: d.options.timers }),
@@ -523,7 +530,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, roleCatalogue, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

@@ -6,8 +6,8 @@
 mod definitions_corpus;
 
 use definitions_corpus::{Kind, bundled, cases};
-use fin_plugin_api::definitions::{NEVER_SESSION_SCOPES, ROLE_TOOLS, RoleDefinition, parse_role};
 use fin_plugin_api::canonical_sha256;
+use fin_plugin_api::definitions::{NEVER_SESSION_SCOPES, ROLE_TOOLS, RoleDefinition, parse_role};
 
 #[test]
 fn every_bundled_role_parses_in_rust() {
@@ -27,7 +27,13 @@ fn role_corpus_refused_with_its_reason() {
     let mut n = 0;
     for c in cases(Kind::Role) {
         let p = parse_role(&c.text).expect_err(&c.label);
-        assert_eq!((p.field.as_str(), p.reason.as_str()), (c.field.as_str(), c.reason.as_str()), "{}: {}", c.label, p.message);
+        assert_eq!(
+            (p.field.as_str(), p.reason.as_str()),
+            (c.field.as_str(), c.reason.as_str()),
+            "{}: {}",
+            c.label,
+            p.message
+        );
         assert!(!p.message.is_empty(), "{}", c.label);
         n += 1;
     }
@@ -58,7 +64,11 @@ fn ts_and_rust_role_hash_equal() {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         let reordered = definitions_corpus::reversed_keys(&v);
         assert_ne!(reordered, text);
-        assert_eq!(parse_role(&reordered).unwrap().sha256, parse_role(&text).unwrap().sha256, "{file}");
+        assert_eq!(
+            parse_role(&reordered).unwrap().sha256,
+            parse_role(&text).unwrap().sha256,
+            "{file}"
+        );
     }
 }
 
@@ -68,22 +78,90 @@ fn role_schema_exports_json_schema() {
     let v = serde_json::to_value(&schema).unwrap();
     assert_eq!(v["additionalProperties"], false);
     let props = v["properties"].as_object().unwrap();
-    for k in ["name", "title", "prompt", "modeCeiling", "defaultMode", "models", "rules", "tools", "budget", "spawn", "critic"] {
+    for k in [
+        "name",
+        "title",
+        "prompt",
+        "modeCeiling",
+        "defaultMode",
+        "models",
+        "rules",
+        "tools",
+        "budget",
+        "spawn",
+        "critic",
+    ] {
         assert!(props.contains_key(k), "{k}");
     }
-    let required: Vec<&str> = v["required"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+    let required: Vec<&str> = v["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_str().unwrap())
+        .collect();
     assert!(!required.contains(&"spawn") && !required.contains(&"critic"));
     assert_eq!(props["name"]["pattern"], "^[a-z][a-z0-9]*(-[a-z0-9]+)*$");
 }
 
 #[test]
 fn role_vocabularies() {
-    for t in ["fin", "workspace_read", "workspace_write", "workspace_list", "Read", "Edit", "Write", "Grep", "Glob", "Bash", "WebFetch", "WebSearch"] {
+    for t in [
+        "fin",
+        "workspace_read",
+        "workspace_write",
+        "workspace_list",
+        "Read",
+        "Edit",
+        "Write",
+        "Grep",
+        "Glob",
+        "Bash",
+        "WebFetch",
+        "WebSearch",
+    ] {
         assert!(ROLE_TOOLS.contains(&t), "{t}");
     }
     // Mirrored from the contracts' scope table (`scripts/registries/role-scopes.mjs`).
-    for s in ["agent.approve", "plugin.install", "review.decide", "branch.protected"] {
+    for s in [
+        "agent.approve",
+        "plugin.install",
+        "review.decide",
+        "branch.protected",
+    ] {
         assert!(NEVER_SESSION_SCOPES.contains(&s), "{s}");
     }
     assert!(!NEVER_SESSION_SCOPES.contains(&"agent.run"));
+}
+
+/// 8J Task 9 (plugins-first-class §3.2): a spawn entry is a local name or another pack's
+/// qualified id, checked at use; anything else is refused at parse.
+#[test]
+fn spawn_roles_local_or_qualified() {
+    let with = |roles: serde_json::Value| {
+        parse_role(&definitions_corpus::with_patch(
+            Kind::Role,
+            serde_json::json!({ "spawn": { "roles": roles } }),
+        ))
+    };
+    with(serde_json::json!([
+        "helper",
+        "@finisher/agents:fixer",
+        "@someone/pack:a-b"
+    ]))
+    .unwrap();
+    for bad in [
+        "Helper",
+        "@finisher/agents:",
+        "@finisher:fixer",
+        "finisher/agents:fixer",
+        "@a/b:c:d",
+        "@x/agents:fixer",
+    ] {
+        let p = with(serde_json::json!(["helper", bad])).expect_err(bad);
+        assert_eq!(
+            (p.field.as_str(), p.reason.as_str()),
+            ("spawn.roles[1]", "pattern"),
+            "{bad}"
+        );
+    }
 }

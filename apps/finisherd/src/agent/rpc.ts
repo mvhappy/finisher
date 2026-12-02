@@ -285,7 +285,7 @@ export function agentHandlers(deps: AgentRpcDeps) {
       guard("agent.guide", Effect.suspend(() => {
         const p = by(options);
         const s = isAgentSession(p) ? store.get(p.id) : undefined;
-        return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
+        return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roleCatalogue.ofSession(s).role ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
       })),
     // The owner's settings (`admin.ts`).
     "agent.key.set": (req: { provider: string; key: string; label?: string; projectId?: string }, options: Options) =>

@@ -9,6 +9,7 @@ import type { ProviderAdapter, ProviderRef } from "./adapter.ts";
 import type { AgentCore } from "./core.ts";
 import type { BranchRegistry } from "./credentials.ts";
 import type { ProviderRequests } from "./provider-requests.ts";
+import type { RoleCatalogue } from "./definitions/roles.ts";
 import type { Role } from "./roles.ts";
 import type { SessionSandboxes } from "./sandbox.ts";
 import type { SessionLimits } from "./settings.ts";
@@ -277,7 +278,7 @@ export interface RuntimeDeps {
   /** Start the hourly retention sweep and the budget check at `boot` (default true). */
   readonly timers?: boolean;
   /** The roles (a parent's `spawn.maxChildren`) and the session limits (7B Task 6, `settings.ts`). */
-  readonly roles?: ReadonlyMap<string, Role>;
+  readonly roles?: RoleCatalogue | ReadonlyMap<string, Role>;
   readonly limits?: Partial<SessionLimits>;
   /** Provider permission requests (7B Task 5); none: every request is declined by policy. */
   readonly requests?: ProviderRequests;

@@ -22,3 +22,6 @@ export declare function parseRole(json: string): DefinitionParsed<RoleDefinition
 
 /** A saved prompt's text, parsed and checked in Rust (8J Task 7). */
 export declare function parseSavedPrompt(json: string): DefinitionParsed<SavedPrompt> | DefinitionRefused;
+
+/** A pack's role file, checked as `parseRole` does, with its qualified id `<pack>:<name>`; `{field: "pack", reason: "notPack"}` for a `pack` that is no plugin id (8J Task 9). */
+export declare function packRole(pack: string, json: string): (DefinitionParsed<RoleDefinition> & { readonly id: string }) | DefinitionRefused;

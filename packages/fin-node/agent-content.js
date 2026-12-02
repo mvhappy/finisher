@@ -11,3 +11,8 @@ export function parseRole(json) {
 export function parseSavedPrompt(json) {
   return JSON.parse(sync(() => native.parseSavedPrompt(json)));
 }
+
+/** A pack's role file: `parseRole`'s answer with the role's qualified `id` (`<pack>:<name>`). */
+export function packRole(pack, json) {
+  return JSON.parse(sync(() => native.packRole(pack, json)));
+}
