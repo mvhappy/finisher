@@ -21,10 +21,10 @@
 //! holds what was validated (a file missing, grown past the cap or no longer parsing) is refused
 //! whole, `{ok: false, file, reason, message, problem?}`, as `Registry.packContent` refuses one.
 
-use std::path::Path;
-
 // napi registers the exports; a `cargo test` build has no caller.
 #![cfg_attr(test, allow(dead_code))]
+
+use std::path::Path;
 
 use fin_plugin_api::definitions::{
     Parsed, Problem, parse_role as role, parse_saved_prompt as prompt,
