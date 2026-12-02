@@ -236,6 +236,20 @@ pub(crate) fn create_dir(path: &Path) -> Result<(), Fail> {
     }
 }
 
+/// `create` (a host input's access is no different on Unix).
+pub(crate) fn create_input(path: &Path) -> Result<Opened, Fail> {
+    create(path)
+}
+
+/// Discards a file `create_input` made and the caller still holds: closed, then unlinked
+/// relative to its folder reached by a no-follow walk (`remove`), never by a path a link could
+/// redirect (best effort, as before).
+pub(crate) fn discard(created: Opened, path: &Path) -> Result<(), Fail> {
+    drop(created);
+    let _ = remove(path);
+    Ok(())
+}
+
 /// Unlinks the entry `path` names (a file or a link, never followed), below a no-follow walk.
 pub(crate) fn remove(path: &Path) -> Result<(), Fail> {
     let (parent, name) = walk(path)?;

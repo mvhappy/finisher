@@ -6523,6 +6523,25 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -15784,12 +15803,24 @@
       "additionalProperties": false,
       "description": "`PLUGIN_NOT_FOUND`: no such plugin, version, command or package. A registry lists no `id`\n(`version`) in `registryId`, or no trusted `target`; a request names no plugin (`reason`:\n`noVia`, `noVersion`, `pluginId`, `notBundled`, or a plugin id's parse error); a plugin's\nfolder or store package is gone (`plugin`, `reason`: `devDir`, `storeDir`, `manifest`; `path`\nfor developer mode); a job names a `version` that is not the `installed` one; a command\n`name` no enabled plugin serves (`fin` adds the commands or plugin ids `available`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "available": {
           "items": {
             "type": "string"
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -15800,6 +15831,13 @@
           ]
         },
         "installed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
           "type": [
             "string",
             "null"
@@ -15950,13 +15988,32 @@
       "additionalProperties": false,
       "description": "`PLUGIN_RUNTIME_UNAVAILABLE`: no runtime for this plugin here. A code plugin (`id`, `kind:\ncode`) on a server without one; a plugin that is not a code plugin or names a `runtime` this\nhost does not run (`plugin`, `reason: notCode`); a folder `path` Node's permission flags\ncannot take (`reason: pathCharacter`, `runtime: node`); a retired process holding its\ntemporary directory (`reason: tmpInUse`); a server that serves no plugin calls (`method`) or\ncommands (`{}`). `fin-plugin test` adds why it cannot start one (`reason`, `need`, `exec`).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "exec": {
           "type": [
             "string",
             "null"
           ]
         },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "Relayed when a job ends with this code (its id, the asset it stood on, the fix).",
           "type": [
             "string",
             "null"

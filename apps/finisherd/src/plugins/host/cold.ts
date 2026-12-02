@@ -20,6 +20,7 @@ import type { JobError as JobErrorMsg, PluginContext } from "@finisher/core-type
 import { Effect } from "effect";
 import { finError, toFinError } from "../../errors.ts";
 import type { BatchSpec, ItemOutcome, KindSpec, MemoryRule, PoolName } from "../../jobs/kinds.ts";
+import { JOB_TIMEOUT_EXTRA } from "../../jobs/materialiser.ts";
 import type { ContextOptions } from "./processes.ts";
 
 /** The `extra` key holding a cold job's extra handle roots (host-only: `workerExtra` drops `$` keys). */
@@ -41,7 +42,14 @@ export interface ColdPrepared {
 export interface ColdKindSpec<P, R> {
   readonly kind: string;
   readonly version: number;
+  /** The kind's time limit, and the ceiling of `timeoutOf`'s. */
   readonly timeoutS: number;
+  /**
+   * This job's own time limit, at most `timeoutS` (8L: a file command's `timeoutS`): its process
+   * is given it (`PluginContext.limits.timeoutS`) and stopped at it (`JOB_TIMEOUT`, through the
+   * prepared `extra`'s `JOB_TIMEOUT_EXTRA`); read at each attempt's `prepare`.
+   */
+  readonly timeoutOf?: (params: P, job: JobView & { params: P }) => number;
   readonly stallS?: number;
   readonly maxAttempts?: number;
   readonly defaultPriority: KindSpec["defaultPriority"];
@@ -55,9 +63,11 @@ export interface ColdKindSpec<P, R> {
   readonly jobsRoot: string;
   /** `PluginHost.contextOf`. */
   readonly contextOf: (job: JobView, opts: ContextOptions) => PluginContext;
-  /** The kind's checks and extra handles, before the process starts (each attempt). */
-  readonly prepareCold?: (job: JobView & { params: P }) => Effect.Effect<ColdPrepared, FinError>;
-  /** After the process exited: the answer checked and committed from `outDir` (the host's path). */
+  /**
+   * The kind's checks, inputs and extra handles, before the process starts (each attempt);
+   * `ctx.host` is the submitter's host-only state (`SubmitSpec.host`: 8L's input source).
+   */
+  readonly prepareCold?: (job: JobView & { params: P }, ctx: { readonly host?: unknown }) => Effect.Effect<ColdPrepared, FinError>;
   /**
    * The kind's reading of the plugin's error answer (`t: error`), before the family's
    * `pluginAnswerError`: an answer is the host's own error, made from what the host knows (8C
@@ -65,7 +75,12 @@ export interface ColdKindSpec<P, R> {
    * leaves it to the family ([`coldWorkerError`]).
    */
   readonly workerError?: (e: JobErrorMsg, job: JobView & { params: P }) => JobErrorMsg | undefined;
-  readonly onOutput: (ctx: { readonly job: JobView & { params: P }; readonly result: unknown; readonly outDir: string }) => Effect.Effect<R, FinError>;
+  /**
+   * After the process exited: the answer checked and committed from `outDir` (the host's path).
+   * `rerun`: a restart runs it again for a job whose last run stopped in it (`restart.ts`), so
+   * what it commits may already be committed.
+   */
+  readonly onOutput: (ctx: { readonly job: JobView & { params: P }; readonly result: unknown; readonly outDir: string; readonly rerun: boolean }) => Effect.Effect<R, FinError>;
 }
 
 const HANDLE_ID = /^[a-z0-9._-]{1,128}$/;
@@ -172,27 +187,29 @@ export function coldPluginKind<P, R>(spec: ColdKindSpec<P, R>): KindSpec<P, R> {
     prepareEachAttempt: true,
     prepare: (ctx) =>
       Effect.gen(function* () {
-        const prepared = spec.prepareCold === undefined ? {} : yield* spec.prepareCold(ctx.job);
+        const prepared = spec.prepareCold === undefined ? {} : yield* spec.prepareCold(ctx.job, { host: ctx.host });
         const extra = prepared.handles ?? [];
         const handles: PluginContext["handles"] = {
           in: { kind: "dir", access: "read" },
           out: { kind: "dir", access: "readWrite" },
           ...Object.fromEntries(extra.map((h) => [h.handle, { kind: "dir" as const, access: "read" as const }])),
         };
+        const own = spec.timeoutOf?.(ctx.job.params, ctx.job);
+        const timeoutS = own !== undefined && Number.isInteger(own) && own > 0 && own < spec.timeoutS ? own : spec.timeoutS;
         const context = yield* Effect.try({
-          try: () => spec.contextOf(ctx.job, { timeoutS: spec.timeoutS, handles, ...(prepared.runtimes === undefined ? {} : { runtimes: prepared.runtimes }) }),
+          try: () => spec.contextOf(ctx.job, { timeoutS, handles, ...(prepared.runtimes === undefined ? {} : { runtimes: prepared.runtimes }) }),
           catch: toFinError,
         });
         const roots = Object.fromEntries(extra.map((h) => [h.handle, h.root]));
         preparedRoots.set(ctx.job.id, roots);
-        return { extra: { ...context, [COLD_ROOTS]: roots } };
+        return { extra: { ...context, [COLD_ROOTS]: roots, ...(timeoutS < spec.timeoutS ? { [JOB_TIMEOUT_EXTRA]: timeoutS } : {}) } };
       }),
     reads: (extra) => Object.values(coldRootsOf(extra)),
     onSucceeded: (ctx) =>
       Effect.gen(function* () {
         const failed = itemFailure(ctx.items);
         if (failed !== undefined) return yield* Effect.fail(failed);
-        return yield* spec.onOutput({ job: ctx.job, result: ctx.result, outDir: join(spec.jobsRoot, ctx.job.id, "out") });
+        return yield* spec.onOutput({ job: ctx.job, result: ctx.result, outDir: join(spec.jobsRoot, ctx.job.id, "out"), rerun: ctx.rerun });
       }),
   };
 }

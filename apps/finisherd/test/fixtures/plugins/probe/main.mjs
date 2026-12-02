@@ -9,7 +9,8 @@
 // that text, as a handler an agent's crafted input breaks would. `lineHolds`: a context of
 // whether the job's raw `start` line (what the plugin read on stdin) holds each text, in order.
 // Cold jobs (8C Task 15): an `analyze` job (and a `test.echo` whose op is `cold`) is served by
-// `cold()`, driven by `params.params.probe` (an analyze run) or `params.value` (`test.echo`).
+// `cold()`, driven by `params.params.probe` (an analyze run) or `params.value` (`test.echo`);
+// a `plugin.file` job (8L Task 4) by `file()`, driven by `params.args.probe`.
 import { existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -127,6 +128,43 @@ async function cold(job, v) {
   return { [AFTER]: v.rewrite === undefined ? undefined : () => fs.writeFileSync(join(out, v.writeAs ?? file), v.rewrite), value: { artifacts: [{ kind: v.kind ?? "transcript", file, bytes: v.bytes ?? Buffer.byteLength(v.text), contentBlake3: v.blake3 }, ...(v.extra ?? [])] } };
 }
 
+/**
+ * A `plugin.file` job (8L Task 4), driven by `params.args.probe`: writes `observed-<job>.json`
+ * into the key's temp with what `in/` holds, the staged input's length and SHA-256, its
+ * context's `limits`, and each of `calls` (`{rev}` of an answer, or `{error: {code, details}}`;
+ * a `{waitFor: <file>}` entry waits until that file exists beside the probe); then `gate` (a
+ * file name) holds it until that file exists beside the probe, `sleepMs` waits, `crash` exits 3, else it answers `answer` (a `FileResult`), by default an empty answer
+ * of the run's direction.
+ */
+async function file(job, v) {
+  const fs = await import("node:fs");
+  const { join } = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const dir = process.env.FIN_PLUGIN_ROOT_IN;
+  const seen = { pid: process.pid, entries: fs.readdirSync(dir).sort(), input: null, limits: job.extra?.limits ?? null, calls: [] };
+  const name = job.params.input?.name;
+  if (name !== undefined) {
+    const bytes = fs.readFileSync(join(dir, name));
+    seen.input = { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  }
+  for (const c of v.calls ?? []) {
+    if (c.waitFor !== undefined) {
+      await held(60_000, c.waitFor);
+      continue;
+    }
+    const r = await call(c.method, c.params ?? {});
+    seen.calls.push(r.error === undefined ? { rev: r.value?.rev ?? null } : { error: { code: r.error.code, details: r.error.details } });
+  }
+  fs.writeFileSync(join(process.env.FIN_PLUGIN_ROOT_TMP, `observed-${job.id}.json`), JSON.stringify(seen));
+  // A gate the test opens (a file beside the probe): the run is held until then, however slow the runner.
+  if (v.gate) await held(600_000, v.gate);
+  if (v.sleepMs) await new Promise((r) => setTimeout(r, v.sleepMs));
+  if (v.crash) process.exit(3);
+  if (v.answer !== undefined) return v.answer;
+  const d = job.params.direction;
+  return d === "import" ? { direction: d, tx: { ops: [] } } : d === "export" ? { direction: d, files: [] } : { direction: d, receipt: {} };
+}
+
 /** Waits `ms`, or until the file `release` beside the probe exists (checked every 50 ms). */
 async function held(ms, release) {
   if (release === undefined) return new Promise((r) => setTimeout(r, ms));
@@ -141,6 +179,7 @@ const AFTER = Symbol("after");
 async function run(job) {
   if (job.kind === "plugin.hook") return hook(job);
   if (job.kind.endsWith("analyze")) return cold(job, job.params?.params?.probe ?? {});
+  if (job.kind === "plugin.file") return file(job, job.params?.args?.probe ?? {});
   if (job.params?.value?.op === "cold") return cold(job, job.params.value);
   // `test.echo` carries the op in `value`, a `plugin.command` in its `args`.
   const v = job.params?.value ?? job.params?.args ?? {};
