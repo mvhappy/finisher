@@ -187,23 +187,20 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
       return found === undefined ? row : { ...row, pendingUpdate: pendingOfRow(found) };
     });
 
-  /** One registry's refresh and what it changed in the installed plugins. */
+  /** One registry's refresh and what it changed in the installed plugins, under the lifecycle's lock. */
   const refreshApplying = (id: string, by: Asker) =>
-    Effect.gen(function* () {
-      const result = yield* refreshOne(id, by);
-      if (result.kind === "failed") return { result, revoked: [], updates: [], pending: [] };
-      const applied = yield* lifecycle.afterRefresh(id, by);
-      return { result, revoked: applied.revoked, updates: applied.updated, pending: applied.pending };
-    });
+    Effect.map(lifecycle.refreshApplying(id, by, refreshOne(id, by)), (a) => ({ result: a.result, revoked: a.revoked, updates: a.updated, pending: a.pending }));
 
   return {
     tables,
     lifecycle,
     registries,
     status,
-    // Under the lifecycle's lock: a registry never changes during an approval (review, codex).
+    // Under the lifecycle's lock: a registry never changes during an approval; and the native
+    // change and its row are one uninterruptible step, so an interruption never leaves a row
+    // naming a registry that is gone, or the reverse (review, codex).
     add: (req, by) =>
-      lifecycle.exclusive(Effect.gen(function* () {
+      lifecycle.exclusive(Effect.uninterruptible(Effect.gen(function* () {
         const added = yield* attemptJson<RegistryStatus>(() => native.registryAdd(JSON.stringify(req.cfg), JSON.stringify(req.root)));
         // The folder is trusted now; the row follows. If it cannot be written the registry is
         // taken back, so neither half is left behind.
@@ -212,13 +209,14 @@ export function makePlugins(serverData: string, native: Registry, tables: Plugin
           catch: toFinError,
         }).pipe(Effect.tapError(() => Effect.ignore(attempt(() => native.registryRemove(added.id)))));
         return entryOf(added, row(added.id));
-      })),
+      }))),
     remove: (id) =>
-      lifecycle.exclusive(Effect.gen(function* () {
+      lifecycle.exclusive(Effect.uninterruptible(Effect.gen(function* () {
         yield* attempt(() => native.registryRemove(id));
         tables.removeRegistry(id);
-      })),
-    forget: (rootSha256) => lifecycle.exclusive(attempt(() => native.registryForget(rootSha256))),
+      }))),
+    // A native step alone (no row), uninterruptible like the others.
+    forget: (rootSha256) => lifecycle.exclusive(Effect.uninterruptible(attempt(() => native.registryForget(rootSha256)))),
     refresh: (id, by) =>
       Effect.gen(function* () {
         const ids = id !== undefined ? [id] : (yield* list()).registries.map((r) => r.id);

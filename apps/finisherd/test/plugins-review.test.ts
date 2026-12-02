@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FinError } from "@finisher/contracts";
-import { Effect, Exit } from "effect";
+import { Effect, Exit, Fiber } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import { scrubParts } from "../src/plugins/scrub.ts";
 import { MAX_OPEN_PLANS } from "../src/plugins/plans.ts";
@@ -107,6 +107,56 @@ describe("M1: a registry id is not a trust root", () => {
     await swap;
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(consistent(s, "@acme/pack")).toMatchObject({ version: "1.0.0", rootSha256: s.reg.rootSha256, state: "active", enabled: true });
+  });
+
+  test("an_interrupted_registry_removal_leaves_no_stale_row", async () => {
+    // Review (codex): the native removal and the row's delete are one step; an interruption
+    // between them left the row, and an approval then passed its root checks and orphaned a folder.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const removal = Effect.runFork(Effect.andThen(Effect.promise(() => gate), s.plugins.remove("team")));
+    const native = s.native.registryRemove.bind(s.native);
+    // The interruption lands as the native removal resolves, before the row is deleted.
+    s.native.registryRemove = async (id: string) => {
+      await native(id);
+      removal.interruptUnsafe();
+    };
+    open();
+    await Effect.runPromiseExit(Fiber.join(removal));
+    const e = await failure(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    expect([s.tables.registry("team"), e?.code]).toEqual([undefined, "PLAN_MISMATCH"]);
+    expect(consistent(s, "@acme/pack")).toBeUndefined();
+  });
+
+  test("a_refresh_waits_for_an_approval_in_progress", async () => {
+    // Review (codex): a trusted refresh committed its advisories outside the lifecycle's lock, so a
+    // disable could land between an approval's advisory lookup and its write. A refresh and what it
+    // applies are one critical section now: its native step runs only once the approval is done.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    const plan = (await run(s.life.plan({ id: "@acme/pack" }, CONSOLE))).plan;
+    const lookup = s.native.revocations.bind(s.native);
+    const refreshNative = s.native.registryRefresh.bind(s.native);
+    let refresh: Promise<unknown> | undefined;
+    let approvalDoneAtRefresh: boolean | undefined;
+    s.native.registryRefresh = (id: string, human: boolean) => {
+      approvalDoneAtRefresh ??= s.tables.plan(plan.planId) === undefined;
+      return refreshNative(id, human);
+    };
+    s.native.revocations = (id: string, json: string) => {
+      if (refresh === undefined) {
+        f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+        refresh = run(s.plugins.refresh("team", CONSOLE));
+      }
+      return lookup(id, json);
+    };
+    const done = await run(s.life.install({ planId: plan.planId, digest: plan.digest }, CONSOLE));
+    await refresh;
+    expect(approvalDoneAtRefresh).toBe(true);
+    // Installed before the advisory existed, then revoked by the refresh that brought it.
+    expect(done.plugin.version).toBe("1.0.0");
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
   });
 
   test("another_registry_named_by_the_person_warns", async () => {
@@ -505,7 +555,8 @@ describe("L6: the lifecycle lock and its rollbacks", () => {
       s.life.remove("@acme/alpha", false),
       s.life.install({ planId: pc.planId, digest: pc.digest }, CONSOLE),
       s.plugins.refresh("team", CONSOLE),
-      s.life.afterRefresh("team", CONSOLE),
+      // What a refresh applies, without the registry step (once `afterRefresh`).
+      s.life.refreshApplying("team", CONSOLE, Effect.succeed({ kind: "refreshed" })),
     ];
     const exits = await Promise.all(act.map((e) => Effect.runPromiseExit(e)));
     const codes = exits.map((x) => (Exit.isSuccess(x) ? "ok" : ((Exit.findErrorOption(x) as { value?: { code?: string } }).value?.code ?? "failed")));

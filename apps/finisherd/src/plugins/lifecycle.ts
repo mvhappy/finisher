@@ -147,9 +147,13 @@ export function makeLifecycle(deps: LifecycleDeps) {
       return hits;
     });
 
-  /** Refreshes `registry` for a plan and applies its advisories (never an automatic update). */
+  /**
+   * Refreshes `registry` for a plan and applies its advisories (never an automatic update): one
+   * critical section, so no approval sits between the new metadata and its revocations (review,
+   * codex). Nothing in it takes the lock again.
+   */
   const refreshForPlan = (registry: string, by: Asker) =>
-    Effect.flatMap(deps.refreshOne(registry, by), () => locked(revoke(registry)));
+    locked(Effect.flatMap(deps.refreshOne(registry, by), () => revoke(registry)));
 
   const plan = (req: PluginPlanRequest, by: Asker): Effect.Effect<{ plan: InstallPlan; revoked: Revoked[] }, FinError> =>
     Effect.gen(function* () {
@@ -506,11 +510,19 @@ export function makeLifecycle(deps: LifecycleDeps) {
     enable: (id: string, project?: ProjectEnable) => locked(changeState(id, true, project)),
     disable: (id: string) => locked(changeState(id, false)),
     setAgents: (id: string, unasked: boolean) => locked(setAgents(id, unasked)),
-    /** After a successful refresh of `id`: revocations for anyone; automatic and pending updates for a person. */
-    afterRefresh: (id: string, by: Asker): Effect.Effect<{ revoked: Revoked[]; updated: Installed[]; pending: PendingFound[] }, FinError> =>
+    /**
+     * Refreshes `id` (`refresh`, the registry's own step, which commits its new trusted metadata)
+     * and applies what it brought, in one critical section under the lock of approvals (review,
+     * codex): an approval never reads advisories older than ones a refresh committed before its
+     * write. A successful refresh revokes for anyone, and updates automatically and records the
+     * updates that wait for a person. Nothing in it takes the lock again.
+     */
+    refreshApplying: <R extends { readonly kind: string }>(id: string, by: Asker, refresh: Effect.Effect<R>): Effect.Effect<{ result: R; revoked: Revoked[]; updated: Installed[]; pending: PendingFound[] }, FinError> =>
       locked(Effect.gen(function* () {
+        const result = yield* refresh;
+        if (result.kind !== "refreshed") return { result, revoked: [], updated: [], pending: [] };
         const revoked = yield* revoke(id);
-        return { revoked, ...(yield* autoUpdate(id, by)) };
+        return { result, revoked, ...(yield* autoUpdate(id, by)) };
       })),
     suggest: (req: { readonly id: string; readonly reason: string; readonly projectId: string }, by: Asker): Effect.Effect<{ suggestionId: string }, FinError> =>
       Effect.try({
