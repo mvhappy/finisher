@@ -2,7 +2,7 @@
 //! the action against the installed version, and the command spellings an update or downgrade
 //! removes (#550).
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{LicenceClass, Risk};
 use fin_registry::plan::{

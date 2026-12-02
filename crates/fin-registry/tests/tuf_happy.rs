@@ -1,6 +1,6 @@
 //! The TUF client workflow over registries the editor builds (8A Task 4a).
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 use std::sync::Arc;

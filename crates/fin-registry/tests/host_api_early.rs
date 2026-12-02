@@ -2,7 +2,7 @@
 //! download (#742, plugins §5.3): `PLUGIN_HOST_API` with exactly the details search marks it
 //! `incompatible` with, so a field an older host lacks never reaches the strict manifest parse.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 
