@@ -28,6 +28,7 @@ pub enum PluginCmd {
     Ls,
     Suggest(SuggestArgs),
     Install(InstallArgs),
+    Plan(crate::commands::plugin_plan::PlanArgs),
     Update(InstallArgs),
     Rm(RmArgs),
     Enable(IdArgs),
@@ -193,7 +194,7 @@ pub struct ForgetArgs {
 }
 
 /// `@pub/name@1.2.0` → (`@pub/name`, `Some("1.2.0")`); the id's own `@` is its first byte.
-fn split_version(spec: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_version(spec: &str) -> (&str, Option<&str>) {
     match spec.get(1..).and_then(|rest| rest.find('@')) {
         Some(i) => (&spec[..i + 1], Some(&spec[i + 2..])),
         None => (spec, None),
@@ -285,6 +286,7 @@ pub fn plugin(backend: &dyn Backend, g: &Globals, cmd: &PluginCmd) -> Result<Val
             let req = json!({ "id": a.id, "reason": a.reason, "projectId": project_id });
             backend.server_call("plugin.suggest", req)
         }
+        PluginCmd::Plan(a) => crate::commands::plugin_plan::show(backend, a),
         PluginCmd::Install(a) => install(backend, a, false),
         PluginCmd::Update(a) => install(backend, a, true),
         PluginCmd::Rm(a) => {

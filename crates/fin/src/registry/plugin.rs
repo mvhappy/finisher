@@ -72,6 +72,18 @@ pub const COMMANDS: &[Command] = &[
         )
     },
     Command {
+        output: output_of::<crate::commands::plugin_plan::PlanOutput>(),
+        sample: "plugin plan @acme/agents --update",
+        ..act(
+            1225,
+            "plugin.plan",
+            "plugin",
+            "<id>[@<v>] [--registry <r>] [--update]",
+            "the install plan line by line: permissions, agent-facing content and its diff, hook policies; approves nothing",
+            || schema_of::<crate::commands::plugin_plan::PlanArgs>("plugin.plan"),
+        )
+    },
+    Command {
         output: output_of::<plugin::out::InstallOutput>(),
         sample: "plugin update @acme/fonts",
         ..act(
@@ -171,6 +183,11 @@ pub const ROWS: &[Row] = &[
             },
         ],
         &["id", "version", "registry", "planId", "digest"]
+    ),
+    row!(
+        "plugin.plan",
+        rpc!("plugin.plan"),
+        &["id", "version", "registry"]
     ),
     row!(
         "plugin.update",

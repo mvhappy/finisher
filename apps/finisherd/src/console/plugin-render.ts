@@ -4,6 +4,7 @@
 // connects or asks.
 import type { InstallPlan, Listing, Permission, PluginInfo } from "@finisher/core-types";
 import type { InstalledRow, RegistryEntry } from "@finisher/contracts";
+import { agentContentLines, HOOK_WARNINGS, hookLines } from "./plugin-agent-content.ts";
 import { safe } from "./safe.ts";
 import { whatItIs } from "../plugins/provenance.ts";
 
@@ -98,12 +99,14 @@ export function renderPlan(plan: InstallPlan): Rendered {
   }
   lines.push(...diffLines(plan));
   for (const m of plan.models ?? []) lines.push(`Model: ${safe(m.id)} (${bytesText(m.bytes)}, ${safe(m.licence)})`);
-  const rest = warnings.filter((w) => !(w.code in LOUD));
+  const rest = warnings.filter((w) => !(w.code in LOUD) && !HOOK_WARNINGS.has(w.code));
   if (rest.length > 0) {
     lines.push("Also:");
     for (const w of rest) lines.push(`  ${quieter(w)}`);
   }
   if (plan.registryStaleDays != null && !rest.some((w) => w.code === "registryStale")) lines.push(`  Its registry's data is ${safe(plan.registryStaleDays)} days past its expiry`);
+  lines.push(...hookLines(plan), ...agentContentLines(plan));
+  if (plan.agentFacing === true && plan.action === "update") lines.push("Agent-facing: an update of this plugin is never installed without your approval.");
   lines.push(...agentLines(plan));
   lines.push(`Plan ${safe(plan.planId)} expires ${new Date(plan.expiresAt).toISOString()}`);
   return { lines, thirdPartyCode: warnings.some((w) => w.code === "thirdPartyCode"), copyleft: warnings.some((w) => w.code === "copyleft") };
