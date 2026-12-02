@@ -1,6 +1,6 @@
 //! Chain resolution: multi-server scenarios and malformed input (review cases R1–R11).
 
-mod chain_support;
+use crate::chain_support;
 
 use chain_support::*;
 

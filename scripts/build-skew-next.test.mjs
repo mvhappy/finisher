@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { buildSkewNext, parseClass } from "./build-skew-next.mjs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { buildSkewNext, MACHINE_FAULT_EXIT, MachineFault, parseClass } from "./build-skew-next.mjs";
 
 const EXE = process.platform === "win32" ? ".exe" : "";
 
@@ -134,4 +136,27 @@ test("a_missing_wasm_bindgen_builds_nothing", async () => {
   );
   assert.deepEqual(calls, [], "nothing built");
   assert.ok(!existsSync(join(target, "skew-next", "additive")));
+});
+
+test("a_full_disk_is_the_machines_fault_and_exits_75", async () => {
+  // A floor no disk meets stands for a full one (the floor is the seam: no disk is filled).
+  const target = fixtureRoot({});
+  const calls = [];
+  await assert.rejects(
+    buildSkewNext({ root: fixtureRoot({}), argv: ["--class", "additive"], env: { CARGO_TARGET_DIR: target, FIN_SKEW_MIN_FREE_GB: "999999999" }, run: stubRun(calls), bindgen, log: quiet }),
+    (e) => e instanceof MachineFault && /^SKEW_NEXT_DISK: .* below the 999999999 GB floor/.test(e.message),
+  );
+  assert.deepEqual(calls, [], "nothing built");
+  // The CLI exits 75 for it, never 1; a refusal that is the caller's (a bad class, a target) and a failed build stay 1.
+  const script = fileURLToPath(new URL("./build-skew-next.mjs", import.meta.url));
+  const root = fixtureRoot({});
+  const cli = (args, env) => spawnSync(process.execPath, [script, "--root", root, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
+  const full = cli(["--class", "additive"], { CARGO_TARGET_DIR: target, FIN_SKEW_MIN_FREE_GB: "999999999" });
+  assert.equal(MACHINE_FAULT_EXIT, 75);
+  assert.equal(full.status, 75, full.stdout + full.stderr);
+  assert.match(full.stdout, /^SKEW_NEXT_DISK: /);
+  assert.equal(cli(["--class", "both"], { CARGO_TARGET_DIR: target }).status, 1, "a bad class is the caller's");
+  const noTarget = { ...process.env };
+  delete noTarget.CARGO_TARGET_DIR;
+  assert.equal(spawnSync(process.execPath, [script, "--root", root, "--class", "additive"], { encoding: "utf8", env: noTarget }).status, 1, "an unset target is the caller's");
 });
