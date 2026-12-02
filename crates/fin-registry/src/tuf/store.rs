@@ -263,10 +263,17 @@ impl TrustStore {
                 ),
             ));
         }
+        // Every committed generation holds all three (`commit` writes a refresh's whole set): one
+        // without them is damaged, never "no targets", which would read as no advisories (review,
+        // codex).
         for name in ["timestamp.json", "snapshot.json", "targets.json"] {
-            if let Some(b) = read_opt(&dir.join(name))? {
-                out.insert(name.to_string(), b);
-            }
+            let Some(b) = read_opt(&dir.join(name))? else {
+                return Err(TufError::invalid(
+                    "trustStore",
+                    format!("{} is missing {name}", dir.display()),
+                ));
+            };
+            out.insert(name.to_string(), b);
         }
         let roles = dir.join("roles");
         if let Ok(entries) = fs::read_dir(&roles) {

@@ -131,7 +131,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
   let madeHere: Set<string> | undefined;
   const stagedHere = (e: Effect.Effect<InstallPlan, FinError>) => Effect.tap(e, (p) => Effect.sync(() => madeHere?.add(p.planId)));
 
-  const { revoke, applyAdvisories, refreshAndRevoke } = makeAdvisories({ native, tables, clock, stopCode, audit: deps.audit ?? { append: () => undefined } });
+  const { applyAdvisories, refreshAndRevoke } = makeAdvisories({ native, tables, clock, stopCode, audit: deps.audit ?? { append: () => undefined } });
   /**
    * What runs first in an approval or an enable (`applyAdvisories`): `required` is the registry
    * of the plugin the step is for, read when the step runs; failing to read it fails the step.
@@ -499,7 +499,8 @@ export function makeLifecycle(deps: LifecycleDeps) {
     exclusive: <A, E>(self: Effect.Effect<A, E>): Effect.Effect<A, E> => lock.withPermits(1)(self),
     remove: (id: string, purgeData: boolean) => locked(remove(id, purgeData)),
     /** `project`: ends that project's crash loop alone (8J Task 1; `projectEnableRefusal`). */
-    enable: (id: string, project?: ProjectEnable) => locked(Effect.andThen(appliedFirst(undefined, () => tables.installedOne(id)?.registryId), changeState(id, true, project))),
+    /** `by`: who asked, whom the sweep before it is audited as (the system without one). */
+    enable: (id: string, project?: ProjectEnable, by?: AuditedBy) => locked(Effect.andThen(appliedFirst(by, () => tables.installedOne(id)?.registryId), changeState(id, true, project))),
     disable: (id: string) => locked(changeState(id, false)),
     setAgents: (id: string, unasked: boolean) => locked(setAgents(id, unasked)),
     /**

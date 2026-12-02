@@ -23,6 +23,7 @@
 // Hook handlers (7F Task 10): `register` also registers the `plugin.hook` kind, which carries
 // this host's handlers (`hooks.ts`, bound to the engine at `bind`) for the hook engine.
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
+import { advisoriesHold } from "../advisories.ts";
 import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
 import { diagnostics } from "../provenance.ts";
 import { Effect, Fiber } from "effect";
@@ -407,6 +408,8 @@ export function makePluginHost(d: PluginHostDeps) {
         serverData: d.serverData,
         installed: (id) => d.tables.installedFull(id),
         looped,
+        // A registry unread at start holds its plugins' jobs until a sweep reads it (review, codex).
+        held: advisoriesHold(d.tables),
         onJobKey,
         rootSessionOf,
         generations,

@@ -116,20 +116,25 @@ export interface ResolveDeps {
   readonly installed: InstalledOf;
   /** A project's or a library's crash loops (8J Task 1). */
   readonly looped?: LoopedOf;
+  /** A further refusal of an installed row (`advisoriesHold`: its registry unread at start). */
+  readonly held?: HeldOf;
   /** The Node that runs `node` plugins (default `process.execPath`). */
   readonly execPath?: string;
   readonly platform?: string;
 }
 
-/** The job's installed row, or the error it fails with (not installed, another version, unusable). */
-export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf): { readonly row: InstalledFull } | { readonly error: FinError } {
+/** A refusal of an installed row's jobs beyond `unusable` (`advisoriesHold`). */
+export type HeldOf = (row: InstalledFull) => FinError | undefined;
+
+/** The job's installed row, or the error it fails with (not installed, another version, unusable, `held`). */
+export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf, held?: HeldOf): { readonly row: InstalledFull } | { readonly error: FinError } {
   try {
     const { id, version } = splitVia(viaPlugin(job));
     const row = installed(id);
     if (row === undefined) return { error: finError("PLUGIN_NOT_FOUND", `${id} is not installed`, { plugin: id }) };
     // Jobs of another version (an update switched the row) never start the new one's code.
     if (row.version !== version) return { error: finError("PLUGIN_NOT_FOUND", `${id}@${version} is not the installed version`, { plugin: id, version, installed: row.version }) };
-    const refused = unusable(row, scopesOfJob(job), looped);
+    const refused = unusable(row, scopesOfJob(job), looped) ?? held?.(row);
     return refused === undefined ? { row } : { error: refused };
   } catch (e) {
     return { error: toFinError(e) };
@@ -141,7 +146,7 @@ export function jobRow(installed: InstalledOf, job: JobView, looped?: LoopedOf):
  * caller's `pluginData` directory when `fs pluginData` is granted (a `node` plugin's flags name it).
  */
 export function resolveRuntime(deps: ResolveDeps, job: JobView, tmp: string, data?: { readonly path: string; readonly write: boolean }, cold?: NodeArgv["cold"]): ResolvedRuntime {
-  const found = jobRow(deps.installed, job, deps.looped);
+  const found = jobRow(deps.installed, job, deps.looped, deps.held);
   if ("error" in found) throw found.error;
   const { row } = found;
   const id = row.id;

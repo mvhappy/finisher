@@ -234,7 +234,7 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
       );
     },
     "plugin.enable": ({ id, projectId }: { readonly id: string; readonly projectId?: string | undefined }, options: Options) =>
-      guard("plugin.enable", Effect.map(audited(askerOf(options), "plugin.enable", { pluginId: id, ...(projectId === undefined ? {} : { projectId }) }, lifecycle.enable(id, projectId === undefined ? undefined : { projectId, known: projectKnown?.(projectId) === true })), (plugin) => ({ plugin }))),
+      guard("plugin.enable", Effect.map(audited(askerOf(options), "plugin.enable", { pluginId: id, ...(projectId === undefined ? {} : { projectId }) }, lifecycle.enable(id, projectId === undefined ? undefined : { projectId, known: projectKnown?.(projectId) === true }, askerOf(options))), (plugin) => ({ plugin }))),
     "plugin.disable": ({ id }: { readonly id: string }, options: Options) =>
       guard("plugin.disable", Effect.map(audited(askerOf(options), "plugin.disable", { pluginId: id }, lifecycle.disable(id)), (plugin) => ({ plugin }))),
     "plugin.agents.set": ({ id, unasked }: PluginAgentsSetRequest, options: Options) =>

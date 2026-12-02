@@ -5,7 +5,7 @@
 import type { FinError, RefreshApplied } from "@finisher/contracts";
 import type { Registry } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
-import { attemptJson, finError } from "../errors.ts";
+import { attemptJson, finError, toFinError } from "../errors.ts";
 import type { Audit } from "../control/audit.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import type { PluginTables } from "./tables.ts";
@@ -31,31 +31,36 @@ export interface AdvisoryDeps {
 }
 
 export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: AdvisoryDeps) {
-  /** Each revocation's audit row, written in the step that applied it. */
-  const audit = (revoked: ReadonlyArray<Revoked>, by: AuditedBy = SYSTEM_ADVISORIES): void => {
-    for (const r of revoked) {
-      const registryId = tables.installedOne(r.id)?.registryId;
-      log.append({ kind: "plugin.revoke", principal: { kind: by.kind, id: by.id }, outcome: "ok", code: "PLUGIN_REVOKED", details: { pluginId: r.id, version: r.version, ...(registryId === undefined ? {} : { registryId }), code: "PLUGIN_REVOKED" } });
-    }
-  };
+  /** A revocation's audit row, written with its state change. */
+  const audit = (r: Revoked, registryId: string, by: AuditedBy): void =>
+    log.append({ kind: "plugin.revoke", principal: { kind: by.kind, id: by.id }, outcome: "ok", code: "PLUGIN_REVOKED", details: { pluginId: r.id, version: r.version, registryId, code: "PLUGIN_REVOKED" } });
 
   /**
    * Revokes the versions of registry `id` a signed `disable` advisory names (any principal's
    * refresh). Only rows verified under the root `id` has now: another root's advisories say
-   * nothing about a package that root never signed (review M1).
+   * nothing about a package that root never signed (review M1). Each revocation's state change
+   * and its audit row (as `by`'s) are one transaction, written before any process is waited for
+   * (review, codex).
    */
-  const revoke = (id: string): Effect.Effect<Revoked[], FinError> =>
+  const revoke = (id: string, by: AuditedBy): Effect.Effect<Revoked[], FinError> =>
     Effect.gen(function* () {
       const rows = tables.installed().filter((p) => p.registryId === id && p.state !== "revoked" && tables.installedRootMatches(p.id));
       if (rows.length === 0) return [];
       const hits = yield* attemptJson<Revoked[]>(() => native.revocations(id, JSON.stringify(rows.map((p) => ({ id: p.id, version: p.version })))));
-      for (const h of hits) {
-        // A host-made disable (8I Decision 7): an enabled row's guards hold until a person acts; a
-        // row already off keeps who switched it off, so a revocation never brings guards back.
-        const on = rows.find((p) => p.id === h.id)?.enabled === true;
-        tables.setState(h.id, false, "revoked", clock(), on ? "advisory" : undefined);
-        yield* stopCode(h.id, { fail: finError("PLUGIN_REVOKED", `${h.id} is revoked`, { plugin: h.id }) });
-      }
+      yield* Effect.try({
+        try: () =>
+          tables.store.tx(() => {
+            for (const h of hits) {
+              // A host-made disable (8I Decision 7): an enabled row's guards hold until a person acts; a
+              // row already off keeps who switched it off, so a revocation never brings guards back.
+              const on = rows.find((p) => p.id === h.id)?.enabled === true;
+              tables.setState(h.id, false, "revoked", clock(), on ? "advisory" : undefined);
+              audit(h, id, by);
+            }
+          }),
+        catch: toFinError,
+      });
+      for (const h of hits) yield* stopCode(h.id, { fail: finError("PLUGIN_REVOKED", `${h.id} is revoked`, { plugin: h.id }) });
       return hits;
     });
 
@@ -68,20 +73,22 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
    * after every refresh, at start before the job engine, and first in every approval and enable.
    * Uninterruptible: each registry's revocations and their audit rows (as `by`'s, the system's
    * without one) are one step. A registry whose metadata cannot be read is left to the next run,
-   * except `required`, the registry of the plugin a step is for: its failure is the step's.
-   * The caller holds the lifecycle's lock.
+   * except `required`, the registry of the plugin a step is for: its failure is the step's. One
+   * that cannot be read `atStart` holds its plugins' jobs (`advisoriesHold`) until a sweep reads
+   * it. The caller holds the lifecycle's lock.
    */
-  const applyAdvisories = (by?: AuditedBy, required?: string): Effect.Effect<Revoked[], FinError> =>
+  const applyAdvisories = (by: AuditedBy = SYSTEM_ADVISORIES, required?: string, atStart = false): Effect.Effect<Revoked[], FinError> =>
     Effect.uninterruptible(
       Effect.gen(function* () {
         const out: Revoked[] = [];
         for (const r of tables.registries()) {
-          const read = yield* Effect.exit(revoke(r.id));
+          const read = yield* Effect.exit(revoke(r.id, by));
           if (Exit.isFailure(read)) {
+            if (atStart) unread(tables, r.id, true);
             if (r.id === required) return yield* Effect.failCause(read.cause);
             continue;
           }
-          audit(read.value, by);
+          unread(tables, r.id, false);
           out.push(...read.value);
         }
         return out;
@@ -104,7 +111,35 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
       }),
     );
 
-  return { revoke, applyAdvisories, refreshAndRevoke };
+  return { applyAdvisories, refreshAndRevoke };
+}
+
+const UNREAD = "plugins.advisoriesUnread.";
+
+/** Records (or clears) that registry `id`'s advisories could not be read at start: a `meta` row, no migration. */
+function unread(tables: PluginTables, id: string, on: boolean): void {
+  const db = tables.store.db;
+  if (on) db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING").run(UNREAD + id);
+  else db.prepare("DELETE FROM meta WHERE key = ?").run(UNREAD + id);
+}
+
+/**
+ * The dispatch guard of a registry whose advisories could not be read at start (review, codex):
+ * a disable nobody applied may stand there, so its plugins' jobs are refused (retryable) until a
+ * sweep reads it: a refresh, an approval or an enable, or the next start. Other registries' run.
+ */
+export function advisoriesHold(tables: PluginTables): (row: { readonly id: string; readonly registryId?: string | undefined }) => FinError | undefined {
+  return (row) => {
+    const keys = tables.store.db.prepare("SELECT key FROM meta WHERE key LIKE ?").all(`${UNREAD}%`) as Array<{ key: string }>;
+    const held = new Set(keys.map((k) => k.key.slice(UNREAD.length)));
+    if (!held.has(row.registryId as string)) return undefined;
+    return finError(
+      "PLUGIN_RUNTIME_UNAVAILABLE",
+      `${row.id}'s registry could not be checked for advisories at start, so its jobs wait`,
+      { plugin: row.id, reason: "advisoriesUnread" },
+      "Refresh its registry (finisherd registry refresh) or restart the server; its jobs run again once the check succeeds.",
+    );
+  };
 }
 
 /**
@@ -113,4 +148,4 @@ export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: 
  * apply. No plugin process runs yet, so none is stopped.
  */
 export const applyAdvisoriesAtStart = (d: Omit<AdvisoryDeps, "stopCode">): Effect.Effect<Revoked[], FinError> =>
-  makeAdvisories({ ...d, stopCode: () => Effect.void }).applyAdvisories();
+  makeAdvisories({ ...d, stopCode: () => Effect.void }).applyAdvisories(SYSTEM_ADVISORIES, undefined, true);

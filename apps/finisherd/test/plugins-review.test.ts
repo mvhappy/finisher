@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { Effect, Exit, Fiber } from "effect";
 import { describe, expect, test, vi } from "vitest";
-import { applyAdvisoriesAtStart } from "../src/plugins/advisories.ts";
+import { advisoriesHold, applyAdvisoriesAtStart } from "../src/plugins/advisories.ts";
 import { jobRow } from "../src/plugins/host/program.ts";
 import { PluginTables } from "../src/plugins/tables.ts";
 import { scrubParts } from "../src/plugins/scrub.ts";
@@ -674,6 +674,82 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
     expect(jobRow((id) => tables.installedFull(id), job)).toMatchObject({ error: { code: "PLUGIN_REVOKED" } });
     expect(f.control.db.prepare("SELECT principalKind, principalId FROM audit WHERE kind = 'plugin.revoke'").all()).toEqual([{ principalKind: "system", principalId: "advisories" }]);
+  });
+
+  test("an_enable_is_refused_when_its_trusted_generation_is_incomplete", async () => {
+    // Review (codex): a committed generation without its targets file read as "no advisories".
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await run(s.life.disable("@acme/pack"));
+    const trust = join(f.serverData, "plugins", "trust", s.reg.rootSha256);
+    const gen = readdirOrEmpty(trust).find((n) => n.startsWith("gen-"))!;
+    rmSync(join(trust, gen, "targets.json"));
+    const e = await failure(s.life.enable("@acme/pack"));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["REGISTRY_INVALID", "trustStore"]);
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false });
+  });
+
+  test("a_registry_unread_at_start_holds_its_plugins_jobs_until_a_sweep_reads_it", async () => {
+    // Review (codex): a registry whose metadata could not be read at start may hold a disable
+    // nobody applied; its plugins' jobs wait (a retryable refusal), other registries' run.
+    const host = { stop: () => Effect.void, enabled: () => undefined, confined: () => false };
+    const s = await f.setup({ packages: [code("@acme/tool", "1.0.0")] }, { host });
+    const other = f.registry({ packages: [code("@acme/spare", "1.0.0")] });
+    await run(s.plugins.add({ cfg: { id: "other", path: other.dir }, root: { kind: "sha256", sha256: other.rootSha256 } }, CONSOLE));
+    await run(s.plugins.refresh("other", CONSOLE));
+    for (const [id, registry] of [["@acme/tool", "team"], ["@acme/spare", "other"]] as const) {
+      const plan = (await run(s.life.plan({ id, registry }, CONSOLE))).plan;
+      await run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));
+      await run(s.life.enable(id));
+    }
+    const lookup = s.native.revocations.bind(s.native);
+    // At start, `team`'s trust store is held past the wait.
+    s.native.revocations = async (id: string, json: string) => {
+      if (id === "team") throw Object.assign(new Error("lock: held for 30 s"), { code: "IO_ERROR", details: { op: "lock", reason: "timedOut" }, finNode: true });
+      return lookup(id, json);
+    };
+    const tables = new PluginTables(f.control);
+    await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
+    const held = advisoriesHold(tables);
+    const job = (plugin: string) => ({ id: "j", via: { plugin: `${plugin}@1.0.0` } }) as unknown as JobView;
+    expect(held(tables.installedFull("@acme/tool")!)).toMatchObject({ code: "PLUGIN_RUNTIME_UNAVAILABLE", details: { plugin: "@acme/tool", reason: "advisoriesUnread" } });
+    expect(held(tables.installedFull("@acme/spare")!)).toBeUndefined();
+    expect(jobRow((id) => tables.installedFull(id), job("@acme/tool"), undefined, held)).toMatchObject({ error: { code: "PLUGIN_RUNTIME_UNAVAILABLE" } });
+    expect("row" in jobRow((id) => tables.installedFull(id), job("@acme/spare"), undefined, held)).toBe(true);
+    // A later sweep that reads it lets them run again.
+    s.native.revocations = lookup;
+    await run(s.plugins.applyAdvisories());
+    expect(held(tables.installedFull("@acme/tool")!)).toBeUndefined();
+  });
+
+  test("a_revocations_audit_row_is_written_with_it_before_its_processes_stop", async () => {
+    // Review (codex): the state change and its audit row are one transaction, written before
+    // the wait for the plugin's processes to stop.
+    let stopping!: () => void;
+    let release!: () => void;
+    const stopped = new Promise<void>((r) => (stopping = r));
+    const released = new Promise<void>((r) => (release = r));
+    // The stop waits until the test has looked.
+    const host = { stop: () => Effect.andThen(Effect.sync(() => stopping()), Effect.promise(() => released)), enabled: () => undefined, confined: () => false };
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] }, { host });
+    await install(s, "@acme/pack");
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    const refresh = Effect.runFork(s.plugins.refresh("team", CONSOLE));
+    await stopped;
+    expect(s.tables.installedOne("@acme/pack")?.state).toBe("revoked");
+    expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => [r.principalKind, r.details.pluginId])).toEqual([["console", "@acme/pack"]]);
+    release();
+    await Effect.runPromiseExit(Fiber.join(refresh));
+  });
+
+  test("an_enables_sweep_is_audited_as_its_caller", async () => {
+    const s = await f.setup({ packages: ["@acme/alpha@1.0.0", "@acme/beta@1.0.0"] });
+    await install(s, "@acme/alpha");
+    await install(s, "@acme/beta");
+    f.publish(s.reg, { advisories: [advisory("@acme/alpha", "1.0.0")] });
+    await s.native.registryRefresh("team", true);
+    await run(s.h["plugin.enable"]({ id: "@acme/beta" }, as(CONSOLE)));
+    expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => [r.principalKind, r.details.pluginId])).toEqual([["console", "@acme/alpha"]]);
   });
 
   test("a_missed_apply_is_repaired_before_the_next_lifecycle_step_and_at_start", async () => {

@@ -20,7 +20,7 @@ import { rightsHash } from "./rights.ts";
 import { scrubLogText } from "./log.ts";
 import { pluginAnswerError } from "./plugin-errors.ts";
 import { nodeRuntimeEnv } from "./node-runtime.ts";
-import { type InstalledOf, jobRow, type LoopedOf, resolveRuntime } from "./program.ts";
+import { type HeldOf, type InstalledOf, jobRow, type LoopedOf, resolveRuntime } from "./program.ts";
 import { coldRootEnv, coldSpawnOf, coldWorkerError } from "./cold.ts";
 import { join } from "node:path";
 
@@ -49,6 +49,8 @@ export interface PluginFamilyDeps {
   readonly installed: InstalledOf;
   /** A project's or a library's crash loops (8J Task 1): its jobs there are refused. */
   readonly looped?: LoopedOf;
+  /** A further refusal of an installed row's jobs (`advisoriesHold`). */
+  readonly held?: HeldOf;
   /** Told each job's warm key as the pool computes it: the stop of a scope's loop goes by it. */
   readonly onJobKey?: (key: string, job: Parameters<typeof pluginWarmKey>[0]) => void;
   readonly rootSessionOf?: RootSessionOf;
@@ -119,7 +121,7 @@ export function pluginProgram(deps: PluginFamilyDeps, job: Parameters<typeof plu
   const cold = warmKey === undefined ? coldSpawnOf(job) : undefined;
   const jobDir = join(deps.serverData, "jobs", job.id);
   const coldFs = cold === undefined ? undefined : { read: [join(jobDir, "in"), ...Object.values(cold.roots)], write: [join(jobDir, "out")] };
-  const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.looped === undefined ? {} : { looped: deps.looped }), ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data, coldFs);
+  const rt = resolveRuntime({ serverData: deps.serverData, installed: deps.installed, ...(deps.looped === undefined ? {} : { looped: deps.looped }), ...(deps.held === undefined ? {} : { held: deps.held }), ...(deps.execPath === undefined ? {} : { execPath: deps.execPath }), ...(deps.platform === undefined ? {} : { platform: deps.platform }) }, job, tmp, data, coldFs);
   keyTmpReady(tmp);
   deps.onKey?.(key, warmKey === undefined ? { job: job.id, plugin: job.via?.plugin ?? "" } : undefined);
   const env: Record<string, string> = {
@@ -191,7 +193,7 @@ export function pluginFamily(deps: PluginFamilyDeps): FamilySpec {
       return undefined;
     },
     usable: (job) => {
-      const found = jobRow(deps.installed, job, deps.looped);
+      const found = jobRow(deps.installed, job, deps.looped, deps.held);
       return "error" in found ? found.error : undefined;
     },
     warm: PLUGIN_WARM,
