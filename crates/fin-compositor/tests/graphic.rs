@@ -4,7 +4,7 @@
 //! opacity and memory charge), in the reference and on the GPU. The raster itself is the
 //! worker's (thorvg, `fin-workers/tests/media_lottie.rs`).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
