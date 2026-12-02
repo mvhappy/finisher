@@ -24,22 +24,21 @@
 //!    hash compared) is reused (`created: false`, the name as on disk, the temporary removed);
 //!    other bytes (a 16-hex prefix collision) send the file to `<stem>-<blake3:64>.<ext>` by the
 //!    same chain; that name held by other bytes too is `INGEST_PLACE_REFUSED {reason: name}`.
-//! 5. The answer carries the placed file's `fp2` (read from it) and its content hash.
+//! 5. The answer carries the placed file's `fp2`, mtime and identity (read from the handle it
+//!    was placed through) and its content hash.
 //!
-//! [`sweep_temps`] removes stale temporaries (unchanged for [`STALE_AFTER`], not in `keep`)
-//! through the `sources` handle, each checked again just before its removal
-//! ([`crate::tree::remove_beneath`]).
+//! [`sweep_temps`] (in [`crate::ingest_recover`], re-exported) removes stale temporaries
+//! (unchanged for [`STALE_AFTER`], not in `keep`) through the `sources` handle.
 //!
 //! The stem (Decision 2, [`sanitise_stem`]): the client's name in NFC, every character outside
 //! `[A-Za-z0-9._-]` replaced by `_`, a leading dot by `_`, trailing dots trimmed, cut to 120
 //! bytes; a part before its first dot that is a Windows reserved name gets `_` after it.
 
-use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::Duration;
 
 use fin_core::CoreError;
 use serde_json::json;
@@ -47,11 +46,11 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::create::folder_id;
 use crate::create::{FolderId, root_handle};
+pub use crate::ingest_recover::sweep_temps;
+use crate::io_error;
 use crate::open::{self, Refused};
 use crate::place::{Use, limit};
 use crate::place_at::{Found, Name, create_new, discard_new, lookup, place_at, remove_if};
-use crate::tree::{self, Hash, Removed};
-use crate::{FileMeta, fp2_reader, io_error};
 
 /// The project's folder ingest places into.
 pub const SOURCES: &str = "sources";
@@ -103,9 +102,12 @@ pub struct Placed {
     pub bytes: u64,
     /// The staged file was moved (same volume), not copied.
     pub moved: bool,
+    /// The placed file's mtime (ns since the epoch) and identity, from its handle.
+    pub mtime_ns: i64,
+    pub id: FolderId,
 }
 
-fn place_refused(reason: &str) -> CoreError {
+pub(crate) fn place_refused(reason: &str) -> CoreError {
     CoreError::new(
         "INGEST_PLACE_REFUSED",
         "the uploaded file cannot be placed in the project's sources folder",
@@ -113,7 +115,7 @@ fn place_refused(reason: &str) -> CoreError {
     .with_details(json!({ "reason": reason }))
 }
 
-fn refused(r: Refused, path: &Path) -> CoreError {
+pub(crate) fn refused(r: Refused, path: &Path) -> CoreError {
     match r {
         Refused::Outside("projectReplaced") => place_refused("rootMoved"),
         Refused::Outside(reason) => place_refused(reason),
@@ -211,7 +213,7 @@ pub fn placed_name(name: &str, hash: &blake3::Hash, full: bool) -> Result<String
 }
 
 /// The staged file's first bytes.
-fn head_of(file: &File) -> io::Result<Vec<u8>> {
+pub(crate) fn head_of(file: &File) -> io::Result<Vec<u8>> {
     let mut head = vec![0u8; HEAD];
     let mut got = 0;
     while got < HEAD {
@@ -268,17 +270,8 @@ pub fn place_into_sources(req: &Request, staged: Staged) -> Result<Placed, CoreE
             return Err(e.into_core(&dir_path));
         }
     };
-    let meta = file.metadata().map_err(|e| io_error(&dir_path, &e))?;
-    let fingerprint =
-        fp2_reader(&file, FileMeta::of(&meta)).map_err(|e| io_error(&dir_path.join(&name), &e))?;
-    Ok(Placed {
-        name,
-        created,
-        fingerprint,
-        content_hash: format!("blake3:{}", req.hash.to_hex()),
-        bytes: meta.len(),
-        moved,
-    })
+    let content_hash = format!("blake3:{}", req.hash.to_hex());
+    crate::ingest_recover::answer(&dir_path, name, created, &file, content_hash, moved)
 }
 
 /// The staged file as the temporary `temp` in `sources`, synced with its folder: moved when the
@@ -365,7 +358,7 @@ fn is_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<bool> {
 
 /// Removes `name` in `dir` only while it is the file `ours` ([`remove_if`]: on Windows checked
 /// and deleted through one handle): another writer's file under that name stays.
-fn remove_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<()> {
+pub(crate) fn remove_ours(dir: &File, name: &OsStr, ours: FolderId) -> io::Result<()> {
     remove_if(dir, name, ours).map(drop)
 }
 
@@ -385,13 +378,13 @@ fn sync_dir(_dir: &File) -> io::Result<()> {
 }
 
 /// Why [`place_temp`] stopped.
-enum PlaceErr {
+pub(crate) enum PlaceErr {
     Refused(CoreError),
     Io(io::Error),
 }
 
 impl PlaceErr {
-    fn into_core(self, dir: &Path) -> CoreError {
+    pub(crate) fn into_core(self, dir: &Path) -> CoreError {
         match self {
             PlaceErr::Refused(e) => e,
             PlaceErr::Io(e) => io_error(dir, &e),
@@ -410,7 +403,7 @@ impl From<io::Error> for PlaceErr {
 /// still be `ours` before it is placed, and a published name must then be `ours` (review H3: an
 /// entry swapped in `sources` meanwhile is never answered as the upload); a name reused holds the
 /// whole hash of the upload, read through the handle answered.
-fn place_temp(
+pub(crate) fn place_temp(
     sources: &File,
     temp: &OsStr,
     ours: FolderId,
@@ -459,64 +452,6 @@ fn place_temp(
         }
     }
     Err(PlaceErr::Refused(place_refused("name")))
-}
-
-/// Removes the stale temporaries (module docs) from `sources/` of the project at `project_root`
-/// (still the folder `expect`); answers the names removed. No `sources` is nothing to sweep.
-///
-/// Each is removed by [`tree::remove_beneath`]: on Unix its identity is checked by `fstatat` and
-/// the name then unlinked, relative to the `sources` handle. A file renamed onto that name between
-/// the two would be removed unchecked (review M); that is harmless here: the name is a
-/// `.~fin-<ulid>.tmp` already stale for 10 minutes, every writer of these names creates a fresh
-/// ULID exclusively and never renames onto an existing one, so only a file planted under a stale
-/// temporary's name can be lost, and nothing outside `sources` can be (Windows checks the
-/// identity on the deleting handle itself).
-pub fn sweep_temps(
-    project_root: &Path,
-    expect: FolderId,
-    keep: &[String],
-) -> Result<Vec<String>, CoreError> {
-    let as_place = |e: CoreError| match e.details["reason"].as_str() {
-        Some("projectReplaced") => place_refused("rootMoved"),
-        Some(r @ ("symlink" | "notAFolder" | "outsideRoot")) => place_refused(r),
-        _ => e,
-    };
-    let scan = tree::scan_beneath_with(
-        project_root,
-        Some(expect),
-        Path::new(SOURCES),
-        &Hash::Paths(BTreeSet::new()),
-        usize::MAX,
-        1,
-    )
-    .map_err(as_place)?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as i128);
-    let stale_before = now - STALE_AFTER.as_nanos() as i128;
-    let stale: Vec<_> = scan
-        .files
-        .into_iter()
-        .map(|l| l.id)
-        .filter(|id| {
-            let name = id.path.strip_prefix("sources/").unwrap_or_default();
-            is_temp_name(name)
-                && !keep.iter().any(|k| k == name)
-                && id.mtime_ns.parse::<i128>().is_ok_and(|m| m < stale_before)
-        })
-        .collect();
-    let removed = tree::remove_beneath(project_root, Some(expect), &stale).map_err(as_place)?;
-    Ok(stale
-        .into_iter()
-        .zip(removed)
-        .filter(|(_, r)| *r == Removed::Removed)
-        .map(|(id, _)| {
-            PathBuf::from(id.path)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        })
-        .collect())
 }
 
 /// Test hooks, per thread (a placement runs on its caller's thread).

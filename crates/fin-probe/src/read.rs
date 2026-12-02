@@ -39,6 +39,16 @@ pub fn read_beneath(root: &Path, path: &Path, max: u64) -> Result<Vec<u8>, CoreE
     Ok(buf)
 }
 
+/// `path` opened for reading, a regular file inside `root` (canonical) reached without a
+/// symlink, and its size: the open of [`read_beneath`] for a caller that streams the file
+/// itself (8L Task 4: a file command's input copied into a job's `in/`). `PATH_NOT_ALLOWED`
+/// (`details.reason`: `outsideRoot` or `symlink`), `ASSET_UNREADABLE` (`reason: NotAFile`), or
+/// the open's I/O error.
+pub fn open_beneath(root: &Path, path: &Path) -> Result<(std::fs::File, u64), CoreError> {
+    let (file, meta) = open::open_beneath(root, path).map_err(|r| r.into_core(path, Some(root)))?;
+    Ok((file, meta.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
