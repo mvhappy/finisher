@@ -166,6 +166,38 @@ pub fn parse_role(json: &str) -> Result<Parsed<RoleDefinition>, Problem> {
     })
 }
 
+/// A `prompt.skills` entry: a bundled topic's slug, or a pack topic's qualified id
+/// (`@publisher/pack:slug`, §4.4). Whether the topic exists is checked at use, never here.
+fn skill_ref(v: &Value, at: &str) -> Check<()> {
+    let s = string(v, at, 1, 200)?;
+    let Some(rest) = s.strip_prefix('@') else {
+        return slug(v, at).map(|_| ());
+    };
+    let named = |part: &str| {
+        let b = part.as_bytes();
+        !b.is_empty()
+            && b.len() <= 64
+            && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+            && b.iter()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+    };
+    let ok = rest.split_once(':').is_some_and(|(pack, local)| {
+        pack.split_once('/')
+            .is_some_and(|(publisher, name)| named(publisher) && named(name))
+            && super::check::is_slug(local)
+            && local.len() <= 64
+    });
+    if ok {
+        Ok(())
+    } else {
+        fail(
+            at,
+            "pattern",
+            format!("{s:?} is neither a topic slug nor a qualified id (@publisher/pack:slug)"),
+        )
+    }
+}
+
 fn check_role(v: &Value) -> Check<()> {
     let m = object(v, "", ROLE_KEYS, ROLE_REQUIRED)?;
     slug(&m["name"], "name")?;
@@ -173,7 +205,7 @@ fn check_role(v: &Value) -> Check<()> {
     let p = object(&m["prompt"], "prompt", &["text", "skills"], &["text", "skills"])?;
     string(&p["text"], "prompt.text", 1, AGENT_TEXT_MAX)?;
     for (i, s) in array(&p["skills"], "prompt.skills", 0, ROLE_LIST_MAX)?.iter().enumerate() {
-        slug(s, &index("prompt.skills", i))?;
+        skill_ref(s, &index("prompt.skills", i))?;
     }
     let ceiling = one_of(&m["modeCeiling"], "modeCeiling", MODES)?;
     let default = one_of(&m["defaultMode"], "defaultMode", MODES)?;

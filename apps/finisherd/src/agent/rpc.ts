@@ -31,7 +31,9 @@ import { invalidateCodexDetection } from "./codex/detect.ts";
 import { agentContext, type ContextProjects } from "./context.ts";
 import { evalTagRefusal } from "./eval-tag.ts";
 import { agentNote } from "./notes.ts";
+import { guideTopics } from "./definitions/skills.ts";
 import { BUNDLED_TOPICS, guide } from "./guide.ts";
+import { isAgentCaller } from "../plugins/host/command-data.ts";
 import type { BranchReach } from "./reach.ts";
 import { type ReadAt, readAtFor } from "./read-at.ts";
 import { rollbackGuard } from "./rollback.ts";
@@ -280,12 +282,12 @@ export function agentHandlers(deps: AgentRpcDeps) {
           return yield* sync(() => selfView(store, s));
         }),
       ),
-    // 7G Task 8: a session's role's topics, a person's every topic (`guide.ts`).
+    // 7G Task 8: a session's role's topics, a person's every topic (`guide.ts`); the packs' topics are read now, an agent's without a developer pack's (8J Task 11).
     "agent.guide": ({ topic }: { readonly projectId: string; readonly topic?: string }, options: Options) =>
       guard("agent.guide", Effect.suspend(() => {
         const p = by(options);
         const s = isAgentSession(p) ? store.get(p.id) : undefined;
-        return guide(BUNDLED_TOPICS, s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
+        return guide(guideTopics(BUNDLED_TOPICS, agents.packContent, { agent: isAgentCaller(options) }), s === undefined ? undefined : (agents.roles.get(s.role) ?? agents.roles.get(BUNDLED_DEFAULT_ROLE)), topic);
       })),
     // The owner's settings (`admin.ts`).
     "agent.key.set": (req: { provider: string; key: string; label?: string; projectId?: string }, options: Options) =>

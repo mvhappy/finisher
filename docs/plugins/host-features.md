@@ -84,6 +84,19 @@ Entry fields:
 - `stage` (optional): A library stage (`analyze:<plugin>:<analyzer>`), when it runs over library files.
 - `version` (required): Semver, build metadata allowed (`@finisher/speech` writes `<semver>+s<SPEECH_VERSION>`); part of every recipe, so a new version re-keys every artifact.
 
+### `kind:skills`
+
+A pack's skill, a `fin guide` topic its roles and `fin guide` name by `@publisher/pack:slug`: a Markdown file whose front matter holds exactly these four keys, the whole file at most 1,200 tokens. Agent-facing content: medium risk, never auto-updated, shown line by line in the plan.
+
+To rely on it, add `"requires": ["kind:skills"]` to the manifest.
+
+Entry fields:
+
+- `slug` (required): The local name, a lower-case slug; the file is named `<slug>.md`.
+- `summary` (required): One line, at most 120 characters: what `fin guide` lists and a role's prompt names.
+- `title` (required): The topic's title.
+- `version` (required): The topic's revision, a positive integer.
+
 ## Fields
 
 Keys and values a later step added to a kind's entries.

@@ -36,6 +36,8 @@ import { type ProviderPermissions, providerPermissions, shellToolsOf } from "./p
 import { ProviderRequests } from "./provider-requests.ts";
 import { portableNowOf, remember } from "./remember.ts";
 import type { RootRegistry } from "./portable-roots.ts";
+import { NO_PACK_CONTENT, type PackContent } from "./definitions/pack-content.ts";
+import { checkBundleTopicNames, guideTopics } from "./definitions/skills.ts";
 import { BUNDLED_TOPICS, checkRoleTopics } from "./guide.ts";
 import { sessionEnvironment } from "./session-environment.ts";
 import { localClient, type ModelClient, openrouterClient } from "./builtin/compat.ts";
@@ -105,6 +107,8 @@ export interface AgentServeOptions {
    */
   readonly fetch?: typeof fetch;
   readonly roles?: ReadonlyMap<string, Role>;
+  /** Tests (8J Task 10): the enabled packs' roles, prompts and skills, in place of the manifest-backed content. */
+  readonly packContent?: PackContent;
   /** The runtime's hourly sweep and budget check (default on). */
   readonly timers?: boolean;
   /** A test's crash point: runs after a one-time grant was consumed, before the handler (7B Task 5). */
@@ -140,6 +144,8 @@ export interface AgentRuntimeParts {
   /** The hook engine (7F Task 4) and what the chain takes from it; closed on shutdown. */
   readonly hookWiring: HooksWiring;
   readonly roles: ReadonlyMap<string, Role>;
+  /** The enabled packs' content (8J Tasks 9 to 11). */
+  readonly packContent: PackContent;
   /** Durable approvals for agents' asks (7B Task 4) and the key of their `argsHash`. */
   readonly approvals: AgentApprovals;
   readonly approvalKey: Buffer;
@@ -262,6 +268,8 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
   Effect.gen(function* () {
     const { core, serverData, log } = d;
     const roles = d.options?.roles ?? BUNDLED_ROLES;
+    // T8: the manifest-backed `PackContent` (the enabled plugin rows' validated `contributes`) replaces `NO_PACK_CONTENT` here.
+    const packContent = d.options?.packContent ?? NO_PACK_CONTENT;
     const read = readAgentSettings(serverData);
     if (read.error !== undefined) log(`settings.json agents: ${read.error} (defaults used)`);
     const settings = read.settings;
@@ -420,7 +428,10 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     adapters.set("codex", CodexAdapter({ attribution, sandbox: sandboxDeps, search: codexLookup, sessions: core.store, nodes: (id) => allNodes(core.store, id), models: codex.cache, probe: codexProbe, toolRules, ids: core.ids, remaining: remainingIn(() => core.store.ledger()), catalogue, chargePlanMoney: () => codexSettings(serverData).chargePlanMoney === true, providerTurns: core.store.providerTurns, log: (m, x) => log(`${m} ${JSON.stringify(x)}`) }));
     // The role prompt with its topic list, the same for every harness (7G Task 8, OD7).
     checkRoleTopics(roles, BUNDLED_TOPICS);
-    const environment: SessionEnvironment = sessionEnvironment({ roles, topics: BUNDLED_TOPICS, finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
+    // The bundled topics and the bundled packs' share no slug (fc §4.4 step 5): a build error.
+    checkBundleTopicNames(BUNDLED_TOPICS.keys(), packContent);
+    // The prompt goes to an agent: the topics an agent may see, the packs' read at each use (8J Task 11, `definitions/skills.ts`).
+    const environment: SessionEnvironment = sessionEnvironment({ roles, topics: () => guideTopics(BUNDLED_TOPICS, packContent, { agent: true }), finPath, server: d.endpoint, projectDirOf: d.registry.dirOf });
     const planner = sessionPlanner({
       roles,
       catalogue,
@@ -523,7 +534,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     const grants = grantPort(made, core.store, key, d.options?.afterGrantConsumed);
     // A decision record that cannot be written is logged, never the call's failure (#758).
     const lifts = liftPort(runtime, (m, x) => log(`${m} ${JSON.stringify(x ?? {})}`));
-    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
+    return { runtime, admin, adapters, lookup: new AgentLookup(d.db), catalogue, rules, ruleStore, hooks, hookWiring, roles, packContent, approvals: made, approvalKey: key, grants, lifts, permissions, requests, attribution, naming, pluginRecords: pluginRecordsFor(d.control) };
   });
 
 /** What `startAgentReviews` needs: the project registry, the diagnostics journal, the agent core and runtime. */

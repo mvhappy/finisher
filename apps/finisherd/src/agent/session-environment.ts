@@ -17,14 +17,15 @@ import type { OpenEnvironment, SessionEnvironment } from "./runtime-deps.ts";
 
 export interface SessionEnvironmentDeps {
   readonly roles: ReadonlyMap<string, Role>;
-  readonly topics: ReadonlyMap<string, Topic>;
+  /** The topics, or what builds them at use (bundled and the enabled packs', `definitions/skills.ts`). */
+  readonly topics: ReadonlyMap<string, Topic> | (() => ReadonlyMap<string, Topic>);
   readonly finPath: string;
   readonly server: string;
   readonly projectDirOf: (projectId: string) => string | undefined;
 }
 
 export function sessionEnvironment(d: SessionEnvironmentDeps): SessionEnvironment {
-  const rolePrompt = (role: string) => rolePromptOf((d.roles.get(role) ?? d.roles.get(BUNDLED_DEFAULT_ROLE))!, d.topics);
+  const rolePrompt = (role: string) => rolePromptOf((d.roles.get(role) ?? d.roles.get(BUNDLED_DEFAULT_ROLE))!, typeof d.topics === "function" ? d.topics() : d.topics);
   const builtin = builtinEnvironment({ finPath: d.finPath, server: d.server, projectDirOf: d.projectDirOf, rolePrompt });
   return {
     async prepare(s: Session): Promise<OpenEnvironment> {

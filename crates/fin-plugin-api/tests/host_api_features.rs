@@ -168,7 +168,7 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Seven kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
     assert_eq!(
         host_features(),
         ids(&[
@@ -178,6 +178,8 @@ fn the_host_announces_the_built_rows() {
             "kind:hooks",
             "kind:formatTemplates",
             "kind:analyzers",
+            // 8J Task 11: a manifest's `skills`.
+            "kind:skills",
             "field:hooks[].onTimeout",
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
@@ -261,6 +263,7 @@ fn host_features_equal_the_legacy_baseline() {
     // after the freeze have no legacy row (#313's qualified artifact kinds).
     let host = host_features();
     let post_freeze = ids(&[
+        "kind:skills",
         "field:analyzers[].artifact.qualified",
         "field:analyzers[].artifactSchema",
         "field:commands[].aliases",
@@ -331,6 +334,7 @@ fn consumable_answers_from_the_feature_set() {
             K::CaptionStyles,
             K::Commands,
             K::Hooks,
+            K::Skills,
             K::Analyzers,
             K::FormatTemplates
         ]
@@ -633,18 +637,18 @@ fn requires_entries_are_checked() {
 
 #[test]
 fn an_unconsumed_kind_names_its_feature() {
-    // `skills` is not consumed: `PLUGIN_CONTRIBUTION_UNSUPPORTED {kind, hostApi, feature}`, and
+    // `rubrics` is not consumed: `PLUGIN_CONTRIBUTION_UNSUPPORTED {kind, hostApi, feature}`, and
     // a pack requiring its id is missing it.
-    let v = set(fixture("content-pack"), "/contributes/skills", json!([]));
+    let v = set(fixture("content-pack"), "/contributes/rubrics", json!([]));
     let errs = check(&v).unwrap_err();
     let e = errs
         .iter()
         .find(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
         .expect("unsupported");
-    assert_eq!(e.details["feature"], json!("kind:skills"));
+    assert_eq!(e.details["feature"], json!("kind:rubrics"));
     let v = requiring(
         v,
-        &["kind:fontCatalogs", "kind:captionStyles", "kind:skills"],
+        &["kind:fontCatalogs", "kind:captionStyles", "kind:rubrics"],
     );
     let mut codes: Vec<_> = check(&v)
         .unwrap_err()
@@ -656,11 +660,11 @@ fn an_unconsumed_kind_names_its_feature() {
         codes,
         [
             ("PLUGIN_CONTRIBUTION_UNSUPPORTED".to_string(), None),
-            ("PLUGIN_HOST_API".to_string(), Some(json!(["kind:skills"]))),
+            ("PLUGIN_HOST_API".to_string(), Some(json!(["kind:rubrics"]))),
         ]
     );
     // Not listed: undeclared besides.
-    let v = set(fixture("content-pack"), "/contributes/skills", json!([]));
+    let v = set(fixture("content-pack"), "/contributes/rubrics", json!([]));
     let v = requiring(v, &["kind:fontCatalogs", "kind:captionStyles"]);
     let r = reasons(check(&v));
     assert!(r.contains(&"featureUndeclared".to_string()), "{r:?}");
@@ -776,6 +780,8 @@ fn the_legacy_table_matches_consumable() {
     // Every kind the legacy baseline adds after 1.0 is in the table at the minor that adds it,
     // and every kind in the table is consumed from that minor and not before.
     let host = fin_plugin_api::HOST_API.1;
+    // Kinds added after the freeze have no legacy row (8J Task 11 adds `skills`).
+    let post_freeze = [ContributionKind::Skills];
     for kind in ContributionKind::ALL {
         let first = (0..=host).find(|m| consumable(&legacy_features(*m)).contains(&kind));
         let listed = LEGACY_MINORS.iter().find_map(|(m, f)| match f {
@@ -785,7 +791,7 @@ fn the_legacy_table_matches_consumable() {
         assert_eq!(listed, first, "{kind:?}");
         assert_eq!(
             consumable(&host_features()).contains(&kind),
-            first.is_some()
+            first.is_some() || post_freeze.contains(&kind)
         );
     }
 }

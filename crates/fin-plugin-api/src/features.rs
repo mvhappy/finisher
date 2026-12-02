@@ -313,6 +313,8 @@ pub const HOST_FEATURES: &[Feature] = &[
     Feature::Kind(ContributionKind::Hooks),
     Feature::Kind(ContributionKind::FormatTemplates),
     Feature::Kind(ContributionKind::Analyzers),
+    // 8J Task 11: a manifest's `skills`, the pack's `fin guide` topics.
+    Feature::Kind(ContributionKind::Skills),
     HOOK_ON_TIMEOUT,
     TEMPLATE_ENCODER,
     ANALYZER_QUALIFIED_KIND,
