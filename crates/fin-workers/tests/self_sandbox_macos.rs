@@ -30,6 +30,33 @@ fn seatbelt(_test: &str) -> bool {
     true
 }
 
+/// Whether the media workers run as in a macOS VM (#228, judge decision 2026-12-02): there the
+/// `worker` profile grants none of the VM's paravirtual GPU and VideoToolbox clients
+/// (`WORKER_IOKIT` is the Apple GPU's), so a confined media worker has no Metal adapter
+/// (`GPU_UNAVAILABLE`) and no VideoToolbox, and the tests assert exactly that. `kern.hv_vmm_present`
+/// says (`fin_codecs::apple::testing::in_vm`); an unreadable sysctl counts as a real Mac, so its
+/// assertions fail loudly. `FIN_TEST_MAC_VM=1` runs the VM path on a Mac ([`vm_env`]).
+fn on_a_vm() -> bool {
+    match fin_codecs::apple::testing::in_vm() {
+        Some(true) => true,
+        Some(false) | None => false,
+    }
+}
+
+/// A confined worker's extra environment on the VM path: on a Mac under `FIN_TEST_MAC_VM=1`,
+/// the worker counts as in a VM and is granted no IOKit client, as a VM's worker is; nothing on
+/// a real VM.
+fn vm_env() -> Vec<(&'static str, String)> {
+    use fin_codecs::apple::testing::VM_ENV;
+    if std::env::var(VM_ENV).as_deref() != Ok("1") {
+        return vec![];
+    }
+    vec![
+        (VM_ENV, "1".into()),
+        (fin_sandbox::macos::sbpl::TEST_NO_IOKIT_ENV, "1".into()),
+    ]
+}
+
 /// Server data with a jobs root, canonical (the policy refuses anything else).
 struct Server {
     _dir: tempfile::TempDir,
@@ -270,11 +297,12 @@ fn a_sandboxed_worker_cannot_exec() {
     assert_denied(&run, "exec of fin-workers");
 }
 
+/// On a Mac the look renders under the profile; on a VM (#228) the confined worker finds no GPU
+/// (`GPU_UNAVAILABLE`, not a file denial) and writes nothing.
 #[test]
-fn media_look_runs_under_the_worker_profile() {
-    if !seatbelt("media_look_runs_under_the_worker_profile")
-        || !gpu_or_skip("media_look_runs_under_the_worker_profile")
-    {
+fn media_look_renders_under_the_worker_profile_and_finds_no_gpu_on_a_vm() {
+    let test = "media_look_renders_under_the_worker_profile_and_finds_no_gpu_on_a_vm";
+    if !seatbelt(test) || !gpu_or_skip(test) {
         return;
     }
     let fx = Fixture::new();
@@ -295,7 +323,9 @@ fn media_look_runs_under_the_worker_profile() {
         std::fs::canonicalize(&fx.h264).unwrap(),
     ];
     let input = server.input(&job, sources);
-    let mut p = sandboxed("media", &input, &worker_env());
+    let mut env = worker_env();
+    env.extend(vm_env());
+    let mut p = sandboxed("media", &input, &env);
     let times = [media_support::r("0"), media_support::r("1")];
     let start = job.start(
         "media.look",
@@ -304,6 +334,14 @@ fn media_look_runs_under_the_worker_profile() {
     );
     p.send(&HostMsg::Start(start));
     let run = p.drive(no_calls);
+    if on_a_vm() {
+        let e = run.error();
+        assert_eq!(e.code, "GPU_UNAVAILABLE", "{e:?}");
+        assert!(!e.message.contains("Operation not permitted"), "{e:?}");
+        let out: Vec<_> = std::fs::read_dir(job.path("out")).unwrap().collect();
+        assert!(out.is_empty(), "{out:?}");
+        return;
+    }
     let res: LookResult = serde_json::from_value(run.result().clone()).unwrap();
     // The sources were opened (granted per file) and decoded: each frame is the right one.
     assert!(res.skipped.is_empty(), "{:?}", res.skipped);
@@ -473,14 +511,19 @@ fn landlock_disabled_runs_unconfined_and_unavailable_refuses() {
 
 /// `media.capabilities`' report from a media worker, confined (the macOS `worker` profile) or
 /// not: the backends a job would choose from.
-fn capabilities(server: &Server, job: &Job, confined: bool) -> serde_json::Value {
+fn capabilities(
+    server: &Server,
+    job: &Job,
+    confined: bool,
+    env: &[(&'static str, String)],
+) -> serde_json::Value {
     // #1018: a final answer (a provisional one, under load, is asked for again), each ask from
     // a worker of its own: a confined worker runs the one job its sandbox request names.
     let ask = || {
         let mut p = if confined {
-            sandboxed("media", &server.input(job, vec![]), &worker_env())
+            sandboxed("media", &server.input(job, vec![]), env)
         } else {
-            let mut p = spawn_with(&["media"], &worker_env());
+            let mut p = spawn_with(&["media"], env);
             p.hello();
             p
         };
@@ -498,33 +541,76 @@ fn capabilities(server: &Server, job: &Job, confined: bool) -> serde_json::Value
     caps
 }
 
+/// Each codec row's identity and its backends but VideoToolbox's: what a worker without
+/// VideoToolbox lists of `codecs`.
+fn without_videotoolbox(codecs: &serde_json::Value) -> Vec<serde_json::Value> {
+    let rows = codecs.as_array().expect("codecs");
+    rows.iter()
+        .map(|r| {
+            let backends: Vec<_> = (r["backends"].as_array().into_iter().flatten())
+                .filter(|b| b["name"] != "videotoolbox")
+                .cloned()
+                .collect();
+            json!([r["codec"], r["profile"], r["bitDepth"], backends])
+        })
+        .collect()
+}
+
 /// The `worker` row on macOS (#189): a confined media worker has every backend an unconfined
 /// one has, VideoToolbox's hardware decoders and encoders among them (its `mach-lookup`
 /// services, `data/macos/mach-worker.txt`), so a job never drops to software for the profile.
+/// On a VM (#228) it has no VideoToolbox at all, and every other backend.
 #[test]
-fn a_confined_media_worker_keeps_videotoolbox() {
-    if !seatbelt("a_confined_media_worker_keeps_videotoolbox") {
+fn a_confined_media_worker_keeps_videotoolbox_on_hardware_and_loses_it_on_a_vm() {
+    let test = "a_confined_media_worker_keeps_videotoolbox_on_hardware_and_loses_it_on_a_vm";
+    if !seatbelt(test) {
         return;
     }
     let server = Server::new();
     let job = server.job();
-    let open = capabilities(&server, &job, false);
+    let open = capabilities(&server, &job, false, &worker_env());
     let vt = |c: &serde_json::Value| c["codecs"].to_string().contains("\"videotoolbox\"");
     if !vt(&open) {
-        eprintln!("a_confined_media_worker_keeps_videotoolbox: skipped, no VideoToolbox here");
+        eprintln!("{test}: skipped, no VideoToolbox here");
         return;
     }
-    let confined = capabilities(&server, &job, true);
+    if !on_a_vm() {
+        let confined = capabilities(&server, &job, true, &worker_env());
+        assert!(
+            vt(&confined),
+            "VideoToolbox lost under the profile: {confined}"
+        );
+        assert_eq!(confined["codecs"], open["codecs"]);
+        assert_eq!(confined["audio"], open["audio"]);
+        return;
+    }
+    // No GPU to pin there: the answer's `gpu` is null.
+    let mut env: Vec<_> = (worker_env().into_iter())
+        .filter(|(k, _)| *k != "FIN_GPU_ADAPTER")
+        .collect();
+    env.push(("FIN_GPU_ADAPTER", "none".into()));
+    env.extend(vm_env());
+    let confined = capabilities(&server, &job, true, &env);
     assert!(
-        vt(&confined),
-        "VideoToolbox lost under the profile: {confined}"
+        !confined.to_string().contains("\"videotoolbox\""),
+        "VideoToolbox under the profile on a VM: {confined}"
     );
-    assert_eq!(confined["codecs"], open["codecs"]);
+    assert_eq!(confined["gpu"], serde_json::Value::Null, "{confined}");
     assert_eq!(confined["audio"], open["audio"]);
+    assert_eq!(
+        without_videotoolbox(&confined["codecs"]),
+        without_videotoolbox(&open["codecs"])
+    );
 }
 
-/// One `media.proxy` of the H.264 clip `clip` to an H.264 proxy, confined or not: its result.
-fn h264_proxy(clip: &Path, server: &Server, confined: bool) -> fin_media::jobs::ProxyResult {
+/// One `media.proxy` of the H.264 clip `clip` to an H.264 proxy, confined or not (with `extra`
+/// in a confined worker's environment): its result, or the code the item failed with.
+fn h264_proxy(
+    clip: &Path,
+    server: &Server,
+    confined: bool,
+    extra: &[(&'static str, String)],
+) -> Result<fin_media::jobs::ProxyResult, String> {
     use fin_media::jobs::{ProxyCodec, ProxyParams, ProxySourceAudio, ProxyTier, proxy_key};
     let job = server.job();
     let asset = fin_media::jobs::ManifestAsset {
@@ -560,7 +646,9 @@ fn h264_proxy(clip: &Path, server: &Server, confined: bool) -> fin_media::jobs::
     };
     let sources = vec![clip.to_path_buf()];
     let mut p = if confined {
-        sandboxed("media", &server.input(&job, sources), &worker_env())
+        let mut env = worker_env();
+        env.extend_from_slice(extra);
+        sandboxed("media", &server.input(&job, sources), &env)
     } else {
         let mut p = spawn_with(&["media"], &worker_env());
         p.hello();
@@ -576,13 +664,14 @@ fn h264_proxy(clip: &Path, server: &Server, confined: bool) -> fin_media::jobs::
     for e in &run.events {
         match e {
             support::Ev::Item(i, Some(v)) if i == "fp-h264" => {
-                return serde_json::from_value(v.clone()).unwrap();
+                return Ok(serde_json::from_value(v.clone()).unwrap());
             }
             support::Ev::ItemFailed(i, code) if i == "fp-h264" => {
-                panic!(
+                eprintln!(
                     "confined={confined}: the proxy failed {code}: {:?}",
                     run.events
-                )
+                );
+                return Err(code.clone());
             }
             _ => {}
         }
@@ -591,12 +680,13 @@ fn h264_proxy(clip: &Path, server: &Server, confined: bool) -> fin_media::jobs::
 }
 
 /// VideoToolbox decodes the H.264 original and encodes the H.264 proxy inside the `worker`
-/// profile as it does outside (#189): the same backends, frames and size.
+/// profile as it does outside (#189): the same backends, frames and size. On a VM (#228) the
+/// confined worker has no VideoToolbox: the proxy ends as the OS codec's absence does
+/// (`CODEC_UNAVAILABLE`, or another backend that says it fell back), never `ENCODE_FAILED`.
 #[test]
-fn videotoolbox_decodes_and_encodes_under_the_worker_profile() {
-    if !seatbelt("videotoolbox_decodes_and_encodes_under_the_worker_profile")
-        || !gpu_or_skip("videotoolbox_decodes_and_encodes_under_the_worker_profile")
-    {
+fn videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_vm() {
+    let test = "videotoolbox_proxies_under_the_worker_profile_on_hardware_and_is_absent_on_a_vm";
+    if !seatbelt(test) || !gpu_or_skip(test) {
         return;
     }
     // A real H.264 clip, made by the OS encoder (VideoToolbox) outside the sandbox.
@@ -611,12 +701,25 @@ fn videotoolbox_decodes_and_encodes_under_the_worker_profile() {
     };
     std::fs::write(&clip, fin_codecs::fixture::pattern_clip(&spec).unwrap()).unwrap();
     let server = Server::new();
-    let open = h264_proxy(&clip, &server, false);
+    let open = h264_proxy(&clip, &server, false, &[]).expect("the unconfined proxy");
     if open.backend != "videotoolbox" {
-        eprintln!("videotoolbox_decodes_and_encodes_under_the_worker_profile: skipped, {open:?}");
+        eprintln!("{test}: skipped, {open:?}");
         return;
     }
-    let confined = h264_proxy(&clip, &server, true);
+    if on_a_vm() {
+        match h264_proxy(&clip, &server, true, &vm_env()) {
+            Err(code) => assert_eq!(code, "CODEC_UNAVAILABLE"),
+            Ok(r) => {
+                assert!(
+                    r.backend != "videotoolbox" && r.decoder != "videotoolbox",
+                    "{r:?}"
+                );
+                assert!(!r.fell_back.is_empty(), "{r:?}");
+            }
+        }
+        return;
+    }
+    let confined = h264_proxy(&clip, &server, true, &[]).expect("the confined proxy");
     assert_eq!(
         (confined.backend.as_str(), confined.decoder.as_str()),
         (open.backend.as_str(), open.decoder.as_str()),
