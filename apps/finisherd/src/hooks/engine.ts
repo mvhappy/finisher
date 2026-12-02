@@ -23,7 +23,9 @@
 //   `event-index.ts`); every other event runs without the project's hooks, logged.
 //   A dispatch never waits on the project's folder on the event loop.
 // - **A plugin that is not active** (enabled, `crashLoop` or `revoked`): its `blockingBefore`
-//   handlers answer `closed` and block with the state as reason (`plugin-closed.ts`).
+//   handlers answer `closed` and block with the state as reason (`plugin-closed.ts`), except an
+//   advisory one (`onTimeout: allow`, not `PreMerge`/`PreRender`), which lapses with a `failed`
+//   notice naming the plugin and its state (owner decision OD1).
 // - **Failures** (Decision 3, owner 2026-11-15): a timeout or any other failure follows the
 //   hook's `onTimeout` (a plugin handler's from its manifest); absent, `block` for `PreMerge`,
 //   for `PreRender` in every layer, and for a plugin handler on every `blockingBefore` event,
@@ -97,7 +99,7 @@ import { rebase, stripRoots } from "../plugins/scrub.ts";
 import type { ConfiguredHook, HookConfig } from "./config.ts";
 import type { HookCredentialPort } from "./credential.ts";
 import { type EventIndex, EventIndexes, type FileKey } from "./event-index.ts";
-import { failureBlockedError, type HookBlockFailure, lateBlockedError, PLUGIN_ALWAYS_CLOSED, type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
+import { failureBlockedError, type HookBlockFailure, lapsedDetail, LAPSES_WHEN_ADVISORY, lateBlockedError, PLUGIN_ALWAYS_CLOSED, type PluginBlockState, pluginBlockedError } from "./plugin-closed.ts";
 
 export type { FileKey } from "./event-index.ts";
 import { type HookFailure, type HookFailureKind, type HookProcessDeps, type HookRun, HookSlots, isCommandHook, isNotRun, runCommandHook } from "./process.ts";
@@ -146,10 +148,12 @@ export interface HookOutcome {
 /** What the engine writes into the session of an event (Task 6 turns them into `notice` nodes). */
 export type HookNotice =
   | { readonly code: "HOOK_TIMEOUT"; readonly hook: string; readonly event: HookEvent; readonly layer: HookLayer; readonly timeoutS: number }
-  | { readonly hook: HookNoticeOf<{ readonly failed: HookFailureKind; readonly detail: string; readonly stderr?: string }> }
+  | { readonly hook: HookNoticeOf<{ readonly failed: HookFailureKind; readonly detail: string; readonly stderr?: string } & LapsedPlugin> }
   | { readonly hook: HookNoticeOf<{ readonly ignoredBlock: string }> }
   | { readonly hook: HookNoticeOf<{ readonly blocked: string }> }
   | { readonly hook: HookNoticeOf<{ readonly contextDropped: number }> };
+/** A lapsed advisory handler's plugin, its state and (a project's loop) the project (`plugin-closed.ts`, OD1). */
+type LapsedPlugin = { readonly plugin?: string; readonly pluginState?: PluginBlockState; readonly projectId?: string };
 type HookNoticeOf<T> = { readonly event: HookEvent; readonly id: string; readonly layer: HookLayer } & T;
 
 /** The session side (Task 6 fills it; a no-op until then). */
@@ -447,7 +451,13 @@ class Engine implements HookEngineImpl {
             ran += 1;
             counters.runs += 1;
           }
-          if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined) {
+          if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined && r.advisory === true && LAPSES_WHEN_ADVISORY.has(r.closed) && !failsClosed(h, event)) {
+            // An advisory handler of a crash-looped or revoked plugin lapses with a notice (OD1, `plugin-closed.ts`):
+            // both the listing and the installed manifest at its turn (`advisory`, #980 review) say `allow`.
+            const where = r.closedProject === undefined ? {} : { projectId: r.closedProject };
+            this.#failed(h, at, { ...r, detail: lapsedDetail(h.plugin, r.closed, r.closedProject) }, tag, dir, { plugin: h.plugin, pluginState: r.closed, ...where });
+            continue;
+          } else if ("kind" in r && r.closed !== undefined && cls === "blockingBefore" && h.plugin !== undefined) {
             // A plugin that is not active: its blocking handler stands as a blocker (`plugin-closed.ts`).
             reason = r.closed;
             plugin = { id: h.plugin, state: r.closed, ...(r.closedInstall === undefined ? {} : { install: r.closedInstall }), ...(r.closedProject === undefined ? {} : { projectId: r.closedProject }), ...(r.closedBy === undefined ? {} : { disabledBy: r.closedBy }) };
@@ -528,7 +538,7 @@ class Engine implements HookEngineImpl {
     );
   }
 
-  #failed(h: ConfiguredHook, at: HookAt, r: HookFailure, tag: { event: HookEvent; id: string; layer: HookLayer }, dir?: string): void {
+  #failed(h: ConfiguredHook, at: HookAt, r: HookFailure, tag: { event: HookEvent; id: string; layer: HookLayer }, dir?: string, lapsed: LapsedPlugin = {}): void {
     const counters = this.#counters[tag.event];
     if (r.kind === "timeout") {
       counters.timeouts += 1;
@@ -539,7 +549,7 @@ class Engine implements HookEngineImpl {
     // No host path reaches the session (arch §21.1 `scrubbed`): server data, the home and every other absolute path are `<path>`.
     const scrub = (t: string) => this.#scrub(t, dir);
     const stderr = r.stderr === undefined ? "" : Buffer.from(scrub(r.stderr.replace(CONTROL, ""))).subarray(0, STDERR_BYTES).toString("utf8").replace(/�$/, "");
-    this.#d.notices?.notice(at, { hook: { ...tag, failed: r.kind, detail: scrub(r.detail), ...(stderr === "" ? {} : { stderr }) } });
+    this.#d.notices?.notice(at, { hook: { ...tag, failed: r.kind, detail: scrub(r.detail), ...(stderr === "" ? {} : { stderr }), ...lapsed } });
   }
 
   /** `t` with paths in the project's folder (`dir`) made relative to it, then server data, the home and every other absolute path as `<path>`. */

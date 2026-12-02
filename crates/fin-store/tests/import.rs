@@ -23,7 +23,7 @@ use fin_store::{FailPoint, MAIN, ReadOnlyReason, Store, db_path};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-mod integration_support;
+use crate::integration_support;
 use integration_support::{tag, tg};
 
 const S: Duration = Duration::from_secs(1);

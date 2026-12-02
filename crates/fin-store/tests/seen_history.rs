@@ -4,7 +4,7 @@
 //! does (`fin/src/seen_write.rs`: the file cursor, moved by each answer's `seenThrough` under
 //! the ack rule; none yet, the write's own base).
 
-mod integration_support;
+use crate::integration_support;
 
 use fin_core::{
     CommittedTx, CoreError, Edge, InsertMode, ItemBody, ItemInsert, ItemTrim, Link, Op, Rational,

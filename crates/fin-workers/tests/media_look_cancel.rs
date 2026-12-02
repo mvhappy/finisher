@@ -5,8 +5,8 @@
 //! layer issue. A cancel latches the session dead, so the job's end closes the cache's
 //! sources (`OpenCache::end_job`): the next look of the same worker opens its source again.
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use fin_codecs::testing::fake::HANG_NOTICE;
 use fin_jobs::HostMsg;

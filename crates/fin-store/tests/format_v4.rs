@@ -4,7 +4,7 @@
 //! `format_v2.rs` and `format_v3.rs`). A reader at 3 meets a 4/4 file as `NEWER_FORMAT`, and a
 //! format 4 record in a file labelled below 4 is damage, as a `drop` below 3 is.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 

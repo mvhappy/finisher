@@ -103,6 +103,18 @@ impl FontCatalog {
         Ok(out)
     }
 
+    /// Merges each pack's catalogs onto `self` in `packs` order, leaving out whole any pack that
+    /// does not merge cleanly (as `plugins/content.ts` hands them to the font manager).
+    pub fn merged_packs(&self, packs: &[Vec<FontCatalog>]) -> FontCatalog {
+        let mut catalog = self.clone();
+        for catalogs in packs.iter().filter(|c| !c.is_empty()) {
+            if let Ok(merged) = catalog.merged(catalogs) {
+                catalog = merged;
+            }
+        }
+        catalog
+    }
+
     /// The first of `extra` that does not merge into this catalog after the ones before it,
     /// and the [`FontCatalog::merged`] error it gets (its `details.path` reads `/extra/0/…`):
     /// the rule a pack's catalogs are held to when the pack is planned or validated (8A Task

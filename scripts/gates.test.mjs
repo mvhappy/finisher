@@ -55,8 +55,28 @@ test("without --fast the run is every step, unchanged", () => {
   assert.ok(steps.some(([, a]) => a[0] === "scripts/check-typecheck.mjs"));
 });
 
-test("arguments: only --fast", () => {
-  assert.deepEqual(parseArgs([]), { fast: false });
-  assert.deepEqual(parseArgs(["--fast"]), { fast: true });
+test("arguments: --fast, or --scope diff|full with --crates, --ts and --deny", () => {
+  const none = { fast: false, scope: "full", crates: [], ts: false, deny: false };
+  assert.deepEqual(parseArgs([]), none);
+  assert.deepEqual(parseArgs(["--fast"]), { ...none, fast: true });
+  assert.deepEqual(parseArgs(["--scope", "diff", "--crates", "fin-core,fin", "--ts", "--deny"]), { ...none, scope: "diff", crates: ["fin-core", "fin"], ts: true, deny: true });
+  assert.deepEqual(parseArgs(["--scope", "diff", "--crates", ""]).crates, []);
   assert.throws(() => parseArgs(["--fsat"]), /unknown argument "--fsat"/);
+  assert.throws(() => parseArgs(["--scope", "some"]), /unknown argument "--scope"/);
+});
+
+test("--scope diff: every node check, the typecheck only with --ts, the cargo steps of the picked crates only", () => {
+  const nodeSteps = steps.filter(([c]) => c === "node");
+  const none = selectSteps(steps, { scope: "diff", crates: [], ts: false });
+  assert.deepEqual(none, nodeSteps.filter(([, a]) => a[0] !== "scripts/check-typecheck.mjs"), "no crate, no TypeScript: the node checks bar typecheck");
+  assert.ok(selectSteps(steps, { scope: "diff", crates: [], ts: true }).some(([, a]) => a[0] === "scripts/check-typecheck.mjs"));
+  const wasm = selectSteps(steps, { scope: "diff", crates: ["fin-wasm"] }).filter(([c]) => c === "cargo");
+  assert.ok(wasm.length >= 4 && wasm.every(([, a]) => a.includes("fin-wasm")), "fin-wasm's wasm32 builds and clippy lines");
+  // A multi-crate line keeps only its picked crates.
+  const multi = selectSteps(steps, { scope: "diff", crates: ["fin-media"] }).filter(([c]) => c === "cargo");
+  assert.deepEqual(multi.map(([, a]) => a.join(" ")), [
+    "clippy -q -p fin-media --all-targets -- -D clippy::disallowed_methods", // the library-reader line, narrowed to fin-media
+    "build -q -p fin-media --target wasm32-unknown-unknown", // fin-media and fin-container's line, narrowed
+  ]);
+  assert.equal(selectSteps(steps, { scope: "full" }), steps, "the runner's run is every step");
 });

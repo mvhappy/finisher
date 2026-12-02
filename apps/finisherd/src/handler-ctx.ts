@@ -38,6 +38,7 @@ import { agentBranchLimitsExcept } from "./chain/policy.ts";
 import { protectedBranches } from "./chain/protected.ts";
 import { Fonts } from "./fonts.ts";
 import { JobEngineTag } from "./jobs/layer.ts";
+import { IngestTag } from "./ingest/wiring.ts";
 import { MediaCacheTag } from "./media/cache.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
 import { mediaCapabilities } from "./media/caps.ts";
@@ -103,6 +104,7 @@ export const makeHandlerCtx = Effect.gen(function* () {
   // `media.svgCheck`'s verdicts (6D Decision 13): served where the job engine runs media checks.
   const svgChecks = Option.getOrUndefined(yield* Effect.serviceOption(SvgChecksTag));
   const templateChecks = Option.getOrUndefined(yield* Effect.serviceOption(TemplateChecksTag)); // 6D Decision 17
+  const ingest = Option.getOrUndefined(yield* Effect.serviceOption(IngestTag)); // remote ingest's sessions, where the server has data
   const placing: PlaceDeps = { placements: agents.store.placements, ensure: registry.ensure, dirOf: (id) => registry.dirOf(id), indexedDirOf: (id) => registry.indexedDirOf(id), isSession: (p, s) => agents.store.get(s)?.projectId === p, now: agents.clock.now, lock: agents.store.placements.lock, log: (m) => void process.stderr.write(`finisherd: ${m}\n`) }; // 7G Task 10
   const admin: AdminDeps = {
     control: yield* ServerControlTag,
@@ -229,7 +231,7 @@ export const makeHandlerCtx = Effect.gen(function* () {
     registry, fonts, diagnostics, connections, handshake, audit, plugins, engine, tickets, everyConnection, credentials, library, jobEngine, agents,
     agentRuntime, reviews, environment, pairing, deviceAccess, remoteListener, mediaCache, capTokens, pluginCommands, svgChecks, templateChecks,
     placing, admin, principalOf, guard, withMeta, withCredential, auditAs, ownerRevoke, mediaDeps, mediaProxy, vetted, capabilitiesOf, proxiesOf,
-    ownerOf, projects, reach, workspace, hooks, policies, agentAsk, defaultBranchOf, chained, models, analysis,
+    ownerOf, projects, reach, workspace, hooks, policies, agentAsk, defaultBranchOf, chained, models, analysis, ingest,
   };
 });
 

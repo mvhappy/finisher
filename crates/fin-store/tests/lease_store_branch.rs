@@ -16,7 +16,7 @@
 //! - the write fence holds off an idle release; a lease already lost at a write's start is
 //!   acquired again, never `LEASE_LOST`.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::PathBuf;

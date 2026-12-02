@@ -99,6 +99,8 @@ export const steps = [
   ro("scripts/check-royalty-free.mjs"),
   // The trimmed cros-codecs copy is the trim script's output plus the listed patches, with no H.264/HEVC/VP8 (6B-2 Task 2).
   ro("scripts/check-cros-codecs-trim.mjs"),
+  // The patched wgpu-hal copy is the locked version's tarball outside src/metal/ and Cargo.toml (7C Task 21).
+  ro("scripts/check-wgpu-hal-copy.mjs"),
   // No zeno/std in the caption raster's closure, no unlisted SIMD feature in the layer rasters (6D Task 1).
   ["node", ["scripts/check-media-features.mjs"]],
   ro("scripts/check-clippy-config.mjs"),
@@ -144,18 +146,51 @@ export function denyPlan({ platform = process.platform, env = process.env, insta
 /** `--fast` (land submit's presubmit, scripts/land-presubmit.sh): only the `ro` checks, so
  * nothing builds or runs cargo, tsc or vitest (no cargo deny either). Any other argument is refused. */
 export const FAST_SKIP = "cargo deny and every step that builds or runs cargo, tsc or vitest (--fast)";
+/**
+ * `--scope diff` (land submit's presubmit check, through land-plan.mjs and LAND_CHECK_SCOPE): every
+ * node check, but the typecheck only with `--ts` (the range selects a TypeScript package), the cargo
+ * steps only for the crates of `--crates a,b` (the range's selection; the library-reader clippy line
+ * narrowed to those of its crates), and cargo deny only with `--deny` (Cargo.lock or deny.toml
+ * changed). The merge queue's runner runs every step; only the presubmit check takes this scope.
+ */
 export function parseArgs(argv) {
-  const opts = { fast: false };
-  for (const a of argv) {
+  const opts = { fast: false, scope: "full", crates: [], ts: false, deny: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
     if (a === "--fast") opts.fast = true;
-    else throw new Error(`gates: unknown argument ${JSON.stringify(a)} (only --fast)`);
+    else if (a === "--scope" && (argv[i + 1] === "diff" || argv[i + 1] === "full")) opts.scope = argv[++i];
+    else if (a === "--crates" && i + 1 < argv.length) opts.crates = argv[++i].split(",").filter(Boolean);
+    else if (a === "--ts") opts.ts = true;
+    else if (a === "--deny") opts.deny = true;
+    else throw new Error(`gates: unknown argument ${JSON.stringify(a)} (--fast, or --scope diff|full [--crates a,b] [--ts] [--deny])`);
   }
   return opts;
 }
 
-/** The steps a run takes: every one, or with `fast` only the light read-only ones. */
-export function selectSteps(all, { fast }) {
-  return fast ? all.filter(([, , o]) => o?.parallel === true) : all;
+/** The crates a cargo step names with `-p`. */
+const crateArgs = (args) => args.flatMap((a, i) => (args[i - 1] === "-p" ? [a] : []));
+
+/** The steps a run takes: every one; with `fast` only the light read-only ones; with scope diff, see parseArgs. */
+export function selectSteps(all, { fast = false, scope = "full", crates = [], ts = false } = {}) {
+  if (fast) return all.filter(([, , o]) => o?.parallel === true);
+  if (scope !== "diff") return all;
+  const picked = new Set(crates);
+  const out = [];
+  for (const step of all) {
+    const [cmd, args, o] = step;
+    if (cmd === "node") {
+      if (args[0] === "scripts/check-typecheck.mjs" && !ts) continue;
+      out.push(step);
+      continue;
+    }
+    const named = crateArgs(args);
+    const kept = named.filter((c) => picked.has(c));
+    if (kept.length === 0) continue;
+    // A multi-crate line keeps only the picked crates (the library-reader clippy), the rest as it is.
+    if (kept.length === named.length) out.push(step);
+    else out.push([cmd, args.filter((a, i) => !(a === "-p" && !picked.has(args[i + 1])) && !(args[i - 1] === "-p" && !picked.has(a))), o]);
+  }
+  return out;
 }
 
 /** The closing line: how many steps failed, and every gate that did not run. */
@@ -167,20 +202,25 @@ export function summary(failed, total, skipped) {
 async function main() {
   const skipped = [];
   let failed = 0;
-  let fast;
+  let opts;
   try {
-    ({ fast } = parseArgs(process.argv.slice(2)));
+    opts = parseArgs(process.argv.slice(2));
   } catch (e) {
     console.error(e.message);
     process.exitCode = 2;
     return;
   }
   const jobs = jobsFrom();
-  // Steps green at this exact state are not run again (gate-cache.mjs); never in CI or the land check.
-  const cache = useCache([...selectSteps(steps, { fast })], { fast });
+  const { fast } = opts;
+  const selected = [...selectSteps(steps, opts)];
+  const omitted = steps.length - selected.length; // the static steps left out, before cargo deny is added
+  const diff = opts.scope === "diff";
+  // Steps green at this exact state are not run again (gate-cache.mjs); never in CI, the land check,
+  // --fast or --scope (the presubmit check's scope runs every selected step).
+  const cache = useCache(selected, opts);
   const run = cache.run;
   if (cache.note) skipped.push(cache.note);
-  const plan = fast ? {} : denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
+  const plan = fast || (diff && !opts.deny) ? {} : denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
   if (plan.step) run.push(plan.step);
   if (plan.skip) skipped.push(plan.skip);
   if (plan.fail) {
@@ -200,6 +240,10 @@ async function main() {
   });
   cache.finish();
   if (fast) skipped.push(`${steps.length - run.length + 1} steps: ${FAST_SKIP}`);
+  else if (diff) {
+    const n = omitted + (opts.deny ? 0 : 1);
+    if (n > 0) skipped.push(`${n} steps for what the range does not touch (--scope diff${opts.deny ? "" : ", cargo deny: Cargo.lock and deny.toml unchanged"}; the merge queue runs them)`);
+  }
   console.log(summary(failed, run.length + (plan.fail ? 1 : 0), skipped));
   process.exitCode = failed ? 1 : 0;
 }

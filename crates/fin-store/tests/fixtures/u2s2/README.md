@@ -20,7 +20,7 @@ itself: only `handed` has one (`REMOTE_OWNER`).
 ## How it was made
 
 `write_u2s2_fixture` in `tests/fixtures_u2s2.rs` (ignored; run with `FIN_U2S2_WRITE=1 cargo
-test -p fin-store --features test-hooks --test fixtures_u2s2 -- --ignored write`) on the
+test -p fin-store --features test-hooks --test all -- --ignored fixtures_u2s2::write`) on the
 checkout that added it, before any stage 3 change. Never rerun it on a later checkout: it would
 write the new layout.
 

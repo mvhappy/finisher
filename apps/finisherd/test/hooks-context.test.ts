@@ -1,7 +1,8 @@
 // Held hook-context identities (`HookContexts`, 7F Task 6 with 7D Decision 13): context steered to a
 // provider is known by its `userMessage` node id while its provider can still hand it back (its
-// run and the next one, for a late tail), and at most `HELD_MAX` per session; an identity no
-// longer known comes back as a person's steer (its block's text).
+// run and the next one, for a late tail), and at most `HELD_MAX` per session. An identity no
+// longer known, with no stored node to tell (`returnedSaid` marks none here), is dropped: never
+// the person's (8J Task 6; `agent-hook-context-returned.test.ts` covers the store's answer).
 import type { Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
@@ -50,7 +51,8 @@ describe("held hook-context identities", () => {
     // r1's other (consumed) ids are gone; r2's are known.
     const out = back([...r1.slice(1), ...r2]);
     expect(out.hookContextHeld).toEqual({ nodeIds: r2 });
-    expect(out.steerReturned!.steers.map((x) => x.nodeId)).toEqual(r1.slice(1));
+    // The forgotten ones are dropped: the batch stays, with nothing of the person's in it.
+    expect(out.steerReturned).toEqual({ harness: "fake", steers: [] });
   });
 
   test("a repeated hook steer id or a null entry in a returned notice does not throw", async () => {
@@ -65,8 +67,8 @@ describe("held hook-context identities", () => {
     const ids = await run("r1", HELD_MAX + 6);
     const out = back(ids);
     expect(out.hookContextHeld!.nodeIds).toEqual(ids.slice(6));
-    // An evicted id comes back as a person's steer.
-    expect(out.steerReturned!.steers.map((x) => x.nodeId)).toEqual(ids.slice(0, 6));
+    // An evicted id, unmarked by a store, is dropped, never a person's steer (the batch stays, empty).
+    expect(out.steerReturned).toEqual({ harness: "fake", steers: [] });
   });
 });
 

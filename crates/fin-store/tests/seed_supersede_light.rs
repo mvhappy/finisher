@@ -2,8 +2,8 @@
 //! one-unit automatic steps (`Store::run_due_compaction_step_phased`) run it. Every check
 //! makes progress, and an idle project stops reporting due.
 
-mod integration_support;
-mod seed_support;
+use crate::integration_support;
+use crate::seed_support;
 
 use std::time::Duration;
 
