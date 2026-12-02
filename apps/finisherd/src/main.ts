@@ -66,6 +66,7 @@ import { MediaProxyTag } from "./media/proxy.ts";
 import { mediaWiring } from "./media/wiring.ts";
 import { serverKinds } from "./server-kinds.ts";
 import { CapTokensTag } from "./media/cap-tokens.ts";
+import { IngestTag, wireIngest } from "./ingest/wiring.ts";
 import { framesHeld } from "./media/held-frames.ts";
 import { rootsSignal } from "./plugins/host/roots.ts";
 import { pluginWiring } from "./plugins/host/wiring.ts";
@@ -501,6 +502,7 @@ export const serve = ({
           Layer.succeed(ModelsTag, models),
           Layer.succeed(MediaProxyTag, mediaProxy),
           Layer.succeed(CapTokensTag, media.capTokens),
+          Layer.succeed(IngestTag, yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock })), // remote ingest (plan 2026-11-28)
           Layer.succeed(KeysTag, keys),
           Layer.succeed(HandshakeTag, handshake),
           Layer.succeed(CredentialsTag, credentials),
