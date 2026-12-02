@@ -11,7 +11,7 @@
 //!   patch whenever it changed.
 //! - A ripple's shifted items are upserted though the diff names none of them.
 
-mod common;
+use crate::common;
 
 use common::gen4c::{World, base4c, g_any, shape};
 use common::*;

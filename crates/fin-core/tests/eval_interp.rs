@@ -1,6 +1,6 @@
 //! Keyframe interpolation and the bézier solver (plan 4C Task 15, Decision 42).
 
-mod eval_common;
+use crate::eval_common;
 
 use eval_common::{kf, num, r, secs};
 use fin_core::eval::{

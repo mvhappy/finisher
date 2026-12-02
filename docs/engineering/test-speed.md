@@ -233,6 +233,26 @@ whole run, with as many dirs as build slots (each a full warm build, tens of GB)
 **Limit.** Since 2026-12-01 the limit starts when the slot is granted, and the wait has its own
 4 h cap, so a busy machine no longer fails a check that never ran.
 
+### 2026-12-01: fin-core's integration tests as one binary (#1047, f-1047-fincore-tests)
+
+**Problem.** A change to `fin-core` rebuilt its 149 integration-test binaries in release. Linking
+was not the cost (the smallest binaries took 0.4-1.5 s in all): each binary recompiled the same
+fin-core generics and test helpers at opt-level 3.
+**Change.** `autotests = false`; `tests/all.rs` holds a `#[path]` mod line per test file and each
+support module once (the files reach them as `crate::<name>`); the files stay where they were.
+Own binaries: `align_memory` (its global allocator counts the whole process), `eval_corpus` and
+`eval_range` (built for wasm32-wasip1 in CI), `seen_rev_props`. `check-test-binaries` fails a
+`tests/*.rs` that no binary compiles.
+**Measured** (pc-worker, 8 jobs, `touch src/lib.rs`, `cargo test --release -p fin-core --no-run`):
+
+| | wall | CPU in test units |
+|---|---|---|
+| 149 binaries | 320 s | 2150 s |
+| one binary + 4 | 117 s | about 75 s |
+
+The same 1861 test names before and after (`cargo nextest list`); nextest 1861/1861 and plain
+`cargo test` 5 of 5 green. Next: fin-store (117 binaries), then the other crates with many.
+
 ### 2026-12-02: feature unification between per-crate and workspace builds (#1048, not adopted)
 
 **Question.** Does the land check rebuild crates that its workspace build already built, because
@@ -241,7 +261,7 @@ win that back? **Method.** Each release cargo call of a full check, in order, as
 (`RUSTC_BOOTSTRAP=1 cargo … --unit-graph -Z unstable-options`, analysis only), each unit keyed as
 cargo keys an artifact (package, target, mode, profile, features, dependencies' keys); then the
 calls built for real with `--timings`, `CI=true`, `CARGO_BUILD_JOBS=3` on the 8-vCPU VM (load
-about 4), cold and after touching fin-core, twice each. **Numbers** (seconds, medians; units are
+about 4), cold and after touching fin-core, twice each, at `7b158c958` (before #1047). **Numbers** (seconds, medians; units are
 the ones cargo compiled):
 
 | Step | Cold | Units | fin-core edit | Units |
@@ -300,8 +320,8 @@ fin-core edit plus 47 s of tests, for the crate built in its own resolution.
 
 - The land check: a persistent tree for the check before queueing (2026-12-01 entry); the
   build-slot wait.
-- Rust: mold against rust-lld; splitting the slowest integration-test binaries (808 of them in the
-  default members' build); `rust fin-codecs` rerunning what `rust tests` ran (2026-12-02 entry).
+- Rust: mold against rust-lld; one test binary for fin-store and the other crates (#1047);
+  `rust fin-codecs` rerunning what `rust tests` ran (2026-12-02 entry).
 - TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
   files (plan Task 9), caching the addon by source hash.
 - gates: incremental (skip checks whose inputs did not change).

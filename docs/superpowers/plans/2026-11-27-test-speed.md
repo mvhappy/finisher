@@ -192,6 +192,34 @@ driver on the link-heavy targets (`cargo test -p fin --no-run` after a `crates/f
 test addon, `cargo nextest run -p fin-store`'s build), warm and after a one-line edit. Adopt only
 if the link step shrinks by a margin that shows in wall time.
 
+**Outcome (2026-12-02): not adopted.** Measured `mold 3.0.0` (MIT, unpacked without root from the
+official x86_64-linux release tarball published 2026-10-05) against default `rust-lld` (`LLD 23.1.1`,
+`rustc 1.99.1`) on a 6-vCPU Linux VM under `heavy` (`CARGO_BUILD_JOBS=3`, `CPUQuota=300%`),
+alternating runs (`lld, mold, mold, lld, lld, mold`, n=3 per linker per case) in one warm target
+dir via a thin C `cc`-driver wrapper that timed every link invocation without invalidating crate
+fingerprints. `clang` is not installed on the host, so `gcc 15.2.0` (which supports `-fuse-ld=mold`
+natively and is already `rustc`'s default driver for `rust-lld`) drove both linkers; `readelf -p
+.comment` verified `LLD 23.1.1` vs `mold 3.0.0` on every target.
+
+| Target (1-line edit unless noted) | Links | `rust-lld` wall median (range) | `mold 3.0.0` wall median (range) | Link sum med (`lld` -> `mold`) |
+|---|---:|---:|---:|---:|
+| `cargo test -p fin --no-run` (warm) | 0 | 0.36 s (0.35-0.49 s) | 0.38 s (0.38-0.39 s) | 0.00 -> 0.00 s |
+| `cargo test -p fin --no-run` (`main.rs` edit) | 2 | 10.10 s (9.97-10.25 s) | 9.76 s (9.67-9.88 s) | 1.41 -> 1.07 s |
+| `cargo test -p fin --no-run` (`test_hooks_marker.rs` edit) | 70 | 32.11 s (31.85-32.49 s) | 32.67 s (31.89-32.82 s) | 39.98 -> 32.02 s |
+| Test addon `build:test` (warm) | 0 | 0.80 s (0.79-0.84 s) | 0.79 s (0.79-0.83 s) | 0.00 -> 0.00 s |
+| Test addon `build:test` (`fin-node/src/lib.rs` edit, 70 MB `.node`) | 1 | 18.93 s (18.73-19.48 s) | 18.44 s (18.42-18.64 s) | 0.36 -> 0.23 s |
+| Test addon `build:test` (`fin-workers/src/main.rs` edit, 45 MB bin) | 1 | 2.01 s (1.97-2.01 s) | 1.90 s (1.88-1.94 s) | 0.25 -> 0.17 s |
+| `cargo nextest run -p fin-store --no-run` (warm) | 0 | 1.28 s (1.27-1.52 s) | 1.32 s (1.28-1.38 s) | 0.00 -> 0.00 s |
+| `cargo nextest run -p fin-store --no-run` (`fin-store/src/lib.rs` edit) | 120 | 45.45 s (43.96-45.59 s) | 48.37 s (47.27-49.42 s) | 70.23 -> 63.25 s |
+
+`rust-lld` already links the 70 MB test addon in 0.36 s and the 45 MB `fin-workers` binary in
+0.25 s; `mold` trims 0.09-0.34 s on single- and two-binary edits (under 4% of wall time). On the
+many-binary link storms (`fin` 70 links, `fin-store` 120 links), `mold` cut summed per-link time
+by 10-20% but wall time stayed flat or regressed (+0.56 s on `fin`, +2.92 s on `fin-store`)
+because `mold` spawns parallel threads per link (defaulting to host `nproc`) and oversubscribes
+`heavy`'s 300% CPU quota alongside `-j 3` `rustc` jobs. Keeping `rust-lld` as the Linux default
+avoids adding a new host tool for no measurable wall-time gain.
+
 ### Task 12: the slowest integration-test binaries
 
 List each crate's test binaries by build and run time (`cargo build --timings`, nextest's
@@ -235,7 +263,8 @@ units with host builds, but only about 265 CPU-s cold and two workspace units wa
 and the owner: on Linux `rust fin-codecs` reruns the 353 fin-codecs tests `rust tests` already ran
 (fin-codecs gets `testing` in the default members' build too), 97 s of build after a fin-core edit
 plus 47 s of tests; its only extra is the crate built in its own resolution. The cost that is left
-is the workspace's own: 808 integration-test binaries in the rust build (Task 12).
+is the workspace's own: 808 integration-test binaries in the rust build at the measured base
+(`7b158c958`; Task 12, where #1047 has since folded fin-core's 149 into one).
 
 ### Task 14: the vitest pool and isolation
 
