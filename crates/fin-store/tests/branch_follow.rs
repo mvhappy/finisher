@@ -9,7 +9,7 @@
 //! follower on one folder), and servers whose DB is a copy of the creator's at rev 0 with the
 //! test lease at a chosen epoch (as `tests/import.rs`), for epoch scenarios.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

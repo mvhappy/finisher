@@ -2,7 +2,7 @@
 //! calls do not wait for a follower's import or a holder's export, and what changed meanwhile
 //! is checked again before anything is applied.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};

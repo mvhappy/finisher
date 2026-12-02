@@ -2,7 +2,7 @@
 //! another grace period, orphan packs (named by no manifest, every replaced segment present)
 //! after one, and nothing of a live compaction is touched.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::collections::BTreeMap;
 use std::fs;

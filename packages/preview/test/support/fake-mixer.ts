@@ -67,6 +67,9 @@ export function fakeMixer(): WorkletExports & { readonly windows: Array<[number,
       });
       sources.clear();
       byId = [];
+      stats.quanta = 0;
+      stats.underrunFrames = 0;
+      stats.underrunReads = 0;
       planned = true;
       return 0;
     },
