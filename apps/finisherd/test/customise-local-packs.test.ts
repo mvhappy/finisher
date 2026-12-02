@@ -5,12 +5,13 @@
 // real format template). Where fin-node's native binary loads, the real `validateManifest(dir,
 // "local")` validates them; elsewhere a fake that holds the same rules for what these tests use.
 
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { readBytesOnce } from "../src/agent/file-cache.ts";
 import { stagingDir } from "../src/customise/confined.ts";
 import { type Canonical, LocalPacks, type PackLimits } from "../src/customise/local-packs.ts";
 import { serverPackDir, userPackDir } from "../src/customise/paths.ts";
@@ -110,7 +111,7 @@ const later = () => 8.64e15;
 const packsWith = (
   v: { validate: (dir: string) => Promise<ValidationReport> },
   now: () => number = later,
-  extra: { canonical?: Canonical; log?: (m: string) => void; remove?: (dir: string) => void; limits?: PackLimits } = {},
+  extra: { canonical?: Canonical; log?: (m: string) => void; remove?: (dir: string) => void; limits?: PackLimits; readFile?: typeof readBytesOnce } = {},
 ) =>
   new LocalPacks({
     serverData: sd,
@@ -120,6 +121,7 @@ const packsWith = (
     ...(extra.log === undefined ? {} : { log: extra.log }),
     ...(extra.remove === undefined ? {} : { remove: extra.remove }),
     ...(extra.limits === undefined ? {} : { limits: extra.limits }),
+    ...(extra.readFile === undefined ? {} : { readFile: extra.readFile }),
   });
 
 describe("the person's packs", () => {
@@ -296,29 +298,60 @@ describe("the person's packs", () => {
     const local = packsWith(await validator()).content();
     const got = await Effect.runPromise(local.get({ id: "@local/user", kind: "captionStyle", name: "bold" }));
     expect(got).toMatchObject({ style: { gap: "1/2" } });
-    // A template: what the native export makes of the file, served as it serialises it.
+    // A template: what the native export makes of the file, served as it serialises it. The
+    // input spells out the default `"encoder": "auto"`, which the canonical model omits.
+    const raw = { ...TEMPLATE, video: { ...(TEMPLATE as unknown as { video: object }).video, encoder: "auto" } };
     userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }], formatTemplates: ["templates/web.json"] });
-    put(join(userPackDir(sd), "templates", "web.json"), TEMPLATE);
+    put(join(userPackDir(sd), "templates", "web.json"), raw);
     const tpl = await Effect.runPromise(local.get({ id: "@local/user", kind: "formatTemplate", name: TEMPLATE.name }));
-    const exported = NATIVE?.template(readFileSync(join(userPackDir(sd), "templates", "web.json")));
-    expect(tpl).toMatchObject({ name: TEMPLATE.name, template: exported });
-    expect(exported).toMatchObject({ name: TEMPLATE.name });
+    const exported = NATIVE?.template(readFileSync(join(userPackDir(sd), "templates", "web.json"))) as unknown as { video: Record<string, unknown> };
+    expect(exported.video).not.toHaveProperty("encoder");
+    expect(tpl).toEqual({ id: "@local/user", version: "0.1.0", kind: "formatTemplate", name: TEMPLATE.name, ref: `@local/user:${TEMPLATE.name}`, template: exported });
   });
 
   test("oversize_pack_settled_not_reread", async () => {
     userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] });
     put(join(userPackDir(sd), "styles", "bold.json"), STYLE);
+    const sizes = ["finisher-plugin.json", "messages/en.json", "styles/bold.json"].map((f) => statSync(join(userPackDir(sd), f)).size);
+    const total = sizes.reduce((a, b) => a + b, 0);
     const v = await validator();
-    // Limits lowered for the test: the pack's files hold more than 64 bytes in all.
-    const packs = packsWith(v, later, { limits: { fileMax: 1 << 20, bytesMax: 64 } });
+    const reads: string[] = [];
+    const readFile: typeof readBytesOnce = (path, max) => (reads.push(path), readBytesOnce(path, max));
+    // Every file under the per-file limit, all of them together over the pack's (limits lowered for the test).
+    const packs = packsWith(v, later, { limits: { fileMax: Math.max(...sizes), bytesMax: total - 1 }, readFile });
     const first = await packs.read("user");
-    expect(first).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("more than 64 bytes") } });
-    // Settled: the same answer, from metadata alone, nothing read or validated, at every read.
+    expect(first).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining(`more than ${total - 1} bytes`) } });
+    // Settled: the same answer, from metadata alone, at every read; no file opened, nothing validated.
     expect(await packs.read("user")).toEqual(first);
+    expect(reads).toEqual([]);
     expect(v.calls).toEqual([]);
     // One file past its own limit, likewise.
-    const big = packsWith(v, later, { limits: { fileMax: 64, bytesMax: 1 << 20 } });
-    expect(await big.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("larger than 64 bytes") } });
+    const big = packsWith(v, later, { limits: { fileMax: Math.max(...sizes) - 1, bytesMax: 1 << 20 }, readFile });
+    expect(await big.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining(`larger than ${Math.max(...sizes) - 1} bytes`) } });
+    expect(await big.read("user")).toMatchObject({ problem: { reason: "packInvalid" } });
+    expect(reads).toEqual([]);
+  });
+
+  test("staged_file_reported_missing_is_transient", async () => {
+    userPack({ captionStyles: [{ name: "bold", file: "styles/bold.json" }] });
+    put(join(userPackDir(sd), "styles", "bold.json"), STYLE);
+    // The validator's lookup of a staged contribution fails once (an EIO while it lists `styles/`):
+    // it reports the file missing, though it was staged. Not kept: the next read of the same files passes.
+    const base = await validator();
+    let lookups = 0;
+    const flaky = {
+      validate: async (dir: string): Promise<ValidationReport> =>
+        lookups++ === 0
+          ? { ok: false, errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: "styles/bold.json is not in the package", details: { path: "/contributes/captionStyles/0/file", reason: "fileMissing", file: "styles/bold.json" } }] }
+          : base.validate(dir),
+    };
+    const packs = packsWith(flaky);
+    expect(await packs.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("not in the package") }, unsettled: true });
+    expect(await packs.read("user")).toMatchObject({ pack: { id: "@local/user" } });
+    // A file the pack does not have (never staged) is the pack's own refusal, kept.
+    const absentFile = { validate: async (): Promise<ValidationReport> => ({ ok: false, errors: [{ code: "PLUGIN_MANIFEST_INVALID", message: "styles/gone.json is not in the package", details: { path: "/contributes/captionStyles/1/file", reason: "fileMissing", file: "styles/gone.json" } }] }) };
+    const kept = packsWith(absentFile);
+    expect(await kept.read("user")).toEqual({ problem: { layer: "user", reason: "packInvalid", code: "PLUGIN_MANIFEST_INVALID", message: expect.stringContaining("gone.json") } });
   });
 
   test("transient_failures_not_kept", async () => {

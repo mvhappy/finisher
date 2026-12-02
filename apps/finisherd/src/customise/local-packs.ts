@@ -23,9 +23,10 @@
 //   snapshot is not kept either). `digest` is the content validated: what a snapshot keys on.
 // - **A pack that does not validate is left out whole** and reported (`packInvalid`, with the
 //   validator's first refusal); no folder is no pack, not a problem. A pack past its size limits
-//   is refused from its metadata alone, nothing read: settled until the folder changes. A failure that is not the
-//   pack's (staging, the disk, the validator failing to run) is reported but never kept: the
-//   next read tries again. A staged copy that cannot be removed is logged, never the result.
+//   is refused from its metadata alone, nothing read: settled until the folder changes. A failure
+//   that is not the pack's (staging, the disk, the validator failing to run, a staged file it
+//   reports missing: `lookupFailed`) is reported but never kept: the next read tries again. A
+//   staged copy that cannot be removed is logged, never the result.
 // - **Served beside installed packs** (`content()`, for `plugin.content.get`, `local-content.ts`).
 
 import { createHash } from "node:crypto";
@@ -181,11 +182,11 @@ function walk(dir: string, now: number, limits: PackLimits): Walked {
 }
 
 /** Every file of `paths` under `dir`, read once and never through a link. */
-function readAll(dir: string, paths: ReadonlyArray<string>, limits: PackLimits): Map<string, Buffer> | string {
+function readAll(dir: string, paths: ReadonlyArray<string>, limits: PackLimits, readFile: typeof readBytesOnce): Map<string, Buffer> | string {
   const out = new Map<string, Buffer>();
   let total = 0;
   for (const rel of paths) {
-    const got = readBytesOnce(join(dir, rel), limits.fileMax);
+    const got = readFile(join(dir, rel), limits.fileMax);
     if (!("bytes" in got)) return `${rel}: ${"absent" in got ? "removed while read" : got.error}`;
     total += got.bytes.length;
     if (total > limits.bytesMax) return `more than ${limits.bytesMax} bytes`;
@@ -227,8 +228,29 @@ export interface LocalPacksDeps {
   /** Removes a staged copy (`rmSync` recursive; a test makes it fail). */
   readonly remove?: (dir: string) => void;
   readonly limits?: PackLimits;
+  /** Reads one of the pack's files (`readBytesOnce`; a test counts the reads). */
+  readonly readFile?: typeof readBytesOnce;
   /** The clock the racy window is judged by. */
   readonly now?: () => number;
+}
+
+/** The manifest's name in a package (fin-plugin-api `MANIFEST_FILE`). */
+const MANIFEST_FILE = "finisher-plugin.json";
+
+/**
+ * Whether the validator's refusal `x` says a file we staged is not there: the staged copy is
+ * written from the bytes held, so that is a lookup that failed (an `EIO` while it listed a folder,
+ * fin-registry `is_exact_file`), not the pack's fault, and the read is not kept. These are
+ * `fileMissing` (fin-plugin-api `validate/files.rs`: `details.file`, a contribution's package path,
+ * other than the manifest naming itself) and `missing` (no manifest, which is always staged). Every
+ * other refusal naming a file (`formatTemplate`, `formatTemplateSize`, `duplicateTemplate`, a
+ * style's or catalog's content check) is decided from bytes the validator read, and a file it could
+ * not read is skipped there, never refused, so those stand.
+ */
+function lookupFailed(x: { readonly details?: unknown }, staged: ReadonlyMap<string, Buffer>): boolean {
+  const d = (x.details ?? {}) as { readonly reason?: unknown; readonly file?: unknown };
+  if (d.reason === "missing") return staged.has(MANIFEST_FILE);
+  return d.reason === "fileMissing" && typeof d.file === "string" && d.file !== MANIFEST_FILE && staged.has(d.file);
 }
 
 const removeStaged = (dir: string): void => rmSync(dir, { recursive: true, force: true });
@@ -273,7 +295,7 @@ export class LocalPacks {
     const key = `${above.ids}\n${walked.key}`;
     const hit = this.#kept.get(layer);
     if (hit?.key === key && !walked.racy) return hit.read;
-    const files = readAll(dir, walked.files, this.#d.limits ?? LIMITS);
+    const files = readAll(dir, walked.files, this.#d.limits ?? LIMITS, this.#d.readFile ?? readBytesOnce);
     // The same folders after the read (each component's and entry's device and inode): else the
     // bytes may not be the folder that was checked. Nothing is kept; the next read tries again.
     const aboveAfter = chainOf(this.#d.serverData, PACK_PARTS[layer].slice(0, -1));
@@ -320,6 +342,8 @@ export class LocalPacks {
     }
     const errors = report.errors ?? [];
     if (!report.ok || report.manifest == null) {
+      const lost = errors.find((x) => lookupFailed(x, files));
+      if (lost !== undefined) return failed(`${this.dirOf(layer)} cannot be checked: ${lost.message}`);
       const first = errors.find((x) => x.code !== "PLUGIN_MANIFEST_INVALID") ?? errors[0];
       return refused(first?.code ?? "PLUGIN_MANIFEST_INVALID", first?.message ?? `${this.dirOf(layer)}: the pack does not validate`);
     }
