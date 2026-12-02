@@ -194,7 +194,7 @@ test("resave_cannot_uncall_a_labelled_replacement", async (t) => {
 const PUBLIC = "https://labels.example.ts.net";
 const json = (r) => JSON.parse(r.body.toString());
 
-test("token_file_created_once_and_reused", async (t) => {
+test("token_file_created_once_and_reused", { skip: process.platform === "win32" && "POSIX modes and links" }, async (t) => {
   const root = fixtureRoot({});
   const file = join(root, "state/sub/token");
   const token = loadToken(file);

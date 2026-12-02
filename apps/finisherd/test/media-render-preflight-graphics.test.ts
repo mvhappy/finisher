@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { FinError, JobView } from "@finisher/contracts";
 import { type FormatTemplate, SCHEMA_VERSION } from "@finisher/core-types";
-import { Engine, probe, templateFind } from "@finisher/fin-node";
+import { Engine, probe } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { toFinError } from "../src/errors.ts";
@@ -17,6 +17,7 @@ import type { CheckEngine } from "../src/media/look-check-wait.ts";
 import { exportPreflightOf } from "../src/media/preflight.ts";
 import { makeTemplateChecks } from "../src/media/template-check.ts";
 import { lottieTemplate, writeDotLottie } from "./support/dotlottie.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 let work: string;
 const engines: Engine[] = [];
@@ -33,8 +34,8 @@ const WORK_FOLDER = "01jf0000000000000000000wk1";
 const inWork = (name: string) => ({ root: { kind: "folder", id: WORK_FOLDER }, path: name });
 
 const template = (name: string): FormatTemplate => {
-  const t = templateFind(name);
-  if (t === null) throw new Error(`${name} is first-party`);
+  const t = packTemplate(name);
+  if (t === null) throw new Error(`${name} is in the formats pack`);
   return t;
 };
 

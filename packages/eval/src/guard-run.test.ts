@@ -414,7 +414,8 @@ describe("the guard on a run", () => {
     expect(text).toContain("removed from the environment: OPENAI_API_KEY");
     expect(text).toMatch(/sessions fake: 2 planned \(up to 4 with infra retries\); this run may use 4 \(cap 20 per run; 0 of 40 used on \d{4}-\d{2}-\d{2}, Europe\/Berlin\)/);
     expect(text).not.toContain("planted-value");
-    expect(text).toMatch(/server data: archive\/evals\/\d{4}-\d{2}-\d{2}\/[^/]+\/server|server data: .*\/archive\/evals\//);
+    // Either separator: Windows prints its own (#228).
+    expect(text).toMatch(/server data: archive[\\/]evals[\\/]\d{4}-\d{2}-\d{2}[\\/][^\\/]+[\\/]server|server data: .*[\\/]archive[\\/]evals[\\/]/);
     expect(existsSync(join(root, "archive", "evals", "ledger.lock"))).toBe(false);
   }, 60_000);
 });

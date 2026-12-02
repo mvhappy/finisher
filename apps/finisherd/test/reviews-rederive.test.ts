@@ -15,13 +15,15 @@ import { sessionAuthor } from "../src/agent/reach.ts";
 import type { AgentRuntimeParts } from "../src/agent/wiring.ts";
 import { controlDbPath } from "../src/control/db.ts";
 import { serve, StderrLogger } from "../src/main.ts";
+import type { StartedReviews } from "../src/reviews/service.ts";
 import { addAsset, commit, connectProved, credentialClient, type MintedFile, type NdjsonClient, ok, proveMinted, type ServerInfo, tx } from "./support/ndjson-client.ts";
 import { open, useRegistry } from "./support/agent-open.ts";
 import { fakeFp2 } from "./support/media.ts";
+import { until } from "./support/jobs.ts";
 
 let tmp: string;
 let serverData: string;
-let running: { fiber: Fiber.Fiber<unknown, unknown>; info: ServerInfo; core: AgentCore } | undefined;
+let running: { fiber: Fiber.Fiber<unknown, unknown>; info: ServerInfo; core: AgentCore; reviews: StartedReviews } | undefined;
 const clients: NdjsonClient[] = [];
 let local: NdjsonClient;
 
@@ -30,10 +32,11 @@ async function start(): Promise<void> {
   const info = new Promise<ServerInfo>((r) => (ready = r));
   let core: AgentCore | undefined;
   let agents: AgentRuntimeParts | undefined;
+  let reviews: StartedReviews | undefined;
   const fiber = Effect.runFork(
-    serve({ serverData, onAgentCore: (c) => (core = c), onAgentRuntime: (a) => (agents = a), onReady: (i) => ready(i as ServerInfo) }).pipe(Effect.provide(StderrLogger)),
+    serve({ serverData, onAgentCore: (c) => (core = c), onAgentRuntime: (a) => (agents = a), onReviews: (r) => (reviews = r), onReady: (i) => ready(i as ServerInfo) }).pipe(Effect.provide(StderrLogger)),
   );
-  running = { fiber, info: await info, core: core! };
+  running = { fiber, info: await info, core: core!, reviews: reviews! };
   useRegistry(core!, agents!);
   local = await connectProved({ info: running.info, serverData }, "local");
   clients.push(local);
@@ -86,9 +89,11 @@ async function writer(name: string): Promise<{ client: NdjsonClient; author: str
 /** The agent sessions the per-author tests opened, by project and name (`session`). */
 const sessions = new Map<string, { author: string; root: string; file: MintedFile }>();
 
+/** A new project, once its creation's load pass finished: a later one would re-derive the branches a test makes (#1023). */
 async function project(): Promise<string> {
   const { projectId } = await call<{ projectId: string }>("project.create", { dir: join(tmp, "p"), name: "Demo", rate: "30" });
   ok(await commit(local, projectId, tx("m-asset", 0, [addAsset()])));
+  await settled(projectId, 0);
   return projectId;
 }
 const branches = async (projectId: string) => (await call<{ branches: BranchView[] }>("branch.list", { projectId, all: true })).branches;
@@ -107,29 +112,34 @@ async function branch(projectId: string, name: string, by: string, txIds: Readon
 
 const items = async (projectId: string, state?: string) => (await call<{ reviews: WireReviewItem[] }>("review.list", { projectId, kind: "branchReview", ...(state === undefined ? {} : { state }) })).reviews;
 
-/** Loads the project again (a restart or a close) and waits until the items stop changing. */
+/** Loads the project again (a restart or a close) and answers the items once that load's re-derivation finished. */
 async function reload(projectId: string, how: "restart" | "close"): Promise<WireReviewItem[]> {
+  let before = 0; // a restarted server has begun no pass yet
   if (how === "restart") {
     await stop();
     await start();
   } else {
+    // Begun, not finished: a pass still running now must not count as this load's.
+    before = running!.reviews.passes(projectId).started;
     ok(await local.call("project.close", { projectId }));
   }
   await branches(projectId);
-  return settled(projectId);
+  return settled(projectId, before);
 }
 
-/** The items once two reads 150 ms apart agree (the re-derivation runs in the background). */
-async function settled(projectId: string): Promise<WireReviewItem[]> {
-  let last = JSON.stringify((await items(projectId)).map((i) => i.id).sort());
-  for (let i = 0; i < 100; i++) {
-    await new Promise((r) => setTimeout(r, 150));
-    const now = await items(projectId);
-    const key = JSON.stringify(now.map((x) => x.id).sort());
-    if (key === last && (now.length > 0 || i > 8)) return now;
-    last = key;
-  }
-  throw new Error("re-derived items did not settle");
+/**
+ * The items once more than `before` load passes (re-derivation, then the archive sweep) have begun
+ * and every one has finished: the re-derivation runs in the background (#1023).
+ */
+async function settled(projectId: string, before: number): Promise<WireReviewItem[]> {
+  const finished = () => {
+    const p = running!.reviews.passes(projectId);
+    return p.started > before && p.started === p.done;
+  };
+  await until(finished, 60_000).catch((e: unknown) => {
+    throw new Error(`no load pass of ${projectId} finished (${JSON.stringify(running!.reviews.passes(projectId))}, ${before} begun before)`, { cause: e });
+  });
+  return items(projectId);
 }
 
 describe("re-derivation", () => {
@@ -181,7 +191,7 @@ describe("re-derivation", () => {
     writeFileSync(join(serverData, "control.db"), "this is not a database, it is a text file that is long enough to be one".repeat(40));
     await start();
     await branches(projectId);
-    const again = await settled(projectId);
+    const again = await settled(projectId, 0);
     expect(again.map((i) => i.source)).toEqual([a]);
     expect(again[0]).toMatchObject({ rederived: true, state: "open" });
   });

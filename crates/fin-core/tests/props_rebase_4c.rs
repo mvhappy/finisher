@@ -9,9 +9,8 @@
 //! fresh intent names the same content, moved by the head's start-edge changes. The model and
 //! its known limitations are [`keyed4c`].
 
-mod common;
-#[path = "keyed4c/mod.rs"]
-mod keyed4c;
+use crate::common;
+use crate::keyed4c;
 
 use common::prop_config;
 use keyed4c::{base_4c, check, intent_4c, intent_edges, intent_offsets, lens};

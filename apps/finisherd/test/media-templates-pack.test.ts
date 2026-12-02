@@ -11,7 +11,6 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FormatTemplate, PreflightReport } from "@finisher/core-types";
-import { templateFind } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { describe, expect, test } from "vitest";
 import type { ExportPreflight } from "../src/media/preflight.ts";
@@ -20,6 +19,7 @@ import { pickTemplate, templateName } from "../src/media/render.ts";
 import { makeTemplateNames } from "../src/plugins/template-names.ts";
 import { templates } from "../src/media/templates.ts";
 import { CONSOLE, failure, hooks, plugins, run, type Setup } from "./support/plugins-fixture.ts";
+import { packTemplate } from "./support/pack-templates.ts";
 
 const f = plugins();
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -171,7 +171,7 @@ describe("the bundled-name step (fc §4.4 step 5)", () => {
 
   test("render_digest_unchanged", async () => {
     // The files moved byte for byte (their SHA-256 before the move), and the template a render
-    // takes through the pack is the one the kernel compiled in: no render changes.
+    // takes through the pack is the file's own: no render changes.
     const before: Record<string, string> = {
       "social-9x16-1080p": "ff6dcaafc1a365b6b21446cac72a960629392ea9ad5c73d603900b8682495395",
       "master-16x9-1080p": "51676bb484e91a5a3a789d42b6b2ec71ea6da95da5f13bd08be79b6f659ef06d",
@@ -182,7 +182,7 @@ describe("the bundled-name step (fc §4.4 step 5)", () => {
     for (const name of NAMES) {
       const bytes = readFileSync(join(REAL, "formats", "templates", `${name}.json`));
       expect(createHash("sha256").update(bytes).digest("hex"), name).toBe(before[name]);
-      expect((await run(resolve(name))).template, name).toEqual(templateFind(name));
+      expect((await run(resolve(name))).template, name).toEqual(packTemplate(name));
     }
   });
 });

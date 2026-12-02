@@ -70,3 +70,45 @@ export function findingsDiff(bundled, fork, { from, to }) {
   const pick = ({ ok, profile, runtime, findings }) => ({ ok, profile, runtime, findings });
   return [...out, ...differences(pick(bundled), pick(retargeted(fork, { from: to, to: from })))].sort();
 }
+
+/**
+ * Two `fin render --check --template <pack>:<name>` answers (`{status, json}`: an answer or a
+ * refusal) of a pack and its fork: equal once the fork's pack id is read as the original's, and
+ * the fork's answer names no pack but its own.
+ */
+export function renderCheckDiff(bundled, fork, { from, to }) {
+  const out = [];
+  const text = JSON.stringify(fork);
+  if (text.includes(from) || text.includes(from.slice(1))) out.push(`the fork's answer names ${from}`);
+  const view = ({ status, json }) => ({ status, json });
+  return [...out, ...differences(view(bundled), view(retargeted(fork, { from: to, to: from })))].sort();
+}
+
+/**
+ * Two `fin render --json` reports of a pack's template and its fork's (the wire's names, #771:
+ * `templateRef {name, templateVersion}`, `video.codecProfile`/`encoderName`, `audio.sampleRate`):
+ * the same frames, rate, range, size, codecs and digests (what the encoders were handed: SVT-AV1
+ * is not bit-exact run to run, so the file's own bytes, path and job are not compared) and the
+ * fork's `templateRef.name` naming the fork. A report with no `frames` or no render digest is a
+ * difference too (the comparison would hold vacuously).
+ */
+export function renderReportDiff(bundled, fork, { from, to }) {
+  const out = [];
+  const ref = fork.templateRef?.name;
+  if (typeof ref !== "string" || !ref.startsWith(`${to}:`)) out.push(`templateRef.name: the fork's is ${JSON.stringify(ref)}, not ${to}:…`);
+  for (const [who, r] of [["the original's", bundled], ["the fork's", fork]]) {
+    if (r.frames === undefined || r.digests?.render === undefined) out.push(`${who} report has no frames or render digest`);
+  }
+  const part = (o, keys) => Object.fromEntries(keys.map((k) => [k, o?.[k]]));
+  const pick = (r) => ({
+    ...part(r, ["frames", "rate", "duration", "range", "purpose", "dimensions", "templateRef", "digests"]),
+    video: part(r.video, ["codec", "codecProfile", "encoderName", "class", "hw", "bitrate"]),
+    audio: part(r.audio, ["codec", "encoderName", "sampleRate", "channels", "bitrate"]),
+  });
+  return [...out, ...differences(pick(bundled), pick(retargeted(fork, { from: to, to: from })))].sort();
+}
+
+/** The `[short name, qualified name]` pairs of a `fin render --list-templates` answer, in order: what a bare name reaches. */
+export function aliasedTemplates(listed) {
+  return (listed?.templates ?? []).filter((t) => t.alias !== undefined).map((t) => [t.alias, t.name]);
+}

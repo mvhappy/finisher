@@ -3,7 +3,7 @@
 //! matte, an effect's asset param), so a rebase over an `asset.remove` of one is a conflict;
 //! and each resolves a `$`-bound matte when applied.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 
