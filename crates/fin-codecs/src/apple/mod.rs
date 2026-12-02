@@ -107,6 +107,82 @@ fn av1_session_check() -> Result<(), Status> {
         .map(drop)
 }
 
+/// Whether VideoToolbox can make a session in this process (#228): asked before it is offered
+/// as a decoder ([`VideoToolboxBackend`]'s `decodes`) or an encoder
+/// ([`VideoToolboxEncoderBackend`]'s `encodes`), so a worker where none can be made has no
+/// VideoToolbox at all (an H.264 proxy is `CODEC_UNAVAILABLE`, AV1 goes to dav1d, and
+/// `media.capabilities` lists it nowhere) instead of a backend whose sessions fail
+/// (`ENCODE_FAILED`). The OS's own queries (`VTIsHardwareDecodeSupported`) open no session: a
+/// confined media worker in a macOS VM, whose `worker` profile grants neither of the VM's
+/// paravirtual clients (`AppleParavirtDeviceUserClient`,
+/// `AppleVideoToolboxParavirtualizationUserClient`), still gets their answers, but no session.
+///
+/// The check opens an H.264 encoder as a proxy's is (`encode::session_check`: made, configured,
+/// its primer encoded), the session every Mac this runs on makes in hardware, and drops it. Its
+/// answer is kept for the process, as [`av1_decode_available`]'s is, when it is definite: a
+/// session made (yes); a definite failure (`probe::open_failure::definite`: no encoder here, a
+/// refused configuration) or, in a VM (`kern.hv_vmm_present`; not a supported host, D31), a
+/// failure twice (no). Any other failure, twice, on a real Mac may be the machine's load
+/// (#1018): that ask answers yes and the next checks again, so the probe's test clip and a
+/// job's open meet the failure and say so (`openFailed`, a provisional report).
+pub fn videotoolbox_available() -> bool {
+    match VT_GATE.load(Ordering::Acquire) {
+        YES => return true,
+        NO => return false,
+        _ => {}
+    }
+    let (kept, now) = vt_gate(vt_session_check, in_vm());
+    if let Some(yes) = kept {
+        VT_GATE.store(if yes { YES } else { NO }, Ordering::Release);
+    }
+    now
+}
+
+/// [`videotoolbox_available`]'s kept answer: [`UNKNOWN`] until a definite one.
+static VT_GATE: AtomicU8 = AtomicU8::new(UNKNOWN);
+
+/// The session check's answer to keep (`None`: none) and this ask's.
+fn vt_gate(mut check: impl FnMut() -> Result<(), CoreError>, vm: bool) -> (Option<bool>, bool) {
+    for _ in 0..2 {
+        match check() {
+            Ok(()) => return (Some(true), true),
+            Err(e) if crate::probe::open_failure::definite(&e) => return (Some(false), false),
+            Err(_) => {}
+        }
+    }
+    if vm {
+        (Some(false), false)
+    } else {
+        (None, true)
+    }
+}
+
+/// Opens the gate's H.264 encoder (dropped at once): the error it failed with, if any.
+fn vt_session_check() -> Result<(), CoreError> {
+    #[cfg(feature = "testing")]
+    {
+        testing::VT_SESSION_CHECKS.fetch_add(1, Ordering::SeqCst);
+        match testing::VT_SESSION_STATUS.load(Ordering::SeqCst) {
+            0 => {}
+            status => {
+                let details = serde_json::json!({ "backend": "videotoolbox", "status": status });
+                return Err(CoreError::new("ENCODE_FAILED", "forced").with_details(details));
+            }
+        }
+    }
+    encode::session_check()
+}
+
+/// Whether this process runs in a macOS VM (`kern.hv_vmm_present` = 1; an unreadable sysctl is
+/// a real Mac). `testing` builds also count `FIN_TEST_MAC_VM=1` ([`testing::VM_ENV`]).
+fn in_vm() -> bool {
+    #[cfg(feature = "testing")]
+    if testing::vm_forced() {
+        return true;
+    }
+    sys::vmm_present() == Some(true)
+}
+
 /// Whether VideoToolbox decodes VP9 here (the supplemental decoder, registered on first ask).
 pub fn vp9_decode_available() -> bool {
     sys::register_vp9();
@@ -143,10 +219,11 @@ impl DecoderBackend for VideoToolboxBackend {
     }
 
     /// 4:2:0 at the depths each codec's profiles carry (the output is NV12 or P010); ProRes at
-    /// any chroma (VideoToolbox converts it).
+    /// any chroma (VideoToolbox converts it). None where VideoToolbox makes no session
+    /// ([`videotoolbox_available`]).
     fn decodes(&self, s: &StreamDesc) -> bool {
         let yuv420 = s.chroma == Chroma::Yuv420;
-        match s.codec {
+        let claims = match s.codec {
             VideoCodec::H264 => yuv420 && s.bit_depth == 8,
             VideoCodec::Hevc => {
                 yuv420
@@ -162,7 +239,8 @@ impl DecoderBackend for VideoToolboxBackend {
             VideoCodec::Vp9 => yuv420 && matches!(s.bit_depth, 8 | 10) && vp9_decode_available(),
             VideoCodec::ProRes => true,
             _ => false,
-        }
+        };
+        claims && videotoolbox_available()
     }
 
     fn open(&self, cfg: &DecoderConfig) -> Result<Box<dyn VideoDecoder>, CoreError> {
@@ -170,14 +248,60 @@ impl DecoderBackend for VideoToolboxBackend {
     }
 }
 
-/// Test hooks: the AV1 gate's session check forced to fail and its kept answer read, and a
-/// VideoToolbox decoder whose session can be torn down as a GPU change would, and whose sessions
-/// can be counted.
+/// Test hooks: the AV1 gate's and the VideoToolbox gate's session checks forced to fail and
+/// their kept answers read, a VM faked, and a VideoToolbox decoder whose session can be torn down
+/// as a GPU change would, and whose sessions can be counted.
 #[cfg(feature = "testing")]
 pub mod testing {
     use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
     use super::*;
+
+    pub(super) static VT_SESSION_STATUS: AtomicI32 = AtomicI32::new(0);
+    pub(super) static VT_SESSION_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+    /// `FIN_TEST_MAC_VM=1`: this process counts as a macOS VM ([`in_vm`], and the VideoToolbox
+    /// gate's), so a Mac runs the VM path (`fin-workers`' `self_sandbox_macos`).
+    pub const VM_ENV: &str = "FIN_TEST_MAC_VM";
+
+    static FAKE_VM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Counts this process as a macOS VM (`true`) or not, as [`VM_ENV`] does, from inside it.
+    pub fn fake_vm(vm: bool) {
+        FAKE_VM.store(vm, Ordering::SeqCst);
+    }
+
+    pub(super) fn vm_forced() -> bool {
+        FAKE_VM.load(Ordering::SeqCst) || std::env::var_os(VM_ENV).is_some_and(|v| v == "1")
+    }
+
+    /// Makes [`videotoolbox_available`]'s session check fail with `status` as an encoder's
+    /// `ENCODE_FAILED` would (-12908, no encoder: definite; any other: definite only in a VM),
+    /// or check for real again at 0. As [`fail_av1_session_probe`]: `false` once an answer is
+    /// kept.
+    pub fn fail_videotoolbox_session_probe(status: i32) -> bool {
+        VT_SESSION_STATUS.store(status, Ordering::SeqCst);
+        VT_GATE.load(Ordering::SeqCst) == UNKNOWN
+    }
+
+    /// The VideoToolbox gate's kept answer, `None` before a definite one.
+    pub fn videotoolbox_gate_kept() -> Option<bool> {
+        match VT_GATE.load(Ordering::SeqCst) {
+            YES => Some(true),
+            NO => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Forgets the VideoToolbox gate's kept answer, so the next ask checks again.
+    pub fn forget_videotoolbox_gate() {
+        VT_GATE.store(UNKNOWN, Ordering::SeqCst);
+    }
+
+    /// Session checks the VideoToolbox gate has made so far in this process (forced ones too).
+    pub fn videotoolbox_session_checks() -> u64 {
+        VT_SESSION_CHECKS.load(Ordering::SeqCst)
+    }
 
     pub(super) static AV1_SESSION_STATUS: AtomicI32 = AtomicI32::new(0);
     pub(super) static AV1_SESSION_CHECKS: AtomicU64 = AtomicU64::new(0);
@@ -215,9 +339,12 @@ pub mod testing {
         sys::hardware_decode(AV01)
     }
 
-    /// Whether this process runs in a VM (`sysctl kern.hv_vmm_present`), `None` when the
-    /// sysctl cannot be read.
+    /// Whether this process runs in a VM (`sysctl kern.hv_vmm_present`, or [`VM_ENV`]), `None`
+    /// when the sysctl cannot be read.
     pub fn in_vm() -> Option<bool> {
+        if vm_forced() {
+            return Some(true);
+        }
         sys::vmm_present()
     }
 
