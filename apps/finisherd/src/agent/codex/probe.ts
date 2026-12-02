@@ -33,6 +33,7 @@ import { discoverCodexModels } from "../catalogue/cli-models.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../sandbox.ts";
 import { hostEnv } from "../sandbox-env.ts";
 import { sandboxMode } from "../sandbox-input.ts";
+import type { SpawnHomeFs } from "../spawn-env.ts";
 import { currentSandboxStatus } from "../../sandbox/status.ts";
 import { sessionDirs } from "../session-dirs.ts";
 import { type CodexLaunch, codexLaunch, codexPinFacts } from "./launch.ts";
@@ -289,10 +290,11 @@ async function within<A>(child: SandboxedChild, ms: number, work: Promise<A>): P
  * `initialize.codexHome` may take (#861): Codex answers the home resolved, so also the resolved
  * path (long names, links) and that path without a `\\?\` prefix, as `codexHomeSpellings` does
  * for a session's home. Every OS: the sandbox names the home resolved in `CODEX_HOME` (#831).
+ * `fs`: a test's simulated Windows host.
  */
-export async function probeHomeSpellings(codexHome: string): Promise<readonly string[]> {
-  await mkdir(codexHome, { recursive: true });
-  const real = realpathSync.native(codexHome);
+export async function probeHomeSpellings(codexHome: string, fs: SpawnHomeFs = { mkdir: (p) => mkdir(p, { recursive: true }), realpath: async (p) => realpathSync.native(p) }): Promise<readonly string[]> {
+  await fs.mkdir(codexHome);
+  const real = await fs.realpath(codexHome);
   return [...new Set([codexHome, real, real.replace(/^\\\\\?\\/, "")])];
 }
 

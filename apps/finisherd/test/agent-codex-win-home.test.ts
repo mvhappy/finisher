@@ -15,6 +15,7 @@ import { APP_SERVER_ENV, codexLaunch, codexPinFacts, disabledFeatures, FEATURE_P
 import { probeHomeSpellings, probeLaunch } from "../src/agent/codex/probe.ts";
 import { checkInitialize, checkThread } from "../src/agent/codex/probe-check.ts";
 import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "../src/agent/sandbox-env.ts";
+import { spawnEnv } from "../src/agent/spawn-env.ts";
 import { sessionDirs } from "../src/agent/session-dirs.ts";
 
 const HOST = `host-${"0".repeat(26)}`;
@@ -90,7 +91,8 @@ describe("the probe's CODEX_HOME on Windows (#861, by the host sandbox's own hom
 
   test("the_throwaway_home_is_made_and_named_as_codex_resolves_it", async () => {
     // `CODEX_HOME` must exist (the real binary refuses a missing one), and Codex answers it resolved.
-    const dir = mkdtempSync(join(tmpdir(), "fin-codexhome-"));
+    // The temp dir canonical first (macOS's `/tmp` is a link to `/private/tmp`): only `link` is resolved below.
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "fin-codexhome-")));
     try {
       mkdirSync(join(dir, "real"));
       symlinkSync(join(dir, "real"), join(dir, "link"), "dir");
@@ -104,6 +106,35 @@ describe("the probe's CODEX_HOME on Windows (#861, by the host sandbox's own hom
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("the_probe's_spawn_on_simulated_windows: the child gets the throwaway home resolved, a spelling the probe accepts (Codex review of 2e9457965)", async () => {
+    // The spawn's own environment step (`sandbox.ts` → `spawnEnv`) with Windows paths, the folder
+    // resolved to its long name as an 8.3 or linked profile folder is (`C:\fin` → `C:\Finisher Data`).
+    const env = hostEnvOf("win32");
+    const written = `${env.HOME}\\.codex`;
+    const canonical = written.replace("C:\\fin\\", "C:\\Finisher Data\\");
+    const made: string[] = [];
+    const fs = { mkdir: async (p: string) => void made.push(p), realpath: async (p: string) => (p === written ? canonical : p) };
+    const probe = probeLaunch({ env, workspace: `C:\\fin\\project\\workspace\\${HOST}` }, "win32", "auto", "codex.exe");
+    const child = await spawnEnv(env, { id: HOST, harness: "codex", host: true }, { platform: "win32", add: probe.env, throwaway: true }, fs);
+    expect(made).toEqual([written]);
+    expect(child.CODEX_HOME).toBe(canonical);
+    expect(child.HOME).toBe(env.HOME);
+    // The probe's spellings of that home (Codex answers it resolved, `\\?\`-prefixed or not): its initialisation accepts each.
+    const spellings = await probeHomeSpellings(written, { mkdir: async () => undefined, realpath: async () => `\\\\?\\${canonical}` });
+    expect(spellings).toEqual([written, `\\\\?\\${canonical}`, canonical]);
+    expect(spellings).toContain(child.CODEX_HOME);
+    const v = codexPinFacts().version;
+    for (const answered of [canonical, `\\\\?\\${canonical}`]) {
+      expect(checkInitialize({ userAgent: `codex_cli_rs/${v} (Windows 11; x86_64) WindowsTerminal`, codexHome: answered } as never, v, spellings), answered).toBeNull();
+    }
+    expect(checkInitialize({ userAgent: `codex_cli_rs/${v} (Windows 11; x86_64)`, codexHome: "C:\\Users\\u\\.codex" } as never, v, spellings)).toMatchObject({ details: { missing: "isolation" } });
+    // Without the throwaway flag none; a session's process (not a host sandbox) may not ask for one.
+    expect((await spawnEnv(env, { id: HOST, harness: "codex", host: true }, { platform: "win32", add: probe.env }, fs)).CODEX_HOME).toBeUndefined();
+    await expect(spawnEnv(env, { id: SID, harness: "codex", host: false }, { platform: "win32", throwaway: true }, fs)).rejects.toMatchObject({ details: { reason: "codexHome" } });
+    // The spawn builds every child's environment with it.
+    expect(readFileSync(new URL("../src/agent/sandbox.ts", import.meta.url), "utf8")).toMatch(/const childEnv = await spawnEnv\(env, b, \{ platform, [^\n]*throwaway: opts\.codexHome === "throwaway" \}\);/);
   });
 
   test("the_isolation_check_still_refuses_the_users_real_home", () => {

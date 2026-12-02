@@ -73,7 +73,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, posix, win32 } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
@@ -94,7 +94,8 @@ import { acquireCliTmp, removeCliTmp } from "./cli-tmp.ts";
 import { overlapRefusal, serverWideGiven, serverWideRoots } from "./cli-overlap.ts";
 import { pathWorker } from "./path-worker.ts";
 import { hostEnv as guardFs } from "./cli-paths.ts";
-import { assertSessionEnv, assertSpawnEnv, harnessExtra, hostEnv, sessionEnv } from "./sandbox-env.ts";
+import { assertSessionEnv, assertSpawnEnv, hostEnv, sessionEnv } from "./sandbox-env.ts";
+import { spawnEnv } from "./spawn-env.ts";
 import { withUserToolchains } from "./sandbox-toolchain.ts";
 import {
   canonical,
@@ -473,19 +474,8 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 );
               }
               const cli = cliOwn === undefined || chosenReal === undefined ? cliOwn : { ...cliOwn, CODEX_HOME: chosenReal };
-              // A host sandbox's Codex (the probe): its throwaway home's `.codex`.
-              let codexHome: { written: string; canonical: string } | undefined;
-              if (opts.codexHome === "throwaway") {
-                if (b.host !== true || b.harness !== "codex" || cli !== undefined) throw finError("USAGE", "only a Codex process of a host sandbox runs on its own Codex home", { sessionId: b.id, reason: "codexHome" });
-                const written = (platform === "win32" ? win32 : posix).join((env as Readonly<Record<string, string | undefined>>).HOME ?? "", ".codex");
-                await mkdir(written, { recursive: true, mode: 0o700 });
-                codexHome = { written, canonical: await realpath(written) };
-              }
-              let childEnv = env;
-              if (opts.env !== undefined || cli !== undefined || codexHome !== undefined) {
-                childEnv = { ...env, ...opts.env, ...cli, ...(codexHome === undefined ? {} : { CODEX_HOME: codexHome.canonical }) };
-                assertSessionEnv(childEnv, s, { expect: env, extra: harnessExtra(b.harness), host: b.host, platform, ...(cli === undefined ? {} : { cli }), ...(codexHome === undefined ? {} : { hostCodexHome: codexHome }) });
-              }
+              // A host sandbox's Codex (the probe): its throwaway home's `.codex` (`spawn-env.ts`).
+              const childEnv = await spawnEnv(env, b, { platform, ...(opts.env === undefined ? {} : { add: opts.env }), ...(cli === undefined ? {} : { cli }), throwaway: opts.codexHome === "throwaway" });
               let input = base;
               // The CLI process without a grant it can have (O5) starts `direct`, it alone.
               const launched = mode === "launcher" && !(cli !== undefined && cliDirect);
