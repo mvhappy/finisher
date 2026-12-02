@@ -2,9 +2,9 @@
 //! largest window judged (`SEEN_WINDOW_MAX` records) and over four times as many, on a large
 //! project, for a write with no trims, with 2 and with 40 (each reads its swept range, #789).
 //! Ignored: run it by hand,
-//! `cargo test --release -p fin-core --test seen_rev_bench -- --ignored --nocapture`.
+//! `cargo test --release -p fin-core --test all seen_rev_bench:: -- --ignored --nocapture`.
 
-mod common;
+use crate::common;
 
 use std::time::Instant;
 

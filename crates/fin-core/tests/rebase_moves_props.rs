@@ -5,9 +5,8 @@
 //! successful stale rebase replays and undoes exactly and keeps transitions at cuts. The model
 //! is [`keyed4c`]; `props_rebase_4c` runs it over every 4C edit.
 
-mod common;
-#[path = "keyed4c/mod.rs"]
-mod keyed4c;
+use crate::common;
+use crate::keyed4c;
 
 use common::prop_config;
 use keyed4c::{base, check, intent, lens};

@@ -37,6 +37,11 @@ pub struct JournalOptions {
     /// [`crate::Journal::id_ref`] and `record_value`'s wire kinds use; blobs always use the
     /// install key.
     pub key: Option<KeyFn>,
+    /// Run on the journal's folder each time the writer makes sure it exists, before the key,
+    /// `state.json` or any line is written there: on Windows, finisherd's deny for the agent CLI
+    /// tree, so a folder first made while the server runs is covered at once (#228). `None` by
+    /// default.
+    pub prepare_dir: Option<DirHook>,
     /// What a received payload's free text is scrubbed with again (the server's home, data,
     /// temp, user and host; `fin-core` reads none): [`server_scrub`] in the server. The
     /// default scrubs absolute paths only.
@@ -123,6 +128,9 @@ pub fn server_scrub(server_data: &std::path::Path, host: Option<String>) -> Scru
 /// A keyed hash of a byte string, 16 bytes ([`JournalOptions::key`]).
 pub type KeyFn = Arc<dyn Fn(&[u8]) -> [u8; 16] + Send + Sync>;
 
+/// What [`JournalOptions::prepare_dir`] runs on the journal's folder.
+pub type DirHook = Arc<dyn Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync>;
+
 impl Default for JournalOptions {
     fn default() -> Self {
         JournalOptions {
@@ -137,6 +145,7 @@ impl Default for JournalOptions {
             stats_every: Duration::from_secs(60),
             clock: Arc::new(SystemClock),
             key: None,
+            prepare_dir: None,
             scrub: ScrubCtx::default(),
             purposes: Purposes::ALL,
             caps_keys: CapsKeys::Diagnostics,
@@ -158,6 +167,7 @@ impl fmt::Debug for JournalOptions {
             .field("flush_bytes", &self.flush_bytes)
             .field("stats_every", &self.stats_every)
             .field("key", &self.key.as_ref().map(|_| "<set>"))
+            .field("prepare_dir", &self.prepare_dir.as_ref().map(|_| "<set>"))
             .field("purposes", &self.purposes)
             .field("caps_keys", &self.caps_keys)
             .field("whole_sessions", &self.whole_sessions)

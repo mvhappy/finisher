@@ -148,10 +148,24 @@ fn fake_unknown_keys_refused_under_strict_only() {
         "shell_environment_policy={inherit=\"none\"}",
         "approval_policy=\"never\"",
         "web_search=disabled",
+        // The probe's Windows sandbox level (#861).
+        "windows.sandbox=\"unelevated\"",
     ] {
         let (code, err) = run(&dir, &strict(kv));
         assert_eq!(code, Some(0), "{kv}: {err}");
     }
+    let (code, _) = run(&dir, &strict("windows.sandbox=\"nope\""));
+    assert_eq!(
+        code,
+        Some(1),
+        "a wrong Windows sandbox level stops the start"
+    );
+    let (code, err) = run(&dir, &strict("windows.nothing=true"));
+    assert_eq!(code, Some(1));
+    assert!(
+        err.contains("unknown configuration field `windows.nothing`"),
+        "{err}"
+    );
 }
 
 fn plant_user_config(dir: &Dir) {

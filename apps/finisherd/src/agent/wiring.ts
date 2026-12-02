@@ -12,7 +12,6 @@
 //   harness only in a test-hooks build run with `FIN_TEST_HOOKS=1`.
 // - The runtime gets the core's journal (Task 10) and boots (crash recovery, the outbox, the
 //   credential reconcile, then its timers) before the transports serve; it closes on shutdown.
-import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Harness, Node, ProviderInfo, Session } from "@finisher/contracts";
 import { REGISTRY } from "@finisher/contracts/registry";
@@ -80,7 +79,7 @@ import { CLAUDE_CODE_RESIDUALS, type ClaudeCodeResidual, residualStartWarnings }
 import { CodexAdapter } from "./codex/adapter.ts";
 import { codexProviderInfo } from "./codex/detect.ts";
 import { codexSearch } from "./codex/locate.ts";
-import { type CodexAccess, CodexModelCache, codexAccess, withCodexPricing } from "./codex/models.ts";
+import { type CodexAccess, CodexModelCache, codexAccess, sharedSeed, withCodexPricing } from "./codex/models.ts";
 import { codexProbeWiring } from "./codex/probe-wiring.ts";
 import { remainingIn } from "./claude/usage.ts";
 import { type ClaudeAccess, ClaudeModelCache, claudeAccess, withClaudePricing } from "./claude/models.ts";
@@ -94,6 +93,7 @@ import type { Journal } from "@finisher/fin-node";
 import { journalReviewVerdicts, registryEngine, startReviews } from "../reviews/service.ts";
 import { AgentLookup } from "./store-lookup.ts";
 import { UnconfinedSessions } from "../media/vetted.ts";
+import { realPathNative } from "../real-path.ts";
 
 /** `serve`'s agent options (tests). */
 export interface AgentServeOptions {
@@ -249,13 +249,13 @@ export function claudeWiring(info: () => Promise<ProviderInfo>, serverData: stri
  * `model/list` there), what the planner may know of it (absent unless detected and enabled, the
  * models of the detected version and account, with the account's method) and `openai` pricing.
  * `probe` (the capability probe of the detected binary in the sessions' mode) seeds an empty list
- * when no model is named (#834); planners at once share one run.
+ * when no model is named (#834); planners share one run (`sharedSeed`).
  */
 export function codexWiring(info: () => Promise<ProviderInfo>, serverData: string, chargePlanMoney: () => boolean = () => codexSettings(serverData).chargePlanMoney === true, probe?: () => Promise<void>): { cache: CodexModelCache; planning: () => Promise<CodexAccess>; pricing: (base: Pricing) => Pricing } {
   const cache = new CodexModelCache(serverData);
-  let flight: Promise<void> | undefined;
-  const seed = probe === undefined ? undefined : () => (flight ??= probe().finally(() => (flight = undefined)));
-  return { cache, planning: async () => codexAccess(await info(), cache, chargePlanMoney(), seed), pricing: withCodexPricing };
+  const seeds = probe === undefined ? undefined : sharedSeed(probe);
+  // Each planning takes its seed before it reads the cache (`sharedSeed`).
+  return { cache, planning: () => { const seed = seeds?.(); return info().then((i) => codexAccess(i, cache, chargePlanMoney(), seed)); }, pricing: withCodexPricing };
 }
 
 export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntimeParts, never, Scope.Scope> =>
@@ -286,7 +286,7 @@ export const buildAgentRuntime = (d: AgentWiringDeps): Effect.Effect<AgentRuntim
     core.store.toolCalls.warm();
     // Every CLI harness's process goes through its session sandbox (plan 7C Task 11); what the
     // launcher observes is audited (`sandbox.violation`, spec §8.8: no path, the root kind).
-    const realData = realpathSync(serverData);
+    const realData = realPathNative(serverData);
     // The user's login `PATH` (owner answer O11, `sandbox/login-path.ts`), read when the first CLI
     // sandbox opens (a detection, usually), never on a server that runs no CLI; a failed read is
     // logged, warns `LOGIN_PATH_UNREAD` and is tried again later. This runtime's resolver is the

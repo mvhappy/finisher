@@ -60,7 +60,6 @@ async function engine(warm: boolean): Promise<{ t: TestEngine; submit: () => Pro
   const t = await testEngine({
     serverData,
     testKinds: false,
-    timing: { hungMs: 1500 },
     register: (r) => {
       registerPluginFamily(r, { serverData, installed: (id) => tables?.installedFull(id), generations: gens });
       r.registerKind(echo(warm));

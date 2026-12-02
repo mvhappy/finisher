@@ -4,7 +4,7 @@
 //! removed; the restore of a deleted relinked item; and an `asset.update` that shortens the new
 //! asset, made before the relink.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

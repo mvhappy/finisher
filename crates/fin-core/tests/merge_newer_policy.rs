@@ -5,7 +5,7 @@
 //! then `NEWER_FORMAT {class: "additive"}` ("update needed"), not a conflict the person could
 //! resolve. The same record at this schema is the ordinary policy conflict.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;

@@ -7,6 +7,7 @@ export * from "./canonical.js";
 export * from "./credential.js";
 export * from "./engine.js";
 export * from "./fonts.js";
+export * from "./ingest.js";
 export * from "./jobhost.js";
 export * from "./journal.js";
 export * from "./library.js";

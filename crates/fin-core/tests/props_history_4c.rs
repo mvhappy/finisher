@@ -3,9 +3,8 @@
 //! oracles, its exclusions and the driver are shared with `props_history` (`undo_model`,
 //! whose docs describe them).
 
-mod common;
-#[path = "undo_model/mod.rs"]
-mod undo_model;
+use crate::common;
+use crate::undo_model;
 
 use common::memlog::MemLog;
 use common::moves::{move_to, spans_on};
