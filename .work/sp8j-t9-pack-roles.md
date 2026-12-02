@@ -5,12 +5,13 @@ Roles from packs by qualified id; §4.4 steps 5 and 6 for roles; the `role` laye
 session's recorded id; `kind:roles` in HOST_FEATURES; `packRole` in fin-node.
 
 ## Status
-- Implemented and verified on macOS; base `p8j-t7-role-schemas` (58c2ba910) merged in.
+- Implemented and verified on macOS; base `p8j-t7-role-schemas` (4e14c73f4) merged in.
+- Codex review blocker 1 fixed: a refused spawn lists only roles the caller may see.
 - Pack content seam `agent/definitions/pack-content.ts`: identical to Task 10's (sp8j-t10-pack-prompts).
 - `kind:roles` is a post-freeze kind: no legacy row; its handbook row comes from `RoleDefinition`.
 
 ## Next step
-- Review, then land after its dependencies.
+- Blocker 2 (manifest-backed `PackContent` at startup) waits for Task 8 (#882); then re-review and land.
 
 ## Blockers/questions
 - Lands after #877, #878, #881 and #882; rebase onto each as it merges.
