@@ -67,6 +67,13 @@
     },
     {
       "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "installedBy",
+      "why": "the default library stages of a plugin the app installs are the system's"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
       "rule": "P1",
       "sites": 2,
       "row": "removable",
@@ -120,6 +127,13 @@
       "sites": 1,
       "row": "egressDefault",
       "why": "the unasked tick is never offered for a developer plugin"
+    },
+    {
+      "path": "apps/finisherd/src/plugins/provenance.ts",
+      "rule": "P3",
+      "sites": 1,
+      "row": "egressDefault",
+      "why": "a bundled plugin's unasked tick is pre-set, so agents may turn on its library stages"
     },
     {
       "path": "apps/finisherd/src/plugins/provenance.ts",

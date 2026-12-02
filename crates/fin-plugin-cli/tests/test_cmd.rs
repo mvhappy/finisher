@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
@@ -27,16 +28,23 @@ fn path(rel: &str) -> String {
     Path::new(ROOT).join(rel).display().to_string()
 }
 
-/// The TypeScript example with its bundle built (`dist/` is git-ignored).
+/// The TypeScript example with its bundle built (`dist/` is git-ignored). Built once per run:
+/// every test that reads the example goes through here, so none depends on another having built
+/// it first, and no test reads the bundle while another rewrites it.
 fn ts_tools() -> String {
-    let dir = path("examples/plugins/ts-tools");
-    let node = std::env::var_os("FIN_PLUGIN_TEST_NODE").unwrap_or_else(|| "node".into());
-    let status = Command::new(node)
-        .arg(Path::new(&dir).join("build.mjs"))
-        .status()
-        .unwrap();
-    assert!(status.success(), "build the ts-tools bundle");
-    dir
+    static BUILT: OnceLock<String> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let dir = path("examples/plugins/ts-tools");
+            let node = std::env::var_os("FIN_PLUGIN_TEST_NODE").unwrap_or_else(|| "node".into());
+            let status = Command::new(node)
+                .arg(Path::new(&dir).join("build.mjs"))
+                .status()
+                .unwrap();
+            assert!(status.success(), "build the ts-tools bundle");
+            dir
+        })
+        .clone()
 }
 
 #[test]
@@ -87,10 +95,10 @@ fn nothing_to_run_is_an_error_with_its_code() {
     assert_eq!(e["code"], "PLUGIN_RUNTIME_UNAVAILABLE");
     assert!(e["fix"].as_str().unwrap().contains("--exec"));
     // A later batch's profile, a profile with nothing to test, and a missing folder.
-    let (code, _, err) = test(&[&path("examples/plugins/ts-tools"), "--profile", "provider"]);
+    let (code, _, err) = test(&[&ts_tools(), "--profile", "provider"]);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("8G"));
-    let (code, _, err) = test(&[&path("examples/plugins/ts-tools"), "--profile", "analyzer"]);
+    let (code, _, err) = test(&[&ts_tools(), "--profile", "analyzer"]);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("declares no analyzer"), "{err}");
     let (code, _, err) = test(&[&path("examples/plugins/no-such-plugin")]);

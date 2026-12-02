@@ -27,6 +27,9 @@ export const USAGE = `usage: pnpm eval <command> [options]
 commands:
 ${(Object.keys(COMMANDS) as Command[]).map((c) => `  ${c.padEnd(9)}${COMMANDS[c].about}`).join("\n")}
 
+environment:
+  FIN_EVAL_START_TIMEOUT_MS  how long the eval server may take to start, in ms (default 600000: 10 min)
+
 Results go under archive/evals/ (git-ignored). See evals/README.md.
 `;
 

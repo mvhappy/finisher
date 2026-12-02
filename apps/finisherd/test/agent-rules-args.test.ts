@@ -13,6 +13,7 @@ import { Effect, Exit } from "effect";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { commandsOf } from "../src/agent/command-of.ts";
 import { renderMinutes, renderOutputMs } from "../src/agent/render-minutes.ts";
+import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { RuleStore } from "../src/agent/rule-store.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
@@ -57,7 +58,7 @@ const input = (tag: string, payload: Record<string, unknown>): PolicyInput => ({
 /** The bundled editor's rules over `tag`'s call by `session`, minutes from `renderMinutes` over `snapshots(endS)`. */
 async function asks(tag: string, payload: Record<string, unknown>, o: { session?: Session; endS?: number } = {}) {
   const s = o.session ?? SESSION;
-  const policy = commandRules(source(EDITOR.rules), { get: (id) => (id === s.id ? s : undefined) }, { minutes: renderMinutes(snapshots(o.endS ?? 60).deps) });
+  const policy = commandRules(source([...EDITOR.rules, ...DEFAULT_RULES]), { get: (id) => (id === s.id ? s : undefined) }, { minutes: renderMinutes(snapshots(o.endS ?? 60).deps) });
   const out = await Effect.runPromise(policy(input(tag, payload)));
   return (out as { ask?: { rule: string } } | undefined)?.ask?.rule;
 }
@@ -122,7 +123,7 @@ describe("the long-render rule (Decision 19)", () => {
       resolveBranch: (_p: string, ref: string) => Effect.succeed(ref === "main" ? "br0" : ref),
       snapshot: () => Effect.sync(() => ((rev += 1), { rev, project: { timelines: [timeline(rev === 1 ? 540 : 720)] } })),
     };
-    const policy = commandRules(source(EDITOR.rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(moving) });
+    const policy = commandRules(source([...EDITOR.rules, ...DEFAULT_RULES]), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(moving) });
     const reached: Array<{ read: unknown; chain: unknown }> = [];
     const h = chainHarness({ 1: AGENT }, { projects: PROJECTS, policies: [policy] }, () => ({
       "media.render": (_payload: unknown, options: Record<string, unknown>) =>
@@ -147,14 +148,14 @@ describe("the long-render rule (Decision 19)", () => {
 
   test("render_read_carried_through_ask_paths (#20): a one-time grant and a dry run's ask carry the read; a plain ask carries none", async () => {
     const s = snapshots(720);
-    const rules = (o: Parameters<typeof commandRules>[2] = {}) => commandRules(source(EDITOR.rules), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps), ...o });
+    const rules = (o: Parameters<typeof commandRules>[2] = {}) => commandRules(source([...EDITOR.rules, ...DEFAULT_RULES]), { get: (id) => (id === SESSION.id ? SESSION : undefined) }, { minutes: renderMinutes(s.deps), ...o });
     const read = { projectId: "01P", ref: "main", branch: "br0", snapshot: { rev: 1 } };
     // 12 minutes: the rule asks, and an ask carries nothing to a handler.
     expect(await Effect.runPromise(rules()(input("media.render", render())))).toEqual({ ask: expect.objectContaining({ rule: "default.render-long-draft" }) });
     // A dry run's ask lets it through (no card): with the read.
     expect(await Effect.runPromise(rules()(input("media.render", render({ dryRun: true }))))).toMatchObject({ allow: true, read });
     // A one-time grant a person gave for this call: with the read, and the grant's undo.
-    const granted = await Effect.runPromise(rules({ grants: () => Effect.succeed(Effect.void) })(input("media.render", render())));
+    const granted = await Effect.runPromise(rules({ grants: () => Effect.succeed({ undo: Effect.void }) })(input("media.render", render())));
     expect(granted).toMatchObject({ allow: true, read });
     expect(granted).toHaveProperty("undo");
   });
@@ -197,7 +198,7 @@ describe("the removed unlicensedDownload (OD2)", () => {
       expect(role.rules.map((r) => r.id), name).not.toContain("default.asset-add");
       expect(role.rules.filter((r) => r.command === "asset.add" || r.command === "asset.*"), name).toEqual([]);
       for (const r of role.rules) expect(Object.keys(r.where ?? {}), `${name} ${r.id}`).not.toContain("unlicensedDownload");
-      expect(new RuleSet(role.rules).decide(commandsOf("tx.commit", { tx: { ops: [{ op: "asset.add" }] } }), SESSION, NOTHING_RESOLVED).effect, name).toBe("allow");
+      expect(new RuleSet([...role.rules, ...DEFAULT_RULES]).decide(commandsOf("tx.commit", { tx: { ops: [{ op: "asset.add" }] } }), SESSION, NOTHING_RESOLVED).effect, name).toBe("allow");
     }
     // Nothing resolves it any more: a `Resolved` that says so changes nothing.
     const said = { ...NOTHING_RESOLVED, unlicensedDownload: true } as Resolved;

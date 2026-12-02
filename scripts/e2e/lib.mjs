@@ -17,7 +17,20 @@ export const TARGET_DIR = resolve(ROOT, process.env.CARGO_TARGET_DIR || "target"
 export const FIN = join(TARGET_DIR, "release", WIN ? "fin.exe" : "fin");
 /** The publisher tooling (`cargo build --release -p fin-plugin-cli`): not part of the app. */
 export const FIN_PLUGIN = join(TARGET_DIR, "release", WIN ? "fin-plugin.exe" : "fin-plugin");
-export const START_TIMEOUT_MS = Number(process.env.E2E_START_TIMEOUT_MS ?? 30_000);
+// Ready is an event, not a deadline (#1051): `startServer` waits for `finisherd.json` or the child's
+// exit. A loaded host takes tens of seconds to boot it, so a wall-clock bound failed servers that were
+// only slow; a hang ends in the caller's own deadline (a scenario's E2E_DEADLINE_MS, a test's
+// timeout). E2E_START_TIMEOUT_MS bounds it only when set (the tests of a server never ready): a
+// positive number of milliseconds; anything else (0 included) is refused, never taken as "no limit".
+export const START_TIMEOUT_MS = startBound(process.env.E2E_START_TIMEOUT_MS);
+
+/** E2E_START_TIMEOUT_MS as a limit: unset or empty is none (Infinity); else a positive number of ms. */
+export function startBound(value) {
+  if (value === undefined || value === "") return Number.POSITIVE_INFINITY;
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) throw new Error(`E2E_START_TIMEOUT_MS must be a positive number of milliseconds, not ${JSON.stringify(value)}`);
+  return ms;
+}
 
 /** What the watchdog must clean up: the spawned servers and the temp dir, once they exist. */
 export const live = { children: new Set(), tmp: undefined };
