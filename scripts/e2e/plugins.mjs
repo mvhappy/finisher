@@ -1,7 +1,7 @@
 // The "plugins" scenario (plan 8A Task 13): the plugin lifecycle end to end, over a real
 // finisherd, `fin` and `fin-plugin`, with local-folder registries (one a plain folder, one a git
 // clone the run commits to and resets). Nothing touches the network.
-//   1. the bundled pack is there, installed without a plan;
+//   1. the bundled content packs are there, installed without a plan;
 //   2. `fin-plugin` builds a registry `team` (publisher acme); the console adds it by
 //      its root's SHA-256 (a wrong hash is refused; `fin registry add` is `HUMAN_ONLY`);
 //   3. refresh (the owner's and `fin`'s, with and without an agent session), search and info;
@@ -33,6 +33,7 @@ import { auditRows, finPlugin, fontCatalog, git, makeRegistry, writePlugin } fro
 const step = (n, text) => log(`step ${n}: ${text}`);
 const SESSION = "01JC0000000000000000000P1";
 const SWITCHES = ["FIN_DIAGNOSTICS", "FIN_TRAINING", "DO_NOT_TRACK"];
+/** The bundled pack the steps below use (its styles, its removal, its tampering). */
 const BUNDLED = "@finisher/captions-basic";
 const need = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -70,6 +71,16 @@ export async function run() {
   const project = join(tmp, "film");
   mkdirSync(work, { recursive: true });
   cpSync(join(ROOT, "resources", "plugins", "bundled"), bundledDir, { recursive: true });
+  // What the server installs from that folder: its content packs. A code pack's executable is
+  // not in the repository's folder, so the server leaves the pack out (`omitted`, never listed).
+  const installed = readdirSync(bundledDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && existsSync(join(bundledDir, e.name, "finisher-plugin.json")))
+    .map((e) => JSON.parse(readFileSync(join(bundledDir, e.name, "finisher-plugin.json"), "utf8")))
+    .filter((m) => m.kind === "content")
+    .map((m) => m.id)
+    .sort();
+  need(installed.includes(BUNDLED), `${BUNDLED} is not a shipped content pack: ${JSON.stringify(installed)}`);
+  const byId = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
   let server;
   let calls = 0;
   const start = async () => (server = await startServer(sd, { FIN_BUNDLED_PLUGINS_DIR: bundledDir }));
@@ -96,11 +107,12 @@ export async function run() {
     await start();
     fin(sd, tmp, ["project", "create", project, "--name", "Film"]);
 
-    step(1, "the bundled pack is installed at start, without a plan");
+    step(1, "the bundled packs are installed at start, without a plan");
     const first = f(["plugin", "ls"]);
-    assertEqual(first.plugins.map((p) => [p.id, p.source, p.enabled, p.state]), [[BUNDLED, "bundled", true, "active"]], "plugin ls");
-    assertEqual([first.bundled.integrity, first.bundled.plugins.map((p) => [p.id, p.ok])], ["hashesOnly", [[BUNDLED, true]]], "bundled status");
-    need((await audit("plugin.install")).some((r) => r.principalKind === "system" && r.details.pluginId === BUNDLED), "no audit row for the bundled install");
+    assertEqual(first.plugins.map((p) => [p.id, p.source, p.enabled, p.state]).sort(byId), installed.map((id) => [id, "bundled", true, "active"]), "plugin ls");
+    assertEqual([first.bundled.integrity, first.bundled.plugins.map((p) => [p.id, p.ok]).sort(byId)], ["hashesOnly", installed.map((id) => [id, true])], "bundled status");
+    const systemInstalls = await audit("plugin.install", (r) => r.principalKind === "system");
+    for (const id of installed) need(systemInstalls.some((r) => r.details.pluginId === id), `no audit row for the bundled install of ${id}`);
 
     step(2, "a registry by `fin-plugin`; the console adds it by its root's hash");
     const teamDir = join(work, "registry-team");
@@ -135,7 +147,7 @@ export async function run() {
     const local = await socketCall(server, "plugin.plan", { id: "@acme/captions" }, "local");
     await failure(asPerson("plugin.install", { planId: local.planId, digest: local.digest }), "HUMAN_ONLY");
     await socketCall(server, "plugin.discard", { planId: local.planId }, "local");
-    assertEqual((await list()).plugins.length, 1, "nothing was installed");
+    assertEqual((await list()).plugins.length, installed.length, "nothing was installed");
     need((await audit("plugin.install")).some((r) => r.outcome === "denied"), "no denied install row");
 
     step(5, "a person installs a content pack; `fin style add --from` copies its style");
@@ -268,7 +280,9 @@ export async function run() {
     writeFileSync(style, original.toString("utf8").replace('"maxChars": 24', '"maxChars": 240'));
     await start();
     const torn = await list();
-    assertEqual([torn.bundled.plugins[0].ok, torn.bundled.plugins[0].code, (await row(BUNDLED)).state], [false, "PLUGIN_BUNDLED_MISMATCH", "revoked"], "a tampered bundled pack");
+    const tornItem = torn.bundled.plugins.find((p) => p.id === BUNDLED);
+    assertEqual([tornItem?.ok, tornItem?.code, (await row(BUNDLED)).state], [false, "PLUGIN_BUNDLED_MISMATCH", "revoked"], "a tampered bundled pack");
+    assertEqual(torn.bundled.plugins.filter((p) => p.id !== BUNDLED).map((p) => [p.id, p.ok]).sort(byId), installed.filter((id) => id !== BUNDLED).map((id) => [id, true]), "the untouched bundled packs");
     assertEqual(raw(["style", "add", "--name", "Torn", "--from", `${BUNDLED}:bold`]).json.error.code, "PLUGIN_BUNDLED_MISMATCH", "a revoked pack serves nothing");
     await stopServer(server);
     writeFileSync(style, original);

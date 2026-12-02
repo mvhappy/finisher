@@ -727,11 +727,18 @@ fn a_confined_media_worker_uses_finishers_metal_archive_and_not_the_users_cache(
         .envs(worker_env())
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() && err.contains("cannot read back the archive it wrote") {
+        // A paravirtual GPU (GitHub's macOS runners) writes archives it cannot open as a
+        // library: the recorder refuses them and keeps no file, so workers compile from
+        // source (#876, #228). Only such a device may answer so.
+        let name = fin_compositor::Gpu::from_env(false).unwrap().info().name;
+        assert!(name.contains("Paravirtual"), "{name}: {err}");
+        assert!(!recorded.exists(), "no archive is kept");
+        eprintln!("notice: {name} cannot read back a Metal archive; skipping the archive rows");
+        return;
+    }
+    assert!(out.status.success(), "{err}");
     let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(answer["pipelines"].as_u64() > Some(0), "{answer}");
     // Refused: a second recording over it, a relative path.

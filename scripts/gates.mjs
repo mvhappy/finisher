@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { listedCrates } from "./check-clippy-config.mjs";
+import { useCache } from "./gate-cache.mjs";
 import { jobsFrom, runSteps } from "./gate-runner.mjs";
 
 /** A light read-only check, run beside the others (gate-runner.mjs): it writes nothing in the tree
@@ -9,8 +10,8 @@ import { jobsFrom, runSteps } from "./gate-runner.mjs";
  * one lane: the cargo steps and every check that runs cargo (`cargo run`, `metadata`, `tree`,
  * `fmt`, also through cargo-graph.mjs), so two never fight over the cargo lock. Typecheck (~4 GB
  * per tsc) runs `alone`, before the rest. */
-function ro(script) {
-  return ["node", [script], { parallel: true }];
+function ro(script, extra = {}) {
+  return ["node", [script], { parallel: true, ...extra }];
 }
 
 export const steps = [
@@ -47,19 +48,20 @@ export const steps = [
   ["node", ["scripts/check-handbook.mjs"]],
   // Registry indexes and mirrors (#230): `scripts/registries/*.mjs` regenerated into a temp copy.
   ro("scripts/check-registries.mjs"),
-  ["node", ["scripts/check-typecheck.mjs"], { alone: true }],
+  ["node", ["scripts/check-typecheck.mjs"], { alone: true, inputs: "not-rust" }],
   // The contracts' runtime envelope schemas against the generated Rust types.
   // Serial: vitest writes its results cache under node_modules/.vite.
   ["node", ["scripts/check-envelopes.mjs"]],
   // The fin-node tarball carries the runtime files, not its tests or the test-hooks binaries.
-  ro("scripts/check-pack-files.mjs"),
+  // Never cached (gate-cache.mjs): `pnpm pack` lists the ignored build outputs on disk too.
+  ro("scripts/check-pack-files.mjs", { cache: false }),
   ro("scripts/check-strip-types.mjs"),
   // The Rust SDK's recorded public set only grows by new entries (arch D45, #311).
   ro("scripts/check-sdk-surface.mjs"),
   // Error codes are append-only (arch D51, #323): against the merge base, no code changes class
   // or goes, and none becomes untyped, unless scripts/error-ledger-breaks.json lists it.
   ro("scripts/check-error-ledger.mjs"),
-  ["node", ["scripts/check-rust-fmt.mjs"]],
+  ["node", ["scripts/check-rust-fmt.mjs"], { inputs: "rust-fmt" }],
   ["node", ["scripts/check-test-hooks.mjs"]],
   // Workers never start processes (5C-1 plan Decision 24).
   ro("scripts/check-worker-spawn.mjs"),
@@ -210,9 +212,14 @@ async function main() {
   }
   const jobs = jobsFrom();
   const { fast } = opts;
-  const run = [...selectSteps(steps, opts)];
-  const omitted = steps.length - run.length; // the static steps left out, before cargo deny is added
+  const selected = [...selectSteps(steps, opts)];
+  const omitted = steps.length - selected.length; // the static steps left out, before cargo deny is added
   const diff = opts.scope === "diff";
+  // Steps green at this exact state are not run again (gate-cache.mjs); never in CI, the land check,
+  // --fast or --scope (the presubmit check's scope runs every selected step).
+  const cache = useCache(selected, opts);
+  const run = cache.run;
+  if (cache.note) skipped.push(cache.note);
   const plan = fast || (diff && !opts.deny) ? {} : denyPlan({ installed: () => spawnSync("cargo", ["deny", "--version"], { stdio: "ignore" }).status === 0 });
   if (plan.step) run.push(plan.step);
   if (plan.skip) skipped.push(plan.skip);
@@ -222,14 +229,16 @@ async function main() {
   }
   await runSteps(run, {
     jobs,
-    print: ([cmd, args], { status, output }) => {
+    print: (step, { status, output }) => {
+      const [cmd, args] = step;
       process.stdout.write(output);
       if (status !== 0) {
         console.log(`gates: ${cmd} ${args.join(" ")} failed`);
         failed++;
-      }
+      } else cache.passed(step);
     },
   });
+  cache.finish();
   if (fast) skipped.push(`${steps.length - run.length + 1} steps: ${FAST_SKIP}`);
   else if (diff) {
     const n = omitted + (opts.deny ? 0 : 1);

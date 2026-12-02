@@ -8,13 +8,13 @@
 // what was staged. "Agents may call this plugin unasked" (8J Task 2) is the plan's tick, given as
 // `--agents allow|ask` and sent only when the plan offers it; `plugin agents` changes it later.
 import type { InstallPlan } from "@finisher/core-types";
-import type { InstalledRow, PluginInfoResult, PluginInstallSuccess, PluginSearchResult } from "@finisher/contracts";
+import type { BundledAsksMore, InstalledRow, PluginInfoResult, PluginInstallSuccess, PluginSearchResult } from "@finisher/contracts";
 import { ConsoleError, consoleError, valueOf } from "./client.ts";
 import { ask, confirmed, proceed, requireTty, typeName, withChallenge } from "./confirm.ts";
 import type { CommandContext } from "./commands/context.ts";
 import { withConnection } from "./commands/context.ts";
 import { has, one, onlyFlags, usage } from "./format.ts";
-import { infoLines, installedLine, listingLines, loopLines, renderPlan, widens } from "./plugin-render.ts";
+import { bundledAsksMoreText, infoLines, installedLine, listingLines, loopLines, pendingLines, renderPlan, widens } from "./plugin-render.ts";
 import { safe } from "./safe.ts";
 import type { ConsoleConnection } from "./client.ts";
 import { verifiedBy } from "../plugins/provenance.ts";
@@ -89,7 +89,7 @@ async function info(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<n
 
 interface PluginList {
   plugins: InstalledRow[];
-  bundled?: { integrity: string; plugins: Array<{ id: string; version: string; ok: boolean; code?: string }> };
+  bundled?: { integrity: string; plugins: Array<{ id: string; version: string; ok: boolean; code?: string; asksMore?: BundledAsksMore }> };
   problems?: Array<{ id: string; version: string; reason: string }>;
 }
 
@@ -100,8 +100,11 @@ async function ls(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<num
   if (has(ctx.args, "json")) ctx.output.out(JSON.stringify(list));
   else {
     if (list.plugins.length === 0) ctx.output.out("No plugins installed.");
-    for (const p of list.plugins) for (const line of [installedLine(p), ...loopLines(p)]) ctx.output.out(line);
-    for (const b of verifiedBy.shippedChecks(list)) if (!b.ok) ctx.output.out(`!! ${safe(b.id)} ${safe(b.version)}: ${safe(b.code ?? "its files do not match this build")}`);
+    for (const p of list.plugins) for (const line of [installedLine(p), ...pendingLines(p), ...loopLines(p)]) ctx.output.out(line);
+    for (const b of verifiedBy.shippedChecks(list)) {
+      if (!b.ok) ctx.output.out(`!! ${safe(b.id)} ${safe(b.version)}: ${safe(b.code ?? "its files do not match this build")}`);
+      else if (b.asksMore !== undefined) ctx.output.out(bundledAsksMoreText({ id: b.id, version: b.version, asksMore: b.asksMore }));
+    }
     for (const p of list.problems ?? []) ctx.output.out(`!! ${safe(p.id)} ${safe(p.version)}: ${safe(p.reason)}; it was switched off`);
   }
   return 0;

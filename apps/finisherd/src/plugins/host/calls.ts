@@ -15,8 +15,10 @@
 // 4. then acts: `project.snapshot` pages the project's canonical JSON as a plugin reads it
 //    (absolute asset paths become file names, #439; `PAGE_BYTES` a page before base64) from one snapshot pinned for the job, so every page and view of one job
 //    has the same `rev`: a command's is the snapshot `commands.ts` read at submit (`hold`),
-//    whose rev is its `CommandRun.rev` and its transaction's `baseRev` (Task 9); any other
-//    job's is the head at its first read (fin-node reads a branch at its head only);
+//    whose rev is its `CommandRun.rev` and its transaction's `baseRev` (Task 9); a file
+//    command's is the hold its nested `FileRun.snapshot {branch, rev, held}` names, and none
+//    once that hold is gone (8L Task 4); any other job's is the head at its first read
+//    (fin-node reads a branch at its head only);
 //    `project.view` renders `fin view`'s screenplay of the same snapshot, capped at
 //    `VIEW_BYTES`; `log` goes to the server log (`log.ts`); `net.fetch` and `net.read` go to
 //    the egress broker (`egress.ts`, Task 8) with the job's approved `net` origins;
@@ -97,10 +99,22 @@ export function pinOf(s: { readonly rev: number; readonly project: unknown; read
   return { rev: s.rev, ...(s.generation === undefined ? {} : { generation: s.generation }), json, seen, bytes: Buffer.from(seen, "utf8") };
 }
 
-/** A command job's held snapshot (its `CommandRun.snapshot`), when its params name one. */
-function heldOfJob(job: JobView): string | undefined {
+/** A `plugin.file` job's snapshot (`FileRun.snapshot`, 8L Task 4): nested, unlike a command's. */
+function fileSnapshotOf(job: JobView): { readonly held?: unknown; readonly rev?: unknown; readonly branch?: unknown } | undefined {
   const s = (job.params as { snapshot?: unknown } | null)?.snapshot;
-  return typeof s === "string" ? s : undefined;
+  return s !== null && typeof s === "object" ? (s as Record<string, unknown>) : undefined;
+}
+
+/**
+ * A job's held snapshot handle, when its params name one: a command's `CommandRun.snapshot`,
+ * a file command's `FileRun.snapshot.held`. A file job's hold is binding (`strict`): its pages
+ * are that hold's or none, never the live branch's.
+ */
+function heldOfJob(job: JobView): { readonly id: string; readonly strict: boolean } | undefined {
+  const s = (job.params as { snapshot?: unknown } | null)?.snapshot;
+  if (typeof s === "string") return { id: s, strict: false };
+  const held = fileSnapshotOf(job)?.held;
+  return typeof held === "string" ? { id: held, strict: true } : undefined;
 }
 
 /** Keys of a store or registry error a plugin may see: ids, literals and flags. */
@@ -145,15 +159,15 @@ function protocolError(method: string, error: string): FinError {
   return finError("PLUGIN_PROTOCOL", `the ${method} call's params do not decode: ${error}`, { method, error });
 }
 
-/** A command job's `rev` (its `CommandRun.rev`), when its params carry one. */
+/** A job's `rev`: its `CommandRun.rev`, or its `FileRun.snapshot.rev`, when its params carry one. */
 function revOfParams(job: JobView): number | undefined {
-  const r = (job.params as { rev?: unknown } | null)?.rev;
+  const r = (job.params as { rev?: unknown } | null)?.rev ?? fileSnapshotOf(job)?.rev;
   return typeof r === "number" ? r : undefined;
 }
 
-/** The branch a call of `job` reads: its command's `branch` (Task 9's `CommandRun`). */
+/** The branch a call of `job` reads: its command's `branch` (Task 9's `CommandRun`), or its file run's snapshot's. */
 function branchOfJob(job: JobView): string | undefined {
-  const b = (job.params as { branch?: unknown } | null)?.branch;
+  const b = (job.params as { branch?: unknown } | null)?.branch ?? fileSnapshotOf(job)?.branch;
   return typeof b === "string" ? b : undefined;
 }
 
@@ -191,8 +205,13 @@ export function makeHostCalls(h: HostCallsDeps) {
     Effect.suspend(() => {
       let p = pins.get(job.id);
       const handle = heldOfJob(job);
-      const h = handle === undefined ? undefined : held.get(handle);
+      const h = handle === undefined ? undefined : held.get(handle.id);
       const seeded = h !== undefined && h.project === project && h.branch === branch && h.pin.rev === revOfParams(job) ? h : undefined;
+      // A file job reads its hold or nothing, on every page: a released hold is never served,
+      // neither from the live branch nor from this job's earlier pages (8L Task 4).
+      if (handle?.strict === true && seeded === undefined) {
+        return Effect.fail(finError("INVALID_REQUEST", "the snapshot this job was submitted with is no longer held", { method: "project.snapshot", reason: "snapshotReleased" }));
+      }
       if (p === undefined && seeded !== undefined) {
         p = Promise.resolve(seeded.pin);
         pins.set(job.id, p);
@@ -338,6 +357,11 @@ export function makeHostCalls(h: HostCallsDeps) {
       const id = `s${randomBytes(12).toString("hex")}`;
       held.set(id, { project, branch, pin });
       return { id, release: () => void held.delete(id) };
+    },
+    /** Whether `id` holds `project`'s `branch` at `rev` (a `plugin.file` job's `prepare`, 8L Task 4). */
+    isHeld(id: string, project: string, branch: string, rev: number): boolean {
+      const h = held.get(id);
+      return h !== undefined && h.project === project && h.branch === branch && h.pin.rev === rev;
     },
     /** How many submitted snapshots are held (tests). */
     heldSnapshots: (): number => held.size,

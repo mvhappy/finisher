@@ -24,6 +24,7 @@
 // this host's handlers (`hooks.ts`, bound to the engine at `bind`) for the hook engine.
 import { pluginRecordsOf } from "../agent-access.ts";
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
+import { advisoriesHold } from "../advisories.ts";
 import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
 import { diagnostics } from "../provenance.ts";
 import { Effect, Fiber } from "effect";
@@ -415,6 +416,8 @@ export function makePluginHost(d: PluginHostDeps) {
         // An agent's job runs only as its call was decided (8J Task 4 review, `program.ts` `egressRefusal`).
         records: (id) => egressRecords.of(id),
         stageReach: () => host.stageReach,
+        // A trust root unread at start holds its plugins' jobs until a sweep reads it (review, codex).
+        held: advisoriesHold(d.tables),
         onJobKey,
         rootSessionOf,
         generations,
