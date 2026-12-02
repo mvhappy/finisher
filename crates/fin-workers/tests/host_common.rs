@@ -5,7 +5,7 @@
 // Tests drive the host and inspect job directories and process state by path; none is a
 // library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
-mod host_support;
+use crate::host_support;
 
 use std::collections::BTreeMap;
 use std::sync::mpsc;

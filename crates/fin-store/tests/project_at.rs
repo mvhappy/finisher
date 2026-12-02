@@ -3,7 +3,7 @@
 //! can no longer reconstruct (no snapshot and no inverses reach it, as after a fold) and a rev
 //! past the head are `REV_UNAVAILABLE {branch, rev}`, never `DB_ERROR`.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::path::PathBuf;
 

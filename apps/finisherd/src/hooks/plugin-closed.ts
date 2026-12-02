@@ -17,6 +17,19 @@
 // (8J Task 1) blocks that project's events alone, `projectId` named, and the fix ends that
 // project's loop (`plugin enable <id> --project <projectId>`).
 //
+// An **advisory** handler gives way (owner decision OD1, 2026-11-17; 7F plan Task 14): while the
+// state is `crashLoop` or `revoked` (`LAPSES_WHEN_ADVISORY`; server-wide or the event's project's
+// loop, at the run or answered at dispatch), a handler whose manifest says `onTimeout: allow` on
+// an event outside `PLUGIN_ALWAYS_CLOSED` lapses as a failure `allow` lets through: a `failed`
+// notice naming the plugin and its state (`lapsedDetail`), no job. A crash loop an agent causes
+// never switches a guard off, but a handler its author marked advisory does not stop every
+// command while the plugin is down. `unreadable` and `storeMissing` keep blocking every handler:
+// with no manifest to read, nothing says which one is advisory. The manifest that says so is the
+// one loaded for the install current at the handler's turn (#980 review, `plugins/host/hooks.ts`
+// `closedNow`): keyed by id, version, folder and recorded tree hash, and only if the row is still
+// that install, so an update that makes an advisory handler a guard mid-event blocks. It is as
+// trusted as the code it runs (store Decision 16); any error deciding blocks `unreadable`.
+//
 // A **failure** that blocks (owner, 2026-11-15; `failsClosed` in `engine.ts`): a plugin handler's
 // on every `blockingBefore` event (an agent could otherwise crash a plugin's `PreCommand` guard
 // with crafted input and get its call through), and any layer's on `PreMerge` and `PreRender`
@@ -40,6 +53,15 @@ const WHY: Readonly<Record<PluginBlockState, string>> = {
   unreadable: "has a manifest the server cannot read",
   storeMissing: "has its plugin files missing",
 };
+
+/** The states in which an advisory handler lapses instead of blocking (OD1): its manifest was read. */
+export const LAPSES_WHEN_ADVISORY: ReadonlySet<PluginBlockState> = new Set<PluginBlockState>(["crashLoop", "revoked"]);
+
+/** A lapsed advisory handler's notice detail: the plugin, its state and (a project's loop) the project. */
+export function lapsedDetail(id: string, state: PluginBlockState, projectId?: string): string {
+  const where = state === "crashLoop" && projectId !== undefined ? ` in project ${projectId}` : "";
+  return `the plugin ${id} ${WHY[state]}${where}; its handler is advisory (onTimeout: allow), so it did not run and the call went on`;
+}
 
 /** What a `storeMissing` fix names: the installed version, and whether the plugin comes with the app (restored at start). */
 export interface PluginInstall {

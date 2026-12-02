@@ -4,7 +4,7 @@
 //! never acquires a lease by itself, and it outlives the lease's re-acquisition (the next
 //! write's), so a lease taken while bound is kept too.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::time::{Duration, Instant};
 

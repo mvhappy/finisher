@@ -3,7 +3,7 @@
 //! `collect` event per change), kept by older Finishers' rewrites, and left as it was when
 //! the file cannot be read.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 

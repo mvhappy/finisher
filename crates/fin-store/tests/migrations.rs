@@ -1,7 +1,7 @@
 //! DB versioning: `application_id`/`user_version`, refusals that leave the file untouched,
 //! pre-migration backups and migration 0001 (the sub-project 2 layout → hashed records).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

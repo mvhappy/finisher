@@ -5,7 +5,7 @@
 //! has a prefix of the group applies it. Most cases cut small chunks through the test hook
 //! (`drop_many_in_chunks_for_test`); one runs at the real size.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 
