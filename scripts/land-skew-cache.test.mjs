@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLASSES } from "./build-skew-next.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { CacheFault, cacheOp, cargoConfigs, CLIENT_KEY_FILES, clientKey, clientParts, copyVerified, entryName, gitlinks, jsSurface, KEEP, KEY_FILES, LOCK_FILES, nextParts, parts, pinnedToolchain, problem, prune, readStamp, restoreOrBuild, skewKey, rustcVersion, store } from "./land-skew-cache.mjs";
+import { CacheFault, cacheOp, cargoConfigs, CLIENT_KEY_FILES, clientKey, clientParts, copyVerified, entryName, gitlinks, jsSurface, KEEP, KEY_FILES, LOCK_FILES, nextParts, parts, pinnedToolchain, problem, prune, readStamp, removeIfBad, restoreOrBuild, skewKey, rustcVersion, store } from "./land-skew-cache.mjs";
 import { spawnSync } from "node:child_process";
 
 const COMMIT = "c0ffee";
@@ -66,7 +66,7 @@ test("a miss builds both, stores only what the harness reads, cleans the build u
   const first = run({ root, cacheDir, target: t1, builtFrom: "abc", cleanup: () => cleanups++ });
   assert.deepEqual([first.r.hit, first.client, first.next, cleanups], [false, 1, 1, 1]);
   assert.equal(problem(first.r.entry, first.r.key, nextParts()), null);
-  assert.equal(problem(first.r.clientEntry, clientKey(root, COMMIT), clientParts(COMMIT)), null);
+  assert.equal(problem(first.r.clientEntry, clientKey(root, COMMIT, { buildDir: fixtureRoot({}) }), clientParts(COMMIT)), null);
   assert.equal(existsSync(join(first.r.entry, "skew-next/additive/target")), false, "no build tree in the cache");
   assert.equal(existsSync(join(t1, "skew-next/additive/target")), false, "the target holds the stored parts only");
   assert.equal(readStamp(first.r.entry).builtFrom, "abc");
@@ -121,7 +121,7 @@ test("a check killed in its build (exit 75, a failed cargo) leaves the landed bu
   assert.throws(() => run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "B2", accept: () => "the cached additive addon exports differ", failNext: "disk below the floor (exit 75)", cleanup: () => cleaned++ }), /exit 75/);
   assert.equal(cleaned, 1);
   const names = readdirSync(cacheDir).filter((n) => n !== ".lock").sort();
-  assert.deepEqual(names, [entryName("client", clientKey(root, COMMIT)), entryName("next", skewKey(root), "L1")]);
+  assert.deepEqual(names, [entryName("client", clientKey(root, COMMIT, { buildDir: fixtureRoot({}) })), entryName("next", skewKey(root), "L1")]);
   const next = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L3" });
   assert.deepEqual([next.r.hit, next.next, next.client], [true, 0, 0]);
 });
@@ -209,7 +209,7 @@ test("an entry another check evicts while this one builds the other part changes
   const cacheDir = join(fixtureRoot({}), "skew");
   run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
   const target = fixtureRoot({});
-  const clientEntry = join(cacheDir, entryName("client", clientKey(root, COMMIT)));
+  const clientEntry = join(cacheDir, entryName("client", clientKey(root, COMMIT, { buildDir: fixtureRoot({}) })));
   // The client is a hit; the servers one step ahead are refused and rebuilt, and meanwhile another
   // check's prune evicts the client entry this run picked.
   const r = run({ root, cacheDir, target, builtFrom: "L2", tag: "2", accept: () => "the cached additive addon exports differ", buildNext: () => (rmSync(clientEntry, { recursive: true, force: true }), builtNext(target, "2")) });
@@ -405,4 +405,54 @@ test("registry tokens and other credentials are never part of a key (nor hashed)
     assert.equal(skewKey(tree(), opts({ [v]: "s3cr3t" })), k, v);
     assert.equal(clientKey(tree(), COMMIT, opts({ [v]: "s3cr3t" })), clientKey(tree(), COMMIT, opts({})), v);
   }
+});
+
+test("a good entry this run failed to copy (its own disk) is never removed; a bad one is (#1047 round 3, 1)", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const { r } = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  assert.equal(removeIfBad(r.entry, r.key, nextParts()), false);
+  assert.ok(existsSync(r.entry), "a staging-side failure leaves the landed build alone");
+  writeFileSync(join(r.entry, "skew-next/additive/addon/f.bin"), "corrupt");
+  assert.equal(removeIfBad(r.entry, r.key, nextParts()), true);
+  assert.equal(existsSync(r.entry), false);
+});
+
+test("prune skips entries another writer removes while it runs (#1047 round 3, 2)", () => {
+  const cacheDir = fixtureRoot({});
+  for (const n of ["next-k-a", "next-k-b", "next-k-c", "next-k-d"]) {
+    mkdirSync(join(cacheDir, n));
+    writeFileSync(join(cacheDir, n, "stamp.json"), "{}");
+  }
+  // While prune reads the first entry, another writer removes the rest.
+  let once = false;
+  const first = () => {
+    if (!once) for (const n of ["next-k-b", "next-k-c", "next-k-d"]) rmSync(join(cacheDir, n), { recursive: true, force: true });
+    once = true;
+    return false;
+  };
+  assert.doesNotThrow(() => prune(cacheDir, { first }));
+});
+
+test("a staging dir a killed run left under the target goes after a day (#1047 round 3, 3)", () => {
+  const root = tree();
+  const target = fixtureRoot({});
+  const old = join(target, ".skew-stage-killed");
+  mkdirSync(old);
+  const longAgo = new Date(Date.UTC(2025, 0, 1));
+  utimesSync(old, longAgo, longAgo);
+  const fresh = join(target, ".skew-stage-running");
+  mkdirSync(fresh);
+  run({ root, cacheDir: join(fixtureRoot({}), "skew"), target, builtFrom: "L1" });
+  assert.equal(existsSync(old), false);
+  assert.ok(existsSync(fresh), "another run's may be in use");
+});
+
+test("an entry that holds a link is not used: its text says nothing of what it points at (#1047 round 3, nit)", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  const { r } = run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  rmSync(join(r.entry, "skew-next/additive/addon/f.bin"));
+  symlinkSync("/etc/hostname", join(r.entry, "skew-next/additive/addon/f.bin"));
+  assert.match(problem(r.entry, r.key, nextParts()), /f\.bin is a link/);
 });

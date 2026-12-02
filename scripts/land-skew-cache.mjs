@@ -58,7 +58,7 @@ export const CLIENT_KEY_FILES = Object.freeze(["third_party/skew-client.json", "
 /** The tree's dependency pins the servers one step ahead build with: hashed whole. */
 export const LOCK_FILES = Object.freeze(["Cargo.lock", "pnpm-lock.yaml"]);
 /** CARGO_* and RUST* variables that do not change what is built (where, how many jobs, how it prints). */
-export const ENV_NOISE = /^(CARGO_TARGET_DIR|CARGO_BUILD_JOBS|CARGO_TERM_.+|CARGO_HOME|CARGO_MAKEFLAGS|CARGO_LOG|RUST_LOG|RUST_BACKTRACE|RUST_LIB_BACKTRACE|RUST_TEST_THREADS|RUST_MIN_STACK|RUSTUP_HOME)$/;
+export const ENV_NOISE = /^(CARGO_TARGET_DIR|CARGO_BUILD_JOBS|CARGO_INCREMENTAL|CARGO_PROFILE_.+_INCREMENTAL|CARGO_TERM_.+|CARGO_HOME|CARGO_MAKEFLAGS|CARGO_LOG|RUST_LOG|RUST_BACKTRACE|RUST_LIB_BACKTRACE|RUST_TEST_THREADS|RUST_MIN_STACK|RUSTUP_HOME)$/;
 /** Variables never hashed nor logged: registry tokens and other credentials. */
 export const ENV_SECRET = /(TOKEN|SECRET|PASSWORD|CREDENTIAL)/i;
 /** Other variables the C builds of the codec crates read. */
@@ -124,11 +124,15 @@ export function pinnedToolchain(root, commit, env = process.env) {
 }
 
 /** The cache key of the pinned client's build at `commit`. */
-export function clientKey(root, commit, { env = process.env, toolchain = rustcVersion, pinned = pinnedToolchain } = {}) {
+export function clientKey(root, commit, { env = process.env, toolchain = rustcVersion, pinned = pinnedToolchain, buildDir = root } = {}) {
   const h = createHash("sha256").update(`land-skew-cache ${CACHE_VERSION} client ${commit}\n`);
   for (const f of CLIENT_KEY_FILES) h.update(`${f} ${fileHash(join(root, f))}\n`);
   h.update(`pinned toolchain\n${pinned(root, commit, env)}\n`);
-  h.update(buildContext(root, env, toolchain));
+  // The pinned tree's own cargo config (from the commit), and those cargo reads above where it is
+  // built (`buildDir`, the step's target dir: the old tree is checked out under it) and CARGO_HOME's.
+  const own = spawnSync("git", ["show", `${commit}:.cargo/config.toml`], { cwd: root, encoding: "utf8" });
+  h.update(`pinned config ${own.status === 0 ? sha256(own.stdout) : "-"}\n`);
+  h.update(buildContext(buildDir, env, toolchain));
   return h.digest("hex");
 }
 
@@ -227,6 +231,9 @@ export function problem(entry, key, list) {
     for (const p of list) if (!existsSync(join(entry, p))) return `${p} is missing`;
     const want = Object.keys(stamp.files ?? {}).sort();
     const have = files(entry).filter((f) => f !== "stamp.json");
+    // A link's text says nothing of what it points at: an entry holds none.
+    const link = have.find((f) => lstatSync(join(entry, f)).isSymbolicLink());
+    if (link) return `${link} is a link`;
     if (want.join("\n") !== have.join("\n")) return "its files are not the ones the stamp lists";
     for (const f of want) if (digest(join(entry, f)) !== stamp.files[f]) return `${f} changed since it was stored`;
     return null;
@@ -261,7 +268,12 @@ export function store(cacheDir, name, target, list, stampExtra = {}, { keep = ()
           rmSync(tmp, { recursive: true, force: true });
           return entry;
         }
-        rmSync(entry, { recursive: true, force: true });
+        try {
+          rmSync(entry, { recursive: true, force: true });
+        } catch (e) {
+          // Another writer renamed its entry in while this one was being removed: the rename below keeps it.
+          if (e.code !== "ENOTEMPTY" && e.code !== "ENOENT") throw e;
+        }
       }
       hooks.beforeRename?.(entry);
       try {
@@ -317,20 +329,44 @@ export function prune(cacheDir, { keep = KEEP, first = () => false, now = Date.n
     removed.admit = true;
     if (!existsSync(cacheDir)) return removed;
     const kinds = { next: [], client: [] };
-    const drop = (name) => (rmSync(join(cacheDir, name), { recursive: true, force: true }), removed.push(name));
+    // Another writer may remove or replace an entry at any point here: one gone meanwhile is skipped.
+    const gone = (e) => e?.code === "ENOENT" || e?.code === "ENOTEMPTY";
+    const drop = (name) => {
+      try {
+        rmSync(join(cacheDir, name), { recursive: true, force: true });
+        removed.push(name);
+      } catch (e) {
+        if (!gone(e)) throw e;
+      }
+    };
+    const mtime = (p) => {
+      try {
+        return statSync(p).mtimeMs;
+      } catch (e) {
+        if (gone(e)) return null;
+        throw e;
+      }
+    };
     for (const name of readdirSync(cacheDir)) {
       const p = join(cacheDir, name);
-      if (name.startsWith(".tmp-") || name.startsWith(".stage-")) {
-        if (now - statSync(p).mtimeMs > 86_400_000) drop(name);
+      if (name.startsWith(".tmp-")) {
+        const t = mtime(p);
+        if (t !== null && now - t > 86_400_000) drop(name);
         continue;
       }
       const kind = name.startsWith("next-") ? "next" : name.startsWith("client-") ? "client" : null;
-      // Without a stamp (another writer removing it, or a leftover): garbage once it is an hour old.
-      if (kind === null) drop(name);
-      else if (!existsSync(join(p, "stamp.json"))) {
-        if (now - statSync(p).mtimeMs > 3_600_000) drop(name);
+      if (kind === null) {
+        drop(name);
+        continue;
       }
-      else if (name !== incoming?.name) kinds[kind].push({ name, used: statSync(join(p, "stamp.json")).mtimeMs, first: first(name, readStamp(p)) });
+      const used = mtime(join(p, "stamp.json"));
+      if (used === null) {
+        // Without a stamp (another writer removing it, or a leftover): garbage once it is an hour old.
+        const t = mtime(p);
+        if (t !== null && now - t > 3_600_000) drop(name);
+        continue;
+      }
+      if (name !== incoming?.name) kinds[kind].push({ name, used, first: first(name, readStamp(p)) });
     }
     if (incoming) kinds[incoming.kind].push({ name: incoming.name, used: Infinity, first: incoming.first, incoming: true });
     for (const list of Object.values(kinds)) {
@@ -344,6 +380,18 @@ export function prune(cacheDir, { keep = KEEP, first = () => false, now = Date.n
     }
     return removed;
   });
+}
+
+/**
+ * Removes the entry at `entry` only when it is itself bad, never one a run failed to copy (its own
+ * disk, or another writer replacing it): the source is checked again first. True when it went.
+ */
+export function removeIfBad(entry, key, list) {
+  if (problem(entry, key, list) === null) return false;
+  try {
+    rmSync(entry, { recursive: true, force: true });
+  } catch {} // removed or replaced by another writer meanwhile
+  return true;
 }
 
 const touch = (entry) => {
@@ -365,9 +413,16 @@ const touch = (entry) => {
  */
 export function restoreOrBuild({ root, cacheDir, target, commit, buildNext, buildClient, cleanup = () => {}, accept = () => null, landed = () => true, builtFrom = null, write = true, log = console.log, keys = {} }) {
   const key = keys.next ?? skewKey(root);
-  const ckey = commit ? (keys.client ?? clientKey(root, commit)) : null;
+  const ckey = commit ? (keys.client ?? clientKey(root, commit, { buildDir: target })) : null;
   const first = (name, stamp) => name.startsWith(`next-${key}-`) && stamp?.key === key && landed(stamp);
+  // Staging dirs of runs killed mid-copy (kill -9 skips the finally below) go after a day.
+  try {
+    for (const n of existsSync(target) ? readdirSync(target) : []) {
+      if (n.startsWith(".skew-stage-") && Date.now() - statSync(join(target, n)).mtimeMs > 86_400_000) rmSync(join(target, n), { recursive: true, force: true });
+    }
+  } catch {} // a leftover is only space; the run goes on
   const stage = cacheOp("making a staging dir", () => (mkdirSync(target, { recursive: true }), mkdtempSync(join(target, ".skew-stage-"))));
+  let copies = 0;
   try {
     if (write) prune(cacheDir, { first });
     let names = [];
@@ -385,7 +440,7 @@ export function restoreOrBuild({ root, cacheDir, target, commit, buildNext, buil
     };
     let next = null;
     for (const n of names.filter((x) => x.startsWith(`next-${key}-`)).sort((a, b) => used(b) - used(a))) {
-      const copy = join(stage, `next-${n.slice(-12)}`);
+      const copy = join(stage, `next-${copies++}`);
       const bad = copyVerified(join(cacheDir, n), copy, key, nextParts());
       const why = bad ?? accept(copy, readStamp(copy));
       if (why === null) {
@@ -393,7 +448,7 @@ export function restoreOrBuild({ root, cacheDir, target, commit, buildNext, buil
         break;
       }
       log(`land-skew-cache: ${key.slice(0, 12)} entry not used (${n.slice(-12)}: ${why})`);
-      if (bad !== null && write) cacheOp("removing a bad entry", () => rmSync(join(cacheDir, n), { recursive: true, force: true }));
+      if (bad !== null && write) removeIfBad(join(cacheDir, n), key, nextParts());
     }
     let client = null;
     if (ckey) {
