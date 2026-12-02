@@ -50,6 +50,8 @@ mod model_languages;
 mod models_gate;
 #[path = "node_excluded.rs"]
 mod node_excluded;
+#[path = "panel_tables.rs"]
+mod panel_tables;
 #[path = "permission.rs"]
 mod permission;
 #[path = "platform_excluded.rs"]
@@ -87,3 +89,7 @@ mod ui_themes;
 mod ui_vocab;
 #[path = "validate.rs"]
 mod validate;
+#[path = "validate_agent_content.rs"]
+mod validate_agent_content;
+#[path = "validate_command_text.rs"]
+mod validate_command_text;

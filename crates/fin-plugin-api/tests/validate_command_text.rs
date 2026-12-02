@@ -6,7 +6,7 @@
 //! prints and what an agent's tool description says is therefore a token, never a terminal
 //! sequence or a hidden instruction.
 
-mod support;
+use crate::support;
 
 use fin_plugin_api::{Invalid, Manifest, PackageFiles, SourceClass, validate};
 use serde_json::{Value, json};
