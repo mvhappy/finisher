@@ -154,10 +154,9 @@ land_font_cache() {
     local tmp
     tmp=$(mktemp -d "$FIN_LAND_FONT_CACHE.tmp.XXXXXX") || return 1
     cargo run -q --release -p fin-fonts --example warm_cache -- "$tmp" || { rm -rf "$tmp"; return 1; }
-    # mv onto a missing name is atomic; when another check got there first, keep its cache.
-    if mv -T "$tmp" "$FIN_LAND_FONT_CACHE" 2>/dev/null; then :
-    elif [ ! -e "$FIN_LAND_FONT_CACHE" ]; then mv "$tmp" "$FIN_LAND_FONT_CACHE" || return 1 # no `mv -T` (macOS)
-    else rm -rf "$tmp"; fi
+    # rename(2) onto a missing name is atomic and fails onto a filled one, where another check got
+    # there first: keep its cache. node, not `mv`: macOS has no `mv -T`, and a check-then-mv races.
+    node -e 'require("fs").renameSync(process.argv[1], process.argv[2])' "$tmp" "$FIN_LAND_FONT_CACHE" 2>/dev/null || rm -rf "$tmp"
     [ -d "$FIN_LAND_FONT_CACHE" ] || return 1
   fi
   touch "$FIN_LAND_FONT_CACHE.ok"
