@@ -5,10 +5,10 @@
 // Tests drive the host and inspect job directories and process state by path; none is a
 // library reader (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
-mod host_support;
+use crate::host_support;
 
 use std::collections::BTreeMap;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use fin_jobhost::*;
@@ -310,7 +310,28 @@ fn stall_is_detected() {
 
 #[test]
 fn progress_keeps_a_job_from_stalling() {
-    let mut h = host();
+    // The stall is measured on a clock the test moves: 200 ms per `progress`, as the host
+    // hands it on (after recording it). The 20 progress messages take the job 4 s past its
+    // watch on that clock, 13 stalls' worth, while no gap between two of them reaches one,
+    // however a loaded host schedules the worker.
+    let step = Duration::from_millis(200);
+    let clock = Arc::new(TestClock::new());
+    let (c, moved) = (Arc::clone(&clock), Arc::clone(&clock));
+    let mut h = host_observed(
+        |o| o.deadline_clock_for_test = Some(Arc::new(move || c.now())),
+        move |e| {
+            if matches!(
+                e,
+                HostEvent::Message {
+                    msg: WorkerMsg::Progress(_),
+                    ..
+                }
+            ) {
+                moved.advance(step);
+            }
+        },
+    );
+    h.clocked = true;
     let g = h.group();
     let p = h.worker(g);
     h.hello(p);
@@ -327,6 +348,7 @@ fn progress_keeps_a_job_from_stalling() {
     h.host.watch(p, Some(w));
     h.result(p);
     assert_eq!(h.exit(p).reason, ExitReason::Exited);
+    assert_eq!(clock.offset(), step * 20, "every progress moved the clock");
 }
 
 #[test]
@@ -524,6 +546,32 @@ fn exit_reports_code_and_signal() {
         assert_eq!(exit.reason, ExitReason::Exited, "{how}");
         assert_eq!((exit.code, exit.signal), (code, signal), "{how}");
     }
+}
+
+/// A worker's last line reaches the host before its `Exit`, however long the stdout reader
+/// goes unscheduled after its pipe filled: the exit drain ends only on an empty pipe, never
+/// on a reader that is still marked waiting while the line sits in the pipe.
+#[test]
+fn last_line_before_exit_survives_a_stalled_reader() {
+    let mut h = host_with(|o| {
+        o.timing.exit_drain_ms = 20;
+        // Each stdout read starts 600 ms after the reader marks itself waiting: the worker
+        // writes `begin` and exits inside that stall, 30 drain windows before the read.
+        o.reader_stall_for_test = Some(Duration::from_millis(600));
+    });
+    let g = h.group();
+    let p = h.worker(g);
+    h.hello(p);
+    h.start(
+        p,
+        "test.crash",
+        json!({ "items": ["a"], "poison": ["a"], "how": "exit" }),
+    );
+    assert!(
+        matches!(h.message(p), WorkerMsg::Begin { .. }),
+        "the line written before the exit comes before it"
+    );
+    assert_eq!(h.exit(p).code, Some(3));
 }
 
 #[test]
@@ -760,44 +808,78 @@ fn background_worker(h: &TestHost) -> ProcId {
 
 /// `hung_ms` scales with the worker's QoS class (spec 5 §6.2, Gitea #84): ×20 at macOS
 /// background QoS, ×1 elsewhere.
+///
+/// The limit runs on a clock the test moves (#1015). Two background workers fall silent
+/// after their progress; one carries a stall watch due 1 ms before the scaled limit. At that
+/// time the stall ends it, the hung check not yet due; 1 ms later the other is hung.
 #[test]
 fn hung_limit_scales_with_background_qos() {
-    let mut h = host_with(|o| o.timing.hung_ms = 300);
-    let p = background_worker(&h);
-    h.hello(p);
-    h.start(p, "test.hang", json!({}));
-    let exit = h.exit(p);
-    assert_eq!(exit.reason, ExitReason::Hung);
     let scale = fin_jobs::qos::QosClass::Background.deadline_scale() as u64;
-    assert!(exit.lifetime_ms >= 300 * scale, "{exit:?}");
-    assert!(exit.lifetime_ms < 300 * scale + 5_000, "{exit:?}");
+    let limit = Duration::from_millis(300 * scale);
+    let ms = Duration::from_millis(1);
+    let clock = Arc::new(TestClock::new());
+    let mut h = host_clocked(&clock, |o| o.timing.hung_ms = 300);
+    let mut silent = || {
+        let p = background_worker(&h);
+        h.hello(p);
+        h.start(p, "test.hang", json!({}));
+        assert!(matches!(h.message(p), WorkerMsg::Progress(_)));
+        p
+    };
+    let (early, late) = (silent(), silent());
+    // Both readers wait on their pipes before the clock moves: a wait marked after a move
+    // starts the silence at the moved time (#1015).
+    h.until_reader_waits(early);
+    h.until_reader_waits(late);
+    let stall = u32::try_from((limit - ms).as_millis()).unwrap();
+    let w = Watch {
+        job: "j1".into(),
+        stall_ms: Some(stall),
+        timeout_ms: None,
+    };
+    h.host.watch(early, Some(w));
+    clock.advance(limit - ms);
+    assert_eq!(h.exit(early).reason, ExitReason::Stalled);
+    clock.advance(ms);
+    assert_eq!(h.exit(late).reason, ExitReason::Hung);
 }
 
 /// `promote` brings a background worker's hung limit back to the utility one at once. Only
 /// macOS exercises it: on Linux and Windows the background scale is 1, so the limit never
 /// changed and this passes trivially.
+///
+/// The hung limit runs on a clock the test moves: the worker, silent after its progress, is
+/// declared hung once the clock passes the utility limit, a twentieth of the background one
+/// on macOS, however long a loaded host keeps the background worker from running.
 #[test]
 fn promote_restores_the_utility_hung_limit() {
-    let mut h = host_with(|o| o.timing.hung_ms = 300);
+    let clock = Arc::new(TestClock::new());
+    let mut h = host_clocked(&clock, |o| o.timing.hung_ms = 300);
     let p = background_worker(&h);
     h.hello(p);
     h.start(p, "test.hang", json!({}));
     assert!(matches!(h.message(p), WorkerMsg::Progress(_)));
-    let at = std::time::Instant::now();
+    // `send` applies the utility limit before it returns.
     h.host.send(p, &HostMsg::Promote {}).unwrap();
+    // The silence starts on the test clock when the reader waits on the pipe again, after
+    // it has handed on the progress: the clock moves only once it does (#1015).
+    h.until_reader_waits(p);
+    clock.advance(Duration::from_millis(300));
     let exit = h.exit(p);
     assert_eq!(exit.reason, ExitReason::Hung);
-    assert!(at.elapsed() < Duration::from_millis(3_000), "{exit:?}");
 }
 
 /// The worker lowers itself after `hello` and a `promote` raises it to utility: its class and
 /// the encoder's hang deadline (2 s at its base) follow.
 #[test]
 fn promote_raises_a_background_worker_to_utility() {
-    let mut h = host();
+    // The host's deadlines wait for the test's clock and the job for its `promote` (no
+    // `waitMs`): a loaded host may keep the background worker from running for any time.
+    let clock = Arc::new(TestClock::new());
+    let mut h = host_clocked(&clock, |_| {});
     let p = background_worker(&h);
     h.hello(p);
-    h.start(p, "test.qos", json!({ "waitMs": 20_000 }));
+    h.start(p, "test.qos", json!({}));
     let WorkerMsg::Progress(_) = h.message(p) else {
         panic!("progress first")
     };
@@ -818,7 +900,9 @@ fn promote_raises_a_background_worker_to_utility() {
 /// Without a `promote`, a background worker's encoder deadline is the scaled one.
 #[test]
 fn background_worker_encoder_deadline_scales() {
-    let mut h = host();
+    // As in `promote_raises_a_background_worker_to_utility`, nothing waits on the wall clock.
+    let clock = Arc::new(TestClock::new());
+    let mut h = host_clocked(&clock, |_| {});
     let p = background_worker(&h);
     h.hello(p);
     h.start(p, "test.qos", json!({ "waitMs": 0 }));

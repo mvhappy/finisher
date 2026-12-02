@@ -7,8 +7,33 @@
 //! even empty, contributes its kind (as `hooks`); an `overlays` or `surfaces` naming no target
 //! contributes nothing (as an empty `ui`).
 //!
-//! The entries are untyped JSON for now: the 8K tasks that define each surface's shape replace
-//! them with its type.
+//! Status items, badges, toasts, panes, inspectors and rail items are typed ([`surfaces`], over
+//! the closed vocabulary of [`vocab`], host context of [`context`] and the expression form of
+//! [`expr`]; plan 8K Task 2), and so are handles, tools and overlays ([`handles`], [`tools`],
+//! [`overlays`], over the coordinate spaces of [`spaces`] and the mark shapes of [`marks`]; plan
+//! 8K Task 3), themes, layouts, menus and keys (Tasks 4–5), and editors, cards and panels
+//! ([`editors`], [`cards`], [`panels`]; Task 6, panels still unconsumed).
+
+pub mod cards;
+pub mod chords;
+pub mod context;
+pub mod editors;
+pub mod expr;
+pub mod handles;
+pub mod keys;
+pub mod marks;
+pub mod overlays;
+pub mod panels;
+pub mod selection;
+pub mod spaces;
+pub mod state;
+pub mod surfaces;
+pub mod tables;
+pub mod themes;
+pub mod tokens;
+pub mod tools;
+pub mod vocab;
+pub mod zones;
 
 use std::collections::BTreeSet;
 
@@ -17,6 +42,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::contribution::ContributionKind;
+pub use cards::Card;
+pub use editors::Editor;
+pub use handles::{Handle, HandleShape};
+pub use keys::{Keybinding, Keymap, MenuEntry};
+pub use overlays::{ClipOverlay, Overlay};
+pub use panels::Panel;
+pub use surfaces::{
+    Badge, BadgeTarget, Inspector, InspectorEntry, Pane, RailBrowser, RailItem, RailTarget,
+    StatusItem, Toast, ToastLevel,
+};
+pub use themes::{ThemeBase, ThemeContribution};
+pub use tokens::{LockedCategory, LockedToken, TokenCategory, TokenKind, TokenRole, TokenValue};
+pub use tools::{Draft, PickTarget, Tool, ToolCommit};
+pub use zones::{DensitySize, DockAssignment, DockZone, LayoutContribution};
 
 /// The keys of `contributes.ui`.
 pub const UI_KEYS: &[&str] = &[
@@ -46,7 +85,7 @@ pub const UI_OVERLAY_KEYS: &[&str] = &["timeline", "preview", "clip"];
 pub const NULL_MEMBER: &str = "null is not a UI contribution (leave the key out)";
 
 /// A member that, when present, is a value: `Some` of it; `null` is [`NULL_MEMBER`].
-fn not_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn not_null<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     Option::<T>::deserialize(d)?
@@ -73,8 +112,8 @@ pub struct UiContributions {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub inspectors: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Inspector>")]
+    pub inspectors: Option<Vec<Inspector>>,
     /// Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind
     /// `ui.overlays.clip`).
     #[serde(
@@ -90,80 +129,80 @@ pub struct UiContributions {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub rail_items: Option<Vec<Value>>,
+    #[schemars(with = "Vec<RailItem>")]
+    pub rail_items: Option<Vec<RailItem>>,
     /// Kind `ui.menus`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub menus: Option<Vec<Value>>,
+    #[schemars(with = "Vec<MenuEntry>")]
+    pub menus: Option<Vec<MenuEntry>>,
     /// Kind `ui.keybindings`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub keybindings: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Keybinding>")]
+    pub keybindings: Option<Vec<Keybinding>>,
     /// Kind `ui.keymaps`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub keymaps: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Keymap>")]
+    pub keymaps: Option<Vec<Keymap>>,
     /// Kind `ui.themes`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub themes: Option<Vec<Value>>,
+    #[schemars(with = "Vec<ThemeContribution>")]
+    pub themes: Option<Vec<ThemeContribution>>,
     /// Kind `ui.layouts`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub layouts: Option<Vec<Value>>,
+    #[schemars(with = "Vec<LayoutContribution>")]
+    pub layouts: Option<Vec<LayoutContribution>>,
     /// Kind `ui.panels`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub panels: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Panel>")]
+    pub panels: Option<Vec<Panel>>,
     /// Kind `ui.handles`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub handles: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Handle>")]
+    pub handles: Option<Vec<Handle>>,
     /// Kind `ui.tools`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub tools: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Tool>")]
+    pub tools: Option<Vec<Tool>>,
     /// Kind `ui.editors`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub editors: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Editor>")]
+    pub editors: Option<Vec<Editor>>,
 }
 
 /// `contributes.ui.surfaces`.
@@ -175,37 +214,37 @@ pub struct UiSurfaces {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub status_items: Option<Vec<Value>>,
+    #[schemars(with = "Vec<StatusItem>")]
+    pub status_items: Option<Vec<StatusItem>>,
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub badges: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Badge>")]
+    pub badges: Option<Vec<Badge>>,
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub toasts: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Toast>")]
+    pub toasts: Option<Vec<Toast>>,
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub panes: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Pane>")]
+    pub panes: Option<Vec<Pane>>,
     /// Kind `ui.surfaces.cards`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub cards: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Card>")]
+    pub cards: Option<Vec<Card>>,
 }
 
 /// `contributes.ui.overlays`.
@@ -217,23 +256,23 @@ pub struct UiOverlays {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub timeline: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Overlay>")]
+    pub timeline: Option<Vec<Overlay>>,
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub preview: Option<Vec<Value>>,
+    #[schemars(with = "Vec<Overlay>")]
+    pub preview: Option<Vec<Overlay>>,
     /// Kind `ui.overlays.clip`.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Vec<Value>")]
-    pub clip: Option<Vec<Value>>,
+    #[schemars(with = "Vec<ClipOverlay>")]
+    pub clip: Option<Vec<ClipOverlay>>,
 }
 
 impl UiContributions {

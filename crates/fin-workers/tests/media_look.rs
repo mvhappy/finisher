@@ -4,8 +4,8 @@
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use std::path::Path;
 use std::time::Instant;
@@ -1451,7 +1451,7 @@ fn warm_worker_retired_after_decoder_hang() {
     }
     let fx = Fixture::new();
     let params = fx.params(&[r("1/3")]);
-    let mut env = worker_env();
+    let mut env = media_support::unscaled_worker_env();
     env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
     let mut p = spawn_with(&["media", "--warm"], &env);
     assert!(p.hello().warm);

@@ -1,6 +1,7 @@
 // The fin-node napi binding (crates/fin-node): only re-exports of the feature files beside it,
 // sorted. A wrapper goes in its feature's file (`.js` and `.d.ts`), never here;
 // test/exports-pin.test.ts pins the names.
+export * from "./agent-content.js";
 export * from "./analysis-cache.js";
 export * from "./asset-place.js";
 export * from "./beneath.js";
@@ -8,6 +9,7 @@ export * from "./canonical.js";
 export * from "./credential.js";
 export * from "./engine.js";
 export * from "./fonts.js";
+export * from "./ingest.js";
 export * from "./jobhost.js";
 export * from "./journal.js";
 export * from "./library.js";

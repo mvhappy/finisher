@@ -4,7 +4,7 @@
 //! effect edits under an undo of a move, and a merged removal-and-undo of each kind of
 //! entity (effect, marker, track, timeline, asset, bin, style) over the target's edit of it.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

@@ -345,12 +345,25 @@ fn task_priority(pid: u32) -> i32 {
     }
 }
 
+/// XNU's base priority of the utility QoS tier (`BASEPRI_UTILITY`, osfmk/kern/sched.h): a
+/// utility worker runs at it, or at its parent's priority when that is already lower.
+#[cfg(target_os = "macos")]
+const UTILITY_PRIORITY: i32 = 20;
+
+/// XNU's ceiling for a throttled (darwin background) task (`MAXPRI_THROTTLE`).
+#[cfg(target_os = "macos")]
+const THROTTLED_PRIORITY: i32 = 4;
+
 /// macOS: utility and background run below normal; background is spawned at utility and
-/// lowers itself after `hello` (fin_jobs::qos), so it is polled for. Priorities move with
-/// load, so each comparison is retried for a while rather than read once.
+/// lowers itself after `hello` (fin_jobs::qos), so it is polled for. Each is measured against
+/// this test process's own priority (#1030): a niced caller (`heavy`, `nice -n 15`) gives its
+/// workers a lower base, and a QoS tier only caps the priority, so normal is the caller's own,
+/// utility is exactly the caller's priority capped at utility's, and background is throttled
+/// below both (un-niced, all three differ).
 #[cfg(target_os = "macos")]
 #[test]
 fn qos_nice_applied() {
+    let base = task_priority(std::process::id());
     let mut h = host();
     let mut pids = Vec::new();
     for qos in [Qos::Normal, Qos::Utility, Qos::Background] {
@@ -363,10 +376,19 @@ fn qos_nice_applied() {
     let until = Instant::now() + Duration::from_secs(20);
     loop {
         let prio: Vec<i32> = pids.iter().map(|&p| task_priority(p)).collect();
-        if prio[0] > prio[1] && prio[1] > prio[2] {
+        // A niced caller's priority is at least 11, above the throttle ceiling, so utility
+        // (the caller's priority capped at utility's) always stays above background.
+        if prio[0] == base
+            && prio[1] == base.min(UTILITY_PRIORITY)
+            && prio[2] <= THROTTLED_PRIORITY
+            && prio[2] < prio[1]
+        {
             break;
         }
-        assert!(Instant::now() < until, "QoS lowers the priority: {prio:?}");
+        assert!(
+            Instant::now() < until,
+            "QoS lowers the priority from the caller's {base}: {prio:?}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }

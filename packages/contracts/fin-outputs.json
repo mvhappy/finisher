@@ -30066,11 +30066,12 @@
           "type": "object"
         },
         "SupportClass": {
-          "description": "How a codec direction is served: hardware, software, or not at all.",
+          "description": "How a codec direction is served: hardware, software, not at all, or not known yet (the\nprobe ran out of time, #1018: asked again).",
           "enum": [
             "hw",
             "sw",
-            "none"
+            "none",
+            "unknown"
           ],
           "type": "string"
         },
@@ -45275,7 +45276,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -45302,7 +45303,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -45314,6 +45315,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -45843,7 +45858,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -45870,7 +45885,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -45882,6 +45897,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -46476,7 +46505,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -46503,7 +46532,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -46515,6 +46544,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -67824,10 +67867,19 @@
         "Template": {
           "description": "A format template (`media.templates`): its version and codecs; `note` says why it is not\nsupported here, `unsupported` is the refusal.",
           "properties": {
+            "alias": {
+              "default": null,
+              "description": "The bare name that reaches it (fc §4.4 step 5), when one does.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "audioCodec": {
               "type": "string"
             },
             "name": {
+              "description": "The qualified id `@pub/pack:name`.",
               "type": "string"
             },
             "note": {

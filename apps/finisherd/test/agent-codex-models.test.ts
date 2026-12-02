@@ -129,9 +129,12 @@ describe("models from the app-server", () => {
     const i = { harness: "codex", detected: true, enabled: true, signedIn: true, version: "9.9.9", accountHash: "aaaaaaaa", authMethod: "chatgpt", capabilities: {} } as unknown as ProviderInfo;
     let probes = 0;
     let release: () => void = () => {};
+    let started: () => void = () => {};
     const held = new Promise<void>((r) => (release = r));
+    const running = new Promise<void>((r) => (started = r));
     const w = codexWiring(async () => i, dir, () => false, async () => {
       probes += 1;
+      started();
       await held;
       seedProbe("9.9.9", [{ id: "synth-z", displayName: "Z", isDefault: false }, { id: "synth-a", displayName: "A", isDefault: true }]);
     });
@@ -139,13 +142,40 @@ describe("models from the app-server", () => {
     // A named model plans as before (nothing discovered accepts it): no probe.
     expect(await p.plan(start({ model: "synth-named" }), PEOPLE)).toMatchObject({ model: "synth-named" });
     expect(probes).toBe(0);
+    // Released once the probe runs (#1025): the other planner joins it or, arriving after it, reads its list.
     const both = [p.plan(start(), PEOPLE), p.plan(start(), PEOPLE)];
-    await new Promise((r) => setTimeout(r, 20));
+    await running;
     release();
     expect(await Promise.all(both)).toMatchObject([{ harness: "codex", model: "synth-a", weights: "closed" }, { model: "synth-a" }]);
     expect(probes).toBe(1);
     // The probe's cache answers from now on.
     expect(await p.plan(start(), PEOPLE)).toMatchObject({ model: "synth-a" });
+    expect(probes).toBe(1);
+  });
+
+  test("unnamed_model_seeds_from_probe (#1025): seeds at once join one probe; one taken before a probe that has since succeeded runs none", async () => {
+    const i = { harness: "codex", detected: true, enabled: true, signedIn: true, version: "9.9.9", accountHash: "aaaaaaaa", authMethod: "chatgpt", capabilities: {} } as unknown as ProviderInfo;
+    let probes = 0;
+    let release: () => void = () => {};
+    let started: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const running = new Promise<void>((r) => (started = r));
+    const w = codexWiring(async () => i, dir, () => false, async () => {
+      probes += 1;
+      started();
+      await held;
+      seedProbe("9.9.9", [{ id: "synth-a", displayName: "A", isDefault: true }]);
+    });
+    // Three planners read the empty cache.
+    const [a, b, c] = (await Promise.all([w.planning(), w.planning(), w.planning()])) as Array<{ seed?: () => Promise<readonly CliModel[]> }>;
+    const ids = async (s: Promise<readonly CliModel[]>) => (await s).map((m) => m.id);
+    // a's and b's seeds run while the probe is held: b joins a's.
+    const both = Promise.all([ids(a!.seed!()), ids(b!.seed!())]);
+    await running;
+    release();
+    expect(await both).toEqual([["synth-a"], ["synth-a"]]);
+    // c calls its seed only after that probe settled: it reads the probe's list and runs none.
+    expect(await ids(c!.seed!())).toEqual(["synth-a"]);
     expect(probes).toBe(1);
   });
 

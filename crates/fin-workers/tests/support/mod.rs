@@ -120,14 +120,73 @@ pub struct Proc {
     lines: Receiver<Vec<u8>>,
     host_seq: u64,
     worker_seq: u64,
+    /// Set while a cancelled job is awaited ([`Proc::cancel_and_drive`]): `alive` messages do
+    /// not extend it.
+    end_by: Option<Instant>,
 }
 
 pub fn spawn(family: &str) -> Proc {
     spawn_with(&[family], &[])
 }
 
-/// `fin-workers <args…>` with a cleared environment plus `env`.
+/// `fin-workers <args…>` with a cleared environment plus `env`. Its stderr is dropped, unless
+/// the test runs with `FIN_TEST_WORKER_STDERR_DIR=<dir>`: then each worker's stderr is kept in
+/// a new `<dir>/<test pid>-<n>-<k>.log` (#287: a test worker's backtrace on a fatal signal).
 pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
+    let stderr = match std::env::var_os("FIN_TEST_WORKER_STDERR_DIR") {
+        Some(d) => {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // A new file each time: a reused test pid never truncates an earlier worker's log.
+            let pid = std::process::id();
+            let file = (0..)
+                .map(|k| {
+                    let p = std::path::Path::new(&d).join(format!("{pid}-{n}-{k}.log"));
+                    std::fs::File::create_new(p)
+                })
+                .find(|f| !matches!(f, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists))
+                .unwrap()
+                .unwrap();
+            Stdio::from(file)
+        }
+        None => Stdio::null(),
+    };
+    spawn_inner(args, env, stderr)
+}
+
+/// The worker's stderr, line by line: what a test hook in the worker reports.
+pub struct Stderr(Receiver<String>);
+
+impl Stderr {
+    /// Blocks until the worker writes `line` (other lines are skipped).
+    pub fn wait_for(&self, line: &str) {
+        loop {
+            match self.0.recv_timeout(WAIT) {
+                Ok(l) if l.trim_end() == line => return,
+                Ok(_) => {}
+                Err(e) => panic!("no {line:?} on the worker's stderr: {e:?}"),
+            }
+        }
+    }
+}
+
+/// [`spawn_with`], reading the worker's stderr ([`Stderr::wait_for`]).
+pub fn spawn_watching_stderr(args: &[&str], env: &[(&str, String)]) -> (Proc, Stderr) {
+    let mut p = spawn_inner(args, env, Stdio::piped());
+    let stderr = p.child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if tx.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    (p, Stderr(rx))
+}
+
+fn spawn_inner(args: &[&str], env: &[(&str, String)], stderr: Stdio) -> Proc {
     let mut child = Command::new(BIN)
         .args(args)
         .env_clear()
@@ -135,7 +194,7 @@ pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(stderr)
         .spawn()
         .unwrap();
     let stdout = child.stdout.take().unwrap();
@@ -160,6 +219,7 @@ pub fn spawn_with(args: &[&str], env: &[(&str, String)]) -> Proc {
         lines,
         host_seq: 0,
         worker_seq: 0,
+        end_by: None,
     }
 }
 
@@ -181,7 +241,13 @@ impl Proc {
         loop {
             match self.lines.recv_timeout(WAIT) {
                 Ok(line) => match self.decode(&line) {
-                    WorkerMsg::Alive {} => continue,
+                    WorkerMsg::Alive {} => {
+                        // A worker that is only alive has not ended its job.
+                        assert!(
+                            self.end_by.is_none_or(|t| Instant::now() < t),
+                            "the cancelled job did not end within {WAIT:?}"
+                        );
+                    }
                     m => return Some(m),
                 },
                 Err(RecvTimeoutError::Disconnected) => return None,
@@ -208,6 +274,18 @@ impl Proc {
             job: job.into(),
             reason: CancelReason::Cancel,
         });
+    }
+
+    /// Sends a `cancel` for `job` and reads until the job ends, failing if it takes longer than
+    /// `WAIT` even while the worker keeps sending `alive`: a hang guard (a broken cancel fails
+    /// here, not at the test hang scale's ten-minute deadline), not a timing assertion.
+    #[allow(dead_code, reason = "not every test binary cancels")]
+    pub fn cancel_and_drive(&mut self, job: &str) -> Run {
+        self.end_by = Some(Instant::now() + WAIT);
+        self.cancel(job);
+        let run = self.drive(no_calls);
+        self.end_by = None;
+        run
     }
 
     /// Reads until the job ends, answering each call with `reply(method, params)`. Messages

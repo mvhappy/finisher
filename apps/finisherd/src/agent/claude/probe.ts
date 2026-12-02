@@ -362,7 +362,7 @@ const STATUS_TIMEOUT_MS = 30_000;
  * `claude --settings <file> sandbox status` in the probe's box (`bash-sandbox.ts`): its one
  * JSON line, or `noStatus` when it exits non-zero, prints nothing usable or takes too long.
  */
-async function sandboxStatus(box: SessionSandbox, plan: Omit<LaunchPlan, "dropped">, deps: ProbeDeps): Promise<SandboxProbe> {
+export async function askSandboxStatus(box: Pick<SessionSandbox, "spawn" | "workspace">, plan: Omit<LaunchPlan, "dropped">, deps: ProbeDeps): Promise<SandboxProbe> {
   const settings = plan.argv[plan.argv.indexOf("--settings") + 1]!;
   const r = await Effect.runPromise(
     Effect.result(box.spawn([plan.argv[0]!, "--settings", settings, "sandbox", "status"], { cwd: box.workspace, stdio: "pipe", env: plan.env, ...(deps.extraRead === undefined ? {} : { extraRead: deps.extraRead }) })),
@@ -376,13 +376,20 @@ async function sandboxStatus(box: SessionSandbox, plan: Omit<LaunchPlan, "droppe
   child.stderr.on("data", () => 0);
   child.stdin.on("error", () => 0);
   child.stdin.end();
-  const ended = await Promise.race([child.exited, new Promise<null>((res) => setTimeout(() => res(null), deps.timeoutMs ?? STATUS_TIMEOUT_MS).unref())]);
+  // Read to stdout's end, not to the exit (#1021): `exited` settles at the process's exit, and
+  // under load its last line is still in the pipe then.
+  const drained = new Promise<void>((resolve) => {
+    child.stdout.once("close", resolve);
+    child.stdout.once("end", resolve);
+  });
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<null>((res) => (timer = setTimeout(() => res(null), deps.timeoutMs ?? STATUS_TIMEOUT_MS)).unref());
+  const ended = await Promise.race([Promise.all([child.exited, drained]).then(([e]) => e), timedOut]);
+  clearTimeout(timer);
   if (ended === null) {
     child.kill("SIGKILL");
     return { enabled: false, reason: "noStatus" };
   }
-  // Its last line after the exit (the pipe may hold it a moment).
-  await new Promise((res) => setTimeout(res, 20));
   return ended.code === 0 ? parseSandboxStatus(out) : { enabled: false, reason: "noStatus" };
 }
 
@@ -428,7 +435,7 @@ async function runInstance(box: SessionSandbox, detected: string, path: "stdio" 
     const facts = checkInitialize(answer.response.response, detected);
     if (!("models" in facts)) throw facts;
     // The sandbox's posture here, cost-free (`bash-sandbox.ts`); and its proof, where one can run.
-    const found = deps.bashSandboxKeys === undefined ? undefined : sandboxStatusKnown(detected) ? await sandboxStatus(box, plan, deps) : { enabled: false, reason: "noStatusCommand" };
+    const found = deps.bashSandboxKeys === undefined ? undefined : sandboxStatusKnown(detected) ? await askSandboxStatus(box, plan, deps) : { enabled: false, reason: "noStatusCommand" };
     const proof = found?.enabled === true ? await proveSandbox(box, plan, deps) : undefined;
     // `canary`: proved with #189's refused canary read (an older cache's `pass` was not).
     const bashSandbox = found === undefined ? {} : { bashSandbox: { ...found, ...(proof === undefined ? {} : { proof, canary: true as const }) } };

@@ -5,10 +5,10 @@
 // Tests build fixtures by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
+use crate::media_support;
 #[cfg(target_os = "macos")]
-mod render_support;
-mod support;
+use crate::render_support;
+use crate::support;
 
 use fin_jobs::HostMsg;
 use fin_media::jobs::{EncoderQualityResult, QUALITY_CHECK_VERSION};
@@ -50,7 +50,7 @@ fn the_check_answers_without_a_gpu() {
 fn vt_hardware_qualification_recorded() {
     use fin_media::VideoCodec;
     use fin_media::export::choose::{self, CapsView, Os};
-    use fin_media::export::template::find;
+    use fin_media::export::template::fixture;
     use fin_media::jobs::{CHECK_FRAMES, PSNR_FLOOR, SSIM_FLOOR};
 
     let (caps, checks) = render_support::checked_answer(VideoCodec::H264);
@@ -81,7 +81,7 @@ fn vt_hardware_qualification_recorded() {
     assert_eq!(c.frames, CHECK_FRAMES);
     assert_eq!(c.adapter, row.adapter, "the check names the row's adapter");
     // The verdict in the answer: an export takes VideoToolbox, qualified, and only it.
-    let social = find("social-9x16-1080p").unwrap();
+    let social = fixture("social-9x16-1080p").unwrap();
     let e = choose::encoders(social, &CapsView::V2(&caps), Os::MacOs).unwrap();
     let video: Vec<_> = (e.video.candidates.iter())
         .map(|c| (c.backend.as_str(), c.hw, c.qualified.is_some()))

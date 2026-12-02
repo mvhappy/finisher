@@ -41,9 +41,12 @@ import { type AgentPlaces, agentRoots, checkAgentRoots, codexHomeSpellings, chec
 import { placeAgent, placerFor } from "../src/agent/codex/agent-places.ts";
 import { ALLOWED_METHODS, type CodexRpc, codexRpc, PROBE_METHODS, type ServerNotification } from "../src/agent/codex/rpc.ts";
 import { openHostSandbox, type SandboxedChild, type SessionSandbox, type SessionSandboxDeps } from "../src/agent/sandbox.ts";
+import { hostEnv } from "../src/agent/sandbox-env.ts";
+import { sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { FAKE_CODEX, installFakeCodex } from "./support/fake-codex.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 /** Where `plan`'s roots and `paths` resolve, as an instance's check takes them: in the path worker (`codex/agent-places.ts`, #530). */
 async function placesOf(plan: Parameters<typeof placeAgent>[0], paths: readonly string[]): Promise<AgentPlaces> {
@@ -65,6 +68,17 @@ const PIN = "0.167.0";
 const TARGET = `${process.platform}-${process.arch}`;
 const REAL = fileURLToPath(new URL(`../../../.cache/codex/${PIN}/${TARGET}/codex${WIN ? ".exe" : ""}`, import.meta.url));
 const OS = process.platform;
+/** The probe's launch of `os` on fixed paths, so every OS's answer is asserted on any host (#861). */
+const probePlanOf = (os: NodeJS.Platform, mode: "auto" | "manual"): CodexLaunch => {
+  const win = os === "win32";
+  const root = win ? "C:\\fin" : "/fin";
+  const id = `host-${"0".repeat(26)}`;
+  const dirs = sessionDirs(win ? `${root}\\agents` : `${root}/agents`, id, os);
+  const env = hostEnv({ harness: "codex", dirs, platform: os, parent: win ? { Path: "C:\\Windows\\System32", SystemRoot: "C:\\Windows" } : { PATH: "/usr/bin:/bin" } });
+  return probeLaunch({ env, workspace: win ? `${root}\\project\\workspace\\${id}` : `${root}/project/workspace/${id}` }, os, mode, win ? "codex.exe" : "codex");
+};
+/** The `-c` keys of an argv, in order. */
+const configKeys = (argv: readonly string[]): string[] => argv.flatMap((a, i) => (argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : []));
 
 const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
 beforeAll(() => {
@@ -281,8 +295,10 @@ describe("the probe", () => {
     const r = await run(probeCodex(probeDeps(binary)));
     expect(r.initPending).toBeUndefined();
     const [p] = observed(obs);
-    // No `CODEX_HOME` (plan 7D Task 19): the throwaway `HOME`'s `.codex`.
-    expect(p!.envNames).not.toContain("CODEX_HOME");
+    // No `CODEX_HOME` (plan 7D Task 19): the throwaway `HOME`'s `.codex`; on Windows (#861) it is
+    // named, since Codex reads its home through the profile API there.
+    if (WIN) expect(p!.envNames).toContain("CODEX_HOME");
+    else expect(p!.envNames).not.toContain("CODEX_HOME");
     expect(p!.envNames.filter((n) => /AUTH|TOKEN|API_KEY|STORE/i.test(n))).toEqual([]);
     // Directly: the probe launch adds no variable but NO_COLOR, and the Codex home is the box's
     // own throwaway one with no auth.json in it.
@@ -860,10 +876,20 @@ describe("requirements, lists, thread", () => {
       expect(t({ sandbox: { type: "readOnly", networkAccess: true } })).toMatchObject({ missing: "sandbox" });
       expect(t({ sandbox: { type: "dangerFullAccess" } })).toMatchObject({ missing: "sandbox" });
       expect(t({ sandbox: { type: "workspaceWrite", networkAccess: true, writableRoots: [] } })).toMatchObject({ missing: "sandbox" });
-      expect(t({ sandbox: mode === "auto" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", networkAccess: false, writableRoots: [] } })).toMatchObject({ missing: "sandbox" });
+      // The wrong sandbox of each mode. In auto mode a read-only answer is, on Windows, the probe's
+      // own refusal (#861: it asked for the unelevated sandbox, which did not take); elsewhere the
+      // generic mismatch. This host's plan follows its platform; both platforms are asserted below.
+      const wrongSandbox = mode === "auto" ? { type: "readOnly", networkAccess: false } : { type: "workspaceWrite", networkAccess: false, writableRoots: [] };
+      expect(t({ sandbox: wrongSandbox })).toMatchObject({ missing: mode === "auto" && OS === "win32" ? "windowsSandboxSetup" : "sandbox" });
       expect(t({ cwd: "/elsewhere" })).toMatchObject({ missing: "cwd" });
       // Review B1: a writable root beyond the workspace (`fin`'s socket folder) is refused.
       if (mode === "auto") {
+        // Every platform's probe plan, whatever the host: read-only is the refusal of its platform.
+        for (const os of ["linux", "darwin", "win32"] as const) {
+          const l = probePlanOf(os, "auto");
+          const got = verdictOf(checkThread({ ...facts.thread, cwd: l.startParams.cwd, sandbox: { type: "readOnly", networkAccess: false } } as InstanceFacts["thread"], l));
+          expect(got, os).toMatchObject({ missing: os === "win32" ? "windowsSandboxSetup" : "sandbox" });
+        }
         expect(t({ sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [plan.startParams.cwd!] } })).toBeNull();
         expect(t({ sandbox: { type: "workspaceWrite", networkAccess: false, writableRoots: [join(data(), "run")] } })).toMatchObject({ missing: "sandbox" });
       }
@@ -1103,15 +1129,22 @@ describe("review fixes", () => {
     const { binary } = install();
     await withBox(sandboxDeps(), async (box) => {
       const plan = probeLaunch(box, OS, "auto", binary);
-      const keys = plan.argv.flatMap((a, i) => (plan.argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : [])).filter((k) => k !== "shell_environment_policy.set");
-      // Decision 4 as amended: five keys besides the table (`--strict-config` is the probe's own).
-      expect(keys).toEqual(["check_for_update_on_startup", "project_doc_max_bytes", "web_search", "shell_environment_policy.inherit", "agents.enabled"]);
-      expect(new Set(expectedConfig(plan).map(([k]) => k))).toEqual(new Set(keys));
+      const all = configKeys(plan.argv).filter((k) => k !== "shell_environment_policy.set");
+      // Decision 4 as amended: five keys besides the table (`--strict-config` is the probe's own);
+      // on Windows the probe's own sandbox level (#861) after them.
+      const base = ["check_for_update_on_startup", "project_doc_max_bytes", "web_search", "shell_environment_policy.inherit", "agents.enabled"];
+      const level = ["windows.sandbox"];
+      expect(all).toEqual(OS === "win32" ? [...base, ...level] : base);
+      // The check reads every key but that one: its effect is the thread's own sandbox answer.
+      expect(new Set(expectedConfig(plan).map(([k]) => k))).toEqual(new Set(base));
       // Manual mode adds each forced feature (#480), which the check reads as `enabledFeatures`.
       const m = probeLaunch(box, OS, "manual", binary);
-      const mkeys = m.argv.flatMap((a, i) => (m.argv[i - 1] === "-c" ? [a.slice(0, a.indexOf("="))] : [])).filter((k) => k !== "shell_environment_policy.set");
-      expect(mkeys).toEqual([...keys, ...m.enabledFeatures.map((f) => `features.${f}`)]);
+      expect(configKeys(m.argv).filter((k) => k !== "shell_environment_policy.set")).toEqual([...base, ...m.enabledFeatures.map((f) => `features.${f}`), ...(OS === "win32" ? level : [])]);
       expect(m.enabledFeatures).toEqual(["write_stdin_approval"]);
+      // Each platform's probe argv, whatever the host: the level on Windows only.
+      for (const os of ["linux", "darwin", "win32"] as const) {
+        for (const mode of ["auto", "manual"] as const) expect(configKeys(probePlanOf(os, mode).argv).includes("windows.sandbox"), `${os} ${mode}`).toBe(os === "win32");
+      }
     });
   });
 
@@ -1201,7 +1234,8 @@ describe("the pinned binary", () => {
         expect(r.version).toBe(PIN);
         expect(r).toMatchObject({ mode, finServer: WIN ? "pipe" : "socket" });
         if (WIN) expect(r.codexSandbox).toBe("notProbed");
-        else if (!bwrap) expect(r.codexSandbox, `no bwrap on this host: ${mode}`).toBe("unavailable");
+        // bubblewrap is Codex's sandbox on Linux only; on macOS it is Seatbelt, always there (#228).
+        else if (!bwrap && OS === "linux") expect(r.codexSandbox, `no bwrap on this host: ${mode}`).toBe("unavailable");
         else expect(["ok", "unavailable", "blocksFin"]).toContain(r.codexSandbox);
         expect(r.initPending).toBeUndefined();
         expect(r.models.length).toBeGreaterThan(0);
@@ -1228,7 +1262,7 @@ describe("the pinned binary", () => {
         expect(verdict.codexSandbox, mode).toBe(r.codexSandbox);
         expect(runs.length, mode).toBe(1);
         const printed = readProof({ stdout: runs[0]! });
-        if (!bwrap) expect(printed.started, `exit 101 without bwrap: ${mode}`).toBe(false);
+        if (!bwrap && OS === "linux") expect(printed.started, `exit 101 without bwrap: ${mode}`).toBe(false);
         if (verdict.codexSandbox === "ok") {
           expect(printed.b, mode).not.toBe("ok");
           expect(printed.a === "ok", mode).toBe(mode === "auto");
@@ -1256,9 +1290,7 @@ describe("the pinned binary", () => {
       await withBox(launched, async (box) => {
         expect(box.mode).toBe("launcher");
         const child = await run(box.spawn(["/bin/sh", "-c", "unshare -U true 2>/dev/null; echo unshare=$?"], { cwd: box.workspace, stdio: "pipe" }));
-        let out = "";
-        child.stdout.on("data", (b: Buffer) => (out += b.toString()));
-        await child.exited;
+        const out = (await collectOutput(child, child.exited)).stdout;
         expect(out.trim()).toMatch(/^unshare=[1-9]\d*$/);
       });
       for (const mode of ["auto", "manual"] as const) {

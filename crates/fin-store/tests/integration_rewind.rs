@@ -3,7 +3,7 @@
 //! where every other follower is; the same `Rewound` event and branch generation report a
 //! diverged local tail.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

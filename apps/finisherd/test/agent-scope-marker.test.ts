@@ -23,6 +23,7 @@ import { procIsOurs, SCOPE_ENV, scanMarked } from "../src/sandbox/marked-sweep.t
 import { processStart } from "../src/sandbox/process-start.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { makeRuntime } from "./support/runtime-doubles.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 const SWEEPS = process.platform === "darwin" || (process.platform === "linux" && procIsOurs());
 const RECORDS = process.platform === "darwin" || process.platform === "linux";
@@ -199,10 +200,13 @@ function envOf(pid: number): string[] {
 
 /**
  * Starts a `setsid` node that outlives its group (node: macOS shows its environment), through
- * `box` (its marker) or directly with marker `m`.
+ * `box` (its marker) or directly with marker `m`. The forking parent leads the box's group, which
+ * dies with it (`startProcess`), so it exits only once the child has left that group and `exec`ed
+ * node: it reads a close-on-exec pipe to its end, which comes at the child's `exec` (or exit).
  */
 async function escapee(box: SessionSandbox | string): Promise<{ pid: number; start: string }> {
-  const fork = "use POSIX; my $p = fork(); if (!$p) { POSIX::setsid(); open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null'; exec @ARGV; exit 127 } print \"$p\\n\";";
+  const fork =
+    "use POSIX; pipe(my $r, my $w) or die; my $p = fork() // die; if (!$p) { close $r; POSIX::setsid() // exit 126; open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null'; exec @ARGV; exit 127 } close $w; 1 while sysread($r, my $b, 1); print \"$p\\n\";";
   const argv = ["/usr/bin/perl", "-e", fork, process.execPath, "-e", "setTimeout(() => {}, 300000)"];
   let out = "";
   if (typeof box === "string") {
@@ -211,15 +215,11 @@ async function escapee(box: SessionSandbox | string): Promise<{ pid: number; sta
     await new Promise((r) => c.once("close", r));
   } else {
     const child = await Effect.runPromise(box.spawn(argv, { cwd: box.workspace, stdio: "pipe" }));
-    child.stdin.end();
-    child.stdout.on("data", (b) => (out += String(b)));
-    await child.exited;
+    out = (await collectOutput(child, child.exited)).stdout;
   }
   const pid = Number(out.trim());
   expect(Number.isInteger(pid) && pid > 1, out).toBe(true);
   const entry = `${SCOPE_ENV}=${typeof box === "string" ? box : box.env[SCOPE_ENV]}`;
-  // Until it has `exec`ed node.
-  for (let n = 0; n < 250 && !envOf(pid).includes(entry); n++) await wait(20);
   const start = processStart(pid);
   onTestFinished(() => {
     if (start !== null && alive(pid, start)) process.kill(pid, "SIGKILL");

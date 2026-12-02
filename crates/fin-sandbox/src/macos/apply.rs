@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use fin_jobhost::seatbelt_mark;
 
-use super::sbpl::{Sbpl, check_files, check_read_links, render, render_for, resolve_real};
+use super::sbpl::{Sbpl, check_files, check_read_links, render_with, resolve_real};
 use crate::error::ApplyError;
 use crate::policy::SandboxPolicy;
 
@@ -37,7 +37,24 @@ unsafe extern "C" {
 pub fn profile(policy: &SandboxPolicy) -> Result<Sbpl, ApplyError> {
     check_read_links(policy)?;
     check_files(policy)?;
-    render(policy, &resolve_real)
+    render_with(policy, &resolve_real, None, &mount_point)
+}
+
+/// The mount point of `path` (`statfs`'s `f_mntonname`), or `None` when it cannot be read (a
+/// write root not made yet): the `worker` profile reads its metadata (#104).
+pub fn mount_point(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut sfs = std::mem::MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: a valid C string and a valid out-pointer.
+    if unsafe { libc::statfs(c.as_ptr(), sfs.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statfs succeeded.
+    let sfs = unsafe { sfs.assume_init() };
+    // SAFETY: the kernel NUL-terminates `f_mntonname` within the array.
+    let name = unsafe { std::ffi::CStr::from_ptr(sfs.f_mntonname.as_ptr()) };
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(name.to_bytes())))
 }
 
 /// `sbpl` with the rule that carries `mark` appended.
@@ -58,7 +75,7 @@ pub fn restrict_self(
 ) -> Result<(), ApplyError> {
     check_read_links(policy)?;
     check_files(policy)?;
-    let mut sbpl = render_for(policy, &resolve_real, program)?;
+    let mut sbpl = render_with(policy, &resolve_real, program, &mount_point)?;
     if let Some(m) = mark {
         sbpl = with_mark(sbpl, m);
     }

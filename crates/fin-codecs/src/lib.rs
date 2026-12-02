@@ -63,7 +63,8 @@ pub use audio::{
 };
 pub use av1::{DEFAULT_PRESET, DecodeThreads};
 pub use config::{
-    AdapterBinding, DecoderConfig, EXPORT_HANG_FLOOR, EncoderConfig, Gop, RateControl, StreamDesc,
+    AdapterBinding, DecoderConfig, EXPORT_HANG_FLOOR, EncoderConfig, FIXTURE_HANG_DEADLINE, Gop,
+    RateControl, StreamDesc,
 };
 pub use frame::{DecodedFrame, EncodedPacket, Plane, RawFrame};
 pub use hung::scale::{hang_scale, scaled_hang_deadline, set_hang_scale_source};

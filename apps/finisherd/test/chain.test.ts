@@ -954,36 +954,39 @@ describe("agent processes", () => {
 
 /**
  * A payload per tag whose rule has `deviceOnly` that the rule names device-only. A new
- * `deviceOnly` rule fails `mayCall_agrees_with_the_chain` until it is given one here.
+ * `deviceOnly` rule fails the mayCall tests until it is given one here.
  */
 const DEVICE_ONLY_PAYLOADS: Partial<Record<FinRpcTag, ReadonlyArray<Record<string, unknown>>>> = {
   "diagnostics.consent": [{ purpose: "training", value: "on" }],
 };
 
 describe("mayCall (arch D53, #309)", () => {
-  test("mayCall_agrees_with_the_chain", async () => {
-    // The real stage 2 (`authorize`) over every tag × kind × `human` × scope set, with nothing to
-    // resolve but each resolved fact a rule reads (no paths, every project): `mayCall` answers
-    // as the chain does, and cannot ignore what was resolved.
-    const resolvedOf = (payload: unknown, facts: RuleFacts) => ({ payload, projects: [], paths: [], probePaths: [], facts });
-    const FACTS: ReadonlyArray<RuleFacts> = [
-      {},
-      { attached: true },
-      { reopens: true },
-      { kindScopes: ["project.write"] },
-      { job: "own" },
-      { job: "other" },
-      { protectedTarget: true },
-      { protectedTarget: false },
-      { commandWrites: true },
-    ];
-    const principals: Principal[] = PrincipalKind.literals.flatMap((kind) =>
-      [true, false].flatMap((human) => [
-        { kind, id: `${kind}-all`, scopes: [...SCOPES], projects: "*" as const, branches: "*" as const, human },
-        { kind, id: `${kind}-default`, scopes: defaultScopes(kind), projects: "*" as const, branches: "*" as const, human },
-      ]),
-    );
-    const tags = Object.keys(RPC_SCOPES) as FinRpcTag[];
+  // The real stage 2 (`authorize`) over every tag × kind × `human` × scope set, with nothing to
+  // resolve but each resolved fact a rule reads (no paths, every project): `mayCall` answers
+  // as the chain does, and cannot ignore what was resolved. One test per tag keeps each well
+  // inside the test budget as RPCs are added (#998); the totals are asserted after them.
+  const resolvedOf = (payload: unknown, facts: RuleFacts) => ({ payload, projects: [], paths: [], probePaths: [], facts });
+  const FACTS: ReadonlyArray<RuleFacts> = [
+    {},
+    { attached: true },
+    { reopens: true },
+    { kindScopes: ["project.write"] },
+    { job: "own" },
+    { job: "other" },
+    { protectedTarget: true },
+    { protectedTarget: false },
+    { commandWrites: true },
+  ];
+  const principals: Principal[] = PrincipalKind.literals.flatMap((kind) =>
+    [true, false].flatMap((human) => [
+      { kind, id: `${kind}-all`, scopes: [...SCOPES], projects: "*" as const, branches: "*" as const, human },
+      { kind, id: `${kind}-default`, scopes: defaultScopes(kind), projects: "*" as const, branches: "*" as const, human },
+    ]),
+  );
+  const tags = Object.keys(RPC_SCOPES) as FinRpcTag[];
+  const counts = { tags: 0, accepted: 0, refused: 0, deviceOnlyRefused: 0 };
+
+  test("every deviceOnly rule has a payload it names device-only", () => {
     const deviceOnly = tags.filter((t) => ruleOf(t).deviceOnly !== undefined);
     expect(deviceOnly.length).toBeGreaterThan(0);
     for (const tag of deviceOnly) {
@@ -991,24 +994,31 @@ describe("mayCall (arch D53, #309)", () => {
       expect(named.length, `${tag} has a device-only payload`).toBeGreaterThan(0);
       for (const p of named) expect(ruleOf(tag).deviceOnly?.(p as never), `${tag} ${JSON.stringify(p)}`).toBe(true);
     }
-    const counts = { accepted: 0, refused: 0, deviceOnlyRefused: 0 };
-    for (const tag of tags) {
-      const payloads = [{}, SAMPLE_PAYLOADS[tag], ...(DEVICE_ONLY_PAYLOADS[tag] ?? [])];
-      for (const p of principals) {
-        for (const payload of payloads) {
-          for (const facts of FACTS) {
-            const exit = await Effect.runPromiseExit(authorize(tag, p, payload, resolvedOf(payload, facts), projects));
-            const chain = Exit.isSuccess(exit);
-            const at = `${tag} × ${p.id} human=${p.human} ${JSON.stringify(payload)} ${JSON.stringify(facts)}`;
-            // A refusal is a stage-2 answer, never a defect.
-            if (!chain) expect(code(exit), at).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY|CONSENT_UI_ONLY)$/);
-            expect(mayCall(p, tag, payload, facts), at).toBe(chain);
-            counts[chain ? "accepted" : "refused"] += 1;
-            if (code(exit) === "CONSENT_UI_ONLY") counts.deviceOnlyRefused += 1;
-          }
+  });
+
+  test.each(tags)("mayCall_agrees_with_the_chain: %s", async (tag) => {
+    const payloads = [{}, SAMPLE_PAYLOADS[tag], ...(DEVICE_ONLY_PAYLOADS[tag] ?? [])];
+    for (const p of principals) {
+      for (const payload of payloads) {
+        for (const facts of FACTS) {
+          const exit = await Effect.runPromiseExit(authorize(tag, p, payload, resolvedOf(payload, facts), projects));
+          const chain = Exit.isSuccess(exit);
+          const at = `${tag} × ${p.id} human=${p.human} ${JSON.stringify(payload)} ${JSON.stringify(facts)}`;
+          // A refusal is a stage-2 answer, never a defect.
+          if (!chain) expect(code(exit), at).toMatch(/^(SCOPE_DENIED|HUMAN_ONLY|CONSENT_UI_ONLY)$/);
+          expect(mayCall(p, tag, payload, facts), at).toBe(chain);
+          counts[chain ? "accepted" : "refused"] += 1;
+          if (code(exit) === "CONSENT_UI_ONLY") counts.deviceOnlyRefused += 1;
         }
       }
     }
+    counts.tags += 1;
+  });
+
+  // Once every tag's sweep has run (not under a name filter that picks some), the sweep as a
+  // whole must have accepted, refused, and refused device-only.
+  afterAll(() => {
+    if (counts.tags < tags.length) return;
     expect(counts.accepted).toBeGreaterThan(0);
     expect(counts.refused).toBeGreaterThan(0);
     expect(counts.deviceOnlyRefused).toBeGreaterThan(0);

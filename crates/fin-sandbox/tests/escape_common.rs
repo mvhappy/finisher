@@ -338,7 +338,6 @@ mod unix {
             tmp: t.p("data/jobs/j1/tmp"),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: t.p("data"),
             scope: WorkerScope::Cold {
                 job_dir: t.p("data/jobs/j1"),

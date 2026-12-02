@@ -228,10 +228,11 @@ fn render_list_templates_marks_unsupported() {
     let templates = doc["templates"]
         .as_array()
         .unwrap_or_else(|| panic!("{doc}"));
+    // P0 Task 8: the bundled pack's rows, named qualified, with their bare alias.
     let by = |name: &str| {
         templates
             .iter()
-            .find(|t| t["name"] == name)
+            .find(|t| t["alias"] == name && t["name"] == format!("@finisher/formats:{name}"))
             .unwrap_or_else(|| panic!("no {name}: {doc}"))
             .clone()
     };
@@ -266,8 +267,15 @@ fn render_default_template_falls_back_to_av1_web() {
     // tl1 is 1080x1920 (9:16): `social-9x16-1080p`, which Linux cannot produce, so `av1-web`.
     let doc = ok(fin(&server.sd, &dir, &["render", "--check"]));
     if cfg!(target_os = "linux") {
-        assert_eq!(doc["picked"]["template"], "av1-web", "{doc}");
-        assert_eq!(doc["picked"]["wanted"], "social-9x16-1080p", "{doc}");
+        // P0 Task 8: named by the bundled pack's qualified id.
+        assert_eq!(
+            doc["picked"]["template"], "@finisher/formats:av1-web",
+            "{doc}"
+        );
+        assert_eq!(
+            doc["picked"]["wanted"], "@finisher/formats:social-9x16-1080p",
+            "{doc}"
+        );
         assert_eq!(doc["picked"]["reason"], "unsupported", "{doc}");
         let said = doc["lines"][0].as_str().unwrap_or_default();
         assert!(
@@ -345,7 +353,10 @@ fn render_json_is_report_only() {
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     // The report alone: no job, no lines, no envelope.
     assert_eq!(doc["frames"], 15, "{doc}");
-    assert_eq!(doc["templateRef"]["name"], "av1-web", "{doc}");
+    assert_eq!(
+        doc["templateRef"]["name"], "@finisher/formats:av1-web",
+        "{doc}"
+    );
     assert!(
         doc["video"]["encoderName"].is_string() && doc["digests"].is_object(),
         "{doc}"

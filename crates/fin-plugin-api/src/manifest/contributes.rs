@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::analyzers::AnalyzerContribution;
+use super::customise::{ProfileContribution, SettingContribution, SuggestionContribution};
 use super::file_commands::FileCommandContribution;
 use super::ui::UiContributions;
 use crate::contribution::ContributionKind;
@@ -64,6 +65,49 @@ pub struct CommandAlias {
     pub state: CommandAliasState,
 }
 
+/// The host's closed command categories (fc §3.8; seeded, preview): palettes and menus group
+/// commands by these names.
+pub const COMMAND_CATEGORIES: &[&str] = &[
+    "analysis",
+    "audio",
+    "captions",
+    "color",
+    "edit",
+    "effects",
+    "export",
+    "import",
+    "media",
+    "navigation",
+    "project",
+    "text",
+    "timeline",
+    "view",
+    "workspace",
+];
+
+/// Whether `category` is in [`COMMAND_CATEGORIES`].
+pub fn is_command_category(category: &str) -> bool {
+    COMMAND_CATEGORIES.contains(&category)
+}
+
+/// Where a command is listed (fc §5.15): listing only, never authority.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandAudience {
+    Agent,
+    Ui,
+}
+
+/// What selection context a client may bind into a command's arguments by name (fc §3.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandInput {
+    None,
+    Selection,
+}
+
 /// A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
 /// arguments checked against its `args` schema, and may return a transaction.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -85,6 +129,70 @@ pub struct CommandContribution {
     /// Old names of the command (#550), at most 16 live ones (#727); host feature `field:commands[].aliases`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<CommandAlias>,
+    /// Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never
+    /// authority. Host feature `field:commands[].audience`.
+    #[serde(
+        default,
+        deserialize_with = "super::ui::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Vec<CommandAudience>")]
+    pub audience: Option<Vec<CommandAudience>>,
+    /// Palette and menu category from the host's closed command categories table (fc §3.8). Host
+    /// feature `field:commands[].category`.
+    #[serde(
+        default,
+        deserialize_with = "super::ui::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String")]
+    pub category: Option<String>,
+    /// Icon name from the host's closed icon table (fc §3.8). Host feature
+    /// `field:commands[].icon`.
+    #[serde(
+        default,
+        deserialize_with = "super::ui::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String")]
+    pub icon: Option<String>,
+    /// Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8).
+    /// Defaults to `none`. Host feature `field:commands[].input`.
+    #[serde(
+        default,
+        deserialize_with = "super::ui::not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "CommandInput")]
+    pub input: Option<CommandInput>,
+}
+
+impl CommandContribution {
+    /// The effective audience: `[Agent, Ui]` when `audience` is absent.
+    pub fn effective_audience(&self) -> &[CommandAudience] {
+        const BOTH: &[CommandAudience] = &[CommandAudience::Agent, CommandAudience::Ui];
+        self.audience.as_deref().unwrap_or(BOTH)
+    }
+
+    /// Whether `self` is listed for `audience`.
+    pub fn has_audience(&self, audience: CommandAudience) -> bool {
+        self.effective_audience().contains(&audience)
+    }
+
+    /// Whether `self` is listed for `ui` only (not `agent`).
+    pub fn is_ui_only(&self) -> bool {
+        self.has_audience(CommandAudience::Ui) && !self.has_audience(CommandAudience::Agent)
+    }
+
+    /// Whether `self` is listed for `agent` only (not `ui`).
+    pub fn is_agent_only(&self) -> bool {
+        self.has_audience(CommandAudience::Agent) && !self.has_audience(CommandAudience::Ui)
+    }
+
+    /// The effective selection input mode (`None` when `input` is absent).
+    pub fn effective_input(&self) -> CommandInput {
+        self.input.unwrap_or(CommandInput::None)
+    }
 }
 
 /// A hook handler: runs through a `plugin.hook` job in the hook engine's `plugin` layer when its
@@ -134,6 +242,11 @@ pub struct Contributes {
     /// first-party template (`fin_media::export::template::parse`), named by its own `name`.
     /// `Some` whenever the key is present, as `hooks`.
     pub format_templates: Option<Vec<String>>,
+    /// 8I's customisation kinds (Task 2): typed and checked, each `Some` whenever its key is
+    /// present, as `hooks`; refused until the task that consumes each adds its feature row.
+    pub settings: Option<Vec<SettingContribution>>,
+    pub profiles: Option<Vec<ProfileContribution>>,
+    pub suggestions: Option<Vec<SuggestionContribution>>,
     /// `contributes.ui` (plan 8K Decision 1): typed by surface, each surface its own kind
     /// ([`UiContributions::kinds`]); an unknown surface key is a schema error.
     pub ui: Option<UiContributions>,
@@ -169,6 +282,15 @@ impl Contributes {
         if self.format_templates.is_some() {
             v.push(ContributionKind::FormatTemplates);
         }
+        if self.settings.is_some() {
+            v.push(ContributionKind::Settings);
+        }
+        if self.profiles.is_some() {
+            v.push(ContributionKind::Profiles);
+        }
+        if self.suggestions.is_some() {
+            v.push(ContributionKind::Suggestions);
+        }
         if self.file_commands.is_some() {
             v.push(ContributionKind::FileCommands);
         }
@@ -203,6 +325,15 @@ impl Serialize for Contributes {
         }
         if let Some(t) = &self.format_templates {
             m.serialize_entry(ContributionKind::FormatTemplates.key(), t)?;
+        }
+        if let Some(s) = &self.settings {
+            m.serialize_entry(ContributionKind::Settings.key(), s)?;
+        }
+        if let Some(p) = &self.profiles {
+            m.serialize_entry(ContributionKind::Profiles.key(), p)?;
+        }
+        if let Some(s) = &self.suggestions {
+            m.serialize_entry(ContributionKind::Suggestions.key(), s)?;
         }
         if let Some(f) = &self.file_commands {
             m.serialize_entry(ContributionKind::FileCommands.key(), f)?;
@@ -250,8 +381,26 @@ impl<'de> Deserialize<'de> for Contributes {
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
                 }
+                "settings" => {
+                    c.settings = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
                 "fileCommands" => {
                     c.file_commands = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "profiles" => {
+                    c.profiles = Some(
+                        serde_json::from_value(value)
+                            .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
+                    );
+                }
+                "suggestions" => {
+                    c.suggestions = Some(
                         serde_json::from_value(value)
                             .map_err(|e| D::Error::custom(format!("{}{e}", typed(&key))))?,
                     );
@@ -279,7 +428,10 @@ impl<'de> Deserialize<'de> for Contributes {
 
 /// Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
 /// other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
-// The schema of `Contributes`, which serialises by hand. `ui` joins it with the first `ui.*`
+// The schema of `Contributes`, which serialises by hand. 8I's `settings`, `profiles` and
+// `suggestions` join it in the commit that consumes each (Tasks 12–14), with its feature row:
+// the manifest schema lists only what a host accepts (`tests/manifest_freeze.rs`), and their own
+// types are exported on their own (`export_schema`). `ui` joins it with the first `ui.*`
 // kind the host consumes, never before: `tests/manifest_freeze.rs` needs a `kind:ui.*` id in
 // `HOST_FEATURES` (consumed) or a `PENDING_FEATURES` row to cover its fields, and
 // `tests/ui_manifest.rs` (`contributes_schema_gains_ui_with_its_first_consumed_kind`) fails the

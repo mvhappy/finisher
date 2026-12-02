@@ -293,6 +293,12 @@ export declare class Engine {
   panicNextTickForTest(): void;
   /** @internal Test builds only: the next long call keeps the store `ms` longer. */
   delayNextLongCallForTest(ms: number): void;
+  /** @internal Test builds only: the next long call keeps the store until `releaseLongCallForTest` (#986). */
+  holdNextLongCallForTest(): void;
+  /** @internal Test builds only: whether a long call is held now by `holdNextLongCallForTest`. */
+  longCallHeldForTest(): boolean;
+  /** @internal Test builds only: lets the held long call go on. */
+  releaseLongCallForTest(): void;
   /** @internal Test builds only: automatic work starts once the engine has been quiet for `ms` (30 s otherwise). */
   setAutoIdleForTest(ms: number): void;
   /** @internal Test builds only: each automatic backup waits `ms` between its copy and its checks. */

@@ -310,6 +310,8 @@ export const layerPlugins = (serverData: string, { clock = Date.now, sweepMs = 6
       yield* plugins.reconcileStore({ bundled: "only" });
       // The enabled packs' font catalogs join the server's before anything is served.
       yield* plugins.content.sync();
+      // Two bundled packs defining one template name is a build error (fc §4.4 step 5): no start.
+      yield* plugins.content.checkBundledNames();
       // Every plan a previous process stored goes, unexpired or not (#242 review): an older
       // build stored a plan as a person's under an older maker rule, and a row cannot tell.
       // A sweep that fails does not block start (#580): the lifecycle refuses those plans instead.

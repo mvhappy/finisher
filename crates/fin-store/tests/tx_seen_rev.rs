@@ -1,7 +1,7 @@
 //! `Tx.seenRev` through the store (arch D41 #303): a committed record keeps it on `tx.get`,
 //! and a database rebuilt from the folder's segments keeps it too.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 

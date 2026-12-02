@@ -3,7 +3,7 @@
 //! on the branch's own log, every segment written is format 4, and a follower learns a branch
 //! from its directory's own first segment, waiting while the parent is short of the fork.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

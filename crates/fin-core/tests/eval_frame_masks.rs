@@ -4,7 +4,7 @@
 //! instance (`FramePlan.mattes`, a nested instance's `NestedPlan.mattes`). Plans without masks
 //! keep their bytes (the eval corpus is unchanged).
 
-mod eval_common;
+use crate::eval_common;
 
 use eval_common::*;
 use fin_core::eval::eval_frame;

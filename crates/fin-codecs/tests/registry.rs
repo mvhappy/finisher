@@ -526,3 +526,41 @@ fn mapping_encoders_replaces_and_drops() {
     assert_eq!(got, [("videotoolbox", false), ("mf-ms", false)]);
     assert_eq!(caps.encoders().len(), 3, "the original is unchanged");
 }
+
+/// #982: a fixture encoder is not under test, so a call that runs past the proxy deadline (a
+/// loaded host) still builds the fixture; the product purposes keep their deadlines.
+#[test]
+fn a_slow_fixture_encoder_is_not_hung() {
+    let c = cfg(H264, EncodePurpose::TestFixture);
+    let proxy = cfg(H264, EncodePurpose::Proxy).hang_deadline();
+    assert_eq!(proxy, Duration::from_secs(4), "120 frames at 30 fps");
+    // One call that takes longer than a proxy encoder may.
+    let slow_ms = u32::try_from(proxy.as_millis()).unwrap() + 500;
+    let only = FakeEncoderBackend::new("mf-ms", false, &[H264])
+        .behaving(EncodeBehaviour::Slow(slow_ms))
+        .arc();
+    let mut s = open_encoder(&c, &probe(vec![], vec![only])).unwrap();
+    assert_eq!(run(&mut s, 1).unwrap(), [0]);
+    assert!(s.fell_back().is_empty());
+    assert_eq!(c.hang_deadline(), fin_codecs::FIXTURE_HANG_DEADLINE);
+}
+
+/// #982: the product's watchdog still fires at its own limit. A proxy encoder that hangs, in a
+/// process with no scale registered (as a release worker without a test variable), is
+/// `ENCODER_HUNG`, and not before `EncoderConfig::hang_deadline` (2 s at 1000 fps).
+#[test]
+fn the_watchdog_fires_at_the_unscaled_proxy_deadline() {
+    assert_eq!(fin_codecs::hang_scale(), 1);
+    let mut c = cfg(H264, EncodePurpose::Proxy);
+    c.rate = fin_core::Rational::from_int(1000);
+    let deadline = c.hang_deadline();
+    assert_eq!(deadline, Duration::from_secs(2));
+    let hangs = FakeEncoderBackend::new("mf-ms", false, &[H264])
+        .behaving(EncodeBehaviour::HangAfter(1))
+        .arc();
+    let mut s = open_encoder(&c, &probe(vec![], vec![hangs])).unwrap();
+    let t = Instant::now();
+    let e = run(&mut s, 4).unwrap_err();
+    assert_eq!(e.code, "ENCODER_HUNG");
+    assert!(t.elapsed() >= deadline, "{:?}", t.elapsed());
+}

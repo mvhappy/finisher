@@ -28,6 +28,7 @@ import { sessionDirs } from "../src/agent/session-dirs.ts";
 import { resolveSandboxExecPath } from "../src/sandbox/exec.ts";
 import type { SandboxStatus } from "../src/sandbox/status.ts";
 import { debugBin } from "./support/debug-bin.ts";
+import { collectOutput } from "./support/child-output.ts";
 
 const WIN = process.platform === "win32";
 const REQUIRE_FAKE = process.env.FIN_REQUIRE_SERVER === "1";
@@ -167,11 +168,7 @@ async function within<A>(open: Effect.Effect<SessionSandbox, unknown, Scope.Scop
 
 async function run(box: SessionSandbox, argv: readonly string[], env?: Record<string, string>, extraRead?: readonly string[], cliHome = false) {
   const child = await Effect.runPromise(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", ...(env === undefined ? {} : { env }), ...(extraRead === undefined ? {} : { extraRead }), ...(cliHome ? { cliHome: true as const } : {}) }));
-  child.stdin.end();
-  let stdout = "";
-  child.stdout.on("data", (b) => (stdout += String(b)));
-  child.stderr.on("data", () => undefined);
-  const exit = await child.exited;
+  const { exit, stdout } = await collectOutput(child, child.exited);
   return { code: exit.code, stdout };
 }
 

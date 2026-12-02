@@ -76,7 +76,8 @@ pub struct Timing {
     pub kill_wait_ms: u32,
     /// The memory sampling interval (process groups: the host checks group limits).
     pub rss_sample_ms: u32,
-    /// After an exit, how long stdout may stay silent before `Exit` is sent anyway.
+    /// After an exit, how long stdout may stay silent (its reader waiting on an empty pipe)
+    /// before `Exit` is sent anyway.
     pub exit_drain_ms: u32,
 }
 
@@ -154,6 +155,11 @@ pub struct HostOptions {
     /// answers before `send` returns).
     #[cfg(feature = "test-hooks")]
     pub after_send_for_test: Option<AfterSendHook>,
+    /// The clock a process's `hello_ms`, hung limit and watch `stall_ms` are measured on, in
+    /// place of real time (tests: a deadline passes when the test moves the clock, however a
+    /// loaded host schedules the processes).
+    #[cfg(feature = "test-hooks")]
+    pub deadline_clock_for_test: Option<DeadlineClock>,
     /// The thread of each spawn this names (`jobhost-wait`, `jobhost-out`, `jobhost-err` or
     /// `jobhost-in`) does not start (tests: a host short of threads, `EAGAIN`).
     #[cfg(feature = "test-hooks")]
@@ -165,11 +171,19 @@ pub struct HostOptions {
     /// dropped callback is the caller's to answer).
     #[cfg(feature = "test-hooks")]
     pub panic_on_spawn_for_test: bool,
+    /// How long the stdout reader sleeps after it marks itself waiting and before each read
+    /// (tests: a reader that a loaded host does not schedule while its pipe fills).
+    #[cfg(feature = "test-hooks")]
+    pub reader_stall_for_test: Option<std::time::Duration>,
 }
 
 /// See [`HostOptions::after_send_for_test`].
 #[cfg(feature = "test-hooks")]
 pub type AfterSendHook = Arc<dyn Fn(ProcId, &fin_jobs::HostMsg) + Send + Sync>;
+
+/// See [`HostOptions::deadline_clock_for_test`]: the time now; it never goes back.
+#[cfg(feature = "test-hooks")]
+pub type DeadlineClock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
 
 /// What a Windows test hook learns about a process while it is suspended in its Jobs.
 #[cfg(all(windows, feature = "test-hooks"))]
@@ -217,11 +231,15 @@ impl HostOptions {
             #[cfg(feature = "test-hooks")]
             after_send_for_test: None,
             #[cfg(feature = "test-hooks")]
+            deadline_clock_for_test: None,
+            #[cfg(feature = "test-hooks")]
             fail_thread_for_test: None,
             #[cfg(feature = "test-hooks")]
             panic_on_start_for_test: false,
             #[cfg(feature = "test-hooks")]
             panic_on_spawn_for_test: false,
+            #[cfg(feature = "test-hooks")]
+            reader_stall_for_test: None,
         }
     }
 }

@@ -1340,12 +1340,13 @@ export type BackendClass = ("os" | "gpu" | "software" | "plugin") | "other";
  */
 export type CodecDirection = "decode" | "encode";
 /**
- * How a codec direction is served: hardware, software, or not at all.
+ * How a codec direction is served: hardware, software, not at all, or not known yet (the
+ * probe ran out of time, #1018: asked again).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SupportClass".
  */
-export type SupportClass = "hw" | "sw" | "none";
+export type SupportClass = "hw" | "sw" | "none" | "unknown";
 /**
  * The sub-project 6 batch that closes a `laterBatch` gap.
  *
@@ -1445,12 +1446,13 @@ export type AudioProfile = "heAac";
  */
 export type Direction = "decode" | "encode";
 /**
- * How a codec direction is served (v2): in hardware, in software, or not at all.
+ * How a codec direction is served (v2): in hardware, in software, not at all, or not known
+ * yet.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "CapLevel".
  */
-export type CapLevel = "hw" | "sw" | "none";
+export type CapLevel = ("hw" | "sw" | "none") | "unknown";
 /**
  * The sub-project 6 batch that closes a `laterBatch` gap. (6B-2 closed its gaps: Linux VP9 is
  * libvpx, H.264 and HEVC take the codec plugin; the journal's `GuidanceBatch` keeps `6B-2`
@@ -1502,6 +1504,46 @@ export type AudioShapeKind = "fadeIn" | "fadeOut" | "crossIn" | "crossOut";
  * via the `definition` "VideoCodec".
  */
 export type VideoCodec = ("av1" | "h264" | "hevc" | "vp9" | "vp8" | "proRes") | "other";
+/**
+ * What a badge marks.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BadgeTarget".
+ */
+export type BadgeTarget = "item" | "asset" | "track" | "rail";
+/**
+ * A `when` expression (first-class spec §5.4): a literal, `{path}`, a comparison `{eq|ne|lt|le|gt|ge: [a, b]}`, `{and|or: [...]}` or `{not: e}`; at most 32 nodes and depth 8.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiExpr".
+ */
+export type UiExpr = unknown;
+/**
+ * A value assigned to a theme token.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenValue".
+ */
+export type TokenValue = boolean | number | string;
+/**
+ * Where a bound value comes from.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Bind".
+ */
+export type Bind =
+  | {
+      state: string;
+    }
+  | {
+      context: string;
+    }
+  | {
+      live: string;
+    }
+  | {
+      item: string;
+    };
 /**
  * Where one input is, here.
  *
@@ -1712,6 +1754,13 @@ export type Chroma = "mono" | "yuv420" | "yuv422" | "yuv444";
  */
 export type ChromaSiting = "unknown" | "left" | "center" | "topLeft";
 /**
+ * How a clip overlay draws its marks on the clip body (fc §5.13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ClipAs".
+ */
+export type ClipAs = "strip" | "heat" | "ticks" | "keys" | "label";
+/**
  * A codec profile a capability row is about (absent: the codec as a whole).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -1777,6 +1826,20 @@ export type Transfer = ("srgb" | "linear" | "unknown") | "bt709" | "pq" | "hlg";
  * via the `definition` "CommandAliasState".
  */
 export type CommandAliasState = "live" | "retired";
+/**
+ * Where a command is listed (fc §5.15): listing only, never authority.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandAudience".
+ */
+export type CommandAudience = "agent" | "ui";
+/**
+ * What selection context a client may bind into a command's arguments by name (fc §3.8).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandInput".
+ */
+export type CommandInput = "none" | "selection";
 /**
  * What a command returns, at most one envelope line (1 MiB). `tx` is committed by the host
  * under the invoker with `baseRev = rev` and `via` set by the host only; plugins propose,
@@ -1884,47 +1947,52 @@ export type HookOnTimeout = "allow" | "block";
  * via the `definition` "ContributionKind".
  */
 export type ContributionKind =
-  | "fontCatalogs"
-  | "captionStyles"
-  | "commands"
-  | "hooks"
-  | "skills"
-  | "prompts"
-  | "roles"
-  | "rubrics"
-  | "analyzers"
-  | "providers"
-  | "codecBackends"
-  | "matteProducers"
-  | "audioProcessors"
-  | "luts"
-  | "effects"
-  | "transitions"
-  | "lottieTemplates"
-  | "formatTemplates"
-  | "exportPresets"
-  | "qaProfiles"
-  | "duckingRules"
-  | "editPresets"
-  | "ui.surfaces"
-  | "ui.inspectors"
-  | "ui.overlays"
-  | "ui.railItems"
-  | "ui.menus"
-  | "ui.keybindings"
-  | "ui.keymaps"
-  | "ui.themes"
-  | "ui.layouts"
-  | "ui.panels"
-  | "ui.handles"
-  | "ui.tools"
-  | "ui.overlays.clip"
-  | "ui.editors"
-  | "ui.surfaces.cards"
-  | "agentProviders"
-  | "slots"
-  | "fileCommands"
-  | "embedders";
+  | (
+      | "fontCatalogs"
+      | "captionStyles"
+      | "commands"
+      | "hooks"
+      | "skills"
+      | "prompts"
+      | "roles"
+      | "rubrics"
+      | "analyzers"
+      | "providers"
+      | "codecBackends"
+      | "matteProducers"
+      | "audioProcessors"
+      | "luts"
+      | "effects"
+      | "transitions"
+      | "lottieTemplates"
+      | "formatTemplates"
+      | "exportPresets"
+      | "qaProfiles"
+      | "duckingRules"
+      | "editPresets"
+      | "ui.surfaces"
+      | "ui.inspectors"
+      | "ui.overlays"
+      | "ui.railItems"
+      | "ui.menus"
+      | "ui.keybindings"
+      | "ui.keymaps"
+      | "ui.themes"
+      | "ui.layouts"
+      | "ui.panels"
+      | "ui.handles"
+      | "ui.tools"
+      | "ui.overlays.clip"
+      | "ui.editors"
+      | "ui.surfaces.cards"
+      | "agentProviders"
+      | "slots"
+      | "fileCommands"
+      | "embedders"
+    )
+  | "settings"
+  | "profiles"
+  | "suggestions";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "ProjectId".
@@ -2017,6 +2085,28 @@ export type ProjectPolicy = "default" | "never" | "unknown";
  */
 export type JournalState = "off" | "on" | "suspended";
 /**
+ * The closed set of shell dock zones (fc §5.7, §5.16; preview).
+ * Never includes a layer over the preview canvas (fc §5.8).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DockZone".
+ */
+export type DockZone = "left" | "right" | "bottom" | "top" | "floating" | "window:secondary";
+/**
+ * A mark's shape, for timeline and preview overlays and a tool's draft (fc §5.13).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MarkShape".
+ */
+export type MarkShape = ("marker" | "range" | "heat" | "box" | "path" | "polyline" | "polygon") | "label" | "thumb";
+/**
+ * What a `drop` accepts: ids of these, never files or paths.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DropAccept".
+ */
+export type DropAccept = "asset" | "item" | "track" | "mark";
+/**
  * Why the probe left a hardware encoder out (plan 6B-1 Decision 19).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2031,6 +2121,138 @@ export type ExclusionReason = "openFailed" | "failed" | "hung";
  * via the `definition` "EffectDomain".
  */
 export type EffectDomain = "visual" | "audio";
+/**
+ * One element of a declarative tree.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Element".
+ */
+export type Element =
+  | {
+      children: Element[];
+      title?: Text;
+      type: "section";
+      when?: UiExpr;
+    }
+  | {
+      children: Element[];
+      type: "row";
+      when?: UiExpr;
+    }
+  | {
+      text: Text;
+      type: "text";
+      when?: UiExpr;
+    }
+  | {
+      empty?: Element;
+      item: Element;
+      items: Bind;
+      type: "list";
+      when?: UiExpr;
+    }
+  | {
+      bind: FieldTarget;
+      input: FieldInput;
+      label: string;
+      type: "field";
+      when?: UiExpr;
+    }
+  | {
+      command?: CommandCall;
+      icon?: string;
+      label: string;
+      type: "button";
+      /**
+       * A fixed URL under one of the plugin's `net` origins, opened in the system browser.
+       */
+      url?: string;
+      when?: UiExpr;
+    }
+  | {
+      label?: string;
+      type: "progress";
+      value: Bind;
+      when?: UiExpr;
+    }
+  | {
+      ref: ThumbRef;
+      type: "thumb";
+      when?: UiExpr;
+    }
+  | {
+      text?: Text;
+      type: "empty";
+    }
+  | {
+      label?: string;
+      type: "meter";
+      value: Bind;
+      when?: UiExpr;
+    }
+  | {
+      accept: DropAccept[];
+      command: CommandCall;
+      label: string;
+      type: "drop";
+      when?: UiExpr;
+    };
+/**
+ * What a `field` edits.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FieldTarget".
+ */
+export type FieldTarget =
+  | {
+      param: string;
+    }
+  | {
+      slot: string;
+    }
+  | {
+      setting: string;
+    }
+  | {
+      arg: ArgTarget;
+    };
+/**
+ * A `field`'s input, by kind. Every variant is a struct, `Bool {}` included: serde ignores the
+ * extra keys of an internally tagged unit variant, which `deny_unknown_fields` refuses only on
+ * a struct variant.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "FieldInput".
+ */
+export type FieldInput =
+  | {
+      kind: "bool";
+    }
+  | {
+      kind: "int";
+      max?: number;
+      min?: number;
+    }
+  | {
+      kind: "number";
+      max?: number;
+      min?: number;
+    }
+  | {
+      kind: "string";
+      maxLength?: number;
+    }
+  | {
+      kind: "enum";
+      values: string[];
+    };
+/**
+ * A thumbnail's reference: a bound value, or a literal asset id or artifact reference.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThumbRef".
+ */
+export type ThumbRef = Bind | string;
 /**
  * Why a check failed.
  *
@@ -2377,6 +2599,20 @@ export type ExportConfine = "project";
  */
 export type RenderPurpose = "export" | "qaRender";
 /**
+ * An expression's operators: the keys a node object may have.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExprOp".
+ */
+export type ExprOp = "path" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "and" | "or" | "not";
+/**
+ * What is wrong with an expression's form.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ExprProblem".
+ */
+export type ExprProblem = "operator" | "shape" | "nodes" | "depth" | "path" | "liveSource";
+/**
  * A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from
  * any string so a manifest's `requires` reports a bad entry at its index
  * (`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and
@@ -2583,6 +2819,21 @@ export type FsAccess = "read" | "readWrite";
  */
 export type FsScope = "pluginData";
 /**
+ * A tool's gesture: what the host turns the pointer into.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Gesture".
+ */
+export type Gesture = "point" | "drag" | "rect" | "path" | "range" | "pick";
+/**
+ * A gesture's modifiers, by meaning: the client maps each to its own keys and buttons, so no
+ * key or button name is accepted (fc §5.12, U9).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "GestureOption".
+ */
+export type GestureOption = "constrain" | "alternate" | "fine";
+/**
  * What a job may do under a handle.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -2596,6 +2847,13 @@ export type HandleAccess = "read" | "readWrite";
  * via the `definition` "HandleKind".
  */
 export type HandleKind = "dir" | "file";
+/**
+ * A handle's shape.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "HandleShape".
+ */
+export type HandleShape = "point" | "box" | "path" | "angle" | "range";
 /**
  * Where [`ProbeDeepResult::hdr`] came from.
  *
@@ -3111,6 +3369,13 @@ export type JobSpawnProgram =
  */
 export type JobSpawnRole = "worker" | "helper";
 /**
+ * Why [`resolve_ui_layout`] fell back to [`default_layout`].
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LayoutFallbackReason".
+ */
+export type LayoutFallbackReason = "unset" | "invalidRef" | "unknownRef";
+/**
  * What a scan lists (`WalkMode`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -3152,6 +3417,13 @@ export type ListenNote =
  * via the `definition` "Platform".
  */
 export type Platform = "darwin-arm64" | "darwin-x64" | "linux-x64" | "linux-arm64" | "win32-x64" | "win32-arm64";
+/**
+ * Why a token is locked and unthemeable (fc §5.6, §5.16, U5).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LockedCategory".
+ */
+export type LockedCategory = "trustDialog" | "attributionChrome" | "destructive" | "focusRing";
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "LogLevel".
@@ -3237,6 +3509,13 @@ export type WorkerSandbox = "none" | "landlock" | "worker";
  * via the `definition` "ModelState".
  */
 export type ModelState = "fetching" | "verifying" | "ready" | "failed";
+/**
+ * Where a handle, tool or overlay is drawn.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "On".
+ */
+export type On = "preview" | "timeline";
 /**
  * The state of an asset's original file, as the worker's opener would find it.
  *
@@ -3454,6 +3733,13 @@ export type PendingEvent =
  */
 export type PendingState = "queued" | "sent" | "sentUnpredicted";
 /**
+ * What a `pick` gesture picks.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PickTarget".
+ */
+export type PickTarget = "item" | "asset" | "track" | "mark";
+/**
  * A cloud placeholder (Decision 12): catalogued from metadata only, never opened unless the
  * library has `hydrate`.
  *
@@ -3463,10 +3749,24 @@ export type PendingState = "queued" | "sent" | "sentUnpredicted";
 export type Placeholder =
   "dataless" | "icloudStub" | "nextcloud" | "owncloud" | "recallOnOpen" | "recallOnData" | "offline" | "unpinned";
 /**
+ * A permission that lets a plugin send data out (`where.pluginHolds`, 8J Task 4).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginHold".
+ */
+export type PluginHold = "net" | "secrets";
+/**
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "Severity".
  */
 export type Severity = "low" | "medium" | "high" | "critical";
+/**
+ * A parameter's default: an integer, or text (an `int`'s digits, an enum's value).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PromptDefault".
+ */
+export type PromptDefault = number | string;
 /**
  * The codec of a proxy's audio (spec §7.1).
  *
@@ -3510,6 +3810,48 @@ export type PurgeSelector =
   | {
       before: number;
     };
+/**
+ * The host browsers a rail item may open on the plugin's content.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RailBrowser".
+ */
+export type RailBrowser = "styles" | "templates" | "effects" | "presets";
+/**
+ * What a rail item opens.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RailTarget".
+ */
+export type RailTarget =
+  | {
+      pane: string;
+    }
+  | {
+      panel: string;
+    }
+  | {
+      browser: RailBrowser;
+    };
+/**
+ * Base palette a theme inherits omitted tokens from (fc §5.6).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeBase".
+ */
+export type ThemeBase = "light" | "dark";
+/**
+ * Why [`resolve_ui_theme`] fell back to the built-in base theme.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeFallbackReason".
+ */
+export type ThemeFallbackReason = "unset" | "invalidRef" | "unknownRef";
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuleEffect".
+ */
+export type RuleEffect = "allow" | "ask" | "deny";
 /**
  * A root's state (Decision 17): `online` carries the identity measured now (its key may
  * differ from the stored one when the change was confirmed harmless); every other state
@@ -3616,12 +3958,32 @@ export type SandboxNetworkFilter =
  */
 export type SandboxProfile = "agent" | "hook" | "worker" | "plugin";
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SavedPromptParamType".
+ */
+export type SavedPromptParamType = "int" | "string" | "enum";
+/**
  * What started the session.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "SessionTrigger".
  */
 export type SessionTrigger = "user" | "savedPrompt" | "subagent" | "hook" | "eval";
+/**
+ * A layer a setting may be set in (§3.12; owner answer 3 names the spec body's `workspace`
+ * layer `server`, which the decoder still accepts).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SettingScope".
+ */
+export type SettingScope = "server" | "user" | "project";
+/**
+ * What a setting's value is.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SettingType".
+ */
+export type SettingType = ("bool" | "int" | "number") | "string" | "enum" | "secretRef";
 /**
  * A contribution kind's stability mark (fc §3.14): a manifest contributing a `preview` kind
  * lists it in its `preview` key, and its install plan warns `previewApi {kinds}`.
@@ -3703,6 +4065,27 @@ export type ThumbsMode =
         tileHeight: number;
       };
     };
+/**
+ * A toast's level.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ToastLevel".
+ */
+export type ToastLevel = "info" | "success" | "warning" | "error";
+/**
+ * High-level group of a themeable token role (fc §5.6).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenCategory".
+ */
+export type TokenCategory = "color" | "typography" | "radius" | "density" | "motion";
+/**
+ * Value grammar a token role accepts.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenKind".
+ */
+export type TokenKind = "color" | "fontFamily" | "dimension" | "ratio" | "durationMs" | "bool";
 /**
  * How a word's times were found.
  *
@@ -3803,6 +4186,15 @@ export interface AclGrant {
   path: string;
   scope: AclScope;
   trustee: AclTrustee;
+}
+/**
+ * `profiles.active` as a layer stores it: qualified profile ids, later entries winning.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ActiveProfiles".
+ */
+export interface ActiveProfiles {
+  active: string[];
 }
 /**
  * Who caused an entry: a person, an agent (with its session and the tool call that ran
@@ -6933,6 +7325,17 @@ export interface ArgProblem {
   reason: string;
 }
 /**
+ * A pending argument of one of the plugin's commands, named by a JSON pointer into its `args`
+ * schema (the plan's open point: nested arguments bind too).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ArgTarget".
+ */
+export interface ArgTarget {
+  command: string;
+  pointer: string;
+}
+/**
  * `attach`: a helper's job, its files only, and its directories.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -7313,6 +7716,33 @@ export interface BackendAvoid {
 export interface BackendRef {
   backend: string;
   codec: VideoCodec;
+}
+/**
+ * A mark on an item, asset, track or rail entry, shown while `when` holds.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Badge".
+ */
+export interface Badge {
+  icon?: string;
+  id: string;
+  label: string;
+  on: BadgeTarget;
+  when?: UiExpr;
+}
+/**
+ * Complete base token maps for the built-in dark and light themes (never holding locked tokens).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "BaseThemesTable".
+ */
+export interface BaseThemesTable {
+  dark: {
+    [k: string]: TokenValue;
+  };
+  light: {
+    [k: string]: TokenValue;
+  };
 }
 /**
  * This server's beat in the project (`beat` in spec 4 §4.9.3 "Status").
@@ -7993,6 +8423,29 @@ export interface Check {
   ok: boolean;
 }
 /**
+ * A clip overlay: a strip, heat map, ticks, keyframe marks or a label on the clip body.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ClipOverlay".
+ */
+export interface ClipOverlay {
+  artifact?: string;
+  as: ClipAs;
+  /**
+   * `item:<kind>` or `effect:<kind>`.
+   */
+  for: string;
+  id: string;
+  label?: string;
+  marks?: string;
+  slot?: string;
+  /**
+   * Always `itemTime`.
+   */
+  space: string;
+  when?: UiExpr;
+}
+/**
  * One codec (and profile and bit depth, when the row is about one) on this machine.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8056,6 +8509,18 @@ export interface CommandAlias {
   state: CommandAliasState;
 }
 /**
+ * One of the plugin's own commands, with arguments bound by name.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CommandCall".
+ */
+export interface CommandCall {
+  args?: {
+    [k: string]: Bind;
+  };
+  name: string;
+}
+/**
  * A plugin command: runs as `plugin:<id>/<name>` through a `plugin.command` job, takes
  * arguments checked against its `args` schema, and may return a transaction.
  *
@@ -8068,6 +8533,26 @@ export interface CommandContribution {
    */
   aliases?: CommandAlias[];
   args: SchemaSubset;
+  /**
+   * Where the command is listed (`[agent, ui]`, default both; fc §5.15). Listing only, never
+   * authority. Host feature `field:commands[].audience`.
+   */
+  audience?: CommandAudience[];
+  /**
+   * Palette and menu category from the host's closed command categories table (fc §3.8). Host
+   * feature `field:commands[].category`.
+   */
+  category?: string;
+  /**
+   * Icon name from the host's closed icon table (fc §3.8). Host feature
+   * `field:commands[].icon`.
+   */
+  icon?: string;
+  /**
+   * Selection context a client may bind to arguments by name (`none` or `selection`; fc §3.8).
+   * Defaults to `none`. Host feature `field:commands[].input`.
+   */
+  input?: CommandInput;
   /**
    * `[a-z0-9][a-z0-9-]{0,63}`, unique in the plugin.
    */
@@ -8302,6 +8787,18 @@ export interface ContentLight {
   maxFall: number;
 }
 /**
+ * One failing foreground/background pair on a theme.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ContrastIssue".
+ */
+export interface ContrastIssue {
+  against: string;
+  ratio: number;
+  required: number;
+  role: string;
+}
+/**
  * Contributions by kind (spec §4.2): the kinds this host consumes. Validation refuses any
  * other key as `PLUGIN_CONTRIBUTION_UNSUPPORTED`.
  *
@@ -8435,6 +8932,30 @@ export interface Ctx {
   txId?: IdRef;
 }
 /**
+ * One layer's customisation: the `customise` key of `settings.json` (`user`), the whole
+ * `server/customise.json` (`server`), and the `local` layer's rows.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "CustomiseDoc".
+ */
+export interface CustomiseDoc {
+  /**
+   * Aliases by alias kind, then short name, to a qualified id.
+   */
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  profiles?: ActiveProfiles;
+  /**
+   * Kernel values by key (`ui.theme`), and plugin settings by `@pub/name:<key>`.
+   */
+  values?: {
+    [k: string]: unknown;
+  };
+}
+/**
  * Everything the TypeScript mirror and the reference page are generated from.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8490,6 +9011,16 @@ export interface KernelKey {
 export interface DecoderUsed {
   backend: string;
   class: VendorClass;
+}
+/**
+ * Minimum or preferred size of a pane or panel in the host's density units (fc §5.16).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DensitySize".
+ */
+export interface DensitySize {
+  height: number;
+  width: number;
 }
 /**
  * Where the export would be written and the room there (Decision 17; `finisherd` checks the
@@ -8659,6 +9190,25 @@ export interface SampleEntry {
   size: number;
 }
 /**
+ * One dock zone's assignment inside a layout (fc §5.7): names a closed [`DockZone`], ordered
+ * surface references, and an optional fractional size in `(0, 1]`. Never carries coordinates.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DockAssignment".
+ */
+export interface DockAssignment {
+  /**
+   * Optional fraction of the available dock axis, strictly greater than 0 and at most 1; not
+   * allowed on `floating` or `window:secondary`.
+   */
+  sizeFraction?: number;
+  /**
+   * Surface refs (`@<publisher>/<pack>:<surface>` or bare content name for a kernel/own surface).
+   */
+  surfaces: string[];
+  zone: DockZone;
+}
+/**
  * A Dolby Vision configuration record (`dvcC`/`dvvC`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -8674,6 +9224,20 @@ export interface DolbyVision {
   level: number;
   profile: number;
   rpu: boolean;
+}
+/**
+ * What the host draws while the gesture runs: a mark shape or the plugin's handles, exactly
+ * one.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Draft".
+ */
+export interface Draft {
+  /**
+   * Ids of the plugin's `ui.handles`.
+   */
+  handles?: string[];
+  shape?: MarkShape;
 }
 /**
  * [`Store::drop_many`]'s answer: the group's `drop` records on the target, in order (planned
@@ -8786,6 +9350,19 @@ export interface EffectPlan {
   kind: string;
   params?: {
     [k: string]: PlanValue;
+  };
+}
+/**
+ * Text: a message key with bound parameters, or a bound value shown as plain text.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Text".
+ */
+export interface Text {
+  content?: Bind;
+  key?: string;
+  params?: {
+    [k: string]: Bind;
   };
 }
 /**
@@ -11031,6 +11608,40 @@ export interface InputIdentity {
   size?: number;
 }
 /**
+ * A section of the inspector for a kind of selection: `item:<kind>`, `effect:<kind>` (a kernel
+ * kind or a pack's qualified one) or `asset`. It groups, orders and labels params and slots;
+ * the client writes them with ordinary ops as the person.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Inspector".
+ */
+export interface Inspector {
+  entries: InspectorEntry[];
+  for: string;
+  id: string;
+  title?: string;
+  when?: UiExpr;
+}
+/**
+ * One entry of an inspector section: a param (kernel or the plugin's own effect's) or a slot
+ * path, exactly one.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "InspectorEntry".
+ */
+export interface InspectorEntry {
+  input?: FieldInput;
+  /**
+   * Only for the plugin's own params and slots; a kernel param keeps the host's title.
+   */
+  label?: string;
+  param?: string;
+  /**
+   * `@<publisher>/<name>:<slot><pointer>`.
+   */
+  slot?: string;
+}
+/**
  * What a person approves: made by [`super::make_plan`], kept in `staging/<planId>/plan.json`
  * beside the staged tree, committed by [`crate::store::Store::commit`].
  *
@@ -11187,7 +11798,10 @@ export interface PlanSource {
  * runs that the planned one neither names nor lists as an alias, #550), `commandsRetired
  * {names}` (one the planned version lists as a retired alias: it stops running), `previewApi
  * {kinds}` (the preview contribution kinds it contributes, which the host may change in a
- * minor, fc §3.14).
+ * minor, fc §3.14), `lowContrast {theme, roles, pairs}` (a theme whose resolved tokens fall
+ * below WCAG AA, fc §5.6; `pairs` lists each failing `{role, against, ratio, required}`),
+ * `uiOnlySole {command}` (a `ui`-only command when the manifest exposes no
+ * analyzer, slot or agent-callable read command, fc §5.15).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "PlanWarning".
@@ -11640,6 +12254,53 @@ export interface KeyInput {
   renderVersion: number;
 }
 /**
+ * One keybinding in `contributes.ui.keybindings` or inside a `Keymap` (fc §5.5): carries no
+ * label, title, or icon (`deny_unknown_fields`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Keybinding".
+ */
+export interface Keybinding {
+  /**
+   * Shell action id (never a trust action).
+   */
+  action?: string;
+  /**
+   * Platform-neutral chord (`mod+shift+k`, `space`).
+   */
+  chord: string;
+  /**
+   * Target command (bare own command or `plugin:<id>/<name>`). Exactly one of `command` and
+   * `action`.
+   */
+  command?: string;
+  when?: UiExpr;
+}
+/**
+ * A named, complete or partial keymap selectable through `ui.keymap` (fc §5.5).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Keymap".
+ */
+export interface Keymap {
+  /**
+   * The keymap's bindings (may rebind taken chords, never reserved ones).
+   */
+  bindings: Keybinding[];
+  /**
+   * Optional base keymap reference (`default` or `@publisher/pack:name`) for partial keymaps.
+   */
+  extends?: string;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique among the pack's keymaps.
+   */
+  name: string;
+  /**
+   * A message key in the `en` catalogue for the keymap's display name.
+   */
+  title: string;
+}
+/**
  * One directory the catalog knows (Decision 27) as the walker holds it. A line of a scan
  * job's `in/dirs.ndjson` is `{dir, mtimeNs, listed}` (written by the indexer; `listed`
  * becomes `listed_gen` of the scan's generation) with these fields optional
@@ -11685,6 +12346,26 @@ export interface LayerFact {
     [k: string]: unknown;
   };
   item?: string;
+}
+/**
+ * One layout contribution under `contributes.ui.layouts` (fc §5.7).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LayoutContribution".
+ */
+export interface LayoutContribution {
+  /**
+   * Dock zone arrangements (each zone at most once).
+   */
+  docks: DockAssignment[];
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  /**
+   * Optional message key in the plugin's `en` catalogue.
+   */
+  title?: string;
 }
 /**
  * The `library.batch` call's params.
@@ -12194,6 +12875,16 @@ export interface PlatformExcluded {
   platforms: (Platform | string)[];
 }
 /**
+ * One locked token role that plugins cannot override and panels never receive.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LockedToken".
+ */
+export interface LockedToken {
+  category: LockedCategory;
+  name: string;
+}
+/**
  * `log`: rate-limited, scrubbed and capped by the host, written to the server log, never
  * journaled.
  *
@@ -12395,6 +13086,27 @@ export interface LookStats {
    * Jobs this worker ran, this one included.
    */
   workerJobs: number;
+}
+/**
+ * One `lowContrast` warning for a theme whose resolved tokens fail WCAG AA on at least one pair.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "LowContrastWarning".
+ */
+export interface LowContrastWarning {
+  /**
+   * Always `"lowContrast"`.
+   */
+  code: string;
+  /**
+   * Detailed failing pairs with measured and required contrast ratios.
+   */
+  pairs: ContrastIssue[];
+  /**
+   * Unique failing foreground role names in [`CONTRAST_PAIRS`] order.
+   */
+  roles: string[];
+  theme: string;
 }
 /**
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -12844,6 +13556,43 @@ export interface ProxyLibraryFile {
   root?: string;
 }
 /**
+ * One entry in `contributes.ui.menus` (fc §5.5): places one of the pack's own commands or a
+ * shell action, with no label, title, or icon override.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "MenuEntry".
+ */
+export interface MenuEntry {
+  /**
+   * A shell action id (`timeline.clip.split`, `transport.play`), never a trust action.
+   */
+  action?: string;
+  /**
+   * Host-context bindings for command arguments, ids only (valid only with `command`).
+   */
+  args?: {
+    [k: string]: Bind;
+  };
+  /**
+   * One of the plugin's own commands (bare name or `plugin:<own-id>/<name>`). Exactly one of
+   * `command` and `action`.
+   */
+  command?: string;
+  /**
+   * Optional visual group name (`[a-z0-9][a-z0-9-]{0,63}`).
+   */
+  group?: string;
+  /**
+   * Optional sort order within the group.
+   */
+  order?: number;
+  when?: UiExpr;
+  /**
+   * Where the entry appears: `palette`, `context:<target>`, or `toolbar:<zone>`.
+   */
+  where: string;
+}
+/**
  * The answer of [`Store::merge`](crate::Store::merge): merge group `merge_id`'s records on
  * the target, in order (or planned and rolled back, `dry_run`); `merged`: the source txIds
  * they copy; `skipped`: the candidates that conflict and were left on the source (with
@@ -13058,6 +13807,73 @@ export interface OriginalFact {
    */
   probeError?: string;
   state: OriginalState;
+}
+/**
+ * A timeline or preview overlay.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Overlay".
+ */
+export interface Overlay {
+  /**
+   * An artifact kind (a built-in name or `@<publisher>/<name>:<kind>`); with `marks`.
+   */
+  artifact?: string;
+  as: MarkShape;
+  id: string;
+  /**
+   * A message key naming the lane.
+   */
+  label?: string;
+  /**
+   * The artifact's mark set.
+   */
+  marks?: string;
+  /**
+   * A slot path `@<publisher>/<name>:<slot><pointer>`, instead of `artifact`.
+   */
+  slot?: string;
+  /**
+   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+   */
+  space: string;
+  when?: UiExpr;
+}
+/**
+ * A state-driven side pane: a tree of the vocabulary.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Pane".
+ */
+export interface Pane {
+  /**
+   * Default dock zone for this pane (requires `zones` and must be in `zones`).
+   */
+  defaultZone?: DockZone;
+  dependsOn?: string[];
+  icon?: string;
+  id: string;
+  /**
+   * Minimum size in the host's density units (fc §5.16).
+   */
+  minSize?: DensitySize;
+  /**
+   * Preferred size in the host's density units (fc §5.16).
+   */
+  preferredSize?: DensitySize;
+  /**
+   * Whether an agent or command may ask clients to show this pane via `ui.reveal` (fc §5.15).
+   * Absent defaults to `false`. Host feature `field:ui.surfaces[].revealable`.
+   */
+  revealable?: boolean;
+  state?: SchemaSubset;
+  title: string;
+  tree: Element[];
+  when?: UiExpr;
+  /**
+   * Dock zones this pane supports (fc §5.7).
+   */
+  zones?: DockZone[];
 }
 /**
  * One parameter: its path in its scope, type, whether keyframes may animate it, default, unit
@@ -13597,6 +14413,18 @@ export interface PluginFile {
   mode: FileMode;
   name: string;
   path: string;
+}
+/**
+ * The plugins a profile offers (§4.7): only those it lists, or all except them. Each entry is
+ * `@publisher/*` or a plugin id; exactly one of the two is set (an explicit `null` is a schema
+ * error, never read as absent).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PluginFilter".
+ */
+export interface PluginFilter {
+  except?: string[];
+  only?: string[];
 }
 /**
  * Everything a registry signs about one plugin.
@@ -14249,6 +15077,73 @@ export interface ProbeFailure {
   message: string;
 }
 /**
+ * A named, switchable fragment of customisation (§4.7), `@publisher/name:<name>`. It applies
+ * inside the layer that defines it and only fills in what that layer does not set.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProfileContribution".
+ */
+export interface ProfileContribution {
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  /**
+   * Narrows what plugins offer; never grants, enables or stops a hook.
+   */
+  plugins?: PluginFilter;
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  values?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * `finisher.customise.json` (§4.6), applied only while the project is trusted for it
+ * (`customiseHash`, 8I Task 8). Only `projectSettable` keys and aliases apply.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProjectCustomise".
+ */
+export interface ProjectCustomise {
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  plugins?: ProjectPlugins;
+  /**
+   * One more profile, applied in the `project` layer with the project's limits.
+   */
+  profile?: string;
+  values?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * What a project file says about plugins: it recommends and narrows, never installs or enables.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ProjectPlugins".
+ */
+export interface ProjectPlugins {
+  /**
+   * Plugin ids not offered in this project (their hooks keep running).
+   */
+  disable?: string[];
+  /**
+   * Plugin ids offered as suggestions labelled as the project file's.
+   */
+  recommend?: string[];
+}
+/**
  * `project.snapshot`: one page of the call's project and branch at the job's pinned `rev`,
  * as canonical JSON (page 0 when absent).
  *
@@ -14369,6 +15264,19 @@ export interface ProjectView {
  */
 export interface ProjectViewText {
   text: string;
+}
+/**
+ * A saved prompt's budget: the session's limits (`0` allowed, as `agent.session.start`'s).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "PromptBudget".
+ */
+export interface PromptBudget {
+  modelCallsPerRun?: number;
+  moneyMicros?: number;
+  tokens?: number;
+  toolCallsPerRun?: number;
+  wallMs?: number;
 }
 /**
  * The proxy's audio track (recipe v2, 6C plan Task 20): the source's audio at 48 kHz in its
@@ -14589,6 +15497,19 @@ export interface QualifiedEncoder {
   envId?: string;
   psnr: number;
   ssim: number;
+}
+/**
+ * A left-rail entry.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RailItem".
+ */
+export interface RailItem {
+  icon: string;
+  id: string;
+  label: string;
+  opens: RailTarget;
+  when?: UiExpr;
 }
 /**
  * What a rebuild did.
@@ -15011,6 +15932,62 @@ export interface RenderResult {
   report: ExportReport;
 }
 /**
+ * The resolved active layout for a client or project.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ResolvedLayout".
+ */
+export interface ResolvedLayout {
+  /**
+   * Active dock assignments, with absent surfaces removed when `available_surfaces` was given.
+   */
+  docks: DockAssignment[];
+  /**
+   * Present when the default layout was used instead of a named layout.
+   */
+  fallback?: LayoutFallbackReason;
+  /**
+   * The `ui.layout` ref requested (retained when falling back so callers can report it).
+   */
+  requested?: string;
+  /**
+   * Selected layout id, or `None` when falling back to [`default_layout`].
+   */
+  selected?: string;
+  /**
+   * Surfaces named by the selected layout that were absent from `available_surfaces` and skipped
+   * (fc §5.7).
+   */
+  skippedSurfaces: string[];
+}
+/**
+ * The resolved active theme for a client or project.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ResolvedTheme".
+ */
+export interface ResolvedTheme {
+  base: ThemeBase;
+  /**
+   * Present when the built-in base theme was used instead of a named theme.
+   */
+  fallback?: ThemeFallbackReason;
+  /**
+   * The `ui.theme` ref requested (retained when falling back so callers can report it).
+   */
+  requested?: string;
+  /**
+   * Selected theme id, or `None` when falling back to the built-in base theme.
+   */
+  selected?: string;
+  /**
+   * Complete token map (missing tokens filled from `base`; never includes locked tokens).
+   */
+  tokens: {
+    [k: string]: TokenValue;
+  };
+}
+/**
  * One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin
  * root (`origin`, what decisions and `include` name), its kind, record author, number of
  * intent ops and commit time (unix ms), and what the merge does with it. `reason`: the
@@ -15087,6 +16064,122 @@ export interface ReviewPlan {
   truncated: boolean;
 }
 /**
+ * The role's budget: lower than the server's defaults, never higher.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleBudget".
+ */
+export interface RoleBudget {
+  modelCallsPerRun?: number;
+  moneyMicros?: number;
+  tokens?: number;
+  toolCallsPerRun?: number;
+  wallMs?: number;
+}
+/**
+ * A role definition as its file writes it.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleDefinition".
+ */
+export interface RoleDefinition {
+  budget: RoleBudget;
+  /**
+   * Declares the critic (8J Task 5): only ever `true`.
+   */
+  critic?: true;
+  defaultMode: AgentMode;
+  modeCeiling: AgentMode;
+  models: RoleModels;
+  /**
+   * The local name (`<pack>:<name>` is its qualified id).
+   */
+  name: string;
+  prompt: RolePrompt;
+  rules: RoleRule[];
+  spawn?: RoleSpawn;
+  title: string;
+  tools: RoleTools;
+}
+/**
+ * The model a session of the role uses when the starter names none, per harness (and preset).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleModels".
+ */
+export interface RoleModels {
+  builtin?: string;
+  claudeCode?: string;
+  codex?: string;
+  local?: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RolePrompt".
+ */
+export interface RolePrompt {
+  /**
+   * `fin guide` topics.
+   */
+  skills: string[];
+  text: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleRule".
+ */
+export interface RoleRule {
+  /**
+   * A command glob (`render`, `asset.*`, `plugin:@acme/*`, `tool:Bash(curl *)`).
+   */
+  command: string;
+  effect: RuleEffect;
+  id: string;
+  where?: RuleWhere;
+}
+/**
+ * The conditions a rule applies under; all that are present must hold.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RuleWhere".
+ */
+export interface RuleWhere {
+  branch?: string;
+  bytesOver?: number;
+  /**
+   * Never in a role (`notSupported`, #185: no per-call cost estimate yet); kept in the type
+   * because the other layers read it.
+   */
+  costOver?: number;
+  minutesOver?: number;
+  mode?: AgentMode;
+  /**
+   * At least one, each once (checked).
+   */
+  pluginHolds?: PluginHold[];
+  preset?: string;
+}
+/**
+ * The roles a session of this one may start as children.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleSpawn".
+ */
+export interface RoleSpawn {
+  maxChildren?: number;
+  roles: string[];
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "RoleTools".
+ */
+export interface RoleTools {
+  /**
+   * Names of [`ROLE_TOOLS`], at least one (checked).
+   */
+  allow: string[];
+}
+/**
  * What `fin-sandbox-exec --probe` prints.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -15111,6 +16204,38 @@ export interface SandboxStatus {
   os: SandboxOs;
   plugin: SandboxMechanism;
   worker: SandboxMechanism;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SavedPrompt".
+ */
+export interface SavedPrompt {
+  budget?: PromptBudget;
+  mode: AgentMode;
+  name: string;
+  /**
+   * At most [`PROMPT_PARAMS_MAX`] (checked, not in the schema: an array bound would type it
+   * as tuples).
+   */
+  params: SavedPromptParam[];
+  /**
+   * The role's local name.
+   */
+  role: string;
+  template: string;
+  title: string;
+}
+/**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SavedPromptParam".
+ */
+export interface SavedPromptParam {
+  default?: PromptDefault;
+  max?: number;
+  min?: number;
+  name: string;
+  type: SavedPromptParamType;
+  values?: string[];
 }
 /**
  * One batch file of a scan (Decision 26): up to 4,096 entries, in `seq` order per job.
@@ -15200,6 +16325,56 @@ export interface SetAside {
   txId: string;
 }
 /**
+ * One of a plugin's own settings (§3.12), `@publisher/name:<key>`; a plugin reads only its own
+ * keys, in `PluginContext.settings` (8I Task 12).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SettingContribution".
+ */
+export interface SettingContribution {
+  /**
+   * Whether a non-human caller of `customise.get` sees it; not by default.
+   */
+  agentVisible?: boolean;
+  /**
+   * The plugin's default, of `type` and within the bounds.
+   */
+  default: unknown;
+  /**
+   * A message key in the `en` catalogue.
+   */
+  description: string;
+  /**
+   * `[a-z][A-Za-z0-9]*` segments joined by `.`, at most 64 bytes, unique in the plugin.
+   */
+  key: string;
+  /**
+   * The greatest value of an `int` or `number`.
+   */
+  max?: number;
+  /**
+   * A `string`'s most characters, 1 to 1024 (8I Decision 6).
+   */
+  maxLength?: number;
+  /**
+   * The least value of an `int` or `number`.
+   */
+  min?: number;
+  /**
+   * The layers that may set it, each once, at least one.
+   */
+  scope: SettingScope[];
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  type: SettingType;
+  /**
+   * An `enum`'s values, each once.
+   */
+  values?: string[];
+}
+/**
  * `media.shaderCache` v1 takes no params, by design: what it writes is native code every
  * confined media worker loads, so nothing a client says may shape it (it is only ever
  * submitted by `finisherd`, as the `system` owner).
@@ -15271,6 +16446,23 @@ export interface UnitEntry {
   source: UnitSource;
 }
 /**
+ * A status-bar entry: an icon, text and progress, and a command its click runs.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "StatusItem".
+ */
+export interface StatusItem {
+  command?: CommandCall;
+  dependsOn?: string[];
+  icon?: string;
+  id: string;
+  label: string;
+  progress?: Bind;
+  state?: SchemaSubset;
+  text?: Text;
+  when?: UiExpr;
+}
+/**
  * `strip.json`: where each time of the source is in the sprites.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -15310,6 +16502,27 @@ export interface StripSprite {
 export interface StripTile {
   at: Rational;
   frame: number;
+}
+/**
+ * Values and aliases a pack proposes for a person's `user` layer (§3.5, §4.5): listed in the
+ * install plan and written only for the entries the person ticks.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "SuggestionContribution".
+ */
+export interface SuggestionContribution {
+  names?: {
+    [k: string]: {
+      [k: string]: string;
+    };
+  };
+  /**
+   * A message key in the `en` catalogue.
+   */
+  title: string;
+  values?: {
+    [k: string]: unknown;
+  };
 }
 /**
  * `media.svgCheck` v2: check the SVG in `in/svg.svg`, whose BLAKE3 is `blake3` (the identity
@@ -15644,13 +16857,18 @@ export interface TestCallParams {
 }
 /**
  * `test.checkpoint` (resumable): a checkpoint per step; crashes on attempt 1 at
- * `crashAt`.
+ * `crashAt`; holds at `holdAt`.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestCheckpointParams".
  */
 export interface TestCheckpointParams {
   crashAt?: number;
+  /**
+   * A run that resumes no checkpoint holds before this step until it is cancelled or
+   * paused (a pause that always finds the job running, however slow the machine).
+   */
+  holdAt?: number;
   stepMs?: number;
   steps: number;
 }
@@ -15919,13 +17137,14 @@ export interface TestProgressFloodParams {
 }
 /**
  * `test.qos`: reports its QoS class at the start (`before`), sends one progress, then
- * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed.
+ * waits (checking cancel) until a `promote` raised it to utility or `waitMs` passed
+ * (without it, 120 s: a hang backstop for a test that waits for its `promote`).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
  * via the `definition` "TestQosParams".
  */
 export interface TestQosParams {
-  waitMs: number;
+  waitMs?: number;
 }
 /**
  * `test.qos`: its class at the start and at the end (`default`, `utility`, `background`),
@@ -16021,6 +17240,32 @@ export interface TestWarmResult {
   probes?: (number | null)[];
   served: number;
   value: unknown;
+}
+/**
+ * One theme entry under `contributes.ui.themes` (fc §5.6).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeContribution".
+ */
+export interface ThemeContribution {
+  /**
+   * Base palette (`light` or `dark`); missing tokens fall back to it.
+   */
+  base: ThemeBase;
+  /**
+   * `[a-z0-9][a-z0-9-]{0,63}`, unique in the pack.
+   */
+  name: string;
+  /**
+   * Optional message key in the plugin's `en` catalogue.
+   */
+  title?: string;
+  /**
+   * Token overrides over [`super::tokens::TOKEN_ROLES`].
+   */
+  tokens?: {
+    [k: string]: TokenValue;
+  };
 }
 /**
  * What a thumbnail item reports (`item` value): its file in the entry and what it shows.
@@ -16170,6 +17415,86 @@ export interface ThumbsRun {
   source: string;
 }
 /**
+ * A transient notice, raised by the `ui.notify` host call.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Toast".
+ */
+export interface Toast {
+  id: string;
+  level?: ToastLevel;
+  message: string;
+}
+/**
+ * One themeable role in the closed seed table.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "TokenRole".
+ */
+export interface TokenRole {
+  category: TokenCategory;
+  kind: TokenKind;
+  name: string;
+}
+/**
+ * A tool on the preview or the timeline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "Tool".
+ */
+export interface Tool {
+  commit: ToolCommit;
+  /**
+   * A name from the host's cursor set (sub-project 9's).
+   */
+  cursor: string;
+  draft?: Draft;
+  gesture: Gesture;
+  /**
+   * A name from the host's icon set.
+   */
+  icon: string;
+  id: string;
+  /**
+   * A chord that activates the tool; its grammar and the reserved chords are 8K Task 5's.
+   */
+  keybinding?: string;
+  /**
+   * A message key (§5.16's lint).
+   */
+  label: string;
+  on: On;
+  options?: GestureOption[];
+  pick?: PickTarget;
+  /**
+   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+   */
+  space: string;
+  /**
+   * A message key: the tool's name in the toolbar and its tooltip.
+   */
+  title: string;
+  when?: UiExpr;
+}
+/**
+ * The command a tool runs on release.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ToolCommit".
+ */
+export interface ToolCommit {
+  /**
+   * Arguments bound as a button's; never the geometry's.
+   */
+  args?: {
+    [k: string]: Bind;
+  };
+  /**
+   * One of the plugin's own commands.
+   */
+  command: string;
+}
+/**
  * The transcript artifact (kv [`TRANSCRIPT_KV`]).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16248,6 +17573,23 @@ export interface TxSetAside {
   setAside: SetAside;
 }
 /**
+ * One conversation card (`ui.surfaces.cards`).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiCard".
+ */
+export interface UiCard {
+  /**
+   * The plugin's own command whose result the card renders, by name.
+   */
+  for: string;
+  state: SchemaSubset;
+  /**
+   * The tree, in the closed vocabulary; `{state}` bindings read the command's result.
+   */
+  tree: Element[];
+}
+/**
  * `contributes.ui`: the UI contributions by surface.
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -16257,31 +17599,31 @@ export interface UiContributions {
   /**
    * Kind `ui.editors`.
    */
-  editors?: unknown[];
+  editors?: UiEditor[];
   /**
    * Kind `ui.handles`.
    */
-  handles?: unknown[];
+  handles?: UiHandle[];
   /**
    * Kind `ui.inspectors`.
    */
-  inspectors?: unknown[];
+  inspectors?: Inspector[];
   /**
    * Kind `ui.keybindings`.
    */
-  keybindings?: unknown[];
+  keybindings?: Keybinding[];
   /**
    * Kind `ui.keymaps`.
    */
-  keymaps?: unknown[];
+  keymaps?: Keymap[];
   /**
    * Kind `ui.layouts`.
    */
-  layouts?: unknown[];
+  layouts?: LayoutContribution[];
   /**
    * Kind `ui.menus`.
    */
-  menus?: unknown[];
+  menus?: MenuEntry[];
   /**
    * Timeline and preview overlays (kind `ui.overlays`), and clip overlays (kind
    * `ui.overlays.clip`).
@@ -16290,11 +17632,11 @@ export interface UiContributions {
   /**
    * Kind `ui.panels`.
    */
-  panels?: unknown[];
+  panels?: UiPanel[];
   /**
    * Kind `ui.railItems`.
    */
-  railItems?: unknown[];
+  railItems?: RailItem[];
   /**
    * Status items, badges, toasts and panes (kind `ui.surfaces`), and conversation cards
    * (kind `ui.surfaces.cards`).
@@ -16303,11 +17645,63 @@ export interface UiContributions {
   /**
    * Kind `ui.themes`.
    */
-  themes?: unknown[];
+  themes?: ThemeContribution[];
   /**
    * Kind `ui.tools`.
    */
-  tools?: unknown[];
+  tools?: Tool[];
+}
+/**
+ * One editor.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiEditor".
+ */
+export interface UiEditor {
+  /**
+   * `slot:<qualified slot>`, `item:<kind>` or `artifact:<kind>`.
+   */
+  for: string;
+  /**
+   * A surface id, unique among the plugin's surfaces.
+   */
+  id: string;
+  /**
+   * The id of one of the plugin's panes or panels.
+   */
+  surface: string;
+  /**
+   * A message key.
+   */
+  title: string;
+  /**
+   * The dock zones it may occupy, at least one.
+   */
+  zones: DockZone[];
+}
+/**
+ * A handle on the preview or the timeline.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiHandle".
+ */
+export interface UiHandle {
+  binds: {
+    [k: string]: string;
+  };
+  for: string;
+  id: string;
+  /**
+   * A message key (§5.16's lint).
+   */
+  label: string;
+  on: On;
+  shape: HandleShape;
+  /**
+   * A coordinate space by name (`spaces::SPACES`); an unknown one is `UI_SPACE_UNKNOWN`.
+   */
+  space: string;
+  when?: UiExpr;
 }
 /**
  * `contributes.ui.overlays`.
@@ -16319,9 +17713,53 @@ export interface UiOverlays {
   /**
    * Kind `ui.overlays.clip`.
    */
-  clip?: unknown[];
-  preview?: unknown[];
-  timeline?: unknown[];
+  clip?: ClipOverlay[];
+  preview?: Overlay[];
+  timeline?: Overlay[];
+}
+/**
+ * One panel.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiPanel".
+ */
+export interface UiPanel {
+  /**
+   * The plugin's own commands it may run (`command.run`).
+   */
+  commands?: string[];
+  /**
+   * The panel document: a relative path to an `.html` file of the package.
+   */
+  entry: string;
+  /**
+   * A surface id, unique among the plugin's surfaces.
+   */
+  id: string;
+  /**
+   * Whether the instance outlives its hidden view (default `false`).
+   */
+  keepAlive?: boolean;
+  minSize?: DensitySize;
+  preferredSize?: DensitySize;
+  /**
+   * Whether `ui.reveal` may ask clients to show it (fc §5.15; default `false`). Host feature
+   * `field:ui.surfaces[].revealable`.
+   */
+  revealable?: boolean;
+  /**
+   * A message key.
+   */
+  title: string;
+  /**
+   * The bridge methods it calls ([`BRIDGE_METHODS`]); the server refuses any other.
+   */
+  uses?: string[];
+  /**
+   * The dock zones it may occupy, at least one ([`DockZone`] names; anything else, a layer
+   * over the preview among them, is refused).
+   */
+  zones: DockZone[];
 }
 /**
  * `contributes.ui.surfaces`.
@@ -16330,14 +17768,115 @@ export interface UiOverlays {
  * via the `definition` "UiSurfaces".
  */
 export interface UiSurfaces {
-  badges?: unknown[];
+  badges?: Badge[];
   /**
    * Kind `ui.surfaces.cards`.
    */
-  cards?: unknown[];
-  panes?: unknown[];
-  statusItems?: unknown[];
-  toasts?: unknown[];
+  cards?: UiCard[];
+  panes?: Pane[];
+  statusItems?: StatusItem[];
+  toasts?: Toast[];
+}
+/**
+ * The expression form's table.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiExprTable".
+ */
+export interface UiExprTable {
+  maxDepth: number;
+  maxNodes: number;
+  ops: ExprOp[];
+}
+/**
+ * fin-node's answer: each half names the contribution it selected, or why it fell back.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiSelection".
+ */
+export interface UiSelection {
+  layout: ResolvedLayout;
+  theme: ResolvedTheme;
+}
+/**
+ * What finisherd asks fin-node's `Registry.uiSelection`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiSelectionRequest".
+ */
+export interface UiSelectionRequest {
+  /**
+   * The client's palette, which the base theme follows.
+   */
+  base: ThemeBase;
+  /**
+   * The winning value of `ui.layout` (`null` or absent: unset).
+   */
+  layout?: unknown;
+  /**
+   * Store folders (relative to the plugins directory) of the content packs offered here.
+   */
+  packs?: string[];
+  /**
+   * The surfaces the client can show; a layout's other surfaces are skipped. Absent: all kept.
+   */
+  surfaces?: string[];
+  /**
+   * The winning value of `ui.theme` (`null` or absent: unset).
+   */
+  theme?: unknown;
+}
+/**
+ * A coordinate space and where it is drawn (fc §5.12).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiSpaceRow".
+ */
+export interface UiSpaceRow {
+  name: string;
+  /**
+   * `preview` or `timeline`.
+   */
+  on: string;
+}
+/**
+ * The closed tables of declarative surfaces, themes, dock zones, gestures, overlays, menus,
+ * chords, and icons.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiTables".
+ */
+export interface UiTables {
+  baseThemes: BaseThemesTable;
+  chordKeys: string[];
+  chordModifiers: string[];
+  clipAs: string[];
+  clipMarksMax: number;
+  commandCategories: string[];
+  contextIdPaths: string[];
+  contextPaths: string[];
+  dockZones: DockZone[];
+  elements: string[];
+  expr: UiExprTable;
+  fieldKinds: string[];
+  gestureOptions: string[];
+  gestures: string[];
+  handleShapes: string[];
+  icons: string[];
+  laneMarksMax: number;
+  liveElements: string[];
+  liveSources: string[];
+  lockedTokens: LockedToken[];
+  markShapes: string[];
+  menuLocations: string[];
+  panelEscapeChord: string;
+  reservedChords: string[];
+  reservedElements: string[];
+  spaces: UiSpaceRow[];
+  themeTokens: TokenRole[];
+  toolbarZones: string[];
+  trustActions: string[];
+  version: number;
 }
 /**
  * `validateManifest`: the manifest when valid, else every violation.
@@ -16459,13 +17998,6 @@ export interface WorkerInput {
    * GPU device nodes and driver files (sub-project 6 adds them, 6B-1).
    */
   devices?: DeviceRule[];
-  /**
-   * macOS only: the user's Metal shader cache folders a media worker reads and writes
-   * (`com.apple.metal`, `com.apple.metalfe`, `com.apple.gpuarchiver` under
-   * `$DARWIN_USER_CACHE_DIR`; owner option (b), 2026-11-29, #189), so it does not compile every
-   * pipeline from scratch. Residual: it can write the caches the user's other apps read.
-   */
-  gpuCaches?: string[];
   scope: WorkerScope;
   serverData: string;
   /**

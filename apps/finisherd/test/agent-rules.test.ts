@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { builtinTools } from "../src/agent/builtin/tools.ts";
 import { commandNaming, commandsOf } from "../src/agent/command-of.ts";
 import { globMatch } from "../src/agent/glob.ts";
+import { DEFAULT_RULES } from "../src/agent/default-rules.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { commandRules } from "../src/agent/command-rules.ts";
 import { harnessLift, NOTHING_RESOLVED, type Resolved, type RuleSource, RuleSet } from "../src/agent/rules.ts";
@@ -218,10 +219,10 @@ describe("units", () => {
     expect(new RuleSet([rule("local", "deny", "render")]).decide(commandsOf("jobs.submit", { kind: "media.look" }), SESSION, NOTHING_RESOLVED).effect).toBe("allow");
   });
 
-  test("bundled_role_defaults_are_the_role_layer", () => {
-    const editor = BUNDLED_ROLES.get("editor")!;
+  test("bundled_role_defaults_are_the_default_layer (8J Task 4)", () => {
+    const editor = { rules: [...BUNDLED_ROLES.get("editor")!.rules, ...DEFAULT_RULES] };
     expect(effect(editor.rules, "plugin.install")).toBe("deny");
-    // The role carries no gc rule (#731): the built-in managed ask asks (`agent-rules-gc.test.ts`).
+    // Neither layer carries a gc rule (#731): the built-in managed ask asks (`agent-rules-gc.test.ts`).
     expect(effect(editor.rules, "workspace.gc")).toBe("allow");
     // No rule on asset.add (7G OD2 removed `default.asset-add`).
     expect(effect(editor.rules, "asset.add")).toBe("allow");
@@ -448,13 +449,14 @@ describe("the policy", () => {
     expect(await outcome([rule("local", "deny", "asset.add")], "tx.commit", add)).toMatchObject({ deny: { code: "RULE_DENIED" } });
   });
 
-  test("rules apply to agent principals only", async () => {
+  test("rules apply to agent and mcp principals only", async () => {
     const all = [rule("managed", "deny", "**")];
-    for (const kind of ["local", "console", "device", "mcp"] as const) {
+    for (const kind of ["local", "console", "device"] as const) {
       expect(await outcome(all, "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" }, {}, { ...AGENT, kind, id: kind }), kind).toBeUndefined();
     }
-    // A hand-minted agent credential (no session) still meets the server's layers.
+    // A hand-minted agent credential (no session) still meets the server's layers, and so does an MCP client's (8J Task 4b).
     expect(await outcome(all, "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" }, {}, { ...AGENT, id: "01MINTED00000000000000000A" })).toMatchObject({ deny: {} });
+    expect(await outcome(all, "history.checkpoint", { projectId: "01P", branch: "br1", name: "c" }, {}, { ...AGENT, kind: "mcp", id: "mcp" })).toMatchObject({ deny: {} });
   });
 });
 
@@ -722,11 +724,11 @@ describe("rules on a server", () => {
     expect(ok<{ removed: boolean }>(await confirmed(owner, "agent.rules.remove", { id: "01nosuchrule000000000000000" })).removed).toBe(false);
   });
 
-  test("agent.rules.list for a session: its role's rules with the others", async () => {
+  test("agent.rules.list for a session: its role's rules and the server's default ones with the others", async () => {
     const { owner, session } = await setUp();
     ok(await confirmed(owner, "agent.rules.add", { effect: "deny", command: "render", sessionId: session.id }));
     const { rules } = ok<{ rules: Array<Rule & { applies: boolean; session?: string }> }>(await owner.call("agent.rules.list", { sessionId: session.id }));
-    expect(rules.filter((r) => r.layer === "role").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.render-long-draft"]));
+    expect(rules.filter((r) => r.layer === "default").map((r) => r.id)).toEqual(expect.arrayContaining(["default.plugin-install", "default.render-long-draft", "default.plugin-egress"]));
     expect(rules.find((r) => r.layer === "local")).toMatchObject({ session: session.id, applies: true });
   });
 });

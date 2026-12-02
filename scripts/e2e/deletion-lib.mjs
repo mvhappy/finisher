@@ -15,6 +15,7 @@ import { ROOT } from "./lib.mjs";
  */
 export const RETURN_LEGS = {
   "@finisher/captions-basic": { scenario: "deletion", text: "captions-basic enabled: the same `fin style add --from` succeeds" },
+  "@finisher/formats": { scenario: "deletion", text: "formats enabled: `fin render --check --template av1-web` resolves to @finisher/formats:av1-web, and with a GPU the clip renders through it" },
   "@finisher/speech": { scenario: "speech", step: 8, text: "speech enabled again: ANALYZER_NOT_FOUND gone, the transcript a cache hit" },
 };
 

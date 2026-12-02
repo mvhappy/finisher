@@ -369,7 +369,10 @@ function probe(deps: CodexDetectDeps, real: string, identity: CliIdentity | unde
       if (answer === undefined) {
         const readAt = Date.now();
         const read = yield* Effect.result(
-          sync(() => appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned), DETECT_FEATURES))).pipe(
+          sync(() => {
+            const os = deps.platform ?? deps.sandbox.platform ?? process.platform;
+            return appServerArgs(DETECT_CONFIG, disabledFeatures(pinnedFeatures(pinned, os), { ...DETECT_FEATURES, os }));
+          }).pipe(
             Effect.flatMap((argv) => Effect.flatMap(opened, (b) => spawn(b, argv, true))),
             Effect.flatMap((child) => Effect.tryPromise({ try: () => readAccount(child, deadline), catch: (e) => e as FinError })),
             Effect.flatMap((r) => sync(() => accountAnswer(deps.sandbox.serverData, r.account))),

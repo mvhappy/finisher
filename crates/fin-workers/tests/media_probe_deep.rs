@@ -5,8 +5,8 @@
 // Tests build fixtures and read outputs by path (`clippy-allow.json`).
 #![allow(clippy::disallowed_methods)]
 
-mod media_support;
-mod support;
+use crate::media_support;
+use crate::support;
 
 use std::io::Cursor;
 
@@ -21,7 +21,8 @@ use fin_media::jobs::{
 use fin_media::{ColourTags, PixelFormat, Rotation, Size, VideoCodec};
 use media_support::{CLIP_SIZE, Fixture, av1_decoder};
 use support::{
-    Job, Proc, Run, binding, bound_file, no_calls, spawn_with, unbind_assets, write_manifest,
+    Job, Proc, Run, binding, bound_file, no_calls, spawn_watching_stderr, spawn_with,
+    unbind_assets, write_manifest,
 };
 
 fn params(asset: &str, fingerprint: &str) -> ProbeDeepParams {
@@ -234,16 +235,16 @@ fn a_changed_original_says_how_to_get_it_back() {
 
 /// #555 through the worker (`MediaFamily::run` hands the job's cancel to the readers it
 /// opens): a test-hooks worker whose first AV1 decoder is a fake `d3d11va` whose session never
-/// answers. A cancel while the probe waits on it ends the job with `JOB_CANCELLED` within 2 s,
-/// not at the session's deadline (120 frames of the 30 fps clip: 4 s), after which the probe
-/// would decode on the fallback and answer for the asset.
+/// answers. A cancel while the probe waits on it ends the job with `JOB_CANCELLED`. The test
+/// hang scale (`worker_env`) puts the session's deadline (120 frames of the 30 fps clip: 4 s)
+/// ten minutes out, past which the probe would decode on the fallback and answer for the
+/// asset: only the cancel can end the wait (#1019).
 #[test]
 fn a_cancel_ends_a_probe_stuck_on_a_hardware_decoder() {
-    use std::time::{Duration, Instant};
     let fx = Fixture::new();
     let mut env = media_support::worker_env();
     env.push(("FIN_TEST_FAKE_DECODER", "d3d11va:av1:hang".into()));
-    let mut w = spawn_with(&["media"], &env);
+    let (mut w, stderr) = spawn_watching_stderr(&["media"], &env);
     w.hello();
     let job = fx.job(None);
     let mut start = job.start(
@@ -260,15 +261,8 @@ fn a_cancel_ends_a_probe_stuck_on_a_hardware_decoder() {
         }));
     }
     w.send(&HostMsg::Start(start));
-    // Long enough for the probe to reach the decode, well inside the session's deadline.
-    std::thread::sleep(Duration::from_millis(1000));
-    let cancelled = Instant::now();
-    w.cancel("j1");
-    let run = w.drive(no_calls);
-    let took = cancelled.elapsed();
+    // The fake reports its session's `send` hanging: the probe waits on the decode.
+    stderr.wait_for(fin_codecs::testing::fake::HANG_NOTICE);
+    let run = w.cancel_and_drive("j1");
     assert_eq!(run.error().code, "JOB_CANCELLED", "{:?}", run.end);
-    assert!(
-        took < Duration::from_secs(2),
-        "answered {took:?} after the cancel"
-    );
 }

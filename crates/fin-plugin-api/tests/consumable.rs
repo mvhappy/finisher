@@ -2,9 +2,13 @@
 //! the kinds whose `kind:` id it has. The legacy baseline of every 1.x minor is pinned, so the
 //! frozen table never changes one.
 
+mod support;
+
 use fin_plugin_api::features::{Feature, LEGACY_MINORS, host_features, legacy_features};
 use fin_plugin_api::{ContributionKind as K, HOST_API, consumable, host_api};
 use semver::Version;
+use serde_json::json;
+use support::{check, fixture, set};
 
 fn at(minor: u64) -> Vec<K> {
     consumable(&legacy_features(minor))
@@ -88,4 +92,35 @@ fn host_api_constants_equal() {
     let v = line.split('"').nth(1).expect("a quoted version");
     assert_eq!(v, format!("{}.{}.{}", HOST_API.0, HOST_API.1, HOST_API.2));
     assert_eq!(v.parse::<Version>().unwrap(), host_api());
+}
+
+/// 8I's three kinds are typed and checked (`tests/customise_schema.rs`) but stay refused until
+/// the task that consumes each adds its `HOST_FEATURES` row (Tasks 12–14).
+#[test]
+fn new_kinds_refused_without_feature() {
+    let entry = json!({ "key": "loud", "type": "bool", "default": true, "title": "style.boldPop",
+        "description": "style.boldPop", "scope": ["user"] });
+    for (kind, list) in [
+        (K::Settings, json!([entry])),
+        (
+            K::Profiles,
+            json!([{ "name": "a", "title": "style.boldPop" }]),
+        ),
+        (K::Suggestions, json!([{ "title": "style.boldPop" }])),
+    ] {
+        assert!(!consumable(&host_features()).contains(&kind), "{kind:?}");
+        let v = set(
+            fixture("content-pack"),
+            &format!("/contributes/{}", kind.key()),
+            list,
+        );
+        let errs = check(&v).unwrap_err();
+        assert_eq!(errs.len(), 1, "{kind:?}: {errs:?}");
+        assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED");
+        assert_eq!(errs[0].details["kind"], json!(kind.key()));
+        assert_eq!(
+            errs[0].details["feature"],
+            json!(format!("kind:{}", kind.key()))
+        );
+    }
 }

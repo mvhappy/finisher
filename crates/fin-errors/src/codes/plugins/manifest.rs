@@ -109,6 +109,41 @@ pub struct PluginManifestInvalid {
     /// `versionMismatch`: the version asked for; the host's refusal: the plugin's version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// The UI contributions' keys (plan 8K Tasks 2–3): the command a binding or tool names
+    /// (`commandUnknown`, `argUnknown`, `argPointer`, `fieldKind`, `fieldRange`, `toolGeometry`)
+    /// and the argument `pointer`; a live `source` (`liveSource`, `liveSourceUnknown`: as
+    /// written, any JSON); a host-context path `value` (`contextPath`); a link's allowed
+    /// `origins`; a kernel `param` (`kernelParamTitle`, `kernelParamInput`); a `surface` id
+    /// (`surfaceUnknown`); a handle's `shape` (`handleParts`, `shapeTarget`); a `slot` path
+    /// (`slotUndeclared`, `foreignSlot`); a tool's `geometry` argument (`toolGeometry`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origins: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub param: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<String>,
+    /// 8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target
+    /// (`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
     /// Developer mode's `devPublisherRequired`: the id the manifest gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,

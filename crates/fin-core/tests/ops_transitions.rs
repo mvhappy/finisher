@@ -2,7 +2,7 @@
 //! Decisions 22–25): transitions sit at cuts between touching items; any other op that leaves
 //! a transition's items apart removes it and its undo restores it.
 
-mod common;
+use crate::common;
 
 use common::ids_json::ids_cover_every_id_in_json;
 use common::memlog::MemLog;

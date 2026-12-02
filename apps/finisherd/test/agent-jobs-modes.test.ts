@@ -79,7 +79,9 @@ describe("the policy (units)", () => {
     expect(admit(as("plan"), { kind: "media.capabilities" })).toMatchObject({ code: "MODE_FORBIDS" });
     // A job the plugin host submits for the session (`via`: a guard's, a plugin command's) is admitted as before 7G.
     expect(admit(as("plan"), { kind: "plugin.hook", via: { plugin: "@p/x@1.0.0" } })).toBeUndefined();
-    expect(admit(as("plan"), { kind: "plugin.command", via: { plugin: "@p/x@1.0.0" } })).toBeUndefined();
+    expect(admit(as("plan"), { kind: "plugin.command", via: { plugin: "@p/x@1.0.0" }, host: { egress: { plugin: "@p/x", version: "1.0.0", grants: "g", entry: "c" } } })).toBeUndefined();
+    // Without its egress check (8J Task 4 review) an agent's plugin command job is refused.
+    expect(admit(as("plan"), { kind: "plugin.command", via: { plugin: "@p/x@1.0.0" } })).toMatchObject({ code: "INTERNAL", details: { reason: "egressUnchecked" } });
     expect(admit(as("plan"), { kind: "plugin.hook" })).toMatchObject({ code: "MODE_FORBIDS" });
     // Only those two kinds: any other kind carrying `via` meets the mode (defence in depth).
     expect(admit(as("plan"), { kind: MEDIA_RENDER, via: { plugin: "@p/x@1.0.0" } })).toMatchObject({ code: "MODE_FORBIDS", details: { mode: "plan", command: "render" } });

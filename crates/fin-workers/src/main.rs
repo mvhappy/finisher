@@ -39,9 +39,43 @@ const USAGE: i32 = 2;
 fn usage(msg: &str) -> ! {
     eprintln!("fin-workers: {msg}");
     eprintln!(
-        "usage: fin-workers <family> [--warm] | media --replay <jobdir> [--params <file>] [--originals-anywhere] [--trust-checks] [--reference] | --helper <name>:<variant> | watchdog <host pid> | --version"
+        "usage: fin-workers <family> [--warm] | media --metal-archive <file> (macOS) | media --replay <jobdir> [--params <file>] [--originals-anywhere] [--trust-checks] [--reference] | --helper <name>:<variant> | watchdog <host pid> | --version"
     );
     std::process::exit(USAGE)
+}
+
+/// The QoS class's deadline scale, times [`test_hang_scale`].
+fn hang_scale() -> u32 {
+    fin_jobs::qos::current_deadline_scale().saturating_mul(test_hang_scale())
+}
+
+/// #982: `FIN_TEST_HANG_SCALE=<n>` (at least 1) multiplies the encoder and decoder sessions' hang
+/// deadlines (`ENCODER_HUNG`, `DECODER_HUNG`), so a test's worker on a loaded host is not cut by
+/// the product's wall-clock watchdog (Decision 20).
+/// Read only in a `test-hooks` build: a release worker keeps the product's deadline.
+/// The largest test scale: with the QoS scale (20 at most) it keeps every deadline an `Instant`
+/// can be moved by.
+#[cfg(feature = "test-hooks")]
+const MAX_TEST_HANG_SCALE: u32 = 1000;
+
+#[cfg(feature = "test-hooks")]
+fn test_hang_scale() -> u32 {
+    static SCALE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| match std::env::var("FIN_TEST_HANG_SCALE") {
+        Err(_) => 1,
+        Ok(v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (1..=MAX_TEST_HANG_SCALE).contains(n))
+            .unwrap_or_else(|| {
+                panic!("FIN_TEST_HANG_SCALE={v:?}: a whole number, 1 to {MAX_TEST_HANG_SCALE}")
+            }),
+    })
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn test_hang_scale() -> u32 {
+    1
 }
 
 fn main() {
@@ -53,8 +87,9 @@ fn main() {
         std::process::exit(0);
     }
     fin_jobs::sandbox::register(fin_sandbox::self_apply);
-    // `ENCODER_HUNG`'s deadline scales with this process's QoS class (spec 5 §6.2, #84).
-    fin_codecs::set_hang_scale_source(fin_jobs::qos::current_deadline_scale);
+    // The encoder and decoder hang deadlines scale with this process's QoS class (spec 5 §6.2,
+    // #84), and in a test build with `FIN_TEST_HANG_SCALE` (#982).
+    fin_codecs::set_hang_scale_source(hang_scale);
     #[cfg(feature = "test-hooks")]
     test_family::capture_start();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -82,6 +117,10 @@ fn main() {
         }
         Some("media") if args.get(1).is_some_and(|a| a == "--replay") => {
             std::process::exit(media::replay::main(&args[2..]))
+        }
+        #[cfg(target_os = "macos")]
+        Some("media") if args.get(1).is_some_and(|a| a == "--metal-archive") => {
+            std::process::exit(media::shader_cache::record_main(&args[2..]))
         }
         Some(family) => {
             let warm = match args.get(1).map(String::as_str) {

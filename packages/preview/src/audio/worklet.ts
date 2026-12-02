@@ -11,9 +11,11 @@
  *   made at a plan change; JS views of the wasm memory are made again only when it grew
  *   (`arena.rs`: a successful wants, window, render or stats never grows it).
  * - **Underruns are never silent**: a want the ring cannot serve in full is copied as far as it
- *   goes; the mixer reads zeros past it and counts them (`fin_mix_stats`), and every quantum
- *   that adds to the count raises `PREVIEW_STALLED {what: audio}` (at most one per 100 ms of
- *   audio), as does a 17th cursor on one asset (`reason: cursors`, with the item).
+ *   goes; the mixer reads zeros past it and counts them (`fin_mix_stats`), raising
+ *   `PREVIEW_STALLED {what: audio}` (rate-limited to at most one per 100 ms of audio, with
+ *   `millis` reporting the stall's cumulative length across quanta, including one closing notice
+ *   when the spacing window ends if more underrun frames accumulated), as does a 17th cursor on
+ *   one asset (`reason: cursors`, with the item).
  * - **Priming** (a seek, a plan change): the render writes silence and answers 1; the position
  *   does not move, so the clock does not either.
  *
@@ -39,7 +41,7 @@ const UNDERRUN_FRAMES = 2;
 const CURSOR_STALLS = 4;
 const STALLED_ITEM = 5;
 /** Stall notices are spaced at least this many frames of audio apart (100 ms). */
-const STALL_SPACING = 4800;
+export const STALL_SPACING = 4800;
 
 /** The worklet build's exports (`crates/fin-wasm/src/worklet/abi.rs`). */
 export interface WorkletExports {
@@ -131,6 +133,8 @@ export class MixerCore {
   /** The mixer failed: silence, without calling it (nor formatting its error), until a plan, seek or source. */
   #failed = false;
   #underrun = 0;
+  #stallFrames = 0;
+  #pendingUnderrun = 0;
   #cursorStalls = 0;
   #sinceStall = STALL_SPACING;
 
@@ -195,7 +199,10 @@ export class MixerCore {
     this.#buffer = undefined;
     this.#views();
     this.#underrun = 0;
+    this.#stallFrames = 0;
+    this.#pendingUnderrun = 0;
     this.#cursorStalls = 0;
+    this.#sinceStall = STALL_SPACING;
     this.#failed = false;
     this.#loaded = true;
   }
@@ -319,12 +326,23 @@ export class MixerCore {
     const crowd = cursors > this.#cursorStalls;
     this.#underrun = under;
     this.#cursorStalls = cursors;
-    if ((fresh > 0 || crowd) && this.#sinceStall >= STALL_SPACING) {
+    if (fresh > 0) {
+      this.#stallFrames += fresh;
+      this.#pendingUnderrun += fresh;
+    } else if (this.#pendingUnderrun === 0) {
+      this.#stallFrames = 0;
+    }
+    if ((this.#pendingUnderrun > 0 || crowd) && this.#sinceStall >= STALL_SPACING) {
       this.#sinceStall = 0;
       const item = this.#items[s[STALLED_ITEM]! - 1];
-      const details = crowd
-        ? { what: "audio" as const, reason: "cursors" as const, millis: frames / 48, ...(item === undefined ? {} : { item }) }
-        : { what: "audio" as const, reason: "underrun" as const, millis: fresh / 48 };
+      let details: StallNotice["details"];
+      if (crowd) {
+        details = { what: "audio", reason: "cursors", millis: frames / 48, ...(item === undefined ? {} : { item }) };
+      } else {
+        details = { what: "audio", reason: "underrun", millis: this.#stallFrames / 48 };
+        this.#pendingUnderrun = 0;
+        if (fresh === 0) this.#stallFrames = 0;
+      }
       this.onStall?.({ code: "PREVIEW_STALLED", message: crowd ? "more than 16 read cursors on one asset: that item is silent" : "the audio rings ran dry: video waits", details });
     }
   }

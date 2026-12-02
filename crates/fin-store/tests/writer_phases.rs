@@ -12,7 +12,7 @@
 //! - two phases of one unheld branch make one acquisition;
 //! - N writers on M branches, the tick and reads: no deadlock, no missed commit.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};

@@ -8,7 +8,7 @@
 //! included). Nobody else acts during a stack's undos and redos: a redo reads its anchors
 //! right after its undo, which the head equals while nothing else came between.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::moves::move_to;

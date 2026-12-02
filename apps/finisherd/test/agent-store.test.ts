@@ -74,7 +74,7 @@ const count = (table: string, where = "1 = 1", ...args: string[]): number =>
 
 describe("agent store", () => {
   test("agent_chain_is_registered", () => {
-    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "22" });
+    expect(control.db.prepare("SELECT value FROM meta WHERE key = 'formatVersion.agent'").get()).toEqual({ value: "23" });
     for (const t of ["sessions", "runs", "nodes", "session_txs", "session_state", "approvals", "budgets", "budget_days", "session_outbox", "asset_placements", "read_cursors", "workspace_tombstones", "run_provider_turns"]) {
       expect(count(t)).toBe(0);
     }
@@ -444,10 +444,13 @@ describe("agent store", () => {
   });
 
   test("statement_budget", { timeout: 120_000 }, async () => {
-    // Load-sensitive (the repository pattern): strict p99 ≤ 5 ms only with FIN_STRICT_TIMING=1;
-    // otherwise every median ≤ 1 ms and every p99 ≤ 50 ms. The full 10k/1M run is the script's.
+    // Load-sensitive (the repository pattern): strict p99 ≤ 5 ms of wall time only with
+    // FIN_STRICT_TIMING=1; otherwise every median ≤ 1 ms and every p99 ≤ 50 ms of wall time less
+    // the time the thread waited for a CPU (#991: in a CPU-quota scope beside other test files a
+    // throttled period, up to 100 ms, landed inside more than 1% of a key's samples). The full
+    // 10k/1M run is the script's.
     const strict = process.env.FIN_STRICT_TIMING === "1";
-    const r = await measureAgentStoreBudget(mkdtempSync(join(dir, "budget-")), 2000, 200_000);
+    const r = await measureAgentStoreBudget(mkdtempSync(join(dir, "budget-")), 2000, 200_000, { lessWait: !strict });
     console.log(`agent store p99 (ms): ${JSON.stringify(r.p99Ms)}; p50 ${JSON.stringify(r.p50Ms)}`);
     for (const [k, v] of Object.entries(r.p50Ms)) expect(v, `${k} median`).toBeLessThanOrEqual(1);
     for (const [k, v] of Object.entries(r.p99Ms)) expect(v, k).toBeLessThanOrEqual(strict ? 5 : 50);

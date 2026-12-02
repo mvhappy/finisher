@@ -492,7 +492,7 @@ describe("reach of an event (the source alone)", () => {
       wait: (ids) => Effect.succeed(ids.map((j) => ({ id: j, state: "succeeded", result: { reply: "allow" } }) as unknown as JobView)),
       cancel: () => Effect.die("not cancelled"),
     });
-    return { host, submitted, close: async () => (await Effect.runPromise(host.close()), await control.close()) };
+    return { host, tables, submitted, close: async () => (await Effect.runPromise(host.close()), await control.close()) };
   }
 
   const req = (event: HookEvent, projectId?: string): PluginHookRequest => ({ event, v: 1, ...(projectId === undefined ? {} : { project: { id: projectId } }), payload: {} });
@@ -522,6 +522,30 @@ describe("reach of an event (the source alone)", () => {
       expect(await s.host.pluginHooks.run(row("PreCommand", "nope"), req("PreCommand"), system)).toMatchObject({ kind: "unavailable", detail: "the plugin's files changed during this event" });
       expect(await s.host.pluginHooks.run(row("JobDone", "nope"), req("JobDone"), system)).toMatchObject({ notRun: "notReceived" });
       expect(s.submitted).toHaveLength(2);
+    } finally {
+      await s.close();
+    }
+  });
+
+  // 8I Task 9 (Decision 7): a signed advisory's disable keeps the guards; only they stand.
+  test("observe_handlers_lapse_after_advisory: an advisory-disabled plugin lists its blocking handlers alone; its observe handler lapses, its guard blocks revoked; nothing runs", async () => {
+    const s = await source();
+    try {
+      s.tables.setState(PLUGIN, false, "revoked", 1, "advisory");
+      expect(s.host.pluginHooks.rows()).toEqual([{ plugin: PLUGIN, event: "PreCommand", handler: "cmd", timeoutS: 7 }]);
+      const system: HookAt = { principal: systemInvoker("library") };
+      expect(await s.host.pluginHooks.run(row("JobDone", "done"), req("JobDone"), system)).toMatchObject({ notRun: "notReceived" });
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), req("PreCommand"), system)).toMatchObject({ kind: "unavailable", closed: "revoked", closedBy: "advisory" });
+      expect(s.submitted).toHaveLength(0);
+      // A person's disable of the revoked row lifts the guard.
+      s.tables.setState(PLUGIN, false, "revoked", 2, "person");
+      expect(s.host.pluginHooks.rows()).toEqual([]);
+      expect(await s.host.pluginHooks.run(row("PreCommand", "cmd"), req("PreCommand"), system)).toMatchObject({ notRun: "notReceived" });
+      // `storeMissing` holds nothing (Decision 7): the row is disabled, its guards gone.
+      s.tables.setState(PLUGIN, true, "active", 3);
+      s.tables.setState(PLUGIN, false, "disabled", 4, "storeMissing");
+      expect(s.host.pluginHooks.rows()).toEqual([]);
+      expect(s.submitted).toHaveLength(0);
     } finally {
       await s.close();
     }
@@ -711,6 +735,35 @@ describe("a plugin that is not active keeps its blocking hooks (fail closed)", (
     expect(details(e)).toMatchObject({ hook: name("gate"), reason: "revoked", pluginState: "revoked" });
     withTables((t) => t.setState(PLUGIN, false, "revoked", Date.now()));
     ok(await merge(b));
+  });
+
+  // 8I Task 9 (Decision 7, fc §4.6 part 3): a host-made disable keeps the guards failing closed
+  // until a person acknowledges it; a person's own disable lifts them.
+  test("advisory_disable_keeps_guard_failing_closed: a signed advisory's disable blocks merges and commands with reason revoked, disabledBy advisory", { timeout: 30_000 }, async () => {
+    const b = await boot(spec);
+    ok(await merge(b));
+    const jobs = (await hookJobs(b)).length;
+    withTables((t) => t.setState(PLUGIN, false, "revoked", Date.now(), "advisory"));
+    const e = await merge(b);
+    expect(code(e)).toBe("HOOK_BLOCKED");
+    expect(details(e)).toMatchObject({ hook: name("gate"), reason: "revoked", event: "PreMerge", layer: "plugin", plugin: PLUGIN, pluginState: "revoked", disabledBy: "advisory" });
+    expect(e.ok ? "" : e.error.message).toContain("signed advisory");
+    expect(e.ok ? "" : e.error.fix).toBe(
+      `a signed advisory revoked the plugin ${PLUGIN} and disabled it, and its blocking hooks fail closed until a person acknowledges it: disable it yourself (finisherd plugin disable ${PLUGIN}), or update it to a version the advisory does not name (finisherd plugin update ${PLUGIN})`,
+    );
+    // Nothing of the plugin runs; only its blocking handlers are listed.
+    expect((await hookJobs(b)).length).toBe(jobs);
+    expect((await pluginRows(b)).map((h) => h.id)).toEqual(["gate", "guard"]);
+  });
+
+  test("person_disable_lifts_guard: a person's disable of an advisory-revoked plugin records person and lifts its guards", { timeout: 30_000 }, async () => {
+    const b = await boot(spec);
+    withTables((t) => t.setState(PLUGIN, false, "revoked", Date.now(), "advisory"));
+    expect(code(await merge(b))).toBe("HOOK_BLOCKED");
+    ok(await confirmed(await srv().console(), "plugin.disable", { id: PLUGIN }));
+    expect(withTables((t) => t.installedOne(PLUGIN))).toMatchObject({ enabled: false, state: "revoked", disabledBy: "person" });
+    ok(await merge(b));
+    expect(await pluginRows(b)).toEqual([]);
   });
 
   test("unreadable_manifest_keeps_guards: an enabled plugin whose manifest cannot be read blocks its granted blocking events until it reads again", { timeout: 30_000 }, async () => {

@@ -5,13 +5,14 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { nextestArgs, nextestVerdict, parseJunit, rerunFilter, rerunRefusal, runnerChoice, selection } from "./land-nextest.mjs";
+import { fileURLToPath } from "node:url";
 
 // The runner exports its LAND_* settings (land.env) into the check, and so into these tests: drop them, so a
 // setting such as LAND_CHECK_SERIAL=1 on the queue host cannot change what a test asserts.
 const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAND_")));
 
 const SKIP = process.platform === "win32" && "sh fake cargo";
-const SCRIPT = new URL("./land-rust-tests.mjs", import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL("./land-rust-tests.mjs", import.meta.url));
 
 /** A JUnit report as nextest writes it: [binary id, test, "ok" | "failure" | "error"]… */
 const junit = (cases) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -27,7 +28,7 @@ test("the selection is a filterset over packages (never -p), with matcher text e
   assert.deepEqual(nextestArgs("x", { serial: true }), ["nextest", "run", "--release", "--no-fail-fast", "--profile", "land", "--retries", "0", "-j", "1", "-E", "x"]);
   // With the build step's reuse metadata: no cargo build options, so no build in the test group.
   const r = nextestArgs("x", { targetDir: "/t", reuse: true });
-  assert.deepEqual(r.slice(0, 6), ["nextest", "run", "--binaries-metadata", "/t/land-nextest-binaries.json", "--cargo-metadata", "/t/land-nextest-cargo.json"]);
+  assert.deepEqual(r.slice(0, 6), ["nextest", "run", "--binaries-metadata", join("/t", "land-nextest-binaries.json"), "--cargo-metadata", join("/t", "land-nextest-cargo.json")]);
   assert.ok(!r.includes("--release"));
 });
 
@@ -168,7 +169,9 @@ test("LAND_RUST_RUNNER=nextest without nextest is the machine's fault: run exits
 test("build writes nextest's reuse metadata; run and rerun then pass it and build nothing", { skip: SKIP }, () => {
   const s = setup({ reports: [junit([["fin-a::t", "x", "failure"]]), junit([["fin-a::t", "x", "ok"]])], exits: [100, 0] });
   const meta = JSON.stringify({ packages: [], target_directory: s.target, workspace_root: "/w" });
-  // A fake cargo for the build: metadata, an empty `test --no-run`, a binaries list.
+  // A fake cargo for the build: metadata, a `test --no-run` that builds no test but the make_fixture example
+  // (land-rust-tests.mjs requires it, #1034), a binaries list.
+  const example = JSON.stringify({ reason: "compiler-artifact", manifest_path: "/w/Cargo.toml", profile: { test: false }, target: { name: "make_fixture", kind: ["example"], src_path: "/w/examples/make_fixture.rs" }, executable: "/t/release/examples/make_fixture" });
   const bin = fixtureRoot({});
   writeFileSync(join(bin, "cargo"), `#!/bin/sh
 case "$1 $2" in
@@ -176,6 +179,7 @@ case "$1 $2" in
   "nextest list") echo '{"rust-build-meta":{},"rust-binaries":{}}'; exit 0 ;;
 esac
 [ "$1" = metadata ] && { echo '${meta}'; exit 0; }
+[ "$1" = test ] && echo '${example}'
 exit 0
 `);
   chmodSync(join(bin, "cargo"), 0o755);

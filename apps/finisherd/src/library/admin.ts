@@ -4,11 +4,11 @@
 import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { RawRel } from "@finisher/core-types";
-import { FinError, type JobView, type Priority } from "@finisher/contracts";
+import { FinError, type JobView, type Principal, type Priority } from "@finisher/contracts";
 import type { LibraryView } from "./api.ts";
 import { libraryDir } from "./catalog/open.ts";
 import { submitProbe } from "./pump.ts";
-import type { Actor, LibraryPatch, NewLibrary } from "./registry.ts";
+import type { Actor, LibraryPatch, LibraryRow, NewLibrary } from "./registry.ts";
 import { type LibraryService, RECHECK_PROBE_MS, exec } from "./service.ts";
 import type { StagesMissingDependencies } from "./stages.ts";
 import { finError } from "../errors.ts";
@@ -83,11 +83,20 @@ function refuseMissingDependencies(svc: LibraryService, stages: ReadonlyArray<st
  * Pausing cancels the library's scans (they cost no attempt, Decision 40); resuming plans it
  * again; new include or exclude rules start a full scan, so known rows they now exclude go.
  */
-export async function setLibrary(svc: LibraryService, id: string, patch: LibraryPatch, actor: Actor): Promise<LibraryView> {
+export async function setLibrary(svc: LibraryService, id: string, patch: LibraryPatch, actor: Actor, principal?: Principal, present = true): Promise<LibraryView> {
   const before = svc.registry.get(id);
   if (before === undefined) throw notFound(id);
   if (patch.stages !== undefined) refuseMissingDependencies(svc, patch.stages);
-  const row = await exec(svc.registry.set(id, patch, actor));
+  // The chain's stage gate again, in the write's own transaction (8J Task 4 review, rounds 3–4),
+  // against the library's row there: a plugin that gained egress since the chain looked refuses
+  // the change, and nothing is written.
+  const gate = svc.stageGate;
+  const check = principal === undefined || gate === undefined ? undefined : (current: LibraryRow) => {
+    const refused = gate(principal, patch, current, present);
+    if (refused !== undefined) throw refused;
+  };
+  // `present` false (a person's key from an agent's process): the stages it sets are not a person's (`stage-enablers.ts`).
+  const row = await exec(svc.registry.set(id, patch, actor, check, present));
   if (row.state === "paused" && before.state !== "paused") {
     for (const job of svc.deps.engine.list({ kind: "library.scan", library: id, state: [...ACTIVE], limit: 500 }).jobs) {
       await exec(svc.deps.engine.cancel(job.id)).catch(() => undefined);
