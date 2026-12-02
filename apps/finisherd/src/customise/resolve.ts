@@ -39,6 +39,8 @@ function layersOf(snapshot: Snapshot, ask: ResolveAsk): ReadonlyArray<readonly [
 
 /** Resolves the kernel keys `ask` names (all when none) over `snapshot`'s layers. */
 export function resolveValues(snapshot: Snapshot, ask: ResolveAsk): ResolvedValues {
+  // person-check: visibility, not authority: a non-human caller sees agent-visible keys and only `layer` (§4.8); presence gates writes, not reads
+  const person = ask.principal.human;
   const ignored: Ignored[] = [];
   /** Each key's values by layer, weakest first. */
   const said = new Map<string, Overridden[]>();
@@ -60,7 +62,7 @@ export function resolveValues(snapshot: Snapshot, ask: ResolveAsk): ResolvedValu
   const values: Record<string, Resolved> = {};
   for (const key of keys) {
     const row = rowOf(snapshot.kernel, key);
-    if (row === undefined || (!ask.principal.human && !row.agentVisible)) continue;
+    if (row === undefined || (!person && !row.agentVisible)) continue;
     // A parameterised row has no default of its own: a capability key nobody set is absent.
     const chain: Overridden[] = row.param === undefined ? [{ layer: "kernel", value: structuredClone(row.default) }] : [];
     chain.push(...(said.get(key) ?? []));
@@ -72,8 +74,8 @@ export function resolveValues(snapshot: Snapshot, ask: ResolveAsk): ResolvedValu
       if (winner === undefined) continue;
       resolved = { value: winner.value, layer: winner.layer, overrides };
     }
-    values[key] = ask.principal.human ? resolved : { value: resolved.value, layer: resolved.layer };
+    values[key] = person ? resolved : { value: resolved.value, layer: resolved.layer };
   }
-  const visible = ask.principal.human ? ignored : ignored.filter((entry) => rowOf(snapshot.kernel, entry.key)?.agentVisible === true);
+  const visible = person ? ignored : ignored.filter((entry) => rowOf(snapshot.kernel, entry.key)?.agentVisible === true);
   return { values, ignored: visible };
 }
