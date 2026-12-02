@@ -48,7 +48,7 @@ export interface IngestNative {
 }
 
 export interface IngestFinisherDeps {
-  readonly api: Pick<IngestApi, "end">;
+  readonly api: Pick<IngestApi, "end" | "discardEnded">;
   readonly store: Pick<IngestStore, "get" | "live" | "setTempName" | "placed">;
   /** `<server-data>/ingest`. */
   readonly stagingDir: string;
@@ -157,11 +157,17 @@ export class IngestFinisher {
     await this.#done(row, dir, placed);
   }
 
-  /** Ends the session `failed {code}` (its staging discarded); `false` when it had ended already. */
-  #fail(session: string, e: FinError): Promise<boolean> {
+  /**
+   * Ends the session `failed {code}` (its staging discarded); `false` when it had ended already
+   * (a revocation or an expiry while this finish held the staging, so its discard was refused
+   * then: it is done now, Task 8).
+   */
+  async #fail(session: string, e: FinError): Promise<boolean> {
     this.#fresh.delete(session);
     const details = e.details === null || typeof e.details !== "object" ? {} : { details: e.details as Record<string, unknown> };
-    return this.#d.api.end(session, "failed", { error: { code: e.code, message: e.message, ...details } });
+    if (await this.#d.api.end(session, "failed", { error: { code: e.code, message: e.message, ...details } })) return true;
+    await this.#d.api.discardEnded(session).catch((x: unknown) => this.#d.log?.(`ingest: an ended upload's staging was not removed (${toFinError(x).code})`));
+    return false;
   }
 
   /** The placement: from the staged file (rebuilt first after a restart), or from the temporary it was moved to. */

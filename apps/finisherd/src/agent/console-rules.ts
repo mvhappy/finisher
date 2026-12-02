@@ -17,7 +17,10 @@
 // (`skippedLines`), a portable entry refused for its segment (#751) with its fix. A root line
 // (`${folder:<id>}`, `${library:<id>}`, #687 P5) says when it applies to nothing here; the trust
 // shows the root lines it adopts in their own block, each with its root's folder on this server,
-// and binds them (`expectedRootsHash`, sent only when the listing gave `rootsHash`).
+// and binds them (`expectedRootsHash`, sent only when the listing gave `rootsHash`). It prints the
+// project's `finisher.customise.json` (8I Task 8, `console-customise.ts`) with the profile it names
+// expanded and the plugin settings it sets, and binds it (`expectedCustomiseHash`).
+import type { ProjectCustomiseListing } from "@finisher/contracts";
 import type { WireListedHook as ListedHook, WireListedRule as ListedRule, WireSavedPrompt as ListedSavedPrompt } from "./console-wire.ts";
 import { type ConsoleConnection, consoleError, valueOf } from "../console/client.ts";
 import { type CommandContext, withConnection } from "../console/commands/context.ts";
@@ -27,6 +30,7 @@ import { safe } from "../console/safe.ts";
 import { HOOKS_FILE } from "../hooks/config.ts";
 import { projectArg } from "./console.ts";
 import { projectScopeWritable } from "./adopt.ts";
+import { CUSTOMISE_FILE, customiseBlock } from "./console-customise.ts";
 import { promptLine } from "./console-prompts.ts";
 import { CONFLICTED_FIX, REMEMBERED_FILE } from "./remembered-file.ts";
 import { COST_OVER_FLAG, unknownWhereEffect } from "./rules-unknown-where.ts";
@@ -281,7 +285,7 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
   const projectId = await projectArg(target);
   requireTty(ctx.prompt, "project trust");
   const r = await withConnection(ctx, async (c) => {
-    const { rules, rulesHash, rememberedHash, rememberedSkipped, rootsHash } = await call<{ rules: ListedRule[]; rulesHash?: string; rememberedHash?: string; rememberedSkipped?: Skipped[]; rootsHash?: string }>(c, "agent.rules.list", { projectId });
+    const { rules, rulesHash, rememberedHash, rememberedSkipped, rootsHash, projectCustomise } = await call<{ rules: ListedRule[]; rulesHash?: string; rememberedHash?: string; rememberedSkipped?: Skipped[]; rootsHash?: string; projectCustomise?: ProjectCustomiseListing }>(c, "agent.rules.list", { projectId });
     if (rulesHash === undefined) {
       throw consoleError("INVALID_REQUEST", `project ${projectId}'s finisher.rules.json cannot be read`, { projectId, reason: "unreadable" }, "fix or remove it, then trust the project again");
     }
@@ -310,15 +314,19 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
     const hooksBroken = hooks.hooksHash === undefined || hooks.projectHooksReason === "invalidHooks";
     const hooksHash = hooksBroken ? undefined : hooks.hooksHash;
     if (hooksBroken) ctx.output.err(`finisherd: ${HOOKS_FILE} or a file it names does not load; its hooks stay untrusted (fix it, then trust the project again)`);
+    // The project file (8I Task 8): shown in full, its profile expanded; bound when it loads (an older server lists none).
+    const customise = customiseBlock(projectCustomise);
+    for (const block of customise.shown) ctx.prompt.show(block);
+    if (customise.warn !== undefined) ctx.output.err(customise.warn);
     const alsoPrompts = promptsHash === undefined || own.length === 0 ? "" : ` and its ${own.length} saved prompts (prompts/*.json, above)`;
     // Hooks run their programs on agents' calls, and on people's too for `PreMerge`/`PostMerge` and `principals: all`.
     const people = ownHooks.some((h) => h.principals === "all" || h.event === "PreMerge" || h.event === "PostMerge") ? ", and some on people's calls too (PreMerge, PostMerge or principals all)" : "";
     const alsoHooks = hooksHash === undefined || ownHooks.length === 0 ? "" : ` and its ${ownHooks.length} hooks (${HOOKS_FILE} and the files it names, above: each runs its program on its event in agent sessions${people})`;
     const adopts = adoption.adopting === 0 ? "" : `, and this adopts the ${adoption.adopting} remembered allows above; remove one later with \`finisherd agent rules rm <id>\``;
-    return confirmed<{ rulesHash: string; rulesTotal: number; promptsHash?: string; hooksHash?: string; adoptedTotal?: number }>(
+    return confirmed<{ rulesHash: string; rulesTotal: number; promptsHash?: string; hooksHash?: string; customiseHash?: string; adoptedTotal?: number }>(
       c,
       ctx.prompt,
-      `This trusts project ${projectId}'s finisher.rules.json as it is now (${file.length} rules above)${alsoPrompts}${alsoHooks}: they apply until a file changes${adopts}.`,
+      `This trusts project ${projectId}'s finisher.rules.json as it is now (${file.length} rules above)${alsoPrompts}${alsoHooks}${customise.also}: they apply until a file changes${adopts}.`,
       typeName("project id's first 8 characters", projectId.slice(0, 8)),
       "agent.project.trust",
       // What was shown: a file changed since is refused.
@@ -327,6 +335,7 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
         expectedHash: rulesHash,
         ...(promptsHash === undefined ? {} : { expectedPromptsHash: promptsHash }),
         ...(hooksHash === undefined ? {} : { expectedHooksHash: hooksHash }),
+        ...(customise.expected === undefined ? {} : { expectedCustomiseHash: customise.expected }),
         // The lines it showed as adopted: the trust adopts no other (#687 P2 re-check).
         ...(rememberedHash === undefined ? {} : { expectedRememberedHash: rememberedHash, expectedAdopt: adoption.ids, ...(rootsHash === undefined ? {} : { expectedRootsHash: rootsHash }) }),
       },
@@ -334,6 +343,6 @@ export async function projectTrust(ctx: CommandContext, target: string): Promise
   });
   const extra = (label: string, hash: string | undefined) => (hash === undefined || hash === "none" ? "" : `, ${label} ${hash}`);
   const adopted = r.adoptedTotal === undefined ? "" : `, adopted ${r.adoptedTotal}`;
-  ctx.output.out(`Trusted project ${projectId}: ${r.rulesTotal} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}${adopted}.`);
+  ctx.output.out(`Trusted project ${projectId}: ${r.rulesTotal} rules (${r.rulesHash})${extra("saved prompts", r.promptsHash)}${extra("hooks", r.hooksHash)}${extra(CUSTOMISE_FILE, r.customiseHash)}${adopted}.`);
   return 0;
 }

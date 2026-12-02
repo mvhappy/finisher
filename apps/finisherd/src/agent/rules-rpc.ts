@@ -22,7 +22,10 @@
 // people, `rootPath`; a root deny not mapped here is listed though it applies to nothing; the
 // listing's `rootsHash` is what `agent.project.trust`'s `expectedRootsHash` binds. `where.costOver`
 // (#185, `rules-unknown-where.ts`): `agent.rules.add` refuses it (the chain's stage 4 first, before any
-// challenge; here again), a listed rule naming it is flagged `unknownWhere`.
+// challenge; here again), a listed rule naming it is flagged `unknownWhere`. The project file
+// `finisher.customise.json` (8I Task 8, `customise/project-file.ts`): a project listing gives it to
+// people as `projectCustomise` (its `customiseHash` covers the profile it names, read from the
+// packs in reach), and `agent.project.trust`'s `expectedCustomiseHash` trusts it as shown.
 import { type FinError, isPerson, type ListedRule, type Principal, type Rule, type Session } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { Audit } from "../control/audit.ts";
@@ -43,6 +46,8 @@ import { sessionInReach } from "./session-access.ts";
 import type { PromptRoleOf } from "./definitions/prompts.ts";
 import { checkTrustedHooks } from "../hooks/config.ts";
 import { checkTrustedPrompts } from "./saved-prompts.ts";
+import { ProjectFiles } from "../customise/project-file.ts";
+import type { SnapshotPack } from "../customise/types.ts";
 import type { AgentStore } from "./store.ts";
 import { managedRules, trustProject, userRules } from "./trust.ts";
 import { REMEMBERED_FILE } from "./remembered-file.ts";
@@ -64,6 +69,8 @@ export interface RulesRpcDeps {
   readonly principalOf: (options: object) => Principal;
   /** How a rule's command is reported among old names (default the exported registry's; the server's knows plugin commands, #550). */
   readonly naming?: CommandNaming;
+  /** The packs in reach, for the profile a project file names (8I Task 8); absent: none is (it hashes as `missing`). */
+  readonly packs?: () => Promise<ReadonlyArray<SnapshotPack>>;
 }
 
 const inReach = (p: Principal, projectId: string) => p.projects === "*" || p.projects.includes(projectId);
@@ -100,6 +107,10 @@ export function rulesHandlers(deps: RulesRpcDeps) {
   const listedAs = (r: Rule | LocalRule, applies: boolean, remembered = false) => listed(r, applies, remembered, deps.naming ?? NAMING);
   const { guard, store, rules, ruleStore } = deps;
   const by = deps.principalOf;
+  const projectFiles = new ProjectFiles({ dirOf: deps.dirOf, trustOf: (id) => ruleStore.trustOf(id) });
+  // Synchronous without a customise service (no packs to read): the handler stays runnable with `Effect.runSync`.
+  const packs = deps.packs;
+  const packsInReach: Effect.Effect<ReadonlyArray<SnapshotPack>, FinError> = packs === undefined ? Effect.succeed([]) : Effect.tryPromise({ try: () => packs(), catch: toFinError });
   /** A local rule is in reach when its project (or its session's) is. */
   const ruleInReach = (p: Principal, r: LocalRule) => {
     const projectId = r.projectId ?? (r.sessionId === undefined ? undefined : store.get(r.sessionId)?.projectId);
@@ -149,7 +160,10 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           const a = { ...(r.source === REMEMBERED_FILE ? withAdoption(l, r, adoption, adopted) : l), ...rootFlags(r) };
           return hostPath === undefined ? a : { ...a, hostPath };
         };
+        // The project file (8I Task 8), to people: what the trust screen prints and binds.
+        const projectCustomise = project === undefined || !isPerson(p) ? undefined : projectFiles.listing(project, yield* packsInReach);
         return {
+          ...(projectCustomise === undefined ? {} : { projectCustomise }),
           rules: [
             // A remembered portable deny as its file holds it, not as expanded here (#687 P1).
             ...layered.rules.map((r) => flagged(originOf(r), listedAs(originOf(r), true, layered.lifts?.remembered.has(r) === true))),
@@ -225,16 +239,17 @@ export function rulesHandlers(deps: RulesRpcDeps) {
         ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
       }))),
     "agent.project.trust": (
-      { projectId, expectedHash, expectedPromptsHash, expectedHooksHash, expectedRememberedHash, expectedAdopt, expectedRootsHash }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string; expectedRememberedHash?: string; expectedAdopt?: readonly string[]; expectedRootsHash?: string },
+      { projectId, expectedHash, expectedPromptsHash, expectedHooksHash, expectedRememberedHash, expectedAdopt, expectedRootsHash, expectedCustomiseHash }: { projectId: string; expectedHash: string; expectedPromptsHash?: string; expectedHooksHash?: string; expectedRememberedHash?: string; expectedAdopt?: readonly string[]; expectedRootsHash?: string; expectedCustomiseHash?: string },
       options: object,
     ) =>
-      guard("agent.project.trust", sync(() => {
+      guard("agent.project.trust", Effect.flatMap(expectedCustomiseHash === undefined ? Effect.succeed([]) : packsInReach, (packs) => sync(() => {
         const p = by(options);
         const dir = deps.dirOf(projectId);
         if (dir === undefined) throw finError("PROJECT_NOT_FOUND", "no such project on this server", { projectId }, "open the project first");
-        // The hooks file (7F) and the saved prompts (Task 10) are checked first, so a refusal changes nothing.
+        // The hooks file (7F), the saved prompts (Task 10) and the project file (8I Task 8) are checked first, so a refusal changes nothing.
         const hooksHash = expectedHooksHash === undefined ? undefined : checkTrustedHooks(dir, projectId, expectedHooksHash);
         const promptsHash = expectedPromptsHash === undefined ? undefined : checkTrustedPrompts(dir, projectId, expectedPromptsHash, deps.roleOf);
+        const customiseHash = expectedCustomiseHash === undefined ? undefined : projectFiles.check(projectId, expectedCustomiseHash, packs);
         // One transaction: the trust, the remembered allows it adopts (#687 P2), the prompts' and hooks' hashes.
         const { trust, rules: count, adopted, rememberedHash } = trustProject(ruleStore, projectId, dir, expectedHash, `${p.kind}:${p.id}`, deps.clock.now(), {
           ...(expectedRememberedHash === undefined ? {} : { expectedRememberedHash }),
@@ -244,17 +259,18 @@ export function rulesHandlers(deps: RulesRpcDeps) {
           also: () => {
             if (promptsHash !== undefined) ruleStore.trustPrompts(projectId, promptsHash);
             if (hooksHash !== undefined) ruleStore.trustHooks(projectId, hooksHash);
+            if (customiseHash !== undefined) ruleStore.trustCustomise(projectId, customiseHash);
           },
         });
-        const hashes = { ...(promptsHash === undefined ? {} : { promptsHash }), ...(hooksHash === undefined ? {} : { hooksHash }) };
+        const hashes = { ...(promptsHash === undefined ? {} : { promptsHash }), ...(hooksHash === undefined ? {} : { hooksHash }), ...(customiseHash === undefined ? {} : { customiseHash }) };
         const remembered = rememberedHash === undefined ? {} : { rememberedHash };
         audited("agent.project.trust", p, { rpc: "agent.project.trust", projectId, rulesHash: trust.rulesHash, ...hashes, ...remembered, adopted: adopted.length });
         for (const r of adopted) audited("agent.rule.add", p, { rpc: "agent.project.trust", ...auditRule(r.id), layer: "project", value: "allow", projectId, from: "adopt" });
         return { projectId, rulesHash: trust.rulesHash, rulesTotal: count, ...hashes, ...remembered, adoptedTotal: adopted.length, trustedAt: trust.trustedAt };
-      })),
+      }))),
   };
 }
 
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) =>
-  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roleOf: (pack, name, viewer) => ctx.agentRuntime.roleCatalogue.promptRoleOf(pack, name, viewer), dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming });
+  rulesHandlers({ guard: ctx.guard, store: ctx.agents.store, rules: ctx.agentRuntime.rules, ruleStore: ctx.agentRuntime.ruleStore, audit: ctx.audit, clock: ctx.agents.clock, roleOf: (pack, name, viewer) => ctx.agentRuntime.roleCatalogue.promptRoleOf(pack, name, viewer), dirOf: (id) => ctx.registry.dirOf(id) ?? ctx.registry.indexedDirOf(id), principalOf: ctx.principalOf, naming: ctx.agentRuntime.naming, ...(ctx.customise === undefined ? {} : { packs: ctx.customise.packs }) });

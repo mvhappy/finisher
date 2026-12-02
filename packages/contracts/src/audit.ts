@@ -242,7 +242,7 @@ const ADDRESS = { address: Schema.optional(Address), peer: Schema.optional(Peer)
 /**
  * What `agent.rule.*` and `agent.project.trust` rows may say: the rule's id and layer, the
  * session it is scoped to, the approval it was remembered from (`adopt`: adopted at a trust,
- * #687 P2), a trusted file's hash, the remembered file's hash and how many allows a trust adopted,
+ * #687 P2), a trusted file's hash (the rules, prompts, hooks and project file's), the remembered file's hash and how many allows a trust adopted,
  * and whether a removal declined an adopted allow. Never the command pattern or a path (the
  * effect is `value`, the project `projectId`).
  */
@@ -259,6 +259,8 @@ const RULE_FIELDS = {
   declined: Schema.optional(Schema.Literal(true)),
   promptsHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
   hooksHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
+  /** The project's `finisher.customise.json` and the profile it names, when the trust bound it (8I Task 8). */
+  customiseHash: Schema.optional(Schema.String.check(Schema.isPattern(/^(?:sha256:[0-9a-f]{64}|none)$/))),
 };
 
 /**

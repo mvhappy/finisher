@@ -329,7 +329,7 @@ describe("what a session records", () => {
   test("an_older_agent_reader_refuses: minReaderVersion is 23, so a format-21 server refuses the database", async () => {
     const agent = CONTROL_CHAINS.get("agent")!;
     const core = CONTROL_CHAINS.get("core")!;
-    expect(agent).toMatchObject({ formatVersion: 23, minReaderVersion: 23 });
+    expect(agent).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
     const dir = join(tmp, "older");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();
