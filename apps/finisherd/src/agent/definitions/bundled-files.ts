@@ -1,5 +1,6 @@
 // Where the bundled packs' prompt files are (8J Task 10): each pack folder under a bundled root
-// that holds a `finisher-plugin.json` listing `contributes.prompts`. Node-only imports and no
+// that holds a `finisher-plugin.json` listing `contributes.prompts`. A symbolic link anywhere in
+// them is refused (`refuseBundledLinks`). Node-only imports and no
 // runtime-only syntax, so `scripts/bundle-native-plugins.mjs` loads this file too (the assembly
 // refuses a duplicate prompt name) and `bundled-content.ts` parses what it finds.
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -31,6 +32,23 @@ function within(base: string, path: string, what: string): string {
   return real;
 }
 
+/**
+ * Refuses a symbolic link anywhere in the bundled packs under `root`: a pack folder, a manifest, a
+ * prompt file or anything else the assembly copies (`lstat`, never followed). Bundled packs are
+ * the app's own tracked files and need none, and a copy would point a link back into the source
+ * tree. Throws naming the path under `root`.
+ */
+export function refuseBundledLinks(root: string): void {
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (e.isSymbolicLink()) throw new Error(`bundled pack ${relative(root, path).split("\\").join("/")} is a symbolic link: bundled packs hold none`);
+      if (e.isDirectory()) walk(path);
+    }
+  };
+  walk(root);
+}
+
 /** The folders of `root` that hold a bundled pack's manifest, sorted. */
 export function bundledPacks(root: string): string[] {
   return readdirSync(root, { withFileTypes: true })
@@ -41,6 +59,7 @@ export function bundledPacks(root: string): string[] {
 
 /** Every prompt file the bundled packs under `root` list, in pack then manifest order; a bad manifest or file throws, naming it. */
 export function bundledPromptFiles(root: string): BundledPromptFile[] {
+  refuseBundledLinks(root);
   const out: BundledPromptFile[] = [];
   for (const folder of bundledPacks(root)) {
     const dir = join(root, folder);

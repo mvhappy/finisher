@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { bundledPackContent } from "../src/agent/definitions/bundled-content.ts";
-import { bundledPacks } from "../src/agent/definitions/bundled-files.ts";
+import { bundledPacks, refuseBundledLinks } from "../src/agent/definitions/bundled-files.ts";
 import { checkBundleNames } from "../src/agent/definitions/prompts.ts";
 import { BUNDLED_ROLES } from "../src/agent/roles.ts";
 import { loadBundled } from "../src/agent/saved-prompts.ts";
@@ -51,6 +51,14 @@ describe("the shipped bundle's prompt names", () => {
     expect(() => checkBundleNames(host(), bundledPackContent(REPO_BUNDLE))).not.toThrow();
   });
 
+  test("the repository's bundle holds no symbolic link: none tracked, none on disk", () => {
+    const repo = fileURLToPath(new URL("../../..", import.meta.url));
+    const modes = execFileSync("git", ["ls-files", "-s", "--", "resources/plugins/bundled"], { cwd: repo, encoding: "utf8" }).split("\n").filter((l) => l !== "");
+    expect(modes.length).toBeGreaterThan(0);
+    expect(modes.filter((l) => l.startsWith("120000"))).toEqual([]);
+    expect(() => refuseBundledLinks(REPO_BUNDLE)).not.toThrow();
+  });
+
   test("a bundled pack that repeats a name fails the build: against the host's, or against another bundled pack's", () => {
     const [own] = [...host()];
     expect(() => checkBundleNames(host(), bundledPackContent(root({ "@a/one": [own!] })))).toThrow(new RegExp(own!));
@@ -70,7 +78,7 @@ describe("the shipped bundle's prompt names", () => {
     expect(() => bundledPackContent(dir)).toThrow(/-a-one.*finisher-plugin\.json.*not valid JSON/s);
   });
 
-  test("a link out of the pack is refused, for the manifest and for a prompt file", () => {
+  test("a link out of the pack is refused, for the manifest and for a prompt file; so is a path that climbs out", () => {
     const outside = mkdtempSync(join(tmpdir(), "fin-bp-out-"));
     try {
       writeFileSync(join(outside, "prompt.json"), JSON.stringify(prompt("stolen")));
@@ -86,10 +94,10 @@ describe("the shipped bundle's prompt names", () => {
         return true;
       };
       const a = root({ "@a/one": ["outro"] });
-      if (linked(join(a, "-a-one"), "prompts/outro.json", join(outside, "prompt.json"))) expect(() => bundledPackContent(a)).toThrow(/-a-one.*prompts\/outro\.json.*outside the pack/s);
+      if (linked(join(a, "-a-one"), "prompts/outro.json", join(outside, "prompt.json"))) expect(() => bundledPackContent(a)).toThrow(/-a-one\/prompts\/outro\.json is a symbolic link/);
       rmSync(a, { recursive: true, force: true });
       const b = root({ "@a/one": ["outro"] });
-      if (linked(join(b, "-a-one"), "finisher-plugin.json", join(outside, "manifest.json"))) expect(() => bundledPackContent(b)).toThrow(/-a-one.*finisher-plugin\.json.*outside the pack/s);
+      if (linked(join(b, "-a-one"), "finisher-plugin.json", join(outside, "manifest.json"))) expect(() => bundledPackContent(b)).toThrow(/-a-one\/finisher-plugin\.json is a symbolic link/);
       // A prompt path that climbs out is refused the same way.
       const c = root({ "@a/one": ["outro"] });
       writeFileSync(join(c, "-a-one", "finisher-plugin.json"), JSON.stringify({ id: "@a/one", contributes: { prompts: ["../../../../etc/hosts"] } }));
@@ -97,5 +105,29 @@ describe("the shipped bundle's prompt names", () => {
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
+  });
+
+  test("a symbolic link anywhere in a bundled pack is refused, even one that points inside it", () => {
+    const link = (target: string, at: string) => {
+      try {
+        symlinkSync(target, at);
+        return true;
+      } catch (e) {
+        if (process.platform === "win32" && (e as NodeJS.ErrnoException).code === "EPERM") return false;
+        throw e;
+      }
+    };
+    const a = root({ "@a/one": ["outro"] });
+    if (link(join(a, "-a-one", "prompts", "outro.json"), join(a, "-a-one", "prompts", "again.json"))) {
+      expect(() => bundledPackContent(a)).toThrow(/-a-one\/prompts\/again\.json is a symbolic link/);
+    }
+    const b = root({ "@a/one": ["outro"] });
+    writeFileSync(join(b, "-a-one", "real.json"), JSON.stringify({ id: "@a/one", contributes: { prompts: ["prompts/outro.json"] } }));
+    rmSync(join(b, "-a-one", "finisher-plugin.json"));
+    if (link(join(b, "-a-one", "real.json"), join(b, "-a-one", "finisher-plugin.json"))) {
+      expect(() => bundledPackContent(b)).toThrow(/-a-one\/finisher-plugin\.json is a symbolic link/);
+    }
+    const c = root({ "@a/one": ["outro"] });
+    if (link(join(c, "-a-one"), join(c, "linked-pack"))) expect(() => bundledPackContent(c)).toThrow(/linked-pack is a symbolic link/);
   });
 });

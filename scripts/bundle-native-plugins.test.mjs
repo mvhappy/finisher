@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import { assemble, checkPromptNames, narrow, platformOf } from "./bundle-native-plugins.mjs";
@@ -77,4 +77,28 @@ test("the assembly refuses a prompt name that two bundled packs share, or a pack
 
 test("the repository's own bundle and the host's prompts share no name", () => {
   assert.doesNotThrow(() => checkPromptNames(join(import.meta.dirname, "..", "resources", "plugins", "bundled")));
+});
+
+test("the assembly refuses a symbolic link in a bundled package, before any copy or rewrite", () => {
+  const out = (root) => join(root, "out");
+  const exec = (root) => join(root, "exec/fin-analyze");
+  // A prompt that is a link, even to a file inside its own pack.
+  const prompt = fixtureRoot({ ...promptPack("one", ["outro"]), "bundled/one/prompts/real.json": JSON.stringify({ name: "real" }) });
+  symlinkSync(join(prompt, "bundled/one/prompts/real.json"), join(prompt, "bundled/one/prompts/link.json"));
+  assert.throws(() => assemble({ bundled: join(prompt, "bundled"), out: out(prompt), platform: P, hostPrompts: join(prompt, "none") }), /one\/prompts\/link\.json is a symbolic link/);
+  assert.equal(existsSync(out(prompt)), false);
+  // A native pack's manifest that is a link: refused, and the file it points at stays as it was.
+  const native = fixtureRepo();
+  const real = join(native, "elsewhere.json");
+  const text = JSON.stringify(nativeManifest, null, 2);
+  writeFileSync(real, text);
+  rmSync(join(native, "bundled/speech/finisher-plugin.json"));
+  symlinkSync(real, join(native, "bundled/speech/finisher-plugin.json"));
+  assert.throws(() => assemble({ bundled: join(native, "bundled"), out: out(native), exec: exec(native), platform: P }), /speech\/finisher-plugin\.json is a symbolic link/);
+  assert.equal(readFileSync(real, "utf8"), text);
+  assert.equal(existsSync(out(native)), false);
+  // A pack folder that is a link.
+  const folder = fixtureRoot({ ...promptPack("one", ["outro"]) });
+  symlinkSync(join(folder, "bundled/one"), join(folder, "bundled/two"));
+  assert.throws(() => assemble({ bundled: join(folder, "bundled"), out: out(folder), platform: P, hostPrompts: join(folder, "none") }), /two is a symbolic link/);
 });

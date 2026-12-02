@@ -9,14 +9,15 @@
 // `fin-node` with `FIN_BUNDLED_NATIVE_DIR=<dir>` so its compiled-in hashes cover the executables,
 // and point the server at it with `FIN_BUNDLED_PLUGINS_DIR=<dir>`. `<dir>` must be new or empty.
 // The assembly refuses a bundle in which two prompts share a local name (the host's bundled prompts
-// and every pack's `contributes.prompts`, fc §4.4 step 5), with the check the server's start runs.
+// and every pack's `contributes.prompts`, fc §4.4 step 5), with the check the server's start runs,
+// and any symbolic link in a bundled package (a copy would point it back into the source tree).
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 // Node strips these files' types; they import nothing of the server (8J Task 10).
 import { duplicateBundleName } from "../apps/finisherd/src/agent/definitions/bundle-names.ts";
-import { bundledPromptFiles } from "../apps/finisherd/src/agent/definitions/bundled-files.ts";
+import { bundledPromptFiles, refuseBundledLinks } from "../apps/finisherd/src/agent/definitions/bundled-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "finisher-plugin.json";
@@ -77,6 +78,9 @@ export function checkPromptNames(bundled, hostPrompts = HOST_PROMPTS) {
 /** Assembles `bundled` into `out` for `platform` with `exec` (see the header). */
 export function assemble({ bundled, out, exec, platform, hostPrompts }) {
   if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`${out} is not empty: assemble into a new folder`);
+  // Before any copy or rewrite: a link would be copied pointing back into the source tree, and a
+  // manifest rewrite would write through it.
+  refuseBundledLinks(bundled);
   checkPromptNames(bundled, hostPrompts);
   const pkgs = packages(bundled);
   if (pkgs.some((p) => isNative(p.manifest)) && !existsSync(exec ?? "")) throw new Error(`no ${EXECUTABLE} at ${exec}`);
