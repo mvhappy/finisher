@@ -6,7 +6,7 @@
 //! (`CommitOpts::seen_generation`), checked under the write lock. Two authors on one branch,
 //! `ann` (the writer) and `bob`, on a real store.
 
-mod integration_support;
+use crate::integration_support;
 
 use fin_core::{
     CommittedTx, CoreError, DeleteMode, Edge, InsertMode, ItemBody, ItemDelete, ItemInsert,

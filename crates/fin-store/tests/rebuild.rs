@@ -1,7 +1,7 @@
 //! Rebuild from the project folder, salvage, verify and daily backups (plan Task 12, spec
 //! §3.8).
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

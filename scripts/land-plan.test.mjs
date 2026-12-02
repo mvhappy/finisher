@@ -246,6 +246,45 @@ test("vendored sources: a submodule selects the crate that builds it; a patched 
   assert.equal(all.packages.length, PACKAGES.length);
 });
 
+test("scope diff (the presubmit check): gates and clippy of what the range selects; the rest as the runner's", () => {
+  const changed = ["crates/fin-core/src/lib.rs"];
+  const full = run(changed);
+  const diff = plan({ changed, crates: CRATES, packages: PACKAGES, refs: REFS, patched: { "cros-codecs": "third_party/cros-codecs" }, submodules: ["third_party/svt-av1"] }, { scope: "diff" });
+  assert.deepEqual(names(diff), names(full), "the same steps, in the same order");
+  for (const s of full.steps) if (s.name !== "gates" && s.name !== "clippy") assert.equal(cmd(diff, s.name), s.run, s.name);
+  assert.match(cmd(diff, "gates"), new RegExp(` --scope diff --crates "${diff.crates.join(",")}" --ts$`));
+  assert.doesNotMatch(cmd(full, "gates"), /--scope/, "the runner's gates are every gate");
+  assert.match(cmd(diff, "clippy"), new RegExp(`^cargo clippy ${diff.crates.map((c) => `-p ${c}`).join(" ")} --all-targets -- -D warnings`));
+  assert.doesNotMatch(cmd(diff, "clippy"), /--workspace/);
+  // cargo deny only when the lock or deny.toml changed; the typecheck only with a TypeScript package.
+  const lock = plan({ changed: ["Cargo.lock", "crates/fin-errors/src/lib.rs"], crates: CRATES, packages: PACKAGES, refs: REFS }, { scope: "diff" });
+  assert.match(cmd(lock, "gates"), / --deny$/);
+  const rustOnly = plan({ changed: ["crates/fin-errors/src/lib.rs"], crates: CRATES, packages: PACKAGES, refs: REFS }, { scope: "diff" });
+  if (rustOnly.packages.length === 0) assert.doesNotMatch(cmd(rustOnly, "gates"), / --ts/);
+});
+
+test("scope diff falls back to full when the range changes the gate wiring itself", () => {
+  for (const wiring of ["scripts/gates.mjs", "scripts/land-plan.mjs", "scripts/land-check.sh", "scripts/land-presubmit-check.sh", "scripts/check-clippy-config.mjs", "deny.toml"]) {
+    const p = plan({ changed: [wiring, "crates/fin-core/src/lib.rs"], crates: CRATES, packages: PACKAGES, refs: REFS }, { scope: "diff" });
+    assert.doesNotMatch(cmd(p, "gates"), /--scope/, wiring);
+  }
+});
+
+test("scope diff: a declaration file, or an .mjs with a .d.mts beside it, is a typecheck input (--ts)", () => {
+  const diff = (changed, typed = []) => cmd(plan({ changed, crates: CRATES, packages: PACKAGES, refs: REFS, typed }, { scope: "diff" }), "gates");
+  assert.match(diff(["scripts/fixture-fonts.d.mts"]), / --ts/);
+  assert.match(diff(["scripts/fixture-fonts.mjs"], ["scripts/fixture-fonts.mjs"]), / --ts/);
+  assert.doesNotMatch(diff(["docs/guide.md"]), / --ts/);
+});
+
+test("scope diff: clippy in both of CI's forms, the second for the selected default members", () => {
+  const p = plan({ changed: ["crates/fin-core/src/lib.rs"], crates: CRATES, packages: PACKAGES, refs: REFS }, { scope: "diff" });
+  const lines = cmd(p, "clippy").split(" && ");
+  const defaults = p.crates.filter((c) => CRATES.some((k) => k.name === c && k.isDefault));
+  assert.equal(lines[0], `cargo clippy ${p.crates.map((c) => `-p ${c}`).join(" ")} --all-targets -- -D warnings`);
+  assert.equal(lines[1], `cargo clippy ${defaults.map((c) => `-p ${c}`).join(" ")} -- -D warnings`);
+});
+
 test("clippy runs for Rust sources, manifests and clippy config only, never for a crate's test data", () => {
   assert.ok(!names(run(["crates/fin-registry/tests/data/vectors.json"])).includes("clippy"));
   assert.ok(!names(run(["crates/fin-wasm/tests/golden/fonts.json"])).includes("clippy"));
@@ -513,8 +552,9 @@ test("land-check.sh runs no sccache: a server it started would live, and die, in
 });
 
 test("isDocs: nothing selected and only the quick steps; a missing field is code", () => {
-  const docs = { crates: [], packages: [], steps: [{ name: "golden-schema" }, { name: "gates" }], wasm: false, plugins: false, gateTests: false, rustChanged: false };
+  const docs = { crates: [], packages: [], steps: [{ name: "golden-schema" }, { name: "gates" }], wasm: false, plugins: false, gateTests: false, rustChanged: false, depsChanged: false };
   assert.equal(isDocs(docs), true);
+  assert.equal(isDocs({ ...docs, depsChanged: true }), false, "cargo deny's inputs are never docs-only");
   assert.equal(isDocs({ ...docs, crates: ["fin-core"] }), false);
   assert.equal(isDocs({ ...docs, steps: [...docs.steps, { name: "vitest" }] }), false);
   assert.equal(isDocs({ ...docs, gateTests: true }), false);
@@ -525,5 +565,6 @@ test("isDocs: nothing selected and only the quick steps; a missing field is code
 test("isDocs agrees with the planner on a docs-only and a code range", () => {
   const p = (changed) => plan({ changed, crates: CRATES, packages: PACKAGES });
   assert.equal(isDocs(p(["docs/guide.md"])), true);
+  assert.equal(isDocs(p(["deny.toml"])), false, "a deny.toml change needs its check (cargo deny)");
   assert.equal(isDocs(p(["crates/fin-core/src/lib.rs"])), false);
 });

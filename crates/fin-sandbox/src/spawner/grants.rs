@@ -175,12 +175,6 @@ pub fn worker_input(req: &SpawnRequest, server_data: &Path) -> Result<WorkerInpu
         } else {
             vec![]
         },
-        // macOS: the user's Metal shader caches, media workers only (owner option (b), #189).
-        gpu_caches: if req.family == MEDIA_FAMILY && cfg!(target_os = "macos") {
-            crate::macos::gpu_cache::metal_caches()
-        } else {
-            vec![]
-        },
         server_data: server_data.to_owned(),
         scope: if warm {
             WorkerScope::Warm {
@@ -251,34 +245,6 @@ mod tests {
     }
 
     const SD: &str = "/srv/fin";
-
-    /// Metal's caches go to media workers on macOS alone (owner option (b), #189).
-    #[test]
-    fn only_media_workers_on_macos_get_metals_caches() {
-        let input = |family: &str| {
-            worker_input(
-                &req(
-                    family,
-                    "/srv/fin/jobs/j1",
-                    "/srv/fin/jobs/j1/tmp",
-                    vec![g("/srv/fin/jobs/j1/tmp", FileMode::ReadWrite)],
-                ),
-                std::path::Path::new(SD),
-            )
-            .unwrap()
-        };
-        assert!(input("library").gpu_caches.is_empty());
-        let media = input("media").gpu_caches;
-        if cfg!(target_os = "macos") {
-            let names: Vec<_> = media.iter().filter_map(|c| c.file_name()).collect();
-            assert_eq!(
-                names,
-                crate::macos::gpu_cache::METAL_CACHE_DIRS.map(std::ffi::OsStr::new)
-            );
-        } else {
-            assert!(media.is_empty());
-        }
-    }
 
     #[test]
     fn a_cold_job_maps_onto_the_worker_input() {

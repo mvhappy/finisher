@@ -3,7 +3,7 @@
 //! (acquisition, takeover, beat). The scan and export cases are in `reserved_links.rs`.
 #![cfg(unix)]
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::os::unix::fs::symlink;

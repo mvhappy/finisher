@@ -4,7 +4,7 @@
 //! reported, whatever the folder kind. A segment a store has already read is served from its
 //! scan cache, so these tests lock files a follower has not read yet.
 
-mod integration_support;
+use crate::integration_support;
 
 use std::fs;
 use std::path::PathBuf;

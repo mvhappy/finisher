@@ -12,7 +12,9 @@
 // - `library rm <lib>`: forgets the library and deletes its catalog; the files under the root
 //   are never touched.
 // - `library set <lib> …`: `--hydrate on|off`, `--bandwidth <MiB/s>|off`, `--alias <path>`… or
-//   `--no-aliases`, `--accept-volume`, `--accept-unmounted <dir>`, `--accept-empty-root`.
+//   `--no-aliases`, `--accept-volume`, `--accept-unmounted <dir>`, `--accept-empty-root`,
+//   `--stages <name>,…` or `--default-stages` (the stages it runs, as the person's: a held stage,
+//   `library/stage-hold.ts`, runs once a person sets it).
 //   `fin library set` changes the other fields (`--name`, `--include`, …).
 import { resolve } from "node:path";
 import type { LibraryAddSuccess, LibraryStatusSuccess, LibraryViewResult } from "@finisher/contracts";
@@ -140,7 +142,7 @@ async function rm(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<num
 }
 
 async function set(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<number> {
-  onlyFlags(ctx.args, "library set", ["hydrate", "bandwidth", "alias", "no-aliases", "accept-volume", "accept-unmounted", "accept-empty-root"]);
+  onlyFlags(ctx.args, "library set", ["hydrate", "bandwidth", "alias", "no-aliases", "accept-volume", "accept-unmounted", "accept-empty-root", "stages", "default-stages"]);
   const lib = libraryArg("library set", rest);
   const aliases = all(ctx.args, "alias");
   if (aliases.length > 0 && has(ctx.args, "no-aliases")) usage("library set takes --alias <path>… or --no-aliases, not both");
@@ -173,8 +175,17 @@ async function set(ctx: CommandContext, rest: ReadonlyArray<string>): Promise<nu
     payload.acceptEmptyRoot = true;
     changes.push("accepts that its root is empty for good: the library comes back online and, once a later scan sees the root empty again, its files go missing");
   }
+  const stages = one(ctx.args, "stages");
+  if (stages !== undefined && has(ctx.args, "default-stages")) usage("library set takes --stages <name>,… or --default-stages, not both");
+  if (stages !== undefined || has(ctx.args, "default-stages")) {
+    const list = (stages ?? "").split(",").map((x) => x.trim()).filter((x) => x !== "");
+    if (stages !== undefined && list.length === 0) usage("library set --stages needs at least one stage name (--default-stages runs the default ones)");
+    payload.stages = list;
+    // A person's list is the person's: a held stage in it runs (`library/stage-hold.ts`).
+    changes.push(list.length === 0 ? "runs the default stages, as yours" : `runs the stages ${list.map(safe).join(", ")}, as yours (a stage whose plugin can send data out runs while you reach the library)`);
+  }
   if (changes.length === 0) {
-    usage("library set needs something to change: --hydrate, --bandwidth, --alias, --no-aliases, --accept-volume, --accept-unmounted or --accept-empty-root", "`fin library set` changes the library's name, filters, kinds, scan schedule and pause.");
+    usage("library set needs something to change: --hydrate, --bandwidth, --alias, --no-aliases, --accept-volume, --accept-unmounted, --accept-empty-root, --stages or --default-stages", "`fin library set` changes the library's name, filters, kinds, scan schedule and pause.");
   }
   requireTty(ctx.prompt, "library set");
   // Accepting a gone mount or an empty root can mark files missing: the name typed back.
