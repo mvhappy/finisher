@@ -5,7 +5,7 @@
 
 ## Status
 - Implemented; review points 1-8 fixed; Linux run's 5 branch failures fixed (RPC_ONLY, requestedBy wire key, plugins chain pins).
-- Migration is plugins 0013 here; integration already has 0013 (8J): renumber at merge; `formatVersion` and the test pins follow `PLUGINS_MIGRATIONS` (`plugins/tables.ts`).
+- Migration is plugins 0013 here; integration has 8J's 0013 (tick epoch): at the integration merge it becomes plugins 0014, formatVersion 14, as the stacked 8K T7 child already did; the test pins follow `PLUGINS_MIGRATIONS`.
 - `managed` forbids: plan now gives `forbid.plugins` without a project to Task 11b and `forbid.kinds` to new Task 11c (judge ruling); after this entry lands, `tasks add --plan` the 11c heading.
 
 ## Next step
