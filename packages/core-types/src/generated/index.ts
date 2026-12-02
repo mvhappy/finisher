@@ -119,6 +119,11 @@ export type Body =
  */
 export type BlobHash = string;
 /**
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DiffWithheldReason".
+ */
+export type DiffWithheldReason = "notPresent";
+/**
  * The session's mode (§6.1).
  *
  * This interface was referenced by `FinCore`'s JSON-Schema
@@ -4325,9 +4330,32 @@ export interface AgentContent {
    * install and when none changed.
    */
   diff?: string;
+  /**
+   * The diff is more than [`MAX_DIFF_BYTES`], so `diff` is a summary of the changed files and
+   * their sizes instead of their text. The update needs a person's approval all the same.
+   */
+  diffTooLarge?: boolean;
+  /**
+   * Set by `finisherd`, never here: the plan as a caller who is not a person present is shown
+   * it, with `diff` left out and its size said (fc §6.3).
+   */
+  diffWithheld?: DiffWithheld;
   prompts: PlanPrompt[];
   roles: PlanRole[];
   skills: PlanSkill[];
+}
+/**
+ * Why and how much of a plan's diff a caller was not shown.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "DiffWithheld".
+ */
+export interface DiffWithheld {
+  /**
+   * The size of the withheld diff.
+   */
+  bytes: number;
+  reason: DiffWithheldReason;
 }
 /**
  * A saved prompt: the role it starts and in which mode.

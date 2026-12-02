@@ -128,3 +128,61 @@ fn control_and_bidi_characters_never_pass_raw() {
         "{all:?}"
     );
 }
+
+#[test]
+fn format_and_tag_characters_print_escaped() {
+    // Zero-width and tag characters (`Cf`) hide text from a person and spell it for a model:
+    // each is shown as `\u{…}`, not passed on.
+    let mut p = plan("update");
+    p["from"] = json!("1.0.0");
+    p["agentContent"]["diff"] = json!("+say\u{200b}hi\u{e0041}\u{feff}\u{2060}\u{2028}\n");
+    p["agentContent"]["roles"][0]["tools"] = json!(["fin\u{e0041}"]);
+    let all = plan_lines(&p).join("\n");
+    assert!(
+        all.contains("+say\\u{200b}hi\\u{e0041}\\u{feff}\\u{2060}\\u{2028}"),
+        "{all}"
+    );
+    assert!(all.contains("tools: fin\\u{e0041}"), "{all}");
+    for c in ['\u{200b}', '\u{e0041}', '\u{feff}', '\u{2060}', '\u{2028}'] {
+        assert!(!all.contains(c), "{c:?} in {all:?}");
+    }
+}
+
+#[test]
+fn a_line_ending_change_is_shown() {
+    // LF → CRLF changes a line without changing its words: the `\r` is shown on both lines.
+    let mut p = plan("update");
+    p["from"] = json!("1.0.0");
+    p["agentContent"]["diff"] = json!("--- a.md\n+++ a.md\n@@ -1,1 +1,1 @@\n-same\n+same\r\n");
+    let lines = plan_lines(&p);
+    assert!(lines.contains(&"  -same".to_string()), "{lines:#?}");
+    assert!(lines.contains(&"  +same\\u{d}".to_string()), "{lines:#?}");
+}
+
+#[test]
+fn money_is_printed_as_money() {
+    let mut p = plan("install");
+    p["agentContent"]["roles"][0]["budget"] = json!({ "tokens": 1000, "moneyMicros": 5_000_000 });
+    p["agentContent"]["prompts"][0]["budget"] = json!({ "moneyMicros": 1500 });
+    let lines = plan_lines(&p);
+    assert!(
+        has(&lines, "    budget: money $5.00, tokens 1000"),
+        "{lines:#?}"
+    );
+    assert!(has(&lines, "budget money $0.0015"), "{lines:#?}");
+}
+
+#[test]
+fn a_diff_too_large_to_carry_says_so() {
+    let mut p = plan("update");
+    p["from"] = json!("1.0.0");
+    p["agentContent"]["diff"] =
+        json!("The text diff is 9 bytes.\nroles/a.json: 1 bytes -> 2 bytes\n");
+    p["agentContent"]["diffTooLarge"] = json!(true);
+    let lines = plan_lines(&p);
+    assert!(has(&lines, "(too large to show"), "{lines:#?}");
+    assert!(
+        has(&lines, "roles/a.json: 1 bytes -> 2 bytes"),
+        "{lines:#?}"
+    );
+}

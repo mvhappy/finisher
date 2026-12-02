@@ -33,7 +33,35 @@ pub struct AgentContent {
     /// install and when none changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff: Option<String>,
+    /// The diff is more than [`MAX_DIFF_BYTES`], so `diff` is a summary of the changed files and
+    /// their sizes instead of their text. The update needs a person's approval all the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub diff_too_large: bool,
+    /// Set by `finisherd`, never here: the plan as a caller who is not a person present is shown
+    /// it, with `diff` left out and its size said (fc §6.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_withheld: Option<DiffWithheld>,
 }
+
+/// Why and how much of a plan's diff a caller was not shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffWithheld {
+    pub reason: DiffWithheldReason,
+    /// The size of the withheld diff.
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffWithheldReason {
+    /// No person is present for the call (an agent, an MCP client, a call outside the chain).
+    NotPresent,
+}
+
+/// The most bytes of text diff a plan carries (the plan is kept on disk, sent over RPC and
+/// hashed): a bigger one is replaced by [`too_large`]'s summary.
+pub const MAX_DIFF_BYTES: usize = 1024 * 1024;
 
 /// A role: what a session of it may do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -119,6 +147,8 @@ pub(super) fn build(
         prompts: Vec::new(),
         skills: Vec::new(),
         diff: None,
+        diff_too_large: false,
+        diff_withheld: None,
     };
     for p in roles {
         let Some(d) = text(files, p).and_then(|t| parse_role(&t).ok()) else {
@@ -159,7 +189,7 @@ pub(super) fn build(
         });
     }
     if let Some(old) = installed {
-        out.diff = diff(m, files, &old);
+        (out.diff, out.diff_too_large) = diff(m, files, &old, MAX_DIFF_BYTES);
     }
     let listed = !roles.is_empty() || !prompts.is_empty() || !skills.is_empty();
     (listed || out.diff.is_some()).then_some(out)
@@ -167,7 +197,12 @@ pub(super) fn build(
 
 /// The text diff of every agent-facing file of `new` against `old`'s, in the order roles,
 /// prompts, skills (manifest order), then the files only the installed version listed.
-fn diff(new: &Manifest, files: &dyn PackageFiles, old: &Installed<'_>) -> Option<String> {
+fn diff(
+    new: &Manifest,
+    files: &dyn PackageFiles,
+    old: &Installed<'_>,
+    max: usize,
+) -> (Option<String>, bool) {
     let manifest = std::fs::read(old.root.join(MANIFEST_FILE))
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
@@ -178,13 +213,19 @@ fn diff(new: &Manifest, files: &dyn PackageFiles, old: &Installed<'_>) -> Option
             "finisherd: plugin plan: {} {}: the installed {}'s manifest cannot be read, so its agent-facing files are shown as added",
             new.id, new.version, old.version
         );
-        return diff_paths(files, &DirFiles(old.root), &new_paths(new), &[]);
+        return diff_paths(files, &DirFiles(old.root), &new_paths(new), &[], max);
     };
     let old_listed: Vec<String> = ["roles", "prompts", "skills"]
         .into_iter()
         .flat_map(|k| old_paths(&manifest, k))
         .collect();
-    diff_paths(files, &DirFiles(old.root), &new_paths(new), &old_listed)
+    diff_paths(
+        files,
+        &DirFiles(old.root),
+        &new_paths(new),
+        &old_listed,
+        max,
+    )
 }
 
 fn new_paths(m: &Manifest) -> Vec<String> {
@@ -200,16 +241,49 @@ fn diff_paths(
     old: &dyn PackageFiles,
     new_listed: &[String],
     old_listed: &[String],
-) -> Option<String> {
+    max: usize,
+) -> (Option<String>, bool) {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = String::new();
+    // Every changed file with its old and new size, for the summary of a diff that is too big.
+    let mut changed: Vec<(&str, Option<usize>, Option<usize>)> = Vec::new();
+    let mut total = 0usize;
     for path in new_listed.iter().chain(old_listed) {
         if !seen.insert(path.as_str()) {
             continue;
         }
         let was = old_listed.contains(path).then(|| text(old, path)).flatten();
         let now = new_listed.contains(path).then(|| text(new, path)).flatten();
-        out.push_str(&file_diff(path, was.as_deref(), now.as_deref()));
+        let d = file_diff(path, was.as_deref(), now.as_deref());
+        if d.is_empty() {
+            continue;
+        }
+        changed.push((
+            path,
+            was.as_ref().map(String::len),
+            now.as_ref().map(String::len),
+        ));
+        total += d.len();
+        // Past the limit nothing more is kept: the summary needs only the sizes.
+        if total <= max {
+            out.push_str(&d);
+        }
     }
-    (!out.is_empty()).then_some(out)
+    if total > max {
+        return (Some(too_large(total, max, &changed)), true);
+    }
+    ((!out.is_empty()).then_some(out), false)
+}
+
+/// What stands for a diff of `total` bytes, more than `max`: the changed files and their sizes.
+fn too_large(total: usize, max: usize, changed: &[(&str, Option<usize>, Option<usize>)]) -> String {
+    let size = |n: Option<usize>| n.map_or_else(|| "none".to_string(), |n| format!("{n} bytes"));
+    let mut out = format!(
+        "The text diff is {total} bytes, more than the {max} a plan carries, so it is not shown. {} agent-facing file(s) changed (installed -> new):\n",
+        changed.len()
+    );
+    for (path, was, now) in changed {
+        out.push_str(&format!("{path}: {} -> {}\n", size(*was), size(*now)));
+    }
+    out
 }

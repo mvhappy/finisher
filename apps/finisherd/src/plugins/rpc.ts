@@ -31,6 +31,7 @@ import { chainOf } from "../chain/chain.ts";
 import type { Audit, AuditInput } from "../control/audit.ts";
 import { requireAbsolute } from "../paths.ts";
 import { ANONYMOUS, personPresent } from "../principal.ts";
+import { planForCaller } from "./plan-for-caller.ts";
 import { scrubError, scrubParts } from "./scrub.ts";
 import type { Installed } from "./lifecycle.ts";
 import { type Asker, isVerifyFailure, type PluginsShape } from "./registries.ts";
@@ -204,7 +205,7 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
       return guard(
         "plugin.plan",
         // Its refresh's revocations were audited where they were applied (`advisories.ts`).
-        Effect.map(lifecycle.plan(req, by), ({ plan }) => plan),
+        Effect.map(lifecycle.plan(req, by), ({ plan }) => planForCaller(plan, by.present)),
       );
     },
     "plugin.discard": ({ planId }: { readonly planId: string }, options: Options) => guard("plugin.discard", lifecycle.discard(planId, askerOf(options))),

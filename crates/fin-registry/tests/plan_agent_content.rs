@@ -325,6 +325,54 @@ fn update_plan_diff_of_a_whole_rewrite_is_complete() {
 }
 
 #[test]
+fn update_diff_over_a_megabyte_is_a_stub_and_still_needs_approval() {
+    // Four roles whose 150 000-character text is rewritten: about 1.2 MiB of diff, past what a
+    // plan carries. The plan says so and lists the files and their sizes; it is still
+    // agent-facing, so the update is not automatic, and the stub is part of the digest.
+    let fx = Fx::new();
+    let names = ["r1", "r2", "r3", "r4"];
+    let pack = |version: &str| {
+        let mut m = pack_manifest(version);
+        m["contributes"] = json!({ "roles": names.map(|n| format!("roles/{n}.json")) });
+        m["requires"] = json!(["kind:roles"]);
+        m
+    };
+    let files = |ch: char| -> Files {
+        // Hex of a xorshift stream: the package reader refuses what compresses past 200:1.
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15 ^ u64::from(ch);
+        let text: String = (0..150_000)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                char::from_digit((x % 16) as u32, 16).unwrap()
+            })
+            .collect();
+        [
+            ("roles/r1.json", "r1"),
+            ("roles/r2.json", "r2"),
+            ("roles/r3.json", "r3"),
+            ("roles/r4.json", "r4"),
+        ]
+        .map(|(path, n)| (path, role(n, &text, json!({}))))
+        .to_vec()
+    };
+    let old = installed(&fx, "1.0.0", &pack("1.0.0"), &files('a'));
+    let plan = plan_of(&fx, &pack("1.1.0"), &files('b'), &update_from(&fx, old));
+    let c = plan.agent_content.clone().unwrap();
+    assert!(c.diff_too_large);
+    let diff = c.diff.unwrap();
+    assert!(diff.len() < 1024, "{} bytes", diff.len());
+    assert!(diff.contains("4 agent-facing file(s) changed"), "{diff}");
+    assert!(diff.contains("roles/r1.json: "), "{diff}");
+    assert!(diff.contains(" bytes -> "), "{diff}");
+    assert!(plan.agent_facing);
+    assert_eq!(plan.digest, plan_digest(&plan));
+    let wire = serde_json::to_value(&plan).unwrap();
+    assert_eq!(wire["agentContent"]["diffTooLarge"], json!(true));
+}
+
+#[test]
 fn agent_facing_update_never_auto() {
     // An update of a pack that contributes agent-facing content is `agentFacing`, so the host
     // never installs it unasked (§5.3; `autoUpdatable` reads the flag): whatever else is quiet

@@ -99,10 +99,13 @@ pub(super) fn file_diff(path: &str, old: Option<&str>, new: Option<&str>) -> Str
         if new.is_some() { path } else { "/dev/null" },
     );
     let ops = script(&a, &b);
+    // Whether the last line lost or gained its newline, which the lines alone do not show.
+    let newline =
+        matches!((old, new), (Some(o), Some(n)) if o.ends_with('\n') != n.ends_with('\n'));
     if ops.iter().all(|(op, _)| *op == Op::Keep) {
         // Same lines: only the final newline differs, or an empty file appeared or went.
-        out.push_str(if old.is_some() && new.is_some() {
-            "@@ the final newline changed @@\n"
+        out.push_str(if newline {
+            NEWLINE_CHANGED
         } else {
             "@@ -0,0 +0,0 @@\n"
         });
@@ -121,8 +124,13 @@ pub(super) fn file_diff(path: &str, old: Option<&str>, new: Option<&str>) -> Str
         let end = (end + CONTEXT + 1).min(ops.len());
         hunk(&mut out, &ops, start, end);
     }
+    if newline {
+        out.push_str(NEWLINE_CHANGED);
+    }
     out
 }
+
+const NEWLINE_CHANGED: &str = "@@ the final newline changed @@\n";
 
 /// One `@@ -a,b +c,d @@` hunk of `ops[start..end]`.
 fn hunk(out: &mut String, ops: &[(Op, &str)], start: usize, end: usize) {
@@ -185,6 +193,12 @@ mod tests {
     #[test]
     fn a_final_newline_change_and_an_empty_file_are_said() {
         assert!(file_diff("f", Some("a"), Some("a\n")).contains("the final newline changed"));
+        // Also when other lines changed too.
+        let d = file_diff("f", Some("a\nb"), Some("a\nc\n"));
+        assert!(
+            d.contains("-b\n+c\n") && d.ends_with("@@ the final newline changed @@\n"),
+            "{d}"
+        );
         assert!(
             file_diff("f", None, Some("")).starts_with("--- /dev/null\n+++ f\n@@ -0,0 +0,0 @@")
         );

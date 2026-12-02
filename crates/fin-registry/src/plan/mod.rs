@@ -30,7 +30,9 @@ use crate::error::RegistryError;
 use crate::store::Store;
 use crate::target::VerifiedTarget;
 
-pub use agent_content::{AgentContent, PlanPrompt, PlanRole, PlanSkill};
+pub use agent_content::{
+    AgentContent, DiffWithheld, DiffWithheldReason, MAX_DIFF_BYTES, PlanPrompt, PlanRole, PlanSkill,
+};
 pub use agents::{AgentAccess, AgentsBase, holds_egress, widens};
 pub use checks::lookalike;
 pub use fin_plugin_api::command_history::NameSet;
@@ -306,7 +308,9 @@ fn build(
         models: models(&manifest),
         warnings,
         registry_stale_days: stale,
-        agent_facing: manifest.agent_facing() || req.test_agent_facing,
+        agent_facing: manifest.agent_facing()
+            || req.test_agent_facing
+            || agent_content.as_ref().is_some_and(|c| c.diff_too_large),
         agent_access: agents::agent_access(&manifest.permissions, req.agents.as_ref()),
         agent_content,
         tree_hash: unpacked.tree_hash.clone(),

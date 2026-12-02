@@ -346,6 +346,18 @@
           "description": "An update's or downgrade's unified text diff of every agent-facing file that changed\n(roles, saved prompts and skills, added and removed ones too); absent on a first\ninstall and when none changed.",
           "type": "string"
         },
+        "diffTooLarge": {
+          "description": "The diff is more than [`MAX_DIFF_BYTES`], so `diff` is a summary of the changed files and\ntheir sizes instead of their text. The update needs a person's approval all the same.",
+          "type": "boolean"
+        },
+        "diffWithheld": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DiffWithheld"
+            }
+          ],
+          "description": "Set by `finisherd`, never here: the plan as a caller who is not a person present is shown\nit, with `diff` left out and its size said (fc §6.3)."
+        },
         "prompts": {
           "items": {
             "$ref": "#/$defs/PlanPrompt"
@@ -5769,6 +5781,35 @@
         "shifts"
       ],
       "type": "object"
+    },
+    "DiffWithheld": {
+      "additionalProperties": false,
+      "description": "Why and how much of a plan's diff a caller was not shown.",
+      "properties": {
+        "bytes": {
+          "description": "The size of the withheld diff.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "$ref": "#/$defs/DiffWithheldReason"
+        }
+      },
+      "required": [
+        "reason",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "DiffWithheldReason": {
+      "oneOf": [
+        {
+          "const": "notPresent",
+          "description": "No person is present for the call (an agent, an MCP client, a call outside the chain).",
+          "type": "string"
+        }
+      ]
     },
     "DirDone": {
       "additionalProperties": false,

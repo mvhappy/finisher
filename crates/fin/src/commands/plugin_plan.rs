@@ -13,7 +13,7 @@
 
 use clap::Args;
 use fin_core::CoreError;
-use fin_core::analysis::forbidden_char;
+use fin_plugin_api::validate::forbidden_char;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -102,11 +102,22 @@ fn pairs(v: &Value) -> String {
     v.as_object()
         .map(|m| {
             m.iter()
-                .map(|(k, x)| format!("{} {}", plain(k), text(x)))
+                .map(|(k, x)| match (k.as_str(), x.as_u64()) {
+                    ("moneyMicros", Some(n)) => format!("money {}", usd(n)),
+                    _ => format!("{} {}", plain(k), text(x)),
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         })
         .unwrap_or_default()
+}
+
+/// Micro-USD as money: `$5.00`, `$0.0015` (cents at least, up to the micro).
+fn usd(micros: u64) -> String {
+    let s = format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000);
+    let s = s.trim_end_matches('0');
+    let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+    format!("${whole}.{frac:0<2}")
 }
 
 /// The plan as lines: the package, its permissions, the warnings and the agent-facing content.
@@ -244,7 +255,21 @@ fn content_lines(plan: &Value) -> Vec<String> {
                 .as_str()
                 .map_or_else(|| "the installed version".into(), plain)
         ));
-        out.extend(diff.lines().map(|l| format!("  {}", plain(l))));
+        if c["diffTooLarge"] == json!(true) {
+            out.push("  (too large to show: the changed files and their sizes)".into());
+        }
+        // Split on `\n` alone: a `\r` stays on its line and is shown, so a change of line
+        // ending is seen.
+        out.extend(
+            diff.split('\n')
+                .filter(|l| !l.is_empty())
+                .map(|l| format!("  {}", plain(l))),
+        );
+    } else if let Some(w) = c.get("diffWithheld").filter(|w| w.is_object()) {
+        out.push(format!(
+            "Changes to agent-facing files are not shown to this caller ({} bytes): a person present sees them.",
+            w["bytes"].as_u64().unwrap_or(0)
+        ));
     } else if plan["action"] != json!("install") {
         out.push("No agent-facing file changed.".into());
     }

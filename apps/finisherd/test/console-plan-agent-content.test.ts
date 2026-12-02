@@ -88,4 +88,23 @@ describe("the approval screen shows agent-facing content", () => {
     (p.agentContent as { diff: string }).diff = "-a\r+b\u009b\tc⁦\n";
     for (const line of renderPlan(p).lines) expect(line, line).not.toMatch(BAD);
   });
+
+  test("format_tag_and_bidi_characters_print_escaped_not_removed", () => {
+    const p = plan();
+    (p.agentContent as { diff: string }).diff = "-a\r\n+say\u200bhi\u{e0041}\u202e\u001b[2J\n";
+    const text = renderPlan(p).lines.join("\n");
+    expect(text).toContain("+say\\u{200b}hi\\u{e0041}\\u{202e}\\u{1b}[2J");
+    // A line change that only adds a carriage return is visible.
+    expect(text).toContain("-a\\u{d}");
+    for (const c of ["\u200b", "\u{e0041}", "\u202e", "\u001b"]) expect(text).not.toContain(c);
+  });
+
+  test("money_budget_and_a_too_large_diff_are_said", () => {
+    const p = plan();
+    (p.agentContent!.roles[0] as { budget: object }).budget = { tokens: 1000, moneyMicros: 5_000_000 };
+    (p.agentContent as { diffTooLarge: boolean }).diffTooLarge = true;
+    const text = renderPlan(p).lines.join("\n");
+    expect(text).toContain("budget: tokens 1000, money $5.00");
+    expect(text).toContain("(too large to show");
+  });
 });
