@@ -2,8 +2,8 @@
 //! Task 10, Decisions 24 and 26). Tests that need the server print `SKIPPED <test>: <reason>`
 //! and pass when Node or fin-node is missing.
 
-mod minted;
-mod support;
+use crate::minted;
+use crate::support;
 
 use std::path::{Path, PathBuf};
 

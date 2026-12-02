@@ -3,7 +3,7 @@
 //! (absolute, `..`, a symlink to the server's key) is `PATH_NOT_ALLOWED` before the file is
 //! opened; without an agent credential nothing changes.
 
-mod support;
+use crate::support;
 
 use std::path::Path;
 
