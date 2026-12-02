@@ -187,6 +187,13 @@ describe("the service", () => {
     await Effect.runPromise(enablement.check("01P00000000000000000000002", "@a/tools"));
   });
 
+  test("the server's own switch is answered by each surface, not as the project's", async () => {
+    const { people, enablement } = service([row("@a/off", { enabled: false })]);
+    people.set(P, "@a/off", false, "console:owner");
+    await Effect.runPromise(enablement.check(P, "@a/off", dir));
+    expect((await enablement.forProject(P, dir)).get("@a/off")?.narrowedBy.map((n) => n.by)).toEqual(["server", "person"]);
+  });
+
   test("a trusted project file narrows; an untrusted or changed one does not", async () => {
     const { enablement } = service();
     writeFileSync(join(dir, PROJECT_CUSTOMISE_FILE), JSON.stringify({ plugins: { disable: ["@c/filed"] } }));

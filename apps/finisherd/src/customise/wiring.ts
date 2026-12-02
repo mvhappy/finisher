@@ -27,7 +27,7 @@ import { realPathNative } from "../real-path.ts";
 import type { ReviewStore } from "../reviews/store.ts";
 import { projectFileSuggestions } from "../reviews/suggestions.ts";
 import { Effect } from "effect";
-import { Enablement, notEnabled } from "./offered.ts";
+import { Enablement, refusal } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
 import { layerFiles } from "./paths.ts";
@@ -106,9 +106,6 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
   });
   // Content and analyzers of a project ask what it offers (hooks never do).
   d.plugins.content.useOffer((projectId, pluginId) => enablement.check(projectId, pluginId));
-  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId), (o) => (id: string) => {
-    const entry = o.get(id);
-    return entry === undefined || entry.offered ? undefined : notEnabled(projectId, entry);
-  }));
+  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId), (o) => (id: string) => refusal(projectId, o.get(id))));
   return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs, writer, enablement, people, ...(recommendations === undefined ? {} : { recommendations }) };
 }

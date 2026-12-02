@@ -43,6 +43,11 @@ export interface ProjectOffer {
   readonly offered: (pluginId: string) => boolean;
 }
 
+/** Why a project refuses a plugin's call: a term of the project's narrows it (the server's switch is the surface's to answer). */
+export function refusal(projectId: string, offer: Offer | undefined): FinError | undefined {
+  return offer === undefined || offer.offered || offer.narrowedBy.some((n) => n.by === "server") ? undefined : notEnabled(projectId, offer);
+}
+
 /** `PLUGIN_NOT_ENABLED_FOR_PROJECT {plugin, projectId, by}`: the first term that narrowed it. */
 export function notEnabled(projectId: string, offer: Offer): FinError {
   const by = offer.narrowedBy[0]?.by ?? "server";
@@ -85,11 +90,15 @@ export class Enablement {
     return Effect.tryPromise({ try: () => this.forProject(projectId, dir), catch: toFinError });
   }
 
-  /** Fails `PLUGIN_NOT_ENABLED_FOR_PROJECT` when `pluginId` is not offered in `projectId`. */
+  /**
+   * Fails `PLUGIN_NOT_ENABLED_FOR_PROJECT` when a project's term keeps `pluginId` out of
+   * `projectId`. The server's own switch is not answered here: each surface answers it with its
+   * own code, as without a project (`PLUGIN_DISABLED`, `PLUGIN_REVOKED`, `PLUGIN_NOT_FOUND`).
+   */
   check(projectId: string, pluginId: string, dir?: string): Effect.Effect<void, FinError> {
     return Effect.flatMap(this.offer(projectId, dir), (o) => {
-      const entry = o.get(pluginId);
-      return entry === undefined || entry.offered ? Effect.void : Effect.fail(notEnabled(projectId, entry));
+      const why = refusal(projectId, o.get(pluginId));
+      return why === undefined ? Effect.void : Effect.fail(why);
     });
   }
 }
