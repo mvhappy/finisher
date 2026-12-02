@@ -34,6 +34,16 @@ fn session_sid(id: &str) -> String {
 fn a_real_grant_then_revoke_leaves_the_dacl_as_before() {
     let t = Tree::new();
     let b = real(&t);
+    // A folder made under a DACL without the auto-inherited flag (the CI runner's temp folder)
+    // holds its parent's entries as explicit copies. The first DACL write converts it to the
+    // auto-inherit form (`SetNamedSecurityInfoW`): `D:AI`, and the copies that match the parent's
+    // inheritable entries marked inherited (`OICI` becomes `OICIID`). That is the system's
+    // doing on any write, not the revoke's, so one grant and revoke of another SID first brings
+    // the folder to that form; from there a grant then revoke must leave it exactly as it was.
+    let other = session_sid("s0");
+    b.grant(&grant(&t.tmp(), &other, MODIFY, "session:s0"))
+        .unwrap();
+    assert_eq!(b.revoke("session:s0", None).unwrap(), 1);
     let before = acl::sddl(&t.tmp()).unwrap();
     let sid = session_sid("s1");
     b.grant(&grant(&t.tmp(), &sid, MODIFY, "session:s1"))
@@ -47,10 +57,7 @@ fn a_real_grant_then_revoke_leaves_the_dacl_as_before() {
     );
     std::fs::remove_file(t.tmp().join("f")).unwrap();
     assert_eq!(b.revoke("session:s1", None).unwrap(), 1);
-    // The same ACEs. Applying a DACL that propagates sets its auto-inherited control flag
-    // (`SE_DACL_AUTO_INHERITED`, `D:AI`), which a folder made without it lacked before.
-    let flagless = |s: String| s.replace("D:AI(", "D:(");
-    assert_eq!(flagless(acl::sddl(&t.tmp()).unwrap()), flagless(before));
+    assert_eq!(acl::sddl(&t.tmp()).unwrap(), before);
 }
 
 #[test]

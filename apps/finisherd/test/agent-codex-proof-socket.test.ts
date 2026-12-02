@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import { sandboxStatus } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
@@ -22,6 +22,8 @@ const POSIX = process.platform !== "win32";
 const withFake = test.skipIf(!POSIX || (!existsSync(FAKE_CODEX) && process.env.FIN_REQUIRE_SERVER !== "1"));
 const HOST = "host-01M8GQQW3STK7QP7M17NZRJT1Q";
 const NAME = "p-0123abcd.sock";
+/** The faked platforms are POSIX ones: their paths join with `/` on any host (Windows too). */
+const pjoin = posix.join;
 
 const saved = { hooks: process.env.FIN_TEST_HOOKS, ready: process.env.FIN_TEST_SANDBOX_READY };
 beforeAll(() => {
@@ -87,19 +89,19 @@ function playing(seen: string[]): Pick<CodexRpc, "request"> {
 
 describe("proofSocketPath", () => {
   test("a socket that fits stays at the host directory's `fin/p.sock`", () => {
-    const host = join("/srv/fin", "agents", HOST);
-    expect(proofSocketPath(host, "/tmp/fin-host-0123456789abcdef/workspace/" + HOST, "darwin", NAME)).toBe(join(host, "fin", "p.sock"));
+    const host = pjoin("/srv/fin", "agents", HOST);
+    expect(proofSocketPath(host, "/tmp/fin-host-0123456789abcdef/workspace/" + HOST, "darwin", NAME)).toBe(pjoin(host, "fin", "p.sock"));
   });
 
   test("deep server data: the host project folder takes it, under a random name, within the platform's limit", () => {
-    const host = join("/Users/a-long-user-name/Library/Application Support/Finisher", "agents", HOST);
+    const host = pjoin("/Users/a-long-user-name/Library/Application Support/Finisher", "agents", HOST);
     const project = "/private/var/folders/xy/abcdefghijklmnopqrstuvwx0000gn/T/fin-host-0123456789abcdef";
-    expect(bytes(join(host, "fin", "p.sock"))).toBeGreaterThan(103);
-    const p = proofSocketPath(host, join(project, "workspace", HOST), "darwin", NAME);
-    expect(p).toBe(join(project, NAME));
+    expect(bytes(pjoin(host, "fin", "p.sock"))).toBeGreaterThan(103);
+    const p = proofSocketPath(host, pjoin(project, "workspace", HOST), "darwin", NAME);
+    expect(p).toBe(pjoin(project, NAME));
     expect(bytes(p)).toBeLessThanOrEqual(103);
     // The default name is random: two probes of one server never share the socket.
-    const [x, y] = [proofSocketPath(host, join(project, "workspace", HOST), "darwin"), proofSocketPath(host, join(project, "workspace", HOST), "darwin")];
+    const [x, y] = [proofSocketPath(host, pjoin(project, "workspace", HOST), "darwin"), proofSocketPath(host, pjoin(project, "workspace", HOST), "darwin")];
     expect(x).toMatch(/\/p-[0-9a-f]{8}\.sock$/);
     expect(x).not.toBe(y);
   });
@@ -107,10 +109,10 @@ describe("proofSocketPath", () => {
   test("Linux's limit is 107 bytes, macOS's 103, measured on `fin/p.sock`", () => {
     // A host directory whose `fin/p.sock` is `n` bytes.
     const at = (n: number) => `/${"h".repeat(n - 1 - "/fin/p.sock".length)}`;
-    const project = (n: number) => join(at(n), "..", "fin-host-0123456789abcdef");
+    const project = (n: number) => pjoin(at(n), "..", "fin-host-0123456789abcdef");
     for (const [os, max] of [["linux", 107], ["darwin", 103]] as const) {
-      expect(proofSocketPath(at(max), "/w/ws", os, NAME), os).toBe(join(at(max), "fin", "p.sock"));
-      expect(proofSocketPath(at(max), join(project(max), "workspace", HOST), os, NAME), os).toBe(join(at(max), "fin", "p.sock"));
+      expect(proofSocketPath(at(max), "/w/ws", os, NAME), os).toBe(pjoin(at(max), "fin", "p.sock"));
+      expect(proofSocketPath(at(max), pjoin(project(max), "workspace", HOST), os, NAME), os).toBe(pjoin(at(max), "fin", "p.sock"));
       const e = (() => {
         try {
           proofSocketPath(at(max + 1), "/w/ws", os, NAME);
@@ -119,18 +121,18 @@ describe("proofSocketPath", () => {
         }
         throw new Error("expected SOCKET_PATH_TOO_LONG");
       })();
-      expect(e, os).toMatchObject({ code: "SOCKET_PATH_TOO_LONG", details: { path: join(at(max + 1), "fin", "p.sock"), bytes: max + 1, max } });
+      expect(e, os).toMatchObject({ code: "SOCKET_PATH_TOO_LONG", details: { path: pjoin(at(max + 1), "fin", "p.sock"), bytes: max + 1, max } });
       expect(e.fix, os).toMatch(/TMPDIR/);
     }
     // The layout the eval harness hit on macOS: 106 bytes, 3 past the limit, so the project folder.
     const project106 = "/private/var/folders/xy/T/fin-host-0123456789abcdef";
-    expect(proofSocketPath(at(106), join(project106, "workspace", HOST), "darwin", NAME)).toBe(join(project106, NAME));
+    expect(proofSocketPath(at(106), pjoin(project106, "workspace", HOST), "darwin", NAME)).toBe(pjoin(project106, NAME));
   });
 
   test("a host project folder that is too deep as well is SOCKET_PATH_TOO_LONG", () => {
-    const host = join("/", "h".repeat(120));
-    const project = join("/", "t".repeat(100), "fin-host-0123456789abcdef");
-    expect(() => proofSocketPath(host, join(project, "workspace", HOST), "darwin", NAME)).toThrow(expect.objectContaining({ code: "SOCKET_PATH_TOO_LONG", details: { path: join(project, NAME), bytes: bytes(join(project, NAME)), max: 103 } }));
+    const host = pjoin("/", "h".repeat(120));
+    const project = pjoin("/", "t".repeat(100), "fin-host-0123456789abcdef");
+    expect(() => proofSocketPath(host, pjoin(project, "workspace", HOST), "darwin", NAME)).toThrow(expect.objectContaining({ code: "SOCKET_PATH_TOO_LONG", details: { path: pjoin(project, NAME), bytes: bytes(pjoin(project, NAME)), max: 103 } }));
   });
 });
 
