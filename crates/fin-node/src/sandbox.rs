@@ -63,6 +63,7 @@ pub fn sandbox_agent_deny_read(os: String, input: String) -> Result<Vec<String>>
     let input: fin_sandbox::AgentInput = serde_json::from_str(&input)
         .map_err(|e| Error::new(Status::InvalidArg, format!("not an agent input: {e}")))?;
     Ok(fin_sandbox::profile::agent_deny_read(os, &input)
+        .map_err(|e| Error::new(Status::InvalidArg, e.to_string()))?
         .into_iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect())

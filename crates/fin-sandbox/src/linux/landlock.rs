@@ -186,7 +186,9 @@ pub fn ruleset_from(
         });
     }
     let need = |p: &Path| {
-        if policy.files.iter().any(|f| f == p) {
+        if policy.one_link.iter().any(|f| f == p) {
+            Need::OneLink
+        } else if policy.files.iter().any(|f| f == p) {
             Need::File
         } else {
             Need::Any
@@ -293,6 +295,8 @@ enum Need {
     Chr,
     /// A regular file that exists ([`SandboxPolicy::files`]).
     File,
+    /// A regular file that exists and has one link ([`SandboxPolicy::one_link`]).
+    OneLink,
 }
 
 /// Adds `path` with `access` (masked to a file's rights when it is not a directory).
@@ -322,7 +326,7 @@ fn add_rule(
         Err(e)
             if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ENOTDIR) =>
         {
-            if need == Need::File {
+            if matches!(need, Need::File | Need::OneLink) {
                 return Err(rule_err(
                     "does not exist (a file the process is granted)".into(),
                 ));
@@ -344,8 +348,17 @@ fn add_rule(
     if need == Need::Chr && fmt != libc::S_IFCHR {
         return Err(rule_err("is not a character device".into()));
     }
-    if need == Need::File && fmt != libc::S_IFREG {
+    if matches!(need, Need::File | Need::OneLink) && fmt != libc::S_IFREG {
         return Err(rule_err("is not a regular file".into()));
+    }
+    // Landlock grants the inode: inside a denied path, a hard link is another name of the same
+    // file, which may be a denied one (`~/.codex/auth.json` linked as the granted binary, #874).
+    // Elsewhere any link count is accepted (package stores and job inputs are hard-linked).
+    if need == Need::OneLink && st.st_nlink != 1 {
+        return Err(rule_err(format!(
+            "has {} hard links (a file the process is granted has one)",
+            st.st_nlink
+        )));
     }
     let access = match fmt {
         libc::S_IFDIR => access,

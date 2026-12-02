@@ -237,7 +237,7 @@ fn the_set_is_under_agent_deny_read() {
         "libraryRoots": [], "toolchains": []
     }))
     .unwrap();
-    let denied = agent_deny_read(fin_sandbox::Os::Windows, &input);
+    let denied = agent_deny_read(fin_sandbox::Os::Windows, &input).unwrap();
     for p in secret::server_data_set(&s.sd) {
         assert!(
             denied.iter().any(|d| p.starts_with(d)),

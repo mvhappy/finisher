@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use fin_jobhost::seatbelt_mark;
 
-use super::sbpl::{Sbpl, check_read_links, render, render_for, resolve_real};
+use super::sbpl::{Sbpl, check_files, check_read_links, render, render_for, resolve_real};
 use crate::error::ApplyError;
 use crate::policy::SandboxPolicy;
 
@@ -36,6 +36,7 @@ unsafe extern "C" {
 /// The profile of `policy` for this host (paths resolved as the kernel matches them).
 pub fn profile(policy: &SandboxPolicy) -> Result<Sbpl, ApplyError> {
     check_read_links(policy)?;
+    check_files(policy)?;
     render(policy, &resolve_real)
 }
 
@@ -56,6 +57,7 @@ pub fn restrict_self(
     mark: Option<&str>,
 ) -> Result<(), ApplyError> {
     check_read_links(policy)?;
+    check_files(policy)?;
     let mut sbpl = render_for(policy, &resolve_real, program)?;
     if let Some(m) = mark {
         sbpl = with_mark(sbpl, m);

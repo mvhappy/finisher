@@ -59,9 +59,12 @@ const CODEX_SECRETS: Readonly<Record<string, string>> = {
   CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "x",
   RUST_LOG: "trace",
 };
+/** The fake user's home, off any host link: on macOS `/home` links to `/System/Volumes/Data/home`, so a
+ * deny there is denied under `/System` too, which the macOS base toolchain grants (refused, #874). */
+const U = process.platform === "darwin" ? "/Users/u" : "/home/u";
 const parent = WIN
   ? { Path: process.env.Path ?? process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "C:\\Windows", USERPROFILE: "C:\\Users\\u", ...CODEX_SECRETS }
-  : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: "/home/u", SHELL: "/usr/bin/zsh", LANG: "C.UTF-8", ...CODEX_SECRETS };
+  : { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: U, SHELL: "/usr/bin/zsh", LANG: "C.UTF-8", ...CODEX_SECRETS };
 
 function deps(over: Partial<SessionSandboxDeps> = {}): SessionSandboxDeps {
   const data = join(tmp, "data");
@@ -121,7 +124,7 @@ describe("the Codex session environment (Decision 5)", () => {
       if (!WIN) expect(seen.SHELL).toBe(box.env.SHELL);
       // The contract requires both for Codex, as for Claude Code.
       expect(() => assertSessionEnv(box.env, CODEX, { expect: box.env })).not.toThrow();
-      expect(() => assertSessionEnv({ ...box.env, HOME: "/home/u" }, CODEX)).toThrow(/not the session's own path/);
+      expect(() => assertSessionEnv({ ...box.env, HOME: U }, CODEX)).toThrow(/not the session's own path/);
       const { HOME: _h, ...homeless } = box.env;
       expect(() => assertSessionEnv(homeless, CODEX)).toThrow(/a missing variable/);
       if (!WIN) {
@@ -130,7 +133,7 @@ describe("the Codex session environment (Decision 5)", () => {
         expect(() => assertSessionEnv(shell, CODEX)).toThrow(/a missing variable/);
       }
       // A process cannot be handed the user's home back.
-      expect(await refusal(box, { HOME: "/home/u" })).toMatchObject({ code: "SANDBOX_ENV", name: "HOME", reason: "a session variable" });
+      expect(await refusal(box, { HOME: U })).toMatchObject({ code: "SANDBOX_ENV", name: "HOME", reason: "a session variable" });
     });
     // Spelled for each platform, whatever the host.
     const linux = sessionEnv({ session: CODEX, server: "tcp:127.0.0.1:4100", projectDir: "/p/P", dirs: sessionDirs("/data/agents", SESSION_ID, "linux"), parent, platform: "linux" });
@@ -239,7 +242,7 @@ describe("Codex host sandboxes (Decisions 8, 22)", () => {
       let out = "";
       cli.stdout.on("data", (b) => (out += String(b)));
       await cli.exited;
-      expect(lines(out)).toEqual({ CODEX_HOME: codexHome, HOME: "/home/u" });
+      expect(lines(out)).toEqual({ CODEX_HOME: codexHome, HOME: U });
       expect(input().cliHome).toEqual([codexHome]);
       expect(() => assertSessionEnv(box.env, { id, harness: "codex" }, { host: true, expect: box.env })).not.toThrow();
     });

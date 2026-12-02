@@ -73,7 +73,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { isAbsolute, join, posix, win32 } from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { FinError, Harness, Session } from "@finisher/contracts";
 import type { AgentInput } from "@finisher/core-types";
@@ -494,6 +494,9 @@ function openBox(b: BoxSpec, deps: SessionSandboxDeps): Effect.Effect<SessionSan
                 input = { ...input, cliHome: [...home.grant] };
                 checkInput(input, status.os);
               }
+              // The program, resolved: the launcher starts it, and only it may be granted inside
+              // its harness's own denied home (Codex's standalone install, #874).
+              if (launched && platform !== "win32" && isAbsolute(argv[0]!)) input = { ...input, program: await canonical(argv[0]!) };
               if (opts.extraRead !== undefined && opts.extraRead.length > 0) {
                 const extra = await Promise.all(opts.extraRead.map(canonical));
                 input = { ...input, toolchains: [...input.toolchains!, ...extra] };

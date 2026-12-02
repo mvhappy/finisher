@@ -19,6 +19,7 @@ fn input(harness: Harness) -> AgentInput {
         cli_home: vec![],
         secret_files: vec![],
         cli_tmp: None,
+        program: None,
         toolchains: vec![],
         server_data: data,
         home: PathBuf::from("/h"),
@@ -475,6 +476,7 @@ fn mise_config_files_are_read_never_its_folder_or_its_key() {
         // And the key is denied outright, as a second layer.
         assert!(
             super::super::agent::agent_deny_read(os, &i)
+                .unwrap()
                 .contains(&PathBuf::from("/h/.config/mise/age.txt")),
             "{os:?}"
         );
@@ -511,7 +513,7 @@ fn sops_age_keys_are_denied_and_never_granted_through_mise() {
     for os in [Os::Linux, Os::Macos] {
         let mut i = input(Harness::Codex);
         i.secret_files = vec![PathBuf::from("/keys/age.txt")];
-        let deny = super::super::agent::agent_deny_read(os, &i);
+        let deny = super::super::agent::agent_deny_read(os, &i).unwrap();
         for want in ["/h/.config/sops/age/keys.txt", "/keys/age.txt"] {
             assert!(
                 deny.contains(&PathBuf::from(want)),

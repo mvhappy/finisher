@@ -31,7 +31,7 @@
 // at boot.
 import { join } from "node:path";
 import { checkProbed, type CliSearch } from "../cli/locate.ts";
-import { codexInstallRead } from "./install.ts";
+import { binaryDeniedRefusal, codexInstallRead } from "./install.ts";
 import { CODEX_SPEC } from "./locate.ts";
 import { codexLaunchGuard, type CodexLaunchGuard, hostDeniedRefusal, recheckCodeModeHost } from "./host.ts";
 import type { FinError, Node, ProviderEvent, Session } from "@finisher/contracts";
@@ -273,9 +273,10 @@ export function CodexAdapter(deps: CodexDeps): ProviderAdapter {
       yield* attempt(() => checkProbed(CODEX_SPEC, binary, d.identity));
       yield* attempt(() => recheckCodeModeHost(d.host, os));
       // And as the spawn's last step before the exec, after its own awaits (review of ec8451e37).
-      // The session's host is granted (Codex starts it from inside); one its profile denies is refused as such (#831).
+      // The session's host is granted (Codex starts it from inside); a grant its profile denies is
+      // refused as the binary's (#874) or the host's (#831).
       const guard = codexLaunchGuard(d, os, { starts: true });
-      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, codexHome: "chosen", beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(e, d.host, os)));
+      const spawned = yield* box.spawn(plan.argv, { cwd: box.workspace, stdio: "pipe", env: plan.env, extraRead: [...codexInstallRead(binary, os), ...guard.extraRead], cliHome: true, codexHome: "chosen", beforeExec: guard.beforeExec }).pipe(Effect.mapError((e) => hostDeniedRefusal(binaryDeniedRefusal(e, binary), d.host, os)));
       const child = yield* tracked(dir, instance, spawned, () => ({ cli: usage.totals(), offset: usage.offset, charged }));
       pid = child.pid;
       const notices: ProviderEvent[] = [
