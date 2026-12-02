@@ -51,6 +51,8 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  // A spy on the shared server's store never outlives its test, whatever its assertions did.
+  vi.restoreAllMocks();
   roleRules = EDITOR.rules;
   for (const [f, bytes] of atStart) {
     const path = join(server.serverData, f);
@@ -261,7 +263,6 @@ describe("a remembered allow lifts a matching ask", () => {
     const { rule } = ok<{ rule: ListedRule }>(await answer(owner, String(details(first)!.approval), "deny", "project"));
     // Only an allow is recorded.
     expect(recorded).not.toHaveBeenCalled();
-    recorded.mockRestore();
     expect(rule).toMatchObject({ layer: "project", effect: "deny" });
     expect(code(await checkpoint(a, projectId, root, "d"))).toBe("RULE_DENIED");
     // A person (or anything that can write the folder) edits the remembered deny into an allow.

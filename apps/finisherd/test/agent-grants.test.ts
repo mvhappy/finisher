@@ -697,10 +697,11 @@ describe("on a server", () => {
   });
 
   test("agent_cannot_answer_or_remember: every agent answer is refused, with or without remember", async () => {
-    const { projectId, session, a, credentialPath } = await setUp();
-    // The server's allows before (other tests on this server remember some): the agent adds none.
+    // The server's allows before the set-up too (other tests on this server remember some): neither
+    // the set-up nor the agent adds one.
     const allows = () => server.agents.ruleStore.all().filter((r) => r.effect === "allow");
     const before = allows();
+    const { projectId, session, a, credentialPath } = await setUp();
     const approvalId = String(details(await checkpoint(a, projectId, session.rootBranch!))!.approval);
     for (const remember of [undefined, "session", "project", "projectLocal"]) {
       const e = await a.call("agent.approval.answer", { id: approvalId, decision: "allow", challenge: "x", ...(remember === undefined ? {} : { remember }) });
@@ -726,13 +727,14 @@ describe("on a server", () => {
   describe("remember_adds_a_rule", () => {
     const listRules = async (owner: NdjsonClient, q: Record<string, unknown>) => ok<{ rules: ListedRule[]; projectRules?: string; rulesHash?: string }>(await owner.call("agent.rules.list", q));
     const allAudits = async (owner: NdjsonClient) =>
-      ok<{ entries: Array<{ kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", { kind: "agent.rule.add", limit: 1000 })).entries;
+      ok<{ entries: Array<{ seq: number; kind: string; details: Record<string, unknown> }> }>(await owner.call("auth.audit.list", { kind: "agent.rule.add", limit: 1000 })).entries;
     /** The `agent.rule.add` entries written since the test began (the server is shared). */
-    let earlier = new Set<string>();
+    /** The wire `seq` of the newest entry when the test began. */
+    let lastId = 0;
     beforeEach(async () => {
-      earlier = new Set((await allAudits(await server.console())).map((e) => JSON.stringify(e)));
+      lastId = Math.max(0, ...(await allAudits(await server.console())).map((e) => e.seq));
     });
-    const audits = async (owner: NdjsonClient) => (await allAudits(owner)).filter((e) => !earlier.has(JSON.stringify(e)));
+    const audits = async (owner: NdjsonClient) => (await allAudits(owner)).filter((e) => e.seq > lastId);
 
     test("session: a local rule for the session; projectLocal: for the project; listed with source, removable, audited", async () => {
       const { owner, projectId, session, a } = await setUp();
