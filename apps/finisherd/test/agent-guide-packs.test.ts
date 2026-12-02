@@ -76,7 +76,12 @@ describe("topics from packs", () => {
     const bundled = await run(topics, undefined, "timeline-basics");
     expect(bundled._tag === "Success" ? bundled.success : bundled).toMatchObject({ topic: { text: BUNDLED_TOPICS.get("timeline-basics")!.text } });
     const bare = await run(topics, undefined, "custom-notes");
-    expect(bare._tag === "Failure" ? bare.failure : bare).toMatchObject({ code: "GUIDE_TOPIC_UNKNOWN", details: { topic: "custom-notes" } });
+    // §4.4 step 6: a bare slug only a registry pack defines is unqualified, its candidates the qualified ids.
+    expect(bare._tag === "Failure" ? bare.failure : bare).toMatchObject({ code: "NAME_UNQUALIFIED", details: { kind: "skill", name: "custom-notes", candidates: ["@acme/cuts:custom-notes"] } });
+    expect(bare._tag === "Failure" ? bare.failure.fix : "").toContain("@acme/cuts:custom-notes");
+    // A slug nothing defines is still unknown.
+    const none = await run(topics, undefined, "no-such-topic");
+    expect(none._tag === "Failure" ? none.failure.code : none._tag).toBe("GUIDE_TOPIC_UNKNOWN");
     const qualified = await run(topics, undefined, "@acme/cuts:custom-notes");
     expect(qualified._tag).toBe("Success");
     expect(topics.get("custom-notes")).toBeUndefined();
@@ -99,6 +104,13 @@ describe("topics from packs", () => {
     expect(await listed(forAgent, role)).toEqual(["colour-matching", "@acme/cuts:rough-cut"]);
     const hidden = await run(forAgent, role, "@dev/scratch:wip-notes");
     expect(hidden._tag === "Failure" ? hidden.failure.code : hidden._tag).toBe("GUIDE_TOPIC_UNKNOWN");
+    // Its bare slug, where the developer pack is the only definer: still unknown to an agent, no candidate named.
+    const bareHidden = await run(forAgent, role, "wip-notes");
+    expect(bareHidden._tag === "Failure" ? bareHidden.failure.code : bareHidden._tag).toBe("GUIDE_TOPIC_UNKNOWN");
+    expect(JSON.stringify(bareHidden)).not.toContain("@dev/scratch");
+    // A person is told of the developer pack's id.
+    const barePerson = await run(guideTopics(BUNDLED_TOPICS, content), undefined, "wip-notes");
+    expect(barePerson._tag === "Failure" ? barePerson.failure : barePerson).toMatchObject({ code: "NAME_UNQUALIFIED", details: { candidates: ["@dev/scratch:wip-notes"] } });
     expect(rolePromptOf(role, forAgent)).not.toContain("wip-notes");
     // A person sees it and opens it.
     const forPerson = guideTopics(BUNDLED_TOPICS, content);

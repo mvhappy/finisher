@@ -141,6 +141,12 @@ export function guide(topics: ReadonlyMap<string, Topic>, role: Role | undefined
     }
     const t = topics.get(topic);
     if (t === undefined) {
+      // §4.4 step 6: a bare slug only packs define (no bare key reaches them) names their qualified
+      // ids, from the topics this caller may see, so a developer pack's stays unknown to an agent.
+      const candidates = topic.startsWith("@") ? [] : [...topics.keys()].filter((k) => k.startsWith("@") && k.slice(k.indexOf(":") + 1) === topic).sort();
+      if (candidates.length > 0) {
+        return Effect.fail(finError("NAME_UNQUALIFIED", `no fin guide topic is named ${topic} without its pack`, { kind: "skill", name: topic, candidates }, `name the topic by its id: ${candidates.join(", ")}`));
+      }
       const slugs = listed.map((x) => x.slug);
       return Effect.fail(finError("GUIDE_TOPIC_UNKNOWN", `no guide topic named ${topic}`, { topic, topics: slugs }, "run `fin guide` for the list, then `fin guide <topic>` with one of its slugs"));
     }

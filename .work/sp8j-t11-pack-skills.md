@@ -11,6 +11,9 @@ Status:
 - Items 4 and 5 rejected (reasons in the T11 commit message).
 - Assembly refuses duplicate skill slugs (two packs, or a pack and a host topic).
 
+- Codex review blocker 5 fixed: a bare slug only packs define is NAME_UNQUALIFIED with the
+  caller-visible qualified ids (a developer pack's stays unknown to an agent).
+
 Next step: re-review; land after T10 (#884) and #877, #878, #881, #882.
 
 Blockers/questions: none.

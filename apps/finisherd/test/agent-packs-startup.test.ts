@@ -135,8 +135,8 @@ describe("a pack's agent content on a normal server", () => {
     expect(failure(await fetch())).toMatchObject({ code: "GUIDE_TOPIC_UNKNOWN", details: { topic: `${PACK}:rough-cut` } });
     ok(await confirmed(await server!.console(), "plugin.enable", { id: PACK }));
     expect(ok<{ topic: unknown }>(await fetch()).topic).toMatchObject({ slug: `${PACK}:rough-cut`, title: "Rough cut", revision: 2, text: "Keep the takes in order." });
-    // A registry pack's topic never answers to its bare slug.
-    expect(failure(await b.local.call("agent.guide", { projectId: b.projectId, topic: "rough-cut" }))).toMatchObject({ code: "GUIDE_TOPIC_UNKNOWN" });
+    // A registry pack's topic never answers to its bare slug: the bare slug is unqualified, its candidate the pack's id (§4.4 step 6).
+    expect(failure(await b.local.call("agent.guide", { projectId: b.projectId, topic: "rough-cut" }))).toMatchObject({ code: "NAME_UNQUALIFIED", details: { kind: "skill", name: "rough-cut", candidates: [`${PACK}:rough-cut`] } });
   });
 });
 
