@@ -3806,6 +3806,20 @@ export type RailTarget =
       browser: RailBrowser;
     };
 /**
+ * Base palette a theme inherits omitted tokens from (fc §5.6).
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeBase".
+ */
+export type ThemeBase = "light" | "dark";
+/**
+ * Why [`resolve_ui_theme`] fell back to the built-in base theme.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ThemeFallbackReason".
+ */
+export type ThemeFallbackReason = "unset" | "invalidRef" | "unknownRef";
+/**
  * A root's state (Decision 17): `online` carries the identity measured now (its key may
  * differ from the stored one when the change was confirmed harmless); every other state
  * puts the library offline with its catalog intact (Decision 18).
@@ -3991,20 +4005,6 @@ export type TestGarbage = "json" | "seq" | "long" | "otherJob" | "unknownType";
  * via the `definition` "TestHelperBehaviour".
  */
 export type TestHelperBehaviour = "ok" | "exitEarly" | "hang" | "spawn" | "call";
-/**
- * Base palette a theme inherits omitted tokens from (fc §5.6).
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ThemeBase".
- */
-export type ThemeBase = "light" | "dark";
-/**
- * Why [`resolve_ui_theme`] fell back to the built-in base theme.
- *
- * This interface was referenced by `FinCore`'s JSON-Schema
- * via the `definition` "ThemeFallbackReason".
- */
-export type ThemeFallbackReason = "unset" | "invalidRef" | "unknownRef";
 /**
  * What `media.thumbs` makes.
  *
@@ -15763,6 +15763,62 @@ export interface RenderResult {
   report: ExportReport;
 }
 /**
+ * The resolved active layout for a client or project.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ResolvedLayout".
+ */
+export interface ResolvedLayout {
+  /**
+   * Active dock assignments, with absent surfaces removed when `available_surfaces` was given.
+   */
+  docks: DockAssignment[];
+  /**
+   * Present when the default layout was used instead of a named layout.
+   */
+  fallback?: LayoutFallbackReason;
+  /**
+   * The `ui.layout` ref requested (retained when falling back so callers can report it).
+   */
+  requested?: string;
+  /**
+   * Selected layout id, or `None` when falling back to [`default_layout`].
+   */
+  selected?: string;
+  /**
+   * Surfaces named by the selected layout that were absent from `available_surfaces` and skipped
+   * (fc §5.7).
+   */
+  skippedSurfaces: string[];
+}
+/**
+ * The resolved active theme for a client or project.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "ResolvedTheme".
+ */
+export interface ResolvedTheme {
+  base: ThemeBase;
+  /**
+   * Present when the built-in base theme was used instead of a named theme.
+   */
+  fallback?: ThemeFallbackReason;
+  /**
+   * The `ui.theme` ref requested (retained when falling back so callers can report it).
+   */
+  requested?: string;
+  /**
+   * Selected theme id, or `None` when falling back to the built-in base theme.
+   */
+  selected?: string;
+  /**
+   * Complete token map (missing tokens filled from `base`; never includes locked tokens).
+   */
+  tokens: {
+    [k: string]: TokenValue;
+  };
+}
+/**
  * One entry of a review plan: a source record (`tx_id` on `branch` at `seq`) and its origin
  * root (`origin`, what decisions and `include` name), its kind, record author, number of
  * intent ops and commit time (unix ms), and what the merge does with it. `reason`: the
@@ -17324,6 +17380,44 @@ export interface UiExprTable {
   maxDepth: number;
   maxNodes: number;
   ops: ExprOp[];
+}
+/**
+ * fin-node's answer: each half names the contribution it selected, or why it fell back.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiSelection".
+ */
+export interface UiSelection {
+  layout: ResolvedLayout;
+  theme: ResolvedTheme;
+}
+/**
+ * What finisherd asks fin-node's `Registry.uiSelection`.
+ *
+ * This interface was referenced by `FinCore`'s JSON-Schema
+ * via the `definition` "UiSelectionRequest".
+ */
+export interface UiSelectionRequest {
+  /**
+   * The client's palette, which the base theme follows.
+   */
+  base: ThemeBase;
+  /**
+   * The winning value of `ui.layout` (`null` or absent: unset).
+   */
+  layout?: unknown;
+  /**
+   * Store folders (relative to the plugins directory) of the content packs offered here.
+   */
+  packs?: string[];
+  /**
+   * The surfaces the client can show; a layout's other surfaces are skipped. Absent: all kept.
+   */
+  surfaces?: string[];
+  /**
+   * The winning value of `ui.theme` (`null` or absent: unset).
+   */
+  theme?: unknown;
 }
 /**
  * A coordinate space and where it is drawn (fc §5.12).

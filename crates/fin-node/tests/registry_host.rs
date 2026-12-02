@@ -279,7 +279,10 @@ fn ui_selection_reads_offered_packs_from_the_store() {
         &plugins_dir,
         &req("@acme/brand:midnight", "@acme/brand:edit", &[brand]),
     );
-    assert_eq!(picked.theme.selected.as_deref(), Some("@acme/brand:midnight"));
+    assert_eq!(
+        picked.theme.selected.as_deref(),
+        Some("@acme/brand:midnight")
+    );
     assert_eq!(picked.theme.base, ThemeBase::Dark);
     assert_eq!(picked.layout.selected.as_deref(), Some("@acme/brand:edit"));
     assert_eq!(picked.layout.docks[0].surfaces, vec!["looks"]);
@@ -290,7 +293,10 @@ fn ui_selection_reads_offered_packs_from_the_store() {
     for (theme, packs) in [
         ("@other/look:midnight", vec![brand]),
         ("@acme/brand:gone", vec![brand, other]),
-        ("@acme/brand:midnight", vec!["../outside", "store/../../etc"]),
+        (
+            "@acme/brand:midnight",
+            vec!["../outside", "store/../../etc"],
+        ),
     ] {
         let gone = host::ui_selection(&plugins_dir, &req(theme, "@acme/brand:edit", &packs));
         assert_eq!(gone.theme.selected, None, "{theme} over {packs:?}");
@@ -298,6 +304,12 @@ fn ui_selection_reads_offered_packs_from_the_store() {
         assert_eq!(gone.theme.fallback, Some(ThemeFallbackReason::UnknownRef));
         assert_eq!(gone.theme.base, ThemeBase::Light);
     }
-    let no_layout = host::ui_selection(&plugins_dir, &req("@acme/brand:midnight", "@x/y:z", &[brand]));
-    assert_eq!(no_layout.layout.fallback, Some(LayoutFallbackReason::UnknownRef));
+    let no_layout = host::ui_selection(
+        &plugins_dir,
+        &req("@acme/brand:midnight", "@x/y:z", &[brand]),
+    );
+    assert_eq!(
+        no_layout.layout.fallback,
+        Some(LayoutFallbackReason::UnknownRef)
+    );
 }

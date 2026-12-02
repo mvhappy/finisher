@@ -26872,6 +26872,84 @@
       ],
       "type": "string"
     },
+    "ResolvedLayout": {
+      "additionalProperties": false,
+      "description": "The resolved active layout for a client or project.",
+      "properties": {
+        "docks": {
+          "description": "Active dock assignments, with absent surfaces removed when `available_surfaces` was given.",
+          "items": {
+            "$ref": "#/$defs/DockAssignment"
+          },
+          "type": "array"
+        },
+        "fallback": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/LayoutFallbackReason"
+            }
+          ],
+          "description": "Present when the default layout was used instead of a named layout."
+        },
+        "requested": {
+          "description": "The `ui.layout` ref requested (retained when falling back so callers can report it).",
+          "type": "string"
+        },
+        "selected": {
+          "description": "Selected layout id, or `None` when falling back to [`default_layout`].",
+          "type": "string"
+        },
+        "skippedSurfaces": {
+          "description": "Surfaces named by the selected layout that were absent from `available_surfaces` and skipped\n(fc §5.7).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "docks",
+        "skippedSurfaces"
+      ],
+      "type": "object"
+    },
+    "ResolvedTheme": {
+      "additionalProperties": false,
+      "description": "The resolved active theme for a client or project.",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/ThemeBase"
+        },
+        "fallback": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ThemeFallbackReason"
+            }
+          ],
+          "description": "Present when the built-in base theme was used instead of a named theme."
+        },
+        "requested": {
+          "description": "The `ui.theme` ref requested (retained when falling back so callers can report it).",
+          "type": "string"
+        },
+        "selected": {
+          "description": "Selected theme id, or `None` when falling back to the built-in base theme.",
+          "type": "string"
+        },
+        "tokens": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TokenValue"
+          },
+          "description": "Complete token map (missing tokens filled from `base`; never includes locked tokens).",
+          "type": "object"
+        }
+      },
+      "required": [
+        "base",
+        "tokens"
+      ],
+      "type": "object"
+    },
     "Retry": {
       "description": "How the engine may retry after a worker `error` (Decision 31).",
       "oneOf": [
@@ -32260,6 +32338,62 @@
           "type": "array"
         }
       },
+      "type": "object"
+    },
+    "UiSelection": {
+      "additionalProperties": false,
+      "description": "fin-node's answer: each half names the contribution it selected, or why it fell back.",
+      "properties": {
+        "layout": {
+          "$ref": "#/$defs/ResolvedLayout"
+        },
+        "theme": {
+          "$ref": "#/$defs/ResolvedTheme"
+        }
+      },
+      "required": [
+        "theme",
+        "layout"
+      ],
+      "type": "object"
+    },
+    "UiSelectionRequest": {
+      "additionalProperties": false,
+      "description": "What finisherd asks fin-node's `Registry.uiSelection`.",
+      "properties": {
+        "base": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ThemeBase"
+            }
+          ],
+          "description": "The client's palette, which the base theme follows."
+        },
+        "layout": {
+          "description": "The winning value of `ui.layout` (`null` or absent: unset)."
+        },
+        "packs": {
+          "default": [],
+          "description": "Store folders (relative to the plugins directory) of the content packs offered here.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "surfaces": {
+          "description": "The surfaces the client can show; a layout's other surfaces are skipped. Absent: all kept.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "theme": {
+          "description": "The winning value of `ui.theme` (`null` or absent: unset)."
+        }
+      },
+      "required": [
+        "base"
+      ],
       "type": "object"
     },
     "UiSpaceRow": {

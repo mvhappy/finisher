@@ -66,7 +66,10 @@ fn select_ui_names_offered_packs_contributions() {
         &request(json!("@acme/brand:midnight"), json!("@acme/brand:edit")),
         &[&other, &brand],
     );
-    assert_eq!(picked.theme.selected.as_deref(), Some("@acme/brand:midnight"));
+    assert_eq!(
+        picked.theme.selected.as_deref(),
+        Some("@acme/brand:midnight")
+    );
     assert_eq!(picked.theme.base, ThemeBase::Dark);
     assert_eq!(
         picked.theme.tokens.get("bg-canvas"),
@@ -83,7 +86,10 @@ fn select_ui_names_offered_packs_contributions() {
         &request(json!("@other/look:midnight"), Value::Null),
         &[&other, &brand],
     );
-    assert_eq!(theirs.theme.selected.as_deref(), Some("@other/look:midnight"));
+    assert_eq!(
+        theirs.theme.selected.as_deref(),
+        Some("@other/look:midnight")
+    );
     assert_eq!(theirs.theme.base, ThemeBase::Light);
     assert_eq!(theirs.layout.fallback, Some(LayoutFallbackReason::Unset));
 }
@@ -97,7 +103,10 @@ fn select_ui_falls_back_and_says_why() {
         &[],
     );
     assert_eq!(gone.theme.selected, None);
-    assert_eq!(gone.theme.requested.as_deref(), Some("@acme/brand:midnight"));
+    assert_eq!(
+        gone.theme.requested.as_deref(),
+        Some("@acme/brand:midnight")
+    );
     assert_eq!(gone.theme.fallback, Some(ThemeFallbackReason::UnknownRef));
     assert_eq!(gone.theme.base, ThemeBase::Light);
     assert_eq!(gone.theme.tokens, base_tokens(ThemeBase::Light));
@@ -106,8 +115,14 @@ fn select_ui_falls_back_and_says_why() {
     assert_eq!(gone.layout.docks, default_layout().docks);
 
     let malformed = select_ui(&request(json!(42), json!("../edit.json")), &[&brand]);
-    assert_eq!(malformed.theme.fallback, Some(ThemeFallbackReason::InvalidRef));
-    assert_eq!(malformed.layout.fallback, Some(LayoutFallbackReason::InvalidRef));
+    assert_eq!(
+        malformed.theme.fallback,
+        Some(ThemeFallbackReason::InvalidRef)
+    );
+    assert_eq!(
+        malformed.layout.fallback,
+        Some(LayoutFallbackReason::InvalidRef)
+    );
 
     let mut unset = request(Value::Null, Value::Null);
     unset.theme = None;
@@ -129,7 +144,8 @@ fn selection_wire_shape() {
     .unwrap();
     assert_eq!(req.layout, None);
     assert!(
-        serde_json::from_value::<UiSelectionRequest>(json!({ "base": "dark", "extra": 1 })).is_err()
+        serde_json::from_value::<UiSelectionRequest>(json!({ "base": "dark", "extra": 1 }))
+            .is_err()
     );
     let answer = serde_json::to_value(select_ui(&req, &[])).unwrap();
     assert_eq!(answer["theme"]["fallback"], json!("unknownRef"));

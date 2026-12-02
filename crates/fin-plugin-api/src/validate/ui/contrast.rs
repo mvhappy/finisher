@@ -112,7 +112,8 @@ fn relative_luminance_of(rgb: [f64; 3]) -> f64 {
 /// channels fractional (on the 8-bit scale) so luminance is computed before any rounding.
 pub fn composite_over(fg: [u8; 4], backdrop: [f64; 3]) -> [f64; 3] {
     let alpha = f64::from(fg[3]) / 255.0;
-    let blend = |i: usize| (alpha * f64::from(fg[i]) + (1.0 - alpha) * backdrop[i]).clamp(0.0, 255.0);
+    let blend =
+        |i: usize| (alpha * f64::from(fg[i]) + (1.0 - alpha) * backdrop[i]).clamp(0.0, 255.0);
     [blend(0), blend(1), blend(2)]
 }
 

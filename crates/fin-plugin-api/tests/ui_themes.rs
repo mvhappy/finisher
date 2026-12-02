@@ -656,8 +656,15 @@ fn contrast_keeps_fractional_channels_at_the_aa_boundary() {
     // below AA 4.5. Rounding each composited channel to 8 bits first, (120, 116, 138), scores
     // 4.5028:1 and would let the failing pair through, so channels stay fractional all the way
     // through relative luminance.
-    let r = contrast_ratio([0x08, 0x00, 0x28, 0x8b], [0xff, 0xff, 0xff, 0xff], [0, 0, 0]);
-    assert!((r - 4.498_907).abs() < 1e-5, "unrounded composite is 4.4989:1, got {r}");
+    let r = contrast_ratio(
+        [0x08, 0x00, 0x28, 0x8b],
+        [0xff, 0xff, 0xff, 0xff],
+        [0, 0, 0],
+    );
+    assert!(
+        (r - 4.498_907).abs() < 1e-5,
+        "unrounded composite is 4.4989:1, got {r}"
+    );
     assert!(r < AA_NORMAL_TEXT, "{r} must fail AA 4.5:1");
 
     // The same pair on a theme: `fg-primary` against an opaque white `bg-canvas` warns.
