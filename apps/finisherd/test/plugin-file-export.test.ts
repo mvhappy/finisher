@@ -22,7 +22,7 @@ import type { KindSpec } from "../src/jobs/kinds.ts";
 import { FILE_KIND, type FileOutputCtx, fileKind } from "../src/jobs/kinds/plugin.file.ts";
 import { testHooks } from "@finisher/fin-node";
 import { readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
-import { type ExportHooks, exportTarget, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
+import { type ExportHooks, type ExportTarget, exportTarget, PLACED, type PlacedEntry } from "../src/plugins/files/export.ts";
 import { makeFileRun } from "../src/plugins/files/run.ts";
 import { LOCAL } from "../src/principal.ts";
 import { makeProjectRegistry, type ProjectRegistryShape } from "../src/projects.ts";
@@ -155,16 +155,42 @@ interface Direct {
 }
 
 /** A job directory of the test's own, its `out/` holding `files`, for the export handler run directly. */
-async function direct(r: Rig, id = "01jobrerun0000000000000000", files: Record<string, string> = { "subs.vtt": VTT }): Promise<Direct> {
+async function direct(r: Rig, id = "01jobrerun0000000000000000", files: Record<string, string> = { "subs.vtt": VTT }, over: Partial<ExportTarget> = {}): Promise<Direct> {
   const jobs = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-jobs-")));
   cleanups.push(() => rmSync(jobs, { recursive: true, force: true }));
   const out = join(jobs, id, "out");
   mkdirSync(out, { recursive: true });
   for (const [name, text] of Object.entries(files)) writeFileSync(join(out, name), text);
-  const target = await Effect.runPromise(exportTarget({ principal: LOCAL, projectDir: r.dir, pluginId: ID, protect: [r.cold.serverData] }));
+  const target = { ...(await Effect.runPromise(exportTarget({ principal: LOCAL, projectDir: r.dir, pluginId: ID, protect: [r.cold.serverData] }))), ...over };
   const job = { id, kind: FILE_KIND, owner: { kind: "local", id: "local" }, project: r.projectId, params: { command: "vtt", direction: "export", args: {} } } as unknown as FileOutputCtx["job"];
   const result = { direction: "export", files: Object.entries(files).map(([name, text]) => ({ name, mediaType: "text/vtt", bytes: Buffer.byteLength(text) })) } as FileOutputCtx["result"];
   return { id, out, call: (rerun) => Effect.runPromiseExit(r.files.directions.export({ job, result, sent: result, outDir: out, command: EXPORT as never, rerun, host: { out: target } }) as Effect.Effect<FileExported, FinError>) };
+}
+
+/**
+ * `start`ed export held on `gate`: refused at once (its submit), or, once its probe wrote its
+ * outputs, `during` runs and the gate opens. Answers the run's end.
+ */
+async function raced(r: Rig, start: () => Promise<Exit.Exit<FileExported, FinError>>, gate: string, during: () => void): Promise<Exit.Exit<FileExported, FinError>> {
+  const before = r.jobs().length;
+  let finished = false;
+  const done = start().then((e) => ((finished = true), e));
+  await until(() => {
+    if (finished) return true;
+    const job = r.jobs()[before];
+    if (job === undefined) return undefined;
+    try {
+      r.cold.observed(job);
+      return true;
+    } catch {
+      return undefined;
+    }
+  }, LONG / 2);
+  if (!finished) {
+    during();
+    r.open(gate);
+  }
+  return done;
 }
 
 /** The export job after the first `before` once its probe wrote its outputs (and is held on its gate). */
@@ -549,9 +575,9 @@ describe("plugin.file export", () => {
     async () => {
       const r = await rig();
       // Before the person submits, the agent points `workspace/shared/exports` at a folder outside
-      // the project; while the plugin runs it retargets the link at the project's `media/`. The
-      // destination is spelled inside the project, so it is walked from the project's folder and
-      // the link refused: nothing lands in either folder.
+      // the project (and, if the run got past its submit, at the project's `media/` while the
+      // plugin runs): a link located in agent-writable space is never trusted, so the submit is
+      // refused and nothing lands in either folder.
       const outside = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-pre-")));
       cleanups.push(() => rmSync(outside, { recursive: true, force: true }));
       const media = join(r.dir, "media");
@@ -559,16 +585,83 @@ describe("plugin.file export", () => {
       const link = join(r.dir, "workspace", "shared", "exports");
       symlinkSync(outside, link);
       const gate = "gate-prelink-939";
-      const before = r.jobs().length;
-      const fiber = Effect.runFork(Effect.promise(() => r.run(subs({ gate }))));
-      await written(r, before);
-      unlinkSync(link);
-      symlinkSync(media, link);
-      r.open(gate);
-      const e = errorOf(await Effect.runPromise(Fiber.join(fiber)));
-      expect(e).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      const end = await raced(r, () => r.run(subs({ gate })), gate, () => {
+        unlinkSync(link);
+        symlinkSync(media, link);
+      });
+      expect(errorOf(end)).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "linkedFolder" } });
+      expect(r.jobs()).toEqual([]);
       expect(readdirSync(media)).toEqual([]);
       expect(readdirSync(outside)).toEqual([]);
+    },
+    LONG,
+  );
+
+  test(
+    "person_export_through_an_owner_alias_never_trusts_an_agent_link",
+    async () => {
+      const r = await rig();
+      // The owner's alias outside the project leads to `workspace/shared` (followed: the owner's);
+      // `drop` below it is the agent's, a link to a folder outside the project at the submit, then
+      // to the project's `media/` while the plugin runs.
+      const external = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-ext-")));
+      const home = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-alias-")));
+      cleanups.push(() => rmSync(external, { recursive: true, force: true }));
+      cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+      const alias = join(home, "alias");
+      symlinkSync(join(r.dir, "workspace", "shared"), alias);
+      const media = join(r.dir, "media");
+      mkdirSync(media);
+      const drop = join(r.dir, "workspace", "shared", "drop");
+      symlinkSync(external, drop);
+      const gate = "gate-alias-939";
+      const end = await raced(r, () => r.run(subs({ gate }), join(alias, "drop")), gate, () => {
+        unlinkSync(drop);
+        symlinkSync(media, drop);
+      });
+      expect(errorOf(end)).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "linkedFolder" } });
+      expect(readdirSync(media)).toEqual([]);
+      expect(readdirSync(external)).toEqual([]);
+      // `drop` a link to `media/` just before the submit: refused the same way.
+      unlinkSync(drop);
+      symlinkSync(media, drop);
+      expect(errorOf(await r.run(subs(), join(alias, "drop")))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "linkedFolder" } });
+      expect(readdirSync(media)).toEqual([]);
+      expect(r.jobs()).toEqual([]);
+      // The owner's alias alone (no agent link on the way) is followed.
+      unlinkSync(drop);
+      mkdirSync(drop);
+      expect(value(await r.run(subs(), join(alias, "drop"))).files[0]?.placed).toEqual(placedAt("workspace/shared/drop/subs.vtt"));
+    },
+    LONG,
+  );
+
+  test(
+    "nested_finisher_never_written",
+    async () => {
+      const r = await rig();
+      // `drop` is a link at the submit to a folder whose `.finisher` is itself a link elsewhere; before
+      // the placement the agent makes `drop` a real folder with a real `.finisher` in it.
+      const q = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-q-")));
+      const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "fin-file-export-r-")));
+      cleanups.push(() => rmSync(q, { recursive: true, force: true }));
+      cleanups.push(() => rmSync(elsewhere, { recursive: true, force: true }));
+      symlinkSync(elsewhere, join(q, ".finisher"));
+      const drop = join(r.dir, "workspace", "shared", "drop");
+      symlinkSync(q, drop);
+      const gate = "gate-nested-939";
+      const end = await raced(r, () => r.run(subs({ gate }), "workspace/shared/drop/.finisher/out"), gate, () => {
+        unlinkSync(drop);
+        mkdirSync(join(drop, ".finisher"), { recursive: true });
+      });
+      expect(Exit.isFailure(end)).toBe(true);
+      expect(existsSync(join(drop, ".finisher", "out"))).toBe(false);
+      expect(readdirSync(elsewhere)).toEqual([]);
+      // A fixed destination is held to the protected names on every name walked, not only the first.
+      if (!existsSync(join(drop, ".finisher"))) mkdirSync(join(drop, ".finisher"), { recursive: true });
+      const d = await direct(r, "01jobnested000000000000000", { "subs.vtt": VTT }, { parts: ["workspace", "shared", "drop", ".finisher", "out"] });
+      expect(errorOf(await d.call(false))).toMatchObject({ code: "EXPORT_DESTINATION", details: { reason: "protected" } });
+      expect(existsSync(join(drop, ".finisher", "out"))).toBe(false);
     },
     LONG,
   );

@@ -35,13 +35,16 @@
 //    `subs`), under `exportDestination`'s rules for a folder (`exportFolder`: not inside
 //    `.finisher/`, `assets/` or the server's data, however it is spelled; `EXPORT_DESTINATION
 //    {reason: protected | name | notWritable}`). An agent's stays in its own session's folder or
-//    `workspace/shared/`, with no link below it (`PATH_NOT_ALLOWED {reason}`). The destination
-//    travels in the job's host-only state, never its params: inside the project as the names of
-//    its folder from the project's own folder (`parts`), fixed by this check and never resolved
-//    again (the placement walks exactly those names, #939 review round 4). A person's destination is
-//    inside the project when its spelling is (round 5: a link on it is then refused, wherever it
-//    leads), or, spelled outside, when it resolves into the project (an owner's link: fixed as
-//    resolved); only one outside both ways (the owner's space) is resolved again at the placement.
+//    `workspace/shared/`, with no link below it (`PATH_NOT_ALLOWED {reason}`). Resolved once, at
+//    this check, and never again (#939 review round 6): a person's destination is resolved one
+//    component at a time (`canonicalOf`), an owner's link followed, a link lying in agent-writable
+//    space (`workspace/<any session>/…`, `workspace/shared/…`) refused, whether it leads in or out
+//    of the project (`EXPORT_DESTINATION {reason: linkedFolder}`). The canonical folder travels in
+//    the job's host-only state, never its params: inside the project as its names from the
+//    project's own folder (`parts`), outside it as its canonical path (`abs`); the placement walks
+//    exactly those, so a link appearing on them later is refused. Every name walked is held to
+//    the protected names: never a `.finisher` (any case), nor a state file's or folder's name
+//    first, nor inside the server's data.
 // 2. The outputs (`pluginFileOutputs`, after exit): each declared file in `out/` by fin-shm's
 //    rule 1, the declared size and a declared type's extension, nothing else there
 //    (`FILE_OUTPUT_INVALID {file, reason}`); nothing is placed unless all pass. `out/` stays whole
@@ -55,9 +58,9 @@
 //    walked are exactly the destination's names: those are held to the protected names (the first
 //    component is never a state file's or folder's name, case-folded) and, for an agent, must pass
 //    through `workspace/<its session>/` or `workspace/shared/`. A person's folder outside the
-//    project walks from its nearest existing folder (the owner's space; no agent writes there). A
-//    folder renamed after the walk while its handle is held moves only within agent-writable
-//    space: the file lands there, which the agent could have written anyway.
+//    project is walked from the file system's root through its canonical path. A folder renamed
+//    after the walk while its handle is held moves only within agent-writable space: the file
+//    lands there, which the agent could have written anyway.
 // 4. Each file is placed in two moves:
 //    - `stage`: copied from `out/` (the source kept) to `.<job>-<i>.fin-export.fin-shm-<pid>-<k>.tmp`,
 //      a name of this job and process in the destination folder and of the form the start-up sweep
@@ -83,9 +86,9 @@
 // checked size and hash (the volume's copy fallback, not yet recorded). A stage is continued only
 // while it holds its recorded identity, never adopted by its bytes. Anything else is placed again
 // from `out/` (`EXPORT_DESTINATION {reason: changed}` if `out/` lost it).
-import { lstat, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, readFile, readlink, rename, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { actsForAgent, type FinError, type Principal } from "@finisher/contracts";
 import type { ExportFile, FileExported, FileOutput, FilePlaced } from "@finisher/core-types";
 import { CommitCancel, pluginFileMatches, pluginFileMove, pluginFileOutputs, pluginFileRemove } from "@finisher/fin-node";
@@ -118,6 +121,8 @@ export interface ExportTarget {
    * space) is resolved again at the placement.
    */
   readonly parts?: ReadonlyArray<string>;
+  /** A person's destination outside the project: its canonical folder, fixed by the run's check and walked as is from the file system's root. */
+  readonly abs?: string;
 }
 
 export interface ExportTargetRequest {
@@ -173,6 +178,9 @@ const destinationRefused = (reason: string, file: ExportFile, more: Record<strin
 const pathRefused = (path: string, reason: string): FinError =>
   finError("PATH_NOT_ALLOWED", `${path} is not a folder this caller may export to`, { path, reason }, "name a folder under workspace/<session>/… or workspace/shared/…");
 
+/** A `.finisher` folder's name, case-folded on every OS (no destination is below one, `exportDestination`'s rule). */
+const isFinisherName = (p: string): boolean => p.toLowerCase() === ".finisher";
+
 /** `"<dev>:<ino>"` of `path` itself (a link's own), or `undefined` when nothing is there. */
 async function idOf(path: string): Promise<string | undefined> {
   try {
@@ -199,7 +207,7 @@ function walkedNames(root: string, dir: string, file: ExportFile, agent?: { read
   const parts = relative(root, dir)
     .split(sep)
     .filter((p) => p !== "");
-  if (parts.some((p) => p === "." || p === "..")) return Effect.fail(destinationRefused("protected", file));
+  if (parts.some((p) => p === "." || p === ".." || isFinisherName(p))) return Effect.fail(destinationRefused("protected", file));
   if (parts[0] !== undefined && isStateName(parts[0])) return Effect.fail(destinationRefused("protected", file));
   if (agent !== undefined && !(parts[0] === "workspace" && parts[1] !== undefined && (parts[1] === "shared" || parts[1] === agent.session))) {
     return Effect.fail(pathRefused(file.path ?? file.name ?? "the folder", "outsideWorkspace"));
@@ -248,21 +256,73 @@ function where(t: ExportTarget, protect: ReadonlyArray<string>): Effect.Effect<W
   return Effect.gen(function* () {
     if (t.parts !== undefined) return yield* pinnedWhere(t, t.parts);
     if (t.agent !== undefined) return yield* agentWhere(t, t.agent, protect);
+    if (t.abs !== undefined) return yield* outsideWhere(t, t.abs, protect);
     const f = yield* folderOf(t, protect);
-    // Inside the project by its spelling (`..` and `.` resolved against the project's folder, no
-    // link followed): walked from the project's folder through those names, so a link anywhere on
-    // them is refused (#939 review round 5); never classified by where a link leads.
+    // Resolved once, here (#939 review round 6): one component at a time, a link followed only
+    // when it does not lie in agent-writable space; then fixed (`parts` or `abs`) and never resolved
+    // again.
     const asked = t.out === undefined ? t.fallback : resolve(t.projectDir, t.out.replace(/(?<=.)[/\\]+$/u, ""));
-    const spelled = [t.projectDir, f.root].find((base) => inside(asked, base));
-    // Else inside it once resolved (an owner's link from outside into the project): fixed now, as resolved.
-    const within = spelled === undefined ? (inside(f.dir, f.root) ? f.dir : undefined) : join(f.root, relative(spelled, asked));
-    if (within !== undefined) {
-      const parts = yield* walkedNames(f.root, within, reportedFile(within, f.root));
+    const canonical = yield* Effect.promise(() => canonicalOf(asked, f.root));
+    if ("linked" in canonical) return yield* Effect.fail(destinationRefused("linkedFolder", reportedFile(canonical.linked, f.root)));
+    if (inside(canonical.dir, f.root)) {
+      const parts = yield* walkedNames(f.root, canonical.dir, reportedFile(canonical.dir, f.root));
       return { root: f.root, walkRoot: f.root, walkRootId: f.rootId, dir: join(f.root, ...parts), atRoot: parts.length === 0 };
     }
-    // Outside the project, spelled and resolved: the owner's space, walked from its nearest existing folder.
-    return { root: f.root, walkRoot: f.boundary.root, walkRootId: f.boundary.rootId, dir: f.dir, atRoot: false };
+    return yield* outsideWhere(t, canonical.dir, protect);
   });
+}
+
+/** A person's destination outside the project (the owner's space), canonical: walked from the file system's root. */
+function outsideWhere(t: ExportTarget, abs: string, protect: ReadonlyArray<string>): Effect.Effect<Where, FinError> {
+  return Effect.gen(function* () {
+    const root = yield* Effect.tryPromise({ try: () => ORIGINAL_FS.realpath(t.projectDir), catch: toFinError });
+    const file = reportedFile(abs, root);
+    const fsRoot = parse(abs).root;
+    if (!isAbsolute(abs) || inside(abs, root) || relative(fsRoot, abs).split(sep).some((p) => p === ".." || isFinisherName(p))) {
+      return yield* Effect.fail(destinationRefused("protected", file));
+    }
+    for (const p of protect) {
+      const real = yield* Effect.promise(() => ORIGINAL_FS.realpath(p).catch(() => p));
+      if (inside(abs, real)) return yield* Effect.fail(destinationRefused("protected", file));
+    }
+    const fsRootId = yield* Effect.promise(() => idOf(fsRoot));
+    if (fsRootId === undefined) return yield* Effect.fail(destinationRefused("notWritable", file));
+    return { root, walkRoot: fsRoot, walkRootId: fsRootId, dir: abs, atRoot: false };
+  });
+}
+
+/**
+ * `asked` (absolute) resolved one component at a time with `lstat`: a link is followed (its target
+ * walked the same way) unless it lies in agent-writable space (`workspace/<session>/…` or
+ * `workspace/shared/…` of the project whose real folder is `root`): then `{linked}` (an agent can
+ * rewrite it at any time). What does not exist yet is taken as spelled.
+ */
+async function canonicalOf(asked: string, root: string): Promise<{ readonly dir: string } | { readonly linked: string }> {
+  const workspace = join(root, "workspace");
+  let cur = parse(asked).root;
+  const rest = asked.slice(cur.length).split(/[/\\]/u).filter((p) => p !== "");
+  for (let hops = 0; rest.length > 0; ) {
+    const c = rest.shift()!;
+    if (c === ".") continue;
+    if (c === "..") {
+      cur = dirname(cur);
+      continue;
+    }
+    const next = join(cur, c);
+    const st = await ORIGINAL_FS.lstat(next).catch(() => undefined);
+    if (st === undefined) return { dir: resolve(next, ...rest) };
+    if (!st.isSymbolicLink()) {
+      cur = next;
+      continue;
+    }
+    const where = relative(workspace, next).split(sep);
+    if (inside(next, workspace) && where.length >= 2) return { linked: next };
+    if (++hops > 40) return { linked: next };
+    const target = await readlink(next);
+    if (isAbsolute(target)) cur = parse(target).root;
+    rest.unshift(...target.slice(isAbsolute(target) ? parse(target).root.length : 0).split(/[/\\]/u).filter((p) => p !== ""));
+  }
+  return { dir: cur };
 }
 
 /** `r`'s destination, checked as the placement will check it, nothing made (module docs, step 1). */
@@ -273,8 +333,8 @@ export function exportTarget(r: ExportTargetRequest): Effect.Effect<ExportTarget
     const agent = actsForAgent(r.principal) ? { agent: session === undefined ? {} : { session } } : {};
     const target: ExportTarget = { projectDir: r.projectDir, ...(r.out === undefined ? {} : { out: r.out }), fallback, ...agent };
     const w = yield* where(target, r.protect);
-    // Inside the project: its names fixed now, walked as they are at the placement.
-    if (w.walkRoot !== w.root) return target;
+    // Fixed now, walked as they are at the placement: inside the project its names, outside its canonical folder.
+    if (w.walkRoot !== w.root) return { ...target, abs: w.dir };
     return { ...target, parts: relative(w.root, w.dir).split(sep).filter((p) => p !== "") };
   });
 }
@@ -287,6 +347,7 @@ export function targetOf(host: unknown): ExportTarget | undefined {
   const session = t.agent?.session;
   if (t.agent !== undefined && (typeof t.agent !== "object" || t.agent === null || (session !== undefined && typeof session !== "string"))) return undefined;
   const parts = t.parts as unknown;
+  if (t.abs !== undefined && (typeof t.abs !== "string" || !isAbsolute(t.abs))) return undefined;
   if (parts !== undefined && !(Array.isArray(parts) && parts.every((p) => typeof p === "string" && p !== "" && !/[/\\]/u.test(p)))) return undefined;
   return {
     projectDir: t.projectDir,
@@ -294,6 +355,7 @@ export function targetOf(host: unknown): ExportTarget | undefined {
     ...(t.out === undefined ? {} : { out: t.out }),
     ...(t.agent === undefined ? {} : { agent: session === undefined ? {} : { session } }),
     ...(parts === undefined ? {} : { parts: parts as string[] }),
+    ...(t.abs === undefined ? {} : { abs: t.abs }),
   };
 }
 
