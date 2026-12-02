@@ -13,7 +13,7 @@ import type { PanelRequest } from "./filter.ts";
 /** A `finisherd` origin the host filter admits. */
 export interface HostFilter {
   readonly secure: boolean;
-  /** As written in a URL, lower case: `127.0.0.1`, `[::1]`, `localhost`. */
+  /** The host by value (`hostKey`): two spellings of one address are one host. */
   readonly host: string;
   readonly port: number;
 }
@@ -63,13 +63,14 @@ function ipv4(s: string): number[] | undefined {
 function ipv6(s: string): number[] | undefined {
   const halves = s.split("::");
   if (halves.length > 2) return undefined;
-  const groups = (h: string): number[] | undefined => {
+  // An IPv4 tail is the address's last 32 bits: allowed only at the very end.
+  const groups = (h: string, tailAllowed: boolean): number[] | undefined => {
     if (h === "") return [];
     const out: number[] = [];
     const words = h.split(":");
     for (let i = 0; i < words.length; i++) {
       const w = words[i]!;
-      if (i === words.length - 1 && w.includes(".")) {
+      if (tailAllowed && i === words.length - 1 && w.includes(".")) {
         const v4 = ipv4(w);
         if (v4 === undefined) return undefined;
         out.push((v4[0]! << 8) | v4[1]!, (v4[2]! << 8) | v4[3]!);
@@ -78,12 +79,26 @@ function ipv6(s: string): number[] | undefined {
     }
     return out;
   };
-  const head = groups(halves[0]!);
+  const head = groups(halves[0]!, halves.length === 1);
   if (head === undefined) return undefined;
   if (halves.length === 1) return head.length === 8 ? head : undefined;
-  const tail = groups(halves[1]!);
+  const tail = groups(halves[1]!, true);
   if (tail === undefined || head.length + tail.length > 7) return undefined;
   return [...head, ...Array<number>(8 - head.length - tail.length).fill(0), ...tail];
+}
+
+/**
+ * A URL host by value (the twin of Rust's `HostAddr`): `v4:<a.b.c.d>`, `v6:<eight groups>` or
+ * `localhost` (lower case, as Chromium writes it); `undefined` for a name or a malformed literal.
+ */
+function hostKey(host: string): string | undefined {
+  const v4 = ipv4(host);
+  if (v4 !== undefined) return `v4:${v4.join(".")}`;
+  if (host.startsWith("[")) {
+    const v6 = host.endsWith("]") ? ipv6(host.slice(1, -1)) : undefined;
+    return v6 === undefined ? undefined : `v6:${v6.join(":")}`;
+  }
+  return host === "localhost" ? "localhost" : undefined;
 }
 
 /** The host filter for a `finisherd` origin; throws `HostOriginRefused` for a name. */
@@ -93,17 +108,10 @@ export function hostFilterFor(origin: string): HostFilter {
   const secure = s.scheme === "https";
   const hp = hostPort(s.authority);
   if (hp === undefined) throw new HostOriginRefused("shape", origin);
-  const v4 = ipv4(hp.host);
-  if (v4 !== undefined) {
-    if (v4.every((b) => b === 0)) throw new HostOriginRefused("unspecified", origin);
-  } else if (hp.host.startsWith("[")) {
-    const v6 = hp.host.endsWith("]") ? ipv6(hp.host.slice(1, -1)) : undefined;
-    if (v6 === undefined) throw new HostOriginRefused("shape", origin);
-    if (v6.every((g) => g === 0)) throw new HostOriginRefused("unspecified", origin);
-  } else if (hp.host !== "localhost") {
-    throw new HostOriginRefused("name", origin);
-  }
-  return { secure, host: hp.host.toLowerCase(), port: hp.port ?? (secure ? 443 : 80) };
+  const key = hostKey(hp.host);
+  if (key === undefined) throw new HostOriginRefused(hp.host.startsWith("[") ? "shape" : "name", origin);
+  if (key === "v4:0.0.0.0" || key === "v6:0:0:0:0:0:0:0:0") throw new HostOriginRefused("unspecified", origin);
+  return { secure, host: key, port: hp.port ?? (secure ? 443 : 80) };
 }
 
 /** Whether the host session lets the request through, with `finisherd` at `filter`'s origin. */
@@ -114,7 +122,7 @@ export function hostRequestAllowedBy(filter: HostFilter, request: PanelRequest):
   const [web, socket, dflt] = filter.secure ? ["https", "wss", 443] : ["http", "ws", 80];
   if (s.scheme !== web && s.scheme !== socket) return false;
   const hp = hostPort(s.authority);
-  return hp !== undefined && hp.host.toLowerCase() === filter.host && (hp.port ?? dflt) === filter.port;
+  return hp !== undefined && hostKey(hp.host) === filter.host && (hp.port ?? dflt) === filter.port;
 }
 
 /** Whether the host session lets the request through, `finisherdOrigin` the connected one's. */

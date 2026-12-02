@@ -29,12 +29,21 @@ pub enum OriginRefused {
     Unspecified,
 }
 
+/// A URL host read by value: two spellings of one address are one host (`[::1]` and
+/// `[0:0:0:0:0:0:0:1]`), so the filter compares addresses, not text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostAddr {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+    /// The name `localhost`, the only name the resolver rules let through.
+    Localhost,
+}
+
 /// A `finisherd` origin the host filter admits: `secure` is `https`/`wss`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinisherdOrigin {
     pub secure: bool,
-    /// As written in a URL: `127.0.0.1`, `[::1]`, `localhost`.
-    pub host: String,
+    pub host: HostAddr,
     pub port: u16,
 }
 
@@ -84,6 +93,18 @@ fn ipv6(bracketed: &str) -> Option<Ipv6Addr> {
     bracketed.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
 }
 
+/// A URL host as an address: an IPv4 literal in plain dotted form, a bracketed IPv6 literal, or
+/// `localhost` (in lower case, as Chromium writes it); `None` for a name or a malformed literal.
+fn host_addr(host: &str) -> Option<HostAddr> {
+    if let Some(a) = ipv4(host) {
+        Some(HostAddr::V4(a))
+    } else if host.starts_with('[') {
+        ipv6(host).map(HostAddr::V6)
+    } else {
+        (host == "localhost").then_some(HostAddr::Localhost)
+    }
+}
+
 impl FinisherdOrigin {
     /// Reads a `finisherd` origin, refusing a name.
     pub fn parse(origin: &str) -> Result<FinisherdOrigin, OriginRefused> {
@@ -97,21 +118,22 @@ impl FinisherdOrigin {
             return Err(OriginRefused::Shape);
         }
         let (host, port) = host_port(s.authority).ok_or(OriginRefused::Shape)?;
-        if let Some(a) = ipv4(host) {
-            if a.is_unspecified() {
-                return Err(OriginRefused::Unspecified);
-            }
-        } else if host.starts_with('[') {
-            let a = ipv6(host).ok_or(OriginRefused::Shape)?;
-            if a.is_unspecified() {
-                return Err(OriginRefused::Unspecified);
-            }
-        } else if host != "localhost" {
-            return Err(OriginRefused::Name);
+        let addr = match host_addr(host) {
+            Some(a) => a,
+            None if host.starts_with('[') => return Err(OriginRefused::Shape),
+            None => return Err(OriginRefused::Name),
+        };
+        let unspecified = match addr {
+            HostAddr::V4(a) => a.is_unspecified(),
+            HostAddr::V6(a) => a.is_unspecified(),
+            HostAddr::Localhost => false,
+        };
+        if unspecified {
+            return Err(OriginRefused::Unspecified);
         }
         Ok(FinisherdOrigin {
             secure,
-            host: host.to_ascii_lowercase(),
+            host: addr,
             port: port.unwrap_or(if secure { 443 } else { 80 }),
         })
     }
@@ -138,7 +160,7 @@ pub fn host_request_allowed(origin: &FinisherdOrigin, url: &str, _resource_type:
     let Some((host, port)) = host_port(s.authority) else {
         return false;
     };
-    host.to_ascii_lowercase() == origin.host && port.unwrap_or(default) == origin.port
+    host_addr(host) == Some(origin.host) && port.unwrap_or(default) == origin.port
 }
 
 /// A golden row of the origin constructor.
@@ -207,6 +229,11 @@ pub const HOST_ORIGIN_CASES: &[HostOriginRow] = &[
     origin("https://[2001:db8::5]:7443", true),
     // A tunnel's loopback origin, on its own port.
     origin("http://127.0.0.1:53111", true),
+    // An IPv6 literal in full: the same address as `[::1]`.
+    origin("http://[0:0:0:0:0:0:0:1]:1234", true),
+    // An IPv4 tail is only the last 32 bits: never before `::`.
+    origin("http://[192.0.2.1::]:1", false),
+    origin("http://[::1:7777", false),
     origin("http://finisherd.lan:7777", false),
     origin("https://example.com", false),
     origin("http://my-mac.local:7777", false),
@@ -295,5 +322,14 @@ pub const HOST_FILTER_CASES: &[HostFilterRow] = &[
     case(REMOTE6, "wss://[2001:db8::5]:7443/rpc", "webSocket", true),
     case(REMOTE6, "wss://[2001:db8::6]:7443/rpc", "webSocket", false),
     case(TUNNEL, "ws://127.0.0.1:53111/rpc", "webSocket", true),
+    // Addresses compare by value: the URL parser's `[::1]` is the origin's `[0:…:1]`.
+    case(
+        "http://[0:0:0:0:0:0:0:1]:1234",
+        "http://[::1]:1234/rpc",
+        "xhr",
+        true,
+    ),
+    case(LOCAL6, "ws://[0:0:0:0:0:0:0:1]:7777/rpc", "webSocket", true),
+    case(LOCALHOST, "http://LOCALHOST:7777/rpc", "xhr", false),
     case(TUNNEL, "ws://127.0.0.1:7777/rpc", "webSocket", false),
 ];

@@ -144,6 +144,8 @@ test("only_package_files_served", async () => {
     `/${h}/ui`,
     `/${h}`,
     `/${h}/_finisher/base/v1.css`, // the host stylesheet: reserved, 404 until sub-project 9
+    `/${h}/%5ffinisher/base/v1.css`, // the reserved prefix, encoded
+    `/${h}/_FINISHER/base/v1.css`, // and in another case (a case-insensitive file system)
     `/${h}/ui/missing.js`,
   ]) {
     expect((await get(path)).status, path).toBe(404);
@@ -153,4 +155,13 @@ test("only_package_files_served", async () => {
   // Host must be the listener's own (DNS rebinding), and no web page reads this listener.
   expect((await get(`/${h}/ui/app.js`, { host: `evil.example:${port}` })).status).toBe(403);
   expect((await get(`/${h}/ui/app.js`, { origin: `http://127.0.0.1:${port}` })).status).toBe(403);
+});
+
+test("package_folder_reached_through_a_link_refused", async () => {
+  const real = packageDir(A_FILES);
+  const holder = packageDir({});
+  const linked = join(holder, "linked-package");
+  symlinkSync(real, linked);
+  const { get } = await listen(() => [{ id: "@acme/storyboard", treeHash: HASH_A, dir: linked }]);
+  expect((await get(`/${panelHost({ id: "@acme/storyboard", treeHash: HASH_A })}/ui/panel.html`)).status).toBe(404);
 });

@@ -7,16 +7,15 @@
 // Served: only regular files inside the package folder of the version installed now (an older
 // hash is not found, so nothing crosses versions), by a plain path (no `.`/`..` segment, encoded
 // separator or backslash), through no symbolic link, with an extension of the closed media-type
-// table, never under the host's reserved prefix (`/_finisher/`: the host stylesheet
+// table (the decoded path checked, in any case), never under the host's reserved prefix (`/_finisher/`: the host stylesheet
 // `/_finisher/base/v1.css` is 404 until sub-project 9 ships it). Every answer, a refusal included,
 // carries the panel headers.
-import { lstat, open, realpath } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { constants, type Stats } from "node:fs";
+import { type FileHandle, lstat, open } from "node:fs/promises";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
 import { PANEL_TABLES, type PanelPackage, panelHost, plainPath } from "@finisher/contracts/panel";
 import { mediaTypeOf, PANEL_HEADERS } from "./headers.ts";
-
-/** The largest package file served. */
-export const MAX_PANEL_FILE_BYTES = 32 * 1024 * 1024;
 
 /** An installed package whose panel files may be served: its absolute folder. */
 export interface ServedPackage extends PanelPackage {
@@ -41,7 +40,8 @@ export function panelPackages(list: () => Iterable<ServedPackage>): PanelPackage
 export interface PanelAnswer {
   readonly status: 200 | 404 | 405;
   readonly headers: Readonly<Record<string, string>>;
-  readonly body?: Buffer;
+  /** The file's bytes, streamed (a `GET` answered `200` only). */
+  readonly body?: Readable;
 }
 
 const refused = (status: 404 | 405): PanelAnswer => ({
@@ -49,24 +49,39 @@ const refused = (status: 404 | 405): PanelAnswer => ({
   headers: { ...PANEL_HEADERS, "Content-Type": "text/plain; charset=utf-8", "Content-Length": "0", ...(status === 405 ? { Allow: "GET, HEAD" } : {}) },
 });
 
-/** The package file `rel` (`/`-separated) inside `dir`, through no link, or `undefined`. */
-async function packageFile(dir: string, rel: string): Promise<string | undefined> {
-  let root: string;
+const sameFile = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * The package file `rel` (`/`-separated) inside `dir`, opened through no link: the folder itself
+ * must not be a link, the file is opened without following a final link, and then every
+ * component of the path is checked to be no link, the last one being the very file opened (same
+ * device and inode), so a tree changed between the checks and the open is refused.
+ */
+async function openPackageFile(dir: string, rel: string): Promise<FileHandle | undefined> {
+  const top = await lstat(dir).catch(() => undefined);
+  if (top === undefined || !top.isDirectory()) return undefined;
+  const fh = await open(join(dir, ...rel.split("/")), constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined);
+  if (fh === undefined) return undefined;
   try {
-    root = await realpath(dir);
+    let at = dir;
+    let last: Stats | undefined;
+    for (const part of rel.split("/")) {
+      at = join(at, part);
+      last = await lstat(at).catch(() => undefined);
+      if (last === undefined || last.isSymbolicLink()) throw new Error("link");
+    }
+    const st = await fh.stat();
+    const again = await lstat(dir).catch(() => undefined);
+    if (last === undefined || !st.isFile() || !sameFile(st, last) || again === undefined || !sameFile(again, top)) throw new Error("moved");
+    return fh;
   } catch {
+    await fh.close();
     return undefined;
   }
-  let at = root;
-  for (const part of rel.split("/")) {
-    at = join(at, part);
-    const st = await lstat(at).catch(() => undefined);
-    if (st === undefined || st.isSymbolicLink()) return undefined;
-  }
-  const inside = relative(root, at);
-  if (inside === "" || inside.startsWith(`..${sep}`) || inside === ".." || isAbsolute(inside)) return undefined;
-  return at;
 }
+
+/** Whether a decoded package path is under the host's reserved prefix, in any case. */
+const reserved = (rel: string) => `/${rel}`.toLowerCase().startsWith(PANEL_TABLES.hostReservedPrefix.toLowerCase());
 
 /**
  * The answer to a `method` request for `pathname` (the request target's path, before any query):
@@ -79,31 +94,26 @@ export async function servePanelAsset(packages: PanelPackages, method: string, p
   if (slash < 0) return refused(404);
   const host = pathname.slice(1, slash);
   const path = pathname.slice(slash);
-  if (!plainPath(path) || path.endsWith("/") || path.includes("//") || path.startsWith(PANEL_TABLES.hostReservedPrefix)) return refused(404);
-  const type = mediaTypeOf(path);
-  const pkg = packages.byHost(host);
-  if (type === undefined || pkg === undefined) return refused(404);
+  if (!plainPath(path) || path.endsWith("/") || path.includes("//")) return refused(404);
   let rel: string;
   try {
     rel = decodeURIComponent(path.slice(1));
   } catch {
     return refused(404);
   }
-  if (rel.split("/").some((s) => s === "" || s === "." || s === ".." || s.includes("\\") || s.includes("\0"))) return refused(404);
-  const file = await packageFile(pkg.dir, rel);
-  if (file === undefined) return refused(404);
-  const fh = await open(file, "r").catch(() => undefined);
+  // The decoded path decides the file, so every rule reads it (an encoded `_` must not reach the
+  // reserved prefix; a case-insensitive file system must not either).
+  if (rel.split("/").some((s) => s === "" || s === "." || s === ".." || s.includes("\\") || s.includes("\0")) || reserved(rel)) return refused(404);
+  const type = mediaTypeOf(rel);
+  const pkg = packages.byHost(host);
+  if (type === undefined || pkg === undefined) return refused(404);
+  const fh = await openPackageFile(pkg.dir, rel);
   if (fh === undefined) return refused(404);
-  try {
-    const st = await fh.stat();
-    if (!st.isFile() || st.size > MAX_PANEL_FILE_BYTES) return refused(404);
-    const body = method === "HEAD" ? undefined : await fh.readFile();
-    return {
-      status: 200,
-      headers: { ...PANEL_HEADERS, "Content-Type": type, "Content-Length": String(body?.length ?? st.size) },
-      ...(body === undefined ? {} : { body }),
-    };
-  } finally {
+  const st = await fh.stat();
+  const headers = { ...PANEL_HEADERS, "Content-Type": type, "Content-Length": String(st.size) };
+  if (method === "HEAD") {
     await fh.close();
+    return { status: 200, headers };
   }
+  return { status: 200, headers, body: fh.createReadStream({ autoClose: true }) };
 }

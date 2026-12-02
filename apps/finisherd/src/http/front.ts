@@ -247,9 +247,11 @@ export const refusalAudits = (audit: Audit) => ({
 
 /**
  * The panel asset listener's handler (8K Task 16, Decided here 3): panel files on an origin of
- * their own, never the API's. `Host` must be one `policy` serves (DNS rebinding); a request with an
- * `Origin` is refused, since no page reads this listener (the shell's `fin-panel:` handler fetches
- * from the main process and passes the answer on, headers unchanged). Only `GET` and `HEAD`.
+ * their own, never the API's (its port goes to the shell with plan 8K Task 17). `Host` must be one `policy` serves (DNS rebinding); a request with an
+ * `Origin` is refused, since no page should read this listener (the shell's `fin-panel:` handler
+ * fetches from the main process and passes the answer on, headers unchanged). Not every browser
+ * load sends an `Origin`, so the `Host` check is what keeps web pages out (a page can reach a
+ * loopback port only by its loopback name, and the files are the installed packages' anyway). Only `GET` and `HEAD`.
  */
 export function makePanelFront(serve: (method: string, pathname: string) => Promise<PanelAnswer>, policy: ListenerPolicy): (req: IncomingMessage, res: ServerResponse) => void {
   return (req, res) => {
@@ -265,7 +267,9 @@ export function makePanelFront(serve: (method: string, pathname: string) => Prom
     serve(method, q < 0 ? target : target.slice(0, q)).then(
       (a) => {
         res.writeHead(a.status, { ...a.headers, Connection: "close" });
-        res.end(a.body);
+        if (a.body === undefined) return void res.end();
+        a.body.on("error", () => res.destroy());
+        a.body.pipe(res);
       },
       () => (res.headersSent ? res.destroy() : deny(500)),
     );
