@@ -354,6 +354,68 @@ test("too little free disk fails the disk step first with exit 75, naming the ma
   assert.match(ok.stdout, /--- land-check: disk ok/, ok.stdout + ok.stderr);
 });
 
+test("a step that exits 75 with the others passing exits the check 75, naming the step: the machine, not the branch", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["first", "-", "true"], ["skew builds", "-", "echo no room; exit 75"], ["last", "-", "true"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(summary(r), /skew builds +FAILED \(exit 75\)/);
+  assert.match(summary(r), /last +ok/, "the other steps still ran");
+  assert.match(r.stdout, /^land-check: FAILED \(exit 75\)/m);
+  assert.match(r.stdout, /^land-check: the machine is not fit for a check: skew builds \(/m);
+});
+
+test("a 75 step beside a step that exits 1 fails the check 1: the branch is at fault too", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["skew builds", "-", "exit 75"], ["gates", "-", "exit 1"]]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /the machine is not fit/);
+  // Whatever the order, and for any other non-zero status.
+  for (const steps of [[["gates", "-", "exit 1"], ["skew builds", "-", "exit 75"]], [["skew builds", "-", "exit 75"], ["other", "-", "exit 2"]]]) {
+    assert.equal(check(s, steps).status, 1, JSON.stringify(steps));
+  }
+});
+
+test("a step killed by a signal is not a machine fault, even beside a 75 step", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["skew builds", "-", "exit 75"], ["killed", "-", 'kill -KILL "$BASHPID"']]);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(summary(r), /killed +FAILED \(exit 137\)/);
+  assert.doesNotMatch(r.stdout, /the machine is not fit/);
+});
+
+test("a parallel group where one member exits 75 and the rest pass exits the check 75; with a failing member, 1", { skip: SKIP }, () => {
+  const s = setup();
+  const r = check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "true", "-"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.match(summary(r), /client gates +FAILED \(exit 75\)/);
+  assert.match(summary(r), /vitest +ok/);
+  assert.match(r.stdout, /^land-check: the machine is not fit for a check: client gates \(/m);
+  const mixed = check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "exit 1", "-"]]);
+  assert.equal(mixed.status, 1, mixed.stdout + mixed.stderr);
+  // Serial, as CI runs a group: the same verdicts.
+  assert.equal(check(s, [["client gates", "tests", "exit 75", "-"], ["vitest", "tests", "true", "-"]], { LAND_CHECK_SERIAL: "1" }).status, 75);
+});
+
+test("a 75 step is never rerun (a machine fault is not a flake); a flaky one beside it still passes its rerun", { skip: SKIP }, () => {
+  const s = setup();
+  const count = join(s.target, "count");
+  const r = check(s, [["rust tests", "tests", `echo x >> ${count}; exit 75`, `echo rerun >> ${count}`], ["other", "tests", "true", "-"]]);
+  assert.equal(r.status, 75, r.stdout + r.stderr);
+  assert.equal(readFileSync(count, "utf8"), "x\n", "ran once, no rerun");
+  assert.doesNotMatch(r.stdout, /rerun of what failed/);
+  // Beside a test step that fails then passes alone, the verdict is still the 75.
+  testsList(s.root, s.target, [["t", binary(s.target, "flaky", 1, s.log)]]);
+  const both = check(s, [RUST, ["skew builds", "tests", "exit 75", "-"]]);
+  assert.equal(both.status, 75, both.stdout + both.stderr);
+  assert.match(summary(both), /rust tests +ok \(1 failed then passed on rerun/);
+});
+
+test("LAND_CHECK_FAIL_FAST=1: the first failing step ends the check with its own verdict, 75 or 1", { skip: SKIP }, () => {
+  const s = setup();
+  assert.equal(check(s, [["a", "-", "exit 75"], ["b", "-", "true"]], { LAND_CHECK_FAIL_FAST: "1" }).status, 75);
+  assert.equal(check(s, [["a", "-", "exit 1"], ["b", "-", "true"]], { LAND_CHECK_FAIL_FAST: "1" }).status, 1);
+});
+
 test("land-plan.mjs without cargo says so instead of `cargo metadata failed: undefined`", { skip: process.platform === "win32" && "/dev/null and a PATH-only environment (land runs on POSIX queue machines)" }, () => {
   const r = spawnSync(process.execPath, [fileURLToPath(new URL("./land-plan.mjs", import.meta.url)), "--changed", "/dev/null"], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", env: { PATH: onlyTools([]) } });
   assert.equal(r.status, 2);
