@@ -407,6 +407,7 @@ test("branch_default_is_declared_where_a_call_may_omit_its_branch (#501)", () =>
       "media.url",
       "media.waveform",
       "plugin.command.run",
+      "plugin.ui.contributions",
       "project.takeover",
     ].sort(),
   );

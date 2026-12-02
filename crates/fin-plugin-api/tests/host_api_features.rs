@@ -366,17 +366,22 @@ fn consumable_answers_from_the_feature_set() {
         consumable(&legacy_features(1)),
         [K::FontCatalogs, K::CaptionStyles, K::Commands]
     );
-    assert_eq!(
-        consumable(&host_features()),
-        [
-            K::FontCatalogs,
-            K::CaptionStyles,
-            K::Commands,
-            K::Hooks,
-            K::Analyzers,
-            K::FormatTemplates
-        ]
-    );
+    // The legacy kinds and the `ui.*` kinds 8K Task 7 serves (every one but `ui.panels`), in the
+    // kind table's order.
+    let legacy = [
+        K::FontCatalogs,
+        K::CaptionStyles,
+        K::Commands,
+        K::Hooks,
+        K::Analyzers,
+        K::FormatTemplates,
+    ];
+    let host: Vec<_> = ContributionKind::ALL
+        .into_iter()
+        .filter(|k| legacy.contains(k) || (k.key().starts_with("ui.") && *k != K::UiPanels))
+        .collect();
+    assert_eq!(host.len(), 20);
+    assert_eq!(consumable(&host_features()), host);
     // Calls, fields and unknown ids consume nothing.
     assert!(consumable(&ids(&["call:log", "field:hooks[].onTimeout", "kind:nope"])).is_empty());
     assert_eq!(consumable(&ids(&["kind:skills"])), [K::Skills]);
@@ -874,9 +879,14 @@ fn the_legacy_table_matches_consumable() {
             _ => None,
         });
         assert_eq!(listed, first, "{kind:?}");
+        // A legacy kind is still consumed; a kind consumed without a legacy row was added after
+        // the freeze, by id (8K Task 7's `ui.*` kinds).
+        let consumed = consumable(&host_features()).contains(&kind);
         assert_eq!(
-            consumable(&host_features()).contains(&kind),
+            consumed,
             first.is_some()
+                || (kind.key().starts_with("ui.") && kind != ContributionKind::UiPanels),
+            "{kind:?}"
         );
     }
 }

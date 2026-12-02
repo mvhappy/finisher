@@ -33,7 +33,7 @@ export interface ContributionsHandlerDeps {
 
 export function contributionsHandlers(d: ContributionsHandlerDeps) {
   return {
-    "plugin.ui.contributions": ({ projectId }: { readonly projectId: string; readonly branch?: string }, options: object): Effect.Effect<PluginUiContributions, FinError> =>
+    "plugin.ui.contributions": ({ projectId }: { readonly projectId: string; readonly branch: string }, options: object): Effect.Effect<PluginUiContributions, FinError> =>
       d.guard(
         "plugin.ui.contributions",
         Effect.suspend(() => {

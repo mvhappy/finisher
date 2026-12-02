@@ -12,13 +12,13 @@ use serde_json::Value;
 
 use crate::contribution::ContributionKind;
 use crate::features::{Feature, FeatureId, HOST_FEATURES, PENDING_FEATURES, feature_summary};
-use crate::manifest::{
-    AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, UiOverlays, UiSurfaces,
-};
 use crate::manifest::ui::{
     Card, ClipOverlay, Editor, Handle, Inspector, Keybinding, Keymap, LayoutContribution,
     MenuEntry, Panel, RailItem, ThemeContribution, Tool,
+};
+use crate::manifest::{
+    AnalyzerContribution, CaptionStyleContribution, CommandContribution, FileCommandContribution,
+    FontCatalogContribution, FormatTemplateContribution, HookContribution, UiOverlays, UiSurfaces,
 };
 use crate::protocol::HostMethod;
 use crate::protocol::calls::{Log, NetFetch, NetRead, ProjectSnapshot, ProjectView};
