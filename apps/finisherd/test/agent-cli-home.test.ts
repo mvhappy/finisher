@@ -577,6 +577,41 @@ describe("the cliHome rule (spec §7.4)", () => {
     }
   });
 
+  test.skipIf(WIN)("a deny list that cannot be built refuses the start, never an empty guard (#874, Codex re-check 3 of abf8f38f6)", async () => {
+    // `~/.ssh` a link through a missing folder and `..`: where it ends is not known, so the
+    // profile's list (`sandboxAgentDenyRead`, native) throws. Unconfined, that list is the only
+    // bound on the CLI's file tools: the open fails, it never runs with fewer roots.
+    const home = join(tmp, "u");
+    const project = join(tmp, "P");
+    const serverData = join(tmp, "data");
+    for (const d of [join(home, ".claude"), join(home, ".codex"), project, serverData]) mkdirSync(d, { recursive: true });
+    symlinkSync("gone/../elsewhere", join(home, ".ssh"));
+    const status = sandboxStatus();
+    for (const harness of ["claudeCode", "codex"] as const) {
+      const calls: string[] = [];
+      const deps: SessionSandboxDeps = {
+        serverData,
+        projectDirOf: () => project,
+        finPath: process.execPath,
+        localEndpoint: join(tmp, "fin.sock"),
+        status: () => ({ ...status, agent: { kind: "disabled", reason: "profileNotReady" } }),
+        platform: HOST,
+        parent: homeVar(home),
+        agentDenyRead: (os, input) => (calls.push(input.home!), sandboxAgentDenyRead(os, input)),
+      };
+      const s = { id: "01S0000000000000000000000C", projectId: "P1", harness, mode: "draft" } as unknown as Session;
+      const scope = await Effect.runPromise(Scope.make());
+      try {
+        const opened = await Effect.runPromiseExit(Scope.provide(scope)(openSessionSandbox(s, harness, deps)));
+        expect(calls.length, harness).toBeGreaterThan(0);
+        expect(Exit.isFailure(opened), harness).toBe(true);
+        expect(String(Exit.isFailure(opened) ? opened.cause : ""), harness).toMatch(/cannot be resolved/);
+      } finally {
+        await Effect.runPromise(Scope.close(scope, Exit.void));
+      }
+    }
+  });
+
   test("two layers (owner 2026-11-15): confined, the guard is the CLI home's; unconfined, the whole list", async () => {
     // With `CLAUDE_CONFIG_DIR` the CLI process runs under the launcher with its grant, so another
     // CLI's home, a store it does not resolve and a workspace alias are the OS's to bound (the
