@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use fin_core::events::payloads::agent::{AgentMode, Harness};
-use fin_sandbox::macos::sbpl::{Filter, Rule, SYSTEM_READ, Use, render, rules};
+use fin_sandbox::macos::sbpl::{Filter, Rule, SYSTEM_READ, Use, render, rules, rules_with};
 use fin_sandbox::profile::for_os;
 use fin_sandbox::{
     AgentInput, FinEndpoint, HookFin, HookInput, Limits, Net, Os, PluginData, PluginInput, Profile,
@@ -115,6 +115,42 @@ fn each_profile_matches_its_golden() {
         let want = std::fs::read_to_string(&file)
             .unwrap_or_else(|e| panic!("{}: {e} (FIN_UPDATE_GOLDEN=1 writes it)", file.display()));
         assert_eq!(got, want, "{name}: the generated profile changed");
+    }
+}
+
+/// #104: only the `worker` profile reads the metadata of its granted paths' mount point, which
+/// macOS needs for the volume UUID (a library's key); the UUID identifies the machine, so no
+/// other profile gets it. `/` (a path's mount point on the system volume) adds nothing.
+#[test]
+fn only_the_worker_reads_its_mount_points_metadata() {
+    let vol = p("/u/vol");
+    let at = vol.clone();
+    let mounts = move |q: &Path| {
+        Some(if q.starts_with("/u/data") {
+            at.clone()
+        } else {
+            p("/")
+        })
+    };
+    let reads_meta = |rules: &[Rule], m: &Path| {
+        rules.iter().any(|r| {
+            r.allow
+                && r.ops == ["file-read-metadata"]
+                && r.filters.contains(&Filter::Literal(m.to_path_buf()))
+        })
+    };
+    for (name, policy) in policies() {
+        let with = rules_with(&policy, &id, None, &mounts).unwrap();
+        assert_eq!(
+            reads_meta(&with, &vol),
+            policy.profile == Profile::Worker,
+            "{name}"
+        );
+        assert!(!reads_meta(&with, Path::new("/")), "{name}: no rule for /");
+        assert!(
+            !reads_meta(&rules(&policy, &id).unwrap(), &vol),
+            "{name}: none without mounts"
+        );
     }
 }
 
