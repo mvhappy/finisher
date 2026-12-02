@@ -22,6 +22,7 @@ fn input(root: &Path) -> AgentInput {
         secret_files: vec![],
         cli_tmp: None,
         program: None,
+        helper: None,
         toolchains: vec![],
         server_data: data,
         home: root.join("home"),
@@ -159,6 +160,84 @@ fn only_the_launched_program_is_a_hole() {
                 "{os:?} {toolchains:?} {program:?}: {e}"
             );
         }
+    }
+}
+
+/// The standalone release's code-mode host, in its `codex-resources` (#831).
+fn standalone_host(home: &Path) -> PathBuf {
+    under(
+        home,
+        ".codex/packages/standalone/releases/0.167.0-aarch64-apple-darwin/codex-resources/codex-code-mode-host",
+    )
+}
+
+#[test]
+fn the_standalone_codex_host_is_granted_as_one_file_beside_the_program() {
+    // A session on another `CODEX_HOME` with Codex's standalone install in `~/.codex` (#831): the
+    // host Codex starts is the second file of the hole, `~/.codex` itself stays denied.
+    let root = PathBuf::from("/r");
+    let home = root.join("home");
+    let (bin, host) = (standalone(&home), standalone_host(&home));
+    for os in [Os::Macos, Os::Linux] {
+        let mut i = input(&root);
+        i.cli_home = vec![root.join("codex-home")];
+        i.toolchains = vec![bin.clone(), host.clone()];
+        i.program = Some(bin.clone());
+        i.helper = Some(host.clone());
+        let p = agent_on(os, &i).unwrap_or_else(|e| panic!("{os:?}: {e}"));
+        assert_eq!(p.files, vec![bin.clone(), host.clone()], "{os:?}");
+        assert_eq!(p.one_link, p.files, "{os:?}: each holds one link");
+        assert!(p.deny_read.contains(&home.join(".codex")), "{os:?}");
+        assert!(
+            !p.read_roots()
+                .iter()
+                .any(|r| r != &bin && r != &host && r.starts_with(home.join(".codex"))),
+            "{os:?}: nothing else of the home is read"
+        );
+    }
+}
+
+#[test]
+fn only_the_named_helper_is_a_hole_and_only_codexs_host() {
+    let root = PathBuf::from("/r");
+    let home = root.join("home");
+    let (bin, host) = (standalone(&home), standalone_host(&home));
+    let auth = under(&home, ".codex/auth.json");
+    let sibling = host.with_file_name("rg");
+    for os in [Os::Macos, Os::Linux] {
+        // Another file beside it, or the host not named as the helper: refused as before.
+        for (toolchains, helper) in [
+            (vec![bin.clone(), auth.clone()], Some(host.clone())),
+            (vec![bin.clone(), sibling.clone()], Some(host.clone())),
+            (vec![bin.clone(), host.clone()], None),
+        ] {
+            let mut i = input(&root);
+            i.toolchains = toolchains.clone();
+            i.program = Some(bin.clone());
+            i.helper = helper.clone();
+            let e = refusal(agent_on(os, &i));
+            assert!(
+                e.contains("toolchains") && e.contains("is inside the denied path"),
+                "{os:?} {toolchains:?} {helper:?}: {e}"
+            );
+        }
+        // A helper that is not Codex's host (`auth.json`), another harness's, or one without a
+        // launched program: refused whatever the toolchains.
+        let mut i = input(&root);
+        i.program = Some(bin.clone());
+        i.helper = Some(auth.clone());
+        i.toolchains = vec![bin.clone(), auth.clone()];
+        let e = refusal(agent_on(os, &i));
+        assert!(e.contains("helper"), "{os:?} auth.json: {e}");
+        i.helper = Some(host.clone());
+        i.toolchains = vec![host.clone()];
+        i.program = None;
+        let e = refusal(agent_on(os, &i));
+        assert!(e.contains("helper"), "{os:?} no program: {e}");
+        i.harness = Harness::ClaudeCode;
+        i.program = Some(bin.clone());
+        let e = refusal(agent_on(os, &i));
+        assert!(e.contains("helper"), "{os:?} Claude Code: {e}");
     }
 }
 

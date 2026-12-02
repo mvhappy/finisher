@@ -4299,6 +4299,13 @@ export interface AgentInput {
    * `claudeCode`, `codex` or `fake`; the built-in agent needs no sandbox (spec §8.9).
    */
   harness: Harness;
+  /**
+   * The one program `program` starts itself, resolved (Codex's code-mode host, #831): the only
+   * other file that may be granted inside the harness's own denied CLI home, on `program`'s
+   * terms (in `toolchains`, a regular file with one link). The launcher never execs it;
+   * finisherd checked its trust and identity first (`codex/host.ts`).
+   */
+  helper?: string;
   home: string;
   /**
    * The roots of the libraries the project references (read-only).
@@ -4307,9 +4314,9 @@ export interface AgentInput {
   mode: AgentMode;
   /**
    * The program this launch starts, resolved (links followed; Linux and macOS): the launcher
-   * refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file,
-   * a regular file with one link, may be granted inside its harness's own denied CLI home
-   * (`toolchains`; Codex's standalone install in `~/.codex`, #874).
+   * refuses an `argv[0]` that resolves to anything else, and execs this path. Only this file
+   * (and `helper`), a regular file with one link, may be granted inside its harness's own
+   * denied CLI home (`toolchains`; Codex's standalone install in `~/.codex`, #874).
    */
   program?: string;
   projectDir: string;

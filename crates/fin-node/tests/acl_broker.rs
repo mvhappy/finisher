@@ -998,6 +998,7 @@ fn the_real_grant_tables_pass_the_protect_rules() {
         secret_files: vec![],
         cli_tmp: None,
         program: None,
+        helper: None,
         toolchains: toolchains.clone(),
         server_data: d.clone(),
         home: home.clone(),

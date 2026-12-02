@@ -515,6 +515,50 @@ describe("a host under a path the agent profile denies, confined (#831, second r
   }, 60_000);
 });
 
+describe("a standalone install's host in the denied ~/.codex, confined (#831, #874's one-file hole)", () => {
+  // Codex's standalone installer keeps its release, host included, in `~/.codex`; a session on
+  // another Codex home is denied `~/.codex`, and the host is granted as the spawn's one `helper`.
+  test.skipIf(NO_FAKE || !CONFINED)("a_session_is_granted_the_standalone_host_alone_as_its_helper", async () => {
+    const fake = installFake("cli");
+    const dir = join(tmp, "home", ".codex", "packages", "standalone", "releases", "0.167.0-x86_64-unknown-linux-musl", "codex-resources");
+    mkdirSync(dir, { recursive: true, mode: 0o755 });
+    writeFileSync(join(dir, HOST), "", { mode: 0o755 });
+    writeFileSync(join(tmp, "home", ".codex", "auth.json"), "{}", { mode: 0o600 });
+    unlinkSync(join(fake.dir, HOST));
+    symlinkSync(join(dir, HOST), join(fake.dir, HOST));
+    const host = checkCodeModeHost(realpathSync(fake.bin), { platform: process.platform, dev: true });
+    expect(host.real).toBe(join(dir, HOST));
+    const data = join(tmp, "sdata");
+    const project = join(tmp, "P");
+    for (const d of [data, project]) mkdirSync(d, { recursive: true, mode: 0o700 });
+    const session = { id: "01S0000000000000000000000C", projectId: "01P0000000000000000000000C", harness: "codex", mode: "draft" } as unknown as Session;
+    const scope = await Effect.runPromise(Scope.make());
+    try {
+      const box = await Effect.runPromise(
+        Scope.provide(scope)(openSessionSandbox(session, "codex", { serverData: data, projectDirOf: () => project, finPath: FIN, localEndpoint: join(data, "run", "fin.sock"), agentListener: async () => "tcp:127.0.0.1:9", parent: { ...process.env, HOME: join(tmp, "home"), PATH: "/usr/bin:/bin" }, loginPath: async () => "/usr/bin:/bin", killGraceMs: 2000 })),
+      );
+      expect(box.mode).toBe("launcher");
+      const guard = codexLaunchGuard({ ...located(fake.bin), host }, process.platform, { starts: true });
+      expect(guard.helper).toBe(host.real);
+      // The host, and nothing else of `~/.codex`: `cat` reads it and is refused `auth.json`.
+      const spawn = (argv: string[], helper: string | undefined) => Effect.runPromiseExit(box.spawn(argv, { cwd: box.workspace, stdio: "pipe", extraRead: [...guard.extraRead], ...(helper === undefined ? {} : { helper }) }).pipe(Effect.mapError((e) => hostDeniedRefusal(e, host))));
+      const code = async (argv: string[]) => {
+        const exit = await spawn(argv, guard.helper);
+        if (!Exit.isSuccess(exit)) throw new Error(`refused: ${JSON.stringify(exit)}`);
+        return (await exit.value.exited).code;
+      };
+      expect(await code(["/bin/cat", host.real])).toBe(0);
+      expect(await code(["/bin/cat", join(tmp, "home", ".codex", "auth.json")])).not.toBe(0);
+      // Without the helper the host's grant is refused, as before.
+      const refused = await spawn(["/bin/true"], undefined);
+      expect(Exit.isFailure(refused)).toBe(true);
+      expect(JSON.stringify(refused)).toContain("codeModeHostDenied");
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
+  }, 60_000);
+});
+
 describe("every Codex process Finisher starts carries CODEX_HOME (#831, third review)", () => {
   test.skipIf(NO_FAKE || WIN)("the_probe: its throwaway home's .codex, made", async () => {
     const fake = installFake("probe-env");

@@ -313,6 +313,7 @@ mod unix {
             secret_files: vec![],
             cli_tmp: None,
             program: None,
+            helper: None,
             toolchains: toolchains(),
             server_data: t.p("data"),
             home: t.p("home"),

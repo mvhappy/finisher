@@ -28,6 +28,7 @@ fn input() -> AgentInput {
         secret_files: vec![],
         cli_tmp: Some(p("/t/fin-cli-0123456789abcdef/s1")),
         program: None,
+        helper: None,
         toolchains: vec![],
         server_data: p("/r/data"),
         home: p("/h"),

@@ -60,6 +60,13 @@ export interface SpawnOptions {
    * Detection's processes (`--version`, the schema, the account read) start no turn and set none.
    */
   readonly codexHome?: "throwaway" | "chosen";
+  /**
+   * The one program this process starts itself, also in `extraRead` (Codex's code-mode host,
+   * #831, after `codex/host.ts` checked it): under the launcher, off Windows, the input's
+   * `helper`, the only other file the agent profile may grant inside the harness's own denied
+   * CLI home (a standalone Codex's `~/.codex`, as one file, like the program; #874).
+   */
+  readonly helper?: string;
 }
 
 export interface SessionSandbox {

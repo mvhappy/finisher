@@ -38,6 +38,7 @@ fn agent_input() -> AgentInput {
         secret_files: vec![],
         cli_tmp: None,
         program: None,
+        helper: None,
         toolchains: vec![p("/usr"), p("/bin"), p("/private/etc")],
         server_data: p("/u/data"),
         home: p("/u/home"),

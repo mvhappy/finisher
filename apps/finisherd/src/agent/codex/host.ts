@@ -21,8 +21,10 @@
 //   which Codex would pick another host, is `codeModeHostHome`). Codex
 //   starts the host lazily, at the first code-mode call, after Finisher's last check: a file
 //   swapped in between is a residual.
-// - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none);
-//   one in a path the session's profile denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
+// - **Granted** to the session's sandbox (`codexLaunchGuard`), never the probe's (it starts none):
+//   as the spawn's `helper`, so a standalone install's host inside the denied `~/.codex` is granted
+//   as that one file, as its `codex` is (#874's hole); one in any other path the session's profile
+//   denies is `{reason: codeModeHostDenied}` (`hostDeniedRefusal`).
 // - **Matching**: the host carries no version (neither a flag nor an embedded string; 0.167.1's
 //   and 0.172.0's were searched), so the release is read from the package's `codex-package.json`
 //   (the layout's, as Codex reads it); a semver core other than `codex --version`'s is
@@ -212,6 +214,8 @@ export function recheckCodeModeHost(host: CodexHost | undefined, platform: NodeJ
 export interface CodexLaunchGuard {
   readonly beforeExec: (env: Readonly<Record<string, string | undefined>>) => void;
   readonly extraRead: readonly string[];
+  /** The host as the spawn's `helper` (`extraRead`'s, with it): one file of a denied `~/.codex` when a standalone install keeps it there. */
+  readonly helper?: string;
 }
 
 /**
@@ -228,6 +232,7 @@ export function codexLaunchGuard(d: { readonly real?: string; readonly identity?
       recheckCodeModeHost(d.host, platform, NODE_HOST_FS, env);
     },
     extraRead: o.starts && d.host !== undefined ? [d.host.real] : [],
+    ...(o.starts && d.host !== undefined ? { helper: d.host.real } : {}),
   };
 }
 
