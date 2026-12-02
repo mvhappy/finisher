@@ -578,6 +578,48 @@ fn undo_of_overwrite_move_keeps_transition() {
     assert_eq!(cuts(&a.project), [cut("tr1", "c1", "c2")]);
 }
 
+/// Regression for #1056: an item whose track matte reads an untouched video track must still
+/// carry transitions across a multi-op inverse (`touched_only` keeps untouched tracks as shells
+/// so `item.restore`'s track-matte graph check succeeds during the dry run).
+#[test]
+fn undo_of_move_with_track_matte_on_untouched_track_keeps_transition() {
+    let base = dissolved();
+    let v2: Op = serde_json::from_value(serde_json::json!({
+        "op": "track.add",
+        "id": "$v2",
+        "timeline": "tl1",
+        "kind": "video",
+        "name": "V2"
+    }))
+    .unwrap();
+    let matte: Op = serde_json::from_value(serde_json::json!({
+        "op": "mask.add",
+        "item": "c1",
+        "id": "$mk",
+        "mask": { "source": { "kind": "track", "track": "$v2", "channel": "luma" } }
+    }))
+    .unwrap();
+    let p = apply(&base, vec![v2, matte]).project;
+    let a = golden_apply(&p, vec![move_to("c1", "t1", secs(0), InsertMode::Ripple)]);
+    assert_eq!(cuts(&a.project), [cut("tr1", "c1", "c2")]);
+    assert_eq!(
+        tr_changes(&a.diff),
+        [("tr1".to_string(), ChangeKind::Updated)]
+    );
+    let mut log = MemLog::new(p.clone());
+    log.commit(
+        "main",
+        "tx-1",
+        "ann",
+        vec![move_to("c1", "t1", secs(0), InsertMode::Ripple)],
+    );
+    let after = log.state("main");
+    log.undo("main", "ann", "u-1").unwrap();
+    assert_eq!(log.state("main"), p);
+    log.redo("main", "ann", "r-1").unwrap();
+    assert_eq!(log.state("main"), after);
+}
+
 /// A transition on an item whose op has a one-op inverse is never carried.
 #[test]
 fn one_op_inverses_carry_nothing() {

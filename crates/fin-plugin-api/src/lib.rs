@@ -19,14 +19,17 @@ pub mod command_history;
 pub mod content_ref;
 pub mod contribution;
 pub mod customise;
+pub mod definitions;
 pub mod effect_kinds;
 pub mod features;
 pub mod handbook;
+pub mod icons;
 pub mod lenient;
 pub mod licence;
 pub mod manifest;
 pub mod media_types;
 pub mod model_info;
+pub mod panel;
 pub mod permission;
 pub mod protocol;
 pub mod provenance;
@@ -47,12 +50,13 @@ pub use features::{FeatureId, host_features};
 pub use lenient::Lenient;
 pub use licence::{LicenceClass, classify};
 pub use manifest::{
-    AnalyzerContribution, CaptionStyleContribution, CommandAlias, CommandAliasState,
-    CommandContribution, Contributes, FileCommandContribution, FileDirection,
-    FontCatalogContribution, FormatTemplateContribution, HookContribution, IdError,
-    LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE, MAX_COMMAND_ALIASES, Manifest, ModelFile,
-    ModelRef, Platform, PluginFilter, PluginId, PluginKind, ProfileContribution, Publisher,
-    Runtime, SettingContribution, SettingScope, SettingType, SuggestionContribution,
+    AnalyzerContribution, COMMAND_CATEGORIES, CaptionStyleContribution, CommandAlias,
+    CommandAliasState, CommandAudience, CommandContribution, CommandInput, Contributes,
+    FileCommandContribution, FileDirection, FontCatalogContribution, FormatTemplateContribution,
+    HookContribution, IdError, LOCAL_SERVER_PACK, LOCAL_USER_PACK, MANIFEST_FILE,
+    MAX_COMMAND_ALIASES, Manifest, ModelFile, ModelRef, Platform, PluginFilter, PluginId,
+    PluginKind, ProfileContribution, Publisher, Runtime, SettingContribution, SettingScope,
+    SettingType, SuggestionContribution, is_command_category,
 };
 pub use model_info::{ModelChoiceEvent, ModelEvent, ModelInfo, ModelState};
 pub use permission::{
@@ -66,5 +70,6 @@ pub use validate::compat::{
 };
 pub use validate::{
     ContentChecks, Invalid, MAX_MANIFEST_BYTES, MAX_SETTINGS, MAX_SETTINGS_BYTES, PackageFiles,
-    SourceClass, StructuralChecks, ValidateCtx, settings_worst_case, validate,
+    SourceClass, StructuralChecks, ValidateCtx, forbidden_char, property_name_ok,
+    settings_worst_case, validate,
 };

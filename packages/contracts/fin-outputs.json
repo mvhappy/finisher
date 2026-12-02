@@ -45276,7 +45276,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -45303,7 +45303,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -45315,6 +45315,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -45844,7 +45858,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -45871,7 +45885,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -45883,6 +45897,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -46477,7 +46505,7 @@
           "type": "object"
         },
         "LibraryWarning": {
-          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, ….",
+          "description": "A library's warning in the one warning shape (#571): `ROOT_UNMOUNTED {dir}`,\n`DIR_EMPTY_SUSPECT {dir}`, `NAME_COLLISION {count}`, `WATCH_DEGRADED`, `STAGE_HELD {stage, reason}`, ….",
           "properties": {
             "code": {
               "type": "string"
@@ -46504,7 +46532,7 @@
           "type": "object"
         },
         "LibraryWarningDetails": {
-          "description": "A library warning's details: the directory it names, or how many names collide.",
+          "description": "A library warning's details: the directory it names, how many names collide, or the stage\nheld and why (`STAGE_HELD {stage, reason}`; `reason` an open string, `needsPerson` today).",
           "properties": {
             "count": {
               "default": null,
@@ -46516,6 +46544,20 @@
               ]
             },
             "dir": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
               "default": null,
               "type": [
                 "string",
@@ -59329,6 +59371,22 @@
           ],
           "type": "object"
         },
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
@@ -59368,6 +59426,18 @@
             },
             "kind": {
               "$ref": "#/$defs/PluginKind"
+            },
+            "pendingUpdate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "An update that waits for a person because it asks for more (#877)."
             },
             "problem": {
               "default": null,
@@ -59428,6 +59498,231 @@
           ],
           "type": "object"
         },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingUpdate": {
+          "description": "An update a person's refresh found and did not install (`PendingUpdateSchema`).",
+          "properties": {
+            "added": {
+              "description": "Permissions the version adds.",
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "When the refresh found it.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "description": "The overall risk rises.",
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "description": "Permissions of one key the version widens.",
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "PluginKind": {
           "oneOf": [
             {
@@ -59460,6 +59755,38 @@
             "crashLoop"
           ],
           "type": "string"
+        },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -59648,6 +59975,22 @@
           ],
           "type": "object"
         },
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
@@ -59687,6 +60030,18 @@
             },
             "kind": {
               "$ref": "#/$defs/PluginKind"
+            },
+            "pendingUpdate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "An update that waits for a person because it asks for more (#877)."
             },
             "problem": {
               "default": null,
@@ -59747,6 +60102,231 @@
           ],
           "type": "object"
         },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingUpdate": {
+          "description": "An update a person's refresh found and did not install (`PendingUpdateSchema`).",
+          "properties": {
+            "added": {
+              "description": "Permissions the version adds.",
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "When the refresh found it.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "description": "The overall risk rises.",
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "description": "Permissions of one key the version widens.",
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "PluginKind": {
           "oneOf": [
             {
@@ -59779,6 +60359,38 @@
             "crashLoop"
           ],
           "type": "string"
+        },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -59851,6 +60463,22 @@
           ],
           "type": "object"
         },
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
@@ -59890,6 +60518,18 @@
             },
             "kind": {
               "$ref": "#/$defs/PluginKind"
+            },
+            "pendingUpdate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "An update that waits for a person because it asks for more (#877)."
             },
             "problem": {
               "default": null,
@@ -59950,6 +60590,231 @@
           ],
           "type": "object"
         },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingUpdate": {
+          "description": "An update a person's refresh found and did not install (`PendingUpdateSchema`).",
+          "properties": {
+            "added": {
+              "description": "Permissions the version adds.",
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "When the refresh found it.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "description": "The overall risk rises.",
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "description": "Permissions of one key the version widens.",
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "PluginKind": {
           "oneOf": [
             {
@@ -59982,6 +60847,38 @@
             "crashLoop"
           ],
           "type": "string"
+        },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -60066,6 +60963,22 @@
           "description": "A host-API feature id, `<area>:<name>` (`kind:commands`, `call:media.pcm`). It decodes from\nany string so a manifest's `requires` reports a bad entry at its index\n(`PLUGIN_MANIFEST_INVALID {path: /requires/<i>, reason: featureId}`); `FeatureId::parse` and\n`is_valid` check the grammar.",
           "type": "string"
         },
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
+        },
         "InstalledRow": {
           "description": "An installed plugin (`InstalledRowSchema`, a `plugins` row).",
           "properties": {
@@ -60105,6 +61018,18 @@
             },
             "kind": {
               "$ref": "#/$defs/PluginKind"
+            },
+            "pendingUpdate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "An update that waits for a person because it asks for more (#877)."
             },
             "problem": {
               "default": null,
@@ -60179,6 +61104,231 @@
             "keys"
           ],
           "type": "object"
+        },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingUpdate": {
+          "description": "An update a person's refresh found and did not install (`PendingUpdateSchema`).",
+          "properties": {
+            "added": {
+              "description": "Permissions the version adds.",
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "When the refresh found it.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "description": "The overall risk rises.",
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "description": "Permissions of one key the version widens.",
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "Platform": {
           "description": "The shipped OS and architecture pairs (the triples of `deny.toml`), in Node's spelling.",
@@ -60256,6 +61406,20 @@
             "crashLoop"
           ],
           "type": "string"
+        },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
         },
         "Severity": {
           "description": "An advisory's severity (fin-registry's `Severity`).",
@@ -60422,6 +61586,24 @@
             "sha256"
           ],
           "type": "object"
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -60512,6 +61694,22 @@
           ],
           "type": "object"
         },
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
+        },
         "InstallAction": {
           "description": "What an install did (`PluginInstallSuccess.action`).",
           "enum": [
@@ -60560,6 +61758,18 @@
             },
             "kind": {
               "$ref": "#/$defs/PluginKind"
+            },
+            "pendingUpdate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "An update that waits for a person because it asks for more (#877)."
             },
             "problem": {
               "default": null,
@@ -60620,6 +61830,231 @@
           ],
           "type": "object"
         },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingUpdate": {
+          "description": "An update a person's refresh found and did not install (`PendingUpdateSchema`).",
+          "properties": {
+            "added": {
+              "description": "Permissions the version adds.",
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "When the refresh found it.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "description": "The overall risk rises.",
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "description": "Permissions of one key the version widens.",
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "PluginKind": {
           "oneOf": [
             {
@@ -60652,6 +62087,38 @@
             "crashLoop"
           ],
           "type": "string"
+        },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -60710,9 +62177,51 @@
           ],
           "type": "object"
         },
+        "BundledAsksMore": {
+          "description": "The app update replaced a bundled plugin with a version that asks for more\n(`BundledAsksMoreSchema`): installed, the app update being the acceptance; shown once.",
+          "properties": {
+            "added": {
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "from": {
+              "type": "string"
+            },
+            "riskUp": {
+              "type": "boolean"
+            },
+            "widened": {
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "from",
+            "added",
+            "widened",
+            "riskUp"
+          ],
+          "type": "object"
+        },
         "BundledPlugin": {
           "description": "A bundled plugin: whether its files match the hashes built into the app (else `code:\nPLUGIN_BUNDLED_MISMATCH`).",
           "properties": {
+            "asksMore": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BundledAsksMore"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "This start's app update replaced it with a version that asks for more (#877)."
+            },
             "code": {
               "default": null,
               "type": [
@@ -60773,6 +62282,22 @@
             "startedAt"
           ],
           "type": "object"
+        },
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
         },
         "InstalledProblem": {
           "description": "An installed plugin whose contributions are not in use, and why.",
@@ -60841,6 +62366,18 @@
             "kind": {
               "$ref": "#/$defs/PluginKind"
             },
+            "pendingUpdate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "An update that waits for a person because it asks for more (#877)."
+            },
             "problem": {
               "default": null,
               "description": "Why a code plugin does not run (`PLUGIN_CRASH_LOOP`, …).",
@@ -60908,6 +62445,231 @@
           ],
           "type": "string"
         },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingUpdate": {
+          "description": "An update a person's refresh found and did not install (`PendingUpdateSchema`).",
+          "properties": {
+            "added": {
+              "description": "Permissions the version adds.",
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "When the refresh found it.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "description": "The overall risk rises.",
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "description": "Permissions of one key the version widens.",
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "PluginKind": {
           "oneOf": [
             {
@@ -60949,6 +62711,20 @@
             "fontCatalogRejected"
           ],
           "type": "string"
+        },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
         },
         "StaleDetails": {
           "description": "A `REGISTRY_STALE` warning's details.",
@@ -60998,6 +62774,24 @@
             "message",
             "details",
             "fix"
+          ],
+          "type": "object"
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
           ],
           "type": "object"
         }
@@ -61413,6 +63207,22 @@
           ],
           "type": "object"
         },
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
+        },
         "InstallAction": {
           "description": "What an install did (`PluginInstallSuccess.action`).",
           "enum": [
@@ -61461,6 +63271,18 @@
             },
             "kind": {
               "$ref": "#/$defs/PluginKind"
+            },
+            "pendingUpdate": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PendingUpdate"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "An update that waits for a person because it asks for more (#877)."
             },
             "problem": {
               "default": null,
@@ -61521,6 +63343,231 @@
           ],
           "type": "object"
         },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingUpdate": {
+          "description": "An update a person's refresh found and did not install (`PendingUpdateSchema`).",
+          "properties": {
+            "added": {
+              "description": "Permissions the version adds.",
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "When the refresh found it.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "description": "The overall risk rises.",
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "description": "Permissions of one key the version widens.",
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "PluginKind": {
           "oneOf": [
             {
@@ -61553,6 +63600,38 @@
             "crashLoop"
           ],
           "type": "string"
+        },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -66624,6 +68703,22 @@
     },
     "registry.refresh": {
       "$defs": {
+        "FsAccess": {
+          "enum": [
+            "read",
+            "readWrite"
+          ],
+          "type": "string"
+        },
+        "FsScope": {
+          "oneOf": [
+            {
+              "const": "pluginData",
+              "description": "The caller's plugin data directory (spec §5.1):\n`<server-data>/plugins/pdata/<id>/<projectId|_>/<holder>/`, one per holder (arch D53).\n`workspace` is not in v1.",
+              "type": "string"
+            }
+          ]
+        },
         "LastRefresh": {
           "description": "A registry's last refresh by this server (`RegistryEntry.lastRefresh`).",
           "properties": {
@@ -66658,9 +68753,247 @@
           ],
           "type": "object"
         },
+        "Origin": {
+          "description": "`https://host[:port]`.",
+          "type": "string"
+        },
+        "PendingFound": {
+          "description": "One pending update in a refresh's answer (`PendingFoundSchema`): the plugin, the installed\nversion it would replace, and the update.",
+          "properties": {
+            "added": {
+              "items": {
+                "$ref": "#/$defs/Permission"
+              },
+              "type": "array"
+            },
+            "foundAt": {
+              "description": "Milliseconds since the Unix epoch.",
+              "format": "unix-ms",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "registryId": {
+              "type": "string"
+            },
+            "riskUp": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": "string"
+            },
+            "widened": {
+              "items": {
+                "$ref": "#/$defs/Widening"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "id",
+            "from",
+            "version",
+            "registryId",
+            "added",
+            "widened",
+            "riskUp",
+            "foundAt"
+          ],
+          "type": "object"
+        },
+        "Permission": {
+          "description": "One permission, tagged by `perm`. The set is closed: an unknown `perm` or field fails the\nparse (a unit permission with any other field too, which serde's tagged enums allow).",
+          "oneOf": [
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "project:write",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:read",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "media:file",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "jobs:submit",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "perm": {
+                  "const": "gpu",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "origins": {
+                  "items": {
+                    "$ref": "#/$defs/Origin"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "net",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "origins"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "mode": {
+                  "$ref": "#/$defs/SecretMode"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "secrets",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "names",
+                "mode"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "access": {
+                  "$ref": "#/$defs/FsAccess"
+                },
+                "perm": {
+                  "const": "fs",
+                  "type": "string"
+                },
+                "scope": {
+                  "$ref": "#/$defs/FsScope"
+                }
+              },
+              "required": [
+                "perm",
+                "scope",
+                "access"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:observe",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "hooks": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "perm": {
+                  "const": "hooks:modify",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "perm",
+                "hooks"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "RefreshApplied": {
           "description": "What the refreshes changed in the installed plugins (`RefreshApplied`).",
           "properties": {
+            "pending": {
+              "default": [],
+              "description": "Updates that wait for a person because they ask for more (a person's refresh only, #877).",
+              "items": {
+                "$ref": "#/$defs/PendingFound"
+              },
+              "type": "array"
+            },
             "revocations": {
               "description": "Versions a signed `disable` advisory revoked (#571: `revoked` is a yes/no elsewhere).",
               "items": {
@@ -66973,6 +69306,20 @@
           ],
           "type": "object"
         },
+        "SecretMode": {
+          "oneOf": [
+            {
+              "const": "brokered",
+              "description": "The host injects the secret into brokered requests; the plugin never sees it.",
+              "type": "string"
+            },
+            {
+              "const": "raw",
+              "description": "The plugin receives the secret's value.",
+              "type": "string"
+            }
+          ]
+        },
         "TrustedVersions": {
           "description": "The versions of the trusted metadata roles (fin-registry's `TrustedVersions`).",
           "properties": {
@@ -67030,6 +69377,24 @@
             "id",
             "from",
             "to"
+          ],
+          "type": "object"
+        },
+        "Widening": {
+          "description": "One permission an update widens: the same `perm`, granting more. fin-plugin-api's `Widening`\nas an output, closed as every output object is, and keyed `granted`/`asked` because `from` and\n`to` are strings in every other output (OUTPUT_KEY_TYPE).",
+          "properties": {
+            "asked": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the update asks for instead."
+            },
+            "granted": {
+              "$ref": "#/$defs/Permission",
+              "description": "What the installed version was granted."
+            }
+          },
+          "required": [
+            "granted",
+            "asked"
           ],
           "type": "object"
         }

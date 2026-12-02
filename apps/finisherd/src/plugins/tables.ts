@@ -19,6 +19,7 @@ import { plugins0009 } from "../control/migrations/plugins/0009.ts";
 import { plugins0010 } from "../control/migrations/plugins/0010.ts";
 import { plugins0011 } from "../control/migrations/plugins/0011.ts";
 import { plugins0012 } from "../control/migrations/plugins/0012.ts";
+import { plugins0013 } from "../control/migrations/plugins/0013.ts";
 
 // `minReaderVersion: 10`: a server before 0009 (8J Task 1) would run a project's or a library's
 // crash-looped plugin again (it never reads `plugin_crash_loops`); one before 0010 (8J Task 2)
@@ -30,8 +31,10 @@ import { plugins0012 } from "../control/migrations/plugins/0012.ts";
 // the migration's own rule (`recordOf`): a registry row both revoked and disabled reads `advisory`
 // (only a revocation sets both), so a revocation an older server made after the upgrade's
 // migration still holds its guards once this server runs again (fail closed); any other reads
-// `person`. An older reader lifts an advisory's guards while it runs, as it did before.
-registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012], { formatVersion: 12, minReaderVersion: 10 });
+// `person`. An older reader lifts an advisory's guards while it runs, as it did before. 0013 (8J
+// Task 4 review) adds `agentsEpoch` with the triggers that renew it, which fire on an older
+// reader's writes too.
+registerChain("plugins", [plugins0001, plugins0002, plugins0003, plugins0004, plugins0005, plugins0006, plugins0007, plugins0008, plugins0009, plugins0010, plugins0011, plugins0012, plugins0013], { formatVersion: 13, minReaderVersion: 10 });
 
 /** Who disabled a row (8I Decision 7): only `advisory` keeps its guards (`plugins/host/hooks.ts`). */
 export type DisabledBy = NonNullable<InstalledRow["disabledBy"]>;
@@ -246,6 +249,7 @@ export class PluginTables {
       setState: p("UPDATE plugins SET enabled = ?1, state = ?2, updatedAt = ?3, disabledBy = CASE WHEN ?1 = 1 THEN NULL ELSE coalesce(?4, CASE WHEN enabled = 0 THEN disabledBy END, 'person') END WHERE id = ?5"),
       setProblem: p("UPDATE plugins SET problem = ? WHERE id = ?"),
       setAgents: p("UPDATE plugins SET agentsUnasked = ?, updatedAt = ? WHERE id = ?"),
+      agentsEpoch: p("SELECT agentsEpoch FROM plugins WHERE id = ?"),
       deletePlugin: p("DELETE FROM plugins WHERE id = ?"),
       grants: p("SELECT permission FROM plugin_grants WHERE pluginId = ? ORDER BY rowid"),
       deleteGrants: p("DELETE FROM plugin_grants WHERE pluginId = ?"),
@@ -392,6 +396,12 @@ export class PluginTables {
     const done = Number(this.#s.setAgents!.run(sqlBool(unasked), at, id).changes) > 0;
     if (done) changed(this.store);
     return done;
+  }
+
+  /** The tick's epoch (plugins 0013): new on every install and every change of "agents may call this plugin unasked"; undefined for no row. */
+  agentsEpoch(id: string): string | undefined {
+    const row = this.#s.agentsEpoch!.get(id) as { agentsEpoch: string | null } | undefined;
+    return row?.agentsEpoch ?? undefined;
   }
 
   /** Why a code plugin does not run (sp8b Task 5), or `null` once it may again. */

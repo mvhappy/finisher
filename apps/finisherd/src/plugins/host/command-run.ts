@@ -25,6 +25,12 @@
 //    store's `INVALID_OP {field: ops}` stays every other caller's rule), answering like a dry
 //    run, `{outcome: data, rev, ops: []}`: the revision the plugin saw, no `txId`.
 // 5. every outcome and refusal reaches `onRun` (the journal's `plugin.command`, Task 15).
+// 6. the plugin is the one the command rules decided on (8J Task 4 review, `egress-authorization.ts`):
+//    another id, version, grants or command than the decided ones is `CONFLICT {reason:
+//    pluginChanged}` before any job; the job carries the decision (`host.egress`), and the run's
+//    own commit a host-only `RunAuthorization`, so its egress rule is not asked a second time. Once
+//    the job is submitted, plugin code may run: a later failure no longer gives back the one-time
+//    grant the run consumed (`spend`).
 // A name that is a live alias of the command (#727) runs it as its current name (the job, the
 // transaction's `via` and the journal name the command), and the answer carries the host's
 // `deprecated: {command, use}` notice; a retired alias is `COMMAND_RETIRED` at step 1.
@@ -35,9 +41,8 @@
 // payload's `seenGeneration`, the generation it was read at (#690), else at the pinned
 // snapshot's (`HostCommit.seenGeneration`), so a rewind between the reader's read and the pin
 // is the store's `HISTORY_REWOUND`, never a judgment over history it did not read.
-import { actsForAgent, type ErrorDetails, FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
-import type { CommandRun, CommittedTx, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
-import { pluginCommandOutcome } from "@finisher/fin-node";
+import { actsForAgent, FinError, isAgentSession, type JobView, type Principal } from "@finisher/contracts";
+import type { CommandRun, PluginCommandRunRequest, PluginCommandRunResult } from "@finisher/core-types";
 import { Effect, Exit } from "effect";
 import { branchNotAllowed, branchNotReadable } from "../../chain/fixes.ts";
 import { ulid } from "../../control/ulid.ts";
@@ -45,8 +50,8 @@ import { finError } from "../../errors.ts";
 import type { JobEngine } from "../../jobs/api.ts";
 import { COMMAND_KIND } from "../../jobs/kinds/plugin.command.ts";
 import { type HostCalls, pinOf } from "./calls.ts";
-import type { Generation } from "../../agent/read-cursors.ts";
 import type { HostCommit } from "./commit-channel.ts";
+import { checkOutcome, type CommitAsInvoker, commitTx, opCounts, txInvalid } from "./commit-tx.ts";
 import { type CommandEntry, type CommandRegistry, parseCommandName } from "./commands.ts";
 import { principalClass } from "./keys.ts";
 import { type CommandDataDeps, type DataCaller, dataCtx, forCaller } from "./command-data.ts";
@@ -54,6 +59,7 @@ import { scrubLogText } from "./log.ts";
 import { checkBranch, type ReachDeps } from "./reach.ts";
 import { type Invoker, requirePermission, type SessionReach } from "./rights.ts";
 import type { JobRights, Permission } from "@finisher/core-types";
+import { type CallDecision, drift, egressHost, grantsDigest, type RunAuthorization } from "../../agent/egress-authorization.ts";
 
 /**
  * What a run did, for the journal (Task 15): never its data or the ops themselves. A name that
@@ -78,18 +84,11 @@ export interface CommandRunEvent {
   readonly ops?: Readonly<Record<string, number>>;
 }
 
-/** Op kind (`op`, fin-core's wire name) → count. */
-export function opCounts(ops: ReadonlyArray<unknown>): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const o of ops) {
-    const k = (o as { op?: unknown } | null)?.op;
-    if (typeof k === "string") counts[k] = (counts[k] ?? 0) + 1;
-  }
-  return counts;
-}
+// The commit itself is `commit-tx.ts`' (shared with 8L's file imports); re-exported for its users here.
+export { type CommitAsInvoker, opCounts } from "./commit-tx.ts";
 
-/** A commit through the chain as the live invoker (`handlers.ts`); a dry run commits nothing. */
-export type CommitAsInvoker = (projectId: string, tx: unknown, generation: unknown, opts: { readonly via: { readonly plugin: string; readonly command: string }; readonly dryRun: boolean; readonly empty?: boolean; readonly seen?: NonNullable<HostCommit["seen"]> }) => Effect.Effect<CommittedTx | { readonly dryRun: true }, FinError>;
+/** What the chain decided for a run (module docs, step 6). */
+export type RunDecision = CallDecision;
 
 export interface CommandRunDeps {
   readonly registry: CommandRegistry;
@@ -128,10 +127,6 @@ export function commandTimeout(entry: CommandEntry): FinError {
   );
 }
 
-function txInvalid(name: string, problems: NonNullable<ErrorDetails["PLUGIN_TX_INVALID"]["problems"]>): FinError {
-  return finError("PLUGIN_TX_INVALID", `the transaction ${name} returned is not valid`, { name, problems }, "The plugin proposed a change Finisher refuses: report it to the plugin's publisher.");
-}
-
 const readOnly = (name: string): FinError =>
   txInvalid(name, [{ code: "PLUGIN_TX_INVALID", message: "the command's manifest does not say it writes", details: { reason: "readOnlyCommand" } }]);
 
@@ -142,7 +137,7 @@ const readOnly = (name: string): FinError =>
  * a plugin's fix: it would follow it as the host's next action. Only the codes a plugin may
  * answer with keep details at all (`pluginAnswerError`), each marked `source: "plugin"`.
  */
-const asError = (e: { code: string; message: string; details?: unknown; fix?: string }, person: boolean): FinError => {
+export const asError = (e: { code: string; message: string; details?: unknown; fix?: string }, person: boolean): FinError => {
   const details = e.details !== null && typeof e.details === "object" ? { ...(e.details as Record<string, unknown>) } : {};
   const given = details["fix"];
   delete details["fix"];
@@ -159,12 +154,16 @@ export function makeCommandRun(d: CommandRunDeps) {
    * cancelled unless it ended: at the command's timeout (`PLUGIN_TIMEOUT`), on any failure of
    * the wait, and when the caller goes away (an interrupt, even right after the submit).
    */
-  const runJob = (principal: Principal, entry: CommandEntry, params: CommandRun, rights: JobRights): Effect.Effect<{ readonly job: string; readonly out: unknown }, FinError> =>
+  const runJob = (principal: Principal, entry: CommandEntry, params: CommandRun, rights: JobRights, decided: RunDecision): Effect.Effect<{ readonly job: string; readonly out: unknown }, FinError> =>
     Effect.acquireUseRelease(
-      d.engine.submit(
-        { kind: principal.kind as JobView["owner"]["kind"], id: principal.id },
-        { kind: COMMAND_KIND, params, project: params.project, via: { plugin: entry.info.plugin }, rights, priority: "interactive", maxAttempts: 1 },
-      ),
+      Effect.suspend(() => {
+        // From here plugin code may run: the grant the run consumed is used up (step 6).
+        decided.spend?.();
+        return d.engine.submit(
+          { kind: principal.kind as JobView["owner"]["kind"], id: principal.id },
+          { kind: COMMAND_KIND, params, project: params.project, via: { plugin: entry.info.plugin }, rights, priority: "interactive", maxAttempts: 1, ...egressHost(decided.authorization) },
+        );
+      }),
       (job) =>
         Effect.gen(function* () {
           const ended = yield* d.engine
@@ -180,7 +179,7 @@ export function makeCommandRun(d: CommandRunDeps) {
     );
 
   /** `caller`: who asks (`callerOf`); without it, an `agent` or `mcp` principal is an agent caller. */
-  const run = (principal: Principal, req: PluginCommandRunRequest, caller: DataCaller = { agent: actsForAgent(principal), ...(isAgentSession(principal) ? { session: principal.id } : {}) }): Effect.Effect<PluginCommandRunResult, FinError> => {
+  const run = (principal: Principal, req: PluginCommandRunRequest, caller: DataCaller = { agent: actsForAgent(principal), ...(isAgentSession(principal) ? { session: principal.id } : {}) }, decided: RunDecision = {}): Effect.Effect<PluginCommandRunResult, FinError> => {
     const started = clock();
     const dryRun = req.dryRun === true;
     let entry: CommandEntry | undefined;
@@ -193,6 +192,9 @@ export function makeCommandRun(d: CommandRunDeps) {
       const checked = e.args.validate(args);
       if (!checked.ok) return yield* Effect.fail(finError("PLUGIN_COMMAND_ARGS", `the arguments of ${e.info.name} do not match its schema`, { name: e.info.name, problems: checked.problems }, "Check the command's arguments with `fin help`."));
       seen = { args };
+      // The plugin decided on, resolved again here (step 6).
+      const changed = drift(decided.authorization, { plugin: e.row.id, version: e.row.version, grants: grantsDigest(e.grants), entry: e.info.command });
+      if (changed !== undefined) return yield* Effect.fail(changed);
       const sessionRoot = d.sessionRootOf?.(principal);
       const rights = d.host.rightsOf({ kind: principal.kind, id: principal.id, scopes: principal.scopes, projects: principal.projects }, e.grants, sessionRoot);
       // A writing command that could never commit is refused before it runs.
@@ -218,50 +220,24 @@ export function makeCommandRun(d: CommandRunDeps) {
         Effect.sync(() => d.host.calls.hold(req.projectId, branch, pin)),
         (held) => Effect.gen(function* () {
           const params: CommandRun = { command: e.info.command, args, project: req.projectId, branch, rev: pin.rev, snapshot: held.id };
-          const { job, out } = yield* runJob(principal, e, params, rights);
+          const { job, out } = yield* runJob(principal, e, params, rights, decided);
           // A read-only command's transaction is refused before fin-core applies anything.
           if (!e.info.writes && (out as { kind?: unknown } | null)?.kind === "tx") return yield* Effect.fail(readOnly(e.info.name));
           const via = { plugin: e.info.plugin, command: e.info.command };
-          const checkedOut = pluginCommandOutcome(pin.json, out, { txId: ulid(clock()), author: d.authorOf(principal), branch, baseRev: pin.rev, via }, pin.seen);
-          if (!checkedOut.ok) {
-            if ("protocol" in checkedOut) return yield* Effect.fail(finError("PLUGIN_PROTOCOL", `${e.info.name} returned something that is not a command result: ${checkedOut.protocol}`, { name: e.info.name, error: checkedOut.protocol }));
-            return yield* Effect.fail(txInvalid(e.info.name, [checkedOut.invalid]));
-          }
+          const checkedOut = yield* checkOutcome(e.info.name, pin, out, { txId: ulid(clock()), author: d.authorOf(principal), branch, baseRev: pin.rev, via });
           if (checkedOut.kind === "data") {
             const shown = yield* forCaller(caller.agent, checkedOut.value, dataCtx(d.data ?? {}, caller, req.projectId, `${e.info.command}-${job}`));
             const answer: PluginCommandRunResult = "data" in shown ? { outcome: "data", data: shown.data as PluginCommandRunResult["data"] & {} } : "spilled" in shown ? { outcome: "data", spilled: shown.spilled } : { outcome: "data", truncated: true, bytes: shown.bytes };
             return answer;
           }
-          const denied = requirePermission(rights, "project:write");
-          if (denied !== undefined) return yield* Effect.fail(denied);
-          const ops = checkedOut.tx.ops;
-          seen = { ...seen, ops: opCounts(ops) };
-          // Nothing to commit: checked as the commit it would be, never written (no record, event
-          // or audit row of one).
-          const empty = ops.length === 0;
-          // A person's `seenRev` is the transaction's own, read at the payload's generation (else
-          // the pin's); a kept invoker's is stamped by the chain.
-          const own = seenAt === undefined && req.seenRev != null;
-          const sent = own ? { ...checkedOut.tx, seenRev: req.seenRev } : checkedOut.tx;
-          const readAt = (req.seenGeneration ?? pin.generation) as Generation | undefined;
-          const seenOpts = seenAt !== undefined ? { seen: seenAt } : own && readAt !== undefined ? { seenGeneration: readAt } : {};
-          const committed = yield* d.commit(req.projectId, sent, pin.generation, { via, dryRun, ...(empty ? { empty } : {}), ...seenOpts }).pipe(
-            Effect.map((c) => ({ c }) as const),
-            // Only a CONFLICT is an outcome; HISTORY_REWOUND (a cursor of a rewound line) stays the RPC's error (#634).
-            Effect.catchIf(
-              (x) => x.code === "CONFLICT",
-              (x) => Effect.succeed({ conflict: x } as const),
-            ),
-          );
-          if ("conflict" in committed) {
-            const details = committed.conflict.details;
-            return { outcome: "conflict", rev: pin.rev, ops, ...(details === undefined || details === null ? {} : { details }) } satisfies PluginCommandRunResult;
-          }
-          const c = committed.c;
-          // A dry run's plan (or an empty transaction's `{dryRun: true}`): nothing was committed.
-          if (dryRun || "dryRun" in c) return { outcome: "data", ...(dryRun ? { dryRun: true } : {}), rev: pin.rev, ops } satisfies PluginCommandRunResult;
-          seen = { ...seen, txId: c.tx.txId };
-          return { outcome: c.rev === pin.rev + 1 ? "accepted" : "rebased", txId: c.tx.txId, rev: c.rev } satisfies PluginCommandRunResult;
+          const tx = checkedOut.tx;
+          // The ops reach the journal only for a run that may commit (a refused one fails first, in `commitTx`).
+          if (requirePermission(rights, "project:write") === undefined) seen = { ...seen, ops: opCounts(tx.ops) };
+          // The run's own commit, host-only (step 6): its egress rule is the run's, already decided.
+          const authorized: RunAuthorization | undefined = decided.authorization === undefined ? undefined : { job, principal: { kind: principal.kind, id: principal.id }, plugin: via.plugin, command: via.command, projectId: req.projectId, branch };
+          const committed = yield* commitTx(d.commit, { projectId: req.projectId, tx, pin, rights, via, dryRun, ...(seenAt === undefined ? {} : { seenAt }), seenRev: req.seenRev ?? null, ...(req.seenGeneration == null ? {} : { seenGeneration: req.seenGeneration }), ...(authorized === undefined ? {} : { authorized }) });
+          if (committed.txId !== undefined) seen = { ...seen, txId: committed.txId };
+          return committed.result;
         }),
         (held) => Effect.sync(held.release),
       );

@@ -11,6 +11,8 @@
 //! - [`content`]: contributions: unconsumable kinds refused, consumable ones checked through
 //!   the injected [`ContentChecks`], commands' names, timeouts and argument schemas, format
 //!   templates' size and unique names, and file commands ([`file_commands`]) where consumed;
+//! - [`agent_content`]: the role, saved-prompt and skill files of a pack, each parsed with the
+//!   definitions' own checks, named once per kind (8J Task 8);
 //! - [`models`]: each model's source (`url` xor a file set with its digest) and the model
 //!   licence gate's list;
 //! - `analyzers`: the analyzer contributions, whenever listed (8C Task 4);
@@ -27,7 +29,9 @@
 //! and `requires`, read leniently, say this host cannot use it (`PLUGIN_HOST_API`, #742); the
 //! rule families then report every violation they find.
 
+mod agent_content;
 mod analyzers;
+mod command_text;
 pub mod compat;
 mod content;
 mod customise;
@@ -52,6 +56,10 @@ use crate::licence::{LicenceClass, classify};
 use crate::manifest::{Manifest, Platform};
 use crate::provenance;
 
+pub use command_text::{
+    MAX_DESCRIPTION_BYTES, MAX_TITLE_CHARS, forbidden_char, property_name_ok, text_key_ok,
+};
+pub use content::{UiOnlySoleWarning, ui_only_sole_warnings};
 pub use customise::{MAX_SETTING_STRING, MAX_SETTINGS, MAX_SETTINGS_BYTES, settings_worst_case};
 pub use files::is_package_path;
 
@@ -216,11 +224,14 @@ pub fn validate(
     // field it lacks, so the manifest's own `hostApi` and `requires` answer first. A manifest
     // that parses is checked as before (`kind`'s `PLUGIN_HOST_API` among the others).
     let manifest: Manifest = serde_json::from_str(text).map_err(|e| {
-        vec![host_api::pre_read(text, ctx).unwrap_or_else(|| {
-            let message = e.to_string();
-            let path = ui::schema_path(text, &message).unwrap_or_default();
-            Invalid::manifest(&path, "schema", message)
-        })]
+        host_api::pre_read(text, ctx)
+            .map(|i| vec![i])
+            .or_else(|| ui::labels::pre_read(text))
+            .unwrap_or_else(|| {
+                let message = e.to_string();
+                let path = ui::schema_path(text, &message).unwrap_or_default();
+                vec![Invalid::manifest(&path, "schema", message)]
+            })
     })?;
     if manifest.manifest_version != 1 {
         return Err(vec![Invalid::manifest(

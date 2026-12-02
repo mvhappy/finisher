@@ -23,7 +23,8 @@
 //! the job envelope of `fin-jobs` with the test kinds' params and
 //! results (`JobDone` and `WorkerExit` are fin-core payloads, registered with the others),
 //! the JSON shapes of fin-node's `JobHost` (`fin-jobhost`'s `wire`),
-//! the plugin model's (`fin-plugin-api`: `Manifest`, `Permission`, `PermissionDiff`, `Risk`,
+//! the plugin model's (`fin-plugin-api`: the role and saved-prompt definitions (`RoleDefinition`,
+//! `SavedPrompt`, 8J Task 7), `Manifest`, `Permission`, `PermissionDiff`, `Risk`,
 //! `LicenceClass`, `ContributionKind` and its `Stability`, `Invalid`, the `commands` and `hooks`
 //! contributions, `contributes.ui` by surface (`UiContributions`, plan 8K),
 //! the argument schema subset's `SchemaSubset`, `SchemaError` and `ArgProblem`, and the plugin
@@ -37,7 +38,8 @@
 //! types (`analysis::register_schemas`: `ArtifactRef`, the recipe, the transcript, marks, word ranges and their echo; 8C), and the pending queue's wire shapes of `fin-wasm` (`PendingEvent`, `PendingRow`, `PendingSendForm`, `PendingProposed`; arch D50, #321).
 //! The root also carries the kernel key table of `fin-plugin-api`'s `customise` as `x-customise`
 //! (8I Task 1), which the `customise-keys` mirror emitter reads, and its closed UI tables as `x-ui`
-//! (8K Task 2), which the `ui-tables` mirror emitter reads.
+//! (8K Task 2), which the `ui-tables` mirror emitter reads, and the panel tables as `x-panel` (8K
+//! Task 16), which the `panel-tables` mirror emitter reads.
 //! `@finisher/core-types` is generated from it (`packages/core-types/scripts/generate.mjs`).
 //! Here, not in `fin-core`, because `fin-core` cannot depend on the crates above it.
 
@@ -170,6 +172,10 @@ fn main() {
     // expression form); `scripts/registries/ui-tables.mjs` mirrors them into the contracts.
     schema["x-ui"] = serde_json::to_value(fin_plugin_api::manifest::ui::tables::export())
         .expect("the tables serialize");
+    // 8K Task 16: the panel tables (headers, the partition and host-session request filters and
+    // their golden cases, the resolver rules); `scripts/registries/panel-tables.mjs` mirrors them.
+    schema["x-panel"] =
+        serde_json::to_value(fin_plugin_api::panel::export()).expect("the tables serialize");
     println!(
         "{}",
         serde_json::to_string_pretty(&schema).expect("schema serializes")

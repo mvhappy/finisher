@@ -68,11 +68,20 @@ fn type_of(prop: &Value) -> &'static str {
     }
 }
 
+/// The schema's properties whose names are tokens (`fin_plugin_api::property_name_ok`, 8J Task
+/// 13). Validation refuses any other name; one that an older host accepted, or a cached list
+/// holds, has no flag and appears in no line of `fin help`, so no terminal sequence in a manifest
+/// reaches the screen.
 fn properties(schema: &Value) -> Vec<(&str, &Value)> {
     schema
         .get("properties")
         .and_then(Value::as_object)
-        .map(|m| m.iter().map(|(k, v)| (k.as_str(), v)).collect())
+        .map(|m| {
+            m.iter()
+                .filter(|(k, _)| fin_plugin_api::property_name_ok(k))
+                .map(|(k, v)| (k.as_str(), v))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -109,6 +118,20 @@ fn find<'a>(props: &[(&'a str, &'a Value)], flag: &str) -> Option<(&'a str, &'a 
         .copied()
 }
 
+/// `text` with each control, format or separator character written out (`\u{1b}`), so a
+/// manifest's enum value cannot send a terminal sequence or reorder what is printed.
+fn shown(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if fin_plugin_api::forbidden_char(c) {
+                c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
 /// What a command's arguments look like on the command line, from its schema
 /// (`--op <command|look> [--count <integer>] [--dry]`).
 pub fn usage_args(schema: &Value) -> String {
@@ -121,7 +144,7 @@ pub fn usage_args(schema: &Value) -> String {
             Some(e) => format!(
                 "<{}>",
                 e.iter()
-                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+                    .map(|v| shown(&v.as_str().map_or_else(|| v.to_string(), str::to_string)))
                     .collect::<Vec<_>>()
                     .join("|")
             ),

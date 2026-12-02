@@ -6,7 +6,7 @@
 // space, and the free space reported has dropped by them) plus the new file. When the project
 // folder is on another volume, its free space must also take the new file with that volume's own
 // headroom; on the same volume the file is moved there, not copied, so it is counted once. The
-// destination is checked again when the file is placed (Task 7). Apart from bytes, open sessions
+// destination is checked again when the file is placed (Task 7, `destinationRefusal`). Apart from bytes, open sessions
 // are capped in number (an abuse limit, not a quota): 8 per device and 64 per server
 // (`INGEST_TOO_MANY`).
 import { stat, statfs } from "node:fs/promises";
@@ -98,4 +98,15 @@ export function headroomRefusal(h: Headroom): FinError | undefined {
   if (h.destination.dev === h.staging.dev) return undefined;
   const destinationRoom = h.destination.free - reserveOf(h.settings, h.destination.total);
   return destinationRoom < h.bytes ? quota(destinationRoom, h.bytes) : undefined;
+}
+
+/**
+ * The finish's check (Task 7): `INGEST_QUOTA {reason: disk}` when the project folder lies on
+ * another volume than the staging and could not take the file and keep its headroom. On the
+ * same volume the staged file is moved, so it needs no room of its own.
+ */
+export function destinationRefusal(settings: IngestLimits, staging: Volume, destination: Volume, bytes: number): FinError | undefined {
+  if (destination.dev === staging.dev) return undefined;
+  const room = destination.free - reserveOf(settings, destination.total);
+  return room < bytes ? quota(room, bytes) : undefined;
 }

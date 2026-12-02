@@ -40,6 +40,14 @@ pub const CONTEXT_PATHS: &[&str] = &[
     "slot.<qualified><pointer>",
 ];
 
+/// Host-context paths that carry ids only (fc §5.5: menu entry `args` may bind only these).
+pub const CONTEXT_ID_PATHS: &[&str] = &["selection.ids", "project.id", "branch.id"];
+
+/// Whether `path` is one of [`CONTEXT_ID_PATHS`].
+pub fn is_context_id_path(path: &str) -> bool {
+    CONTEXT_ID_PATHS.contains(&path)
+}
+
 /// The live sources, as the spec writes them.
 pub const LIVE_SOURCES: &[&str] = &[
     "transport.time",

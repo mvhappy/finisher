@@ -11,7 +11,7 @@
 //   content hash of that profile's definition (`profileSha256`, RFC 8785 canonical JSON), so an
 //   update of the pack that defines it makes the file `changed` (a profile not in reach hashes as
 //   `missing`: installing it later changes the hash too). `none` for no file. It is checked
-//   separately, as `promptsHash` is (`project_trust.customiseHash`, agent 0023): trusting a
+//   separately, as `promptsHash` is (`project_trust.customiseHash`, agent 0024): trusting a
 //   project's rules alone leaves it as it was, and remembering a rule never touches it.
 // - **Untrusted or changed, nothing applies**: values, aliases, `disable`, `recommend`, the profile.
 //   Trusted, the file is the `project` layer (`sources.ts`), where the resolvers apply only

@@ -210,13 +210,14 @@ export const serve = ({
       // confined warm media worker (Decision 19). Bound once the service runs.
       let libraryRoots: () => ReadonlyArray<string> = () => [];
       let onOpened: ((projectId: string) => void) | undefined; // re-derived reviews (5E Decision 22), bound with the reviews
+      let ingestOpened: ((projectId: string) => void) | undefined; // remote ingest's waiting finishes (Task 7), bound with its wiring
       const looked = new LookedProjects(); // the projects that ran a look: their close retires the warm media workers
       let retireWarm: ((projectId: string) => void) | undefined; // bound with the engine (retireClosedLooks)
       const pluginRootsChanged = rootsSignal(); // the plugin host's server roots are read again after it (#697)
       const media = mediaWiring(mediaCache, tickets, (m) => logSink("warning", m), realPathNative(serverData), controlStore.db, previewHarness, Context.get(control, AuditTag), () => analyses.cache); // proxies, media URLs (6B-1 Tasks 14, 17), vetted originals (6E Task 25)
       media.onPendingFolders(pluginRootsChanged.bump); // a folder pending in the probe ledger is a root at once (#761)
       const registryContext = yield* Layer.build(
-        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, reservedTxId: media.reservedTxId, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
+        layerProjectRegistry(serverData, { ...registry, libraryUse: (ids, projectId) => releaseAll([libraryHold?.(ids), mediaCache.holdProject(projectId), { release: () => retireWarm?.(projectId) }]), onOpened: (id) => (onOpened?.(id), media.onOpened(id), ingestOpened?.(id)), onRebuilt: media.onRebuilt, onCommitted: media.onCommitted, commitGate: media.commitGate, reservedTxId: media.reservedTxId, rootDirs: media.rootDirs, onRootsChanged: pluginRootsChanged.bump }),
       );
       const projects = Context.get(registryContext, ProjectRegistry);
       // The code plugins' processes (sp8b Tasks 4, 5): the `plugin` family is registered with
@@ -249,7 +250,8 @@ export const serve = ({
       const mediaProxy = yield* Effect.acquireRelease(Effect.sync(() => media.start(engine, library, projects)), (m) => Effect.sync(() => m.capabilities.dispose()));
 
       const audit = Context.get(control, AuditTag);
-      const ingest = yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock, projectOpen: projects.isOpen }); // remote ingest (plan 2026-11-28): sessions and chunk route
+      const ingest = yield* wireIngest({ serverData, control: controlStore, audit, tickets, devices, clock: credentialOptions?.clock, projectOpen: projects.isOpen, registry: projects, libraryRoots: () => libraryRoots() }); // remote ingest (plan 2026-11-28): sessions, chunk route, finish
+      ingestOpened = ingest.opened;
       // Windows: the native pipe listener (Task 11); a client of another user is refused
       // before its first byte and audited.
       // Each project's container SID is allowed on the pipe once its agents get a container.
@@ -343,7 +345,7 @@ export const serve = ({
         tickets,
         connections: everyConnection,
         credentials,
-        revokeDeps,
+        revokeDeps, ingest: { endDevice: ingest.revoke },
         nonces,
         capabilities: CAPABILITIES,
         journal: diagnostics.journal,

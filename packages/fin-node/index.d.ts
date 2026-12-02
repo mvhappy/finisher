@@ -1,5 +1,6 @@
 // The fin-node napi binding's types: only re-exports of the feature files beside it, sorted, as
 // in `index.js`; `errors.d.ts` and `media-jobs.d.ts` are types only.
+export * from "./agent-content.js";
 export * from "./analysis-cache.js";
 export * from "./asset-place.js";
 export * from "./beneath.js";
@@ -23,6 +24,7 @@ export * from "./media-thumbs.js";
 export * from "./models.js";
 export * from "./pipe.js";
 export * from "./plugin-calls.js";
+export * from "./plugin-files.js";
 export * from "./private-fs.js";
 export * from "./probe.js";
 export * from "./registry.js";

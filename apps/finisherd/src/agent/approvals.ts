@@ -7,7 +7,7 @@
 //   "wait, then repeat"). Every other principal keeps 5A's in-memory ask and
 //   `APPROVAL_REQUIRED` (exit 7). **An agent credential with no session** (one a person minted
 //   at the console) keeps 5A's too: there is no session to hold a card, wait on it or be
-//   answered for, so the request is not carried out and the answer says "do not retry". So does
+//   answered for, so the request is not carried out and nothing holds it: the answer's fix says so, and for `default.plugin-egress` names the plugin's tick (`chain/fixes.ts` `approvalRequired`). So does
 //   a session with no run to wait in (idle or interrupted: nothing of it is calling); the
 //   session machine would expire such a card at once.
 // - **Subject.** Written by the server from the request as stage 5 resolved it, never from the
@@ -97,8 +97,6 @@ import { Effect } from "effect";
 import { authDir, readKeyFile, writeKeyFile } from "../auth/keys.ts";
 import type { AgentAsk } from "../chain/chain.ts";
 import type { Ask, PolicyInput } from "../chain/policy.ts";
-import { ulid } from "../control/ulid.ts";
-import { actorFor } from "../diagnostics.ts";
 import { approvalPending } from "../chain/fixes.ts";
 import { resolveWrites } from "../chain/resolve.ts";
 import { ensurePrivateDir } from "../config.ts";
@@ -107,9 +105,10 @@ import { finError, toFinError } from "../errors.ts";
 import { KEY_BYTES } from "../auth/crypto.ts";
 import { heldBudgetCard } from "./budget-card.ts";
 import type { Clock } from "./clock.ts";
+import type { EgressBinding } from "./rules.ts";
 import type { AgentStore } from "./store.ts";
 import { approvalNotFound } from "./session-access.ts";
-import { NEVER_REMEMBERED, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
+import { neverRemembered, notRememberable, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 import { Grants, OpenApprovals } from "./store-approvals.ts";
 import type { AnswerNow } from "./remember.ts";
 import { BUDGETS } from "@finisher/contracts/budgets";
@@ -164,6 +163,12 @@ export interface Subject {
    * command run by a live alias); `text` says it too.
    */
   readonly spelling?: string;
+  /** Every rule the call asked under, sorted (8J Task 4 review, round 3): `rule` names the card, `default.plugin-egress` may ask beside it. */
+  readonly rules?: readonly string[];
+  /** Why it asked, every asked rule named (`Ask.reason`). */
+  readonly reason?: string;
+  /** The plugin egress the card asked for (only with `default.plugin-egress` in `rules`): what a remembered allow of it is bound to (`remember.ts`). */
+  readonly egress?: EgressBinding;
 }
 
 /** A `plugin.command.run` call's spelling when it is not `command` (#727). */
@@ -206,14 +211,7 @@ export interface Approvals {
   answer(id: string, decision: ApprovalDecision, by: Principal, remember?: RememberScope): Effect.Effect<Answered, FinError>;
 }
 
-export { isWorkspaceCard, REMEMBER_SCOPES, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
-
-/** `INVALID_REQUEST {reason: notRememberable}`: an answer with `remember` on a card no rule could lift. */
-export function notRememberable(a: Pick<Approval, "id"> & { readonly subject?: unknown }): FinError {
-  const rpc = (a.subject as { rpc?: unknown } | null | undefined)?.rpc;
-  const why = typeof rpc === "string" && NEVER_REMEMBERED.has(rpc) ? `its grant is the one list it shows (${rpc})` : "the session's shell is unconfined";
-  return finError("INVALID_REQUEST", `approval ${a.id} cannot be remembered: no rule could lift it (${why})`, { field: "remember", reason: "notRememberable", approval: a.id }, "answer without remember");
-}
+export { isWorkspaceCard, notRememberable, REMEMBER_SCOPES, rememberable, scopeRefused, scopesOf } from "./remember-scopes.ts";
 
 /** What a `remember` wrote, how to take it back when the answer is refused, and how to audit it once the answer is recorded. */
 export interface Remembered {
@@ -273,7 +271,7 @@ export function subjectOf(r: { command: string; tag: FinRpcTag | string; payload
   const spelling = spellingOf(r.command, r.tag, r.payload);
   const full = `${r.command}${spelling === undefined ? "" : ` (called as ${spelling})`} ${json.slice(0, TEXT_MAX)}${branches.length === 0 ? "" : ` on ${branches.join(", ")}`}`;
   const text = full.length > TEXT_MAX ? `${full.slice(0, TEXT_MAX - 1)}…` : full;
-  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || NEVER_REMEMBERED.has(r.tag) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }), ...(r.portableOnly === true ? { portableOnly: true as const } : {}) };
+  const base = { command: r.command, rpc: r.tag, branches, rule: r.rule, layer: r.layer, text, ...(spelling === undefined ? {} : { spelling }), ...(r.escalation === undefined ? {} : { escalation: r.escalation }), ...(r.remember === false || neverRemembered(r.tag) || neverRemembered(r.command) ? { remember: false as const } : {}), ...(r.portable === undefined ? {} : { portable: r.portable }), ...(r.portableOnly === true ? { portableOnly: true as const } : {}) };
   const offered = { ...(r.workspace === undefined ? {} : { workspace: r.workspace }), rememberScopes: scopesOf({ subject: { ...base, workspace: r.workspace }, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) }) };
   if (Buffer.byteLength(json, "utf8") <= ARGS_DISPLAY_MAX) return { ...base, ...offered, args };
   // A cut through a multi-byte character decodes as U+FFFD: dropped.
@@ -289,11 +287,12 @@ function framed(h: ReturnType<typeof createHmac>, s: string): void {
 }
 
 /** The keyed hash of a request's full arguments (`requestArgs`, never a capped card's; module docs). */
-export function argsHash(key: Buffer, s: Pick<Subject, "command" | "rpc" | "args" | "branches">): string {
+export function argsHash(key: Buffer, s: Pick<Subject, "command" | "rpc" | "args" | "branches"> & { readonly bound?: string }): string {
   const h = createHmac("sha256", key).update(HASH_LABEL, "ascii");
   framed(h, s.command);
   framed(h, s.rpc);
   framed(h, canonicalJson({ args: s.args, branches: s.branches }));
+  if (s.bound !== undefined) framed(h, s.bound);
   return `hmac-sha256:${h.digest("hex")}`;
 }
 
@@ -546,53 +545,25 @@ export function agentAsk(approvals: Pick<Approvals, "ask">, sessions: AskSession
     });
 }
 
-/** A request's card and its hash, as the ask writes them and a grant is looked up by. */
-function cardOf(input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>, key: Buffer): Effect.Effect<{ subject: Subject; hash: string }, FinError> {
+/** What a card is written from: the chain's ask with the rule that names it. */
+export type CardAsk = Required<Pick<Ask, "command" | "rule" | "layer">> & Partial<Pick<Ask, "reason" | "rules" | "authorization" | "egress" | "tick">>;
+
+/** A request's card and its hash, as the ask writes them and a grant is looked up by (`grant-port.ts`). */
+export function cardOf(input: PolicyInput, ask: CardAsk, key: Buffer): Effect.Effect<{ subject: Subject; hash: string }, FinError> {
   return Effect.map(
     // A branch that cannot be resolved fails the call: a card must name what it writes.
     resolveWrites(input.rule, input.payload, input.projects),
     (branches) => {
-      const subject = subjectOf({ command: ask.command, tag: input.tag, payload: input.payload, rule: ask.rule, layer: ask.layer, branches });
-      return { subject, hash: argsHash(key, { command: ask.command, rpc: input.tag, args: requestArgs(input.tag, input.payload), branches: subject.branches }) };
+      const shown = subjectOf({ command: ask.command, tag: input.tag, payload: input.payload, rule: ask.rule, layer: ask.layer, branches });
+      const rules = [...new Set([ask.rule, ...(ask.rules ?? [])])].sort();
+      const subject: Subject = { ...shown, rules, ...(ask.reason === undefined ? {} : { reason: ask.reason }), ...(ask.egress === undefined ? {} : { egress: ask.egress }) };
+      // The asked rules and their layer, always (round 4: one rule asking or several, no grant for
+      // one rule set satisfies another), the decided plugin (id, version, grants, entry point; never
+      // its basis) and the plugin's tick epoch are hashed too (8J Task 4 review).
+      const { basis: _basis, ...decided } = ask.authorization ?? {};
+      const extra = { rules, layer: ask.layer, ...(ask.authorization === undefined ? {} : { authorization: decided }), ...(ask.tick === undefined ? {} : { tick: ask.tick }) };
+      const bound = { bound: canonicalJson(extra) };
+      return { subject, hash: argsHash(key, { command: ask.command, rpc: input.tag, args: requestArgs(input.tag, input.payload), branches: subject.branches, ...bound }) };
     },
   );
-}
-
-/**
- * The idempotency key a grant is consumed for (module docs, Decision 10): the payload's
- * `idemKey` (`jobs.submit`, `--idem-key`), else the write's `txId` (`--idem-key`, or `FIN_CALL`
- * under `FIN_CALL_IDEM=1`), else the call's `FIN_CALL`, else a fresh id.
- */
-export function idemOf(input: Pick<PolicyInput, "payload" | "principal" | "headers">): string {
-  const p = plain(input.payload) ? input.payload : {};
-  const tx = plain(p.tx) ? p.tx : {};
-  const key = typeof p.idemKey === "string" && p.idemKey !== "" ? p.idemKey : undefined;
-  const txId = typeof p.txId === "string" ? p.txId : typeof tx.txId === "string" ? tx.txId : undefined;
-  return key ?? txId ?? actorFor(input.principal, input.headers).actor.call ?? `grant:${ulid()}`;
-}
-
-/** What `commandRules` asks of grants: one consumed for this call, and how to give it back. */
-/** The decision record of a chain call a remembered allow let through (#747): `liftPort`. */
-export type LiftPort = (input: PolicyInput, lift: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<void>;
-
-export type GrantPort = (input: PolicyInput, ask: Required<Pick<Ask, "command" | "rule" | "layer">>) => Effect.Effect<Effect.Effect<void> | undefined, FinError>;
-
-/**
- * The one-time grants for `commandRules` (Decision 10): an agent session's `ask` consumes a
- * matching `allow` answer, if there is one, before the handler; the answer is the effect that
- * restores it (`undefined`: no grant, the call asks). `afterConsume` is a test's crash point.
- */
-export function grantPort(approvals: Pick<AgentApprovals, "takeGrant" | "restoreGrant">, sessions: Pick<AskSessions, "get">, key: Buffer, afterConsume?: (sessionId: string, idem: string) => Promise<void>): GrantPort {
-  return (input, ask) =>
-    Effect.gen(function* () {
-      if (!isAgentSession(input.principal)) return undefined;
-      const s = sessions.get(input.principal.id);
-      if (s === undefined) return undefined;
-      const { hash } = yield* cardOf(input, ask, key);
-      const idem = idemOf(input);
-      const id = yield* approvals.takeGrant(s.id, ask.command, hash, idem);
-      if (id === undefined) return undefined;
-      if (afterConsume !== undefined) yield* Effect.promise(() => afterConsume(s.id, idem));
-      return approvals.restoreGrant(s.id, idem, id);
-    });
 }

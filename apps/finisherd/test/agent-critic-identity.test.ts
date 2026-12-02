@@ -326,10 +326,10 @@ describe("what a session records", () => {
     expect(sessions.map((e) => e.payload.role)).toEqual(["other"]);
   });
 
-  test("an_older_agent_reader_refuses: minReaderVersion is 22, so a format-21 server refuses the database", async () => {
+  test("an_older_agent_reader_refuses: minReaderVersion is 23, so a format-21 server refuses the database", async () => {
     const agent = CONTROL_CHAINS.get("agent")!;
     const core = CONTROL_CHAINS.get("core")!;
-    expect(agent).toMatchObject({ formatVersion: 23, minReaderVersion: 22 });
+    expect(agent).toMatchObject({ formatVersion: 24, minReaderVersion: 23 });
     const dir = join(tmp, "older");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await openControlStore(dir, { serverId: "sid-1", checkpoint: false }).close();
@@ -343,7 +343,7 @@ describe("what a session records", () => {
     } catch (e) {
       err = e;
     }
-    expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "agent", minReaderVersion: 22, readerVersion: 21 }] } });
+    expect(err).toMatchObject({ code: "CONTROL_DB_TOO_NEW", details: { chains: [{ chain: "agent", minReaderVersion: 23, readerVersion: 21 }] } });
   });
 
   test("branch_and_author_keep_local_name (regression guard)", async () => {

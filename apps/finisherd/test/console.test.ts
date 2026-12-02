@@ -16,6 +16,7 @@ import { exitCodeOf } from "@finisher/contracts/errors";
 import { printFailure } from "../src/console/format.ts";
 import { isServeCommand, runConsole } from "../src/console/main.ts";
 import type { Prompt } from "../src/console/prompt.ts";
+import { TEST_TIMEOUT_MS } from "./support/hang-guard.ts";
 import { person } from "./support/person.ts";
 import type { Connection } from "../src/connections.ts";
 import { connectProved, type Exit, ok, type RunningServer, startServer } from "./support/ndjson-client.ts";
@@ -71,7 +72,8 @@ function spawned(argv: string[]): Promise<{ code: number | null; out: string; er
     child.stderr.setEncoding("utf8").on("data", (d: string) => (err += d));
     // What `yes |` would send.
     child.stdin.end("y\ny\ny\n");
-    child.once("exit", (code) => resolve({ code, out, err }));
+    // `close`, not `exit`: stdout can still arrive after the process exits.
+    child.once("close", (code) => resolve({ code, out, err }));
   });
 }
 
@@ -340,20 +342,23 @@ describe("read-only, service and confirmed commands", () => {
     expect(nonsense!.code).toBe(2);
   });
 
-  test("stop_shuts_down_gracefully", async () => {
+  // Two processes start here (the server, then `finisherd stop`), ~1.5 CPU-s each: 2.7 s on a quiet machine, 10 s
+  // beside six CPU burners (#1058; the graceful stop itself took under 0.4 s). So the test takes the run's own timeout
+  // (`hang-guard.ts`), never vitest's 5 s default when it runs without this repository's config.
+  test("stop_shuts_down_gracefully", { timeout: TEST_TIMEOUT_MS }, async () => {
     const s = await start();
-    const exited = new Promise<number | null>((r) => (s.child.exitCode !== null ? r(s.child.exitCode) : s.child.once("exit", r)));
-    const r = await spawned(["stop"]);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain("stopped");
-    expect(await exited).toBe(0);
-    expect(existsSync(join(serverData, "finisherd.json"))).toBe(false);
-    // `fin` is not the owner: `server.stop` is human-only for it.
-    const again = await start();
-    const local = await connectProved(again, "local");
+    // `fin` is not the owner: `server.stop` is human-only for it, and the refused call leaves the server running.
+    // Asked of this server: a second server only for this cost the test another start.
+    const local = await connectProved(s, "local");
     expect(codeOf(await local.call("server.stop", {}))).toBe("HUMAN_ONLY");
     await local.close();
-    expect(again.child.exitCode).toBeNull();
+    expect(s.child.exitCode).toBeNull();
+    const exited = new Promise<number | null>((r) => (s.child.exitCode !== null ? r(s.child.exitCode) : s.child.once("exit", r)));
+    const r = await spawned(["stop"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("stopped");
+    expect(await exited, s.stderr()).toBe(0);
+    expect(existsSync(join(serverData, "finisherd.json"))).toBe(false);
   });
 
   test("audit_purge_with_the_word_typed_is_audited", async () => {
@@ -583,6 +588,13 @@ describe("library commands (plan 5D Task 14)", () => {
     const [off] = await library();
     expect(off).toMatchObject({ hydrate: false, aliases: [] });
     expect(off).not.toHaveProperty("bandwidthMiBs");
+    // The stages a library runs, as the person's (`--stages` or `--default-stages`, not both): what turns a held stage on.
+    expect((await set("--stages", "probe", "--default-stages")).code).toBe(2);
+    const stages = person();
+    const defaults = await run(["library", "set", "Raw", "--default-stages"], stages);
+    expect(defaults.code, defaults.err).toBe(0);
+    expect(stages.shown.join("\n")).toContain("runs the default stages, as yours");
+    expect(await library()).toMatchObject([{ stages: [] }]);
     // Accepting: a directory that is no nested mount forgets nothing; an unknown one is refused; an
     // empty root is accepted harmlessly on a root that holds files.
     // Both can mark files missing, so they take the library's name typed back (as the server

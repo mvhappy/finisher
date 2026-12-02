@@ -46,6 +46,7 @@ use napi_derive::napi;
 use serde_json::json;
 
 mod acl_broker;
+mod agent_content;
 mod analysis;
 mod asset_place;
 mod auto;
@@ -83,6 +84,7 @@ mod pipe_server;
 #[cfg(windows)]
 mod pipe_win;
 mod plugin_calls;
+mod plugin_files;
 mod plugin_outcome;
 mod private_dir;
 mod private_file;
@@ -146,6 +148,11 @@ pub use media::{commit_job_output, materialise_media_inputs};
 pub use models::ModelStore;
 pub use pipe_client::{PipeClient, PipeOpenFlags, pipe_client_open_flags};
 pub use pipe_server::{PipeOptions, PipeServer};
+pub use plugin_files::{
+    PluginFileMoveOptions, PluginFileTask, plugin_file_matches, plugin_file_measure,
+    plugin_file_move, plugin_file_outputs, plugin_file_remove, plugin_file_result_check,
+    plugin_file_stage, plugin_file_sweep,
+};
 pub use private_dir::{PrivateDirReport, check_private_dir, make_private_dir};
 pub use private_file::{PrivateFile, create_private_file};
 pub use read_beneath::{ReadBeneathTask, read_beneath};

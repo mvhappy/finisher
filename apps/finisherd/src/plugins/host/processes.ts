@@ -22,7 +22,9 @@
 //
 // Hook handlers (7F Task 10): `register` also registers the `plugin.hook` kind, which carries
 // this host's handlers (`hooks.ts`, bound to the engine at `bind`) for the hook engine.
+import { pluginRecordsOf } from "../agent-access.ts";
 import { type FinError, isJobRights, type JobState, type JobView } from "@finisher/contracts";
+import { advisoriesHold } from "../advisories.ts";
 import { type Journal, pluginHostFeatures } from "@finisher/fin-node";
 import { diagnostics } from "../provenance.ts";
 import { Effect, Fiber } from "effect";
@@ -54,6 +56,7 @@ import { forgetColdJob } from "./cold.ts";
 import { crashLoopError, splitVia } from "./program.ts";
 import type { JobRights, Permission, PluginContext } from "@finisher/core-types";
 import { type Invoker, rightsFor, type SessionReach } from "./rights.ts";
+import type { EnablerReach } from "../../library/stage-enablers.ts";
 
 /**
  * The host API a code plugin must accept to be enabled (sp8b Decision 14): 1.2 consumes hooks
@@ -240,6 +243,7 @@ export function makePluginHost(d: PluginHostDeps) {
     return rightsFor({ invoker, grants, class: cls, sessionRoot, generation: generations.of(cls) });
   };
   const looped = (id: string, scope: string): boolean => d.tables.crashLoops.looped(id, scope);
+  const egressRecords = pluginRecordsOf(d.tables);
   const pluginHooks = makePluginHooks({ serverData: d.serverData, tables: d.tables, rightsOf, rootsOf, looped });
 
   const matcher = (id: string, version?: string) => (plugin: string) => (version === undefined ? plugin.startsWith(`${id}@`) : plugin === `${id}@${version}`);
@@ -395,6 +399,8 @@ export function makePluginHost(d: PluginHostDeps) {
   });
 
   const host = {
+    /** Whether a library stage's enabler reaches its library (set by `handler-ctx.ts`): a stage's job is held at dispatch without it (`program.ts` `stageHeld`). */
+    stageReach: undefined as EnablerReach | undefined,
     /**
      * Registers the `plugin` family and the `plugin.hook` kind (before the engine starts) and
      * empties the keys' temp and moves the `pluginData` layout before #310 (`registerPluginFamily`).
@@ -407,6 +413,11 @@ export function makePluginHost(d: PluginHostDeps) {
         serverData: d.serverData,
         installed: (id) => d.tables.installedFull(id),
         looped,
+        // An agent's job runs only as its call was decided (8J Task 4 review, `program.ts` `egressRefusal`).
+        records: (id) => egressRecords.of(id),
+        stageReach: () => host.stageReach,
+        // A trust root unread at start holds its plugins' jobs until a sweep reads it (review, codex).
+        held: advisoriesHold(d.tables),
         onJobKey,
         rootSessionOf,
         generations,
