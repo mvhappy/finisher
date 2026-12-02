@@ -427,7 +427,11 @@ if [ "$1" = --version ]; then echo "2.1.321 (Claude Code)"; else echo '{"loggedI
       chmodSync(bin, 0o755);
       // Windows' path as Windows spells it, resolved to this host's copy (`realpath`, `isFile`).
       const named = platform === "win32" ? "C:\\Claude\\claude.exe" : bin;
-      const d = deps("", { platform, settings: () => ({ enabled: true, path: named }), isFile: () => true, realpath: () => bin });
+      // Its home fully qualified as Windows requires (#831: a POSIX `/x` is the current drive's
+      // there, refused `relativeHome`): the UNC spelling `//<first>/<second>/…`, which this host
+      // reads as the same folder, so the fake still finds the sign-in in it.
+      const sandbox = platform === "win32" ? { ...sandboxDeps(), parent: { ...parent(), CLAUDE_CONFIG_DIR: `/${cliHome()}` } } : sandboxDeps();
+      const d = deps("", { platform, sandbox, settings: () => ({ enabled: true, path: named }), isFile: () => true, realpath: () => bin });
       writeFileSync(join(cliHome(), ".claude.json"), JSON.stringify({ numStartups: 1 }));
       invalidateClaudeDetection();
       const line = await Effect.runPromise(claudeProviderInfo(d));
