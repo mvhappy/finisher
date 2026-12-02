@@ -199,6 +199,18 @@ export interface ChainOptions {
   readonly read?: HeadRead;
 }
 
+/** The key of a handler call's `spendGrant` (the chain's own, per call). */
+const SPEND: unique symbol = Symbol("finisherd.chainSpend");
+
+/**
+ * Tells the chain that what its policy stage took for this call is spent, whatever the handler
+ * answers next (a one-time grant is not given back): called before plugin code can run (8J Task 4
+ * review). Outside the chain it does nothing.
+ */
+export function spendGrant(options: object): void {
+  (options as { [SPEND]?: () => void })[SPEND]?.();
+}
+
 /** The chain's options of a handler call; `undefined` outside the chain (a write then refuses). */
 export function chainOf(options: object): ChainOptions | undefined {
   const o = options as Partial<ChainOptions>;
@@ -317,6 +329,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
         facts: resolved.facts,
         headers,
         reviews: deps.reviews,
+        origin,
         ...(host === undefined || tag !== "tx.commit" ? {} : { host }),
       };
       const outcome = yield* runPolicies(policies, input);
@@ -348,7 +361,7 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
       const seen: { readonly payload: unknown; readonly seen?: SeenStamp } | undefined = tag !== "tx.commit" ? undefined : deps.seen === undefined ? { payload: dropSeenRev(principal, stamped) } : yield* stampSeen(deps.seen, principal, author, stamped, host?.seen);
       const credential = credentialOf(principal);
       const guard: WriteGuard = credential === undefined ? outcome.guard : { ...outcome.guard, credential };
-      return { payload: seen?.payload ?? (tag === "tx.commit" ? dropSeenRev(principal, stamped) : stamped), guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen, read: outcome.read };
+      return { payload: seen?.payload ?? (tag === "tx.commit" ? dropSeenRev(principal, stamped) : stamped), guard, principal, facts: resolved.facts, openedProject: resolved.openedProject, projects: resolved.projects, undo: outcome.undo, origin, seen: seen?.seen, read: outcome.read, authorization: outcome.authorization };
     });
     return Effect.tapError(stages, deny(tag, principal, deps.connections.transport));
   };
@@ -374,15 +387,20 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     origin: c.origin,
     ...(c.seen === undefined ? {} : { seen: c.seen }),
     // Always this call's: options a handler forwards into another chained call (the plugin
-    // host's `tx.commit`) never carry the outer call's read into it.
+    // host's `tx.commit`) never carry the outer call's read into it, nor its decided plugin.
     read: c.read,
+    authorization: c.authorization,
   });
   /** A refusal counted in `rpc.stats` (streams too: only their refusals, review M5). */
   const counted = (tag: FinRpcTag, payload: unknown, clientId: number, headers: unknown, host?: HostCommit) =>
     Effect.catchCause(check(tag, payload, clientId, headers, host), (cause) => timed(tag, Effect.failCause(cause)));
-  /** The handler's typed failure gives back what the policy stage took (unless it may have committed). */
-  const undoing = (c: Checked, self: Effect.Effect<unknown, FinError>) =>
-    c.undo === undefined ? self : Effect.tapError(self, (e) => (MAYBE_COMMITTED.has(e.code) ? Effect.void : c.undo!));
+  /**
+   * The handler's typed failure gives back what the policy stage took, unless it may have
+   * committed, or the handler said it spent it (`spendGrant`: plugin code may have run, 8J Task 4
+   * review): a one-time grant is then used up, whatever the call answers.
+   */
+  const undoing = (c: Checked, self: Effect.Effect<unknown, FinError>, spent: { done: boolean }) =>
+    c.undo === undefined ? self : Effect.tapError(self, (e) => (MAYBE_COMMITTED.has(e.code) || spent.done ? Effect.void : c.undo!));
 
   const out: Record<string, Handler> = {};
   for (const [tag, handler] of Object.entries(handlers) as Array<[FinRpcTag, Handler]>) {
@@ -395,9 +413,11 @@ export function withChain<H extends object>(handlers: H, deps: ChainDeps): H {
     }
     const chained: Handler = (payload, options) =>
       Effect.scoped(
-        Effect.flatMap(counted(tag, payload, options.client.id, options.headers, hostCommitOf(options)), (c) =>
-          Effect.flatMap(undoing(c, handler(c.payload, optionsOf(options, c)) as Effect.Effect<unknown, FinError>), after(tag, c, options.headers)),
-        ),
+        Effect.flatMap(counted(tag, payload, options.client.id, options.headers, hostCommitOf(options)), (c) => {
+          const spent = { done: false };
+          const o = { ...optionsOf(options, c), [SPEND]: () => void (spent.done = true) };
+          return Effect.flatMap(undoing(c, handler(c.payload, o) as Effect.Effect<unknown, FinError>, spent), after(tag, c, options.headers));
+        }),
       );
     // The server forks a wrapped call's fiber uninterruptible: no window before its first step.
     out[tag] = DETACHED_RPCS.has(tag) ? (payload, options) => Rpc.wrap({ uninterruptible: true })(chained(payload, options) as Effect.Effect<unknown, FinError>) : chained;

@@ -714,8 +714,8 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     const job = (plugin: string) => ({ id: "j", via: { plugin: `${plugin}@1.0.0` } }) as unknown as JobView;
     expect(held(tables.installedFull("@acme/tool")!)).toMatchObject({ code: "PLUGIN_RUNTIME_UNAVAILABLE", details: { plugin: "@acme/tool", reason: "advisoriesUnread" } });
     expect(held(tables.installedFull("@acme/spare")!)).toBeUndefined();
-    expect(jobRow((id) => tables.installedFull(id), job("@acme/tool"), undefined, held)).toMatchObject({ error: { code: "PLUGIN_RUNTIME_UNAVAILABLE" } });
-    expect("row" in jobRow((id) => tables.installedFull(id), job("@acme/spare"), undefined, held)).toBe(true);
+    expect(jobRow((id) => tables.installedFull(id), job("@acme/tool"), undefined, undefined, undefined, held)).toMatchObject({ error: { code: "PLUGIN_RUNTIME_UNAVAILABLE" } });
+    expect("row" in jobRow((id) => tables.installedFull(id), job("@acme/spare"), undefined, undefined, undefined, held)).toBe(true);
     // A later sweep that reads it lets them run again.
     s.native.revocations = lookup;
     await run(s.plugins.applyAdvisories());

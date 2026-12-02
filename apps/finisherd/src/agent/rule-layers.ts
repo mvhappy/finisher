@@ -1,5 +1,7 @@
 // The rule layers as the server holds them (sub-project 7B; spec §7.2; `rules.ts` module docs): every
-// applicable rule of a call from the managed, local, project, user and role layers, with what the
+// applicable rule of a call from the managed, local, project, user, role and default layers (the
+// last the server's compiled-in rules, `default-rules.ts`, for every call with or without a
+// session: 8J Task 4), with what the
 // proven remembered allows among them may lift (moved from `rules.ts`, #687 P5). A rule naming
 // `where.costOver` is logged once per load (#185, `rules-unknown-where.ts` `UnknownWhereLog`): the
 // server's own layers at start (`sayUnknownWhere`), and whatever a call's layers bring after.
@@ -14,10 +16,11 @@ import type { Late } from "./path-identity.ts";
 import type { PathWorker } from "./path-worker.ts";
 import { bindPortable, isPortable, isWorkspaceDeny } from "./portable-names.ts";
 import { bindingFor, isRootCommand, type MappedRoot, type RootRegistry, rootOf } from "./portable-roots.ts";
+import { DEFAULT_RULES } from "./default-rules.ts";
 import type { Role } from "./roles.ts";
 import type { LocalRule, RuleStore } from "./rule-store.ts";
 import { UnknownWhereLog } from "./rules-unknown-where.ts";
-import type { Lifts, RememberedScope } from "./rules.ts";
+import type { EgressBinding, Lifts, RememberedScope } from "./rules.ts";
 import { managedRules, NO_PROJECT_RULES, projectFiles, projectLayer, type ProjectRules, projectRules, pruneRemembered, RULES_FILE, unreadable, userRules } from "./trust.ts";
 
 /** Where a call stands for the rule layers. */
@@ -69,7 +72,7 @@ export interface LayeredRulesDeps {
   readonly worker?: PathWorker;
 }
 
-/** The five layers as the server holds them (module docs; `trust.ts` for the files). */
+/** The six layers as the server holds them (module docs; `trust.ts` for the files). */
 export class LayeredRules implements RuleSource {
   readonly #d: LayeredRulesDeps;
   readonly #unknownWhere: UnknownWhereLog | undefined;
@@ -148,6 +151,13 @@ export class LayeredRules implements RuleSource {
     return { ...layered, rules: [unreadable("project", RULES_FILE), ...layered.rules], late: { what: "rulesFile" } };
   }
 
+  /** A per-plugin allow's approved egress (`RememberedScope.egress`, agent 0023); none for any other. */
+  #egressOf(layer: "local" | "project", projectId: string, r: Rule): { readonly egress?: EgressBinding } {
+    if (!r.command.startsWith("plugin:")) return {};
+    const egress = this.#d.store.egressOf(layer, projectId, r.id);
+    return egress === undefined ? {} : { egress };
+  }
+
   #layers(ctx: RuleContext): Layered {
     const ids = idsOf(ctx);
     const projects = new Map(ids.map((id) => [id, this.project(id, ctx.files)]));
@@ -161,7 +171,7 @@ export class LayeredRules implements RuleSource {
     for (const r of local.values()) {
       const bound = r.projectId ?? (r.sessionId === undefined ? undefined : ctx.session?.projectId);
       if (bound !== undefined) projectOf.set(r, bound);
-      if (r.projectId !== undefined && this.#d.store.proves(r, undefined)) remembered.set(r, { projectId: r.projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }) });
+      if (r.projectId !== undefined && this.#d.store.proves(r, undefined)) remembered.set(r, { projectId: r.projectId, ...(r.sessionId === undefined ? {} : { sessionId: r.sessionId }), ...this.#egressOf("local", r.projectId, r) });
     }
     // A project's rules as they apply here: its remembered portable denies bound to its folder (#687 P1), or to their root's (P5).
     const roots = this.roots();
@@ -171,10 +181,10 @@ export class LayeredRules implements RuleSource {
       for (const r of rules) {
         projectOf.set(r, id);
         // A root allow lifts only while its record's binding is the root's mapping now (P5).
-        if (this.#d.store.proves(r, id) && (!isRootCommand(r.command) || boundNow(this.#d.store.bindingOf(id, r.id), bindingFor(roots, r.command)))) remembered.set(r, { projectId: id });
+        if (this.#d.store.proves(r, id) && (!isRootCommand(r.command) || boundNow(this.#d.store.bindingOf(id, r.id), bindingFor(roots, r.command)))) remembered.set(r, { projectId: id, ...this.#egressOf("project", id, r) });
       }
     }
-    const rules = [...managedRules(this.#d.serverData), ...local.values(), ...[...applied.values()].flat(), ...userRules(this.#d.serverData), ...role];
+    const rules = [...managedRules(this.#d.serverData), ...local.values(), ...[...applied.values()].flat(), ...userRules(this.#d.serverData), ...role, ...DEFAULT_RULES];
     // Said once per load, not per call (module docs).
     this.#unknownWhere?.note(rules, projectOf);
     return {
