@@ -138,6 +138,8 @@ export declare class Registry {
 
 /**
  * Validates the unpacked plugin in `dir` offline (`source`: `registry`, the default,
- * `bundled`, `dev` or `local`, a person's own pack); resolves to the `ValidationReport` JSON.
+ * `bundled`, `dev` or `local`, a person's own pack); resolves to the `ValidationReport` JSON
+ * (no manifest file: a report `{reason: missing}`). Rejects with `IO_ERROR` when the manifest is
+ * there but cannot be read, so a transient error is never reported as a missing manifest.
  */
 export declare function validateManifest(dir: string, source?: "registry" | "bundled" | "dev" | "local"): Promise<string>;

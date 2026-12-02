@@ -18,6 +18,7 @@ mod content;
 mod host;
 mod lifecycle;
 mod log;
+mod manifest_read;
 mod provenance;
 mod registries;
 
@@ -39,6 +40,7 @@ use serde_json::json;
 use crate::worker::Worker;
 use crate::{encode, guarded, reject};
 use log::{About, action_name, lifecycle};
+use manifest_read::manifest_bytes;
 
 fn core(e: RegistryError) -> CoreError {
     CoreError {
@@ -529,8 +531,8 @@ fn remove(
 }
 
 /// Validates the unpacked plugin in `dir` (`source`: `registry`, the default, `bundled`, `dev`
-/// or `local`, a person's own pack); resolves to the `ValidationReport` JSON. Offline: nothing is fetched or run.
-#[allow(clippy::disallowed_methods)] // a plugin source directory, never a library path
+/// or `local`, a person's own pack); resolves to the `ValidationReport` JSON, or rejects with
+/// `IO_ERROR` when the manifest is there but cannot be read. Offline: nothing is fetched or run.
 #[napi(catch_unwind, ts_return_type = "Promise<string>")]
 pub fn validate_manifest<'e>(
     env: &'e Env,
@@ -553,8 +555,14 @@ pub fn validate_manifest<'e>(
             }
         };
         let root = PathBuf::from(&dir);
-        let report = match std::fs::read(root.join(MANIFEST_FILE)) {
-            Err(_) => ValidationReport {
+        let bytes = manifest_bytes(&root).map_err(|e| {
+            reject(
+                CoreError::new("IO_ERROR", format!("{dir}: {MANIFEST_FILE}: {e}"))
+                    .with_details(json!({ "path": MANIFEST_FILE, "reason": "read" })),
+            )
+        })?;
+        let report = match bytes {
+            None => ValidationReport {
                 ok: false,
                 manifest: None,
                 errors: vec![fin_plugin_api::Invalid {
@@ -566,7 +574,7 @@ pub fn validate_manifest<'e>(
                         .unwrap_or_default(),
                 }],
             },
-            Ok(bytes) => {
+            Some(bytes) => {
                 let files = fin_registry::plan::DirFiles(&root);
                 match validate(&bytes, &files, &host::ctx(source, node)) {
                     Ok(m) => ValidationReport {

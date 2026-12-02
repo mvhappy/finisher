@@ -335,6 +335,18 @@ mod tests {
         assert_eq!(v["gap"], json!("1/2"));
         assert!(v.get("id").is_none());
         assert!(v["text"].is_object());
+        // A positional `text` (the `TextStyle` fields in order) is served as the object.
+        const TEXT: &str = r#""text": { "family": "Inter", "weight": 700, "italic": false, "size": 72.0, "lineHeight": 1.2, "letterSpacing": 0.0, "align": "center" }"#;
+        assert!(bold.contains(TEXT));
+        let positional = bold.replace(
+            TEXT,
+            r#""text": ["Inter", 700, false, 72.0, 1.2, 0.0, "center"]"#,
+        );
+        let v = canonical_style_value(positional.as_bytes()).expect("a positional style");
+        assert_eq!(
+            v["text"],
+            json!({ "family": "Inter", "weight": 700, "italic": false, "size": 72.0, "lineHeight": 1.2, "letterSpacing": 0.0, "align": "center" })
+        );
         // A style file with an `id` is refused, as validation refuses it.
         assert!(canonical_style_value(br#"{"id": "x", "name": "Bold"}"#).is_err());
         assert!(canonical_style_value(b"[]").is_err());
