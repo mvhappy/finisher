@@ -65,8 +65,9 @@ export interface RuleFacts {
    */
   readonly indexedDir?: boolean;
   /**
-   * `projectReach`: the folder of each project the call names, captured at resolution (the open
-   * project's, else its indexed one, which the authoriser checks against a device's roots). The
+   * `projectReach`: the folder of each project the call names, captured at resolution as its
+   * canonical path (the open project's, else its indexed one, which the authoriser checks against
+   * a device's roots exactly as captured). The
    * handler reads and writes that folder and never looks the project up again (the index may
    * change while the call waits); a project with none captured is read as having no folder.
    */

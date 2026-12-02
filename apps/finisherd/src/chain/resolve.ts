@@ -233,11 +233,15 @@ export function resolve(
       const v = field(payload, "projectId");
       if (typeof v === "string") {
         projects.push(v);
-        // The folder is captured now, open or indexed: the handler uses it and never looks it up again.
+        // The folder is captured now, open or indexed, as its canonical path (links on the way
+        // resolved once, here): that path is what the authoriser checks and what the handler reads
+        // and writes, never looked up or resolved again. One that does not resolve (gone, or with
+        // no UTF-8 spelling) is not captured, so nothing of the project is read or written.
         const open = deps.isOpen(v);
         const dir = open ? deps.dirOf(v) : deps.indexedDirOf?.(v);
         if (!open) facts = { ...facts, indexedDir: true };
-        if (dir !== undefined) facts = { ...facts, projectDirs: { ...facts.projectDirs, [v]: dir } };
+        const real = dir === undefined ? undefined : yield* canonicalKnown(dir);
+        if (real !== undefined) facts = { ...facts, projectDirs: { ...facts.projectDirs, [v]: real } };
       }
     }
     // A job's project is checked for reach; nothing is opened for it.

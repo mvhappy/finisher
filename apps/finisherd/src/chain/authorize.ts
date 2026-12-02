@@ -134,7 +134,13 @@ export function authorize(
         for (const id of resolved.projects) {
           // An `indexedDir` call checks the folder its handler will use (`projectDirs`, captured at
           // resolution); one with none captured uses no folder, so there is nothing to check.
-          const dir = resolved.facts.indexedDir === true ? resolved.facts.projectDirs?.[id] : deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
+          if (resolved.facts.indexedDir === true) {
+            // Already canonical (resolution resolved it once): checked exactly as the handler will use it.
+            const captured = resolved.facts.projectDirs?.[id];
+            if (captured !== undefined) checks.push({ path: captured, shown: captured });
+            continue;
+          }
+          const dir = deps.isOpen(id) ? undefined : deps.indexedDirOf?.(id);
           // Read as bytes (#543): one with no UTF-8 spelling is checked as inside no root, so refused.
           if (dir !== undefined) checks.push({ path: (yield* canonicalKnown(dir)) ?? unspellable(dir), shown: dir });
         }

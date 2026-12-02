@@ -155,6 +155,10 @@ function namesProject(project: NonNullable<WriteAsk["project"]>, env: PathEnv): 
  * the file, reads, hashes and closes it, then the rename runs; an edit (an editor's atomic save
  * included) that lands anywhere from that final `open` to the `rename` is replaced, and a folder
  * swapped after the last project check is written into. `remember` has always had that window.
+ * The same holds for the folders above the file: a `customise.set` path is the canonical folder
+ * captured and checked at resolution, so a link on the way retargeted later changes nothing; a
+ * parent folder renamed or swapped for another between the last check and the rename is that
+ * same window, and is not closed either.
  */
 export function writeFileAsk(w: WriteAsk, env: PathEnv): Wrote {
   const { path } = w;

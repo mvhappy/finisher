@@ -4,7 +4,7 @@
 // facts are given (their validation is fin-plugin-api's and Task 7's).
 
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -75,7 +75,7 @@ const SETTINGS = [
 /** A pack installed but switched off: its settings are still its own to edit or remove. */
 const OFF_ROW = { id: "@acme/off", version: "1.0.0", dir: join("store", "off"), kind: "content", enabled: false, state: "active", source: "registry" } as const;
 
-function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () => Promise<void>; index?: (id: string) => string | undefined; late?: "landed" | "lost" | "other"; around?: <T>(p: string, f: () => T) => T; prompts?: (projectId?: string, dir?: string) => { settings: string[]; project: string[]; bundle: string[] } } = {}) {
+function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () => Promise<void>; index?: (id: string) => string | undefined; late?: "landed" | "lost" | "other" | "first"; around?: <T>(p: string, f: () => T) => T; prompts?: (projectId?: string, dir?: string) => { settings: string[]; project: string[]; bundle: string[] } } = {}) {
   const store = new CustomiseStore({ db, tx: (f) => f() }, () => 1000);
   const local = new LocalPacks({ serverData: sd, validate: async () => ({ ok: false, errors: [] }), canonical: { style: (b) => b, template: (b) => b as never } });
   // The project index (`over.index` changes it under a call).
@@ -91,6 +91,7 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
     ...(over.prompts === undefined ? {} : { prompts: over.prompts }),
   });
   const env = over.around === undefined ? hostEnv() : { ...hostEnv(), around: over.around };
+  let lateDone = false;
   const writer = new LayerWriter({
     serverData: sd,
     store,
@@ -111,6 +112,11 @@ function harness(over: { packs?: boolean; beforeWrite?: () => void; gate?: () =>
         await over.gate?.();
         // A reply past the worker's deadline (`LATE`): after the write landed, or with nothing written.
         if (over.late === "lost") return "late";
+        // Only the first write answers late (nothing written); the ones after it run as usual.
+        if (over.late === "first" && !lateDone) {
+          lateDone = true;
+          return "late";
+        }
         // Someone else writes the very same bytes; this job never ran.
         if (over.late === "other") {
           writeFileSync(w.path, w.bytes ?? new Uint8Array());
@@ -862,10 +868,15 @@ describe("customise RPCs: fourth-review fixes", () => {
       writeJson(projectFile(P), { values: {} });
       let index = join(projects, P);
       const h = harness({ index: (id) => (id === P ? index : undefined) });
+      // The folder the snapshot is built from, as the handler passes it.
+      const built: Array<string | undefined> = [];
+      const build = h.sources.build.bind(h.sources);
+      h.sources.build = (id, at = {}) => (built.push(at.dir), build(id, at));
       // The index moves to B (outside the device's roots, naming the same project) once authorized.
       const call = await chained("customise.set", { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }, () => index, h);
       index = b;
       await Effect.runPromise(call);
+      expect(built).toEqual([realpathSync(join(projects, P))]);
       expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:night" } });
       expect(readJson(join(b, PROJECT_CUSTOMISE_FILE))).toEqual({ values: {} });
     } finally {
@@ -947,6 +958,61 @@ describe("customise RPCs: fourth-review fixes", () => {
       expect(rows.map((r) => [r.kind, r.outcome, r.details.key])).toEqual([["customise.set", "unknown", "ui.theme"]]);
     });
   }
+
+  test("a_queued_write_goes_to_the_canonical_folder_that_was_checked", async () => {
+    // P's folder is reached through a link; a second copy of P sits elsewhere inside the roots.
+    const realA = join(projects, "real-a");
+    const realB = join(projects, "real-b");
+    for (const d of [realA, realB]) {
+      writeJson(join(d, "finisher.project.json"), { id: P });
+      writeJson(join(d, PROJECT_CUSTOMISE_FILE), { values: {} });
+    }
+    const link = join(projects, "link");
+    symlinkSync(realA, link);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let gated = true;
+    let entered = false;
+    const h = harness({ index: (id) => (id === P ? link : undefined), gate: () => (gated ? ((gated = false), (entered = true), gate) : Promise.resolve()) });
+    const first = Effect.runPromise(await chained("customise.set", { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:night" }, () => link, h));
+    await expect.poll(() => entered).toBe(true);
+    const second = Effect.runPromise(await chained("customise.set", { layer: "project", projectId: P, key: "ui.layout", value: "@acme/brand:wide" }, () => link, h));
+    await expect.poll(() => h.writer.queued("project", P)).toBe(2);
+    // The link now leads to the other copy while both writes wait.
+    rmSync(link);
+    symlinkSync(realB, link);
+    release();
+    await first;
+    await second;
+    expect(readJson(join(realA, PROJECT_CUSTOMISE_FILE))).toEqual({ values: { "ui.theme": "@acme/brand:night", "ui.layout": "@acme/brand:wide" } });
+    expect(readJson(join(realB, PROJECT_CUSTOMISE_FILE))).toEqual({ values: {} });
+  });
+
+  test("writes_queued_behind_a_late_one_run_in_order", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let gated = true;
+    let entered = false;
+    const { h, writer } = harness({ late: "first", gate: () => (gated ? ((gated = false), (entered = true), gate) : Promise.resolve()) });
+    writeJson(projectFile(P), { values: {} });
+    const late = Effect.runPromise(Effect.flip(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:first" })));
+    await expect.poll(() => entered).toBe(true);
+    const a = Effect.runPromise(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:a" }));
+    await expect.poll(() => writer.queued("project", P)).toBe(2);
+    const b = Effect.runPromise(set(h, { layer: "project", projectId: P, key: "ui.theme", value: "@acme/brand:b" }));
+    await expect.poll(() => writer.queued("project", P)).toBe(3);
+    release();
+    expect((await late).details).toMatchObject({ reason: "late" });
+    await a;
+    await b;
+    // First in, first out: `a` then `b`, so `b` is the file's value.
+    expect(rows.map((r) => [r.outcome, r.details.value])).toEqual([
+      ["unknown", "@acme/brand:first"],
+      ["ok", "@acme/brand:a"],
+      ["ok", "@acme/brand:b"],
+    ]);
+    expect(readJson(projectFile(P))).toEqual({ values: { "ui.theme": "@acme/brand:b" } });
+  });
 
   test("aborted_waiters_leave_the_queue", async () => {
     let release!: () => void;
