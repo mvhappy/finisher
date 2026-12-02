@@ -4,7 +4,7 @@
 //! changed, which the op did not do in its own frame, is `SAME_EDGE` blamed on that record.
 //! Stale commits, merges and cherry-picks all rebase through the same engine.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::moves::{move_to, slide};

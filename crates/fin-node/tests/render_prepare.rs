@@ -181,7 +181,7 @@ fn params(r: &Read, from: Rational, to: Rational) -> RenderParams {
         timeline: "tl1".into(),
         from,
         to,
-        template: template::find("av1-web").unwrap().clone(),
+        template: template::fixture("av1-web").unwrap().clone(),
         pack: None,
         purpose: RenderPurpose::Export,
         out_name: "export.mp4".into(),
@@ -884,7 +884,7 @@ fn prepare_refuses_a_template_this_build_cannot_produce() {
     if !cfg!(target_os = "linux") {
         return;
     }
-    p.template = template::find("master-16x9-1080p").unwrap().clone();
+    p.template = template::fixture("master-16x9-1080p").unwrap().clone();
     let dir = job_in(&tmp);
     assert_eq!(
         run(&rd, &p, &dir).unwrap_err().code,
@@ -1146,7 +1146,7 @@ fn plan_of_a_refused_template_has_no_software_list() {
     caps.codecs[0].backends.retain(|b| b.name != "svt-av1");
     caps.encoders.retain(|e| e.backend != "svt-av1");
     assert_eq!(plan_of(&p, Some(&caps)), (vec![], None));
-    p.template = template::find("av1-web").unwrap().clone();
+    p.template = template::fixture("av1-web").unwrap().clone();
     let (q, software) = plan_of(&p, None);
     assert!(q.is_empty());
     assert_eq!(software, Some(vec!["svt-av1".to_string()]));

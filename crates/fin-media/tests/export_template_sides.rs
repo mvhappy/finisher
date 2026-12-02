@@ -38,7 +38,7 @@ fn nested(mut b: Value) -> Value {
 }
 
 fn sides(templates: Value) -> Vec<TemplateSide> {
-    template_sides(&facts(templates), template::find("av1-web").unwrap())
+    template_sides(&facts(templates), template::fixture("av1-web").unwrap())
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn template_side_takes_a_nested_group_target_and_the_max_per_asset() {
         ]
     );
     // At 4K (`master-16x9-2160p`, out 3840 × 2160) the same group's target doubles: 2048.
-    let t4k = template::find("master-16x9-2160p").unwrap();
+    let t4k = template::fixture("master-16x9-2160p").unwrap();
     let f = facts(json!([nested(bound(
         "g2",
         "t1",
@@ -116,7 +116,7 @@ fn a_nested_timeline_of_the_roots_resolution_takes_its_group_target() {
         width: 1280,
         height: 721,
     };
-    let t = template::find("master-16x9-1080p").unwrap();
+    let t = template::fixture("master-16x9-1080p").unwrap();
     let timeline = fin_media::Size::new(1280, 721);
     let out = fin_media::export::fit::fit_inside(
         timeline,
@@ -151,7 +151,7 @@ fn template_side_clamps_at_8192() {
     );
     // A nested 8000² timeline in a 1080p root rendered at 4K: k = 2, its 16000² target clamped
     // to 8192² (a factor 8192/8000 over the nested frame), a full-frame 512² template at 15.6.
-    let t4k = template::find("master-16x9-2160p").unwrap();
+    let t4k = template::fixture("master-16x9-2160p").unwrap();
     let b = nested(bound("g1", "t1", (512, 512), 8000.0 / 512.0, (8000, 8000)));
     let f = facts(json!([b]));
     let target = fin_media::export::template_sides::frame_target(

@@ -1,7 +1,7 @@
 //! Per-track, per-entity conflict rules (spec §4.3, Decision 17): footprints and
 //! `entity_conflict`.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

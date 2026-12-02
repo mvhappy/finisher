@@ -4,7 +4,7 @@
 // which leaves its helpers unused there.
 #![cfg_attr(feature = "test-skew-breaking", allow(unused_imports, dead_code))]
 
-mod common;
+use crate::common;
 
 use common::*;
 use fin_core::{
