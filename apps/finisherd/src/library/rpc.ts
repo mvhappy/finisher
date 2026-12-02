@@ -59,6 +59,7 @@ export interface LibraryRpcDeps {
  */
 const presentIn = (options: object): boolean => {
   const c = chainOf(options);
+  // person-check: presence is asked of a person's principal only (`personPresent`); a non-person's is its kind's business
   return c !== undefined && (!c.principal.human || c.origin === undefined || personPresent(c.principal, c.origin));
 };
 

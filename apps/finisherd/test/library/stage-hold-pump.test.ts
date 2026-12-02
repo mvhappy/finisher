@@ -21,16 +21,10 @@ const AGENT = { kind: "agent", id: "01S" } as const;
 const NET = "@acme/net";
 const WAIT = 60_000;
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function eventually<A>(f: () => Promise<A | undefined | false>, ms = WAIT): Promise<A> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v !== undefined && v !== false) return v;
-    if (Date.now() > end) throw new Error("condition not met in time");
-    await sleep(50);
-  }
-}
+/** Waits on a condition (`expect.poll`), never on the clock. */
+const eventually = async (f: () => Promise<boolean>): Promise<void> => {
+  await expect.poll(f, { timeout: WAIT, interval: 50 }).toBe(true);
+};
 
 function write(root: string, names: ReadonlyArray<string>, at: number): void {
   tree(root, { "": names });
@@ -72,13 +66,12 @@ async function world(net: (base: StageSpec) => StageSpec = (b) => b): Promise<Wo
 
 const jobs = (w: World): JobView[] => w.rig.t.jobs.list({ kind: "test.stage", limit: 500 }).jobs;
 const rows = (w: World) => exec(w.rig.catalogs.reader.stageRows(w.lib, { stage: "t.net" })).then((r) => r.rows);
-const done = (w: World, n: number) => eventually(async () => ((await rows(w)).filter((r) => r.state === "done").length >= n ? true : undefined));
+const done = (w: World, n: number) => eventually(async () => (await rows(w)).filter((r) => r.state === "done").length >= n);
 const warnings = (w: World) => w.rig.svc.view(w.rig.svc.registry.get(w.lib)!).warnings;
 const held = (w: World) => warnings(w).filter((x) => x.code === "STAGE_HELD");
-/** Lets a pump turn run: nothing of `t.net` may launch in it. */
+/** Runs a pump turn to its end (`StagePump.idle`): what it would launch, it has submitted by then. */
 const settle = async (w: World) => {
   w.rig.svc.stages.kick(w.lib);
-  await sleep(1500);
   await w.rig.svc.stages.idle();
 };
 

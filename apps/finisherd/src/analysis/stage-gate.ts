@@ -91,6 +91,7 @@ export function libraryStageGate(d: StageGateDeps): PolicyRule {
       const ref = field(input.payload, "id");
       const current = typeof ref === "string" ? d.library?.(ref) : undefined;
       // A person's principal counts as one only while a person is present (AM-Q6); any other is judged by its kind.
+      // person-check: presence is asked of a person's principal only (`personPresent`); a non-person's is its kind's business
       const present = !input.principal.human || input.origin === undefined || personPresent(input.principal, input.origin);
       const deny = libraryRefusal(d, input.principal, input.payload, current, present);
       return deny === undefined ? undefined : { deny };
