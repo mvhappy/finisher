@@ -8,6 +8,9 @@
 //! (`ROLE_INVALID`, a saved prompt's `INVALID_REQUEST`). Tested through the built binding
 //! (`packages/fin-node/test/agent-content.test.ts`): this crate's lib tests do not link napi.
 
+// napi registers the exports; a `cargo test` build has no caller.
+#![cfg_attr(test, allow(dead_code))]
+
 use fin_plugin_api::definitions::{
     Parsed, Problem, parse_role as role, parse_saved_prompt as prompt,
 };
