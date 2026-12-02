@@ -25,6 +25,7 @@ pub mod marks;
 pub mod overlays;
 pub mod panels;
 pub mod selection;
+pub mod served;
 pub mod spaces;
 pub mod state;
 pub mod surfaces;

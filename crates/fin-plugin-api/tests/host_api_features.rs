@@ -16,7 +16,7 @@ use fin_plugin_api::features::{
 };
 use fin_plugin_api::protocol::HostMethod;
 use fin_plugin_api::protocol::calls::{RESERVED_METHODS, reserved_method};
-use fin_plugin_api::{ContributionKind, SourceClass};
+use fin_plugin_api::{ContributionKind, SourceClass, Stability};
 use serde_json::{Value, json};
 use support::{MemFiles, check, check_with, ctx, fixture, reasons, set};
 
@@ -168,7 +168,8 @@ fn every_consumed_kind_and_served_method_has_one_id() {
 
 #[test]
 fn the_host_announces_the_built_rows() {
-    // Six kinds, seven fields, nine methods (8C Task 16's four among them) and the model bump 1.5 was taken for (7G Task 9).
+    // Six kinds and 8K's fourteen UI kinds, the fields, nine methods (8C Task 16's four among them)
+    // and the model bumps (7G Task 9 on).
     assert_eq!(
         host_features(),
         ids(&[
@@ -178,6 +179,21 @@ fn the_host_announces_the_built_rows() {
             "kind:hooks",
             "kind:formatTemplates",
             "kind:analyzers",
+            // 8K Task 7: every `ui.*` kind but `ui.panels` (Task 17's).
+            "kind:ui.surfaces",
+            "kind:ui.inspectors",
+            "kind:ui.overlays",
+            "kind:ui.railItems",
+            "kind:ui.menus",
+            "kind:ui.keybindings",
+            "kind:ui.keymaps",
+            "kind:ui.themes",
+            "kind:ui.layouts",
+            "kind:ui.handles",
+            "kind:ui.tools",
+            "kind:ui.overlays.clip",
+            "kind:ui.editors",
+            "kind:ui.surfaces.cards",
             "field:hooks[].onTimeout",
             "field:formatTemplates[].video.encoder",
             "field:analyzers[].artifact.qualified",
@@ -277,6 +293,21 @@ fn host_features_equal_the_legacy_baseline() {
         "field:commands[].icon",
         "field:commands[].input",
         "field:ui.surfaces[].revealable",
+        // 8K Task 7: every `ui.*` kind but `ui.panels` (Task 17's).
+        "kind:ui.surfaces",
+        "kind:ui.inspectors",
+        "kind:ui.overlays",
+        "kind:ui.railItems",
+        "kind:ui.menus",
+        "kind:ui.keybindings",
+        "kind:ui.keymaps",
+        "kind:ui.themes",
+        "kind:ui.layouts",
+        "kind:ui.handles",
+        "kind:ui.tools",
+        "kind:ui.overlays.clip",
+        "kind:ui.editors",
+        "kind:ui.surfaces.cards",
     ]);
     let kinds_and_fields: BTreeSet<FeatureId> = host
         .iter()
@@ -675,6 +706,55 @@ fn an_unconsumed_kind_names_its_feature() {
     let v = requiring(v, &["kind:fontCatalogs", "kind:captionStyles"]);
     let r = reasons(check(&v));
     assert!(r.contains(&"featureUndeclared".to_string()), "{r:?}");
+}
+
+#[test]
+fn ui_kinds_consumable_but_panels() {
+    // 8K Task 7 serves every `ui.*` kind but `ui.panels` (Task 17's): each has its `kind:` row in
+    // the host's table, and a pack contributing one (listed in `preview` and required) validates.
+    // `ui.panels` stays typed and pending, refused with its own id.
+    let host = host_features();
+    let ui = ContributionKind::ALL
+        .into_iter()
+        .filter(|k| k.key().starts_with("ui."));
+    for kind in ui {
+        let key = kind.key();
+        let id = Feature::Kind(kind).id();
+        assert_eq!(kind.stability(), Stability::Preview, "{key}");
+        let v = set(
+            fixture("content-pack"),
+            "/contributes/ui",
+            support::ui_contributes(key),
+        );
+        let v = set(v, "/preview", json!([key]));
+        let v = requiring(
+            v,
+            &[
+                "kind:fontCatalogs",
+                "kind:captionStyles",
+                id.as_str(),
+                "field:preview",
+            ],
+        );
+        if kind == ContributionKind::UiPanels {
+            assert!(!host.contains(&id));
+            assert!(
+                PENDING_FEATURES
+                    .iter()
+                    .any(|(f, batch)| *f == Feature::Kind(kind) && *batch == "8K Task 17")
+            );
+            let errs = check(&v).unwrap_err();
+            let e = errs
+                .iter()
+                .find(|e| e.code == "PLUGIN_CONTRIBUTION_UNSUPPORTED")
+                .unwrap_or_else(|| panic!("{errs:?}"));
+            assert_eq!(e.details["kind"], json!(key));
+            assert_eq!(e.details["feature"], json!(id.as_str()));
+        } else {
+            assert!(host.contains(&id), "{key}");
+            assert!(check(&v).is_ok(), "{key}: {:?}", check(&v));
+        }
+    }
 }
 
 // --- Legacy manifests (no `requires`): as before ------------------------------------------------

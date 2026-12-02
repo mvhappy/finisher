@@ -420,27 +420,3 @@ fn preview_needs_field_id() {
     assert_eq!(errs[0].code, "PLUGIN_HOST_API", "{errs:?}");
     assert_eq!(errs[0].details["missing"], json!(["field:preview"]));
 }
-
-#[test]
-fn ui_kinds_still_unsupported_until_served() {
-    // Typed is not served: this host consumes no `ui.*` kind yet, so each is refused with its
-    // own `kind:` feature id.
-    let host = host_features();
-    let ui: BTreeSet<FeatureId> = ui_keys()
-        .iter()
-        .map(|k| FeatureId::parse(&format!("kind:{k}")).unwrap())
-        .collect();
-    assert!(host.intersection(&ui).next().is_none());
-    for key in ui_keys() {
-        let v = set(
-            fixture("content-pack"),
-            "/contributes/ui",
-            ui_contributes(key),
-        );
-        let errs = check(&v).unwrap_err();
-        assert_eq!(errs.len(), 1, "{key}: {errs:?}");
-        assert_eq!(errs[0].code, "PLUGIN_CONTRIBUTION_UNSUPPORTED", "{key}");
-        assert_eq!(errs[0].details["kind"], json!(key));
-        assert_eq!(errs[0].details["feature"], json!(format!("kind:{key}")));
-    }
-}

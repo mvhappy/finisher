@@ -97,6 +97,8 @@ const ROOTS = [
   "ApprovalKind",
   // 8J Task 7: a saved prompt as its file writes it (`contracts/saved-prompts.ts`; fin-plugin-api).
   "SavedPrompt",
+  // 8K Task 7: `plugin.ui.contributions`' answer (`contracts/plugin-ui.ts`; fin-plugin-api).
+  "PluginUiContributions",
 ];
 // Stored types (the output conventions' `STORED_DEFS`, #740): passed through, never re-typed.
 const OPAQUE = ["CommittedTx", "PatchRecord", "CommitAnswer", "AnyPayload", "AudioPlan", "FramePlan", "Op"];

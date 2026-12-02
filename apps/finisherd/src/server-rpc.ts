@@ -1,6 +1,7 @@
 // The `server.*` handlers (contracts' `rpc/server.ts`) as a handler module over the server's one
 // context (#230): the public handshake's hello, the server's status and its stop.
-import { FinRpcs, SERVER_FEATURES } from "@finisher/contracts";
+import { type ClientUi, FinRpcs, SERVER_FEATURES } from "@finisher/contracts";
+import type { Connection } from "./connections.ts";
 import { Effect } from "effect";
 import { SERVER_VERSION } from "./config.ts";
 import { serverStatus, serverStop } from "./server-admin.ts";
@@ -15,6 +16,12 @@ export const RPC_TAGS: ReadonlyArray<string> = [...FinRpcs.requests.keys()].sort
  */
 export const CAPABILITIES: ReadonlyArray<string> = [...RPC_TAGS.filter((t) => !UNBUILT_RPCS.has(t)), ...SERVER_FEATURES].sort();
 
+/** `conn` with what its client renders (8K Task 7): each hello sets it, none named clears it. */
+function withUi(conn: Connection | undefined, ui: ClientUi | undefined): Connection | undefined {
+  if (conn !== undefined) conn.ui = ui;
+  return conn;
+}
+
 /** This feature's `FinRpcs` handlers over the server's one context (#230; listed in `generated/handlers-index.ts`). */
 export const rpcHandlers = (ctx: HandlerCtx) => {
   const { connections, handshake, admin, guard } = ctx;
@@ -23,7 +30,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     "server.hello": (req, { client }) =>
       guard(
         "server.hello",
-        Effect.map(handshake.hello(connections.get(client.id), connections.endpoint(), req), ({ protocolVersion, ...proof }) => ({
+        Effect.map(handshake.hello(withUi(connections.get(client.id), req.ui), connections.endpoint(), req), ({ protocolVersion, ...proof }) => ({
           protocolVersion,
           serverVersion: SERVER_VERSION,
           capabilities: CAPABILITIES,

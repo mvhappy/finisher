@@ -146,18 +146,28 @@ fn covers(entry: &str, root: &str) -> bool {
 }
 
 /// The schema's entries that are neither frozen nor covered: a frozen path is never covered by a
-/// kind id (a first-release kind's new field needs its own `field:` id).
+/// kind id (a first-release kind's new field needs its own `field:` id). A field that only holds
+/// covered roots (`contributes.ui`, the object of the `ui.*` kinds' keys) is covered by them: it
+/// contributes nothing itself, and each key under it needs its own id.
 fn unlisted(
     entries: &BTreeSet<String>,
     frozen: &BTreeSet<String>,
     roots: &BTreeSet<String>,
 ) -> Vec<String> {
+    let live: Vec<&String> = roots.iter().filter(|r| !frozen.contains(*r)).collect();
     entries
         .iter()
         .filter(|e| !frozen.contains(*e))
-        .filter(|e| !roots.iter().any(|r| !frozen.contains(r) && covers(e, r)))
+        .filter(|e| !live.iter().any(|r| covers(e, r)))
+        .filter(|e| e.contains('=') || !live.iter().any(|r| holds(e, r)))
         .cloned()
         .collect()
+}
+
+/// Whether field `entry` strictly contains `root` (`contributes.ui` holds `contributes.ui.themes`).
+fn holds(entry: &str, root: &str) -> bool {
+    root.strip_prefix(entry)
+        .is_some_and(|rest| rest.starts_with('.'))
 }
 
 /// The fixture's entries: a path per line, or `<path>=<v>|<v>…` for its frozen values.
