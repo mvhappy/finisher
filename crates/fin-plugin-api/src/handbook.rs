@@ -53,7 +53,8 @@ fn kind_schema(k: ContributionKind) -> Option<Value> {
         ContributionKind::Hooks => schema_of::<HookContribution>(),
         ContributionKind::FormatTemplates => schema_of::<FormatTemplateContribution>(),
         ContributionKind::Analyzers => schema_of::<AnalyzerContribution>(),
-        // 8J Task 10: a prompt's item is its definition (Task 8 types the manifest's list of them).
+        // 8J Task 10: a prompt's item is its definition.
+        // T8: the manifest's entry is a package path (`contributes.prompts`); retype this row to that item once Task 8 adds it.
         ContributionKind::Prompts => schema_of::<SavedPrompt>(),
         // Typed, not served yet (`PENDING_FEATURES`, 8L Task 7): its row is a reserved one.
         ContributionKind::FileCommands => schema_of::<FileCommandContribution>(),

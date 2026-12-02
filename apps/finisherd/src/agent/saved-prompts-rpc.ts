@@ -10,6 +10,8 @@ import { actorFor, type CallMeta } from "../diagnostics.ts";
 import { toFinError } from "../errors.ts";
 import type { HookConfig } from "../hooks/config.ts";
 import type { Runtime } from "./runtime.ts";
+import { isAgentCaller } from "../plugins/host/command-data.ts";
+import type { Viewer } from "./definitions/prompts.ts";
 import { expand, SavedPrompts } from "./saved-prompts.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 
@@ -25,11 +27,14 @@ export interface SavedPromptRpcDeps {
   readonly hooks?: HookConfig;
 }
 
+/** An agent caller: an agent or MCP principal, or a call from an agent's process (`viewsFor`'s test, `isAgentCaller`). */
+const viewerOf = (options: object): Viewer => ({ agent: isAgentCaller(options) });
+
 export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
   const { guard, prompts, runtime } = deps;
   return {
-    "agent.savedPrompt.list": ({ projectId }: { projectId?: string }) =>
-      guard("agent.savedPrompt.list", Effect.try({ try: () => prompts.list(projectId), catch: toFinError })),
+    "agent.savedPrompt.list": ({ projectId }: { projectId?: string }, options: Options) =>
+      guard("agent.savedPrompt.list", Effect.try({ try: () => prompts.list(projectId, viewerOf(options)), catch: toFinError })),
     "agent.savedPrompt.run": (
       req: typeof AgentSavedPromptRunPayload.Type,
       options: Options,
@@ -41,7 +46,7 @@ export function savedPromptHandlers(deps: SavedPromptRpcDeps) {
         return Effect.flatMap(
           Effect.try({
             try: () => {
-              const prompt = prompts.find(req.projectId, req.name);
+              const prompt = prompts.find(req.projectId, req.name, viewerOf(options));
               return { prompt, text: expand(prompt, req.params ?? {}) };
             },
             catch: toFinError,

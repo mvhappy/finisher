@@ -15,7 +15,9 @@
 import type { ListedSavedPrompt } from "@finisher/contracts";
 import type { SavedPrompt } from "@finisher/core-types";
 import { finError } from "../../errors.ts";
+import { bundledAgentsPack } from "../../plugins/bundled-packs.ts";
 import { MODE_RANK, type Role } from "../roles.ts";
+import { agentVisible } from "../../plugins/provenance.ts";
 import type { PackContent } from "./pack-content.ts";
 
 /**
@@ -56,11 +58,30 @@ export interface PackPromptEntry {
   readonly problem?: PromptProblem;
 }
 
-/** Every enabled pack's prompts, each checked against its role (`roleOf`). */
-export function packPromptEntries(content: PackContent, roleOf: PromptRoleOf): PackPromptEntry[] {
-  return content.prompts().map((d) => {
+/** Who is asking: an agent (a session, MCP, or a call from an agent's process) or a person. */
+export interface Viewer {
+  readonly agent: boolean;
+}
+
+/** Every enabled pack's prompts `viewer` may see (no developer pack's for an agent, fc §2.3), each checked against its role (`roleOf`). */
+export function packPromptEntries(content: PackContent, roleOf: PromptRoleOf, viewer: Viewer = { agent: false }): PackPromptEntry[] {
+  return content.prompts().filter((d) => !viewer.agent || agentVisible.toAgents(d)).map((d) => {
     const listed: ListedSavedPrompt = { ...d.definition, id: d.id, source: "pack", packSource: d.source };
     const problem = roleProblem(d.definition, d.id, roleOf(d.pack, d.definition.role));
     return { listed, short: d.shortName, ...(problem === undefined ? {} : { problem }) };
   });
+}
+
+/**
+ * The bundle's build check (fc §4.4 step 5): no two prompts that come with the app, the host's
+ * files (`host`, their local names) and the bundled packs' (`shortName`), share a local name.
+ * Throws at the server's start; the list's own guard stays for a pack that is enabled later.
+ */
+export function checkBundleNames(host: Iterable<string>, content: PackContent): void {
+  const seen = new Map<string, string[]>();
+  for (const name of host) seen.set(name, [`${bundledAgentsPack()}:${name}`]);
+  for (const d of content.prompts()) if (d.shortName) seen.set(d.local, [...(seen.get(d.local) ?? []), d.id]);
+  for (const [name, ids] of seen) {
+    if (ids.length > 1) throw finError("INTERNAL", `saved prompt ${name} is defined more than once by what comes with the app (${ids.join(", ")}): a build error`, { kind: "savedPrompt", name, ids });
+  }
 }

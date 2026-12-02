@@ -37,7 +37,7 @@ import { parseSavedPrompt } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { bundledAgentsPack } from "../plugins/bundled-packs.ts";
 import { NO_PACK_CONTENT, type PackContent } from "./definitions/pack-content.ts";
-import { isQualified, packPromptEntries, type PromptProblem, promptRefusal, type PromptRoleOf, roleProblem } from "./definitions/prompts.ts";
+import { isQualified, packPromptEntries, type PromptProblem, promptRefusal, type PromptRoleOf, roleProblem, type Viewer } from "./definitions/prompts.ts";
 import { readAgentSettings } from "./settings.ts";
 import type { Role } from "./roles.ts";
 import type { ProjectTrust } from "./rule-store.ts";
@@ -254,11 +254,11 @@ export class SavedPrompts {
   }
 
   /** The prompts `projectId` can run, owner settings over a trusted project's over the bundle (the host's files and the bundled packs'); a pack's by its id as well. */
-  list(projectId?: string): PromptListing {
-    return this.#resolve(projectId).listing;
+  list(projectId?: string, viewer?: Viewer): PromptListing {
+    return this.#resolve(projectId, viewer).listing;
   }
 
-  #resolve(projectId?: string): Resolved {
+  #resolve(projectId?: string, viewer?: Viewer): Resolved {
     const bad: Array<{ source: string; name?: string; reason: string }> = [];
     const ignored: ListedSavedPrompt[] = [];
     const by = new Map<string, ListedSavedPrompt>();
@@ -292,7 +292,7 @@ export class SavedPrompts {
     }
     // The bundle: the host's files and the bundled packs' prompts (§4.4 step 5). Two of them with
     // one local name reach no short name (a build error that never silently picks one).
-    const packs = packPromptEntries(this.#packs, this.#roleOf);
+    const packs = packPromptEntries(this.#packs, this.#roleOf, viewer);
     const bundle = new Map<string, Array<{ listed: ListedSavedPrompt; problem?: PromptProblem }>>();
     const inBundle = (name: string, e: { listed: ListedSavedPrompt; problem?: PromptProblem }) => bundle.set(name, [...(bundle.get(name) ?? []), e]);
     const ids = new Map<string, Hit>();
@@ -349,8 +349,8 @@ export class SavedPrompts {
    * `SAVED_PROMPT_UNKNOWN` when nothing has it, `NAME_UNQUALIFIED` for a short name only a
    * registry or developer pack defines, and the prompt's own refusal when its role is missing.
    */
-  find(projectId: string, name: string): ListedSavedPrompt {
-    const r = this.#resolve(projectId);
+  find(projectId: string, name: string, viewer?: Viewer): ListedSavedPrompt {
+    const r = this.#resolve(projectId, viewer);
     const hit = isQualified(name) ? r.ids.get(name) : r.names.get(name);
     if (hit !== undefined) {
       if ("problem" in hit) throw promptRefusal(hit.problem);
