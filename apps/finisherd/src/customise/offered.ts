@@ -4,14 +4,16 @@
 // The commands (`plugin.commands`, `plugin.command.run`), content (`plugin.content.get`, a pack
 // template) and analyzers (`analysis/choose.ts`) of a project ask here; hooks never do.
 //
-// **Where the project file is read:** the folder the chain captured for the call
-// (`RuleFacts.projectDirs`, `projectReach`) when it has one, else the project's open folder
-// (`dirOf`): a command run resolves the open project, never an indexed one. Without either, the
-// project file is not read and narrows nothing (it is not a guard, §4.6 part 3).
+// **Where the project file is read** (`Where`): a call that resolves `projectReach` reads it from
+// the folder the chain captured (`{captured}`, `RuleFacts.projectDirs`); none captured, none read.
+// A call that resolves the open project (`project`: a command run, a render's pack template, an
+// analysis) reads it from the open folder (`"open"`, `dirOf`); not open, none read. A file not read
+// narrows nothing (it is not a guard, §4.6 part 3).
 //
 // **Stale recommendations:** each read that finds the project's folder tells `stale` (the project
 // file's `pluginSuggestion` items, `reviews/suggestions.ts`), so the items a file made are
-// superseded once its `customiseHash` is no longer trusted.
+// superseded once its `customiseHash` is no longer trusted. A failure there is logged, never the
+// read's: a review-store error does not fail a command run or a render.
 
 import type { FinError } from "@finisher/contracts";
 import { Effect } from "effect";
@@ -20,6 +22,8 @@ import { bareId } from "../plugins/offer-filter.ts";
 import type { PersonSwitch } from "../plugins/project-store.ts";
 import { enablementOf, inputOf, type Offer, type OfferRow } from "./enablement.ts";
 import type { BuildAt, Built } from "./sources.ts";
+import type { ProjectFileSuggestions } from "../reviews/suggestions.ts";
+import type { ProjectFiles } from "./project-file.ts";
 import type { Snapshot } from "./types.ts";
 
 export interface EnablementDeps {
@@ -27,11 +31,16 @@ export interface EnablementDeps {
   /** Every installed plugin. */
   readonly rows: () => ReadonlyArray<OfferRow>;
   readonly people: { rows(projectId: string): ReadonlyArray<PersonSwitch> };
-  /** The project's open folder, when no folder was captured. */
+  /** The project's open folder (`"open"`). */
   readonly dirOf?: (projectId: string) => string | undefined;
   /** The project file's recommendations against its trust now (read from `dir`). */
   readonly stale?: (projectId: string, dir: string, snapshot: Snapshot) => void;
+  /** Where a failure that is not the read's goes (`stale`). */
+  readonly log?: (message: string) => void;
 }
+
+/** Where a project file is read from: the folder the chain captured (none: not read), or the open folder. */
+export type Where = { readonly captured: string | undefined } | "open";
 
 /** One project's offer. */
 export interface ProjectOffer {
@@ -64,6 +73,11 @@ export function notEnabled(projectId: string, offer: Offer): FinError {
   return finError("PLUGIN_NOT_ENABLED_FOR_PROJECT", `${offer.id} is not enabled for this project (${by})`, { plugin: offer.id, projectId, by }, fix);
 }
 
+/** `EnablementDeps.stale` over the project file's trust: the items a file made, against the hash trusted now. */
+export function staleRecommendations(rec: Pick<ProjectFileSuggestions, "stale">, files: Pick<ProjectFiles, "trustedHash">): NonNullable<EnablementDeps["stale"]> {
+  return (projectId, dir, snapshot) => rec.stale(projectId, files.trustedHash(projectId, snapshot.packs, dir));
+}
+
 export class Enablement {
   readonly #d: EnablementDeps;
 
@@ -71,11 +85,17 @@ export class Enablement {
     this.#d = d;
   }
 
-  /** `projectId`'s offer, its project file read from `dir` (else the open folder). */
-  async forProject(projectId: string, dir?: string): Promise<ProjectOffer> {
-    const folder = dir ?? this.#d.dirOf?.(projectId);
+  /** `projectId`'s offer, its project file read from `where`. */
+  async forProject(projectId: string, where: Where): Promise<ProjectOffer> {
+    const folder = where === "open" ? this.#d.dirOf?.(projectId) : where.captured;
     const { snapshot } = await this.#d.sources.build(projectId, folder === undefined ? {} : { dir: folder });
-    if (folder !== undefined) this.#d.stale?.(projectId, folder, snapshot);
+    if (folder !== undefined) {
+      try {
+        this.#d.stale?.(projectId, folder, snapshot);
+      } catch (e) {
+        this.#d.log?.(`finisherd: the project file's recommendations of ${projectId} were not updated: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     const by = enablementOf(inputOf(snapshot, this.#d.rows(), this.#d.people.rows(projectId)));
     return {
       projectId,
@@ -86,8 +106,8 @@ export class Enablement {
   }
 
   /** The offer as an effect (a build that fails is the caller's error). */
-  offer(projectId: string, dir?: string): Effect.Effect<ProjectOffer, FinError> {
-    return Effect.tryPromise({ try: () => this.forProject(projectId, dir), catch: toFinError });
+  offer(projectId: string, where: Where): Effect.Effect<ProjectOffer, FinError> {
+    return Effect.tryPromise({ try: () => this.forProject(projectId, where), catch: toFinError });
   }
 
   /**
@@ -95,8 +115,8 @@ export class Enablement {
    * `projectId`. The server's own switch is not answered here: each surface answers it with its
    * own code, as without a project (`PLUGIN_DISABLED`, `PLUGIN_REVOKED`, `PLUGIN_NOT_FOUND`).
    */
-  check(projectId: string, pluginId: string, dir?: string): Effect.Effect<void, FinError> {
-    return Effect.flatMap(this.offer(projectId, dir), (o) => {
+  check(projectId: string, pluginId: string, where: Where): Effect.Effect<void, FinError> {
+    return Effect.flatMap(this.offer(projectId, where), (o) => {
       const why = refusal(projectId, o.get(pluginId));
       return why === undefined ? Effect.void : Effect.fail(why);
     });

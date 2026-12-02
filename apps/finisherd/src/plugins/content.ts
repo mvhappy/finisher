@@ -29,7 +29,8 @@
 //   `fin style add --from @local/user:bold` works as for an installed pack.
 //
 // - **Per project (8I Task 11a, fc §4.6):** a read that names a project (`plugin.content.get
-//   {projectId}`, a render's `@pub/pack:name` template) first asks whether the project offers the
+//   {projectId}`, its project file read from the folder the chain captured; a render's
+//   `@pub/pack:name` template, from the open folder) first asks whether the project offers the
 //   pack (`useOffer`, installed by `customise/wiring.ts`); one it does not answers
 //   `PLUGIN_NOT_ENABLED_FOR_PROJECT {by}`. A person's own packs are no plugins and are not narrowed.
 //
@@ -52,6 +53,7 @@ import { Registry } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { attemptJson, finError } from "../errors.ts";
 import type { InstalledFull, PluginTables } from "./tables.ts";
+import type { Where } from "../customise/offered.ts";
 import { offeredContent } from "./offer-filter.ts";
 import { shortName, verifiedBy } from "./provenance.ts";
 
@@ -152,8 +154,11 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
   let problems: ReadonlyArray<ContentProblem> = [];
   let local: LocalContent | undefined;
   /** Whether a project offers a pack (`customise/offered.ts`); none installed, nothing is narrowed. */
-  let offer: ((projectId: string, pluginId: string) => Effect.Effect<void, FinError>) | undefined;
-  const checked = (projectId: string, pluginId: string): Effect.Effect<void, FinError> => (offer === undefined || tables.installedFull(pluginId) === undefined ? Effect.void : offer(projectId, pluginId));
+  let offer: OfferCheck | undefined;
+  const checkedAt =
+    (where: Where) =>
+    (projectId: string, pluginId: string): Effect.Effect<void, FinError> =>
+      offer === undefined || tables.installedFull(pluginId) === undefined ? Effect.void : offer(projectId, pluginId, where);
   // `<store folder>\n<style name>` → the style, least recently used first.
   const served = new Map<string, PluginContentStyle>();
   // What the font manager has now: the packs and their folders, so an unchanged set costs nothing.
@@ -234,7 +239,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
     });
 
   /** `plugin.content.get`: why a pack serves nothing, or the style or template (an installed pack's, else a person's own); with `projectId`, only a pack that project offers. */
-  const get = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> => offeredContent(readContent, checked)(req);
+  const get = (req: PluginContentGetRequest, where: Where = { captured: undefined }): Effect.Effect<PluginContentResult, FinError> => offeredContent(readContent, checkedAt(where))(req);
 
   const readContent = (req: PluginContentGetRequest): Effect.Effect<PluginContentResult, FinError> => {
     const installed = () => (req.kind === "formatTemplate" ? getTemplate(req) : getStyle(req));
@@ -328,7 +333,7 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
     Effect.flatMap(
       Effect.try({ try: () => JSON.parse(Registry.parseContentRef(ref)) as { readonly id: string; readonly name: string }, catch: (e) => e as FinError }),
       // A person's own pack too (`get`): a `formatTemplate` request answers a template.
-      ({ id, name }) => Effect.map(get({ id, kind: "formatTemplate", name, ...(projectId === undefined ? {} : { projectId }) }), (t) => t as PluginContentTemplate),
+      ({ id, name }) => Effect.map(get({ id, kind: "formatTemplate", name, ...(projectId === undefined ? {} : { projectId }) }, "open"), (t) => t as PluginContentTemplate),
     );
 
   return {
@@ -344,10 +349,13 @@ export function makeContent({ native, tables, fonts }: ContentDeps) {
       local = l;
     },
     /** Narrows reads that name a project to the packs it offers from now on (`customise/wiring.ts`). */
-    useOffer: (check: (projectId: string, pluginId: string) => Effect.Effect<void, FinError>): void => {
+    useOffer: (check: OfferCheck): void => {
       offer = check;
     },
   };
 }
 
 export type Content = ReturnType<typeof makeContent>;
+
+/** Whether a project offers a pack, its project file read from `where` (`customise/offered.ts`). */
+export type OfferCheck = (projectId: string, pluginId: string, where: Where) => Effect.Effect<void, FinError>;

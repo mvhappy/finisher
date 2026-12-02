@@ -27,7 +27,7 @@ import { realPathNative } from "../real-path.ts";
 import type { ReviewStore } from "../reviews/store.ts";
 import { projectFileSuggestions } from "../reviews/suggestions.ts";
 import { Effect } from "effect";
-import { Enablement, refusal } from "./offered.ts";
+import { Enablement, refusal, staleRecommendations } from "./offered.ts";
 import { stagingDir } from "./confined.ts";
 import { factsOf, LocalPacks, type PackRow, templateNames } from "./local-packs.ts";
 import { layerFiles } from "./paths.ts";
@@ -102,10 +102,12 @@ export function customiseWiring(d: CustomiseWiringDeps): Customise {
     people,
     // A run's project is open; an indexed one is read only from a folder the chain captured.
     dirOf: (id) => d.projects.dirOf(id),
-    ...(recommendations === undefined ? {} : { stale: (id, dir, snapshot) => recommendations.stale(id, projectFiles.trustedHash(id, snapshot.packs, dir)) }),
+    ...(recommendations === undefined ? {} : { stale: staleRecommendations(recommendations, projectFiles) }),
+    log: d.log,
   });
   // Content and analyzers of a project ask what it offers (hooks never do).
-  d.plugins.content.useOffer((projectId, pluginId) => enablement.check(projectId, pluginId));
-  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId), (o) => (id: string) => refusal(projectId, o.get(id))));
+  d.plugins.content.useOffer((projectId, pluginId, where) => enablement.check(projectId, pluginId, where));
+  // An analysis resolves the open project (`project`): its project file is read from the open folder.
+  setAnalyzerOffer((projectId) => Effect.map(enablement.offer(projectId, "open"), (o) => (id: string) => refusal(projectId, o.get(id))));
   return { store, sources, projectFiles, packs: async () => (await sources.build()).snapshot.packs, writer, enablement, people, ...(recommendations === undefined ? {} : { recommendations }) };
 }

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { AnalyzerRow } from "../src/analysis/choose.ts";
 import { plugins0013 } from "../src/control/migrations/plugins/0013.ts";
 import { enablementOf, type EnablementInput, inputOf } from "../src/customise/enablement.ts";
-import { Enablement } from "../src/customise/offered.ts";
+import { Enablement, type EnablementDeps } from "../src/customise/offered.ts";
 import { PROJECT_CUSTOMISE_FILE, ProjectFiles } from "../src/customise/project-file.ts";
 import type { Snapshot, SnapshotPack } from "../src/customise/types.ts";
 import { offeredAnalyzers, offeredCommands, offeredContent } from "../src/plugins/offer-filter.ts";
@@ -165,42 +165,78 @@ describe("the service", () => {
   });
 
   const files = () => new ProjectFiles({ dirOf: (id) => (id === P ? dir : undefined), trustOf: (id) => (trust.has(id) ? { customiseHash: trust.get(id)! } : undefined) });
-  const service = (rows = [row("@a/tools"), row("@c/filed")]) => {
+  const service = (rows = [row("@a/tools"), row("@c/filed")], more: Partial<EnablementDeps> = {}) => {
     const people = new PluginProjects({ db }, () => 42);
     const enablement = new Enablement({
       sources: { build: async (projectId, at = {}) => ({ snapshot: base(projectId === undefined ? {} : { project: { trusted: at.dir === undefined ? null : files().layer(projectId, at.dir).trusted([]) } }), problems: [] }) },
       rows: () => rows,
       people,
+      ...more,
     });
     return { people, enablement };
+  };
+  const trustDisabling = (folder: string) => {
+    writeFileSync(join(folder, PROJECT_CUSTOMISE_FILE), JSON.stringify({ plugins: { disable: ["@c/filed"] } }));
+    trust.set(P, files().state(P, [], folder).customiseHash!);
   };
 
   test("not_enabled_call_answers_code", async () => {
     const { people, enablement } = service();
-    await Effect.runPromise(enablement.check(P, "@a/tools", dir));
+    await Effect.runPromise(enablement.check(P, "@a/tools", { captured: dir }));
     people.set(P, "@a/tools", false, "console:owner");
-    const e = finErr(await Effect.runPromiseExit(enablement.check(P, "@a/tools", dir)));
+    const e = finErr(await Effect.runPromiseExit(enablement.check(P, "@a/tools", { captured: dir })));
     expect(e.code).toBe("PLUGIN_NOT_ENABLED_FOR_PROJECT");
     expect(e.details).toEqual({ plugin: "@a/tools", projectId: P, by: "person" });
     expect(e.fix).toContain("plugin project");
     // Another project is not narrowed by it.
-    await Effect.runPromise(enablement.check("01P00000000000000000000002", "@a/tools"));
+    await Effect.runPromise(enablement.check("01P00000000000000000000002", "@a/tools", "open"));
   });
 
   test("the server's own switch is answered by each surface, not as the project's", async () => {
     const { people, enablement } = service([row("@a/off", { enabled: false })]);
     people.set(P, "@a/off", false, "console:owner");
-    await Effect.runPromise(enablement.check(P, "@a/off", dir));
-    expect((await enablement.forProject(P, dir)).get("@a/off")?.narrowedBy.map((n) => n.by)).toEqual(["server", "person"]);
+    await Effect.runPromise(enablement.check(P, "@a/off", { captured: dir }));
+    expect((await enablement.forProject(P, { captured: dir })).get("@a/off")?.narrowedBy.map((n) => n.by)).toEqual(["server", "person"]);
   });
 
   test("a trusted project file narrows; an untrusted or changed one does not", async () => {
     const { enablement } = service();
     writeFileSync(join(dir, PROJECT_CUSTOMISE_FILE), JSON.stringify({ plugins: { disable: ["@c/filed"] } }));
-    expect((await enablement.forProject(P, dir)).get("@c/filed")?.offered).toBe(true);
+    expect((await enablement.forProject(P, { captured: dir })).get("@c/filed")?.offered).toBe(true);
     trust.set(P, files().state(P, []).customiseHash!);
-    expect((await enablement.forProject(P, dir)).get("@c/filed")?.narrowedBy).toEqual([{ by: "projectFile" }]);
+    expect((await enablement.forProject(P, { captured: dir })).get("@c/filed")?.narrowedBy).toEqual([{ by: "projectFile" }]);
     writeFileSync(join(dir, PROJECT_CUSTOMISE_FILE), JSON.stringify({ plugins: { disable: [] } }));
-    expect((await enablement.forProject(P, dir)).get("@c/filed")?.offered).toBe(true);
+    expect((await enablement.forProject(P, { captured: dir })).get("@c/filed")?.offered).toBe(true);
+  });
+
+  test("a captured folder is the one read, not the open one", async () => {
+    // The open project's folder is another one (a reopened or moved project) with no file there.
+    const open = join(tmp, "open");
+    mkdirSync(open);
+    const { enablement } = service(undefined, { dirOf: (id) => (id === P ? open : undefined) });
+    trustDisabling(dir);
+    expect((await enablement.forProject(P, { captured: dir })).get("@c/filed")?.narrowedBy).toEqual([{ by: "projectFile" }]);
+    expect((await enablement.forProject(P, "open")).get("@c/filed")?.offered).toBe(true);
+  });
+
+  test("none captured, none read: the open folder is not a fallback", async () => {
+    const { enablement } = service(undefined, { dirOf: (id) => (id === P ? dir : undefined) });
+    trustDisabling(dir);
+    expect((await enablement.forProject(P, "open")).get("@c/filed")?.narrowedBy).toEqual([{ by: "projectFile" }]);
+    expect((await enablement.forProject(P, { captured: undefined })).get("@c/filed")?.offered).toBe(true);
+    await Effect.runPromise(enablement.check(P, "@c/filed", { captured: undefined }));
+  });
+
+  test("a failing stale update is logged, never the read's", async () => {
+    const logged: string[] = [];
+    const { enablement } = service(undefined, {
+      stale: () => {
+        throw new Error("review store is locked");
+      },
+      log: (m) => void logged.push(m),
+    });
+    trustDisabling(dir);
+    expect((await enablement.forProject(P, { captured: dir })).get("@c/filed")?.offered).toBe(false);
+    expect(logged).toEqual([expect.stringContaining("review store is locked")]);
   });
 });

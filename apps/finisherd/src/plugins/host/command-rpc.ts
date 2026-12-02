@@ -134,11 +134,11 @@ export function serverPluginCommands(d: { readonly serverData: string; readonly 
   };
 }
 
-/** The offer as the command handlers ask it (a run's project is open: its folder is `dirOf`'s). */
-function offerOf(e: Enablement, dirOf: (projectId: string) => string | undefined): NonNullable<CommandHandlerDeps["offer"]> {
+/** The offer as the command handlers ask it: the list from the captured folder (`projectReach`), a run from the open one (`project`). */
+function offerOf(e: Enablement): NonNullable<CommandHandlerDeps["offer"]> {
   return {
-    offered: (projectId, dir) => Effect.map(e.offer(projectId, dir ?? dirOf(projectId)), (o) => o.offered),
-    check: (projectId, pluginId) => e.check(projectId, pluginId, dirOf(projectId)),
+    offered: (projectId, dir) => Effect.map(e.offer(projectId, { captured: dir }), (o) => o.offered),
+    check: (projectId, pluginId) => e.check(projectId, pluginId, "open"),
   };
 }
 
@@ -153,7 +153,7 @@ export const rpcHandlers = (ctx: HandlerCtx) => {
     cursorOf: (a, p, b) => ctx.agents.store.cursors.get(a, p, b), // arch D41: an agent's command commits under the cursor read at invoke
     guard: ctx.guard,
     data: commandDataOf(ctx),
-    ...(ctx.customise === undefined ? {} : { offer: offerOf(ctx.customise.enablement, (id) => ctx.registry.dirOf(id)) }),
+    ...(ctx.customise === undefined ? {} : { offer: offerOf(ctx.customise.enablement) }),
     authorizedDir: (options, projectId) => chainOf(options)?.facts.projectDirs?.[projectId],
   });
   return {

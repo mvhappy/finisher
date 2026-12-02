@@ -15,7 +15,7 @@ import { Effect, Exit } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { type AnalyzerRow, chooseAnalyzer, setAnalyzerOffer, setAnalyzerSource } from "../src/analysis/choose.ts";
 import { enablementOf } from "../src/customise/enablement.ts";
-import { notEnabled } from "../src/customise/offered.ts";
+import { notEnabled, type Where } from "../src/customise/offered.ts";
 import { makeContent } from "../src/plugins/content.ts";
 import { commandHandlers } from "../src/plugins/host/command-rpc.ts";
 import { makeCommandRun } from "../src/plugins/host/command-run.ts";
@@ -100,6 +100,19 @@ describe("content", () => {
     expect([refused.code, refused.details]).toEqual(["PLUGIN_NOT_ENABLED_FOR_PROJECT", { plugin: "@b/pack", projectId: P, by: "profile" }]);
     // Without a project, as before.
     expect((await Effect.runPromise(content.get({ id: "@b/pack", kind: "captionStyle", name: "bold" }))).name).toBe("bold");
+  });
+
+  test("a content read with a project asks the offer from the folder the chain captured", async () => {
+    const pack = { id: "@b/pack", version: "1.0.0", dir: "store/@b/pack/1.0.0", kind: "content", enabled: true, state: "active", source: "registry" };
+    const tables = { installed: () => [pack], installedFull: (id: string) => (id === pack.id ? pack : undefined) } as unknown as Parameters<typeof makeContent>[0]["tables"];
+    const native = { packStyle: () => JSON.stringify({ id: pack.id, version: "1.0.0", available: ["bold"], found: { name: "bold", style: {} } }) } as unknown as Parameters<typeof makeContent>[0]["native"];
+    const content = makeContent({ native, tables });
+    const where: Where[] = [];
+    content.useOffer((_p, _id, w) => Effect.sync(() => void where.push(w)));
+    await Effect.runPromise(content.get({ id: "@b/pack", kind: "captionStyle", name: "bold", projectId: P }, { captured: "/captured/P" }));
+    // None captured: the read names no folder (the open one is never a fallback).
+    await Effect.runPromise(content.get({ id: "@b/pack", kind: "captionStyle", name: "bold", projectId: P }));
+    expect(where).toEqual([{ captured: "/captured/P" }, { captured: undefined }]);
   });
 
   test("project_file_disable_hides_commands_not_hooks: the plugin's hooks are still listed", () => {

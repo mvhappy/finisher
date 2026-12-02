@@ -200,7 +200,9 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
       ),
     "plugin.search": (q: PluginSearchRequest) => guard("plugin.search", plugins.search(q)),
     "plugin.info": ({ id }: { readonly id: string }): Effect.Effect<PluginInfoResult, FinError> => guard("plugin.info", plugins.info(id)),
-    "plugin.content.get": (req: PluginContentGetRequest, _options: Options): Effect.Effect<PluginContentResult, FinError> => guard("plugin.content.get", plugins.content.get(req)),
+    // With `projectId`, the project file is read from the folder the chain captured (`projectReach`); none captured, none read.
+    "plugin.content.get": (req: PluginContentGetRequest, options: Options): Effect.Effect<PluginContentResult, FinError> =>
+      guard("plugin.content.get", plugins.content.get(req, { captured: req.projectId === undefined ? undefined : chainOf(options)?.facts.projectDirs?.[req.projectId] })),
     "plugin.plan": (req: PluginPlanRequest, options: Options): Effect.Effect<InstallPlan, FinError> => {
       const by = askerOf(options);
       return guard(
