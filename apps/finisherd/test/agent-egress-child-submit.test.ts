@@ -8,14 +8,16 @@
 // ticked "agents may call this plugin unasked", runs it; any other is refused, naming the tick.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { JobOwner, JobView } from "@finisher/contracts";
-import type { Permission } from "@finisher/core-types";
+import { type JobOwner, type JobView, SCOPES } from "@finisher/contracts";
+import type { JobRights, Permission } from "@finisher/core-types";
 import { Effect } from "effect";
 import { afterEach, describe, expect, test } from "vitest";
 import { egressHost, grantsDigest } from "../src/agent/egress-authorization.ts";
 import { agentJobPolicy } from "../src/agent/job-policy.ts";
 import { ANALYZE_KIND } from "../src/jobs/kinds/analyze.ts";
 import { pluginRecordsOf } from "../src/plugins/agent-access.ts";
+import { principalClass, sessionRoots } from "../src/plugins/host/keys.ts";
+import { rightsFor } from "../src/plugins/host/rights.ts";
 import { HOOK_KIND } from "../src/jobs/kinds/plugin.hook.ts";
 import { AGENT, analysisRig, closeAnalysisRigs, P1 } from "./support/plugin-analysis-rig.ts";
 import { GRANTS, ID, probeDir, VERSION, writes } from "./support/plugin-cold-rig.ts";
@@ -44,6 +46,12 @@ async function world(grants: ReadonlyArray<Permission> = SUBMIT) {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
+/** `owner`'s rights over `grants`: an agent's carry its session's root branch, as the server builds them. */
+function rightsOf(r: World, owner: JobOwner, grants: ReadonlyArray<Permission>): JobRights {
+  const cls = principalClass(owner, sessionRoots(r.cold.control));
+  return rightsFor({ invoker: { ...owner, scopes: [...SCOPES] as never, projects: "*" }, grants: [...grants], class: cls, ...(owner.kind === "agent" ? { sessionRoot: "main" } : {}), generation: r.cold.host.generations.of(cls) });
+}
+
 const analyses = (r: World, owner: JobOwner): JobView[] => r.cold.engine.list({ limit: 50 }).jobs.filter((j) => j.kind === ANALYZE_KIND && j.owner.kind === owner.kind && j.owner.id === owner.id);
 
 describe("a decided job's own analysis inherits its decision", () => {
@@ -53,7 +61,7 @@ describe("a decided job's own analysis inherits its decision", () => {
       const decided = { plugin: ID, version: VERSION, grants: grantsDigest(SUBMIT), entry: "analyze:transcribe", basis: { kind: "none" as const } };
       const child = r.cold.run(writes(), { n: 5 });
       const parentRun = r.cold.run({ ...writes(), calls: [{ method: "job.submit", params: { kind: ANALYZE_KIND, params: child } }] }, { n: 4 });
-      const parent = await Effect.runPromise(r.cold.engine.submit(owner, { kind: ANALYZE_KIND, params: parentRun, via: VIA, rights: r.cold.rightsOf(owner, SUBMIT), project: P1, ...egressHost(decided) }));
+      const parent = await Effect.runPromise(r.cold.engine.submit(owner, { kind: ANALYZE_KIND, params: parentRun, via: VIA, rights: rightsOf(r, owner, SUBMIT), project: P1, ...egressHost(decided) }));
       const done = await r.cold.wait(parent.id);
       expect(done.state, JSON.stringify(done.error)).toBe("succeeded");
       const children = analyses(r, owner).filter((j) => j.id !== parent.id);
