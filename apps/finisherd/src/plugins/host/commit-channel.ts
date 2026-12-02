@@ -7,6 +7,7 @@
 
 import type { Cursor, Generation } from "../../agent/read-cursors.ts";
 import type { SeenStamp } from "../../chain/seen.ts";
+import type { RunAuthorization } from "../../agent/egress-authorization.ts";
 
 /** The channel's key on a handler call's options (the chain's `optionsOf` copies it). */
 export const HOST_COMMIT: unique symbol = Symbol("finisherd.pluginHostCommit");
@@ -34,6 +35,12 @@ export interface HostCommit {
    * invoker's is the chain's stamp.
    */
   readonly seenGeneration?: Generation;
+  /**
+   * The run's own authorization (8J Task 4 review, `egress-authorization.ts`): the command run
+   * this commit is for already passed the egress rule, so the commit is not asked about it again.
+   * Set by the host only, for exactly its job, principal, plugin version, command, project and branch.
+   */
+  readonly authorized?: RunAuthorization;
 }
 
 /** The plugin host's commit options of a `tx.commit` call, if it is one. */
