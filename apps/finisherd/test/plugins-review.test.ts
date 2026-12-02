@@ -4,9 +4,12 @@
 // the audit details (L5), and the lifecycle's lock and rollbacks (L6).
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { FinError } from "@finisher/contracts";
+import type { FinError, JobView } from "@finisher/contracts";
 import { Effect, Exit, Fiber } from "effect";
 import { describe, expect, test, vi } from "vitest";
+import { applyAdvisoriesAtStart } from "../src/plugins/advisories.ts";
+import { jobRow } from "../src/plugins/host/program.ts";
+import { PluginTables } from "../src/plugins/tables.ts";
 import { scrubParts } from "../src/plugins/scrub.ts";
 import { MAX_OPEN_PLANS } from "../src/plugins/plans.ts";
 import { ReviewStore } from "../src/reviews/store.ts";
@@ -592,7 +595,7 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
-    const refresh = Effect.runFork(Effect.andThen(Effect.promise(() => gate), s.plugins.refresh("team", CONSOLE)));
+    const refresh = Effect.runFork(Effect.andThen(Effect.promise(() => gate), s.h["registry.refresh"]({ id: "team" }, as(CONSOLE))));
     const native = s.native.registryRefresh.bind(s.native);
     // The client goes as the native refresh returns: the metadata is committed, nothing after it ran.
     s.native.registryRefresh = async (id: string, human: boolean) => {
@@ -603,6 +606,8 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     open();
     await Effect.runPromiseExit(Fiber.join(refresh));
     expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
+    // Its audit row is written in the same step, as the person's who refreshed (review, codex).
+    expect(s.rows().filter((r) => r.kind === "plugin.revoke").map((r) => [r.principalKind, r.details.pluginId])).toEqual([["console", "@acme/pack"]]);
   });
 
   test("a_failure_after_the_native_commit_still_revokes", async () => {
@@ -620,6 +625,55 @@ describe("a signed disable is applied whatever interrupts its refresh", () => {
     // The lock was given back: the next lifecycle step runs.
     s.native.registryRefresh = native;
     expect((await run(s.life.disable("@acme/pack"))).enabled).toBe(false);
+  });
+
+  test("a_refresh_revokes_the_rows_of_every_registry_on_its_root", async () => {
+    // Review (codex): two registry ids may share one root's trusted metadata; refreshing one
+    // applies its advisories to the other's rows too.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await run(s.plugins.add({ cfg: { id: "mirror", path: s.reg.dir }, root: { kind: "sha256", sha256: s.reg.rootSha256 } }, CONSOLE));
+    await run(s.plugins.refresh("mirror", CONSOLE));
+    await install(s, "@acme/pack", { registry: "mirror" });
+    expect(s.tables.installedOne("@acme/pack")?.registryId).toBe("mirror");
+    f.publish(s.reg, { advisories: [advisory("@acme/pack", "1.0.0")] });
+    await run(s.plugins.refresh("team", CONSOLE));
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ state: "revoked", enabled: false });
+  });
+
+  test("an_enable_is_refused_when_its_registrys_advisories_cannot_be_read", async () => {
+    // Review (codex): another registry's unreadable metadata is left to the next run, but the
+    // plugin's own registry must be read before it is switched on.
+    const s = await f.setup({ packages: ["@acme/pack@1.0.0"] });
+    await install(s, "@acme/pack");
+    await run(s.life.disable("@acme/pack"));
+    const lookup = s.native.revocations.bind(s.native);
+    // Its trust store's lock is held elsewhere past the wait (`STORE_LOCK_WAIT`, fin-registry's own test).
+    s.native.revocations = async () => {
+      throw Object.assign(new Error("lock: another refresh of this registry has held it for 30 s"), { code: "IO_ERROR", details: { op: "lock", reason: "timedOut" }, finNode: true });
+    };
+    const e = await failure(s.life.enable("@acme/pack"));
+    expect([e?.code, (e?.details as { reason?: string }).reason]).toEqual(["IO_ERROR", "timedOut"]);
+    expect(s.tables.installedOne("@acme/pack")).toMatchObject({ enabled: false });
+    s.native.revocations = lookup;
+    expect((await run(s.life.enable("@acme/pack"))).enabled).toBe(true);
+  });
+
+  test("a_queued_job_of_a_plugin_revoked_while_down_is_refused_at_start", async () => {
+    // Review (codex): the engine recovers and dispatches queued jobs at start; the advisories a
+    // previous process left unapplied are applied before it (`applyAdvisoriesAtStart`, run by
+    // `pluginWiring`, which `main.ts` builds before the job engine).
+    const s = await f.setup({ packages: [code("@acme/tool", "1.0.0")] });
+    const plan = (await run(s.life.plan({ id: "@acme/tool" }, CONSOLE))).plan;
+    await run(s.life.install({ planId: plan.planId, digest: plan.digest, accept: { thirdPartyCode: true } }, CONSOLE));
+    f.publish(s.reg, { advisories: [advisory("@acme/tool", "1.0.0")] });
+    await s.native.registryRefresh("team", true);
+    const job = { id: "j", via: { plugin: "@acme/tool@1.0.0" } } as unknown as JobView;
+    const tables = new PluginTables(f.control);
+    // (This fixture runs no code plugins, so the job is refused anyway; not as revoked yet.)
+    expect(jobRow((id) => tables.installedFull(id), job)).not.toMatchObject({ error: { code: "PLUGIN_REVOKED" } });
+    await run(applyAdvisoriesAtStart({ native: s.native, tables, clock: () => f.now, audit: s.audit }));
+    expect(jobRow((id) => tables.installedFull(id), job)).toMatchObject({ error: { code: "PLUGIN_REVOKED" } });
+    expect(f.control.db.prepare("SELECT principalKind, principalId FROM audit WHERE kind = 'plugin.revoke'").all()).toEqual([{ principalKind: "system", principalId: "advisories" }]);
   });
 
   test("a_missed_apply_is_repaired_before_the_next_lifecycle_step_and_at_start", async () => {

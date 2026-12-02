@@ -6,10 +6,19 @@ import type { FinError, RefreshApplied } from "@finisher/contracts";
 import type { Registry } from "@finisher/fin-node";
 import { Effect, Exit } from "effect";
 import { attemptJson, finError } from "../errors.ts";
+import type { Audit } from "../control/audit.ts";
 import type { PluginHostHooks } from "./host/processes.ts";
 import type { PluginTables } from "./tables.ts";
 
 type Revoked = RefreshApplied["revocations"][number];
+
+/** Who a revocation is audited as: the principal whose request applied it. */
+export interface AuditedBy {
+  readonly kind: string;
+  readonly id: string;
+}
+/** The audit's principal of revocations no request applied (at start, before an enable). */
+export const SYSTEM_ADVISORIES: AuditedBy = { kind: "system", id: "advisories" };
 
 export interface AdvisoryDeps {
   readonly native: Registry;
@@ -17,9 +26,19 @@ export interface AdvisoryDeps {
   readonly clock: () => number;
   /** A code plugin's processes stop. */
   readonly stopCode: (id: string, opts?: Parameters<PluginHostHooks["stop"]>[1]) => Effect.Effect<void>;
+  /** The audit log (`plugin.revoke` rows). */
+  readonly audit: Pick<Audit, "append">;
 }
 
-export function makeAdvisories({ native, tables, clock, stopCode }: AdvisoryDeps) {
+export function makeAdvisories({ native, tables, clock, stopCode, audit: log }: AdvisoryDeps) {
+  /** Each revocation's audit row, written in the step that applied it. */
+  const audit = (revoked: ReadonlyArray<Revoked>, by: AuditedBy = SYSTEM_ADVISORIES): void => {
+    for (const r of revoked) {
+      const registryId = tables.installedOne(r.id)?.registryId;
+      log.append({ kind: "plugin.revoke", principal: { kind: by.kind, id: by.id }, outcome: "ok", code: "PLUGIN_REVOKED", details: { pluginId: r.id, version: r.version, ...(registryId === undefined ? {} : { registryId }), code: "PLUGIN_REVOKED" } });
+    }
+  };
+
   /**
    * Revokes the versions of registry `id` a signed `disable` advisory names (any principal's
    * refresh). Only rows verified under the root `id` has now: another root's advisories say
@@ -42,34 +61,56 @@ export function makeAdvisories({ native, tables, clock, stopCode }: AdvisoryDeps
 
   /**
    * Applies every signed `disable` advisory in the trusted metadata the installed rows do not
-   * reflect yet, of every added registry (review, codex): a refresh commits the metadata
-   * natively before the host applies it, and a disconnect, a failure after the commit or a dying
-   * process could leave it unapplied. Idempotent (a revoked row is skipped), so it runs with every
-   * refresh, at start and before every approval and enable; a registry whose metadata cannot be
-   * read is left to the next run. The caller holds the lock.
+   * reflect yet, of every added registry (review, codex): a refresh commits the metadata natively
+   * before the host applies it, and a disconnect, a failure after the commit or a dying process
+   * could leave it unapplied; and registries that share one root share its metadata, so every
+   * registry is read, whichever was refreshed. Idempotent (a revoked row is skipped), so it runs
+   * after every refresh, at start before the job engine, and first in every approval and enable.
+   * Uninterruptible: each registry's revocations and their audit rows (as `by`'s, the system's
+   * without one) are one step. A registry whose metadata cannot be read is left to the next run,
+   * except `required`, the registry of the plugin a step is for: its failure is the step's.
+   * The caller holds the lifecycle's lock.
    */
-  const applyAdvisories = (): Effect.Effect<Revoked[]> =>
-    Effect.gen(function* () {
-      // Every added registry: `revoke` takes the rows verified under each one's root itself.
-      const out: Revoked[] = [];
-      for (const r of tables.registries()) out.push(...(yield* Effect.orElseSucceed(revoke(r.id), () => [] as Revoked[])));
-      return out;
-    });
+  const applyAdvisories = (by?: AuditedBy, required?: string): Effect.Effect<Revoked[], FinError> =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const out: Revoked[] = [];
+        for (const r of tables.registries()) {
+          const read = yield* Effect.exit(revoke(r.id));
+          if (Exit.isFailure(read)) {
+            if (r.id === required) return yield* Effect.failCause(read.cause);
+            continue;
+          }
+          audit(read.value, by);
+          out.push(...read.value);
+        }
+        return out;
+      }),
+    );
+
   /**
-   * Refreshes `registry` (`refresh`, the registry's own step, which commits its trusted metadata)
-   * and applies its advisories as one uninterruptible step under the lock (review, codex): from
+   * Refreshes a registry (`refresh`, the registry's own step, which commits its trusted metadata)
+   * and applies the advisories as one uninterruptible step under the lock (review, codex): from
    * the moment the native refresh starts, neither a disconnect nor an approval comes between the
    * metadata and its revocations, and a refresh that fails after its commit still applies them.
    * Nothing in it takes the lock again.
    */
-  const refreshAndRevoke = <R>(registry: string, refresh: Effect.Effect<R, FinError>): Effect.Effect<{ refreshed: Exit.Exit<R, FinError>; revoked: Revoked[] }> =>
+  const refreshAndRevoke = <R>(by: AuditedBy, refresh: Effect.Effect<R, FinError>): Effect.Effect<{ refreshed: Exit.Exit<R, FinError>; revoked: Revoked[] }> =>
     Effect.uninterruptible(
       Effect.gen(function* () {
         const refreshed = yield* Effect.exit(refresh);
-        const revoked = yield* Effect.orElseSucceed(revoke(registry), () => [] as Revoked[]);
+        const revoked = yield* Effect.orElseSucceed(applyAdvisories(by), () => [] as Revoked[]);
         return { refreshed, revoked };
       }),
     );
 
   return { revoke, applyAdvisories, refreshAndRevoke };
 }
+
+/**
+ * At start, before the job engine recovers and dispatches queued jobs (`pluginWiring`, which
+ * `main.ts` builds first; review, codex): the advisories a previous process committed and did not
+ * apply. No plugin process runs yet, so none is stopped.
+ */
+export const applyAdvisoriesAtStart = (d: Omit<AdvisoryDeps, "stopCode">): Effect.Effect<Revoked[], FinError> =>
+  makeAdvisories({ ...d, stopCode: () => Effect.void }).applyAdvisories();

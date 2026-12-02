@@ -5,7 +5,7 @@
 // kinds, `bind` once it started, `watch` and `serve` once credentials, devices and sessions exist,
 // `served` with the handlers' layers.
 import { Effect, Layer } from "effect";
-import type { Journal } from "@finisher/fin-node";
+import { type Journal, Registry } from "@finisher/fin-node";
 import type { AnalysesService } from "../../analysis/api.ts";
 import { setAnalyzerSource } from "../../analysis/choose.ts";
 import { wireAnalysisJournal } from "../../analysis/journal.ts";
@@ -20,6 +20,8 @@ import type { JobEngine } from "../../jobs/api.ts";
 import type { KindRegistry, KindSpec } from "../../jobs/kinds.ts";
 import { analyzeKind, installedAnalyzers } from "../../jobs/kinds/analyze.ts";
 import type { ProjectRegistryShape } from "../../projects.ts";
+import { toFinError } from "../../errors.ts";
+import { applyAdvisoriesAtStart } from "../advisories.ts";
 import { layerPlugins, type PluginsOptions } from "../registries.ts";
 import { PluginTables } from "../tables.ts";
 import { PluginCommandsTag, serverPluginCommands } from "./command-rpc.ts";
@@ -53,6 +55,10 @@ export interface PluginWiringDeps {
 export const pluginWiring = (d: PluginWiringDeps) =>
   Effect.gen(function* () {
     const tables = new PluginTables(d.control);
+    // The signed disables a previous process committed and did not apply, applied before the job
+    // engine (built after this) recovers and dispatches queued jobs (review, codex).
+    const native = yield* Effect.try({ try: () => Registry.open(d.serverData), catch: toFinError });
+    yield* Effect.catch(applyAdvisoriesAtStart({ native, tables, clock: Date.now, audit: d.audit }), (e) => Effect.logWarning(`finisherd: plugin advisories could not be applied at start: ${e.code}`));
     // Developer mode: an earlier run's `@dev` row goes; this run's, if any, until it stops.
     yield* devPluginForRun(tables, d.dev, (m) => d.log("warning", m), d.audit);
     // Its texts and log lines lose the projects', libraries' and linked folders whole (#697).
@@ -92,7 +98,7 @@ export const pluginWiring = (d: PluginWiringDeps) =>
         ),
       /** The plugin registries' service and the commands' RPC service (they need the control store, audit and fonts). */
       served: (engine: JobEngine, suggestions: NonNullable<PluginsOptions["suggestions"]>) =>
-        Layer.mergeAll(layerPlugins(d.serverData, { host: host.hooks, suggestions }), Layer.succeed(PluginCommandsTag, commands.service(engine))),
+        Layer.mergeAll(layerPlugins(d.serverData, { host: host.hooks, suggestions, native }), Layer.succeed(PluginCommandsTag, commands.service(engine))),
     };
   });
 

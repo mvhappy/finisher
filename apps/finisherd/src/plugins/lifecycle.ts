@@ -26,7 +26,8 @@ import { ulid } from "../control/ulid.ts";
 import { attempt, attemptJson, finError, toFinError } from "../errors.ts";
 import { agentsBase, baseOf, canonical, installedPlugin, type PlanDeps, precheck, registryFor, stagePlan } from "./plans.ts";
 import { bundledAcks, pendingUpdates } from "./pending-updates.ts";
-import { makeAdvisories } from "./advisories.ts";
+import { type AuditedBy, makeAdvisories } from "./advisories.ts";
+import type { Audit } from "../control/audit.ts";
 import { refreshUpdates } from "./refresh-updates.ts";
 import { actorOf, type Asker } from "./registries.ts";
 import type { PlanRow } from "./tables.ts";
@@ -67,8 +68,8 @@ export interface LifecycleDeps extends PlanDeps {
    * the rows (Task 12a).
    */
   readonly changed?: Effect.Effect<void>;
-  /** Revocations no request reports (`applyAdvisories` before a step, at start, after a failed refresh), for the audit log. */
-  readonly revokedUnasked?: (revoked: ReadonlyArray<Revoked>) => void;
+  /** The audit log: revocations are audited in the step that applies them (`advisories.ts`). */
+  readonly audit?: Pick<Audit, "append">;
   /**
    * The code plugins' processes (sp8b Task 5): stopped on disable, revocation, removal and an
    * update; asked whether a code plugin can be enabled here. Without it (8A's tests), code
@@ -130,18 +131,19 @@ export function makeLifecycle(deps: LifecycleDeps) {
   let madeHere: Set<string> | undefined;
   const stagedHere = (e: Effect.Effect<InstallPlan, FinError>) => Effect.tap(e, (p) => Effect.sync(() => madeHere?.add(p.planId)));
 
-  const { revoke, applyAdvisories, refreshAndRevoke } = makeAdvisories({ native, tables, clock, stopCode });
-  /** `applyAdvisories`, its revocations audited: what runs first in a lifecycle step. */
-  const appliedFirst = Effect.map(applyAdvisories(), (revoked) => deps.revokedUnasked?.(revoked));
+  const { revoke, applyAdvisories, refreshAndRevoke } = makeAdvisories({ native, tables, clock, stopCode, audit: deps.audit ?? { append: () => undefined } });
+  /**
+   * What runs first in an approval or an enable (`applyAdvisories`): `required` is the registry
+   * of the plugin the step is for, read when the step runs; failing to read it fails the step.
+   */
+  const appliedFirst = (by: AuditedBy | undefined, required: () => string | undefined) => Effect.suspend(() => applyAdvisories(by, required()));
 
   /** Refreshes `registry` for a plan and applies its advisories (never an automatic update). */
   const refreshForPlan = (registry: string, by: Asker): Effect.Effect<Revoked[], FinError> =>
     locked(
       Effect.gen(function* () {
-        const { refreshed, revoked } = yield* refreshAndRevoke(registry, deps.refreshOne(registry, by));
-        if (Exit.isSuccess(refreshed)) return revoked;
-        deps.revokedUnasked?.(revoked);
-        return yield* Effect.failCause(refreshed.cause);
+        const { refreshed, revoked } = yield* refreshAndRevoke(by, deps.refreshOne(registry, by));
+        return Exit.isSuccess(refreshed) ? revoked : yield* Effect.failCause(refreshed.cause);
       }),
     );
 
@@ -488,7 +490,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     installBundled,
     revokeBundled,
     restoreBundled,
-    install: (req: PluginInstallRequest, by: Asker) => locked(Effect.andThen(appliedFirst, commit(req, by))),
+    install: (req: PluginInstallRequest, by: Asker) => locked(Effect.andThen(appliedFirst(by, () => tables.plan(req.planId)?.registryId), commit(req, by))),
     /**
      * Runs `self` under the lock of approvals and commits, without their content resync: registry
      * add, remove and forget, so no registry changes between an approval's root check and the
@@ -497,7 +499,7 @@ export function makeLifecycle(deps: LifecycleDeps) {
     exclusive: <A, E>(self: Effect.Effect<A, E>): Effect.Effect<A, E> => lock.withPermits(1)(self),
     remove: (id: string, purgeData: boolean) => locked(remove(id, purgeData)),
     /** `project`: ends that project's crash loop alone (8J Task 1; `projectEnableRefusal`). */
-    enable: (id: string, project?: ProjectEnable) => locked(Effect.andThen(appliedFirst, changeState(id, true, project))),
+    enable: (id: string, project?: ProjectEnable) => locked(Effect.andThen(appliedFirst(undefined, () => tables.installedOne(id)?.registryId), changeState(id, true, project))),
     disable: (id: string) => locked(changeState(id, false)),
     setAgents: (id: string, unasked: boolean) => locked(setAgents(id, unasked)),
     /**
@@ -509,18 +511,15 @@ export function makeLifecycle(deps: LifecycleDeps) {
      */
     refreshApplying: <R extends { readonly kind: string }>(id: string, by: Asker, refresh: Effect.Effect<R>): Effect.Effect<{ result: R; revoked: Revoked[]; updated: Installed[]; pending: PendingFound[] }, FinError> =>
       locked(Effect.gen(function* () {
-        const { refreshed, revoked } = yield* refreshAndRevoke(id, refresh);
+        const { refreshed, revoked } = yield* refreshAndRevoke(by, refresh);
         if (Exit.isFailure(refreshed)) return yield* Effect.failCause(refreshed.cause);
         const result = refreshed.value;
-        if (result.kind !== "refreshed") {
-          // A refresh that failed after its commit: its revocations are no request's to report.
-          deps.revokedUnasked?.(revoked);
-          return { result, revoked: [], updated: [], pending: [] };
-        }
+        // A refresh that failed after its commit still applied (and audited) its revocations.
+        if (result.kind !== "refreshed") return { result, revoked, updated: [], pending: [] };
         return { result, revoked, ...(yield* autoUpdate(id, by)) };
       })),
     /** At start, before anything is served: the advisories a previous process left unapplied (`applyAdvisories`). */
-    applyAdvisories: (): Effect.Effect<Revoked[]> => locked(Effect.tap(applyAdvisories(), (r) => Effect.sync(() => deps.revokedUnasked?.(r)))),
+    applyAdvisories: (): Effect.Effect<Revoked[], FinError> => locked(applyAdvisories()),
     suggest: (req: { readonly id: string; readonly reason: string; readonly projectId: string }, by: Asker): Effect.Effect<{ suggestionId: string }, FinError> =>
       Effect.try({
         try: () => deps.suggestions.suggest({ pluginId: req.id, projectId: req.projectId, reason: req.reason }, by),

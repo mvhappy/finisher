@@ -32,7 +32,7 @@ import type { Audit, AuditInput } from "../control/audit.ts";
 import { requireAbsolute } from "../paths.ts";
 import { ANONYMOUS, personPresent } from "../principal.ts";
 import { scrubError, scrubParts } from "./scrub.ts";
-import type { Installed, Revoked } from "./lifecycle.ts";
+import type { Installed } from "./lifecycle.ts";
 import { type Asker, isVerifyFailure, type PluginsShape } from "./registries.ts";
 import type { HandlerCtx } from "../handler-ctx.ts";
 
@@ -99,13 +99,6 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
 
   const verifyFailures = (by: Asker, results: ReadonlyArray<RegistryRefreshResult["results"][number]>): void => {
     for (const r of results) if (r.kind === "failed" && isVerifyFailure(r.error.code)) record(by, "registry.verifyFail", "failed", { registryId: r.id }, r.error.code);
-  };
-
-  const revocations = (by: Asker, revoked: ReadonlyArray<Revoked>, registryId: string | undefined): void => {
-    for (const r of revoked) {
-      const reg = registryId ?? plugins.tables.installedOne(r.id)?.registryId;
-      record(by, "plugin.revoke", "ok", { pluginId: r.id, version: r.version, ...(reg === undefined ? {} : { registryId: reg }) }, "PLUGIN_REVOKED");
-    }
   };
 
   /** The audit rows of an approval: the install or update, and the grants it added. */
@@ -178,7 +171,6 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
           Effect.tap((r) =>
             Effect.sync(() => {
               verifyFailures(by, r.results);
-              revocations(by, r.applied.revocations, undefined);
               for (const u of r.updates) installs(by, u, true);
             }),
           ),
@@ -211,10 +203,8 @@ export function pluginHandlers({ plugins, audit, guard, projectKnown }: PluginRp
       const by = askerOf(options);
       return guard(
         "plugin.plan",
-        lifecycle.plan(req, by).pipe(
-          Effect.tap(({ revoked }) => Effect.sync(() => revocations(by, revoked, undefined))),
-          Effect.map(({ plan }) => plan),
-        ),
+        // Its refresh's revocations were audited where they were applied (`advisories.ts`).
+        Effect.map(lifecycle.plan(req, by), ({ plan }) => plan),
       );
     },
     "plugin.discard": ({ planId }: { readonly planId: string }, options: Options) => guard("plugin.discard", lifecycle.discard(planId, askerOf(options))),

@@ -99,8 +99,9 @@ const codeOf = async (e: Effect.Effect<unknown, FinError>) => (await failure(e))
 function service(options: MakePluginsOptions = {}) {
   const native = Registry.open(serverData);
   const tables = new PluginTables(control);
-  const plugins = makePlugins(serverData, native, tables, () => now, options);
   const audit = new Audit(control, () => now);
+  // Revocations are audited where they are applied, in the plugins service (`advisories.ts`).
+  const plugins = makePlugins(serverData, native, tables, () => now, { audit, ...options });
   const h = pluginHandlers({ plugins, audit, guard: (_tag, self) => self });
   const rows = () =>
     (control.db.prepare("SELECT kind, principalKind, outcome, code, details FROM audit WHERE kind LIKE 'plugin.%' OR kind LIKE 'registry.%' ORDER BY id").all() as Array<{ kind: string; principalKind: string; outcome: string; code: string | null; details: string }>).map((r) => ({
