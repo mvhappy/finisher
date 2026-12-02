@@ -14,7 +14,10 @@
 //   `.~fin-*.tmp` unchanged for 10 minutes that is not a `placing` row's `tempName` goes
 //   (fin-node `ingestSweepTemps`, through the folder's handle, never through a link): what a
 //   finish cut off between its copy and its place left behind. Run with every sweep, so one
-//   younger than 10 minutes at start goes on a later one.
+//   younger than 10 minutes at start goes on a later one. The placing rows' names are read
+//   again for each project (a finish records its temporary at any time, and fin-node touches a
+//   moved staging file first, so it never appears stale). A project's failure is logged and the
+//   others go on; a folder that is no longer the recorded one (`rootMoved`) is logged once.
 // - **Revocation** (`revoke`, called synchronously inside `revokeDevice`): the device's sessions
 //   end (`IngestApi.endDevice`: rows `failed {DEVICE_REVOKED}`, tokens dropped), their chunk
 //   requests in flight are cut (`IngestFlights.cut`, the socket destroyed), all before it
@@ -42,7 +45,7 @@ export const KEEP_ENDED_MS = 7 * DAY_MS;
 const SESSION_ID = /^[a-z0-9_-]{1,64}$/;
 
 export interface IngestSweepDeps {
-  readonly api: Pick<IngestApi, "end" | "endDevice" | "discardEnded">;
+  readonly api: Pick<IngestApi, "end" | "endDevice" | "discardEnded" | "opening">;
   readonly store: Pick<IngestStore, "expired" | "live" | "prune" | "get" | "projects">;
   /** `<server-data>/ingest`. */
   readonly stagingDir: string;
@@ -63,6 +66,8 @@ export interface IngestSweepDeps {
 
 export class IngestSweeper {
   readonly #d: IngestSweepDeps;
+  /** Projects whose folder was found replaced (`rootMoved`): logged once each. */
+  readonly #moved = new Set<string>();
 
   constructor(deps: IngestSweepDeps) {
     this.#d = deps;
@@ -117,7 +122,8 @@ export class IngestSweeper {
         await d.native.discard(d.stagingDir, name).catch((e: unknown) => this.#warn("an orphan staging folder was not removed", e));
       }
       for (const row of d.store.live()) {
-        if (row.state !== "open" || !before.has(row.id)) continue;
+        // A begin making its staging now (its row came first) is not judged.
+        if (row.state !== "open" || !before.has(row.id) || d.api.opening(row.id)) continue;
         const data = await lstat(join(d.stagingDir, row.id, "data")).catch(() => undefined);
         if (data?.isFile() === true) continue;
         await d.api.end(row.id, "failed", { error: { code: "INGEST_EXPIRED", message: "the upload's staged bytes are gone", details: { session: row.id } } });
@@ -132,19 +138,28 @@ export class IngestSweeper {
   async #temps(): Promise<void> {
     const d = this.#d;
     let projects: ReturnType<IngestSweepDeps["store"]["projects"]>;
-    let keep: Map<string, string[]>;
     try {
       projects = d.store.projects();
-      keep = new Map();
-      for (const r of d.store.live()) if (r.state === "placing" && r.tempName !== null) keep.set(r.projectId, [...(keep.get(r.projectId) ?? []), r.tempName]);
     } catch (e) {
       return this.#warn("the temporaries were not swept", e);
     }
     for (const p of projects) {
-      const dir = await d.projectFolder(p.projectId).catch(() => undefined);
-      if (dir === undefined) continue;
-      const { dev, ino } = JSON.parse(p.rootIdentity) as { dev: string; ino: string };
-      await d.native.sweepTemps(dir, { dev: BigInt(dev), ino: BigInt(ino) }, keep.get(p.projectId) ?? []).catch((e: unknown) => this.#warn("a project's temporaries were not swept", e));
+      try {
+        const dir = await d.projectFolder(p.projectId).catch(() => undefined);
+        if (dir === undefined) continue;
+        const { dev, ino } = JSON.parse(p.rootIdentity) as { dev: string; ino: string };
+        const identity = { dev: BigInt(dev), ino: BigInt(ino) };
+        // Read now, not before the other projects' scans: a finish records its name at any time.
+        const keep = d.store.live(p.projectId).flatMap((r) => (r.state === "placing" && r.tempName !== null ? [r.tempName] : []));
+        await d.native.sweepTemps(dir, identity, keep);
+        this.#moved.delete(p.projectId);
+      } catch (e) {
+        const err = toFinError(e);
+        const moved = err.code === "INGEST_PLACE_REFUSED" && (err.details as { reason?: unknown } | null)?.reason === "rootMoved";
+        if (moved && this.#moved.has(p.projectId)) continue;
+        if (moved) this.#moved.add(p.projectId);
+        this.#warn("a project's temporaries were not swept", e);
+      }
     }
   }
 }

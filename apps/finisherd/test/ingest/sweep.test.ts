@@ -16,6 +16,7 @@ import { revokeDevice } from "../../src/auth/revoke.ts";
 import type { Audit, AuditInput } from "../../src/control/audit.ts";
 import { type ControlStore, openControlStore } from "../../src/control/db.ts";
 import { IngestApi } from "../../src/ingest/api.ts";
+import { pathNotAllowed } from "../../src/chain/fixes.ts";
 import { IngestFinisher } from "../../src/ingest/finish.ts";
 import { IngestFlights } from "../../src/ingest/http.ts";
 import { IngestStore } from "../../src/ingest/store.ts";
@@ -46,6 +47,9 @@ let audits: AuditInput[];
 let live: Set<string>;
 let known: Set<string>;
 let now: number;
+/** Holds `ingestOpen` until it resolves (a begin caught between its row and its staging). */
+let openGate: Promise<void> | undefined;
+let logs: string[];
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), "ingest-sweep-")));
@@ -63,6 +67,8 @@ beforeEach(() => {
   audits = [];
   live = new Set([DEV_A.id, DEV_B.id]);
   known = new Set([PROJECT]);
+  openGate = undefined;
+  logs = [];
   api = new IngestApi({
     control,
     store,
@@ -80,7 +86,7 @@ beforeEach(() => {
       throw Object.assign(new Error("gone"), { code: "FILE_NOT_FOUND" });
     },
     placedName: ingestPlacedName,
-    staging: { open: ingestOpen, discard: ingestDiscard, resume: ingestResume },
+    staging: { open: async (...a) => (await openGate, ingestOpen(...a)), discard: ingestDiscard, resume: ingestResume },
     deviceLive: (id) => live.has(id),
     audit: { append: (e) => void audits.push(e) },
   });
@@ -91,7 +97,10 @@ afterEach(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-function sweeper(): IngestSweeper {
+/** The project folders the sweeper finds, by id (`PROJECT`'s is `projectDir`). */
+const folders = new Map<string, string>();
+
+function sweeper(over: Partial<ConstructorParameters<typeof IngestSweeper>[0]> = {}): IngestSweeper {
   return new IngestSweeper({
     api,
     store,
@@ -100,14 +109,16 @@ function sweeper(): IngestSweeper {
     now: () => now,
     flights,
     projectKnown: (id) => known.has(id),
-    projectFolder: async (id) => (known.has(id) ? projectDir : undefined),
+    projectFolder: async (id) => (known.has(id) ? (folders.get(id) ?? projectDir) : undefined),
     native: { discard: ingestDiscard, sweepTemps: ingestSweepTemps },
+    log: (m) => void logs.push(m),
+    ...over,
   });
 }
 
 /** Begins a session of `c` for `p`; `chunks` of it written. */
 async function begun(p: Principal, c: Content, chunks = 0, projectId = PROJECT) {
-  const r = await Effect.runPromise(api.begin(p, { projectId, name: "clip.mp4", bytes: c.size, contentHash: c.hash }, { id: projectId, dir: projectDir }));
+  const r = await Effect.runPromise(api.begin(p, { projectId, name: "clip.mp4", bytes: c.size, contentHash: c.hash }, { id: projectId, dir: folders.get(projectId) ?? projectDir }));
   if (r.kind !== "session") throw new Error("expected a session");
   for (let i = 0, off = 0; i < chunks; i++, off += MIB) await write(r.session, c, off, Math.min(MIB, c.size - off));
   return r;
@@ -118,6 +129,24 @@ async function write(session: string, c: Content, off: number, len: number): Pro
   const w = await ingestWrite(session, off, len, c.chunkHash(off, len));
   await w.push(c.slice(off, len));
   api.chunkWritten(session, off, await w.end());
+}
+
+const NATIVE = { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard, removePlaced: ingestRemovePlaced };
+
+/** A finisher over the rig, its project open and reached, unless `over` says otherwise. */
+function finisherOver(over: Partial<ConstructorParameters<typeof IngestFinisher>[0]> = {}): IngestFinisher {
+  return new IngestFinisher({
+    api,
+    store,
+    stagingDir,
+    settings: () => INGEST_DEFAULTS,
+    volume: async () => ({ free: 4096 * GIB, total: 8192 * GIB, dev: "1" }),
+    reach: () => Effect.succeed(projectDir),
+    projectOpen: () => true,
+    deviceLive: (id) => live.has(id),
+    native: NATIVE,
+    ...over,
+  });
 }
 
 const state = (s: string) => store.get(s)?.state;
@@ -174,12 +203,39 @@ describe("expiry and pruning", () => {
     expect(staged(s.session)).toBe(false);
   });
 
-  test("closed_project_still_expires (the idle clock runs while a project is closed)", async () => {
-    // The sweeper does not ask whether a project is open: a closed project's sessions keep aging.
-    const s = await begun(DEV_A, inMemory(media(5000)));
+  test("closed_project_still_expires (a finish waiting on a closed project out of reach expires)", async () => {
+    const c = inMemory(media(5000));
+    const s = await begun(DEV_A, c, 1);
+    expect(state(s.session)).toBe("placing");
+    // Closed and outside the device's roots: the finish waits (owner question 8).
+    const f = finisherOver({ reach: () => Effect.fail(pathNotAllowed("ingest.finish", projectDir)), projectOpen: () => false });
+    await f.placing(s.session);
+    expect(state(s.session)).toBe("placing");
     now += 48 * HOUR + 1;
     await sweeper().sweep();
     expect(state(s.session)).toBe("expired");
+    expect(staged(s.session)).toBe(false);
+    // Reopened later: nothing is placed.
+    f.opened(PROJECT);
+    expect(readdirSync(projectDir)).toEqual([]);
+  });
+
+  test("a finish that fails after its session ended removes the staging (the finisher's discardEnded)", async () => {
+    const c = inMemory(media(5000));
+    // A declared hash the bytes do not have: the finish fails and keeps the staging for a discard.
+    const r = await Effect.runPromise(api.begin(DEV_A, { projectId: PROJECT, name: "clip.mp4", bytes: c.size, contentHash: inMemory(media(5000)).hash }, { id: PROJECT, dir: projectDir }));
+    if (r.kind !== "session") throw new Error("expected a session");
+    await write(r.session, c, 0, c.size);
+    const discarded: string[] = [];
+    const f = finisherOver({
+      api: { end: api.end.bind(api), discardEnded: async (id: string) => (discarded.push(id), api.discardEnded(id)) },
+      // The session expires while fin-node holds it (its staging cannot go then), then the finish fails.
+      native: { ...NATIVE, finish: (req) => (store.end(r.session, "expired"), ingestFinish(req)) },
+    });
+    await f.placing(r.session);
+    expect(state(r.session)).toBe("expired");
+    expect(discarded).toEqual([r.session]);
+    expect(staged(r.session)).toBe(false);
   });
 
   test("abandoned_session_cannot_be_written_after_expiry (its token 404s)", async () => {
@@ -205,6 +261,28 @@ function revokeDeps(sw: IngestSweeper) {
 }
 
 describe("revocation", () => {
+  test("a failing ingest end never stops the revoke (tickets, connections, persist, audit still run)", () => {
+    const calls: string[] = [];
+    const appended: string[] = [];
+    revokeDevice(
+      {
+        tickets: { dropWhere: () => (calls.push("tickets"), 0) },
+        connections: { closeWhere: () => (calls.push("connections"), 0), revoke: () => void calls.push("revoke") },
+        audit: { append: (e: AuditInput) => void appended.push(e.kind) } as unknown as Audit,
+        devices: { get: () => ({ name: "phone" }), markEnded: () => true, persist: () => void calls.push("persist") },
+        ingest: {
+          endDevice: () => {
+            throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+          },
+        },
+      },
+      DEV_A.id,
+      { reason: "owner", by: { kind: "console", id: "c" } },
+    );
+    expect(calls).toEqual(["revoke", "tickets", "connections", "persist"]);
+    expect(appended).toEqual(["device.revoke"]);
+  });
+
   test("revoke_ends_sessions_synchronously (rows ended and tokens dropped before revokeDevice returns)", async () => {
     const a1 = await begun(DEV_A, inMemory(media(5000)));
     const a2 = await begun(DEV_A, inMemory(media(6000)));
@@ -256,6 +334,68 @@ describe("revocation", () => {
 });
 
 describe("the start sweep", () => {
+  test("a begin caught between its row and its staging is not failed", async () => {
+    let release!: () => void;
+    openGate = new Promise((r) => (release = r));
+    const begin = begun(DEV_A, inMemory(media(5000)));
+    await until(() => store.live().length === 1);
+    await sweeper().start();
+    expect(store.live()[0]?.state).toBe("open");
+    release();
+    const s = await begin;
+    expect([state(s.session), staged(s.session)]).toEqual(["open", true]);
+  });
+
+  test("a temporary recorded while the sweep scans other projects is kept", async () => {
+    const q = "01project0000000000000000q";
+    const qDir = join(tmp, "ProjectQ");
+    mkdirSync(join(qDir, "sources"), { recursive: true });
+    folders.set(q, qDir);
+    known.add(q);
+    await begun(DEV_A, inMemory(media(5000)));
+    const c = inMemory(media(6000));
+    const p = await begun(DEV_B, c, 1, q);
+    expect(state(p.session)).toBe("placing");
+    // While the sweep is on `PROJECT`, `q`'s finish records its temporary and moves an old file there.
+    const sw = sweeper({
+      native: {
+        discard: ingestDiscard,
+        sweepTemps: async (dir, id, keep) => {
+          if (dir === projectDir) {
+            store.setTempName(p.session, TEMP(4));
+            writeFileSync(join(qDir, "sources", TEMP(4)), c.slice(0, c.size));
+            utimesSync(join(qDir, "sources", TEMP(4)), LONG_AGO, LONG_AGO);
+          }
+          return ingestSweepTemps(dir, id, keep);
+        },
+      },
+    });
+    await sw.sweep();
+    expect(readdirSync(join(qDir, "sources"))).toEqual([TEMP(4)]);
+    folders.delete(q);
+  });
+
+  test("a project's bad record or moved folder never stops the sweep, and a moved folder is logged once", async () => {
+    const s = await begun(DEV_A, inMemory(media(5000)));
+    // A replaced project folder: same path, another folder.
+    rmSync(projectDir, { recursive: true });
+    mkdirSync(join(projectDir, "sources"), { recursive: true });
+    writeFileSync(join(projectDir, "sources", TEMP(5)), "x");
+    utimesSync(join(projectDir, "sources", TEMP(5)), LONG_AGO, LONG_AGO);
+    // A second project whose recorded identity is not JSON.
+    const q = "01project0000000000000000q";
+    known.add(q);
+    store.insert({ id: "01badrow00000000000000000a", device: DEV_B.id, projectId: q, name: "x.mp4", bytes: 1, contentHash: `blake3:${"7".repeat(64)}`, chunkBytes: MIB, rootIdentity: "garbage" });
+    const sw = sweeper();
+    await sw.sweep();
+    await sw.sweep();
+    expect(state(s.session)).toBe("open");
+    // Nothing removed from the replaced folder (its identity is not the recorded one).
+    expect(readdirSync(join(projectDir, "sources"))).toEqual([TEMP(5)]);
+    expect(logs.filter((m) => m.includes("INGEST_PLACE_REFUSED"))).toHaveLength(1);
+    expect(logs.some((m) => m.includes("temporaries"))).toBe(true);
+  });
+
   test("start_sweep_orphan_staging (a staging folder without a live row goes)", async () => {
     const orphan = "01orphan00000000000000000a";
     mkdirSync(join(stagingDir, orphan), { mode: 0o700 });
@@ -302,17 +442,7 @@ describe("the start sweep", () => {
     mkdirSync(join(projectDir, "sources"));
     writeFileSync(join(projectDir, "sources", TEMP(3)), c.slice(0, 1000));
     utimesSync(join(projectDir, "sources", TEMP(3)), LONG_AGO, LONG_AGO);
-    const finisher = new IngestFinisher({
-      api,
-      store,
-      stagingDir,
-      settings: () => INGEST_DEFAULTS,
-      volume: async () => ({ free: 4096 * GIB, total: 8192 * GIB, dev: "1" }),
-      reach: () => Effect.succeed(projectDir),
-      projectOpen: () => true,
-      deviceLive: (id) => live.has(id),
-      native: { finish: ingestFinish, fromTemp: ingestFinishFromTemp, resume: ingestResume, discard: ingestDiscard, removePlaced: ingestRemovePlaced },
-    });
+    const finisher = finisherOver();
     // Start: the placing rows first, then the sweep (`wiring.ts`'s order).
     await finisher.restart();
     await sweeper().start();

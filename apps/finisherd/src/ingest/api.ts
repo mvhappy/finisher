@@ -126,6 +126,8 @@ const tryAsync = <A>(f: () => Promise<A>): Effect.Effect<A, FinError> => Effect.
 export class IngestApi {
   readonly #d: IngestApiDeps;
   readonly #newId: () => string;
+  /** Sessions whose row is written and whose staging is being made (a `begin` in flight). */
+  readonly #opening = new Set<string>();
 
   constructor(deps: IngestApiDeps) {
     this.#d = deps;
@@ -232,7 +234,8 @@ export class IngestApi {
       });
       if (decided !== undefined && "resumed" in decided) return self.#sessionAnswer(decided.resumed, d.tokens.mint(p, decided.resumed.id), storage);
       if (decided !== undefined) return yield* Effect.fail(decided.refused);
-      const opened = yield* Effect.exit(tryAsync(() => d.staging.open(d.stagingDir, id, req.bytes)));
+      self.#opening.add(id);
+      const opened = yield* Effect.exit(tryAsync(() => d.staging.open(d.stagingDir, id, req.bytes)).pipe(Effect.ensuring(Effect.sync(() => self.#opening.delete(id)))));
       if (opened._tag === "Failure") {
         d.store.end(id, "failed", { error: { code: "IO_ERROR", message: "the staging file could not be made" } });
         return yield* Effect.failCause(opened.cause);
@@ -324,6 +327,11 @@ export class IngestApi {
     const state = this.#d.store.get(session)?.state;
     if (state === undefined || state === "open" || state === "placing" || state === "done") return;
     await this.#d.staging.discard(this.#d.stagingDir, session).catch((e: unknown) => this.#d.log?.(`ingest: the staging of an ended session was not removed (${toFinError(e).code})`));
+  }
+
+  /** Whether `begin` is making this session's staging now (its row is written, its file not yet): the start sweep leaves it. */
+  opening(session: string): boolean {
+    return this.#opening.has(session);
   }
 
   /** The open or placing session a chunk request's token is good for (Task 6); `undefined` for any other. */

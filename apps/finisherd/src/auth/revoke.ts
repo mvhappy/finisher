@@ -230,7 +230,13 @@ export function revokeDevice(deps: DeviceRevokeDeps, id: string, opts: DeviceRev
   const ref = { kind: "device", id };
   deps.connections.revoke(ref);
   deps.tokens?.dropDevice(id);
-  deps.ingest?.endDevice(id);
+  try {
+    deps.ingest?.endDevice(id);
+  } catch (e) {
+    // The revoke completes whatever an upload store's failure (its sessions' tokens are dropped
+    // with the tickets below; the sweeper ends what is left).
+    process.stderr.write(`finisherd: warning: cannot end a revoked device's uploads: ${String(e)}\n`);
+  }
   const mine = (p: Principal) => isDevice(p) && p.id === id;
   const tickets = deps.tickets.dropWhere(mine);
   const except = opts.except;

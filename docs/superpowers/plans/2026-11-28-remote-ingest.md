@@ -254,6 +254,7 @@
 - **The start sweep** judges only the rows there when it began (a `begin` racing it has its row before its staging). **Temporaries** are swept with every sweep, not only at start, in the `sources/` of each project with a session row (live, or ended within the 7 days): one younger than 10 minutes at start (the cut-off cross-volume copy's) goes on a later sweep; a `placing` row's `tempName` is kept.
 - The route-level rows (`revoke_ends_sessions_and_cuts_inflight_put`, `closed_project_pauses_sessions` with `reopened_project_resumes`) are in `test/ingest/http.test.ts`, whose rig holds a PUT in flight; the rest in `test/ingest/sweep.test.ts`.
 - **Advertising** (moved from Task 7) is done: `UNBUILT_RPCS` removed, `server.hello` lists `ingest.*`.
+- **Review fixes:** a failing `endDevice` is logged and never stops `revokeDevice`; the start sweep also leaves a session whose `begin` is still making its staging (`IngestApi.opening`); each project's temporaries are swept with the placing rows' names read just before it, and fin-node touches a staged file before moving it into `sources/` (a rename keeps the mtime, so an old upload would look stale); a project's failure never stops the sweep, and a replaced project folder (`rootMoved`) is logged once.
 
 ## Batch C: clients and proof
 

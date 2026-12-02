@@ -931,3 +931,32 @@ describe("the lifecycle over the route (Task 8)", () => {
   });
 });
 
+
+describe("expiry over the route (Task 8)", () => {
+  test("a paused session expires, and its PUT then 404s (abandoned_session_cannot_be_written_after_expiry)", async () => {
+    const r = await rig();
+    const s = await r.begin(DEV_A, media(3 * MIB));
+    expect((await r.put(s, 0, MIB)).status).toBe(204);
+    r.open.delete(PROJECT);
+    expect((await r.put(s, MIB, MIB)).status).toBe(409);
+    // Closing pauses; the idle clock runs on.
+    r.clock.now += 48 * 3_600_000 + 1;
+    const sweeper = new IngestSweeper({
+      api: r.api,
+      store: r.store,
+      stagingDir: dirname(dirname(r.staged(s))),
+      settings: () => INGEST_DEFAULTS,
+      now: () => r.clock.now,
+      flights: r.flights,
+      projectKnown: () => true,
+      projectFolder: async () => undefined,
+      native: { discard: ingestDiscard, sweepTemps: async () => [] },
+    });
+    await sweeper.sweep();
+    expect(r.store.get(s.session)?.state).toBe("expired");
+    r.open.add(PROJECT);
+    const after = await r.put(s, MIB, MIB);
+    expect([after.status, errorOf(after).code]).toEqual([404, "INGEST_NOT_FOUND"]);
+    expect(existsSync(dirname(r.staged(s)))).toBe(false);
+  });
+});
