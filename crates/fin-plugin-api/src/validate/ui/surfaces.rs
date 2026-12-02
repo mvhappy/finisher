@@ -12,9 +12,9 @@
 //! (another plugin's effect param or slot); the tree's own in [`super::tree`].
 //!
 //! Surface ids are unique across the plugin's surfaces, read in this order: `statusItems`,
-//! `badges`, `toasts`, `panes`, `inspectors`, `railItems`, `handles`, `tools`, and the overlays'
-//! `timeline`, `preview` and `clip` (plan 8K Task 3), each list by index; a repeated id is
-//! `duplicateSurface` at its second occurrence in that order.
+//! `badges`, `toasts`, `panes`, `inspectors`, `railItems`, `handles`, `tools`, the overlays'
+//! `timeline`, `preview` and `clip` (plan 8K Task 3), `panels` and `editors` (Task 6), each
+//! list by index; a repeated id is `duplicateSurface` at its second occurrence in that order.
 
 use std::collections::BTreeMap;
 
@@ -85,6 +85,7 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
             ..plain
         };
         state(p.state.as_ref(), p.depends_on.as_deref(), &at, out);
+        super::layouts::check_pane_geometry(p, &at, out);
         for (j, e) in p.tree.iter().enumerate() {
             element(e, &format!("{at}/tree/{j}"), sc, out);
         }
@@ -99,19 +100,31 @@ pub(super) fn check(m: &Manifest, out: &mut Vec<Invalid>) {
         .flatten()
         .map(|p| p.id.as_str())
         .collect();
+    let panels: Vec<&str> = ui.panels.iter().flatten().map(|p| p.id.as_str()).collect();
     for (i, r) in ui.rail_items.iter().flatten().enumerate() {
         let at = format!("{UI}/railItems/{i}");
-        if let RailTarget::Pane(id) = &r.opens
-            && !panes.contains(&id.as_str())
-        {
-            out.push(
-                Invalid::manifest(
-                    &format!("{at}/opens"),
-                    "surfaceUnknown",
-                    format!("{id:?} is not one of the plugin's panes"),
-                )
-                .with("surface", id.as_str()),
-            );
+        match &r.opens {
+            RailTarget::Pane(id) if !panes.contains(&id.as_str()) => {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{at}/opens"),
+                        "surfaceUnknown",
+                        format!("{id:?} is not one of the plugin's panes"),
+                    )
+                    .with("surface", id.as_str()),
+                );
+            }
+            RailTarget::Panel(id) if !panels.contains(&id.as_str()) => {
+                out.push(
+                    Invalid::manifest(
+                        &format!("{at}/opens"),
+                        "surfaceUnknown",
+                        format!("{id:?} is not one of the plugin's panels"),
+                    )
+                    .with("surface", id.as_str()),
+                );
+            }
+            _ => {}
         }
         when(r.when.as_ref(), &format!("{at}/when"), out);
     }
@@ -186,6 +199,12 @@ fn ids(m: &Manifest, out: &mut Vec<Invalid>) {
             }
         }
     }
+    for (i, x) in ui.panels.iter().flatten().enumerate() {
+        all.push((format!("{UI}/panels/{i}/id"), x.id.as_str()));
+    }
+    for (i, x) in ui.editors.iter().flatten().enumerate() {
+        all.push((format!("{UI}/editors/{i}/id"), x.id.as_str()));
+    }
     let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
     for (at, id) in &all {
         if !is_content_name(id) {
@@ -204,7 +223,12 @@ fn ids(m: &Manifest, out: &mut Vec<Invalid>) {
 }
 
 /// A surface's `state` schema and the `dependsOn` paths that rerun `ui.render`.
-fn state(schema: Option<&SchemaSubset>, deps: Option<&[String]>, at: &str, out: &mut Vec<Invalid>) {
+pub(super) fn state(
+    schema: Option<&SchemaSubset>,
+    deps: Option<&[String]>,
+    at: &str,
+    out: &mut Vec<Invalid>,
+) {
     if let Some(s) = schema
         && let Err(e) = s.check()
     {

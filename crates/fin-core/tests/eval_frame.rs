@@ -1,6 +1,6 @@
 //! `eval_frame` (plan 4C Task 15) over projects built literally from model types.
 
-mod eval_common;
+use crate::eval_common;
 
 use eval_common::*;
 use fin_core::eval::{

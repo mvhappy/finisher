@@ -77,6 +77,40 @@ fn disabled_journal_creates_nothing() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
+/// `prepare_dir` runs on the journal's folder once it exists and before anything is written into
+/// it (#228: on Windows, the agent CLI tree's deny on a folder made while the server runs).
+#[test]
+fn prepare_dir_runs_before_anything_is_written_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clock();
+    let calls: Arc<Mutex<Vec<(std::path::PathBuf, usize)>>> = Arc::default();
+    let seen = calls.clone();
+    let mut o = opts(&c);
+    o.prepare_dir = Some(Arc::new(move |d: &std::path::Path| {
+        let entries = std::fs::read_dir(d)?.count();
+        seen.lock().unwrap().push((d.to_path_buf(), entries));
+        Ok(())
+    }));
+    let j = Journal::open(&events(&dir), Consent::OFF, o.clone());
+    j.record(Source::FinNode, None, commit(1));
+    j.close();
+    assert!(calls.lock().unwrap().is_empty(), "off: no folder, no hook");
+    assert!(!events(&dir).exists());
+
+    let j = Journal::open(&events(&dir), diagnostics(), o);
+    j.set_project_policy(PROJECT, Some(CollectPolicy::Default));
+    j.record(Source::FinNode, Some(ctx()), commit(2));
+    assert_eq!(read_all(&j).len(), 1);
+    j.close();
+    let calls = calls.lock().unwrap();
+    assert!(!calls.is_empty(), "the hook ran");
+    assert!(calls.iter().all(|(d, _)| *d == events(&dir)), "{calls:?}");
+    assert_eq!(
+        calls[0].1, 0,
+        "the first call saw an empty folder: {calls:?}"
+    );
+}
+
 #[test]
 fn record_then_read_round_trips() {
     let dir = tempfile::tempdir().unwrap();

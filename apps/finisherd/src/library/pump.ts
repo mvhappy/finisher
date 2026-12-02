@@ -28,7 +28,7 @@ import { FinError } from "@finisher/contracts";
 import { libraryProbeVersion } from "@finisher/fin-node";
 import { Effect } from "effect";
 import type { JobEngine } from "../jobs/api.ts";
-import type { StageFile, StageSpec, StageState } from "./api.ts";
+import type { LibraryWarning, StageFile, StageSpec, StageState } from "./api.ts";
 import type { Catalogs } from "./catalog/client.ts";
 import type { StagePendingFile } from "./catalog/core/stage-rows.ts";
 import type { FileEvents } from "./events.ts";
@@ -41,6 +41,8 @@ import type { LibraryRow, Registry } from "./registry.ts";
 import { itemFates, rescanItems, rowOf } from "./stage-outcome.ts";
 import { DEFAULT_MAX_IN_FLIGHT, MAX_ATTEMPTS, PROBE_STAGE, RETRY_AFTER_MS, type StageRegistry, stageFile } from "./stages.ts";
 import { SYSTEM_OWNER, type ServiceTimers, exec, toFin } from "./states.ts";
+import { type EnablerReach, enablerOf } from "./stage-enablers.ts";
+import { type DeclaredStage, type HoldHooks, heldWarnings, holdOf, stageHost } from "./stage-hold.ts";
 
 export { submitHash, submitProbe } from "./pump-submit.ts";
 
@@ -76,6 +78,12 @@ const notFound = (fp: string): FinError => new FinError({ code: "FILE_NOT_FOUND"
 
 export class StagePump {
   readonly inflight = new InFlight();
+  /** Whether a stage's enabler reaches its library now (`stage-enablers.ts`; set by `handler-ctx.ts`): a stage whose enabler does not launches nothing. */
+  enablerReaches: EnablerReach | undefined;
+  /** Whether a stage's plugin can send data out now (`stage-hold.ts` `egressNow`; set by `handler-ctx.ts`). Unset: none can. */
+  egressOf: HoldHooks["egressOf"];
+  /** The library stages the analyzers declare, registered or not (`stage-hold.ts` `heldWarnings`; set by `handler-ctx.ts`). */
+  declared: (() => ReadonlyArray<DeclaredStage>) | undefined;
   readonly #d: PumpDeps;
   /** `stage\0fp` the caller prioritized, waiting for a dependency. */
   readonly #wanted = new Map<string, { fp: string; stage: string }>();
@@ -182,6 +190,8 @@ export class StagePump {
     for (let round = 0; round < ROUNDS; round++) {
       const row = this.#usable(id);
       if (row === undefined || (only === undefined && this.inflight.count(id, spec.name) >= max)) return submitted;
+      // Run by its enabler's rights now (8J Task 4 review, item iii): one that no longer reaches the library launches nothing; a held one neither (`stage-hold.ts`).
+      if (this.enablerReaches?.(enablerOf(row, spec), id) === false || holdOf(this, row, spec) !== undefined) return submitted;
       const now = this.#d.clock();
       const skip = only === undefined ? this.#gone.passedOver(spec.name, now) : [];
       const { files } = await exec(
@@ -270,7 +280,13 @@ export class StagePump {
       const params: unknown = await spec.params(files, { library: row.id, pools });
       // A plugin stage's job names its plugin and its owner's rights (8C Decision 21).
       const job = spec.job?.(files, { library: row.id });
-      const view = await exec(this.#d.engine.submit(SYSTEM_OWNER, { kind: spec.jobKind, params, library: row.id, priority, ...(job === undefined ? {} : { via: job.via, rights: job.rights }) }));
+      // The library as it is now still runs this registration of the stage (a plugin update re-registers it: another package or grants), and the hold again, with no await before the submit; the job carries what it was submitted under (`stage-hold.ts`).
+      const now = this.#d.registry.get(row.id);
+      if (now === undefined || !this.#d.stages.forLibrary(now).includes(spec) || holdOf(this, now, spec) !== undefined) {
+        this.inflight.release(reserved);
+        return undefined;
+      }
+      const view = await exec(this.#d.engine.submit(SYSTEM_OWNER, { kind: spec.jobKind, params, library: row.id, priority, host: stageHost(now, spec), ...(job === undefined ? {} : { via: job.via, rights: job.rights }) }));
       const claim = this.inflight.rename(reserved, view.id);
       // Its end waits until its rows say `queued` (`#recorded`): a quick end must not be overwritten.
       if (claim !== undefined) claim.recording = true;
@@ -285,6 +301,11 @@ export class StagePump {
       this.#d.log("warning", `stage pump: a ${spec.name} job of library ${row.id} was not submitted: ${toFin(e).code}`);
       return undefined;
     }
+  }
+
+  /** The library's held stages, as its view's warnings (`stage-hold.ts`). */
+  held(row: LibraryRow): LibraryWarning[] {
+    return heldWarnings(this, row, this.#d.stages.forLibrary(row), this.declared?.() ?? []);
   }
 
   /** A job's rows are written: an end that came meanwhile, or before its claim had its id, settles now. */
@@ -427,6 +448,12 @@ export class StagePump {
   forget(id: string): void {
     for (const c of this.inflight.jobsOf(id)) this.inflight.release(c.jobId);
     this.inflight.forget(id);
+  }
+
+  /** A registered stage by name and whether its jobs run plugin code (`StageSpec.job`), for the chain's stage gate (`analysis/stage-gate.ts`). */
+  registered(name: string): { readonly plugin: boolean } | undefined {
+    const spec = this.#d.stages.get(name);
+    return spec === undefined ? undefined : { plugin: spec.job !== undefined };
   }
 
   /** The registered stages `list` names without their dependencies (`StageRegistry.missingDependencies`). */

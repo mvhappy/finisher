@@ -29,7 +29,6 @@
 //   frames are moved (the job's owner, or the `agentOut` mark the request left in its host state).
 // - **Kept** [`HELD_FRAMES_KEEP_MS`] (as `workspace/shared/look/` files are by `workspace.gc`):
 //   older files are removed after each held look of the project and at the server's start.
-import { realpathSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { FinError, type JobView } from "@finisher/contracts";
@@ -38,6 +37,7 @@ import type { AgentOrigin } from "../connections.ts";
 import { finError } from "../errors.ts";
 import { inside } from "./destination.ts";
 import type { HeadHost } from "./head-host.ts";
+import { realPathNative } from "../real-path.ts";
 
 /** Whether the owner's `agents.frames` withholds frames for `projectId` now (fails closed, `agent/settings.ts`). */
 export const framesHeld = (serverData: string, projectId: string): boolean => !framesPolicy(serverData, projectId).send;
@@ -108,7 +108,7 @@ export async function heldLookDestination(serverData: string, projectId: string)
 export function heldFramesRoots(serverData: string): string[] {
   let real: string | undefined;
   try {
-    real = realpathSync(serverData);
+    real = realPathNative(serverData);
   } catch {
     real = undefined;
   }

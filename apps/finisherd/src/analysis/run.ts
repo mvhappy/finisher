@@ -38,6 +38,7 @@ import { ownerOf } from "../jobs/access.ts";
 import { analyzeSubmitAs } from "./run-submit.ts";
 import type { AnalysesService } from "./api.ts";
 import { type AnalyzerRow, chooseAnalyzer } from "./choose.ts";
+import { analyzerAuthorization, type CallDecision, drift, egressHost } from "../agent/egress-authorization.ts";
 import { type ModelChoiceView, PICKER_FIX, type Selection, selectModels } from "./model-choice.ts";
 import type { Making, MakingNote } from "./making.ts";
 import type { MakingModels } from "./models.ts";
@@ -230,16 +231,19 @@ export function makeAnalysisRun(deps: RunDeps) {
   const background = new Map<string, MakingNote[]>();
 
   /** Submits the run (owned by `principal`; `rights`: the invoker ∩ the plugin's grants by default), admits its input and notes its job. */
-  const submit = (principal: Principal, row: AnalyzerRow, run: ReturnType<typeof analyzeRunOf>, projectId: string | undefined, rights?: JobRights): Effect.Effect<JobView, FinError> =>
+  const submit = (principal: Principal, row: AnalyzerRow, run: ReturnType<typeof analyzeRunOf>, projectId: string | undefined, rights?: JobRights, decided: CallDecision = {}): Effect.Effect<JobView, FinError> =>
     Effect.gen(function* () {
-      const spec = analyzeSubmitAs(row, run, rights ?? deps.rightsOf(principal, row.grants), projectId);
+      const spec = { ...analyzeSubmitAs(row, run, rights ?? deps.rightsOf(principal, row.grants), projectId), ...egressHost(decided.authorization) };
+      // From here plugin code may run: a one-time grant the call consumed is used up (8J Task 4 review).
+      decided.spend?.();
       const job = yield* deps.engine.submit(ownerOf(principal), spec);
       deps.admit(job.id, run.input.fingerprint);
       deps.making.submitted(run.artifact, job);
       return job;
     });
 
-  const run = (principal: Principal, req: AnalysisRunRequest): Effect.Effect<AnalysisRunReply, FinError> =>
+  /** `decided`: the analyzer the command rules decided on (8J Task 4 review), checked against the one chosen here. */
+  const run = (principal: Principal, req: AnalysisRunRequest, decided: CallDecision = {}): Effect.Effect<AnalysisRunReply, FinError> =>
     Effect.gen(function* () {
       const branch = req.branch ?? "main";
       const project = (yield* deps.project(req.projectId, branch)) as ProjectJson;
@@ -255,6 +259,8 @@ export function makeAnalysisRun(deps: RunDeps) {
       const requested = asked === undefined ? undefined : yield* canonicalLanguage(asked);
       const chosen = yield* chooseAnalyzer(req.kind, requested, req.projectId, req.analyzer);
       const { row, language } = yield* selectionOf(deps, chosen, requested);
+      const changed = drift(decided.authorization, analyzerAuthorization(row));
+      if (changed !== undefined) return yield* Effect.fail(changed);
       const params = yield* resolveAnalyzerParams(row, req.params);
       const runtime = runtimeClassOf(row, deps.ort);
       if (isFinError(runtime)) return yield* Effect.fail(runtime);
@@ -293,7 +299,7 @@ export function makeAnalysisRun(deps: RunDeps) {
         });
       const pipeline = Effect.gen(function* () {
         yield* deps.feed.make(principal, { projectId: req.projectId, branch, asset, wait: true });
-        return yield* submit(principal, row, runParams, req.projectId);
+        return yield* submit(principal, row, runParams, req.projectId, undefined, decided);
       });
       if (req.wait === false) {
         // The background work of an earlier call is joined, never repeated (review O2); a
@@ -308,7 +314,7 @@ export function makeAnalysisRun(deps: RunDeps) {
         const settle = (exit: Exit.Exit<unknown, unknown>) => Effect.sync(() => deps.making.settled(n, Exit.isFailure(exit)));
         const feed = yield* Effect.onExit(deps.feed.make(principal, { projectId: req.projectId, branch, asset, wait: false }), (exit) => (Exit.isFailure(exit) ? settle(exit) : Effect.void));
         if (feed.state === "ready") {
-          const job = yield* Effect.onExit(submit(principal, row, runParams, req.projectId), settle);
+          const job = yield* Effect.onExit(submit(principal, row, runParams, req.projectId, undefined, decided), settle);
           return { ...base, state: "making", cached: false, job: job.id } satisfies AnalysisRunReply;
         }
         const notes = [n];

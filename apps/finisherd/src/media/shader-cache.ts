@@ -1,7 +1,9 @@
 // The GPU shader cache `finisherd` warms and shares, read-only, with its media workers (spec 6
 // §26.7 answer 8, residual 16). Under Landlock a media worker cannot write a shader cache, so
 // before this each confined cold worker compiled its pipelines again (~190 ms a look on
-// lavapipe). Linux and Mesa only; other OSes and drivers get nothing added.
+// lavapipe). On Linux, Mesa's databases; on macOS, Finisher's own Metal shader archive (7C Task
+// 21, `shader-cache-metal.ts`), with the same warm job, checks and generations; other OSes and
+// drivers get nothing added.
 //
 // - **Mesa's mode.** Mesa 25 opens `<cache>/index` read-write in every cache mode, so a cache
 //   directory a worker may only read disables itself. What reads a read-only database is the
@@ -40,10 +42,10 @@
 // - **Grants.** Each database file is a `read` grant (the spawner maps `gpu-shader-cache/` as a
 //   cache: read-only, `fin_sandbox::spawner::grants::CACHE_DIRS`), nothing else of the
 //   directory; the Landlock profile refuses a granted path with a link on it.
-import { constants, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { constants, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { FinError, JobOwner } from "@finisher/contracts";
 import type { GpuAdapter, ShaderCacheResult, WorkerInfo } from "@finisher/core-types";
 import { Effect } from "effect";
@@ -52,6 +54,8 @@ import { type KindSpec, NO_EXTRAS, type SpawnExtras } from "../jobs/kinds.ts";
 import type { MediaKindRegister } from "../jobs/kinds/media.look.ts";
 import type { JobEngine } from "../jobs/api.ts";
 import { jobDirs } from "../jobs/files.ts";
+import { realPathNative } from "../real-path.ts";
+import { foundMetalArchive, macosBuild, METAL_ARCHIVE, METAL_ARCHIVE_CAP, METAL_ARCHIVE_ENV, type MetalRecorder, recordMetalArchive } from "./shader-cache-metal.ts";
 
 /** `<serverData>/gpu-shader-cache/`. */
 export const SHADER_CACHE_DIR = "gpu-shader-cache";
@@ -90,9 +94,10 @@ interface ShaderCacheBuild {
   readonly shaderDigest: string;
 }
 
-/** What the published cache was warmed for (`current.json`'s own format): the worker's build and the adapter and its driver. */
+/** What the published cache was warmed for (`current.json`'s own format): the worker's build and the adapter and its driver (on macOS with the OS build, which carries the Metal driver). */
 export interface ShaderCacheKey extends ShaderCacheBuild {
   readonly adapter: { readonly backend: string; readonly vendor: number; readonly device: number; readonly name: string; readonly driverId: string };
+  readonly osBuild?: string;
 }
 
 /** The part of a `media.capabilities` answer the check reads. */
@@ -101,8 +106,8 @@ export interface ShaderCacheProbe {
   readonly worker: Pick<WorkerInfo, "version" | "renderVersion" | "shaderDigest">;
 }
 
-/** This run's check: none yet (or off), warmed, already current, or why not. */
-export type ShaderCacheCheck = "submitted" | "current" | "noAdapter" | "noProbe" | "comma";
+/** This run's check: none yet (or off), warmed (Linux: the job submitted; macOS: the archive recorded and published, or that failing), already current, or why not. */
+export type ShaderCacheCheck = "submitted" | "recorded" | "recordFailed" | "current" | "noAdapter" | "noProbe" | "comma";
 
 export interface ShaderCacheOptions {
   readonly serverData: string;
@@ -111,32 +116,39 @@ export interface ShaderCacheOptions {
   /** Check (and warm when the key changed) at the first media spawn. */
   readonly warm: boolean;
   readonly platform?: NodeJS.Platform;
+  /** macOS: the OS build the key holds (default: this machine's, `macosBuild`; given as `undefined`, unknown). */
+  readonly osBuild?: string | undefined;
+  /** macOS: what records the Metal archive (default `recordMetalArchive`; tests inject one). */
+  readonly recordMetal?: MetalRecorder;
   /** A refused warm output (a link, a foreign file). */
   readonly log?: (message: string) => void;
 }
 
-/** The generation in use: its directory name and its databases' names (`db0`, …). */
+/** The generation in use: its directory name and its databases' names (`db0`, …), or on macOS its Metal archive's name. */
 export interface ShaderCacheCurrent {
   readonly generation: string;
   readonly dbs: ReadonlyArray<string>;
+  readonly metal?: typeof METAL_ARCHIVE;
+  /** The Metal archive's SHA-256 (hex), checked when a new server reads the generation. */
+  readonly sha256?: string;
 }
 
 const sameKey = (a: ShaderCacheKey | undefined, b: ShaderCacheKey | undefined): boolean => a !== undefined && b !== undefined && keyText(a) === keyText(b);
-const keyText = (k: ShaderCacheKey): string => JSON.stringify([k.workerVersion, k.renderVersion, k.shaderDigest, k.adapter.backend, k.adapter.vendor, k.adapter.device, k.adapter.name, k.adapter.driverId]);
+const keyText = (k: ShaderCacheKey): string => JSON.stringify([k.workerVersion, k.renderVersion, k.shaderDigest, k.adapter.backend, k.adapter.vendor, k.adapter.device, k.adapter.name, k.adapter.driverId, k.osBuild ?? null]);
 
-/** The key of an adapter and a build, `undefined` for an adapter without a driver identity or a build without a shader digest. */
-function keyOf(gpu: ShaderCacheProbe["gpu"], build: { readonly workerVersion?: unknown; readonly renderVersion?: unknown; readonly shaderDigest?: unknown }): ShaderCacheKey | undefined {
+/** The key of an adapter and a build (and an OS build, macOS), `undefined` for an adapter without a driver identity or a build without a shader digest. */
+function keyOf(gpu: ShaderCacheProbe["gpu"], build: { readonly workerVersion?: unknown; readonly renderVersion?: unknown; readonly shaderDigest?: unknown }, osBuild: unknown): ShaderCacheKey | undefined {
   const { workerVersion, renderVersion, shaderDigest } = build;
   if (gpu == null || typeof gpu.driverId !== "string" || typeof workerVersion !== "string" || typeof renderVersion !== "number" || typeof shaderDigest !== "string") return undefined;
-  return { workerVersion, renderVersion, shaderDigest, adapter: { backend: gpu.backend, vendor: gpu.vendor, device: gpu.device, name: gpu.name, driverId: gpu.driverId } };
+  return { workerVersion, renderVersion, shaderDigest, adapter: { backend: gpu.backend, vendor: gpu.vendor, device: gpu.device, name: gpu.name, driverId: gpu.driverId }, ...(typeof osBuild === "string" ? { osBuild } : {}) };
 }
 
 function parseKey(v: unknown): ShaderCacheKey | undefined {
-  const k = v as { workerVersion?: unknown; renderVersion?: unknown; shaderDigest?: unknown; adapter?: Record<string, unknown> } | null | undefined;
+  const k = v as { workerVersion?: unknown; renderVersion?: unknown; shaderDigest?: unknown; adapter?: Record<string, unknown>; osBuild?: unknown } | null | undefined;
   const a = k?.adapter;
   if (typeof a !== "object" || a === null) return undefined;
   if (typeof a.backend !== "string" || typeof a.vendor !== "number" || typeof a.device !== "number" || typeof a.name !== "string" || typeof a.driverId !== "string") return undefined;
-  return keyOf(a as ShaderCacheProbe["gpu"], k ?? {});
+  return keyOf(a as ShaderCacheProbe["gpu"], k ?? {}, k?.osBuild);
 }
 
 const fail = (message: string, details: Record<string, unknown> = {}): FinError => finError("JOB_FAILED", `the shader cache warm-up: ${message}`, details);
@@ -144,8 +156,13 @@ const fail = (message: string, details: Record<string, unknown> = {}): FinError 
 export class ShaderCache {
   readonly #serverData: string;
   readonly #warm: boolean;
-  /** Linux and not off. */
+  /** Linux or macOS, and not off. */
   readonly #on: boolean;
+  /** macOS: Metal's archive instead of Mesa's databases. */
+  readonly #metal: boolean;
+  /** macOS: this machine's OS build, part of the key. */
+  readonly #osBuild: string | undefined;
+  readonly #recordMetal: MetalRecorder;
   readonly #log: (message: string) => void;
   #root: string | undefined;
   #current: ShaderCacheCurrent | undefined;
@@ -155,11 +172,17 @@ export class ShaderCache {
   #probe: ((owner: JobOwner) => Effect.Effect<ShaderCacheProbe, FinError>) | undefined;
   #check: Promise<ShaderCacheCheck> | undefined;
   #comma = false;
+  /** macOS: this run's check found the published archive's key out of date, so it is not handed out. */
+  #stale = false;
 
   constructor(o: ShaderCacheOptions) {
     this.#serverData = o.serverData;
     this.#warm = o.warm;
-    this.#on = (o.platform ?? process.platform) === "linux" && o.enabled !== false;
+    const platform = o.platform ?? process.platform;
+    this.#metal = platform === "darwin";
+    this.#on = (platform === "linux" || this.#metal) && o.enabled !== false;
+    this.#osBuild = this.#metal ? ("osBuild" in o ? o.osBuild : macosBuild()) : undefined;
+    this.#recordMetal = o.recordMetal ?? recordMetalArchive;
     this.#log = o.log ?? (() => {});
     if (this.#on) this.#load();
   }
@@ -185,6 +208,7 @@ export class ShaderCache {
    * the names). The first call of a run submits the warm-up.
    */
   spawn(tmp: string): SpawnExtras {
+    if (this.#on && this.#metal) return this.#spawnMetal();
     if (!this.#on || this.#hasComma()) return NO_EXTRAS;
     this.#kick();
     const c = this.#current;
@@ -202,6 +226,22 @@ export class ShaderCache {
     };
   }
 
+  /**
+   * macOS: the archive's path and a read grant on it, only when the published key was recorded
+   * on this OS build (known) and this run's check has not found its key out of date. Until the
+   * check answers, an archive of this OS build is handed out: one from another shader set or
+   * adapter only misses (its functions are named by a digest of their source, and Metal checks
+   * each binary against the device), so it costs a compile, never a wrong pipeline.
+   */
+  #spawnMetal(): SpawnExtras {
+    this.#kick();
+    const c = this.#current;
+    const root = this.#root;
+    if (c?.metal === undefined || root === undefined || this.#stale || this.#osBuild === undefined || this.#key?.osBuild !== this.#osBuild) return NO_EXTRAS;
+    const path = join(root, c.generation, c.metal);
+    return { env: { [METAL_ARCHIVE_ENV]: path }, reads: [path] };
+  }
+
   /** The warm job's variables: Mesa's single-file cache in its own `out/`. */
   warmEnv(jobDir: string): Record<string, string> {
     return { MESA_DISK_CACHE_SINGLE_FILE: "1", MESA_SHADER_CACHE_DIR: join(jobDir, "out", OUT_CACHE) };
@@ -216,14 +256,20 @@ export class ShaderCache {
    * nothing for a link, a file that is not a Fossilize database, a database without its index,
    * or a cap passed.
    */
-  async publish(jobDir: string, result: unknown): Promise<{ readonly dbs: number; readonly kept?: true }> {
+  async publish(jobDir: string, result: unknown): Promise<{ readonly dbs: number; readonly metal?: true; readonly kept?: true }> {
+    // macOS: a job runs confined, and its output never becomes the archive every worker loads;
+    // only the trusted recorder's does (`#recordAndPublish`).
+    if (this.#metal) {
+      this.#log("a media.shaderCache job's output is not published on macOS; the Metal archive comes from finisherd's own recording");
+      return { dbs: 0, kept: true };
+    }
     const found = await this.#found(join(jobDir, "out", OUT_CACHE));
     const r = result as Partial<ShaderCacheResult> | null | undefined;
     if (found.length === 0 && r?.mesa !== false) {
       this.#log("the GPU shader cache warm-up on a Mesa driver left no database; the current cache is kept");
       return { dbs: 0, kept: true };
     }
-    const key = r?.adapter === undefined ? undefined : keyOf(r.adapter, r);
+    const key = r?.adapter === undefined ? undefined : keyOf(r.adapter, r, undefined);
     const root = await this.#ensureRoot();
     const generation = `g-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
     const dbs: string[] = [];
@@ -241,16 +287,41 @@ export class ShaderCache {
       }
       await rename(staging, join(root, generation));
     }
-    const current: ShaderCacheCurrent = { generation, dbs };
-    const tmp = join(root, `.${CURRENT}.${generation}`);
+    await this.#switch(root, { generation, dbs }, key);
+    return { dbs: dbs.length };
+  }
+
+  /** [`publish`] on macOS: the one archive recorded into `dir`, or the current generation kept when there is none. */
+  async #publishMetal(dir: string, result: unknown): Promise<{ readonly dbs: number; readonly metal?: true; readonly kept?: true }> {
+    const found = await foundMetalArchive(dir, (why, path) => this.#refuse(why, path, dir));
+    if (found === undefined) {
+      this.#log("the GPU shader cache warm-up left no Metal archive; the current cache is kept");
+      return { dbs: 0, kept: true };
+    }
+    const r = result as Partial<ShaderCacheResult> | null | undefined;
+    const key = r?.adapter === undefined ? undefined : keyOf(r.adapter, r, this.#osBuild);
+    const root = await this.#ensureRoot();
+    const generation = `g-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
+    const staging = join(root, `.${generation}`);
+    await mkdir(staging);
+    await copyReadOnly(found, join(staging, METAL_ARCHIVE), METAL_ARCHIVE_CAP);
+    const sha256 = await sha256Of(join(staging, METAL_ARCHIVE));
+    await rename(staging, join(root, generation));
+    await this.#switch(root, { generation, dbs: [], metal: METAL_ARCHIVE, sha256 }, key);
+    return { dbs: 0, metal: true };
+  }
+
+  /** Makes `current` the generation in use with `key`, then removes every other entry of the cache. */
+  async #switch(root: string, current: ShaderCacheCurrent, key: ShaderCacheKey | undefined): Promise<void> {
+    const tmp = join(root, `.${CURRENT}.${current.generation}`);
     await writeFile(tmp, JSON.stringify({ version: 1, ...current, ...(key === undefined ? {} : { key }) }));
     await rename(tmp, join(root, CURRENT));
-    this.#current = dbs.length === 0 ? undefined : current;
+    this.#current = current.dbs.length === 0 && current.metal === undefined ? undefined : current;
     this.#key = key;
+    this.#stale = false;
     for (const e of await readdir(root)) {
-      if (e !== CURRENT && e !== generation) await rm(join(root, e), { recursive: true, force: true });
+      if (e !== CURRENT && e !== current.generation) await rm(join(root, e), { recursive: true, force: true });
     }
-    return { dbs: dbs.length };
   }
 
   #hasComma(): boolean {
@@ -281,7 +352,12 @@ export class ShaderCache {
             return "noAdapter" as const;
           }
           // `#key` is set only for a whole `current.json` (a damaged generation has none).
-          if (sameKey(this.#key, keyOf(gpu, { workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest }))) return "current" as const;
+          const want = keyOf(gpu, { workerVersion: worker.version, renderVersion: worker.renderVersion, shaderDigest: worker.shaderDigest }, this.#osBuild);
+          if (sameKey(this.#key, want)) return "current" as const;
+          if (this.#metal) {
+            this.#stale = true;
+            return yield* Effect.promise(() => this.#recordAndPublish(answer.success, want));
+          }
           yield* Effect.ignore(engine.submit(OWNER, { kind: MEDIA_SHADER_CACHE, params: {}, priority: "background" }));
           return "submitted" as const;
         }),
@@ -292,12 +368,36 @@ export class ShaderCache {
     );
   }
 
+  /** macOS: records the archive into a new directory of the cache and publishes it (`shader-cache-metal.ts`); a failure keeps the current generation. */
+  async #recordAndPublish(answer: unknown, want: ShaderCacheKey | undefined): Promise<"recorded" | "recordFailed"> {
+    let dir: string | undefined;
+    try {
+      dir = await mkdtemp(join(await this.#ensureRoot(), ".rec-"));
+      const result = await this.#recordMetal(join(dir, METAL_ARCHIVE), answer);
+      // Published only for the key the check asked for (the recorder could have drawn on another
+      // adapter or build); otherwise the out-of-date archive stays withheld.
+      const r = result as Partial<ShaderCacheResult> | null | undefined;
+      const got = r?.adapter === undefined ? undefined : keyOf(r.adapter, r, this.#osBuild);
+      if (!sameKey(got, want)) {
+        this.#log("the Metal shader archive was not published: the recording's adapter or build is not the one the check asked for");
+        return "recordFailed";
+      }
+      const published = await this.#publishMetal(dir, result);
+      return published.kept === true ? "recordFailed" : "recorded";
+    } catch (e) {
+      this.#log(`the Metal shader archive was not recorded: ${e instanceof Error ? e.message : String(e)}`);
+      return "recordFailed";
+    } finally {
+      if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+    }
+  }
+
   async #ensureRoot(): Promise<string> {
     if (this.#root !== undefined) return this.#root;
     const want = join(this.#serverData, SHADER_CACHE_DIR);
     await mkdir(want, { recursive: true, mode: 0o755 });
     if ((await lstat(want)).isSymbolicLink()) throw fail(`${SHADER_CACHE_DIR}/ is a link`);
-    this.#root = realpathSync(want);
+    this.#root = realPathNative(want);
     return this.#root;
   }
 
@@ -354,13 +454,24 @@ export class ShaderCache {
     try {
       const want = join(this.#serverData, SHADER_CACHE_DIR);
       if (!lstatSync(want).isDirectory()) return;
-      const root = realpathSync(want);
+      const root = realPathNative(want);
       this.#root = root;
-      const v = JSON.parse(readFileSync(join(root, CURRENT), "utf8").slice(0, 64 << 10)) as { version?: unknown; generation?: unknown; dbs?: unknown; key?: unknown };
+      if (this.#metal) sweepRecordings(root);
+      const v = JSON.parse(readFileSync(join(root, CURRENT), "utf8").slice(0, 64 << 10)) as { version?: unknown; generation?: unknown; dbs?: unknown; metal?: unknown; sha256?: unknown; key?: unknown };
       if (v.version !== 1 || typeof v.generation !== "string" || !GENERATION.test(v.generation) || !Array.isArray(v.dbs)) return;
       const dbs = v.dbs.filter((d): d is string => typeof d === "string" && DB_NAME.test(d));
       if (dbs.length !== v.dbs.length || dbs.length > MAX_DBS) return;
-      if (dbs.length > 0) {
+      if (v.metal !== undefined) {
+        // Whole or nothing: the generation a real directory, the archive a regular file whose
+        // bytes are the ones published (a truncated or replaced archive is recorded again).
+        if (!this.#metal || v.metal !== METAL_ARCHIVE || dbs.length > 0 || typeof v.sha256 !== "string") return;
+        const gen = join(root, v.generation);
+        const file = join(gen, METAL_ARCHIVE);
+        const st = lstatSync(file);
+        if (!lstatSync(gen).isDirectory() || !st.isFile() || st.size > METAL_ARCHIVE_CAP) return;
+        if (createHash("sha256").update(readFileSync(file)).digest("hex") !== v.sha256) return;
+        this.#current = { generation: v.generation, dbs, metal: METAL_ARCHIVE, sha256: v.sha256 };
+      } else if (dbs.length > 0) {
         const gen = join(root, v.generation);
         if (!lstatSync(gen).isDirectory()) return;
         for (const d of dbs) for (const f of [`${d}.foz`, `${d}_idx.foz`]) if (!lstatSync(join(gen, f)).isFile()) return;
@@ -378,15 +489,25 @@ export class ShaderCache {
  * following a link and checked from the opened handle (a regular file within the cap), so a
  * file swapped after the check is refused, never followed.
  */
-async function copyReadOnly(from: string, to: string): Promise<void> {
+async function copyReadOnly(from: string, to: string, cap = DB_CAP): Promise<void> {
   const h = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const st = await h.stat();
-    if (!st.isFile() || st.size > DB_CAP) throw fail("a database changed after it was checked", { file: from });
+    if (!st.isFile() || st.size > cap) throw fail("a database changed after it was checked", { file: from });
     await writeFile(to, await h.readFile(), { flag: "wx", mode: 0o444 });
   } finally {
     await h.close();
   }
+}
+
+/** The SHA-256 of a file, hex. */
+async function sha256Of(path: string): Promise<string> {
+  return createHash("sha256").update(await readFile(path)).digest("hex");
+}
+
+/** Removes the recordings a server that stopped mid-recording left (`.rec-*`). */
+function sweepRecordings(root: string): void {
+  for (const e of readdirSync(root)) if (e.startsWith(".rec-")) rmSync(join(root, e), { recursive: true, force: true });
 }
 
 async function isFossilize(path: string): Promise<boolean> {

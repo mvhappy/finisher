@@ -40,6 +40,7 @@ skipping, weakening or making flaky a single test.
 | 11-28 | typecheck single-threaded under memory pressure | stalls of 10-64 min | not seen again yet | low-memory machines |
 | 11-28 | target-dir hand-off touch | wrong results, silently | correct, 16 s rebuild | every worktree switch |
 | 11-28 | land check's Rust tests on nextest | step p50 11.2 min | 5.7 min | every code entry in the queue |
+| 12-02 | incremental gates: a step green at the same inputs is not run | warm 41-52 s | same state 0-1 s; one Rust file 35-39 s (52 s) | every local `pnpm gates` rerun |
 
 The land check's own times are in the entries below: its Rust tests halved on nextest, and a
 code check now spends most of its wall time waiting for a build slot (2026-12-01).
@@ -233,6 +234,105 @@ whole run, with as many dirs as build slots (each a full warm build, tens of GB)
 **Limit.** Since 2026-12-01 the limit starts when the slot is granted, and the wait has its own
 4 h cap, so a busy machine no longer fails a check that never ran.
 
+### 2026-12-01: fin-core's integration tests as one binary (#1047, f-1047-fincore-tests)
+
+**Problem.** A change to `fin-core` rebuilt its 149 integration-test binaries in release. Linking
+was not the cost (the smallest binaries took 0.4-1.5 s in all): each binary recompiled the same
+fin-core generics and test helpers at opt-level 3.
+**Change.** `autotests = false`; `tests/all.rs` holds a `#[path]` mod line per test file and each
+support module once (the files reach them as `crate::<name>`); the files stay where they were.
+Own binaries: `align_memory` (its global allocator counts the whole process), `eval_corpus` and
+`eval_range` (built for wasm32-wasip1 in CI), `seen_rev_props`. `check-test-binaries` fails a
+`tests/*.rs` that no binary compiles.
+**Measured** (pc-worker, 8 jobs, `touch src/lib.rs`, `cargo test --release -p fin-core --no-run`):
+
+| | wall | CPU in test units |
+|---|---|---|
+| 149 binaries | 320 s | 2150 s |
+| one binary + 4 | 117 s | about 75 s |
+
+The same 1861 test names before and after (`cargo nextest list`); nextest 1861/1861 and plain
+`cargo test` 5 of 5 green.
+
+fin-store the same way (117 binaries; own binary: `backup_job`, which runs itself again with
+`--exact <name>`, a filter a shared binary's module prefix would make match nothing; the gate
+refuses a `current_exe` test in a shared binary): 180 s wall and 1197 CPU-s before, 72 s and 94
+CPU-s after; the same 1584 names with and without `test-hooks`, nextest 1584/1584, plain
+`cargo test` 5 of 5 green.
+
+fin-workers (58 binaries; its tests run the worker binary, so they rebuild when a crate they link
+changes, measured after `touch crates/fin-core/src/lib.rs`): 167 s wall and 592 CPU-s before,
+104 s and 49 CPU-s after; the same 644 names, nextest 644/644, plain `cargo test` 5 of 5. Own
+binaries: the host tests that run themselves again, install a global allocator or set the
+environment (the gate refuses all three in a shared binary). Next: the other crates with many
+binaries.
+
+### 2026-12-02: feature unification between per-crate and workspace builds (#1048, not adopted)
+
+**Question.** Does the land check rebuild crates that its workspace build already built, because
+`cargo test -p X` resolves features differently, and would cargo-hakari or aligned invocations
+win that back? **Method.** Each release cargo call of a full check, in order, as a unit graph
+(`RUSTC_BOOTSTRAP=1 cargo … --unit-graph -Z unstable-options`, analysis only), each unit keyed as
+cargo keys an artifact (package, target, mode, profile, features, dependencies' keys); then the
+calls built for real with `--timings`, `CI=true`, `CARGO_BUILD_JOBS=3` on the 8-vCPU VM (load
+about 4), cold and after touching fin-core, twice each, at `7b158c958` (before #1047). **Numbers** (seconds, medians; units are
+the ones cargo compiled):
+
+| Step | Cold | Units | fin-core edit | Units |
+|---|---|---|---|---|
+| `rust build` (`cargo test --release --no-run`) | 2447 (2195, 2699) | 1187 | 2019 (2000, 2038) | 874 |
+| `rust fin-node` build | 225 | 70 | 150 | 15 |
+| `rust fin-fetch` build | 21 | 20 | 6 | 5 |
+| `rust fin-registry` build | 110 | 47 | 105 | 6 |
+| `rust fin-codecs` build | 103 | 76 | 97 | 46 |
+| plugin conformance build | 104 | 40 | 82 | 27 |
+
+**Findings.** 41 of the 60 workspace libs are built more than once per check (102 extra builds,
+fin-core 9 times). Most of it is deliberate: CI's separate lines exist to build with test-only
+features (`test-hooks`, `testing`, `test-measurer`) that must never unify into the default members
+(`check-test-hooks`), and dev-dependencies add more. The rest comes from a few third-party
+features (`serde_json/raw_value`, `schemars/semver1`, `syn`'s, `cc/parallel`) that one graph has
+and another lacks; they re-key every workspace crate above them. Perfect third-party unification
+(hakari's best case, simulated, priced with the runs' per-unit times) would share 19 workspace
+units after a fin-core edit (about 135 CPU-s, a minute of wall at most, inside the run-to-run
+spread) and 211 units cold (about 695 CPU-s). The rust build is 91 % workspace CPU cold.
+**Not adopted.** cargo-hakari 0.9.39 (tried, reverted): its workspace-hack put aws-lc-rs, ring,
+rustls and proptest under every crate (fin-core's graph 180 crates) and broke fin-core's wasm32
+build. `resolver = "1"` would unify `test-hooks` into shipped builds. One cargo call for the
+`test-hooks` lines builds more (2381 -> 2418 units) and stops each crate building alone. The test
+addon without `--target` saves about 265 CPU-s cold, nothing warm. **Left open** (L4, owner): on
+Linux `rust fin-codecs` reruns the 353 tests `rust tests` already ran, 97 s of build after a
+fin-core edit plus 47 s of tests, for the crate built in its own resolution.
+
+### 2026-12-02: incremental gates (#1050)
+
+**Problem.** A warm `pnpm gates` took 41-52 s even when nothing it reads had changed: a rerun
+after a rejection, a revert, or a Rust-only change that still ran the 17 s typecheck.
+**Change.** `scripts/gate-cache.mjs` keys each step by a sha256 over the step, the platform, Node,
+the steering environment (`FIN_*`, `RUST*`, `CARGO_*` but the target dir), the content of the
+working tree as it is on disk (`git ls-files -s`, with every path `git status` reports hashed from
+disk; untracked files count, marked as such, ignored ones do not), what pnpm last installed
+(`node_modules/.pnpm/lock.yaml`) and the range's commits. A passed step leaves
+an empty file named by its key in `~/.cache/finisher/gates` (shared by worktrees, pruned after 14
+days); a later run at the same key skips it and names it. A step can declare narrower inputs: the
+typecheck reads no `.rs` or `.md` files, the Rust format check only `.rs`, `.toml`, `Cargo.lock` and
+`scripts/`; a declared step also ignores history. A step is marked green only when its inputs are
+the same after the run as before it. Off in CI and the land check (`CI` set; land-check.sh exports
+`CI=true`), for `--fast` and `--scope`, with `FIN_GATES_CACHE=0`, during a merge conflict, when
+a submodule has changes of its own and with an untracked directory (a nested repository); cargo
+deny (network advisories) and check-pack-files (`pnpm pack` lists ignored build outputs) are never
+cached.
+**Numbers** (M-series Mac, warm target dir, one sample each, other lanes' work beside it): no
+change 41-52 s -> 0-1 s; after reverting an edit 1 s; one `crates/fin-text` file 52 s -> 35 and
+39 s (typecheck skipped); one `apps/finisherd` file 41 s -> 36 s (the format check skipped).
+Serially the warm steps sum to 55 s, of which typecheck is 17 s and the format check 6.6 s; every
+cargo step is under 1.1 s warm, so cargo's own fingerprints already make them cheap and the cache
+does not narrow them. **Trade-off.** Every undeclared step keys on the whole tree and the range,
+so a commit (a new HEAD) reruns them even when the tree is unchanged; narrowing one more step means
+reading what it opens, which is where a wrong declaration would hide a failure. Ignored files
+other than the install record are not keyed, and a file edited and put back during a run is not
+seen.
+
 ## Dead ends
 
 - **sccache across target dirs (Rust).** A crate with a build script gets
@@ -252,6 +352,10 @@ whole run, with as many dirs as build slots (each a full warm build, tens of GB)
 - **Parallel typecheck configs.** Each tsc peaks at 4.2 GB, so running them side by side multiplies
   the peak and makes stalls likelier. `GOMEMLIMIT=2GiB` thrashed the collector (692 s). A pitfall:
   `--checkers 2` placed after `-p <config>` makes tsc check nothing and exit 0 in 0.03 s.
+- **cargo-hakari for feature unification** (plan Task 13, #1048). The divergence it removes is
+  third-party only and mostly a cold-build cost: at best about a minute of a warm check's Rust
+  build and test steps. Its workspace-hack put aws-lc-rs, ring and proptest under every crate and
+  broke the wasm32 builds.
 - **Stale shared target dirs** were a hazard of the per-lane target dir, not a dead end. They are
   listed here because the shared dir looked free and was not. The hand-off touch fixes them.
 
@@ -259,8 +363,8 @@ whole run, with as many dirs as build slots (each a full warm build, tens of GB)
 
 - The land check: a persistent tree for the check before queueing (2026-12-01 entry); the
   build-slot wait.
-- Rust: mold against rust-lld; splitting the slowest integration-test binaries; feature
-  unification (cargo-hakari) between `cargo test -p` and workspace builds.
+- Rust: mold against rust-lld; one test binary for fin-store and the other crates (#1047);
+  `rust fin-codecs` rerunning what `rust tests` ran (2026-12-02 entry).
 - TypeScript: the vitest pool (threads vs forks, isolation), sharding the slow analysis and media
   files (plan Task 9), caching the addon by source hash.
-- gates: incremental (skip checks whose inputs did not change).
+- gates: narrower inputs for more steps (the cache keys most of them on the whole tree and range).

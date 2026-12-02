@@ -18,7 +18,7 @@
 // LAND_RUST_RUNNER=cargo keeps the binary runner above. A missing nextest falls back to it.
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, posix, relative, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasNextest, nextestRerun, nextestRun, recordFailed, reusePaths, runnerChoice, writeReuseMetadata } from "./land-nextest.mjs";
 
@@ -46,6 +46,25 @@ export function parseArtifacts(lines, packages) {
   return { tests, linked: [...linked] };
 }
 
+/** The examples the TypeScript tests run as built binaries (apps/finisherd/test/support/fresh-bins.ts): `cargo test --release --no-run` builds them beside the test binaries. */
+export const REQUIRED_EXAMPLES = ["make_fixture"];
+
+/** The executables of the examples named in `names` that `cargo --message-format=json` lines report built. */
+export function builtExamples(lines, names = REQUIRED_EXAMPLES) {
+  const built = new Map();
+  for (const line of lines) {
+    if (!line.startsWith("{")) continue;
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (m.reason === "compiler-artifact" && m.executable && m.target?.kind?.includes("example") && names.includes(m.target.name)) built.set(m.target.name, m.executable);
+  }
+  return built;
+}
+
 /** The runner .cargo/config.toml gives this OS (`[target.'cfg(target_os = "…")'] runner = "…"`), or null. */
 export function runnerOf(configText, platform = process.platform) {
   const os = { linux: "linux", darwin: "macos", win32: "windows" }[platform];
@@ -64,12 +83,14 @@ export function runnerOf(configText, platform = process.platform) {
  * metadata fields, and paths through a symlinked target dir. */
 export function testEnv(t, { env = process.env, targetDir, linked = [], sysrootLib, platform = process.platform }) {
   const libVar = platform === "win32" ? "PATH" : platform === "darwin" ? "DYLD_FALLBACK_LIBRARY_PATH" : "LD_LIBRARY_PATH";
-  const dirs = [...linked.filter((d) => d.startsWith(targetDir)), join(targetDir, "release", "deps"), join(targetDir, "release"), ...(sysrootLib ? [sysrootLib] : [])];
+  // Paths spelled for `platform`, not the host (#228: a Windows host joined a Linux one's with `\`).
+  const path = platform === "win32" ? win32 : posix;
+  const dirs = [...linked.filter((d) => d.startsWith(targetDir)), path.join(targetDir, "release", "deps"), path.join(targetDir, "release"), ...(sysrootLib ? [sysrootLib] : [])];
   const prev = env[libVar];
   return {
     ...env,
     CARGO: env.CARGO ?? "cargo",
-    CARGO_MANIFEST_DIR: dirname(t.manifest),
+    CARGO_MANIFEST_DIR: path.dirname(t.manifest),
     CARGO_MANIFEST_PATH: t.manifest,
     CARGO_PKG_NAME: t.crate ?? "",
     CARGO_PKG_VERSION: t.version ?? "",
@@ -98,7 +119,14 @@ function build() {
     console.error(`land-rust-tests: cargo test --release --no-run failed (exit ${r.status})`);
     return 1;
   }
-  const out = parseArtifacts(r.stdout.split("\n"), packages);
+  const lines = r.stdout.split("\n");
+  // vitest runs under CI=true here (its setup builds nothing): a test that runs one of these must find it built, never run cargo itself (#1034).
+  const missing = REQUIRED_EXAMPLES.filter((n) => !builtExamples(lines).has(n));
+  if (missing.length > 0) {
+    console.error(`land-rust-tests: cargo test --release --no-run did not build the example(s) ${missing.join(", ")}, which the TypeScript tests run from the target dir`);
+    return 1;
+  }
+  const out = parseArtifacts(lines, packages);
   writeFileSync(join(meta.target_directory, "land-tests.json"), `${JSON.stringify(out, null, 1)}\n`);
   console.log(`land-rust-tests: ${out.tests.length} test binaries of ${new Set(out.tests.map((t) => t.crate)).size} crates built`);
   // nextest's reuse-build metadata, so the test group runs these binaries without a cargo build.

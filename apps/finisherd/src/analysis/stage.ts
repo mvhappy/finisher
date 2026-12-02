@@ -46,12 +46,12 @@ import { ANALYZE_KIND } from "../jobs/kinds/analyze.ts";
 import type { FileEvent, Libraries, StageFile, StageSpec } from "../library/api.ts";
 import type { IndexerClient, ReaderClient } from "../library/catalog/client.ts";
 import { registerCatalogExtension } from "../library/catalog/extensions.ts";
-import { STAGE_NAME } from "../library/registry.ts";
 import { runsStage } from "../library/stages.ts";
 import { SYSTEM_OWNER } from "../library/states.ts";
 import { PCM16M_STAGE } from "../media/pcm.ts";
 import { pcm16mEntryFor } from "../plugins/host/calls-analysis.ts";
 import { type Invoker, libraryOnlyRights, systemInvoker } from "../plugins/host/rights.ts";
+import { installedBy } from "../plugins/provenance.ts";
 import type { AnalysesService } from "./api.ts";
 import { TRANSCRIPTS_EXTENSION, TRANSCRIPTS_MODULE, transcriptSpans } from "./catalog-ext.ts";
 import { dropTranscripts, recoverTranscripts, writeTranscript } from "./catalog-write.ts";
@@ -63,7 +63,8 @@ import { analyzeRunOf, feedOf, recipeOf, runtimeClassOf } from "./recipe.ts";
 
 registerCatalogExtension({ name: TRANSCRIPTS_EXTENSION, module: TRANSCRIPTS_MODULE });
 
-export const STAGE_PREFIX = "analyze:";
+import { stageNameOf } from "./stage-name.ts";
+export { STAGE_PREFIX, stageNameOf } from "./stage-name.ts";
 /** The periodic sync (`autoFetch` switched on, missed triggers). */
 export const STAGE_SYNC_MS = 60_000;
 /** A transcript page read for the catalog (the RPC's most). */
@@ -115,11 +116,6 @@ export interface AnalysisStages {
   close(): void;
 }
 
-/** The stage name of `plugin`'s `analyzer` (module docs). */
-export function stageNameOf(plugin: string, analyzer: string): string {
-  const plain = `${STAGE_PREFIX}${plugin.replace(/^@/, "").replace("/", ".")}:${analyzer}`;
-  return STAGE_NAME.test(plain) ? plain : `${STAGE_PREFIX}${blake3Hex(Buffer.from(`${plugin}:${analyzer}`)).slice(0, 16)}`;
-}
 
 function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
@@ -204,6 +200,8 @@ export function makeAnalysisStages(d: AnalysisStageDeps): AnalysisStages {
       name,
       version,
       default: decl.default === true,
+      appInstalled: installedBy.appAnalyzer(row.plugin),
+      plugin: row.plugin.id,
       appliesTo: (f: StageFile) => f.kind === "media",
       dependsOn: decl.dependsOn ?? [],
       jobKind: ANALYZE_KIND,

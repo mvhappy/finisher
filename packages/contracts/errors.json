@@ -3314,6 +3314,14 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/SkipOfFrame"
@@ -3452,6 +3460,13 @@
           "format": "int64",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tier": {
+          "description": "The browser preview names the proxy `tier` and the frame `index` too.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -4354,8 +4369,24 @@
     },
     "DecodeFailed": {
       "additionalProperties": false,
-      "description": "`DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality\ncheck could not read its stream back. Each backend names its own facts: the `backend`; the\npacket (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;\n`status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;\n`hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,\n`maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,\n`missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the\n`buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's\n(`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,\n`direction`, `during`, `channels` and `rate`. Some sites send no details. An export's\nrefusal, and an export's audio mix (`asset`), add the module's frame keys.",
+      "description": "`DECODE_FAILED`: a video or audio decoder failed (`fin-codecs`), or the encoder quality\ncheck could not read its stream back. Each backend names its own facts: the `backend`; the\npacket (`frame`, `packet`) and the OS's or library's status (`hresult`, Media Foundation's;\n`status`, Apple's and libopus's; `error`, dav1d's and libvpx's with its `name` and `detail`;\n`hr` and the failed `call`, D3D11VA's); `reason` (`pixelFormat` with the buffer's `format`,\n`maxPixels` / `size` with `pixels`, `width`, `height`, `maxPixels`, `bufferBytes`,\n`missingReference` with its `slot`, `afterCorrupt`, `asyncMft`, `bufferTooSmall` with the\n`buffer`'s `bytes` and `size`, `bitstream`, `panic`, or libopus's error text); a surface's\n(`surface`, `count`, `asked`, `got`, `pitch`, `rows`, `bytes`); an audio decoder's `codec`,\n`direction`, `during`, `channels` and `rate`. D3D11VA's guards add the texture array's\n(`count`, `max`, `arrayWidth`, `arrayHeight`) and its decoder configs' (`config`, `configs`),\nthe staging texture's (`staging`, `extent`, `lumaRows`, `chromaRows`, `row`) and a VP9\nframe's `headers`; the browser preview its `tier`, `index` and `where: client`. Some sites\nsend no details. An export's refusal, and an export's audio mix (`asset`), add the module's\nframe keys.",
       "properties": {
+        "arrayHeight": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "arrayWidth": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "asked": {
           "format": "uint64",
           "minimum": 0,
@@ -4418,9 +4449,33 @@
             "null"
           ]
         },
+        "chromaRows": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "codec": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "config": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "configs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4457,6 +4512,15 @@
             "null"
           ]
         },
+        "extent": {
+          "description": "A mapped staging texture's bytes (`extent`: what its layout needs; `bytes`: what it holds), and its rows: `lumaRows` and `chromaRows` held, each `row` bytes long (the first luma row's).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "fix": {
           "type": [
             "string",
@@ -4486,6 +4550,15 @@
             "null"
           ]
         },
+        "headers": {
+          "description": "A VP9 frame's headers' declared bytes, past the frame's own `bytes`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "height": {
           "format": "uint64",
           "minimum": 0,
@@ -4507,6 +4580,14 @@
             "null"
           ]
         },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/SkipOfFrame"
@@ -4519,6 +4600,23 @@
         "job": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "lumaRows": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "D3D11VA's texture-array guards: the most slices a texture array has (`max`), the coded size the array holds (`arrayWidth`, `arrayHeight`; `width` and `height` are the picture's), and a decoder config's index (`config`) past the `configs` the device listed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -4580,6 +4678,14 @@
             "null"
           ]
         },
+        "row": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "rows": {
           "format": "uint64",
           "minimum": 0,
@@ -4604,6 +4710,13 @@
             "null"
           ]
         },
+        "staging": {
+          "description": "The staging texture's state (`Empty`, `Copying(n)`, `Copied(n)`), when a read of a surface found no completed copy of it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "format": "int64",
           "type": [
@@ -4616,6 +4729,19 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "tier": {
+          "description": "The browser preview's (`where: client`): the proxy's `tier` and the frame's `index`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "where": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -6200,6 +6326,38 @@
       },
       "type": "object"
     },
+    "FileCloudOnly": {
+      "additionalProperties": false,
+      "description": "`FILE_CLOUD_ONLY`: a placeholder whose data is not on this machine. A media job's opener names\nthe file's `library` (`media/job_sources.rs` `open_library`); `asset.probe`'s own refusal\nsends none.",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "description": "The job relays' (`jobs/lifecycle.rs`): the job's id, a probe's asset, the worker's fix.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "FileInputTooLarge": {
       "additionalProperties": false,
       "description": "`FILE_INPUT_TOO_LARGE` (8L Decision 4): an input file over the host's limit (2 GiB).",
@@ -6258,6 +6416,31 @@
           ]
         },
         "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "FileNotListed": {
+      "additionalProperties": false,
+      "description": "`FILE_NOT_LISTED`: a library job's item has no line in the batch file. Raised with no details\nof its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
           "type": [
             "string",
             "null"
@@ -7895,8 +8078,26 @@
     },
     "IngestPlaceRefused": {
       "additionalProperties": false,
-      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`.",
+      "description": "`INGEST_PLACE_REFUSED`: why the staged file could not be placed beneath `sources/`. Its\nliteral stands in fin-probe, which the media worker links, so it declares the keys a job's\nrelays add (`job`, `asset`, `fix`; fin-errors' `job_codes` test).",
       "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reason": {
           "$ref": "#/$defs/IngestPlaceReason"
         }
@@ -10313,6 +10514,31 @@
       "required": [
         "reason"
       ],
+      "type": "object"
+    },
+    "LibraryBatchRefused": {
+      "additionalProperties": false,
+      "description": "`LIBRARY_BATCH_REFUSED`: a library scan stopped because the host refused a batch. Raised with no\ndetails of its own; a job's error carries the job relays' keys (`jobs/lifecycle.rs`).",
+      "properties": {
+        "asset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "LibraryIdTaken": {
@@ -15326,6 +15552,13 @@
             "null"
           ]
         },
+        "method": {
+          "description": "8K Task 6: a panel's bridge method (`panelMethod`, `panelDoc`), an editor's target\n(`editorTarget`) and a panel's or pane's dock zone (`panelPlacement`, `duplicateZone`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "type": [
             "string",
@@ -15440,6 +15673,12 @@
             "null"
           ]
         },
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "value": {
           "type": [
             "string",
@@ -15448,6 +15687,12 @@
         },
         "version": {
           "description": "`versionMismatch`: the version asked for; the host's refusal: the plugin's version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zone": {
           "type": [
             "string",
             "null"
@@ -20214,6 +20459,25 @@
       ],
       "type": "object"
     },
+    "StageHeld": {
+      "additionalProperties": false,
+      "description": "`STAGE_HELD`: the library stage held and why (an open string: `needsPerson` today).",
+      "properties": {
+        "reason": {
+          "description": "Why it is held: `needsPerson` (no person who reaches the library turned it on).",
+          "type": "string"
+        },
+        "stage": {
+          "description": "The stage's name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "reason"
+      ],
+      "type": "object"
+    },
     "StyleInUse": {
       "additionalProperties": false,
       "description": "`STYLE_IN_USE` (`style.remove`): the captions that use the style.",
@@ -21950,6 +22214,108 @@
         "txId",
         "bytes",
         "limit"
+      ],
+      "type": "object"
+    },
+    "UiAgentParity": {
+      "additionalProperties": false,
+      "description": "`UI_AGENT_PARITY` (fc §5.1 U7; 8K Task 6, Decision 4): a surface, tool, menu entry, card,\npanel or keybinding (`surface`: its id, or its pointer under `contributes.ui` when it has\nnone) reaches `command`, which writes and which an agent cannot call; `path` is the JSON\npointer of the command's name. Refused at validation, for every source.",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface",
+        "command"
+      ],
+      "type": "object"
+    },
+    "UiLabelMissing": {
+      "additionalProperties": false,
+      "description": "`UI_LABEL_MISSING` (fc §5.16; 8K Task 6): a button, tool, handle or rail item without a\n`label` message key, at JSON pointer `path`; `surface` is the control's id, or the pane's or\ncard's that holds the button. Refused at validation (the accessibility lint).",
+      "properties": {
+        "dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/ManifestProblem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "surface": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "surface"
       ],
       "type": "object"
     },
@@ -24231,8 +24597,7 @@
       "class": "conflict",
       "code": "FILE_CLOUD_ONLY",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileCloudOnly"
       },
       "feature": "library"
     },
@@ -24256,8 +24621,7 @@
       "class": "internal",
       "code": "FILE_NOT_LISTED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/FileNotListed"
       },
       "feature": "library"
     },
@@ -24934,8 +25298,7 @@
       "class": "internal",
       "code": "LIBRARY_BATCH_REFUSED",
       "details": {
-        "additionalProperties": true,
-        "type": "object"
+        "$ref": "#/$defs/LibraryBatchRefused"
       },
       "feature": "library"
     },
@@ -26747,6 +27110,14 @@
       "feature": "core"
     },
     {
+      "class": "unavailable",
+      "code": "STAGE_HELD",
+      "details": {
+        "$ref": "#/$defs/StageHeld"
+      },
+      "feature": "library"
+    },
+    {
       "class": "internal",
       "code": "STORAGE_OVERRIDE",
       "details": {
@@ -27072,6 +27443,22 @@
         "$ref": "#/$defs/TxTooLarge"
       },
       "feature": "store"
+    },
+    {
+      "class": "validation",
+      "code": "UI_AGENT_PARITY",
+      "details": {
+        "$ref": "#/$defs/UiAgentParity"
+      },
+      "feature": "plugins"
+    },
+    {
+      "class": "validation",
+      "code": "UI_LABEL_MISSING",
+      "details": {
+        "$ref": "#/$defs/UiLabelMissing"
+      },
+      "feature": "plugins"
     },
     {
       "class": "validation",

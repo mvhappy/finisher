@@ -149,16 +149,20 @@ pub struct LauncherProbe {
 ///   (Linux-only) / 0 failed. Codex's own Seatbelt cannot nest in the profile, so its probe
 ///   answers `unavailable` there (AM-8's fallback), keyed by the sandbox mode.
 /// - `worker` on macOS (2026-11-29, #189; owner option (b), #833 c13867), once VideoToolbox's and
-///   AudioToolbox's services, a helper's files, per-job grants for warm workers and Metal's
-///   shader caches (`com.apple.bsd.dirhelper`, read-write on the user's `com.apple.metal`,
-///   `com.apple.metalfe` and `com.apple.gpuarchiver`, media workers only) were in: on macOS 27
-///   (Apple M4, `FIN_REQUIRE_SANDBOX=1`, load ~4-5) finisherd's job, media, warm, helper and
-///   sandbox tests (90 files, 1,241 passed) and the e2e look, proxy, render, preview, listen,
-///   layers, reel and sandbox scenarios pass with it; a confined cold two-frame `media.look` is
-///   p50/p95 103/149 ms against 88/169 ms unconfined; #810's warm scrub (`FIN_STRICT_TIMING=1
-///   pnpm --filter @finisher/preview harness budgets`, load 1.7 at the start) p95 102.8 / 97.1 /
-///   112.8 ms (Chromium / Electron / open-codecs), within §14's 120 ms. Residual (spec 7 §25.4):
-///   a confined media worker can write the user's shared Metal shader caches.
+///   AudioToolbox's services, a helper's files and per-job grants for warm workers were in: on
+///   macOS 27 (Apple M4, `FIN_REQUIRE_SANDBOX=1`, load ~4-5) finisherd's job, media, warm, helper
+///   and sandbox tests (90 files, 1,241 passed) and the e2e look, proxy, render, preview, listen,
+///   layers, reel and sandbox scenarios passed with it. Since 2026-12-01 (7C Task 21, #876; spec 7
+///   §25.4) a media worker takes its Metal pipelines from Finisher's own shader archive, granted
+///   read-only (`fin_compositor::metal_archive`, recorded unconfined by `finisherd`), instead of
+///   the user's Metal caches: the profile lost `com.apple.bsd.dirhelper` and read-write on
+///   `com.apple.metal`, `com.apple.metalfe` and `com.apple.gpuarchiver`, which removed the
+///   residual that a confined worker could write the caches the user's other apps read. A
+///   confined cold two-frame `media.look` is p50/p95 96/100 ms with the archive against 82/87 ms
+///   unconfined and 1,336/1,351 ms confined without it (20 runs each, CPU mostly idle, load
+///   average ~3.5; with the user's caches it was 103/149 against 88/169 ms); #810's warm scrub (`FIN_STRICT_TIMING=1 pnpm
+///   --filter @finisher/preview harness budgets`, load 8 falling to 5) p95 89.0 / 90.1 / 87.4 ms
+///   (Chromium / Electron / open-codecs; 102.8 / 97.1 / 112.8 ms before), within §14's 120 ms.
 pub const READY: &[(Profile, Os)] = &[
     (Profile::Plugin, Os::Linux),
     (Profile::Plugin, Os::Macos),

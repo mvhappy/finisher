@@ -123,10 +123,13 @@ params! {
     }
     /// `test.qos`: reports its QoS class at the start (`before`), sends a progress of 0, then
     /// waits (checking cancel) until a `promote` raised it to utility (then, with `releaseFile`,
-    /// sends a progress of 1), `waitMs` passed or `releaseFile` exists in the job's `tmp/`, then
-    /// until that file (if given) exists.
+    /// sends a progress of 1), `waitMs` passed (without it, 120 s: a hang backstop for a test
+    /// that waits for its `promote`) or `releaseFile` exists in the job's `tmp/`, then until
+    /// that file (if given) exists.
     QosParams as "TestQosParams" {
-        pub wait_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "u64")]
+        pub wait_ms: Option<u64>,
         /// A gate the test controls: the job cannot end before the test creates this file.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "String")]

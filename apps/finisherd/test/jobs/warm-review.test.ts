@@ -36,7 +36,11 @@ const warmHello = (proc: number, over: Partial<Hello> = {}): Hello => ({
 });
 const isWarm = (req: JobSpawnRequest): boolean => req.args?.includes("--warm") === true;
 
-/** A scripted `test` worker: warm ones answer and send `ready`; cold ones answer and exit. */
+/**
+ * A scripted `test` worker: warm ones answer and send `ready`; cold ones answer and exit. Each
+ * exits on `shutdown`, as `fin-workers` does (`crates/fin-jobs/src/worker/mod.rs`): one that
+ * ignored it would hold every engine `close` for the warm pool's real-time retire grace (2 s, #1053).
+ */
 function workers(hello: (proc: number, req: JobSpawnRequest) => Hello = (proc, req) => warmHello(proc, { warm: isWarm(req) })): FakeHost {
   const reqs = new Map<number, JobSpawnRequest>();
   const fake = new FakeHost((host, proc, req) => {
@@ -44,6 +48,7 @@ function workers(hello: (proc: number, req: JobSpawnRequest) => Hello = (proc, r
     if (req.role === "worker") host.emit({ type: "hello", proc, hello: hello(proc, req) });
   });
   fake.onSend = (host, proc, msg) => {
+    if (msg.t === "shutdown") return host.exit(proc, { reason: "exited", code: 0 });
     if (msg.t !== "start") return;
     host.emit({ type: "message", proc, msg: { t: "result", job: msg.job.id, value: { value: null, pid: 1000 + proc, served: 1 } } });
     const req = reqs.get(proc);
@@ -313,7 +318,7 @@ describe("Low", () => {
       } else if (msg.t === "cancel") {
         host.emit({ type: "message", proc, msg: { t: "error", job: msg.job, error: { code: "JOB_CANCELLED", message: "cancelled" } } });
         host.emit({ type: "message", proc, msg: { t: "ready" } });
-      }
+      } else if (msg.t === "shutdown") host.exit(proc, { reason: "exited", code: 0 });
     };
     const t = await testEngine({ jobHost: fake.factory, testKinds: { overrides: { "test.helper": { warm: true, defaultPriority: "interactive" } } } });
     const v = await t.runJob("test.helper", {}, { maxAttempts: 1 });

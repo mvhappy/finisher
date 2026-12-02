@@ -201,7 +201,7 @@ fn qos(job: &StartJob, ctx: &mut JobCtx<'_>) -> Result<Value, JobError> {
     let p: QosParams = params(job)?;
     let before = current();
     ctx.progress(Progress::new(0.0, ProgressUnit::Items));
-    let until = Instant::now() + Duration::from_millis(p.wait_ms);
+    let until = Instant::now() + Duration::from_millis(p.wait_ms.unwrap_or(120_000));
     let gate = p.release_file.as_deref();
     // A released gate also ends the wait: a run spawned at utility gets no `promote` (#1027).
     while current() != QosClass::Utility && Instant::now() < until && !released(ctx, gate) {

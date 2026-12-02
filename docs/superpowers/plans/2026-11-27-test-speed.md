@@ -192,6 +192,34 @@ driver on the link-heavy targets (`cargo test -p fin --no-run` after a `crates/f
 test addon, `cargo nextest run -p fin-store`'s build), warm and after a one-line edit. Adopt only
 if the link step shrinks by a margin that shows in wall time.
 
+**Outcome (2026-12-02): not adopted.** Measured `mold 3.0.0` (MIT, unpacked without root from the
+official x86_64-linux release tarball published 2026-10-05) against default `rust-lld` (`LLD 23.1.1`,
+`rustc 1.99.1`) on a 6-vCPU Linux VM under `heavy` (`CARGO_BUILD_JOBS=3`, `CPUQuota=300%`),
+alternating runs (`lld, mold, mold, lld, lld, mold`, n=3 per linker per case) in one warm target
+dir via a thin C `cc`-driver wrapper that timed every link invocation without invalidating crate
+fingerprints. `clang` is not installed on the host, so `gcc 15.2.0` (which supports `-fuse-ld=mold`
+natively and is already `rustc`'s default driver for `rust-lld`) drove both linkers; `readelf -p
+.comment` verified `LLD 23.1.1` vs `mold 3.0.0` on every target.
+
+| Target (1-line edit unless noted) | Links | `rust-lld` wall median (range) | `mold 3.0.0` wall median (range) | Link sum med (`lld` -> `mold`) |
+|---|---:|---:|---:|---:|
+| `cargo test -p fin --no-run` (warm) | 0 | 0.36 s (0.35-0.49 s) | 0.38 s (0.38-0.39 s) | 0.00 -> 0.00 s |
+| `cargo test -p fin --no-run` (`main.rs` edit) | 2 | 10.10 s (9.97-10.25 s) | 9.76 s (9.67-9.88 s) | 1.41 -> 1.07 s |
+| `cargo test -p fin --no-run` (`test_hooks_marker.rs` edit) | 70 | 32.11 s (31.85-32.49 s) | 32.67 s (31.89-32.82 s) | 39.98 -> 32.02 s |
+| Test addon `build:test` (warm) | 0 | 0.80 s (0.79-0.84 s) | 0.79 s (0.79-0.83 s) | 0.00 -> 0.00 s |
+| Test addon `build:test` (`fin-node/src/lib.rs` edit, 70 MB `.node`) | 1 | 18.93 s (18.73-19.48 s) | 18.44 s (18.42-18.64 s) | 0.36 -> 0.23 s |
+| Test addon `build:test` (`fin-workers/src/main.rs` edit, 45 MB bin) | 1 | 2.01 s (1.97-2.01 s) | 1.90 s (1.88-1.94 s) | 0.25 -> 0.17 s |
+| `cargo nextest run -p fin-store --no-run` (warm) | 0 | 1.28 s (1.27-1.52 s) | 1.32 s (1.28-1.38 s) | 0.00 -> 0.00 s |
+| `cargo nextest run -p fin-store --no-run` (`fin-store/src/lib.rs` edit) | 120 | 45.45 s (43.96-45.59 s) | 48.37 s (47.27-49.42 s) | 70.23 -> 63.25 s |
+
+`rust-lld` already links the 70 MB test addon in 0.36 s and the 45 MB `fin-workers` binary in
+0.25 s; `mold` trims 0.09-0.34 s on single- and two-binary edits (under 4% of wall time). On the
+many-binary link storms (`fin` 70 links, `fin-store` 120 links), `mold` cut summed per-link time
+by 10-20% but wall time stayed flat or regressed (+0.56 s on `fin`, +2.92 s on `fin-store`)
+because `mold` spawns parallel threads per link (defaulting to host `nproc`) and oversubscribes
+`heavy`'s 300% CPU quota alongside `-j 3` `rustc` jobs. Keeping `rust-lld` as the Linux default
+avoids adding a new host tool for no measurable wall-time gain.
+
 ### Task 12: the slowest integration-test binaries
 
 List each crate's test binaries by build and run time (`cargo build --timings`, nextest's
@@ -205,6 +233,39 @@ Measure how often `cargo test -p X` rebuilds crates that a workspace build alrea
 features resolve differently. Evaluate cargo-hakari (Apache-2.0/MIT) and its workspace-hack crate
 against the rebuild time it saves and the upkeep it costs (a generated crate checked by the gates).
 
+**Outcome (2026-12-02, #1048): measured, nothing adopted.** Method: each of the land check's
+release cargo calls, in its order, as a unit graph (`cargo … --unit-graph -Z unstable-options`
+under `RUSTC_BOOTSTRAP=1`, analysis only), with every unit keyed as cargo keys an artifact
+(package, target, mode, profile, features, and its dependencies' keys); then the same calls built
+for real with `--timings` (8-vCPU VM, `CARGO_BUILD_JOBS=3`, `CI=true`), cold and after a fin-core
+edit. The divergence is real: of 60 workspace libs, 41 are built more than once in one full check
+(102 extra builds; fin-core 9 times). Two causes. (1) The test-only workspace features
+(`test-hooks`, `testing`, `test-measurer`, `test-http`) and dev-dependency unification: the
+default members' build has them, CI's separate lines (`rust fin-node`, `fin-fetch`,
+`fin-registry`, `fin-codecs`, plugin conformance) each resolve their own set, and
+`check-test-hooks` exists so they never meet. (2) A handful of third-party features
+(`serde_json/raw_value`, `schemars/semver1`, `syn`'s, `libc`'s, `cc/parallel`) that one graph has
+and another lacks, which re-keys every workspace crate above them even with the same own features.
+Only (2) is unification's to fix, and it is small: the rust build is 91 % workspace CPU (7395 of
+8086 CPU-s cold). After a fin-core edit the separate lines' builds take 440 s beside the rust
+build's 2019 s (medians of two); a perfect third-party unification (hakari's best case, simulated
+on the unit graph, priced with the runs' per-unit times) would share 19 workspace units, about
+135 CPU-s, a minute of wall at most, inside the run-to-run spread. Cold, it would share 211 units,
+about 695 CPU-s of the rust build and test steps. Rejected: **cargo-hakari** (0.9.39 tried, then
+reverted): its workspace-hack made every crate depend on the union (fin-core's normal graph grew to
+180 crates, with aws-lc-rs, ring, rustls and proptest) and fin-core's wasm32 build failed on
+aws-lc-sys; making it fit needs per-crate excludes and a tool on every machine, for the cold-only
+gain above. **`resolver = "1"`**: it unifies dev-dependencies into shipped builds, so the
+`test-hooks` features reach fin and fin-node. **One cargo call for the three `test-hooks` lines**:
+more units (2381 -> 2418: every test target of fin-node and fin-registry) and each crate no longer
+builds alone, which is what those lines check. **The test addon without `--target`**: shares its
+units with host builds, but only about 265 CPU-s cold and two workspace units warm. Open for L4
+and the owner: on Linux `rust fin-codecs` reruns the 353 fin-codecs tests `rust tests` already ran
+(fin-codecs gets `testing` in the default members' build too), 97 s of build after a fin-core edit
+plus 47 s of tests; its only extra is the crate built in its own resolution. The cost that is left
+is the workspace's own: 808 integration-test binaries in the rust build at the measured base
+(`7b158c958`; Task 12, where #1047 has since folded fin-core's 149 into one).
+
 ### Task 14: the vitest pool and isolation
 
 Measure the vitest version in use (and the newest one past the 7-day hold) with `pool: threads`
@@ -212,8 +273,81 @@ against `forks`, `isolate` on and off where tests allow it, and file parallelism
 suite and on the slow files of Task 9, and check that the same tests pass. Shard the slow analysis
 and media files only where their tests are independent.
 
+**Outcome 2026-12-02 (#1049): not adopted — keep defaults (`vitest 5.0.5`, `pool: forks`,
+`isolate: true`, `fileParallelism: true`, no sharding).**
+
+First measured on a shared, thermally limited 6-vCPU VM through `heavy` (3 workers, load 2-3.6),
+vitest 5.0.5, Task 9's six slow files together, 3 runs each (every run 98 passed and 5 skipped):
+
+| Config (6-vCPU VM, 5.0.5 slow6) | Median | Range |
+|---|---|---|
+| forks, isolate (default) | 20.9 s | 20.7-22.7 s |
+| forks, no isolate | 20.8 s | 20.6-21.1 s |
+| threads, isolate | 21.3 s | 21.2-21.8 s |
+| threads, no isolate | 21.2 s | 21.0-21.4 s |
+| forks, isolate, no file parallelism | 31.8 s | 31.8-31.9 s |
+
+Full suite (647 test files: 643 passed, 4 skipped; 9956 tests: 9891 passed, 1 expected fail, 63
+skipped, 1 todo) and vitest 5.1.1 measured on a low-memory 8-vCPU Linux VM through `heavy`
+(`--maxWorkers=3`, `TMPDIR=/tmp`, `CPUQuota=300%`, `MemoryMax=8G`):
+
+| Version & Config (8-vCPU VM, full suite) | Median | Range | Result |
+|---|---|---|---|
+| 5.0.5 — forks, isolate (default) | 2158.7 s | 2087.6-2229.8 s (load 2.5-7.4) | PASS 2/2 (643/4 files, 9891/1/63/1 tests; 95% tests, 5% import) |
+| 5.0.5 — forks, no isolate | — (OOM) | ~1178-1315 s to OOM | FAIL + OOM 2/2 (30 tests failed in 4 files, then systemd `oom-kill` at 8 GiB ~20 min in) |
+| 5.0.5 — threads, isolate | — (timeout) | ~3450 s aborted; 300 s cap | FAIL + TIMEOUT 2/2 (717+ failures across 63 files in 58 min; 187+ in 5 min cap) |
+| 5.0.5 — threads, no isolate | — (timeout) | 1200 s cap; 300 s cap | FAIL + TIMEOUT 2/2 (504+ failures in 20 min cap; 187+ in 5 min cap) |
+| 5.1.1 — forks, isolate | 2119.6 s | 2089.8-2149.4 s (load 5.9-9.4) | 1 flake / 1 PASS (r1: 1 fail in `binding.test.ts`; r2: full pass; 95% tests, 5% import) |
+
+Same-machine comparison on Task 9's six slow files (8-vCPU VM, `--maxWorkers=3`, interleaved,
+3 runs each, every run 6 files, 98 passed, 5 skipped; 5.1.1 passed `pnpm check:npm-age` with all
+251 locked packages ≥7 days old):
+
+| Version & Config (8-vCPU VM, slow6) | Median | Range | Result |
+|---|---|---|---|
+| 5.0.5 — forks, isolate | 31.3 s | 26.8-31.6 s (load 4.3-8.0) | PASS 3/3 |
+| 5.0.5 — threads, isolate | 30.3 s | 27.6-31.8 s (load 4.6-8.0) | PASS 3/3 |
+| 5.1.1 — forks, isolate | 27.5 s | 27.2-41.8 s (load 3.9-10.7) | PASS 3/3 |
+| 5.1.1 — threads, isolate | 28.8 s | 24.2-47.4 s (load 6.3-10.7) | PASS 3/3 |
+
+**Why nothing was adopted:**
+- **`pool: threads` breaks the full suite.** `finisherd` calls `process.umask()` during boot, which
+  Node.js forbids inside `worker_threads` (`TypeError: Setting process.umask() is not supported in
+  workers`, failing 42/43 tests in `agent-auto-merge.test.ts` and 717+ tests across the suite, plus
+  60 s hook timeouts and leaked `fin-workers watchdog` children pinned to the shared worker-thread
+  main PID). Task 9's six slow files only passed on `threads` because they did not hit that path.
+- **`isolate: false` corrupts state and OOMs.** Shared module state leaks finalized SQLite handles
+  (`Error: statement has been finalized` in `PluginTables.installed`, `apps/finisherd/src/plugins/tables.ts:298`),
+  deterministically failing 30 tests across `analysis-kind.test.ts` (16),
+  `plugins-calls-analysis.test.ts` (11), `agent-claude-account.test.ts` (2), and
+  `guard-run.test.ts` (1), and retained per-file state hits `heavy`'s 8 GiB `MemoryMax` cgroup
+  limit ~20 min into the suite.
+- **`fileParallelism: false` regresses** by +52 % on the slow-file slice (20.9 s -> 31.8 s).
+- **`vitest 5.1.1` gives no clear win.** Both 5.0.5 and 5.1.1 spend 95 % of wall time inside tests
+  and 5 % in imports; full-suite medians differ by <2 % within load noise (2158.7 s vs 2119.6 s,
+  overlapping ranges), slow-file ranges overlap under host load, and 5.1.1 hit a lease flake in
+  `packages/fin-node/test/binding.test.ts` on run 1.
+- **No sharding needed.** None of Task 9's six files are in the full suite's top 15 slowest files
+  (`analysis-stage` is ~18 s; the slowest file overall is `agent-claude-session.test.ts` at 166 s,
+  under 8 % of total wall time).
+
+**Pitfall:** run with a short `TMPDIR` (e.g. `/tmp`). Under a long agent-harness `TMPDIR`,
+finisherd refuses its socket path (`SOCKET_PATH_TOO_LONG`, 108 bytes), and the full suite fails
+878 tests and takes 68 min, mostly hooks waiting out their 60 s timeout.
+
 ### Task 15: incremental gates
 
 Skip a gate step whose inputs are unchanged since the last green run on the same tree state
 (a content hash of the files it reads, kept outside the checkout). Never skip in CI or in the land
 check. Measure warm gates after a one-file TypeScript change and after a one-file Rust change.
+
+- As built (#1050): `scripts/gate-cache.mjs`, called from `gates.mjs` after the step selection. A
+  step's key is the step, platform, Node, the steering environment, the on-disk content of the
+  files it reads and (unless it declares `inputs`) the range's commits; a green run leaves its key in
+  `~/.cache/finisher/gates` (`FIN_GATES_CACHE_DIR`). `inputs` sets: `not-rust` (typecheck), `rust-fmt`
+  (the format check); `cache: false` (check-pack-files). The key also holds untracked files (marked)
+  and `node_modules/.pnpm/lock.yaml`. Off in CI and the land check (`CI`, `LAND_HEAD`), for
+  `--fast`/`--scope`, with `FIN_GATES_CACHE=0`, on a conflicted tree, a submodule with its own
+  changes or an untracked directory; cargo deny never.
+  Measured: unchanged 41-52 s -> 0-1 s; one Rust file 52 s -> 35-39 s; one TypeScript file
+  41 s -> 36 s (docs/engineering/test-speed.md, 2026-12-02).
