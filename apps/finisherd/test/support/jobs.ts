@@ -122,24 +122,42 @@ export async function testEngine(
 }
 
 /**
- * Whether process `pid` is gone: no such process, or (Linux) a zombie. A killed grandchild is
- * reparented and stays a zombie until init reaps it, which a loaded machine delays; `kill(pid, 0)`
- * still succeeds on a zombie.
+ * Whether process `pid` is gone: no such process (`kill` says ESRCH), or (Linux) a zombie or dead
+ * one by its `/proc/<pid>/stat` state. A killed grandchild is reparented and stays a zombie until
+ * init reaps it, which a loaded machine delays; `kill(pid, 0)` still succeeds on a zombie.
+ *
+ * A process counts as gone only on one of those proofs. A stat that vanishes (ENOENT) is confirmed
+ * by `kill` (ESRCH), and any other read error (EACCES, EIO) throws: it says nothing about the
+ * process, so it is never read as "gone".
  */
 export function processGone(pid: number): boolean {
+  return processGoneWith(pid, (path) => readFileSync(path, "utf8"));
+}
+
+/** `processGone` over `readStat` (the stat file's text, or a thrown read error): the seam of its unit test. */
+export function processGoneWith(pid: number, readStat: (path: string) => string, platform: string = process.platform): boolean {
+  if (killSaysNoSuchProcess(pid)) return true;
+  if (platform !== "linux") return false;
+  let stat: string;
+  try {
+    stat = readStat(`/proc/${pid}/stat`);
+  } catch (e) {
+    // The entry went between the two calls: only `kill` can say whether the process did.
+    if ((e as { code?: string }).code === "ENOENT") return killSaysNoSuchProcess(pid);
+    throw e;
+  }
+  const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+  return state === "Z" || state === "X";
+}
+
+/** Whether `kill(pid, 0)` (an existence check) fails with ESRCH; any other outcome says the process exists. */
+function killSaysNoSuchProcess(pid: number): boolean {
   try {
     process.kill(pid, 0);
   } catch (e) {
     return (e as { code?: string }).code === "ESRCH";
   }
-  if (process.platform !== "linux") return false;
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
-    return state === "Z" || state === "X";
-  } catch {
-    return true;
-  }
+  return false;
 }
 
 /** Polls `f` until it is truthy (≤ `ms`). */

@@ -2,7 +2,7 @@
 //! `timeline.add|set|remove|restore`. None records a shift; removals record every entity they
 //! take out, and their restores bring it all back.
 
-mod common;
+use crate::common;
 
 use common::ids_json::ids_cover_every_id_in_json;
 use common::memlog::MemLog;

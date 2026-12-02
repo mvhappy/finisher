@@ -8,6 +8,7 @@
 mod support;
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::time::Duration;
 
 use fin_core::analysis::{

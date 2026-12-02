@@ -190,6 +190,12 @@ pub(crate) fn entry_in(dir: &File, name: &OsStr, access: u32, options: u32) -> i
     sys::nt_create(dir, name, access, sys::FILE_OPEN, options)
 }
 
+/// As [`entry_in`] for a file made new (`FILE_CREATE`: anything at the name is `AlreadyExists`).
+#[cfg(windows)]
+pub(crate) fn new_entry(dir: &File, name: &OsStr, access: u32, options: u32) -> io::Result<File> {
+    sys::nt_create(dir, name, access, sys::FILE_CREATE, options)
+}
+
 /// The no-`openat2` walk, for the create side's tests.
 #[cfg(all(test, unix))]
 pub(crate) fn walk_for_test(dir: &File, rel: &Path) -> Result<File, Refused> {
@@ -399,10 +405,10 @@ mod sys {
     use std::ptr;
 
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
-    pub(super) use windows_sys::Wdk::Storage::FileSystem::FILE_OPEN;
+    pub(super) use windows_sys::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_OPEN};
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT,
-        FILE_OPEN_IF, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+        FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_IF,
+        FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
     pub(super) use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
     use windows_sys::Win32::Foundation::{

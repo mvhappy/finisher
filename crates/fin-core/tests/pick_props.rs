@@ -3,7 +3,7 @@
 //! on the source, and a stale edit over the chain lands where it does over the chain's net
 //! effect alone.
 
-mod common;
+use crate::common;
 
 use common::memlog::MemLog;
 use common::*;
