@@ -210,7 +210,7 @@
 
 ### Task 11c: `managed` `forbid.kinds` — tier: opus — D
 
-**Depends on:** Tasks 11a, 11b (`hooks.ts` order). **Behaviour (fc §4.2):** a kind `managed` forbids is served from no pack (bundled and `@local` included), with or without a project: pure `kindForbidden(snapshot, kind)` in `customise/enablement.ts`, applied wherever a kind is served, and `plugin.project.list` reports `narrowedBy: managed` with the `kind`. Forbidding `hooks` stops handlers as a `managed`-forbidden plugin's do (owner to confirm: this lifts blocking guards). Also filter 8K's `plugin.ui.contributions` by kind if 8K T7 has landed by then. Tests `managed_forbids_kind_everywhere`, `forbidden_kind_hidden_without_project`, `forbidden_hooks_kind_stops_handlers`, `unforbidden_kinds_of_same_plugin_still_offered`.
+**Depends on:** Tasks 11a, 11b (`hooks.ts` order). **Behaviour (fc §4.2):** a kind `managed` forbids is served from no pack (bundled and `@local` included), with or without a project: pure `kindForbidden(snapshot, kind)` in `customise/enablement.ts`, applied wherever a kind is served, and `plugin.project.list` reports `narrowedBy: managed` with the `kind`. Forbidding `hooks` stops handlers as a `managed`-forbidden plugin's do, blocking guards included (fc §4.2, §4.6; owner-confirmed 2026-12-02). Also filter 8K's `plugin.ui.contributions` by kind if 8K T7 has landed by then. Tests `managed_forbids_kind_everywhere`, `forbidden_kind_hidden_without_project`, `forbidden_hooks_kind_stops_handlers`, `unforbidden_kinds_of_same_plugin_still_offered`.
 
 ### Task 12: `settings` consumable and `PluginContext.settings` — tier: opus — C
 

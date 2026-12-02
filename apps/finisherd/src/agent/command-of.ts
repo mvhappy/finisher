@@ -79,6 +79,10 @@ export const RPC_ONLY: ReadonlySet<FinRpcTag> = new Set<FinRpcTag>([
   "fonts.plan",
   "plugin.content.get",
   "plugin.discard",
+  // A person's per-project switch (8I Task 11a): the console's `finisherd plugin project` and the
+  // app; `fin` has no command for them.
+  "plugin.project.list",
+  "plugin.project.set",
   "ops.subscribe",
   // Arch D50 (#320): for clients without the core; `fin` replays ops.
   "patches.subscribe",

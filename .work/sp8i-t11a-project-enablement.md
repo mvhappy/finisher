@@ -4,8 +4,8 @@
 8I Task 11a: per-project enablement (intersection), `plugin.project.set|list`, offer filters on commands, content, analyzers and `media.templates`; project file `recommend` as review items. Hooks and pins untouched (11b owns the person's hook stop).
 
 ## Status
-- Implemented; review points 1-8 fixed. Pure and contracts tests green on the Mac.
-- Migration is plugins 0013 here; integration already has 0013 (8J): renumber at merge (and bump `formatVersion`).
+- Implemented; review points 1-8 fixed; Linux run's 5 branch failures fixed (RPC_ONLY, requestedBy wire key, plugins chain pins).
+- Migration is plugins 0013 here; integration has 8J's 0013 (tick epoch): at the integration merge it becomes plugins 0014, formatVersion 14, as the stacked 8K T7 child already did; the test pins follow `PLUGINS_MIGRATIONS`.
 - `managed` forbids: plan now gives `forbid.plugins` without a project to Task 11b and `forbid.kinds` to new Task 11c (judge ruling); after this entry lands, `tasks add --plan` the 11c heading.
 
 ## Next step
@@ -16,4 +16,4 @@
 - None.
 
 ## Last verification
-- 2026-12-02 Mac: finisherd + contracts `tsc --noEmit` clean; contracts vitest 273 pass; pure vitest 175 pass, 1 fail (pre-existing native-only `local_pack_styles_served_by_content_get`); `pnpm gates` 64/66, the 2 failing are native (`check-native-deps`, `cargo clippy`).
+- 2026-12-02 Mac: `tsc --noEmit` clean; `agent-command-of.test.ts` 17 pass. Linux at `0988c80c8`: gates 66/66; vitest 5 branch failures (fixed after), plus fin-errors `ELOOP` (T10's, not this branch).
