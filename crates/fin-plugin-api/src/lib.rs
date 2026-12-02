@@ -19,6 +19,7 @@ pub mod command_history;
 pub mod content_ref;
 pub mod contribution;
 pub mod customise;
+pub mod definitions;
 pub mod effect_kinds;
 pub mod features;
 pub mod handbook;

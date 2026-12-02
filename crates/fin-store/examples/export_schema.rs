@@ -23,7 +23,8 @@
 //! the job envelope of `fin-jobs` with the test kinds' params and
 //! results (`JobDone` and `WorkerExit` are fin-core payloads, registered with the others),
 //! the JSON shapes of fin-node's `JobHost` (`fin-jobhost`'s `wire`),
-//! the plugin model's (`fin-plugin-api`: `Manifest`, `Permission`, `PermissionDiff`, `Risk`,
+//! the plugin model's (`fin-plugin-api`: the role and saved-prompt definitions (`RoleDefinition`,
+//! `SavedPrompt`, 8J Task 7), `Manifest`, `Permission`, `PermissionDiff`, `Risk`,
 //! `LicenceClass`, `ContributionKind` and its `Stability`, `Invalid`, the `commands` and `hooks`
 //! contributions, `contributes.ui` by surface (`UiContributions`, plan 8K),
 //! the argument schema subset's `SchemaSubset`, `SchemaError` and `ArgProblem`, and the plugin

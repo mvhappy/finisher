@@ -6,7 +6,8 @@
 //   checks and before the policy stage and the challenge, so a client is never asked to confirm a
 //   call that cannot go ahead and no code is used up (the handler checks it again). The console has
 //   no `--cost-over` and names it when given (`console-rules.ts`). A role file (bundled source)
-//   naming it is `ROLE_INVALID` (reason `notSupported`, `roles.ts`): the server does not start.
+//   naming it is `ROLE_INVALID` (reason `notSupported`, `fin_plugin_api::definitions`, 8J Task 7):
+//   the server does not start, and a pack holding one does not install.
 // - **Read** (the managed and user settings, a project's `finisher.rules.json`, a stored row): kept,
 //   never dropped, and failing closed (`rules.ts` `holds`): a `deny` or `ask` applies as if its cost
 //   condition held (its other conditions still decide); an `allow` never fires (an allow decides
@@ -54,42 +55,3 @@ export function rulesAddRefusal(tag: FinRpcTag, payload: unknown): FinError | un
 
 /** The console's refusal of `--cost-over` (module docs). */
 export const COST_OVER_FLAG = `--cost-over is not supported: ${FIX}`;
-
-/** A role file's refusal of a rule naming `costOver` (`roles.ts`, `ROLE_INVALID`): the reason, naming the rule. */
-export const roleCostOverReason = (id: string): string => `notSupported: rule ${JSON.stringify(id)} names where.costOver, and Finisher has ${WHY}; leave it out`;
-
-/** The log line of one rule naming an unknown condition (module docs). */
-export function unknownWhereLine(r: Rule, projectId?: string): string {
-  const of = projectId === undefined ? "" : ` of project ${projectId}`;
-  return `agent rules: ${r.layer} rule ${JSON.stringify(r.id)} (${r.source}${of}) names where.costOver: ${unknownWhereEffect(r.effect)}`;
-}
-
-/** The most rules an `UnknownWhereLog` remembers having said before it forgets them all (and may say them again). */
-const SAID_MAX = 4096;
-
-/**
- * Says each rule naming an unknown condition once per load (module docs): a rule is said again only
- * when its file or row brings it back in another form (its effect, command or `where` changed).
- */
-export class UnknownWhereLog {
-  readonly #log: (line: string) => void;
-  readonly #said = new Map<string, string>();
-
-  constructor(log: (line: string) => void) {
-    this.#log = log;
-  }
-
-  /** Logs the rules of `rules` naming an unknown condition not yet said in this form; `projectOf`: a project rule's project. */
-  note(rules: Iterable<Rule>, projectOf?: ReadonlyMap<Rule, string>): void {
-    for (const r of rules) {
-      if (unknownWhereOf(r.where) === undefined) continue;
-      const projectId = r.layer === "project" ? projectOf?.get(r) : undefined;
-      const key = `${r.layer}\0${r.source}\0${projectId ?? ""}\0${r.id}`;
-      const form = JSON.stringify([r.effect, r.command, r.where]);
-      if (this.#said.get(key) === form) continue;
-      if (this.#said.size >= SAID_MAX) this.#said.clear();
-      this.#said.set(key, form);
-      this.#log(unknownWhereLine(r, projectId));
-    }
-  }
-}
