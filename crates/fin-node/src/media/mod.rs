@@ -419,7 +419,7 @@ pub fn commit_job_output(
 }
 
 /// `"<dev>:<ino>"` as two integers; anything else is `None` (the caller refuses it).
-fn parse_id(s: &str) -> Option<(u64, u64)> {
+pub(super) fn parse_id(s: &str) -> Option<(u64, u64)> {
     let (dev, ino) = s.split_once(':')?;
     Some((dev.parse().ok()?, ino.parse().ok()?))
 }

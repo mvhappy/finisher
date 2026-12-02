@@ -35,7 +35,7 @@ import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { FinError } from "@finisher/contracts";
 import type { ExportReport, FormatTemplate, RenderParams, RenderResult } from "@finisher/core-types";
-import { checkExportOutput, CommitCancel, commitJobOutput, exportCommitBound, exportFileMatches, exportVideoHardware } from "@finisher/fin-node";
+import { checkExportOutput, CommitCancel, commitJobOutput, exportCommitBound, exportEntryExists, exportFileMatches, exportVideoHardware } from "@finisher/fin-node";
 import { Effect } from "effect";
 import { finError, finErrorRaw, toFinError } from "../../errors.ts";
 import { explainChecking } from "../../media/encoder-quality.ts";
@@ -235,9 +235,11 @@ export function commitError(e: unknown, jobDir: string, file: ExportReport["file
   }
   if (err.code === "SHM_REFUSED" && d.reason === "replaceUnsupported") return REPLACE_UNSUPPORTED(file);
   if (err.code === "SHM_REFUSED" && d.reason === "escapes") {
+    const cleanupFailed = err.message.includes("could not be removed");
+    const tail = cleanupFailed ? "cleanup could not confirm removal" : "nothing was written";
     return confined
-      ? finError("EXPORT_DESTINATION", "the export's folder left the project (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "export to a folder of the project")
-      : finError("EXPORT_DESTINATION", "the export's folder changed (a link in its place) after its checks; nothing was written", { reason: "protected", file }, "choose another --out");
+      ? finError("EXPORT_DESTINATION", `the export's folder left the project (a link in its place) after its checks; ${tail}`, { reason: "protected", file }, "export to a folder of the project")
+      : finError("EXPORT_DESTINATION", `the export's folder changed (a link in its place) after its checks; ${tail}`, { reason: "protected", file }, "choose another --out");
   }
   if (err.code === "SHM_REFUSED" && d.reason === "noSpace") {
     return finError("EXPORT_DESTINATION", "the destination's volume is full", { reason: "space", file }, "free space where the export goes, or choose another --out");
@@ -379,46 +381,58 @@ export function mediaRenderKind(deps: RenderKindDeps): KindSpec<RenderParams, Re
         if (dest.problem !== undefined) {
           return yield* Effect.fail(finError("EXPORT_DESTINATION", `the export cannot be written there: ${dest.problem}`, { reason: dest.problem, file: dest.file }, "choose another --out"));
         }
+        const c = dest.confined;
+        if (c === undefined) return yield* Effect.fail(finError("INTERNAL", "an export destination came back without its pinned folder", {}));
+        const confineOpts = { confineRoot: c.root, confineRootId: c.rootId };
+        const win32 = (deps.platform ?? process.platform) === "win32";
         const from = join(jobDir, "out", p.outName);
         // The worker's `media` (diagnostics on) is kept: this answer replaces the result, and
         // `job.done`'s `media` is read from it (`mediaJournal`, Task 16).
         const answer: RenderResult = { report: { ...report, file: dest.file }, ...(mediaObject((ctx.result as { media?: unknown } | null | undefined)?.media) as Pick<RenderResult, "media">) };
-        // Idempotence (Decision 16): the reported file already at the destination, whatever `out/` holds.
-        // The hash and the copy stop on the hook's interruption (its bound, a stop): one flag.
+        // Idempotence (Decision 16): opened strictly relative to the pinned root (no-follow walk,
+        // #1057) so a swapped parent cannot redirect the hash check into a protected folder.
         const cancel = new CommitCancel();
-        const committed = yield* Effect.tryPromise({ try: () => exportFileMatches(dest.path, report.bytes, report.blake3, cancel), catch: toFinError }).pipe(
-          Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())),
-        );
+        const committed = yield* Effect.tryPromise({
+          try: () => exportFileMatches(c.path, report.bytes, report.blake3, cancel, confineOpts),
+          catch: (e) => commitError(e, jobDir, dest.file, confined),
+        }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));
         if (committed) {
           yield* Effect.promise(() => unlink(from).catch(() => undefined));
-          yield* Effect.promise(() => postRenderOnce(deps, ctx.job, dest.path, answer.report));
+          yield* Effect.promise(() => postRenderOnce(deps, ctx.job, c.path, answer.report, c));
           return answer;
         }
-        if (!p.overwrite && (yield* Effect.promise(() => present(dest.path)))) {
+        const exists = () =>
+          Effect.tryPromise({
+            try: () => ORIGINAL_FS.call(dirname(c.path), () => exportEntryExists(c.path, confineOpts)),
+            catch: (e) => (isBusy(e) ? toFinError(forClient(e)) : commitError(e, jobDir, dest.file, confined)),
+          });
+        if (!p.overwrite && (yield* exists())) {
           return yield* Effect.fail(finError("EXPORT_DESTINATION", "a file is at the export's destination; it is not replaced", { reason: "exists", file: dest.file }, "choose another --out, or pass --overwrite"));
         }
-        // An agent's export on Windows never replaces (fin-shm's confined commit refuses it until
-        // Batch G runs it on a host): fail fast, before a temporary is written.
-        if (confined && p.overwrite && (deps.platform ?? process.platform) === "win32" && (yield* Effect.promise(() => present(dest.path)))) {
+        // An agent's export on Windows stays no-replace until Batch G validates agent replacement
+        // on a host (`windows-test-runs.md`): fail fast here, and also pass `noReplace: true` to
+        // `commitJobOutput` so a late-arriving file is refused atomically (#1057).
+        const agentWinNoReplace = confined && p.overwrite === true && win32;
+        if (agentWinNoReplace && (yield* exists())) {
           return yield* Effect.fail(REPLACE_UNSUPPORTED(dest.file));
         }
         const checkBy = deadlineIn(exportCheckBudgetMs(p, report.bytes) - (Date.now() - started));
-        yield* checkExport(deps.mediaProbes, from, report, extra.sizeCap, checkBy, p.projectId).pipe(Effect.mapError((e) => commitError(e, jobDir, dest.file)));
+        yield* checkExport(deps.mediaProbes, from, report, extra.sizeCap, checkBy, p.projectId).pipe(Effect.mapError((e) => commitError(e, jobDir, dest.file, confined)));
         const prior = (yield* Effect.promise(() => readExportRecord(deps.serverData))).find((e) => e.job === ctx.job.id);
         yield* Effect.tryPromise({
-          try: () => recordExport(deps.serverData, { job: ctx.job.id, path: dest.path, host: hostname(), pid: process.pid, ...(prior?.postRender === true ? { postRender: true } : {}) }),
+          try: () => recordExport(deps.serverData, { job: ctx.job.id, path: c.path, root: c.root, rootId: c.rootId, host: hostname(), pid: process.pid, ...(prior?.postRender === true ? { postRender: true } : {}) }),
           catch: toFinError,
         });
         const copy = yield* Effect.tryPromise({ try: async () => (await devOf(dirname(from))) !== (await devOf(dirname(dest.path))), catch: toFinError });
-        // Pinned (agent and person alike, #1057): from the real root the checks saw (its identity
-        // too), walking and creating missing folders without following links.
-        const c = dest.confined;
-        if (c === undefined) return yield* Effect.fail(finError("INTERNAL", "an export destination came back without its pinned folder", {}));
         yield* Effect.tryPromise({
-          try: () => commitJobOutput(from, c.path, extra.sizeCap, copy, { noReplace: !p.overwrite, publicMode: true, confineRoot: c.root, confineRootId: c.rootId }, cancel),
-          catch: (e) => commitError(e, jobDir, dest.file, confined),
+          try: () => commitJobOutput(from, c.path, extra.sizeCap, copy, { noReplace: !p.overwrite || agentWinNoReplace, publicMode: true, confineRoot: c.root, confineRootId: c.rootId }, cancel),
+          catch: (e) => {
+            const err = toFinError(e);
+            if (agentWinNoReplace && err.code === "SHM_REFUSED" && (err.details as { reason?: unknown } | undefined)?.reason === "exists") return REPLACE_UNSUPPORTED(dest.file);
+            return commitError(err, jobDir, dest.file, confined);
+          },
         }).pipe(Effect.onInterrupt(() => Effect.sync(() => cancel.cancel())));
-        yield* Effect.promise(() => postRenderOnce(deps, ctx.job, dest.path, answer.report));
+        yield* Effect.promise(() => postRenderOnce(deps, ctx.job, c.path, answer.report, c));
         return answer;
       });
     },
@@ -436,19 +450,28 @@ function notCommitted(projectId: string, e?: FinError): FinError {
   return finError("PROJECT_NOT_FOUND", `project ${projectId} could not be opened, so the export was not committed`, { projectId, ...(typeof reason === "string" ? { reason } : {}) }, "open the project at its folder, then render again");
 }
 
-const present = (path: string): Promise<boolean> =>
-  ORIGINAL_FS.stat(path).then(
-    () => true,
-    // A stalled volume (#218) is no absent file: the caller fails `MEDIA_BUSY`, naming no host path.
-    (e: unknown) => (isBusy(e) ? Promise.reject(forClient(e)) : false),
-  );
-
 /** Fires `PostRender` unless the job's record says it fired (Decision 19): the flag first, then the hook. */
-async function postRenderOnce(deps: RenderKindDeps, job: Parameters<RenderHooks["postRender"]>[0], path: string, report: ExportReport): Promise<void> {
+async function postRenderOnce(
+  deps: RenderKindDeps,
+  job: Parameters<RenderHooks["postRender"]>[0],
+  path: string,
+  report: ExportReport,
+  pin?: { readonly root: string; readonly rootId: string },
+): Promise<void> {
   const p = job.params as RenderParams;
   const mine = (await readExportRecord(deps.serverData)).find((e) => e.job === job.id);
   if (mine?.postRender === true) return;
-  await recordExport(deps.serverData, { job: job.id, path, host: mine?.host ?? hostname(), pid: mine?.pid ?? process.pid, postRender: true });
+  const root = mine?.root ?? pin?.root;
+  const rootId = mine?.rootId ?? pin?.rootId;
+  await recordExport(deps.serverData, {
+    job: job.id,
+    path,
+    ...(root === undefined ? {} : { root }),
+    ...(rootId === undefined ? {} : { rootId }),
+    host: mine?.host ?? hostname(),
+    pid: mine?.pid ?? process.pid,
+    postRender: true,
+  });
   deps.hooks?.postRender(job, {
     jobId: job.id,
     projectId: p.projectId,

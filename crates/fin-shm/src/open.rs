@@ -26,9 +26,9 @@ use windows as os;
 
 pub use commit::{
     CommitCancel, CommitOptions, commit_output, commit_output_copy, commit_output_no_replace,
-    commit_output_with,
+    commit_output_with, confined_entry_exists, open_confined_for_read, sweep_export_temporaries,
 };
-pub(crate) use commit::{Plan, copy_exact, temp_name};
+pub(crate) use commit::{Plan, copy_exact, is_temp_name_for, temp_name};
 pub use input::{read_checked, write_input_from};
 
 /// Whether this process runs in an AppContainer (Windows, #870).

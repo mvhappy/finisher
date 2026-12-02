@@ -30,6 +30,7 @@ libc = "0.2.191"
 # `NtSetInformationFile`, #489); whether the process is in an AppContainer (the job-directory
 # anchor, #870: `OpenProcessToken`).
 windows-sys = { version = "0.61", features = [
+    "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",

@@ -1,28 +1,90 @@
-//! A confined commit's destination folder (plan 6E Task 14 review: an agent's export), reached
-//! from the confining root's handle one component at a time without following a link; the commit
-//! then moves the file relative to the folder handle answered (`super::commit`).
+//! A confined export's folder walk on Unix (plan 6E Task 14 review; #1057):
+//! - `root` itself is reached from `/` one component at a time with `DIR_FLAGS` (`O_PATH` on
+//!   Linux/Android, `O_SEARCH` on macOS, `O_RDONLY | O_DIRECTORY` elsewhere; always `O_NOFOLLOW |
+//!   O_CLOEXEC`), so neither a link at `root` nor a moved-and-linked ancestor of `root` is ever
+//!   followed, and search-only (`0o111`) intermediate directories stay traversable.
+//! - Each folder below `root` to the target's parent is opened with `DIR_FLAGS` (and created with
+//!   `mkdirat` on commit when missing), so commits, idempotence reads, existence probes and
+//!   restart temporary sweeps all operate strictly relative to the opened folder descriptor.
 
 use std::ffi::{CStr, CString, OsStr};
+use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::path::{Component, Path};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
 
-use libc::c_int;
-
-use super::{cname, openat, stat_fd, stat_nofollow};
-use crate::checks::{Fail, Reason};
+use super::{DIR_FLAGS, cname, facts_of, openat, stat_fd, stat_nofollow};
+use crate::checks::{Fail, Kind, Reason};
+use crate::open::is_temp_name_for;
 
 fn escapes(message: impl Into<String>) -> Fail {
     Fail::new(Reason::Escapes, message)
 }
 
-/// A confined commit's destination folder (plan 6E Task 14 review): `root` opened once, then
-/// each folder from it to `to`'s, opened `O_NOFOLLOW | O_DIRECTORY` relative to the one before
-/// (made with `mkdirat` when missing), so the folder handle answered is inside `root` however
-/// the names were swapped meanwhile; a link on the way (live or dangling) is `Escapes`, and so
-/// is a destination that is not below `root` or names a `.`/`..` segment. `root` itself is
-/// opened `O_NOFOLLOW`, and, with `root_id`, must be the folder of that `(dev, ino)`: the one
-/// the caller's checks saw (`Escapes` otherwise).
+fn step_error(pfd: RawFd, name: &CStr, shown: &OsStr, e: io::Error, missing_escapes: bool) -> Fail {
+    if missing_escapes && e.raw_os_error() == Some(libc::ENOENT) {
+        return escapes("the folder the commit is confined to is gone since its checks");
+    }
+    if e.raw_os_error() == Some(libc::ELOOP) {
+        return escapes(format!(
+            "the folder `{}` on the way to the destination is a link",
+            shown.to_string_lossy()
+        ));
+    }
+    let shown = shown.to_string_lossy();
+    match stat_nofollow(pfd, name) {
+        Ok(st) if st.st_mode & libc::S_IFMT == libc::S_IFLNK => escapes(format!(
+            "the folder `{shown}` on the way to the destination is a link"
+        )),
+        Ok(st) if st.st_mode & libc::S_IFMT != libc::S_IFDIR => Fail::new(
+            Reason::NotRegular,
+            format!("`{shown}` on the way to the destination is not a folder"),
+        ),
+        _ => Fail::io(e),
+    }
+}
+
+/// Walks from `/` to `root` without following any link at any component, using `DIR_FLAGS`
+/// (search-only permission suffices on intermediate folders). With `root_id`, verifies `root`
+/// still has that `(dev, ino)` (`Escapes` if missing or changed).
+fn walk_root(root: &Path, root_id: Option<(u64, u64)>) -> Result<OwnedFd, Fail> {
+    if !root.is_absolute() {
+        return Err(Fail::new(
+            Reason::NotAbsolute,
+            "the confining folder must be an absolute path",
+        ));
+    }
+    let mut cur = openat(libc::AT_FDCWD, c"/", DIR_FLAGS, 0).map_err(Fail::io)?;
+    for c in root.components() {
+        match c {
+            Component::RootDir => {}
+            Component::Normal(seg) => {
+                let cn = cname(seg)?;
+                cur = openat(cur.as_raw_fd(), &cn, DIR_FLAGS, 0)
+                    .map_err(|e| step_error(cur.as_raw_fd(), &cn, seg, e, root_id.is_some()))?;
+            }
+            _ => {
+                return Err(escapes("the confining folder has a `.` or `..` segment"));
+            }
+        }
+    }
+    if let Some(want) = root_id {
+        let st = stat_fd(cur.as_raw_fd()).map_err(Fail::io)?;
+        #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
+        let got = (st.st_dev as u64, st.st_ino as u64);
+        if got != want {
+            return Err(escapes(
+                "the folder the commit is confined to is not the one that was checked",
+            ));
+        }
+    }
+    Ok(cur)
+}
+
+/// A confined commit's destination folder: walks from `/` to `root` without following any link,
+/// checks `root_id`, then walks/makes each folder below `root` to `to`'s parent with `DIR_FLAGS`
+/// and `mkdirat`.
 pub(super) fn open_dest_dir<'p>(
     root: &Path,
     root_id: Option<(u64, u64)>,
@@ -37,42 +99,7 @@ pub(super) fn open_dest_dir<'p>(
     let rel = dir.strip_prefix(root).map_err(|_| {
         escapes("the destination is not inside the folder the commit is confined to")
     })?;
-    let croot = cname(root.as_os_str())?;
-    let mut cur = openat(
-        libc::AT_FDCWD,
-        &croot,
-        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        0,
-    )
-    .map_err(|e| match e.raw_os_error() {
-        Some(libc::ELOOP) => escapes("the folder the commit is confined to is a link"),
-        // macOS answers a link opened `O_NOFOLLOW | O_DIRECTORY` with `ENOTDIR` too.
-        Some(libc::ENOTDIR) => match std::fs::symlink_metadata(root) {
-            Ok(m) if m.file_type().is_symlink() => {
-                escapes("the folder the commit is confined to is a link")
-            }
-            _ => Fail::new(
-                Reason::NotRegular,
-                "the folder the commit is confined to is not a folder",
-            ),
-        },
-        // When `root_id` was recorded at check time, `root` existed then: if it is gone now
-        // (removed, or an ancestor was swapped for a link to another folder), treat it as escaped.
-        Some(libc::ENOENT) if root_id.is_some() => {
-            escapes("the folder the commit is confined to is gone since its checks")
-        }
-        _ => Fail::io(e),
-    })?;
-    if let Some(want) = root_id {
-        let st = stat_fd(cur.as_raw_fd()).map_err(Fail::io)?;
-        #[allow(clippy::unnecessary_cast, clippy::useless_conversion)]
-        let got = (st.st_dev as u64, st.st_ino as u64);
-        if got != want {
-            return Err(escapes(
-                "the folder the commit is confined to is not the one that was checked",
-            ));
-        }
-    }
+    let mut cur = walk_root(root, root_id)?;
     for c in rel.components() {
         let Component::Normal(seg) = c else {
             return Err(escapes(
@@ -84,13 +111,12 @@ pub(super) fn open_dest_dir<'p>(
     Ok((cur, cname(name)?, name))
 }
 
-/// The folder `name` of `parent`, never through a link: opened `O_NOFOLLOW | O_DIRECTORY`, made
-/// with `mkdirat` (`0777 & !umask`) when missing.
+/// The folder `name` of `parent`, never through a link: opened with `DIR_FLAGS`, made with
+/// `mkdirat` (`0777 & !umask`) when missing.
 fn open_or_make_dir(parent: &OwnedFd, name: &CStr, shown: &OsStr) -> Result<OwnedFd, Fail> {
-    const FLAGS: c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     let pfd = parent.as_raw_fd();
     for _ in 0..3 {
-        let e = match openat(pfd, name, FLAGS, 0) {
+        let e = match openat(pfd, name, DIR_FLAGS, 0) {
             Ok(fd) => return Ok(fd),
             Err(e) => e,
         };
@@ -105,17 +131,181 @@ fn open_or_make_dir(parent: &OwnedFd, name: &CStr, shown: &OsStr) -> Result<Owne
             }
             continue;
         }
-        let shown = shown.to_string_lossy();
-        return Err(match stat_nofollow(pfd, name) {
-            Ok(st) if st.st_mode & libc::S_IFMT == libc::S_IFLNK => escapes(format!(
-                "the folder `{shown}` on the way to the destination is a link"
-            )),
-            Ok(st) if st.st_mode & libc::S_IFMT != libc::S_IFDIR => Fail::new(
-                Reason::NotRegular,
-                format!("`{shown}` on the way to the destination is not a folder"),
-            ),
-            _ => Fail::io(e),
-        });
+        return Err(step_error(pfd, name, shown, e, false));
     }
     Err(Fail::io(io::Error::from_raw_os_error(libc::ENOENT)))
+}
+
+/// Walks from `/` through `root` (verifying `root_id`) to `target`'s parent without creating any
+/// directory. Returns `Ok(None)` if a subfolder below `root` does not exist yet; refuses links
+/// (`Escapes`).
+fn walk_existing_dir(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<Option<(OwnedFd, CString)>, Fail> {
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(Fail::new(
+            Reason::NotAbsolute,
+            "the destination needs a directory and a name",
+        ));
+    };
+    let rel = dir.strip_prefix(root).map_err(|_| {
+        escapes("the destination is not inside the folder the commit is confined to")
+    })?;
+    let mut cur = walk_root(root, root_id)?;
+    for c in rel.components() {
+        let Component::Normal(seg) = c else {
+            return Err(escapes(
+                "the destination's folder has a `.` or `..` segment",
+            ));
+        };
+        let cn = cname(seg)?;
+        match openat(cur.as_raw_fd(), &cn, DIR_FLAGS, 0) {
+            Ok(fd) => cur = fd,
+            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(None),
+            Err(e) => return Err(step_error(cur.as_raw_fd(), &cn, seg, e, false)),
+        }
+    }
+    Ok(Some((cur, cname(name)?)))
+}
+
+/// Opens a regular file at `target` below the pinned `root` for reading without following any
+/// link (`Ok(None)` when missing, or when the final entry is a link, directory or special file;
+/// `Err(Escapes)` when `root` or any parent folder is a link or changed).
+pub(super) fn open_for_read(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<Option<File>, Fail> {
+    let Some((dir, name)) = walk_existing_dir(root, root_id, target)? else {
+        return Ok(None);
+    };
+    let dfd = dir.as_raw_fd();
+    match stat_nofollow(dfd, &name) {
+        Ok(st) if facts_of(&st).kind == Kind::File => {}
+        Ok(_) => return Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return Ok(None),
+        Err(e) => return Err(Fail::io(e)),
+    }
+    let flags =
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC;
+    let fd = match openat(dfd, &name, flags, 0) {
+        Ok(fd) => fd,
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::ENOENT) | Some(libc::ELOOP) | Some(libc::EMLINK)
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(Fail::io(e)),
+    };
+    if facts_of(&stat_fd(fd.as_raw_fd()).map_err(Fail::io)?).kind != Kind::File {
+        return Ok(None);
+    }
+    // SAFETY: plain `fcntl` calls on our own descriptor.
+    unsafe {
+        let fl = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        if fl >= 0 {
+            libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, fl & !libc::O_NONBLOCK);
+        }
+    }
+    Ok(Some(File::from(fd)))
+}
+
+/// Whether any entry exists at `target` below the pinned `root` (refuses swapped parents as
+/// `Escapes`; never follows a link at the leaf).
+pub(super) fn entry_exists(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<bool, Fail> {
+    let Some((dir, name)) = walk_existing_dir(root, root_id, target)? else {
+        return Ok(false);
+    };
+    match stat_nofollow(dir.as_raw_fd(), &name) {
+        Ok(_) => Ok(true),
+        Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(false),
+        Err(e) => Err(Fail::io(e)),
+    }
+}
+
+struct DirStream(*mut libc::DIR);
+impl Drop for DirStream {
+    fn drop(&mut self) {
+        // SAFETY: owned DIR* returned by `fdopendir`.
+        unsafe {
+            libc::closedir(self.0);
+        }
+    }
+}
+
+/// Lists and unlinks regular commit-temporary files (`is_temp_name_for`) in `target`'s folder
+/// strictly relative to a no-follow walk from `/` (and verifying `root_id` at `root` when given).
+pub(super) fn sweep_temps(
+    target: &Path,
+    pid: u32,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<PathBuf>, Fail> {
+    let (Some(dir), Some(file_name)) = (target.parent(), target.file_name()) else {
+        return Ok(Vec::new());
+    };
+    let dir_fd = match root {
+        Some(r) => match walk_existing_dir(r, root_id, target)? {
+            Some((fd, _)) => fd,
+            None => return Ok(Vec::new()),
+        },
+        None => match walk_root(dir, None) {
+            Ok(fd) => fd,
+            Err(f) if f.reason == Reason::Missing => return Ok(Vec::new()),
+            Err(f) => return Err(f),
+        },
+    };
+    // Reopen the walked directory handle itself for reading (never re-resolves by path).
+    let rfd = openat(
+        dir_fd.as_raw_fd(),
+        c".",
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        0,
+    )
+    .map_err(Fail::io)?;
+    let raw = rfd.into_raw_fd();
+    // SAFETY: `raw` is a valid owned directory fd; on error we close it ourselves.
+    let stream = unsafe { libc::fdopendir(raw) };
+    if stream.is_null() {
+        let e = io::Error::last_os_error();
+        // SAFETY: `fdopendir` failed so `raw` is still ours to close.
+        unsafe { libc::close(raw) };
+        return Err(Fail::io(e));
+    }
+    let stream = DirStream(stream);
+    let mut matches: Vec<(Vec<u8>, CString)> = Vec::new();
+    loop {
+        // SAFETY: valid owned `DIR*`; `readdir` returns null on EOF.
+        let ent = unsafe { libc::readdir(stream.0) };
+        if ent.is_null() {
+            break;
+        }
+        // SAFETY: `d_name` is a NUL-terminated C string inside the returned `dirent`.
+        let cname = unsafe { CStr::from_ptr((*ent).d_name.as_ptr()) };
+        let bytes = cname.to_bytes();
+        if is_temp_name_for(OsStr::from_bytes(bytes), file_name, pid) {
+            matches.push((bytes.to_vec(), cname.to_owned()));
+        }
+    }
+    matches.sort_by(|a, b| a.0.cmp(&b.0));
+    let dfd = dir_fd.as_raw_fd();
+    let mut removed = Vec::new();
+    for (bytes, cname) in matches {
+        if stat_nofollow(dfd, &cname).is_ok_and(|st| facts_of(&st).kind == Kind::File) {
+            // SAFETY: valid descriptor and C string.
+            if unsafe { libc::unlinkat(dfd, cname.as_ptr(), 0) } == 0 {
+                removed.push(dir.join(OsStr::from_bytes(&bytes)));
+            }
+        }
+    }
+    Ok(removed)
 }

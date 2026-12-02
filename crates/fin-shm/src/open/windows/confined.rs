@@ -1,136 +1,44 @@
-//! A confined commit on Windows (plan 6E Task 14 review: an agent's export). **Never run on
-//! Windows yet** (compiled and linted only; plan 6E Batch G runs it on a host).
+//! A confined commit on Windows (plan 6E Task 14 review; #1057):
 //!
-//! - **The hold.** `root`, then every folder from it to the destination's, is opened with
-//!   `FILE_FLAG_OPEN_REPARSE_POINT` (a junction or symlink is seen, never followed: `Escapes`)
-//!   with traverse and list access and without `FILE_SHARE_DELETE`. That access is share-checked
-//!   (attribute access alone is not), so while the commit runs none of those folders can be
-//!   renamed or deleted. The hold must share `FILE_SHARE_WRITE` (files are made in them), so it
-//!   does **not** stop another process setting a reparse point in place on an empty held folder
-//!   (`FSCTL_SET_REPARSE_POINT`): nothing below relies on a path through a held folder.
-//! - **Every handle is verified by its final path** (`GetFinalPathNameByHandleW`): each folder's
-//!   must be its parent's plus its name, the temporary's its folder's plus its name, before
-//!   anything is written (a folder or temporary made by path through a reparse point set in place
-//!   is refused `Escapes` and removed). A folder the commit makes is opened, like every held
-//!   folder, with exactly the hold's access and share and never with `DELETE` (a `DELETE` handle
-//!   beside the hold, which does not share delete, would make the hold's and the move's own opens
-//!   fail); on a refusal its handle is closed and it is removed by path (`RemoveDirectoryW`, an
-//!   empty folder only; through a reparse point set in place, the empty folder made where it
-//!   leads), best effort, and the error says whether it was.
-//! - **Removal** of a file (the moved file, the temporary) is by its handle:
-//!   `FileDispositionInfoEx` (delete, POSIX semantics, ignore read-only), falling back to
-//!   `FileDispositionInfo` where the volume does not take it (FAT32, exFAT, some SMB); a removal
-//!   that fails is reported with where the file may remain.
+//! - **The hold.** `root` is reached from the volume root one segment at a time via
+//!   `NtCreateFile(RootDirectory, OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE,
+//!   FILE_OPEN_REPARSE_POINT)` (so neither `root` nor any moved-and-linked ancestor of `root` is
+//!   followed), then every folder below `root` to `to`'s parent is opened or created strictly
+//!   relative to its parent handle (`FILE_OPEN` / `FILE_CREATE`, never by-path `CreateDirectoryW`).
+//!   Each held folder requests `FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE` (no
+//!   `FILE_LIST_DIRECTORY`, so search-only folders stay traversable) and shares
+//!   `FILE_SHARE_READ | FILE_SHARE_WRITE` without `FILE_SHARE_DELETE`: `FILE_TRAVERSE` is
+//!   share-checked by Windows, so no held folder can be renamed or deleted while the commit runs.
+//! - **No by-path creation or cleanup.** Even if an empty held folder has a mount point set in
+//!   place (`FSCTL_SET_REPARSE_POINT`), subfolder creation and temporary creation use
+//!   `NtCreateFile` relative to the held handle with `OBJ_DONT_REPARSE` and never create entries
+//!   in the mount point's target. Every handle is also checked against `GetFinalPathNameByHandleW`
+//!   as a defense-in-depth backstop; any cleanup deletes strictly through open handles
+//!   (`FileDispositionInfoEx` / `FileDispositionInfo`), never by path.
 //! - **The move is relative to the held folder's handle** (`FILE_RENAME_INFORMATION.RootDirectory`
-//!   via `NtSetInformationFile`, the bare name), for the job's file and for the copy's temporary
-//!   (moved by its own handle, which shares nothing). When replacing (`plan.replace`), the commit
-//!   always takes the copy path so the temporary is created and final-path-verified inside the
-//!   held folder first (making the folder non-empty so `FSCTL_SET_REPARSE_POINT` cannot set a
-//!   mount point in place on it) before `NtSetInformationFile` replaces the entry relative to the
-//!   held folder's handle (#1057).
-//! - **The backstop**: after the move the file's final path must sit below the root's; any
-//!   failure to show that counts as an escape and the file is deleted
-//!   (`FileDispositionInfoEx`: delete, POSIX semantics, ignoring the read-only attribute); a
-//!   delete that fails is reported with where the file may remain.
+//!   via `NtSetInformationFile`, bare name). Replacing commits (`plan.replace`) always take the
+//!   copy path so the temporary is created and verified inside the held folder (making it
+//!   non-empty before `NtSetInformationFile` runs); agent exports on Windows keep `noReplace: true`
+//!   at the `finisherd` layer until Batch G validates agent replacement on a host.
 
-use std::ffi::OsString;
 use std::fs::File;
 use std::io;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Component, Path};
 
+use windows_sys::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_NON_DIRECTORY_FILE, FILE_OPEN};
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
-    ERROR_NOT_SAME_DEVICE, ERROR_NOT_SUPPORTED, ERROR_PATH_NOT_FOUND, GENERIC_WRITE, HANDLE,
+    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_NOT_SAME_DEVICE, GENERIC_WRITE, HANDLE,
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    CREATE_NEW, CreateDirectoryW, DELETE, FILE_ATTRIBUTE_NORMAL, FILE_DISPOSITION_FLAG_DELETE,
-    FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_TRAVERSE, FileDispositionInfo, FileDispositionInfoEx, OPEN_EXISTING,
-    RemoveDirectoryW, SetFileInformationByHandle,
-};
+use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_READ_ATTRIBUTES};
 
-use super::{
-    Opened, Plan, copy_exact, create_file, final_path, info, join, split, temp_name, wide,
+use super::confined_nt::{
+    DIR_ALL_SHARE, DIR_HOLD_SHARE, DIR_OPTS, DIR_TRAVERSE, below, child_of, delete_now, escapes,
+    is_missing, nt_create_rel, same_path, shown, walk_root,
 };
+use super::{Opened, Plan, copy_exact, final_path, info, temp_name};
 use crate::checks::{Fail, Kind, Reason, check_file};
-
-const SEP: u16 = b'\\' as u16;
-
-fn escapes(m: impl Into<String>) -> Fail {
-    Fail::new(Reason::Escapes, m)
-}
-
-/// `parent`'s final path plus `\` and `name`, exactly (no folding, no lossy conversion).
-fn child_of(parent: &[u16], name: &[u16]) -> Vec<u16> {
-    let mut v = parent.strip_suffix(&[SEP]).unwrap_or(parent).to_vec();
-    v.push(SEP);
-    v.extend_from_slice(name);
-    v
-}
-
-/// Whether the final path `file` is below the final path `root`: `root` as an exact prefix,
-/// then a separator (no folding, no lossy conversion).
-fn below(file: &[u16], root: &[u16]) -> bool {
-    let root = root.strip_suffix(&[SEP]).unwrap_or(root);
-    file.len() > root.len() + 1 && file.starts_with(root) && file[root.len()] == SEP
-}
-
-fn shown(w: &[u16]) -> String {
-    OsString::from_wide(w).to_string_lossy().into_owned()
-}
-
-/// Deletes the file behind `h` (opened with `DELETE`): at once with POSIX
-/// semantics, ignoring the read-only attribute (`FileDispositionInfoEx`); where the volume does
-/// not take that (`ERROR_INVALID_PARAMETER`, `ERROR_NOT_SUPPORTED`: FAT32, exFAT, some SMB), the
-/// plain `FileDispositionInfo` (gone when its last handle closes), as Rust's std does. The
-/// result is the OS's.
-fn delete_now(h: &impl AsRawHandle) -> io::Result<()> {
-    let raw = h.as_raw_handle() as HANDLE;
-    let info = FILE_DISPOSITION_INFO_EX {
-        Flags: FILE_DISPOSITION_FLAG_DELETE
-            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
-            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-    };
-    // SAFETY: a valid handle and a FILE_DISPOSITION_INFO_EX of its size.
-    let ok = unsafe {
-        SetFileInformationByHandle(
-            raw,
-            FileDispositionInfoEx,
-            (&raw const info).cast(),
-            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
-        )
-    };
-    if ok != 0 {
-        return Ok(());
-    }
-    let e = io::Error::last_os_error();
-    let unsupported = matches!(
-        e.raw_os_error(),
-        Some(c) if c == ERROR_INVALID_PARAMETER as i32 || c == ERROR_NOT_SUPPORTED as i32
-    );
-    if !unsupported {
-        return Err(e);
-    }
-    let plain = FILE_DISPOSITION_INFO { DeleteFile: true };
-    // SAFETY: a valid handle and a FILE_DISPOSITION_INFO of its size.
-    let ok = unsafe {
-        SetFileInformationByHandle(
-            raw,
-            FileDispositionInfo,
-            (&raw const plain).cast(),
-            size_of::<FILE_DISPOSITION_INFO>() as u32,
-        )
-    };
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
 
 /// `f` with what became of something the commit made: removed, or where it may remain.
 fn with_removal(f: Fail, h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
@@ -144,7 +52,8 @@ fn with_removal(f: Fail, h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
     }
 }
 
-/// An escape found after something was made outside: removed, or reported where it may remain.
+/// An escape found after something was made outside: removed by handle, or reported where it may
+/// remain.
 fn escaped_and_removed(h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
     match delete_now(h) {
         Ok(()) => escapes(format!(
@@ -156,9 +65,34 @@ fn escaped_and_removed(h: &impl AsRawHandle, what: &str, at: &str) -> Fail {
     }
 }
 
-/// The backstop after the move: the file behind `file` must be shown to sit below `root`; any
-/// failure to show it (a final path that cannot be read included) is an escape and the file is
-/// deleted.
+/// Removes an empty folder newly created below `parent` strictly relative to `parent`'s handle
+/// (never by path).
+fn remove_made_rel(f: Fail, parent: &OwnedHandle, seg: &[u16]) -> Fail {
+    let note = match nt_create_rel(
+        parent,
+        seg,
+        DELETE | FILE_READ_ATTRIBUTES,
+        DIR_ALL_SHARE,
+        FILE_OPEN,
+        DIR_OPTS,
+    )
+    .and_then(|h| delete_now(&h).map_err(Fail::io))
+    {
+        Ok(()) => "; the folder made there was removed".to_owned(),
+        Err(e) => format!(
+            "; the folder made there could not be removed ({}); it may remain at {}",
+            e.message,
+            shown(seg)
+        ),
+    };
+    Fail {
+        message: format!("{}{note}", f.message),
+        ..f
+    }
+}
+
+/// The backstop after the move: the file behind `file` must sit below `root`; any failure to show
+/// it is an escape and the file is deleted through its handle.
 fn backstop(file: &File, root: &[u16], to: &Path) -> Result<(), Fail> {
     match final_path(file) {
         Ok(f) if below(&f, root) => Ok(()),
@@ -178,10 +112,51 @@ struct Held {
     last_path: Vec<u16>,
 }
 
-/// `root`, then each folder from it to `to`'s (module docs: the hold, the final-path checks).
-/// A missing folder is made below its held parent and, if its final path is not the parent's
-/// plus its name, removed and refused. A destination not below `root`, or a `root` that is not
-/// the folder `root_id` names, is `Escapes`.
+/// Opens `seg` relative to `parent` with the hold's access and share; when missing, creates it
+/// relative to `parent` (`FILE_CREATE`, never by path). Answers `(handle, made)`.
+fn open_or_make_rel(parent: &OwnedHandle, seg: &[u16]) -> Result<(OwnedHandle, bool), Fail> {
+    match nt_create_rel(
+        parent,
+        seg,
+        DIR_TRAVERSE,
+        DIR_HOLD_SHARE,
+        FILE_OPEN,
+        DIR_OPTS,
+    ) {
+        Err(f) if is_missing(&f) => {}
+        other => return other.map(|h| (h, false)),
+    }
+    match nt_create_rel(
+        parent,
+        seg,
+        DIR_TRAVERSE,
+        DIR_HOLD_SHARE,
+        FILE_CREATE,
+        DIR_OPTS,
+    ) {
+        Ok(h) => Ok((h, true)),
+        Err(f)
+            if matches!(
+                f.cause.as_ref().and_then(io::Error::raw_os_error),
+                Some(c) if c == ERROR_ALREADY_EXISTS as i32 || c == ERROR_FILE_EXISTS as i32
+            ) =>
+        {
+            nt_create_rel(
+                parent,
+                seg,
+                DIR_TRAVERSE,
+                DIR_HOLD_SHARE,
+                FILE_OPEN,
+                DIR_OPTS,
+            )
+            .map(|h| (h, false))
+        }
+        Err(f) => Err(f),
+    }
+}
+
+/// Walks from the volume root to `root` (verifying `root_id` and refusing any link on the way),
+/// then opens or makes each subfolder from `root` to `to`'s parent relative to its parent handle.
 fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fail> {
     let dir = to.parent().ok_or_else(|| {
         Fail::new(
@@ -192,57 +167,31 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
     let rel = dir.strip_prefix(root).map_err(|_| {
         escapes("the destination is not inside the folder the commit is confined to")
     })?;
-    let (volume, segments) = split(root)?;
-    let mut cur = volume;
-    for s in &segments {
-        cur = join(&cur, s);
-    }
-    let mut steps = vec![None];
+    let mut segs: Vec<Vec<u16>> = Vec::new();
     for c in rel.components() {
         let Component::Normal(seg) = c else {
             return Err(escapes(
                 "the destination's folder has a `.` or `..` segment",
             ));
         };
-        steps.push(Some(seg.encode_wide().collect::<Vec<u16>>()));
+        segs.push(seg.encode_wide().collect());
     }
-    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
-    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-    // Not attribute access alone: Windows checks share modes only for data and delete access.
-    let access = FILE_TRAVERSE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES;
-    let mut folders: Vec<OwnedHandle> = Vec::with_capacity(steps.len());
-    let mut prev: Option<Vec<u16>> = None;
-    let mut root_path = Vec::new();
-    for step in steps {
-        if let Some(seg) = &step {
-            cur = join(&cur, seg);
-        }
-        let first = folders.is_empty();
-        let (opened, made) = match open_or_make(&cur, step.is_some(), access, share, flags) {
-            Ok(v) => v,
-            Err(f) if first && root_id.is_some() && is_missing(&f) => {
-                return Err(escapes(
-                    "the folder the commit is confined to is gone since its checks",
-                ));
-            }
-            Err(f) => return Err(f),
-        };
+    let (root_h, root_path) = walk_root(root, root_id, DIR_TRAVERSE, DIR_HOLD_SHARE)?;
+    let mut folders: Vec<OwnedHandle> = Vec::with_capacity(1 + segs.len());
+    let mut prev = root_path.clone();
+    folders.push(root_h);
+    for seg in segs {
+        let parent = folders
+            .last()
+            .ok_or_else(|| escapes("no parent folder was held"))?;
+        let (opened, made) = open_or_make_rel(parent, &seg)?;
         let checked = (|| -> Result<Vec<u16>, Fail> {
-            let facts = info(&opened)?;
-            // `GetFileInformationByHandle` reports the low 32 bits of the volume serial number,
-            // while Node's bigint `stat` (`FILE_STAT_BASIC_INFORMATION`) may report 64 bits
-            // (same rule as `fin-probe`'s `FolderId::same`).
-            if first && root_id.is_some_and(|(dev, ino)| (dev & 0xFFFF_FFFF, ino) != facts.id) {
-                return Err(escapes(
-                    "the folder the commit is confined to is not the one that was checked",
-                ));
-            }
-            match facts.kind {
+            match info(&opened)?.kind {
                 Kind::Dir => {}
                 Kind::Link => {
                     return Err(escapes(format!(
                         "the folder `{}` on the way to the destination is a reparse point",
-                        shown(&cur)
+                        shown(&seg)
                     )));
                 }
                 _ => {
@@ -250,15 +199,13 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
                         Reason::NotRegular,
                         format!(
                             "`{}` on the way to the destination is not a folder",
-                            shown(&cur)
+                            shown(&seg)
                         ),
                     ));
                 }
             }
             let here = final_path(&opened)?;
-            if let (Some(p), Some(seg)) = (&prev, &step)
-                && here != child_of(p, seg)
-            {
+            if !same_path(&child_of(&prev, &seg), &here) {
                 return Err(escapes(format!(
                     "the folder `{}` on the way to the destination is not where it was walked",
                     shown(&here)
@@ -268,84 +215,20 @@ fn hold(root: &Path, root_id: Option<(u64, u64)>, to: &Path) -> Result<Held, Fai
         })();
         let here = match checked {
             Ok(here) => here,
-            // A folder made here and refused: its handle closed, then removed by path.
             Err(f) if made => {
                 drop(opened);
-                return Err(remove_made(f, &cur));
+                return Err(remove_made_rel(f, parent, &seg));
             }
             Err(f) => return Err(f),
         };
-        if folders.is_empty() {
-            root_path = here.clone();
-        }
-        prev = Some(here);
+        prev = here;
         folders.push(opened);
     }
-    let last_path = prev.unwrap_or_default();
     Ok(Held {
         folders,
         root_path,
-        last_path,
+        last_path: prev,
     })
-}
-
-/// `f` after removing the folder `cur` the commit made (no handle of the commit is open on it):
-/// by path, best effort. `RemoveDirectoryW` removes only an empty folder; made through a reparse
-/// point set in place, it removes the empty folder made where that leads. The error says whether
-/// the folder was removed.
-fn remove_made(f: Fail, cur: &[u16]) -> Fail {
-    let p = wide(cur);
-    // SAFETY: a NUL-terminated wide string.
-    let note = if unsafe { RemoveDirectoryW(p.as_ptr()) } != 0 {
-        "; the folder made there was removed".to_owned()
-    } else {
-        let e = io::Error::last_os_error();
-        format!(
-            "; the folder made there could not be removed ({e}); it may remain at {}",
-            shown(cur)
-        )
-    };
-    Fail {
-        message: format!("{}{note}", f.message),
-        ..f
-    }
-}
-
-fn is_missing(f: &Fail) -> bool {
-    matches!(
-        f.cause.as_ref().and_then(io::Error::raw_os_error),
-        Some(c) if c == ERROR_FILE_NOT_FOUND as i32 || c == ERROR_PATH_NOT_FOUND as i32
-    )
-}
-
-/// Opens the folder `cur` for the hold, with exactly the hold's access and share (never
-/// `DELETE`: a handle with it beside the hold, which does not share delete, would refuse the
-/// hold's own opens and the move's); when it is missing and `may_make`, makes it first (by path:
-/// [`hold`] checks where it landed). Answers whether it was made; a folder made whose open fails
-/// is removed by path ([`remove_made`]).
-fn open_or_make(
-    cur: &[u16],
-    may_make: bool,
-    access: u32,
-    share: u32,
-    flags: u32,
-) -> Result<(OwnedHandle, bool), Fail> {
-    match create_file(cur, access, share, OPEN_EXISTING, flags) {
-        Err(f) if may_make && is_missing(&f) => {}
-        other => return other.map(|h| (h, false)),
-    }
-    let p = wide(cur);
-    // SAFETY: a NUL-terminated wide string; default security attributes.
-    if unsafe { CreateDirectoryW(p.as_ptr(), std::ptr::null()) } == 0 {
-        let e = io::Error::last_os_error();
-        if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
-            return Err(Fail::io(e));
-        }
-        return create_file(cur, access, share, OPEN_EXISTING, flags).map(|h| (h, false));
-    }
-    create_file(cur, access, share, OPEN_EXISTING, flags)
-        .map(|h| (h, true))
-        .map_err(|f| remove_made(f, cur))
 }
 
 /// Moves the file behind `h` to `name` in the held folder `dir`, relative to its handle.
@@ -402,26 +285,22 @@ pub(super) fn commit(
         }
     }
     plan.check_cancel()?;
-    // The temporary: made by path in the held folder, shared with nothing, verified by its final
-    // path before a byte is written, then moved by its own handle relative to the held folder.
+    // Create the temporary strictly relative to the held folder's handle (`OBJ_DONT_REPARSE`,
+    // `FILE_OPEN_REPARSE_POINT`, sharing nothing), never by path.
     let tmp_name: Vec<u16> = temp_name(to.file_name().unwrap_or_default())
         .encode_wide()
         .collect();
-    let tmp_path = join(
-        &split(to.parent().unwrap_or(to))
-            .map(|(v, segs)| segs.iter().fold(v, |acc, s| join(&acc, s)))?,
+    let mut out = File::from(nt_create_rel(
+        dir,
         &tmp_name,
-    );
-    let flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
-    let mut out = File::from(create_file(
-        &tmp_path,
-        GENERIC_WRITE | DELETE,
+        GENERIC_WRITE | DELETE | FILE_READ_ATTRIBUTES,
         0,
-        CREATE_NEW,
-        flags,
+        FILE_CREATE,
+        FILE_NON_DIRECTORY_FILE,
     )?);
+    let expected_tmp = child_of(&held.last_path, &tmp_name);
     match final_path(&out) {
-        Ok(p) if p == child_of(&held.last_path, &tmp_name) => {}
+        Ok(p) if same_path(&expected_tmp, &p) => {}
         Ok(p) => {
             return Err(escaped_and_removed(
                 &out,
@@ -433,7 +312,7 @@ pub(super) fn commit(
             return Err(escaped_and_removed(
                 &out,
                 "the copy's temporary",
-                &shown(&tmp_path),
+                &shown(&expected_tmp),
             ));
         }
     }
@@ -447,7 +326,7 @@ pub(super) fn commit(
             f,
             &out,
             "the copy's temporary",
-            &shown(&tmp_path),
+            &shown(&expected_tmp),
         ));
     }
     backstop(&out, &held.root_path, to)?;

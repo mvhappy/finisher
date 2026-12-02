@@ -566,3 +566,28 @@ fn copy_across(
     }
     Ok(())
 }
+
+pub(crate) fn open_confined_for_read(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<Option<File>, Fail> {
+    confined::open_for_read(root, root_id, target)
+}
+
+pub(crate) fn confined_entry_exists(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<bool, Fail> {
+    confined::entry_exists(root, root_id, target)
+}
+
+pub(crate) fn sweep_export_temporaries(
+    target: &Path,
+    pid: u32,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<std::path::PathBuf>, Fail> {
+    confined::sweep_temps(target, pid, root, root_id)
+}

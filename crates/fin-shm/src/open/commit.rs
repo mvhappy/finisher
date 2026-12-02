@@ -274,3 +274,77 @@ pub(crate) fn temp_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
     ));
     s
 }
+
+/// Whether `entry` has [`temp_name`]'s form for `file_name` and `pid`:
+/// `.<file_name>.fin-shm-<pid>-<digits>.tmp`.
+pub(crate) fn is_temp_name_for(
+    entry: &std::ffi::OsStr,
+    file_name: &std::ffi::OsStr,
+    pid: u32,
+) -> bool {
+    let (Some(e), Some(f)) = (entry.to_str(), file_name.to_str()) else {
+        return false;
+    };
+    let prefix = format!(".{f}.fin-shm-{pid}-");
+    let Some(rest) = e.strip_prefix(&prefix) else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix(".tmp") else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Opens a regular file at `target` below the pinned `root` (verifying `root_id` and walking from
+/// the filesystem/volume root without following links) for reading (`Ok(None)` when missing or
+/// non-file; `SHM_REFUSED {reason: escapes}` if any parent folder is a link or changed).
+pub fn open_confined_for_read(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<Option<File>, CoreError> {
+    if !target.is_absolute() || !root.is_absolute() {
+        return Err(refusal(
+            target,
+            Reason::NotAbsolute,
+            "the destination and confining folder must be absolute paths",
+        ));
+    }
+    os::open_confined_for_read(root, root_id, target).map_err(|f| to_error(target, f))
+}
+
+/// Whether any entry exists at `target` below the pinned `root` (refuses swapped parent folders
+/// as `SHM_REFUSED {reason: escapes}`; never follows a link at the leaf).
+pub fn confined_entry_exists(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<bool, CoreError> {
+    if !target.is_absolute() || !root.is_absolute() {
+        return Err(refusal(
+            target,
+            Reason::NotAbsolute,
+            "the destination and confining folder must be absolute paths",
+        ));
+    }
+    os::confined_entry_exists(root, root_id, target).map_err(|f| to_error(target, f))
+}
+
+/// Lists and unlinks regular commit-temporary files for `target` and `pid` strictly through a
+/// no-follow folder handle walked from the filesystem/volume root (and verifying `root_id` at
+/// `root` when given). Returns the removed paths, sorted.
+pub fn sweep_export_temporaries(
+    target: &Path,
+    pid: u32,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<std::path::PathBuf>, CoreError> {
+    if !target.is_absolute() || root.is_some_and(|r| !r.is_absolute()) {
+        return Err(refusal(
+            target,
+            Reason::NotAbsolute,
+            "the destination (and confining folder) must be absolute paths",
+        ));
+    }
+    os::sweep_export_temporaries(target, pid, root, root_id).map_err(|f| to_error(target, f))
+}

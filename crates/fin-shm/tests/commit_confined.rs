@@ -309,3 +309,72 @@ fn confined_commit_replaces_without_following_a_swap_after_walk() {
         );
     }
 }
+
+#[test]
+fn confined_commit_refuses_ancestor_moved_and_linked_preserving_root_id() {
+    use std::os::unix::fs::MetadataExt;
+    for copy in [false, true] {
+        let t = tree();
+        let from = output(&t, b"frames");
+        let deliver = t.root.join("deliver");
+        let sub = deliver.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let meta = std::fs::metadata(&sub).unwrap();
+        let id = (meta.dev(), meta.ino());
+        // Move `deliver` into `outside/deliver` and link `deliver -> outside/deliver`:
+        // `sub` keeps its exact `(dev, ino)` while sitting inside `outside/`.
+        let moved = t.outside.join("deliver");
+        std::fs::rename(&deliver, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &deliver).unwrap();
+        let opts = CommitOptions {
+            copy,
+            replace: false,
+            public_mode: true,
+            cancel: None,
+            confine: Some(&sub),
+            confine_id: Some(id),
+        };
+        let e = commit_output_with(&from, &sub.join("a.mp4"), CAP, &opts).unwrap_err();
+        assert_eq!(reason(&e), "escapes", "copy {copy}: {e:?}");
+        assert!(
+            names(&moved.join("sub")).is_empty(),
+            "nothing written into moved folder (copy {copy})"
+        );
+        assert!(from.exists(), "source kept (copy {copy})");
+    }
+}
+
+#[test]
+fn confined_commit_works_through_search_only_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root bypasses mode bits; skip the permission test when running as root.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    struct Restore(Vec<PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for p in self.0.iter().rev() {
+                let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+    }
+    for copy in [false, true] {
+        let t = tree();
+        let from = output(&t, b"frames");
+        let mid = t.root.join("mid");
+        let deliver = mid.join("deliver");
+        std::fs::create_dir_all(&deliver).unwrap();
+        let _restore = Restore(vec![t.root.clone(), mid.clone()]);
+        // Search-only (x, no r) on both the confining root and an intermediate directory.
+        std::fs::set_permissions(&mid, std::fs::Permissions::from_mode(0o111)).unwrap();
+        std::fs::set_permissions(&t.root, std::fs::Permissions::from_mode(0o111)).unwrap();
+        commit(&from, &deliver.join("ok.mp4"), Some(&t.root), copy)
+            .unwrap_or_else(|e| panic!("copy {copy} failed through 0o111 dirs: {e:?}"));
+        assert_eq!(
+            std::fs::read(deliver.join("ok.mp4")).unwrap(),
+            b"frames",
+            "copy {copy}"
+        );
+    }
+}

@@ -16,13 +16,13 @@
 //   the recorded pid, whose process is gone is removed (a `finisherd` killed mid-copy leaves one).
 //   Nothing else is: on a shared folder another host's temporary has another host's pid.
 import { constants } from "node:fs";
-import { access, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FinError, type JobView, type Scope, TERMINAL_JOB_STATES } from "@finisher/contracts";
 import { Effect } from "effect";
 import type { DestinationProblem, ExportFile, RenderPurpose } from "@finisher/core-types";
-import { testHooks } from "@finisher/fin-node";
+import { sweepExportTemps, testHooks } from "@finisher/fin-node";
 import { finError } from "../errors.ts";
 import { resolveThroughLinks } from "../fs-links.ts";
 import { forClient, isBusy, ORIGINAL_FS } from "./original-fs.ts";
@@ -61,7 +61,7 @@ const errno = (e: unknown): unknown => (e as { code?: unknown }).code;
 const lookRefusal = (dir: string, why: string): FinError =>
   finError("EXPORT_DESTINATION", `cannot write frames to ${dir}: ${why}`, { dir, reason: why }, "name a folder of the project's workspace, outside .finisher/ and assets/");
 
-/** `dev:ino` of `path`, following links (a link answers its target's identity), or `undefined` when it does not exist. */
+/** `dev:ino` of `path`, following links (for guarded roots), or `undefined` when it does not exist. */
 async function identity(path: string): Promise<string | undefined> {
   try {
     const st = await ORIGINAL_FS.call(path, () => stat(path, { bigint: true }));
@@ -73,16 +73,19 @@ async function identity(path: string): Promise<string | undefined> {
 }
 
 /**
- * Whether the resolved folder `real` is `root` or below it by file identity (Task 14 review): one
- * of its existing ancestors has `root`'s `(dev, ino)` (Windows: the volume serial and the file
- * id, as Node's `stat` gives them). Never by comparing spellings, which a case-folding rule gets
- * wrong on a case-sensitive volume (`Project` beside `project`).
+ * `lstat` of `path` without following links (`{ id, isDir }` or `"link"`), or `undefined` when it
+ * does not exist: used on `realpath`-resolved ancestors so a folder swapped for a link after
+ * resolution is refused instead of followed into a protected descendant (#1057).
  */
-async function withinByIdentity(real: string, root: string): Promise<{ readonly at: string; readonly id: string } | undefined> {
-  const want = await identity(root);
-  if (want === undefined) return undefined;
-  for (const a of ancestors(real)) if ((await identity(a)) === want) return { at: a, id: want };
-  return undefined;
+async function noFollowIdentity(path: string): Promise<"link" | { readonly id: string; readonly isDir: boolean } | undefined> {
+  try {
+    const st = await ORIGINAL_FS.call(path, () => lstat(path, { bigint: true }));
+    if (st.isSymbolicLink()) return "link";
+    return { id: `${st.dev}:${st.ino}`, isDir: st.isDirectory() };
+  } catch (e) {
+    if ((e as { code?: unknown }).code === "ENOENT" || (e as { code?: unknown }).code === "ENOTDIR") return undefined;
+    throw e;
+  }
 }
 
 /** `dir` and every directory above it, nearest first. */
@@ -96,34 +99,50 @@ function ancestors(dir: string): string[] {
 
 /**
  * Whether the folder `base` (absolute) is protected: the reason, or the folder resolved through
- * links, the project's own resolved root, and the nearest existing ancestor of `real` with its
- * identity as checked here. Throws what the file system throws (a path that cannot be resolved:
- * not writable).
+ * links, the project's own resolved root, the nearest existing ancestor of `real` with its
+ * identity, and `within` when `real` lies inside `root` by file identity (Task 14 review; #1057).
+ * Every ancestor of `real` is checked with `lstat` (never following links), so a swap between
+ * `resolveThroughLinks` and the identity scan is refused instead of capturing a protected
+ * descendant's identity. Throws what the file system throws (unresolvable path: not writable).
  */
 async function guard(
   projectDir: string,
   base: string,
   protect: ReadonlyArray<string>,
-): Promise<{ readonly why: string } | { readonly real: string; readonly root: string; readonly nearest?: { readonly dir: string; readonly id: string } }> {
+): Promise<
+  | { readonly why: string }
+  | {
+      readonly real: string;
+      readonly root: string;
+      readonly nearest?: { readonly dir: string; readonly id: string };
+      readonly within?: { readonly at: string; readonly id: string };
+    }
+> {
   const root = await ORIGINAL_FS.realpath(projectDir);
   const real = await resolveThroughLinks(base);
   for (const name of PROTECTED_DIRS) {
     if (inside(base, join(projectDir, name)) || inside(real, join(root, name))) return { why: `inside ${name}/` };
   }
+  const rootMeta = await noFollowIdentity(root);
+  if (rootMeta === "link" || rootMeta === undefined || !rootMeta.isDir) return { why: "project root changed during checks" };
   const guarded = new Map<string, string>();
   for (const [what, dir] of [...PROTECTED_DIRS.map((n) => [`${n}/`, join(root, n)] as const), ...protect.map((p) => ["the server's data", p] as const)]) {
     const id = await identity(dir);
     if (id !== undefined) guarded.set(id, what);
   }
   let nearest: { readonly dir: string; readonly id: string } | undefined;
+  let within: { readonly at: string; readonly id: string } | undefined;
   for (const a of ancestors(real)) {
     if (basename(a).toLowerCase() === ".finisher") return { why: "inside a .finisher folder" };
-    const id = await identity(a);
-    const what = id === undefined ? undefined : guarded.get(id);
+    const meta = await noFollowIdentity(a);
+    if (meta === "link") return { why: "changed to a link during checks" };
+    if (meta === undefined) continue;
+    const what = guarded.get(meta.id);
     if (what !== undefined) return { why: `inside ${what}` };
-    if (nearest === undefined && id !== undefined) nearest = { dir: a, id };
+    if (nearest === undefined && meta.isDir) nearest = { dir: a, id: meta.id };
+    if (within === undefined && meta.id === rootMeta.id) within = { at: a, id: rootMeta.id };
   }
-  return { real, root, ...(nearest === undefined ? {} : { nearest }) };
+  return { real, root, ...(nearest === undefined ? {} : { nearest }), ...(within === undefined ? {} : { within }) };
 }
 
 /**
@@ -246,9 +265,12 @@ function reported(path: string, root: string): ExportFile {
  *   this process may write, or (with `create`) it cannot be made;
  * - `exists`: something is there, unless it is a regular file and `overwrite` is set (a folder or
  *   a link is never replaced).
- * Without `create` nothing is made or changed (the preflight); with it the folder is made and the
- * rules checked again after (the commit, Task 13), so a folder swapped for a link between the
- * preflight and the commit is caught there.
+ * Preflight calls this without `create` or `pin`, making nothing. `media.render` commits pass
+ * `{ pin: true }` (with `confine: true` for agents/MCP, and never `create: true`, #1057): nothing
+ * is created by path here; `confined` returns the verified root (the project root inside the
+ * project, else the nearest existing folder) and its identity so `fin-shm` walks and creates
+ * missing folders relative to that handle without following links. `create` stays for direct
+ * callers/tests that explicitly ask to pre-create the folder.
  */
 export async function exportDestination(
   projectDir: string,
@@ -274,10 +296,8 @@ export async function exportDestination(
   const check = async (): Promise<ExportDestination | Checked> => {
     const g = await guard(projectDir, dir, protect);
     if ("why" in g) return { path: asked, file: lexical, problem: "protected" };
-    if (opts.confine !== true && opts.pin !== true) return g;
-    const within = await withinByIdentity(g.real, g.root);
-    if (opts.confine === true && within === undefined) return { path: asked, file: lexical, problem: "protected" };
-    return within === undefined ? g : { ...g, within };
+    if (opts.confine === true && g.within === undefined) return { path: asked, file: lexical, problem: "protected" };
+    return g;
   };
   let at: Checked;
   try {
@@ -296,10 +316,12 @@ export async function exportDestination(
     return { path: asked, file: lexical, problem: "notWritable" };
   }
   const path = join(at.real, file);
-  const confined =
-    at.within !== undefined
+  const wantPin = opts.confine === true || opts.pin === true;
+  const confined = !wantPin
+    ? undefined
+    : at.within !== undefined
       ? { root: at.root, rootId: at.within.id, path: join(at.root, relative(at.within.at, at.real), file) }
-      : opts.pin === true && at.nearest !== undefined
+      : at.nearest !== undefined
         ? { root: at.nearest.dir, rootId: at.nearest.id, path }
         : undefined;
   const found = { path, file: reported(path, at.root), ...(confined === undefined ? {} : { confined }) };
@@ -355,6 +377,8 @@ export interface ExportRecordEntry {
   readonly path: string;
   readonly host: string;
   readonly pid: number;
+  readonly root?: string;
+  readonly rootId?: string;
   readonly postRender?: boolean;
   readonly settled?: boolean;
 }
@@ -370,10 +394,21 @@ export async function readExportRecord(serverData: string): Promise<ExportRecord
   const list = typeof raw === "object" && raw !== null ? (raw as { exports?: unknown }).exports : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((e: unknown) => {
-    const { job, path, host, pid, postRender, settled } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
+    const { job, path, host, pid, root, rootId, postRender, settled } = (typeof e === "object" && e !== null ? e : {}) as Record<string, unknown>;
     if (typeof job !== "string" || typeof path !== "string" || !isAbsolute(path)) return [];
     if (typeof host !== "string" || typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return [];
-    return [{ job, path, host, pid, ...(postRender === true ? { postRender: true } : {}), ...(settled === true ? { settled: true } : {}) }];
+    return [
+      {
+        job,
+        path,
+        host,
+        pid,
+        ...(typeof root === "string" && isAbsolute(root) ? { root } : {}),
+        ...(typeof rootId === "string" ? { rootId } : {}),
+        ...(postRender === true ? { postRender: true } : {}),
+        ...(settled === true ? { settled: true } : {}),
+      },
+    ];
   });
 }
 
@@ -458,42 +493,29 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
 /**
  * Removes the commit temporaries of this host's recorded copies whose process no longer runs:
  * beside each destination this host recorded, the regular files named
- * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), and answers the paths removed. A
- * temporary with another pid (another host copying into a shared folder, or another process) is
- * never touched. Run once at start, before any export commits; a folder that is gone is skipped.
+ * `.<name>.fin-shm-<recorded pid>-<n>.tmp` (`fin_shm`'s form), listed and unlinked strictly
+ * through a no-follow folder handle walked from the filesystem/volume root (verifying `rootId`
+ * at `root` when recorded, #1057). A folder swapped for a link, gone, or with a changed root
+ * identity is skipped without touching anything. Run once at start, before any export commits.
  */
 export async function sweepExportTemporaries(serverData: string, alive: (pid: number) => boolean = pidAlive): Promise<string[]> {
   const removed: string[] = [];
   const seen = new Set<string>();
   const here = hostname();
-  for (const { path, host, pid } of await readExportRecord(serverData)) {
-    const key = `${pid}:${path}`;
+  for (const { path, host, pid, root, rootId } of await readExportRecord(serverData)) {
+    const key = `${pid}:${path}:${root ?? ""}:${rootId ?? ""}`;
     if (host !== here || seen.has(key) || alive(pid)) continue;
     seen.add(key);
-    const temp = new RegExp(`^\\.${escapeRe(basename(path))}\\.fin-shm-${pid}-\\d+\\.tmp$`, "u");
-    const dir = dirname(path);
-    let names: string[];
     try {
+      const opts = root === undefined ? undefined : { confineRoot: root, ...(rootId === undefined ? {} : { confineRootId: rootId }) };
       // The destination's folder is the user's (a share, a NAS): under the shared limiter (#218).
-      names = await ORIGINAL_FS.call(dir, () => readdir(dir));
+      const swept = await ORIGINAL_FS.call(dirname(path), () => sweepExportTemps(path, pid, opts));
+      removed.push(...swept);
     } catch {
-      continue;
-    }
-    for (const n of names.sort()) {
-      if (!temp.test(n)) continue;
-      const p = join(dir, n);
-      try {
-        if (!(await ORIGINAL_FS.lstat(p)).isFile()) continue;
-        await ORIGINAL_FS.call(p, () => unlink(p));
-        removed.push(p);
-      } catch {
-        // Gone meanwhile, or not ours to remove: left, and listed by Task 23's residual.
-      }
+      // Gone, swapped for a link, or not ours to remove: skipped, nothing unlinked.
     }
   }
   return removed;

@@ -51,6 +51,7 @@ use super::{Mode, Opened, Plan, copy_exact, temp_name};
 
 pub(crate) mod anchor;
 mod confined;
+mod confined_nt;
 mod rename;
 mod spelling;
 use crate::checks::{Facts, Fail, Kind, Reason, check_file};
@@ -499,4 +500,29 @@ pub(crate) fn commit(src: &Opened, to: &Path, cap: u64, plan: &Plan) -> Result<(
     }
     delete_on_close(&src.file);
     Ok(())
+}
+
+pub(crate) fn open_confined_for_read(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<Option<File>, Fail> {
+    confined_nt::open_for_read(root, root_id, target)
+}
+
+pub(crate) fn confined_entry_exists(
+    root: &Path,
+    root_id: Option<(u64, u64)>,
+    target: &Path,
+) -> Result<bool, Fail> {
+    confined_nt::entry_exists(root, root_id, target)
+}
+
+pub(crate) fn sweep_export_temporaries(
+    target: &Path,
+    pid: u32,
+    root: Option<&Path>,
+    root_id: Option<(u64, u64)>,
+) -> Result<Vec<std::path::PathBuf>, Fail> {
+    confined_nt::sweep_temps(target, pid, root, root_id)
 }

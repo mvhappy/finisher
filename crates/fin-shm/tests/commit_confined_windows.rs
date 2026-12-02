@@ -313,6 +313,10 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
             "copy {copy}, replace {replace}, mounted {}",
             mounted.borrow()
         );
+        assert!(
+            *mounted.borrow(),
+            "mount point must be installed on cuts ({what})"
+        );
         assert_eq!(names(&t.outside), ["e.mp4"], "{what}");
         assert_eq!(
             std::fs::read(t.outside.join("e.mp4")).unwrap(),
@@ -327,9 +331,7 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
             // Committed: the file is in the held folder itself, under `cuts`, not where the mount
             // point leads.
             Ok(()) => {
-                if *mounted.borrow() {
-                    unmount(&t.root.join("cuts"));
-                }
+                unmount(&t.root.join("cuts"));
                 assert_eq!(
                     std::fs::read(t.root.join("cuts").join("e.mp4")).unwrap(),
                     b"frames",
@@ -338,6 +340,61 @@ fn a_mount_point_set_in_place_on_a_held_folder_never_takes_the_file_outside() {
             }
         }
     }
+}
+
+#[test]
+fn a_mount_point_set_in_place_never_creates_subfolder_or_temp_outside() {
+    let t = tree();
+    let from = output(&t);
+    let mounted: Rc<RefCell<bool>> = Rc::default();
+    let (cuts, outside, done) = (t.root.join("cuts"), t.outside.clone(), Rc::clone(&mounted));
+    hooks::after_confined_walk(move || *done.borrow_mut() = mount_in_place(&cuts, &outside));
+    let result = commit(
+        &from,
+        &t.root.join("cuts").join("newsub").join("e.mp4"),
+        &t.root,
+        true,
+        false,
+        None,
+    );
+    assert!(
+        *mounted.borrow(),
+        "mount point must be installed on cuts for subfolder test"
+    );
+    assert!(
+        names(&t.outside).is_empty(),
+        "no subfolder or temp created in outside: {:?}",
+        names(&t.outside)
+    );
+    if result.is_ok() {
+        unmount(&t.root.join("cuts"));
+        assert_eq!(
+            std::fs::read(t.root.join("cuts").join("newsub").join("e.mp4")).unwrap(),
+            b"frames"
+        );
+    }
+}
+
+#[test]
+fn ancestor_moved_and_linked_preserving_root_id_is_refused() {
+    let t = tree();
+    let from = output(&t);
+    let deliver = t.root.join("deliver");
+    let sub = deliver.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let sub_id = id_of(&sub);
+    let moved = t.outside.join("deliver");
+    std::fs::rename(&deliver, &moved).unwrap();
+    std::fs::create_dir(&deliver).unwrap();
+    assert!(
+        mount_in_place(&deliver, &moved),
+        "junction must be installed at deliver"
+    );
+    let e = commit(&from, &sub.join("e.mp4"), &sub, true, false, Some(sub_id)).unwrap_err();
+    assert_eq!(reason(&e), "escapes", "{e:?}");
+    assert!(names(&moved.join("sub")).is_empty());
+    assert!(from.exists());
+    unmount(&deliver);
 }
 
 #[test]

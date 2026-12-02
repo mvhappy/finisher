@@ -14,6 +14,7 @@ import { toFinError } from "../src/errors.ts";
 import { lookDestination as lookFromKind } from "../src/jobs/kinds/media.look.ts";
 import { mediaCapabilities } from "../src/media/caps.ts";
 import { EXPORT_NAME_MAX, EXPORTS_RECORD, exportDestination, exportScopes, lookDestination, readExportRecord, recordExport, sweepExportTemporaries } from "../src/media/destination.ts";
+import { ORIGINAL_FS } from "../src/media/original-fs.ts";
 import { exportPreflightOf, layerFacts, resolveTemplate, UNKNOWN_FREE_BYTES } from "../src/media/preflight.ts";
 import { freeBytes } from "../src/media/space.ts";
 import { packTemplate } from "./support/pack-templates.ts";
@@ -268,6 +269,37 @@ describe("confinement by file identity (Task 14 review)", () => {
     expect(extHere.problem).toBeUndefined();
     expect(extHere.confined).toEqual({ root: existingSub, rootId: `${subSt.dev}:${subSt.ino}`, path: join(existingSub, "x.mp4") });
   });
+
+  test.skipIf(process.platform === "win32")("export_destination_guard_refuses_link_to_protected_descendant_after_resolve (#1057)", async () => {
+    const dir = project();
+    const assetsDeep = join(dir, "assets", "deep");
+    mkdirSync(join(assetsDeep, "sub"), { recursive: true });
+    const outside = realpathSync(mkdtempSync(join(work, "guard-gap-")));
+    const deliver = join(outside, "deliver");
+    const sub = join(deliver, "sub");
+    mkdirSync(sub, { recursive: true });
+    // Between `resolveThroughLinks` and `guard()`'s ancestor identity scan, swap `deliver`
+    // for a symlink directly to `assets/deep` (a protected descendant not itself in `guarded`).
+    let swapped = false;
+    const origRealpath = ORIGINAL_FS.realpath.bind(ORIGINAL_FS);
+    const spy = vi.spyOn(ORIGINAL_FS, "realpath").mockImplementation(async (p, o) => {
+      const res = await origRealpath(p, o);
+      if (!swapped && res === sub) {
+        swapped = true;
+        rmSync(deliver, { recursive: true });
+        symlinkSync(assetsDeep, deliver);
+      }
+      return res;
+    });
+    try {
+      const d = await exportDestination(dir, join(sub, "x.mp4"), "export", "x", false, [], { pin: true });
+      expect(swapped).toBe(true);
+      expect(d.problem).toBe("protected");
+      expect(d.confined).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe("free space", () => {
@@ -322,6 +354,25 @@ describe("the start-up sweep (Decision 16)", () => {
     mkdirSync(join(empty, "media"));
     writeFileSync(join(empty, ...EXPORTS_RECORD), "{ not json");
     expect(await sweepExportTemporaries(empty)).toEqual([]);
+  });
+
+  test.skipIf(process.platform === "win32")("sweep_refuses_swapped_folder_link_and_leaves_target_untouched (#1057)", async () => {
+    const sd = realpathSync(mkdtempSync(join(work, "sd-sweep-swap-")));
+    const dir = project();
+    const assetsDir = join(dir, "assets");
+    const deliver = join(dir, "deliver");
+    mkdirSync(deliver);
+    const dead = 2 ** 31 - 5;
+    const victim = join(assetsDir, `.reel.mp4.fin-shm-${dead}-0.tmp`);
+    writeFileSync(victim, "must survive");
+    const dirSt = statSync(dir, { bigint: true });
+    await recordExport(sd, { job: "j-pinned", path: join(deliver, "reel.mp4"), host: hostname(), pid: dead, root: dir, rootId: `${dirSt.dev}:${dirSt.ino}` });
+    // Also an older entry without root/rootId: walking from `/` without following links still refuses.
+    await recordExport(sd, { job: "j-legacy", path: join(deliver, "reel.mp4"), host: hostname(), pid: dead });
+    rmSync(deliver, { recursive: true });
+    symlinkSync(assetsDir, deliver);
+    expect(await sweepExportTemporaries(sd)).toEqual([]);
+    expect(readFileSync(victim, "utf8")).toBe("must survive");
   });
 });
 
