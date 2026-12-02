@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import { join } from "node:path";
 import { CLASSES } from "./build-skew-next.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
-import { CLIENT_KEY_FILES, clientKey, clientParts, entryName, jsSurface, KEEP, KEY_FILES, nextParts, parts, problem, prune, readStamp, restoreOrBuild, skewKey, store, withLock } from "./land-skew-cache.mjs";
+import { CacheFault, cacheOp, CLIENT_KEY_FILES, clientKey, clientParts, entryName, gitlinks, jsSurface, KEEP, KEY_FILES, LOCK_FILES, nextParts, parts, problem, prune, readStamp, restoreOrBuild, skewKey, store, withLock } from "./land-skew-cache.mjs";
+import { spawnSync } from "node:child_process";
 
 const COMMIT = "c0ffee";
 /** A tree with the key's inputs. */
@@ -206,4 +207,100 @@ test("withLock: one holder at a time; a dead holder's lock is taken over; a live
   assert.equal(withLock(dir, () => "ran", { alive: () => false }), "ran");
   writeFileSync(join(dir, ".lock"), String(process.pid));
   assert.throws(() => withLock(dir, () => "never", { waitMs: 600, alive: () => true }), /held by pid/);
+});
+
+test("an entry another check evicts while this one builds the other part changes nothing here (#1047 review 1)", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "L1" });
+  const target = fixtureRoot({});
+  const clientEntry = join(cacheDir, entryName("client", clientKey(root)));
+  // The client is a hit; the servers one step ahead are refused and rebuilt, and meanwhile another
+  // check's prune evicts the client entry this run picked.
+  const r = run({ root, cacheDir, target, builtFrom: "L2", tag: "2", accept: () => "the cached additive addon exports differ", buildNext: () => (rmSync(clientEntry, { recursive: true, force: true }), builtNext(target, "2")) });
+  assert.equal(r.r.clientHit, true);
+  assert.equal(readFileSync(join(target, `skew-client/${COMMIT}/src/packages/preview/dist/f.bin`), "utf8"), `skew-client/${COMMIT}/src/packages/preview/dist 1`);
+  assert.equal(readFileSync(join(target, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2");
+  assert.deepEqual(readdirSync(target).filter((n) => n.startsWith(".skew-stage")), [], "the staging dir goes");
+});
+
+test("a fresh build replaces a refused entry of the same name; a good one another check stored first is kept (#1047 review 3)", () => {
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  // An entry built from HEAD, refused (its exports differ from this tree's).
+  run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "H" });
+  const target = fixtureRoot({});
+  const fresh = (e) => (readFileSync(join(e, "skew-next/additive/addon/f.bin"), "utf8").endsWith(" 2") ? null : "the cached additive addon exports differ");
+  const r = run({ root, cacheDir, target, builtFrom: "H", tag: "2", accept: fresh });
+  assert.equal(r.next, 1);
+  assert.equal(readFileSync(join(r.r.entry, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2", "the fresh build is stored");
+  assert.equal(readFileSync(join(target, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2", "and used");
+  // A good entry of the same name (another check's) stays; this run uses it.
+  const name = entryName("next", r.r.key, "H");
+  const t3 = fixtureRoot({});
+  builtNext(t3, "3");
+  const kept = store(cacheDir, name, t3, nextParts(), {}, { keep: () => true });
+  assert.equal(readFileSync(join(kept, "skew-next/additive/addon/f.bin"), "utf8"), "skew-next/additive/addon 2");
+});
+
+test("the next key follows the dependency pins, the submodules' commits, the toolchain and the build overrides; the client key the toolchain and overrides only (#1047 review 5)", () => {
+  const opts = { env: {}, toolchain: () => "rustc 1.99.1" };
+  const k = skewKey(tree(), opts);
+  const ck = clientKey(tree(), opts);
+  for (const f of LOCK_FILES) assert.notEqual(skewKey(tree({ [f]: "changed" }), opts), k, f);
+  assert.equal(clientKey(tree({ "Cargo.lock": "changed" }), opts), ck, "the client builds from its pin's own lockfiles");
+  assert.notEqual(skewKey(tree(), { ...opts, toolchain: () => "rustc 1.100.0" }), k);
+  assert.notEqual(clientKey(tree(), { ...opts, toolchain: () => "rustc 1.100.0" }), ck);
+  assert.notEqual(skewKey(tree(), { ...opts, env: { RUSTFLAGS: "-C target-cpu=native" } }), k);
+  assert.notEqual(clientKey(tree(), { ...opts, env: { CARGO_PROFILE_RELEASE_LTO: "fat" } }), ck);
+  assert.equal(skewKey(tree(), { ...opts, env: { HOME: "/elsewhere" } }), k, "other variables do not count");
+  // A submodule's pinned commit (a gitlink) moves the key.
+  const repo = tree();
+  const git = (...a) => assert.equal(spawnSync("git", a, { cwd: repo, encoding: "utf8" }).status, 0, a.join(" "));
+  git("init", "-q");
+  git("update-index", "--add", "--cacheinfo", `160000,${"a".repeat(40)},third_party/libvpx`);
+  const before = skewKey(repo, opts);
+  assert.match(gitlinks(repo), /third_party\/libvpx/);
+  git("update-index", "--cacheinfo", `160000,${"b".repeat(40)},third_party/libvpx`);
+  assert.notEqual(skewKey(repo, opts), before);
+});
+
+test("a fault of the cache's disk is a CacheFault; a store that dies leaves the cache at most one entry over KEEP (#1047 review 6)", () => {
+  assert.throws(() => cacheOp("storing x", () => { throw Object.assign(new Error("no space"), { code: "ENOSPC" }); }), (e) => e instanceof CacheFault && /ENOSPC/.test(e.message));
+  assert.throws(() => cacheOp("x", () => { throw Object.assign(new Error("other"), { code: "EACCES" }); }), (e) => !(e instanceof CacheFault));
+  const root = tree();
+  const cacheDir = join(fixtureRoot({}), "skew");
+  // Each build refused by the next check (another export surface): a new entry every time.
+  for (const b of ["A", "B", "C"]) run({ root, cacheDir, target: fixtureRoot({}), builtFrom: b, accept: () => "refused" });
+  // The last run dies after its store (its cleanup is killed): it pruned before storing.
+  assert.throws(() => run({ root, cacheDir, target: fixtureRoot({}), builtFrom: "D", accept: () => "refused", cleanup: () => { throw new Error("killed"); } }), /killed/);
+  const nexts = readdirSync(cacheDir).filter((n) => n.startsWith("next-"));
+  assert.ok(nexts.length <= KEEP, `${nexts.length} entries: ${nexts.join(" ")}`);
+  assert.ok(nexts.some((n) => n.endsWith("-D")), "the newest build is among them");
+});
+
+test("withLock: a waiter never removes a lock another waiter has just taken over from the same dead holder (#1047 review 2)", () => {
+  const dir = fixtureRoot({});
+  const lock = join(dir, ".lock");
+  writeFileSync(lock, "999999");
+  // While this waiter checks the dead holder, another waiter takes the lock over (pid 4242, alive).
+  const alive = (pid) => {
+    if (pid === 999999) {
+      writeFileSync(lock, "4242");
+      return false;
+    }
+    return pid === 4242;
+  };
+  // A test clock that moves a second per look: the wait for the live holder times out at once.
+  let t = 0;
+  const now = () => (t += 1000);
+  assert.throws(() => withLock(dir, () => "never", { waitMs: 1, alive, now }), (e) => e instanceof CacheFault && /held by pid 4242/.test(e.message));
+  assert.equal(readFileSync(lock, "utf8"), "4242", "the other waiter's lock is still there");
+  assert.equal(existsSync(join(dir, ".lock.takeover")), false);
+  // A takeover marker left by a waiter that died is cleared once it is stale.
+  writeFileSync(lock, "999999");
+  mkdirSync(join(dir, ".lock.takeover"));
+  const old = new Date(Date.UTC(2020, 0, 1)); // far older than TAKEOVER_STALE_MS
+  utimesSync(join(dir, ".lock.takeover"), old, old);
+  assert.equal(withLock(dir, () => "ran", { alive: () => false }), "ran");
 });

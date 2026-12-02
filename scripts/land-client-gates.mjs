@@ -38,7 +38,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MACHINE_FAULT_EXIT } from "./build-skew-next.mjs";
-import { CLASSES as SKEW_CLASSES, jsSurface, restoreOrBuild } from "./land-skew-cache.mjs";
+import { CacheFault, CLASSES as SKEW_CLASSES, jsSurface, restoreOrBuild } from "./land-skew-cache.mjs";
+
+/** The skew cache's dir under the check's cache: skew2 for the entry layout of #1047 (the old checks' prune would take its lock). */
+export const SKEW_CACHE_DIR = "skew2";
 import { pnpmSync } from "./run-pnpm.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -181,22 +184,27 @@ const differ = (a, b) => {
   return d.length ? d.slice(0, 5).join(" ") + (d.length > 5 ? ` … ${d.length - 5} more` : "") : null;
 };
 
-const ancestorOfHead = (root) => (c) => spawnSync("git", ["merge-base", "--is-ancestor", c, "HEAD"], { cwd: root }).status === 0;
+/**
+ * Whether commit `c` has landed: it is LAND_BASE (the target before this check, which land-check.sh
+ * exports) or an ancestor of it. Not HEAD: a check's HEAD descends from batches still being checked,
+ * whose builds must not serve before they land. No base: nothing counts as landed.
+ */
+const landedIn = (root, base) => (c) => Boolean(base) && spawnSync("git", ["merge-base", "--is-ancestor", c, base], { cwd: root }).status === 0;
 
 /** Whether a cache entry was built from a commit that has landed (prune keeps those first). */
-export function landedEntry({ root = ROOT, isAncestor = ancestorOfHead(root) } = {}) {
+export function landedEntry({ root = ROOT, base = process.env.LAND_BASE, isAncestor = landedIn(root, base) } = {}) {
   return (stamp) => Boolean(stamp?.builtFrom) && isAncestor(stamp.builtFrom);
 }
 
 /**
  * Whether a cache entry may serve this tree (land-skew-cache.mjs `accept`): built from a commit that
- * has landed (an ancestor of HEAD), and its addon and wasm bindings export what this tree's own
+ * has landed (LAND_BASE or an ancestor of it), and its addon and wasm bindings export what this tree's own
  * builds (made before the tests group) export, since this tree's JS loads them.
  */
-export function acceptEntry({ root = ROOT, isAncestor = ancestorOfHead(root), surface = addonSurface } = {}) {
+export function acceptEntry({ root = ROOT, base = process.env.LAND_BASE, isAncestor = landedIn(root, base), surface = addonSurface } = {}) {
   return (entry, stamp) => {
     if (!stamp?.builtFrom) return "it names no commit it was built from";
-    if (!isAncestor(stamp.builtFrom)) return `it was built from ${stamp.builtFrom.slice(0, 12)}, which is not an ancestor of HEAD (a batch that did not land)`;
+    if (!isAncestor(stamp.builtFrom)) return `it was built from ${stamp.builtFrom.slice(0, 12)}, which has not landed (not LAND_BASE or an ancestor of it)`;
     const own = nodeFile(join(root, "packages/fin-node"));
     if (own.length !== 1) return `packages/fin-node holds ${own.length} .node files, not this tree's one production addon`;
     const glue = join(root, "packages/preview/dist/wasm/fin_wasm.js");
@@ -233,25 +241,32 @@ export function prepare({ cache, env = process.env, runStep = run, skew = restor
   const start = Date.now();
   let freed = false;
   const roomFirst = () => freed || (freeDisk(own.CARGO_TARGET_DIR, own), (freed = true));
-  const out = skew({
-    root: ROOT, cacheDir: join(resolve(cache), "skew"), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head, accept, landed,
-    buildClient: () => {
-      roomFirst();
-      runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
-      // Online (CI seeds the store and installs offline): this machine's pnpm checks each package's
-      // release age, which needs metadata that `pnpm fetch` does not cache (ERR_PNPM_NO_OFFLINE_META).
-      runStep(process.execPath, ["scripts/build-skew-client.mjs"], { env: { ...own, FIN_SKEW_CLIENT_ONLINE: "1" } });
-    },
-    buildNext: () => {
-      roomFirst();
-      for (const cls of CLASSES) runStep(process.execPath, ["scripts/build-skew-next.mjs", "--class", cls], { env: own });
-    },
-    // The builds' own trees (the old tree's worktree, the feature builds' target dirs) go once stored.
-    cleanup: () => {
-      runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
-      rmSync(join(own.CARGO_TARGET_DIR, "skew-next"), { recursive: true, force: true });
-    },
-  });
+  let out;
+  try {
+    out = skew({
+      root: ROOT, cacheDir: join(resolve(cache), SKEW_CACHE_DIR), target: own.CARGO_TARGET_DIR, commit: pin.commit, builtFrom: head, accept, landed,
+      buildClient: () => {
+        roomFirst();
+        runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
+        // Online (CI seeds the store and installs offline): this machine's pnpm checks each package's
+        // release age, which needs metadata that `pnpm fetch` does not cache (ERR_PNPM_NO_OFFLINE_META).
+        runStep(process.execPath, ["scripts/build-skew-client.mjs"], { env: { ...own, FIN_SKEW_CLIENT_ONLINE: "1" } });
+      },
+      buildNext: () => {
+        roomFirst();
+        for (const cls of CLASSES) runStep(process.execPath, ["scripts/build-skew-next.mjs", "--class", cls], { env: own });
+      },
+      // The builds' own trees (the old tree's worktree, the feature builds' target dirs) go once stored.
+      cleanup: () => {
+        runStep(process.execPath, ["scripts/build-skew-client.mjs", "--clean"], { env: own });
+        rmSync(join(own.CARGO_TARGET_DIR, "skew-next"), { recursive: true, force: true });
+      },
+    });
+  } catch (e) {
+    // The cache's disk or lock: the machine's fault (exit 75, the check requeues), not the branch's.
+    if (e instanceof CacheFault) throw new MachineLacks(e.message);
+    throw e;
+  }
   console.log(`land-client-gates: took ${took(start)}: the skew builds (restored or built)`);
   return out;
 }

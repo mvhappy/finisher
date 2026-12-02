@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, watch, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { CacheFault } from "./land-skew-cache.mjs";
 import { fixtureRoot } from "./gate-helpers.mjs";
 import {
   acceptEntry, checkLibs, landedEntry, freeDisk, gatesEnv, gatesTarget, lacksMessage, lavapipeFound, MachineLacks, missingLibs, prepare, projectTimes, RUN_ENV, run, runEnv, runGates, verdict,
@@ -144,7 +145,7 @@ test("prepare: fin linked from the check's target, every build in the step's own
   ]);
   assert.ok(calls.every((c) => c.target === own && c.jobs === "4"), "never the check's target dir, never all the cores");
   assert.deepEqual(calls.map((c) => c.online ?? "-"), ["-", "-", "-", "1", "-", "-", "-"], "only the old tree's install is online");
-  assert.deepEqual([given.target, given.cacheDir, given.commit], [own, join(cache, "skew"), JSON.parse(readFileSync(new URL("../third_party/skew-client.json", import.meta.url), "utf8")).commit]);
+  assert.deepEqual([given.target, given.cacheDir, given.commit], [own, join(cache, "skew2"), JSON.parse(readFileSync(new URL("../third_party/skew-client.json", import.meta.url), "utf8")).commit]);
   assert.throws(() => prepare({ cache, env: { CARGO_TARGET_DIR: fixtureRoot({}) }, runStep, skew }), /release\/fin is missing/);
 });
 
@@ -248,9 +249,33 @@ test("a signal to the whole check (a timeout, a watchdog) fails it with 128+n, n
   assert.doesNotMatch(out, /land-check: passed/);
 });
 
-test("landedEntry: an entry counts as landed only when the commit it was built from is an ancestor of HEAD", () => {
-  const landed = landedEntry({ isAncestor: (c) => c === "landed" });
-  assert.deepEqual([landed({ builtFrom: "landed" }), landed({ builtFrom: "red" }), landed({}), landed(null)], [true, false, false, false]);
+test("landedEntry: an entry counts as landed only when built from LAND_BASE or an ancestor of it, not from a pending batch HEAD descends from (#1047 review 4)", () => {
+  // Integration at A; a batch B being checked; a later check C on top of B (B has not landed).
+  const repo = fixtureRoot({ "f.txt": "a\n" });
+  const git = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8" });
+  git("init", "-q");
+  const commit = (msg) => {
+    writeFileSync(join(repo, "f.txt"), `${msg}\n`);
+    git("add", "-A");
+    assert.equal(git("commit", "-qm", msg).status, 0, msg);
+    return git("rev-parse", "HEAD").stdout.trim();
+  };
+  const A = commit("A");
+  const B = commit("B");
+  const C = commit("C");
+  const landed = landedEntry({ root: repo, base: A });
+  assert.deepEqual([landed({ builtFrom: A }), landed({ builtFrom: B }), landed({ builtFrom: C })], [true, false, false], "B is an ancestor of HEAD but has not landed");
+  const accept = acceptEntry({ root: repo, base: A, surface: () => [] });
+  assert.match(accept(repo, { builtFrom: B }), /has not landed/);
+  assert.deepEqual([landedEntry({ root: repo, base: "" })({ builtFrom: A }), landed({}), landed(null)], [false, false, false], "no base: nothing has landed");
+});
+
+test("prepare: a fault of the skew cache's disk or lock is the machine's (MachineLacks, exit 75), a failed build is not", { skip: SKIP }, () => {
+  const main = fixtureRoot({ "release/fin": "bin" });
+  const env = { CARGO_TARGET_DIR: main, PATH: process.env.PATH, FIN_SKEW_MIN_FREE_GB: "0" };
+  const runStep = () => {};
+  assert.throws(() => prepare({ cache: fixtureRoot({}), env, runStep, skew: () => { throw new CacheFault("land-skew-cache: storing x: ENOSPC"); } }), (e) => e instanceof MachineLacks && /ENOSPC/.test(e.message));
+  assert.throws(() => prepare({ cache: fixtureRoot({}), env, runStep, skew: () => { throw new Error("cargo failed"); } }), (e) => !(e instanceof MachineLacks) && /cargo failed/.test(e.message));
 });
 
 test("acceptEntry: a cache entry serves only when built from a landed commit and exporting what this tree's builds export", () => {
@@ -267,7 +292,7 @@ test("acceptEntry: a cache entry serves only when built from a landed commit and
   const accept = acceptEntry({ root, isAncestor: (c) => c === "landed", surface });
   assert.equal(accept(entry, { builtFrom: "landed" }), null);
   assert.match(accept(entry, { builtFrom: null }), /names no commit/);
-  assert.match(accept(entry, { builtFrom: "rejected" }), /not an ancestor of HEAD/);
+  assert.match(accept(entry, { builtFrom: "rejected" }), /has not landed/);
   surfaces.own = ["Engine", "Engine.bind", "Engine.lease"];
   assert.match(accept(entry, { builtFrom: "landed" }), /addon exports differ .*\+Engine\.lease/);
   surfaces.own = surfaces.cached;
