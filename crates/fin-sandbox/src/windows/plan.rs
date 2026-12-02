@@ -289,7 +289,6 @@ mod tests {
             tmp: r.join("data").join("jobs").join("j1").join("tmp"),
             caches: vec![],
             devices: vec![],
-            gpu_caches: vec![],
             server_data: r.join("data"),
             scope: WorkerScope::Cold {
                 job_dir: r.join("data").join("jobs").join("j1"),
