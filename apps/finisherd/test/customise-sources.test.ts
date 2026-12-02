@@ -6,11 +6,15 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { Manifest, ValidationReport } from "@finisher/core-types";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { customise0001 } from "../src/control/migrations/customise/0001.ts";
-import { LocalPacks, type PackFacts, type PackRow } from "../src/customise/local-packs.ts";
+import { KERNEL_CAPTION_PRESETS } from "../src/customise/kernel-names.ts";
+import { LocalPacks, type PackFacts, type PackRead, type PackRow } from "../src/customise/local-packs.ts";
+import { resolveName } from "../src/customise/names.ts";
+import { resolveValues } from "../src/customise/resolve.ts";
 import { layerFiles, serverCustomisePath, serverPackDir, userPackDir } from "../src/customise/paths.ts";
 import { LayerSources, type SourcesDeps } from "../src/customise/sources.ts";
 import { CustomiseStore } from "../src/customise/store.ts";
@@ -38,12 +42,12 @@ const writeJson = (path: string, value: unknown) => {
 
 /** A content pack's manifest as the validator answers it. */
 function manifest(id: string, contributes: Record<string, unknown> = {}, kind: "content" | "code" = "content"): Manifest {
-  return { id, kind, version: "1.0.0", manifestVersion: 1, hostApi: "^1.0", license: "MIT", publisher: { name: "me" }, contributes } as unknown as Manifest;
+  return { id, kind, version: "1.0.0", manifestVersion: 1, hostApi: "^1.6", requires: ["kind:captionStyles"], license: "MIT", publisher: { name: "Me" }, contributes } as unknown as Manifest;
 }
 
 /** Writes a person's pack and answers it valid as the fake validator's report. */
 function writePack(dir: string, id: string, contributes: Record<string, unknown> = {}) {
-  writeJson(join(dir, "plugin.json"), manifest(id, contributes));
+  writeJson(join(dir, "finisher-plugin.json"), manifest(id, contributes));
 }
 
 /** A validator that answers each pack folder's `plugin.json`, counting its calls. */
@@ -51,8 +55,7 @@ function fakeValidate() {
   const calls: string[] = [];
   const validate = async (dir: string): Promise<ValidationReport> => {
     calls.push(dir);
-    const { readFileSync } = await import("node:fs");
-    const m = JSON.parse(readFileSync(join(dir, "plugin.json"), "utf8")) as Manifest;
+    const m = JSON.parse(readFileSync(join(dir, "finisher-plugin.json"), "utf8")) as Manifest;
     return { ok: true, manifest: m };
   };
   return { calls, validate };
@@ -63,7 +66,7 @@ const facts = (over: Partial<PackFacts> = {}): PackFacts => ({ settings: [], pro
 
 function sources(over: Partial<SourcesDeps> = {}, now?: () => number) {
   const v = fakeValidate();
-  const packs = new LocalPacks({ dirs: { server: serverPackDir(sd), user: userPackDir(sd) }, validate: v.validate, ...(now === undefined ? {} : { now }) });
+  const packs = new LocalPacks({ dirs: { server: serverPackDir(sd), user: userPackDir(sd) }, validate: v.validate, stage: join(sd, "tmp", "local-packs"), ...(now === undefined ? {} : { now }) });
   const deps: SourcesDeps = { files: files(), store, packs, rows: () => [], factsOfRow: async () => facts(), ...over };
   return { s: new LayerSources(deps), calls: v.calls };
 }
@@ -131,7 +134,7 @@ describe("layer sources", () => {
     const { s } = sources({ prompts: (projectId) => ({ settings: ["mine"], project: projectId === "p1" ? ["theirs"] : [], bundle: ["rough-cut"] }) });
     const plain = (await s.build()).snapshot;
     expect(plain.savedPrompts).toEqual(["mine"]);
-    expect(plain.kernelNames).toEqual({ prompt: ["rough-cut"] });
+    expect(plain.kernelNames).toEqual({ captionStyle: KERNEL_CAPTION_PRESETS, prompt: ["rough-cut"] });
     expect(plain.project).toBeUndefined();
     const p1 = (await s.build("p1")).snapshot;
     // The project file's own trust is Task 8's: until then its layer is `null`.
@@ -226,5 +229,96 @@ describe("layer sources", () => {
     await s.build();
     await s.build();
     expect(calls).toHaveLength(3);
+  });
+  test("managed_non_object_fails_closed", async () => {
+    const rows = [row("@finisher/captions", "bundled"), row("@acme/brand", "registry")];
+    const { s } = sources({ rows: () => rows });
+    // A document that is not an object, or a `customise` that is not one, does not read.
+    for (const bad of ["[]", "null", "7", '{"customise": []}', '{"customise": null}', '{"customise": "x"}']) {
+      writeJson(join(sd, "managed-settings.json"), bad);
+      const { snapshot, problems } = await s.build();
+      expect([bad, snapshot.managed]).toEqual([bad, { forbid: { plugins: ["@acme/brand"] }, unreadable: true }]);
+      expect(problems.map((p) => p.layer)).toEqual(["managed"]);
+    }
+    // The same for the `user` layer: `settings.json` that is not an object applies nothing and is listed.
+    writeJson(join(sd, "managed-settings.json"), {});
+    writeJson(join(sd, "settings.json"), "[]");
+    expect((await s.build()).problems.map((p) => [p.layer, p.reason])).toEqual([["user", "unreadable"]]);
+  });
+
+  test("racy_pack_read_reaches_the_snapshot", async () => {
+    // A person's pack whose folder looks the same (an edit within one timestamp tick) but whose
+    // bytes, read again in the racy window, are another pack: the snapshot follows what was read.
+    let definitions: string[] = ["bold"];
+    let racy = true;
+    const packs = {
+      read: async (layer: "server" | "user"): Promise<PackRead> =>
+        layer === "server"
+          ? { absent: true }
+          : ({
+              pack: { id: "@local/user", version: "1.0.0", key: "same-identity", digest: `sha256:${definitions.join()}`, files: new Map(), manifest: manifest("@local/user"), facts: facts({ definitions: { captionStyle: definitions } }) },
+              ...(racy ? { racy: true } : {}),
+            } as unknown as PackRead),
+    };
+    const { s } = sources({ packs: packs as unknown as SourcesDeps["packs"] });
+    const first = await s.build();
+    expect(first.snapshot.packs[0]?.definitions).toEqual({ captionStyle: ["bold"] });
+    // Never kept while racy, even unchanged.
+    expect((await s.build()).snapshot).not.toBe(first.snapshot);
+    definitions = ["calm"];
+    expect((await s.build()).snapshot.packs[0]?.definitions).toEqual({ captionStyle: ["calm"] });
+    // Settled: kept, and a later edit (another digest) is a new snapshot.
+    racy = false;
+    const settled = await s.build();
+    expect((await s.build()).snapshot).toBe(settled.snapshot);
+    definitions = ["loud"];
+    expect((await s.build()).snapshot.packs[0]?.definitions).toEqual({ captionStyle: ["loud"] });
+  });
+
+  test("managed_lock_on_profiles_active_is_what_applies", async () => {
+    const profiles = [
+      { name: "p", title: "msg.p", values: { "ui.theme": "@acme/brand:pp" } },
+      { name: "q", title: "msg.q", values: { "ui.theme": "@acme/brand:qq" } },
+    ];
+    writeJson(join(sd, "settings.json"), { customise: { profiles: { active: ["@acme/brand:p"] } } });
+    writeJson(join(sd, "managed-settings.json"), { customise: { locks: { "profiles.active": ["@acme/brand:q"] } } });
+    const { s } = sources({ rows: () => [row("@acme/brand", "registry")], factsOfRow: async () => facts({ profiles, definitions: { profile: ["p", "q"] } }) });
+    const { snapshot } = await s.build();
+    expect(snapshot.activeProfiles.map((a) => [a.id, a.layer])).toEqual([["@acme/brand:q", "managed"]]);
+    const values = resolveValues(snapshot, { keys: ["profiles.active", "ui.theme"], audience: "person" }).values;
+    expect(values["profiles.active"]?.value).toEqual(["@acme/brand:q"]);
+    expect(values["ui.theme"]).toMatchObject({ value: "@acme/brand:qq", profile: "@acme/brand:q" });
+    // A lock that is no list of ids switches none on.
+    writeJson(join(sd, "managed-settings.json"), { customise: { locks: { "profiles.active": "nope" } } });
+    expect((await s.build()).snapshot.activeProfiles).toEqual([]);
+  });
+
+  test("kernel_caption_presets_pinned_to_fin_core", async () => {
+    const rust = readFileSync(new URL("../../../crates/fin-core/src/captions/presets.rs", import.meta.url), "utf8");
+    const ids = [...rust.slice(rust.indexOf("fn built_in_presets")).matchAll(/\bid: "(preset:[a-z0-9-]+)"\.into\(\)/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(0);
+    expect([...KERNEL_CAPTION_PRESETS]).toEqual(ids);
+    // An alias to a kernel preset resolves (it was `NAME_UNQUALIFIED` with no kernel names).
+    writeJson(join(sd, "settings.json"), { customise: { names: { captionStyle: { big: "preset:bold" } } } });
+    const { snapshot } = await sources().s.build();
+    expect(resolveName(snapshot, "captionStyle", "big")).toEqual({ id: "preset:bold", step: 1, layer: "user" });
+  });
+
+  test("transient_installed_pack_failure_retried", async () => {
+    let fail = true;
+    const { s } = sources({
+      rows: () => [row("@acme/brand", "registry")],
+      factsOfRow: async () => {
+        if (fail) throw Object.assign(new Error("EIO"), { code: "PLUGIN_MANIFEST_INVALID" });
+        return facts({ definitions: { captionStyle: ["bold"] } });
+      },
+    });
+    const first = await s.build();
+    expect(first.snapshot.packs).toEqual([]);
+    expect(first.problems.map((p) => [p.layer, p.reason])).toEqual([["plugin", "packInvalid"]]);
+    fail = false;
+    const second = await s.build();
+    expect(second.snapshot.packs.map((p) => p.id)).toEqual(["@acme/brand"]);
+    expect(second.problems).toEqual([]);
   });
 });

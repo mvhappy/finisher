@@ -4,6 +4,7 @@
 // `main.ts` makes one call here once the plugin registries are served; the RPCs that read the
 // snapshot (Task 10) and the project file's trust (Task 8) build on what it returns.
 
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ValidationReport } from "@finisher/core-types";
 import { validateManifest } from "@finisher/fin-node";
@@ -46,7 +47,10 @@ async function validated(dir: string, source: Parameters<typeof validateManifest
 export function customiseWiring(d: CustomiseWiringDeps): Customise {
   const real = realPathNative(d.serverData);
   const store = new CustomiseStore(d.control);
-  const packs = new LocalPacks({ dirs: { server: serverPackDir(d.serverData), user: userPackDir(d.serverData) }, validate: (dir) => validated(dir, whatItIs.personClass) });
+  // The person's packs are validated as staged copies (`local-packs.ts`); a crashed server's go first.
+  const stage = join(d.serverData, "tmp", "local-packs");
+  rmSync(stage, { recursive: true, force: true });
+  const packs = new LocalPacks({ dirs: { server: serverPackDir(d.serverData), user: userPackDir(d.serverData) }, validate: (dir) => validated(dir, whatItIs.personClass), stage });
   const prompts = new SavedPrompts({ serverData: d.agent.rules.serverData, roles: d.agent.roles, dirOf: (id) => d.projects.dirOf(id) ?? d.projects.indexedDirOf(id), trustOf: (id) => d.agent.ruleStore.trustOf(id) });
   const { tables } = d.plugins;
   const sources = new LayerSources({
